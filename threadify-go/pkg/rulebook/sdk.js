@@ -36,7 +36,57 @@
   var stringify = JSON.stringify;
   var parse = JSON.parse;
   var SEVERITIES = ["critical", "major", "minor", "warning", "info"];
+  var MIN_AFTER_MS = 100;
+  var MAX_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+  var UNIT_MS = { ms: 1, s: 1000, m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 };
   var MARK = typeof Symbol === "function" ? Symbol("threadify.rulebook") : "__threadifyRulebook";
+
+  function parseDuration(raw, ruleName) {
+    if (typeof raw !== "string" || !raw.trim()) {
+      throw new TypeError('Rule "' + ruleName + '": after duration must be a string like "30s", "5m", "2h" or "1d"');
+    }
+    var trimmed = raw.trim();
+    var token = /([0-9]+)(ms|s|m|h|d)/g;
+    var match, total = 0, consumed = 0;
+    while ((match = token.exec(trimmed)) !== null) {
+      if (match.index !== consumed) break;
+      consumed += match[0].length;
+      total += Number(match[1]) * UNIT_MS[match[2]];
+    }
+    if (consumed !== trimmed.length || !Number.isFinite(total) || total <= 0) {
+      throw new TypeError('Rule "' + ruleName + '": invalid duration "' + trimmed + '" (use ms, s, m, h or d, e.g. "15m" or "1h30m")');
+    }
+    if (total < MIN_AFTER_MS || total > MAX_AFTER_MS) {
+      throw new TypeError('Rule "' + ruleName + '": after duration must be between 100ms and 7d');
+    }
+    return { wait: trimmed, waitMs: total };
+  }
+
+  function parseAfter(raw, ruleName) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw === "string") {
+      var d = parseDuration(raw, ruleName);
+      return Object.freeze({ steps: Object.freeze([]), stepStatus: "", wait: d.wait, waitMs: d.waitMs });
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) {
+      throw new TypeError('Rule "' + ruleName + '": after must be a duration string or { step?, status?, wait }');
+    }
+    var dur = parseDuration(raw.wait, ruleName);
+    var steps = list(raw.step, "after.step", ruleName);
+    var stepStatus = "";
+    if (steps.length > 0) {
+      if (raw.status === undefined || raw.status === null || raw.status === "") {
+        stepStatus = "success";
+      } else if (typeof raw.status === "string" && raw.status.trim()) {
+        stepStatus = raw.status.trim();
+      } else {
+        throw new TypeError('Rule "' + ruleName + '": after.status must be a non-empty string');
+      }
+    } else if (raw.status !== undefined && raw.status !== null && raw.status !== "") {
+      throw new TypeError('Rule "' + ruleName + '": after.status requires after.step');
+    }
+    return Object.freeze({ steps: Object.freeze(steps), stepStatus: stepStatus, wait: dur.wait, waitMs: dur.waitMs });
+  }
 
   function list(value, field, ruleName) {
     if (value === undefined || value === null) return [];
@@ -65,8 +115,9 @@
     var on = list(options.on, "on", name);
     var before = list(options.before, "before", name);
     var atThreadEnd = options.atThreadEnd === true;
-    if (!on.length && !before.length && !atThreadEnd) {
-      throw new TypeError('Rule "' + name + '" needs on, before or atThreadEnd to say when it runs');
+    var after = parseAfter(options.after, name);
+    if (!on.length && !before.length && !atThreadEnd && !after) {
+      throw new TypeError('Rule "' + name + '" needs on, before, atThreadEnd or after to say when it runs');
     }
     return Object.freeze({
       kind: "rule",
@@ -75,6 +126,7 @@
       on: Object.freeze(on),
       before: Object.freeze(before),
       atThreadEnd: atThreadEnd,
+      after: after,
       severity: checkSeverity(options.severity || "major", name),
       check: options.check
     });
@@ -179,6 +231,7 @@
       id: data.id || "",
       contract: data.contract || "",
       status: data.status || "",
+      startedAt: data.startedAt || "",
       refs: deepFreeze(data.refs || {}),
       tags: deepFreeze(data.tags || []),
       steps: Object.freeze(steps),
@@ -209,6 +262,11 @@
     if (trigger.kind === "step") return rule.on.indexOf(trigger.step) >= 0;
     if (trigger.kind === "before") return rule.before.indexOf(trigger.step) >= 0;
     if (trigger.kind === "thread_end") return rule.atThreadEnd;
+    if (trigger.kind === "after") {
+      if (!rule.after) return false;
+      if (trigger.ruleName && rule.name !== trigger.ruleName) return false;
+      return true;
+    }
     return false;
   }
 
@@ -218,7 +276,7 @@
       name: book.name,
       imports: book.imports,
       rules: book.rules.map(function (rule) {
-        return {
+        var out = {
           name: rule.name,
           description: rule.description,
           on: rule.on,
@@ -226,6 +284,8 @@
           atThreadEnd: rule.atThreadEnd,
           severity: rule.severity
         };
+        if (rule.after) out.after = rule.after;
+        return out;
       })
     });
   }
@@ -233,11 +293,16 @@
   function prepare(json) {
     var input = parse(json);
     var book = loadedRulebook();
-    var trigger = { kind: input.trigger, step: input.step ? input.step.name : "" };
+    var trigger = {
+      kind: input.trigger,
+      step: input.step ? input.step.name : "",
+      ruleName: input.ruleName || ""
+    };
     current = {
       book: book,
       kind: input.trigger,
       step: input.step ? deepFreeze(input.step) : null,
+      deadlineAt: input.deadlineAt || null,
       thread: threadView(input.thread || {})
     };
     var indexes = [];
@@ -253,6 +318,7 @@
       thread: current.thread,
       step: current.step,
       trigger: current.kind,
+      deadlineAt: current.deadlineAt,
       violate: function (text, options) {
         if (verdict.outcome !== "passed") return;
         verdict.outcome = "violated";

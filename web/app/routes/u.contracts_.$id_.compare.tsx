@@ -9,7 +9,7 @@ import { comparedWith, displayDate, displayStatus, statusLabel, type RulebookVer
 
 type ContractVersions = { name?: string; latestVersion?: number; versions?: { version: number; createdAt?: string }[] };
 
-const select = 'w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm font-medium text-stone-900 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700';
+const select = 'w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm font-medium text-stone-900 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark';
 
 function useVersionSource(id: string | undefined, version: number) {
   return useQuery({
@@ -65,22 +65,22 @@ export default function CompareVersions() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen bg-[#f8f8f6] px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-7xl">
-          <Link to={`/u/rulebooks/${id}/versions/${to}`} className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-stone-500 hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700">
+          <Link to={`/u/rulebooks/${id}/versions/${to}`} className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-stone-500 hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
             <ArrowLeft className="h-4 w-4" /> {name ?? 'Rulebook'}
           </Link>
           <header className="mb-6">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">{name ?? 'Rulebook'}</p>
-            <h1 className="text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl">Compare versions</h1>
+            <p className="eyebrow mb-4">{name ?? 'Rulebook'}</p>
+            <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Compare versions</h1>
           </header>
 
           {isLoading ? (
             <div role="status" className="h-72 animate-pulse rounded-2xl bg-stone-200"><span className="sr-only">Loading versions</span></div>
           ) : failed ? (
-            <p role="alert" className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-700">{failed instanceof Error ? failed.message : 'Could not load these versions.'}</p>
+            <p role="alert" className="rounded-xl border-2 border-ink bg-white p-6 text-sm text-red-700">{failed instanceof Error ? failed.message : 'Could not load these versions.'}</p>
           ) : versions.length < 2 ? (
-            <p className="rounded-2xl border border-stone-200 bg-white px-6 py-10 text-sm text-stone-500">This rulebook has one version, so there&apos;s nothing to compare yet.</p>
+            <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-500">This rulebook has one version, so there&apos;s nothing to compare yet.</p>
           ) : (
             <div className="space-y-5">
               <div className="grid gap-3 sm:grid-cols-2">

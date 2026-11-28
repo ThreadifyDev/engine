@@ -54,6 +54,7 @@ const (
 	TriggerStep      Trigger = "step"       // a step landed; runs `on` rules
 	TriggerBefore    Trigger = "before"     // a step asks to run; runs `before` rules
 	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs `atThreadEnd` rules
+	TriggerAfter     Trigger = "after"      // a timer expired; runs `after` rules
 )
 
 // Verdict outcomes.
@@ -84,14 +85,48 @@ type ImportRef struct {
 	Version *int   `json:"version,omitempty"`
 }
 
+// AfterSpec describes a time-based rule trigger: either `wait` after thread
+// start (when Steps is empty) or `wait` after any step in Steps lands.
+type AfterSpec struct {
+	Steps      []string `json:"steps,omitempty"`
+	StepStatus string   `json:"stepStatus,omitempty"`
+	Wait       string   `json:"wait"`
+	WaitMs     int64    `json:"waitMs"`
+}
+
+// WaitDuration returns the parsed delay before the rule is evaluated.
+func (a *AfterSpec) WaitDuration() time.Duration {
+	if a == nil || a.WaitMs <= 0 {
+		return 0
+	}
+	return time.Duration(a.WaitMs) * time.Millisecond
+}
+
+// MatchesStep reports whether a recorded step starts this timer.
+func (a *AfterSpec) MatchesStep(stepName, status string) bool {
+	if a == nil || len(a.Steps) == 0 {
+		return false
+	}
+	if a.StepStatus != "" && a.StepStatus != "*" && a.StepStatus != status {
+		return false
+	}
+	for _, s := range a.Steps {
+		if s == stepName {
+			return true
+		}
+	}
+	return false
+}
+
 // Rule describes one rule, as declared in the rulebook.
 type Rule struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	On          []string `json:"on"`
-	Before      []string `json:"before"`
-	AtThreadEnd bool     `json:"atThreadEnd"`
-	Severity    string   `json:"severity"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	On          []string   `json:"on"`
+	Before      []string   `json:"before"`
+	AtThreadEnd bool       `json:"atThreadEnd"`
+	After       *AfterSpec `json:"after,omitempty"`
+	Severity    string     `json:"severity"`
 }
 
 // Step is a recorded step as rules see it.
@@ -107,20 +142,28 @@ type Step struct {
 
 // Thread is the thread as rules see it. Steps are oldest first.
 type Thread struct {
-	ID       string            `json:"id"`
-	Contract string            `json:"contract"`
-	Status   string            `json:"status"`
-	Refs     map[string]string `json:"refs"`
-	Tags     []string          `json:"tags"`
-	Steps    []Step            `json:"steps"`
+	ID        string            `json:"id"`
+	Contract  string            `json:"contract"`
+	Status    string            `json:"status"`
+	StartedAt string            `json:"startedAt,omitempty"`
+	Refs      map[string]string `json:"refs"`
+	Tags      []string          `json:"tags"`
+	Steps     []Step            `json:"steps"`
 }
 
 // Input is one evaluation request.
 type Input struct {
 	Trigger Trigger `json:"trigger"`
-	// Step is the step that landed (TriggerStep) or wants to run (TriggerBefore).
-	Step   *Step  `json:"step,omitempty"`
-	Thread Thread `json:"thread"`
+	// Step is the step that landed (TriggerStep), wants to run (TriggerBefore),
+	// or started a step-based timer (TriggerAfter).
+	Step *Step `json:"step,omitempty"`
+	// RuleName restricts TriggerAfter evaluation to a single named rule.
+	RuleName string `json:"ruleName,omitempty"`
+	// SourceRulebook restricts TriggerAfter evaluation in a Bundle to one member rulebook.
+	SourceRulebook string `json:"-"`
+	// DeadlineAt is the deterministic ISO 8601 timestamp when a TriggerAfter timer fired.
+	DeadlineAt string `json:"deadlineAt,omitempty"`
+	Thread     Thread `json:"thread"`
 	// PrivateKeys are context keys whose values checks may read but never report.
 	PrivateKeys []string `json:"-"`
 }
@@ -183,6 +226,9 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 	combined := &Result{Verdicts: make([]Verdict, 0)}
 	for _, m := range b.Members {
 		if m.Rulebook == nil {
+			continue
+		}
+		if in.Trigger == TriggerAfter && in.SourceRulebook != "" && m.Rulebook.Name != in.SourceRulebook {
 			continue
 		}
 		res, err := m.Rulebook.Evaluate(ctx, in)
@@ -302,7 +348,7 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		if in.Step == nil {
 			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
 		}
-	case TriggerThreadEnd:
+	case TriggerThreadEnd, TriggerAfter:
 	default:
 		return nil, fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)
 	}

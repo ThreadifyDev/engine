@@ -82,17 +82,17 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
         {/* Left Column - Balance & Credits */}
         <div className="space-y-6">
           {/* Main Balance Section */}
-          <div className="bg-white border border-stone-200 rounded-2xl shadow-sm p-8">
+          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-8">
             <div className="flex items-center justify-between mb-6">
               <div>
                 <h3 className="text-sm font-medium text-gray-500 mb-1">Current Balance</h3>
-                <div className="text-4xl font-bold text-gray-900">
+                <div className="font-display text-4xl text-ink">
                   ${formatMicroCurrency(creditAccount?.balance_millicents)}
                 </div>
               </div>
               <div className="text-right">
                 <div className="text-sm text-gray-500 mb-1">Monthly Usage</div>
-                <div className="text-2xl font-semibold text-gray-900">
+                <div className="font-display text-2xl text-ink">
                   ${formatMicroCurrency(creditAccount?.monthly_charged_millicents)}
                 </div>
                 <div className="text-xs text-gray-500">
@@ -125,10 +125,10 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                       setCustomAmount('');
                       setShowCustomInput(false);
                     }}
-                    className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                    className={`px-4 py-2 text-sm font-extrabold rounded-lg border-2 transition-colors ${
                       !showCustomInput && topUpAmount === amt
-                        ? 'bg-stone-900 text-white'
-                        : 'bg-gray-50 text-gray-700 hover:bg-gray-100'
+                        ? 'border-ink bg-sun text-ink shadow-sm'
+                        : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'
                     }`}
                   >
                     ${amt}
@@ -139,10 +139,10 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                     setShowCustomInput(true);
                     setCustomAmount('');
                   }}
-                  className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                  className={`px-4 py-2 text-sm font-extrabold rounded-lg border-2 transition-colors ${
                     showCustomInput
-                      ? 'bg-stone-900 text-white'
-                      : 'bg-gray-50 text-gray-700 hover:bg-gray-100'
+                      ? 'border-ink bg-sun text-ink shadow-sm'
+                      : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'
                   }`}
                 >
                   Custom
@@ -159,7 +159,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                       placeholder="Enter amount"
                       value={customAmount}
                       onChange={(e) => setCustomAmount(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+                      className="w-full pl-8 pr-3 py-2 border-2 border-ink rounded-md text-sm focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
                       autoFocus
                     />
                   </div>
@@ -169,7 +169,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
               <button 
                 onClick={handleTopUp}
                 disabled={loading}
-                className="w-full px-6 py-2.5 bg-stone-900 text-white rounded-md hover:bg-gray-800 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full px-6 py-2.5 bg-pitch text-ink rounded-md text-sm font-extrabold disabled:opacity-50 disabled:cursor-not-allowed border-[2.5px] border-ink shadow-sm press"
               >
                 {loading ? 'Processing...' : `Add $${customAmount || topUpAmount}`}
               </button>
@@ -180,7 +180,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
         {/* Right Column - Billing Details */}
         <div className="space-y-6">
           {/* Billing Cycle */}
-          <div className="bg-white border border-stone-200 rounded-2xl shadow-sm p-6">
+          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <div className="text-sm text-gray-500 mb-1">Billing Cycle</div>
             <div className="text-lg font-semibold text-gray-900">
               {creditAccount?.billing_cycle_start
@@ -190,7 +190,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
           </div>
 
           {/* Auto-Topup Status */}
-          <div className="bg-white border border-stone-200 rounded-2xl shadow-sm p-6">
+          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <h4 className="text-sm font-medium text-gray-900 mb-4">Auto-Topup Status</h4>
             <div className="space-y-3">
               {creditAccount?.auto_topup_millicents && creditAccount.auto_topup_millicents > 0 ? (
@@ -201,14 +201,14 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                       ${formatMicroCurrency(creditAccount.auto_topup_millicents)} when balance is low
                     </div>
                   </div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-200 text-ink ring-2 ring-inset ring-ink">
                     Active
                   </span>
                 </div>
               ) : (
                 <div className="flex items-center justify-between">
                   <div className="text-sm text-gray-500">Not configured</div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-cream text-gray-800 ring-2 ring-inset ring-ink">
                     Inactive
                   </span>
                 </div>
@@ -217,7 +217,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
           </div>
 
           {/* Monthly Spending Limit */}
-          <div className="bg-white border border-stone-200 rounded-2xl shadow-sm p-6">
+          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <h4 className="text-sm font-medium text-gray-900 mb-4">Monthly Spending Limit</h4>
             <div className="space-y-3">
               <div className="relative">
@@ -227,7 +227,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                   value={maxMonthlyLimit}
                   onChange={(e) => setMaxMonthlyLimit(e.target.value)}
                   placeholder="Enter limit"
-                  className="w-full pl-8 pr-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+                  className="w-full pl-8 pr-3 py-2 border-2 border-ink rounded-md text-sm focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
                 />
               </div>
               <p className="text-xs text-gray-500">
@@ -236,7 +236,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
               <button
                 onClick={handleUpdateLimit}
                 disabled={loading}
-                className="w-full px-4 py-2 bg-stone-900 text-white rounded-md hover:bg-gray-800 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full px-4 py-2 bg-pitch text-ink rounded-md text-sm font-extrabold disabled:opacity-50 disabled:cursor-not-allowed border-[2.5px] border-ink shadow-sm press"
               >
                 {loading ? 'Saving...' : 'Save Limit'}
               </button>
@@ -266,8 +266,8 @@ function RegistryAllowances({ billingInfo }: { billingInfo: GetCurrentPlanRespon
     ['Entity profiles', formatLimit(limits?.entity_profile_limit)],
   ];
   return (
-    <section className="w-full rounded-2xl border border-stone-200 bg-white p-8 shadow-sm">
-      <h3 className="text-xl font-semibold text-gray-900">Threadify plan</h3>
+    <section className="w-full rounded-2xl border-[3px] border-ink bg-white p-8 shadow-md">
+      <h3 className="font-display text-2xl text-ink">Threadify plan</h3>
       <p className="mt-2 text-sm text-gray-600">Your plan is managed in Fused Registry. These are your current allowances.</p>
       <dl className="mt-6 divide-y divide-gray-100">
         {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-6 py-3"><dt className="text-sm text-gray-600">{label}</dt><dd className="text-sm font-medium text-gray-900">{value}</dd></div>)}

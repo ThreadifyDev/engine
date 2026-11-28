@@ -225,9 +225,17 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	svcs.thread.SetBrowserActionMappings(actionMappings)
 	svcs.contract.SetActionMappings(actionMappings)
 	agent := newAgentConnection(cfg, logger)
+	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
+	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
+		logger.Warn("failed to load persisted AI settings; using config defaults", zap.Error(err))
+	} else if eff.Source == "ui" || eff.BaseURL != "" {
+		agent.ApplyGateway(toBundleGateway(eff))
+	}
 	router := browser.ActionMappingsHandler(actionMappings, svcs.thread.ValidateActionMapping,
-		browser.IngestionRulesHandler(ingestionRules, browser.EngineSettingsHandler(cfg.Server.PublicURL,
-			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent)))))
+		browser.IngestionRulesHandler(ingestionRules, browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
+			agent.ApplyGateway(toBundleGateway(eff))
+		}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
+			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent))))))
 	appHandler, err := browser.OAuthServer(ctx, rbacLoader, cfg.Server.PublicURL, dashboard.Wrap(browser.Wrap(licensed.WrapEngine(router))))
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
@@ -564,6 +572,7 @@ func initHandlers(
 		repos.entityProfile, repos.entityProfileType, repos.metrics,
 		svcs.plan, logger,
 	)
+	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
 	if cfg.Classifier.BaseURL != "" {
 		options := service.ClassifierOptions{
 			BaseURL: cfg.Classifier.BaseURL, Model: cfg.Classifier.Model,
@@ -692,8 +701,6 @@ func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
 		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
 		rb.POST("/test", readGuard, rh.BacktestRulebook)
-		rb.POST("/generate/paths", readGuard, rh.GeneratePaths)
-		rb.POST("/generate/draft", readGuard, rh.GenerateDraft)
 	}
 }
 

@@ -74,3 +74,190 @@ type Mutation struct {
 
 type Query struct {
 }
+
+type RulebookBacktest struct {
+	Rulebook            string                     `json:"rulebook"`
+	BaselineVersion     *int                       `json:"baselineVersion,omitempty"`
+	ThreadsEvaluated    int                        `json:"threadsEvaluated"`
+	WouldPass           int                        `json:"wouldPass"`
+	WouldFail           int                        `json:"wouldFail"`
+	BaselineViolations  int                        `json:"baselineViolations"`
+	CandidateViolations int                        `json:"candidateViolations"`
+	NewViolations       int                        `json:"newViolations"`
+	ResolvedViolations  int                        `json:"resolvedViolations"`
+	UnchangedViolations int                        `json:"unchangedViolations"`
+	Examples            []*RulebookBacktestExample `json:"examples"`
+}
+
+type RulebookBacktestExample struct {
+	ThreadID  string                       `json:"threadId"`
+	Status    string                       `json:"status"`
+	Tags      []string                     `json:"tags"`
+	Added     []*RulebookBacktestViolation `json:"added"`
+	Resolved  []*RulebookBacktestViolation `json:"resolved"`
+	Unchanged []*RulebookBacktestViolation `json:"unchanged"`
+	WouldPass bool                         `json:"wouldPass"`
+}
+
+type RulebookBacktestViolation struct {
+	Step           string       `json:"step"`
+	Rule           string       `json:"rule"`
+	SourceRulebook string       `json:"sourceRulebook"`
+	SourceVersion  *int         `json:"sourceVersion,omitempty"`
+	Severity       string       `json:"severity"`
+	Outcome        string       `json:"outcome"`
+	Message        string       `json:"message"`
+	Evidence       scalars.JSON `json:"evidence,omitempty"`
+}
+
+type RulebookCohortStep struct {
+	Name    string  `json:"name"`
+	Threads int     `json:"threads"`
+	Share   float64 `json:"share"`
+}
+
+type RulebookDraft struct {
+	Name        string                     `json:"name"`
+	Source      string                     `json:"source"`
+	Compiled    string                     `json:"compiled"`
+	Rules       []*RulebookDraftRule       `json:"rules"`
+	Suggestions []*RulebookDraftSuggestion `json:"suggestions"`
+	BasedOn     *RulebookDraftBasis        `json:"basedOn"`
+	Exists      bool                       `json:"exists"`
+	Backtest    *RulebookBacktest          `json:"backtest,omitempty"`
+}
+
+type RulebookDraftBasis struct {
+	Threads      int `json:"threads"`
+	RightPaths   int `json:"rightPaths"`
+	RightThreads int `json:"rightThreads"`
+	WrongPaths   int `json:"wrongPaths"`
+}
+
+type RulebookDraftInput struct {
+	Name        string                  `json:"name"`
+	Selectors   *RulebookThreadSelector `json:"selectors"`
+	Thresholds  *RulebookPathThresholds `json:"thresholds,omitempty"`
+	Decisions   []*RulebookPathDecision `json:"decisions,omitempty"`
+	PrivateKeys []string                `json:"privateKeys,omitempty"`
+}
+
+type RulebookDraftRule struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Kind        string  `json:"kind"`
+	Step        *string `json:"step,omitempty"`
+	Trigger     string  `json:"trigger"`
+	Evidence    string  `json:"evidence"`
+}
+
+type RulebookDraftSuggestion struct {
+	Text string `json:"text"`
+	Soon bool   `json:"soon"`
+}
+
+type RulebookPath struct {
+	ID              string   `json:"id"`
+	Steps           []string `json:"steps"`
+	Threads         int      `json:"threads"`
+	Share           float64  `json:"share"`
+	Clean           int      `json:"clean"`
+	Failing         int      `json:"failing"`
+	AvgRetries      float64  `json:"avgRetries"`
+	EndsOnUsualStep bool     `json:"endsOnUsualStep"`
+	BreaksLive      *int     `json:"breaksLive,omitempty"`
+	Score           string   `json:"score"`
+	Reasons         []string `json:"reasons"`
+	Examples        []string `json:"examples"`
+}
+
+type RulebookPathDecision struct {
+	PathID   string `json:"pathId"`
+	Decision string `json:"decision"`
+}
+
+type RulebookPathThresholds struct {
+	MinThreads     *int     `json:"minThreads,omitempty"`
+	MinPathThreads *int     `json:"minPathThreads,omitempty"`
+	CommonShare    *float64 `json:"commonShare,omitempty"`
+	RareShare      *float64 `json:"rareShare,omitempty"`
+	CleanRate      *float64 `json:"cleanRate,omitempty"`
+	FailingRate    *float64 `json:"failingRate,omitempty"`
+	HeavyRetries   *float64 `json:"heavyRetries,omitempty"`
+}
+
+type RulebookPathThresholdsUsed struct {
+	MinThreads     int     `json:"minThreads"`
+	MinPathThreads int     `json:"minPathThreads"`
+	CommonShare    float64 `json:"commonShare"`
+	RareShare      float64 `json:"rareShare"`
+	CleanRate      float64 `json:"cleanRate"`
+	FailingRate    float64 `json:"failingRate"`
+	HeavyRetries   float64 `json:"heavyRetries"`
+}
+
+type RulebookPaths struct {
+	ThreadsMatched  int                         `json:"threadsMatched"`
+	ThreadsFinished int                         `json:"threadsFinished"`
+	ThreadsActive   int                         `json:"threadsActive"`
+	UsualEnd        *string                     `json:"usualEnd,omitempty"`
+	Steps           []*RulebookCohortStep       `json:"steps"`
+	Paths           []*RulebookPath             `json:"paths"`
+	Rulebooks       []string                    `json:"rulebooks"`
+	Processes       [][]string                  `json:"processes"`
+	LiveVersion     *int                        `json:"liveVersion,omitempty"`
+	Warnings        []string                    `json:"warnings"`
+	Thresholds      *RulebookPathThresholdsUsed `json:"thresholds"`
+}
+
+type RulebookRecentViolation struct {
+	ThreadID    string  `json:"threadId"`
+	ThreadLabel *string `json:"threadLabel,omitempty"`
+	StepName    string  `json:"stepName"`
+	Rule        string  `json:"rule"`
+	Severity    *string `json:"severity,omitempty"`
+	Message     string  `json:"message"`
+	At          string  `json:"at"`
+}
+
+type RulebookRefFilter struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+type RulebookResultCounts struct {
+	Total    int `json:"total"`
+	Violated int `json:"violated"`
+	Clean    int `json:"clean"`
+	Running  int `json:"running"`
+	Failed   int `json:"failed"`
+}
+
+type RulebookResults struct {
+	Name    string                     `json:"name"`
+	Version int                        `json:"version"`
+	Days    int                        `json:"days"`
+	Since   string                     `json:"since"`
+	Threads *RulebookResultCounts      `json:"threads"`
+	Rules   []*RulebookRuleCount       `json:"rules"`
+	Recent  []*RulebookRecentViolation `json:"recent"`
+}
+
+type RulebookRuleCount struct {
+	Rule       string  `json:"rule"`
+	Severity   *string `json:"severity,omitempty"`
+	Violations int     `json:"violations"`
+	Threads    int     `json:"threads"`
+	LastAt     string  `json:"lastAt"`
+}
+
+type RulebookThreadSelector struct {
+	Contract *string              `json:"contract,omitempty"`
+	Refs     []*RulebookRefFilter `json:"refs,omitempty"`
+	Step     *string              `json:"step,omitempty"`
+	Tag      *string              `json:"tag,omitempty"`
+	Status   *string              `json:"status,omitempty"`
+	Since    *string              `json:"since,omitempty"`
+	Until    *string              `json:"until,omitempty"`
+	Limit    *int                 `json:"limit,omitempty"`
+}

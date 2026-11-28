@@ -407,6 +407,15 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 
 	s.cacheManager.SetThread(threadID, thread)
 
+	if s.notificationService != nil && s.codeRulebooks != nil && thread.ContractName != "" {
+		startedThread := *thread
+		s.runBackground(func() {
+			timerCtx, timerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer timerCancel()
+			s.notificationService.ScheduleThreadStartAfterRules(timerCtx, &startedThread)
+		})
+	}
+
 	// Consolidate archival publication into a single sequential goroutine to minimize race conditions in the archiver.
 	s.runBackground(func() {
 		s.publishThreadInitialArchivalAsync(threadID, ownerID, companyID, thread, req.Role, req.ServiceName, access, runtimeRole)
@@ -965,6 +974,11 @@ func (s *ThreadService) EndThread(
 			Source:           notificationSource,
 			NotificationType: notificationType,
 		})
+	}
+	if s.notificationService != nil {
+		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
+		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status)
+		cancelTimer()
 	}
 	if s.codeRulebooks != nil && thread.ContractName != "" {
 		ended := *thread

@@ -196,7 +196,7 @@ export function ProfileTypeModal({
   };
 
   const content = (
-      <div className={embedded ? "min-w-0 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm" : "flex max-h-[calc(100dvh_-_2rem)] min-h-0 flex-col"}>
+      <div className={embedded ? "min-w-0 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md" : "flex max-h-[calc(100dvh_-_2rem)] min-h-0 flex-col"}>
         <div className="flex shrink-0 items-center justify-between border-b border-stone-100 bg-stone-50/60 px-6 py-5">
           <h2 id={titleId} className="text-lg font-semibold tracking-tight text-stone-900">
             {embedded ? 'Data & metrics' : mode === 'edit' ? 'Edit Profile Type' : 'Create Profile Type'}
@@ -240,7 +240,7 @@ export function ProfileTypeModal({
                     value={formData.name || ''}
                     onChange={e => setFormData({...formData, name: e.target.value})}
                     placeholder="e.g. Courier Profile"
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 disabled:bg-gray-100 disabled:text-gray-500"
+                    className="w-full rounded-lg border-2 border-ink px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-gray-100 disabled:text-gray-500"
                   />
                   {mode === 'edit' && <p className="text-xs text-gray-500 mt-1">The name is the profile identity. Rename it with an explicit rename operation.</p>}
                 </div>
@@ -266,7 +266,7 @@ export function ProfileTypeModal({
                     value={formData.description || ''}
                     onChange={e => setFormData({...formData, description: e.target.value})}
                     placeholder="Optional description (max 255 chars)..."
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 resize-none"
+                    className="w-full rounded-lg border-2 border-ink px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark resize-none"
                   />
                   <div className="text-right text-[10px] text-gray-400 mt-1">
                     {(formData.description || '').length}/255
@@ -310,7 +310,7 @@ export function ProfileTypeModal({
                       );
                     })
                   ) : (
-                    <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center">
+                    <div className="rounded-xl border-2 border-dashed border-ink/40 bg-stone-50 p-6 text-center">
                       <p className="text-sm text-gray-500">No metrics configured yet.</p>
                       <p className="text-xs text-gray-400 mt-1">Add custom metrics or choose from templates.</p>
                     </div>
@@ -324,7 +324,7 @@ export function ProfileTypeModal({
                       <button
                         type="button"
                         onClick={() => setAddingMode('custom')}
-                        className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-stone-700"
+                        className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                       >
                         <Plus className="w-4 h-4" />
                         Custom Metric
@@ -332,7 +332,7 @@ export function ProfileTypeModal({
                       <button
                         type="button"
                         onClick={() => setAddingMode('template')}
-                        className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-stone-200 bg-white px-4 py-2.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50"
+                        className="flex flex-1 items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 shadow-sm press"
                       >
                         <LayoutTemplate className="w-4 h-4" />
                         From Template
@@ -341,7 +341,7 @@ export function ProfileTypeModal({
                   )}
 
                   {addingMode === 'custom' && (
-                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+                    <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
                       <div className="flex items-center justify-between mb-3">
                         <h4 className="text-sm font-semibold text-gray-900">
                           {editingMetricIndex !== null ? 'Edit Custom Metric' : 'New Custom Metric'}
@@ -370,7 +370,7 @@ export function ProfileTypeModal({
                   )}
 
                   {addingMode === 'template' && (
-                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+                    <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
                       <div className="flex items-center justify-between mb-3">
                         <h4 className="text-sm font-semibold text-gray-900">Choose a Template</h4>
                         <button
@@ -390,7 +390,7 @@ export function ProfileTypeModal({
                               key={t.id}
                               type="button"
                               onClick={() => addTemplateMetric(t.id)}
-                              className="text-left px-3 py-2.5 text-sm text-gray-700 bg-white border border-gray-200 rounded-lg hover:border-gray-900 hover:shadow-sm transition-all"
+                              className="press text-left px-3 py-2.5 text-sm font-bold text-ink bg-white border-2 border-ink rounded-lg shadow-sm hover:bg-sun-light"
                             >
                               <span className="font-medium">{t.metrics_name}</span>
                               {(t.parameter_definitions || []).length > 0 && (
@@ -409,7 +409,7 @@ export function ProfileTypeModal({
             </div>
           {!embedded && <div className="border-t border-gray-200 bg-stone-50 px-6 py-4">
             <label className="block text-sm font-medium text-stone-700">After saving</label>
-            <select aria-label="After saving profile type" value={!agentEnabled && designAfterSave === 'ai' ? 'manual' : designAfterSave} onChange={event => setDesignAfterSave(event.target.value as 'none' | 'manual' | 'ai')} className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+            <select aria-label="After saving profile type" value={!agentEnabled && designAfterSave === 'ai' ? 'manual' : designAfterSave} onChange={event => setDesignAfterSave(event.target.value as 'none' | 'manual' | 'ai')} className="mt-2 w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm">
               <option value="none">{mode === 'edit' ? 'Stay on this page' : 'Use the standard profile view'}</option>
               <option value="manual">Design profile view manually</option>
               {agentEnabled && <option value="ai">Design profile with AI</option>}
@@ -429,7 +429,7 @@ export function ProfileTypeModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50 transition-colors flex items-center"
+              className="rounded-lg bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink disabled:opacity-50 flex items-center border-[2.5px] border-ink shadow-sm press"
             >
               {isSubmitting ? (
                 <>
@@ -446,7 +446,7 @@ export function ProfileTypeModal({
       </div>
   );
   if (embedded) return content;
-  return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (!isSubmitting) onClose(); }} className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-5xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-stone-200 bg-white p-0 shadow-xl backdrop:bg-black/50 backdrop:backdrop-blur-sm">{content}</dialog>, document.body);
+  return createPortal(<dialog ref={dialogRef} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); if (!isSubmitting) onClose(); }} className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-5xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-0 shadow-xl backdrop:bg-black/50 backdrop:backdrop-blur-sm">{content}</dialog>, document.body);
 }
 
 // Sub-component for Metric Configuration
@@ -479,7 +479,7 @@ function MetricSelectionCard({
           <select
             value={val || ''}
             onChange={(e) => handleParamChange(def.name, e.target.value)}
-            className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:border-black focus:ring-1 focus:ring-black outline-none bg-white"
+            className="w-full px-2 py-1.5 text-sm border-2 border-ink rounded focus:border-ink focus:ring-[3px] focus:ring-cloud-dark outline-none bg-white"
           >
             <option value="" disabled>Select {def.name}...</option>
             {(def.values || []).map((v: string) => (
@@ -494,7 +494,7 @@ function MetricSelectionCard({
             type="number"
             value={val || ''}
             onChange={(e) => handleParamChange(def.name, e.target.value)}
-            className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:border-black focus:ring-1 focus:ring-black outline-none bg-white"
+            className="w-full px-2 py-1.5 text-sm border-2 border-ink rounded focus:border-ink focus:ring-[3px] focus:ring-cloud-dark outline-none bg-white"
             placeholder={def.description || `Enter ${def.name}...`}
           />
         );
@@ -509,7 +509,7 @@ function MetricSelectionCard({
                 onChange={(e) => handleParamChange(def.name, e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-9 h-5 bg-gray-300 peer-focus:outline-none peer-focus:ring-1 peer-focus:ring-black rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-black" />
+              <div className="w-10 h-6 bg-stone-200 border-2 border-ink peer-focus-visible:outline-none peer-focus-visible:ring-[3px] peer-focus-visible:ring-cloud-dark rounded-full peer peer-checked:after:translate-x-4 after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-2 after:border-ink after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-pitch" />
             </div>
             <span className="text-sm text-gray-700">{def.description || def.name}</span>
           </label>
@@ -522,7 +522,7 @@ function MetricSelectionCard({
             type="text"
             value={val || ''}
             onChange={(e) => handleParamChange(def.name, e.target.value)}
-            className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:border-black focus:ring-1 focus:ring-black outline-none bg-white"
+            className="w-full px-2 py-1.5 text-sm border-2 border-ink rounded focus:border-ink focus:ring-[3px] focus:ring-cloud-dark outline-none bg-white"
             placeholder={def.description || `Enter ${def.name}...`}
           />
         );
@@ -530,7 +530,7 @@ function MetricSelectionCard({
   };
 
   return (
-    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 relative group">
+    <div className="rounded-xl border-2 border-ink bg-stone-50 p-4 relative group">
       <div className="absolute right-3 top-3 flex gap-1">
         <button
           type="button"
@@ -587,7 +587,7 @@ function CustomMetricCard({
   const targetLabel = def.target === 'step' ? `Step${def.step_name ? ` (${def.step_name})` : ''}` : 'Thread';
 
   return (
-    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 relative group">
+    <div className="rounded-xl border-2 border-ink bg-stone-50 p-4 relative group">
       <div className="absolute right-3 top-3 flex gap-1">
         <button
           type="button"
@@ -624,22 +624,22 @@ function CustomMetricCard({
       </div>
 
       <div className="flex flex-wrap gap-2 text-xs text-gray-600">
-        <span className="bg-white border border-gray-200 px-2 py-0.5 rounded">
+        <span className="bg-white border-2 border-ink px-2 py-0.5 rounded">
           Target: {targetLabel}
         </span>
         {def.operation && (
-          <span className="bg-white border border-gray-200 px-2 py-0.5 rounded">
+          <span className="bg-white border-2 border-ink px-2 py-0.5 rounded">
             {def.operation}({def.field})
           </span>
         )}
         {def.group_by && def.group_by !== 'none' && (
-          <span className="bg-white border border-gray-200 px-2 py-0.5 rounded">
+          <span className="bg-white border-2 border-ink px-2 py-0.5 rounded">
             Group: {def.group_by}
           </span>
         )}
         {/* visualisation badge — commented out for now */}
         {false && def.visualisation && (
-          <span className="bg-white border border-gray-200 px-2 py-0.5 rounded">
+          <span className="bg-white border-2 border-ink px-2 py-0.5 rounded">
             {def.visualisation}
           </span>
         )}

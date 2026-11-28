@@ -1,8 +1,21 @@
 import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
+import type { RulebookResults } from '../components/contracts/results';
+import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/contracts/generate';
 
 const GRAPHQL_ENDPOINT = '/graphql';
+
+/** GraphQL sends a missing optional field as null; the views treat it as absent. */
+export function withoutNulls<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => withoutNulls(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) if (item !== null) out[key] = withoutNulls(item);
+    return out as T;
+  }
+  return value;
+}
 
 // Patterns that indicate internal error details which should not reach users.
 const INTERNAL_ERROR_PATTERNS = [
@@ -484,6 +497,86 @@ class GraphQLClient {
 
     const data = await this.request<{ resolveActors: ActorInfo[] }>(query, { ids });
     return data.resolveActors;
+  }
+
+  /** What one rulebook version caught on real threads over the last `days` days. */
+  async getRulebookResults(name: string, version: number, days: number): Promise<RulebookResults> {
+    const query = `
+      query RulebookResults($name: String!, $version: Int, $days: Int) {
+        rulebookResults(name: $name, version: $version, days: $days) {
+          name
+          version
+          days
+          since
+          threads { total violated clean running failed }
+          rules { rule severity violations threads lastAt }
+          recent { threadId threadLabel stepName rule severity message at }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookResults: RulebookResults }>(query, { name, version, days });
+    return withoutNulls(data.rulebookResults);
+  }
+
+  /** Map and score the paths a set of finished threads took (nothing is saved). */
+  async getRulebookPaths(selectors: ThreadSelectors): Promise<PathsResult> {
+    const query = `
+      query RulebookPaths($selectors: RulebookThreadSelector!) {
+        rulebookPaths(selectors: $selectors) {
+          threadsMatched
+          threadsFinished
+          threadsActive
+          usualEnd
+          steps { name threads share }
+          paths { id steps threads share clean failing avgRetries endsOnUsualStep breaksLive score reasons examples }
+          rulebooks
+          processes
+          liveVersion
+          warnings
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookPaths: PathsResult }>(query, { selectors });
+    return withoutNulls(data.rulebookPaths);
+  }
+
+  /** Draft a rulebook from the paths that are right, backtested on the same threads (nothing is saved). */
+  async getRulebookDraft(input: {
+    name: string;
+    selectors: ThreadSelectors;
+    decisions: Record<string, Decision>;
+    privateKeys: string[];
+  }): Promise<DraftResult> {
+    const query = `
+      query RulebookDraft($input: RulebookDraftInput!) {
+        rulebookDraft(input: $input) {
+          name
+          source
+          compiled
+          rules { name description kind step trigger evidence }
+          suggestions { text soon }
+          basedOn { threads rightPaths rightThreads wrongPaths }
+          exists
+          backtest {
+            threadsEvaluated
+            wouldPass
+            wouldFail
+            baselineVersion
+            newViolations
+            examples {
+              threadId
+              status
+              wouldPass
+              added { step rule message severity }
+              unchanged { step rule message severity }
+            }
+          }
+        }
+      }
+    `;
+    const decisions = Object.entries(input.decisions).map(([pathId, decision]) => ({ pathId, decision }));
+    const data = await this.request<{ rulebookDraft: DraftResult }>(query, { input: { ...input, decisions } });
+    return withoutNulls(data.rulebookDraft);
   }
 
   async getThreads(options?: {

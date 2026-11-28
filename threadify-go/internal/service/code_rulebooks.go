@@ -305,13 +305,18 @@ func ruleThread(thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
 	if steps == nil {
 		steps = []rulebook.Step{}
 	}
+	startedAt := ""
+	if !thread.StartedAt.IsZero() {
+		startedAt = thread.StartedAt.UTC().Format(time.RFC3339Nano)
+	}
 	return rulebook.Thread{
-		ID:       thread.ID,
-		Contract: thread.ContractName,
-		Status:   string(thread.Status),
-		Refs:     thread.Refs,
-		Tags:     thread.Tags,
-		Steps:    steps,
+		ID:        thread.ID,
+		Contract:  thread.ContractName,
+		Status:    string(thread.Status),
+		StartedAt: startedAt,
+		Refs:      thread.Refs,
+		Tags:      thread.Tags,
+		Steps:     steps,
 	}
 }
 
@@ -386,6 +391,29 @@ func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *ruleboo
 		return nil, err
 	}
 	return rb.Evaluate(ctx, rulebook.Input{Trigger: rulebook.TriggerThreadEnd, Thread: ruleThread(thread, history)})
+}
+
+// EvaluateAfter runs a single `after` rule when its deadline expires.
+func (s *CodeRulebookService) EvaluateAfter(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	sourceRulebook, ruleName string,
+	triggerStep *rulebook.Step,
+	deadlineAt time.Time,
+) (*rulebook.Result, error) {
+	history, err := s.steps.List(ctx, thread.ID)
+	if err != nil {
+		return nil, err
+	}
+	return rb.Evaluate(ctx, rulebook.Input{
+		Trigger:        rulebook.TriggerAfter,
+		Step:           triggerStep,
+		RuleName:       ruleName,
+		SourceRulebook: sourceRulebook,
+		DeadlineAt:     deadlineAt.UTC().Format(time.RFC3339Nano),
+		Thread:         ruleThread(thread, history),
+	})
 }
 
 // ruleViolations turns verdicts that didn't pass into validation

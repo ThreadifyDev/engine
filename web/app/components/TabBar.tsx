@@ -24,7 +24,7 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
     const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     tabs?.[next]?.focus();
   }
-  return <div role="tablist" aria-label={label} className={`flex min-w-0 items-center gap-1 ${surface ? 'w-full overflow-x-auto rounded-xl border border-stone-200 bg-white p-1.5 shadow-sm' : ''} ${className}`}>
+  return <div role="tablist" aria-label={label} className={`flex min-w-0 items-center gap-1 ${surface ? 'w-full overflow-x-auto rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md' : ''} ${className}`}>
     {items.map((item, index) => <button
       key={item.value}
       type="button"
@@ -34,9 +34,9 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
       tabIndex={value === item.value ? 0 : -1}
       onClick={() => onChange(item.value)}
       onKeyDown={event => navigate(event, index)}
-      className={`inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium leading-5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${value === item.value
-        ? 'bg-stone-900 text-white shadow-sm'
-        : 'text-stone-500 hover:bg-stone-50 hover:text-stone-900'}`}
-    ><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${value === item.value ? 'bg-emerald-400' : 'bg-transparent'}`} />{item.label}</button>)}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border-[2.5px] px-4 py-2 text-sm font-extrabold leading-5 transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-cloud focus-visible:ring-offset-2 ${value === item.value
+        ? 'border-ink bg-sun text-ink shadow-sm'
+        : 'border-transparent text-stone-600 hover:border-ink hover:bg-cream hover:text-ink'}`}
+    ><span aria-hidden="true" className={`h-2 w-2 rounded-full border-2 ${value === item.value ? 'border-ink bg-coral' : 'border-transparent bg-transparent'}`} />{item.label}</button>)}
   </div>;
 }

@@ -163,8 +163,14 @@ imports are rejected on sync and publish.
 | `POST /v1/rulebooks/sync` | Compile-check and upload TS `source` + compiled JS as a `draft` by default (`publish: true` goes `live`), with optimistic `baseVersion` conflict detection (`409`) |
 | `POST /v1/rulebooks/:name/versions/:version/status` | Transition version status (`draft` → `testing` → `live` → `archived`). Publishing marks the previous live version `replaced`, which can go live again to roll back; the live version can't be archived |
 | `POST /v1/rulebooks/test` | Stateless backtest of unsynced compiled JS (plus local import `overrides`) against historical threads selected by contract, refs, step, tag, status, and date range |
-| `POST /v1/rulebooks/generate/paths` | Map the paths a set of finished threads took (same selectors as `/test`) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
-| `POST /v1/rulebooks/generate/draft` | Draft a rulebook (TypeScript `source` and CommonJS `compiled`) from the paths that are right, after every unsure path is decided in `decisions`, and backtest it on the same threads. Saves nothing: save it with `/sync` and `origin: "generated"` |
+
+The dashboard reads rulebook results and generates rulebooks through GraphQL (`POST /graphql`, needs `contract.read.*`). These queries save nothing:
+
+| Query | Purpose |
+| --- | --- |
+| `rulebookResults(name, version, days)` | What one version caught on real threads over the last `days` (default 30, up to 365): threads checked, split into broke a rule, finished clean and still running, plus how many ended failed; rules broken most; the 20 latest violations with thread IDs. Without `version`: the live version, otherwise the latest |
+| `rulebookPaths(selectors, thresholds)` | Map the paths a set of finished threads took (same selectors as `/test`, with `since`/`until` as RFC 3339 strings) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
+| `rulebookDraft(input)` | Draft a rulebook (TypeScript `source` and CommonJS `compiled`) from the paths that are right, after every unsure path is decided in `decisions` (`[{pathId, decision}]`), and backtest it on the same threads. Save it with `/sync` and `origin: "generated"` |
 
 The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-process
 (no Node.js required) and provides:

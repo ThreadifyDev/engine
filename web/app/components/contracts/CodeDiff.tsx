@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { collapseUnchanged, diffLines, diffStats, splitRows, type DiffLine, type Segment } from '~/components/contracts/diff';
 
-const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700';
+const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 /** A code line that wraps instead of scrolling, with wrapped parts hanging under the line's own indent. */
 function Code({ text }: { text: string }) {
@@ -73,7 +73,7 @@ export default function CodeDiff({ oldText, newText, oldLabel, newLabel }: {
       {summary}
 
       {/* Side by side */}
-      <div className="hidden overflow-hidden rounded-xl border border-stone-200 bg-white lg:block">
+      <div className="hidden overflow-hidden rounded-xl border-2 border-ink bg-white lg:block">
         <table className="w-full table-fixed border-collapse font-mono text-xs leading-5 text-stone-800">
           <caption className="sr-only">{oldLabel} compared with {newLabel}</caption>
           <colgroup><col className="w-12" /><col /><col className="w-12" /><col /></colgroup>
@@ -101,7 +101,7 @@ export default function CodeDiff({ oldText, newText, oldLabel, newLabel }: {
       </div>
 
       {/* One column on narrow screens */}
-      <div className="overflow-hidden rounded-xl border border-stone-200 bg-white lg:hidden">
+      <div className="overflow-hidden rounded-xl border-2 border-ink bg-white lg:hidden">
         <p className="border-b border-stone-200 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-700">
           <span className="text-red-700">−</span> {oldLabel} <span className="mx-1 text-stone-400">→</span> <span className="text-emerald-700">+</span> {newLabel}
         </p>

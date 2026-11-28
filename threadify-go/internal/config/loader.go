@@ -23,9 +23,7 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
-	if cfg.AI != nil {
-		cfg.AI.Agent.URL = expandEnv(cfg.AI.Agent.URL)
-	}
+	applyAIEnvironment(&cfg)
 	cfg.Classifier.BaseURL = expandEnv(cfg.Classifier.BaseURL)
 	cfg.Classifier.Model = expandEnv(cfg.Classifier.Model)
 
@@ -225,4 +223,55 @@ func applyLicenseSettings(cfg *Config) error {
 		*s.legacy = *s.value
 	}
 	return nil
+}
+
+// applyAIEnvironment expands $VAR:default placeholders in ai.* settings and
+// fills unset gateway fields from THREADIFY_AI_GATEWAY_* environment variables.
+// Auth defaults to "custom" so custom gateways never receive a Threadify license.
+func applyAIEnvironment(cfg *Config) {
+	envEnabled, hasEnvEnabled := os.LookupEnv("THREADIFY_AI_ENABLED")
+	envFields := []string{
+		"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL",
+		"THREADIFY_AI_GATEWAY_AUTH", "THREADIFY_AI_GATEWAY_API_KEY_ENV",
+		"THREADIFY_AI_GATEWAY_CA_FILE", "THREADIFY_AI_GATEWAY_CERT_FILE", "THREADIFY_AI_GATEWAY_KEY_FILE",
+	}
+	if cfg.AI == nil {
+		anyEnv := hasEnvEnabled
+		for _, name := range envFields {
+			if strings.TrimSpace(os.Getenv(name)) != "" {
+				anyEnv = true
+				break
+			}
+		}
+		if !anyEnv {
+			return
+		}
+		cfg.AI = &AIConfig{}
+	}
+	cfg.AI.Agent.URL = strings.TrimSpace(expandEnv(cfg.AI.Agent.URL))
+	bindings := []struct {
+		dst *string
+		env string
+	}{
+		{&cfg.AI.Gateway.BaseURL, "THREADIFY_AI_GATEWAY_URL"},
+		{&cfg.AI.Gateway.Model, "THREADIFY_AI_GATEWAY_MODEL"},
+		{&cfg.AI.Gateway.Auth, "THREADIFY_AI_GATEWAY_AUTH"},
+		{&cfg.AI.Gateway.APIKeyEnv, "THREADIFY_AI_GATEWAY_API_KEY_ENV"},
+		{&cfg.AI.Gateway.TLS.CAFile, "THREADIFY_AI_GATEWAY_CA_FILE"},
+		{&cfg.AI.Gateway.TLS.CertFile, "THREADIFY_AI_GATEWAY_CERT_FILE"},
+		{&cfg.AI.Gateway.TLS.KeyFile, "THREADIFY_AI_GATEWAY_KEY_FILE"},
+	}
+	for _, b := range bindings {
+		*b.dst = strings.TrimSpace(expandEnv(*b.dst))
+		if *b.dst == "" {
+			*b.dst = strings.TrimSpace(os.Getenv(b.env))
+		}
+	}
+	if cfg.AI.Enabled == nil && hasEnvEnabled {
+		v := strings.EqualFold(strings.TrimSpace(envEnabled), "true") || strings.TrimSpace(envEnabled) == "1"
+		cfg.AI.Enabled = &v
+	}
+	if cfg.AI.Gateway.BaseURL != "" && cfg.AI.Gateway.Auth == "" {
+		cfg.AI.Gateway.Auth = "custom"
+	}
 }

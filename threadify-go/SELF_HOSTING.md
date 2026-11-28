@@ -60,13 +60,13 @@ Open `http://localhost:8081` to use the bundled dashboard.
 Install the separate `threadify-cli` client from `ThreadifyDev/cli` for login and resource commands:
 
 ```sh
-threadify-cli config set api-url https://threadify.example.com
-threadify-cli login
-threadify-cli rule sync ./threadify/rulebooks/refunds.rulebook.ts
-threadify-cli profile-types create --file customers.yaml
+threadify config set api-url https://threadify.example.com
+threadify login
+threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
+threadify profile-types create --file customers.yaml
 ```
 
-Use `threadify-cli help` or the [CLI guide](docs/CLI.md) for API-key setup, explicit
+Use `threadify help` or the [CLI guide](docs/CLI.md) for API-key setup, explicit
 profiles, thread references, integrity verification and logout. Client commands
 connect to your Engine without starting the server. Browser login requires the
 bundled dashboard and the correct `server.browser_origin`.

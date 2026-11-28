@@ -33,14 +33,14 @@ export function TagInput({ tags, persistedTags = [], onChange, placeholder }: Ta
   };
 
   return (
-    <div className="w-full px-3 py-2 border border-gray-300 rounded focus-within:ring-1 focus-within:ring-black focus-within:border-black bg-white flex flex-wrap gap-2 items-center min-h-[42px]">
+    <div className="w-full px-3 py-2 border-2 border-ink rounded focus-within:ring-[3px] focus-within:ring-cloud-dark focus-within:border-ink bg-white flex flex-wrap gap-2 items-center min-h-[42px]">
       {tags.map(tag => {
         const isPersisted = persistedTags.includes(tag);
         return (
           <span 
             key={tag} 
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-sm font-mono ${
-              isPersisted ? 'bg-gray-100 text-gray-500 border border-gray-200' : 'bg-gray-900 text-white'
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-sm font-mono ${
+              isPersisted ? 'bg-gray-100 text-gray-500 border-2 border-ink/30' : 'bg-sun text-ink border-2 border-ink'
             }`}
           >
             {tag}

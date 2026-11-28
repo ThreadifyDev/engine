@@ -56,12 +56,12 @@ export function ParticipantsView({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => onServiceSelect?.(isSelected ? null : service)}
-                  className={`w-full rounded-md border p-3 text-left transition-all ${
+                  className={`w-full rounded-lg border-2 p-3 text-left transition-all ${
                     isSelected
-                      ? 'border-violet-400 bg-violet-50 ring-1 ring-violet-300'
+                      ? 'border-ink bg-violet-200 shadow-sm'
                       : selectedService
-                        ? 'border-gray-200 bg-gray-50 opacity-40 hover:opacity-70'
-                        : 'border-gray-200 bg-gray-50 hover:border-gray-300 hover:bg-gray-100'
+                        ? 'border-ink/30 bg-gray-50 opacity-40 hover:opacity-70'
+                        : 'border-ink/30 bg-white hover:border-ink hover:bg-sun-light'
                   }`}
                   title={isSelected ? 'Show all services' : `Show only steps from ${service}`}
                 >
@@ -89,7 +89,7 @@ export function ParticipantsView({
         ) : actorIds.size > 0 && resolvedActors ? (
           <div className="space-y-2">
             {resolvedActors.map(actor => (
-              <div key={actor.id} className="bg-gray-50 border border-gray-200 rounded-md p-3">
+              <div key={actor.id} className="bg-gray-50 border-2 border-ink rounded-md p-3">
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
                     <div className="font-medium text-sm text-gray-900">{actor.name}</div>
@@ -99,8 +99,8 @@ export function ParticipantsView({
                   </div>
                   <span className={`text-xs px-2 py-1 rounded-full ${
                     actor.type === 'user' 
-                      ? 'bg-blue-100 text-blue-700' 
-                      : 'bg-purple-100 text-purple-700'
+                      ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' 
+                      : 'bg-purple-200 text-ink ring-2 ring-inset ring-ink'
                   }`}>
                     {actor.type === 'user' ? 'User' : 'Service Account'}
                   </span>
@@ -115,9 +115,9 @@ export function ParticipantsView({
 
       {/* Step Count */}
       <div className="border-t border-gray-200 pt-6">
-        <div className="bg-gray-900 text-white p-4 rounded-md">
-          <div className="text-2xl font-semibold">{steps.length}</div>
-          <div className="text-sm text-gray-300">Total Steps</div>
+        <div className="rounded-xl border-[2.5px] border-ink bg-sun p-4 text-ink shadow-sm">
+          <div className="font-display text-3xl">{steps.length}</div>
+          <div className="text-sm font-bold text-ink/80">Total Steps</div>
         </div>
       </div>
     </div>

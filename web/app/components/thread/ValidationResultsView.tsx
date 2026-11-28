@@ -51,7 +51,7 @@ export function ValidationResultsView({
     return (
       <div className="flex flex-col items-center justify-center py-12">
         <Info className="w-16 h-16 text-gray-400 mb-4" />
-        <h3 className="text-lg font-semibold text-gray-900 mb-2">No Notifications</h3>
+        <h3 className="font-display text-xl text-ink mb-2">No Notifications</h3>
         <p className="text-sm text-gray-600">No validation notifications were returned for this run.</p>
       </div>
     );
@@ -85,21 +85,21 @@ export function ValidationResultsView({
                     bg: 'bg-red-50',
                     border: 'border-l-red-500',
                     icon: <XCircle className="w-4 h-4 text-red-600" />,
-                    badge: 'bg-red-100 text-red-700',
+                    badge: 'bg-red-200 text-ink ring-2 ring-inset ring-ink',
                   };
                 case 'warning':
                   return {
                     bg: 'bg-yellow-50',
                     border: 'border-l-yellow-500',
                     icon: <AlertTriangle className="w-4 h-4 text-yellow-600" />,
-                    badge: 'bg-yellow-100 text-yellow-700',
+                    badge: 'bg-yellow-200 text-ink ring-2 ring-inset ring-ink',
                   };
                 default:
                   return {
                     bg: 'bg-blue-50',
                     border: 'border-l-blue-500',
                     icon: <Info className="w-4 h-4 text-blue-600" />,
-                    badge: 'bg-blue-100 text-blue-700',
+                    badge: 'bg-blue-200 text-ink ring-2 ring-inset ring-ink',
                   };
               }
             };

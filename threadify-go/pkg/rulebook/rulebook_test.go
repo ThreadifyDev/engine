@@ -443,6 +443,110 @@ module.exports = rulebook("payments", [
 	}
 }
 
+func TestAfterRulesCompileDescribeAndEvaluate(t *testing.T) {
+	code := `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("sla", [
+  buildRule("Acknowledge within 5m", {
+    after: "5m",
+    severity: "major",
+    check({ thread, trigger, deadlineAt, violate }) {
+      if (trigger !== "after") violate("wrong trigger");
+      if (!thread.succeeded("ack")) {
+        violate("No ack by " + deadlineAt, { evidence: { startedAt: thread.startedAt } });
+      }
+    },
+  }),
+  buildRule("Fulfill within 1h30m of payment", {
+    after: { step: ["payment_captured", "invoice_paid"], wait: "1h30m" },
+    severity: "critical",
+    check({ thread, step, violate }) {
+      if (!thread.succeeded("fulfilled")) {
+        violate("Missing fulfillment after " + (step ? step.name : "unknown"));
+      }
+    },
+  }),
+  buildRule("Escalate failed payment", {
+    after: { step: "payment_captured", status: "failed", wait: "500ms" },
+    check({ thread, violate }) {
+      if (!thread.has("alert_sent")) violate("Failed payment was not escalated");
+    },
+  }),
+]);
+`
+	rb, err := Compile(code, DefaultLimits)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(rb.Rules) != 3 {
+		t.Fatalf("want 3 rules, got %d", len(rb.Rules))
+	}
+	if rb.Rules[0].After == nil || rb.Rules[0].After.Wait != "5m" || rb.Rules[0].After.WaitMs != 300000 || len(rb.Rules[0].After.Steps) != 0 {
+		t.Fatalf("rule 0 after = %+v", rb.Rules[0].After)
+	}
+	if rb.Rules[1].After == nil || rb.Rules[1].After.WaitMs != 5400000 || rb.Rules[1].After.StepStatus != "success" || !rb.Rules[1].After.MatchesStep("invoice_paid", "success") || rb.Rules[1].After.MatchesStep("invoice_paid", "failed") {
+		t.Fatalf("rule 1 after = %+v", rb.Rules[1].After)
+	}
+	if rb.Rules[2].After == nil || rb.Rules[2].After.WaitMs != 500 || !rb.Rules[2].After.MatchesStep("payment_captured", "failed") {
+		t.Fatalf("rule 2 after = %+v", rb.Rules[2].After)
+	}
+
+	// Thread-start after rule violates when `ack` is missing.
+	th := thread()
+	th.StartedAt = "2026-11-28T10:00:00Z"
+	res, err := rb.Evaluate(context.Background(), Input{
+		Trigger:    TriggerAfter,
+		RuleName:   "Acknowledge within 5m",
+		DeadlineAt: "2026-11-28T10:05:00Z",
+		Thread:     th,
+	})
+	if err != nil {
+		t.Fatalf("Evaluate thread-start after: %v", err)
+	}
+	if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated || !strings.Contains(res.Verdicts[0].Message, "2026-11-28T10:05:00Z") {
+		t.Fatalf("unexpected verdict: %+v", res.Verdicts)
+	}
+
+	// Step-based after rule sees the triggering step and passes once `fulfilled` succeeds.
+	pay := step("payment_captured", "success", nil)
+	res2, err := rb.Evaluate(context.Background(), Input{
+		Trigger:    TriggerAfter,
+		RuleName:   "Fulfill within 1h30m of payment",
+		Step:       pay,
+		DeadlineAt: "2026-11-28T11:30:00Z",
+		Thread:     thread(pay),
+	})
+	if err != nil || len(res2.Verdicts) != 1 || res2.Verdicts[0].Outcome != OutcomeViolated || !strings.Contains(res2.Verdicts[0].Message, "payment_captured") {
+		t.Fatalf("expected step-after violation, got err=%v verdicts=%+v", err, res2)
+	}
+
+	done := step("fulfilled", "success", nil)
+	res3, err := rb.Evaluate(context.Background(), Input{
+		Trigger:    TriggerAfter,
+		RuleName:   "Fulfill within 1h30m of payment",
+		Step:       pay,
+		DeadlineAt: "2026-11-28T11:30:00Z",
+		Thread:     thread(pay, done),
+	})
+	if err != nil || len(res3.Verdicts) != 1 || res3.Verdicts[0].Outcome != OutcomePassed {
+		t.Fatalf("expected step-after pass, got err=%v verdicts=%+v", err, res3)
+	}
+}
+
+func TestAfterRulesRejectInvalidSpecs(t *testing.T) {
+	bad := []string{
+		`const { rulebook, buildRule } = require("@threadify/rules"); module.exports = rulebook("a", [buildRule("r", { after: "10ms", check() {} })]);`,
+		`const { rulebook, buildRule } = require("@threadify/rules"); module.exports = rulebook("a", [buildRule("r", { after: "30d", check() {} })]);`,
+		`const { rulebook, buildRule } = require("@threadify/rules"); module.exports = rulebook("a", [buildRule("r", { after: "soon", check() {} })]);`,
+		`const { rulebook, buildRule } = require("@threadify/rules"); module.exports = rulebook("a", [buildRule("r", { after: { status: "failed", wait: "5m" }, check() {} })]);`,
+	}
+	for _, code := range bad {
+		if _, err := Compile(code, DefaultLimits); !errors.Is(err, ErrInvalidRulebook) {
+			t.Fatalf("expected invalid rulebook error for %s, got %v", code, err)
+		}
+	}
+}
+
 func BenchmarkEvaluate(b *testing.B) {
 	rb, err := Compile(refunds, DefaultLimits)
 	if err != nil {

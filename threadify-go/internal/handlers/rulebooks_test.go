@@ -194,8 +194,6 @@ func TestRulebookHandlerEndpoints(t *testing.T) {
 	r.POST("/v1/rulebooks/sync", h.SyncRulebook)
 	r.POST("/v1/rulebooks/:name/versions/:version/status", h.TransitionStatus)
 	r.POST("/v1/rulebooks/test", h.BacktestRulebook)
-	r.POST("/v1/rulebooks/generate/paths", h.GeneratePaths)
-	r.POST("/v1/rulebooks/generate/draft", h.GenerateDraft)
 
 	compiled := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("refunds", [
@@ -241,12 +239,6 @@ module.exports = rulebook("refunds", [
 	require.Equal(t, 200, do("GET", "/v1/rulebooks/refunds/versions", nil).Code)
 	require.Equal(t, 200, do("GET", "/v1/rulebooks/refunds/reach", nil).Code)
 
-	// Generating from threads needs enough finished threads to judge paths.
-	w = do("POST", "/v1/rulebooks/generate/paths", map[string]any{"selectors": map[string]any{"contract": "refunds"}})
-	require.Equal(t, 422, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "are needed to judge paths")
-	w = do("POST", "/v1/rulebooks/generate/draft", map[string]any{"name": "Not A Name"})
-	require.Equal(t, 400, w.Code, w.Body.String())
 
 	// Backtest
 	w = do("POST", "/v1/rulebooks/test", map[string]any{"compiled": compiled, "selectors": map[string]any{"limit": 10}})

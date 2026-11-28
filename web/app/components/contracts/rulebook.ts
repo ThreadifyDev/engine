@@ -1,3 +1,10 @@
+export type CodeRuleAfter = {
+  steps?: string[];
+  stepStatus?: string;
+  wait: string;
+  waitMs?: number;
+};
+
 /** A rule as the Engine describes a code rulebook version. */
 export type CodeRule = {
   name: string;
@@ -5,6 +12,7 @@ export type CodeRule = {
   on?: string[];
   before?: string[];
   atThreadEnd?: boolean;
+  after?: CodeRuleAfter;
   severity: string;
 };
 
@@ -27,6 +35,7 @@ export type RulebookVersion = {
   gitCommit?: string;
   publishedAt?: string;
   publishedBy?: string;
+  createdBy?: string;
   imports?: RulebookImport[];
   graph?: {
     format?: string;
@@ -57,7 +66,7 @@ export function codeRules(version: VersionData): CodeRule[] {
 export function rulebookSteps(version: VersionData): string[] {
   const names = new Set<string>();
   for (const rule of codeRules(version)) {
-    [...(rule.on ?? []), ...(rule.before ?? [])].forEach(name => names.add(name));
+    [...(rule.on ?? []), ...(rule.before ?? []), ...(rule.after?.steps ?? [])].forEach(name => names.add(name));
   }
   return [...names].sort();
 }
@@ -67,6 +76,13 @@ export function ruleTiming(rule: CodeRule): string {
   const parts: string[] = [];
   if (rule.on?.length) parts.push('When ' + rule.on.join(' or ') + ' lands');
   if (rule.before?.length) parts.push('Before ' + rule.before.join(' or ') + ' runs');
+  if (rule.after?.wait) {
+    if (rule.after.steps?.length) {
+      parts.push(`${rule.after.wait} after ${rule.after.steps.join(' or ')}`);
+    } else {
+      parts.push(`${rule.after.wait} after thread starts`);
+    }
+  }
   if (rule.atThreadEnd) parts.push('When the thread ends');
   return parts.join(' · ');
 }
@@ -144,4 +160,9 @@ export function comparedWith(versions: number[], version: number): number {
   const below = sorted.filter(v => v < version);
   if (below.length) return below[below.length - 1];
   return sorted.find(v => v > version) ?? version;
+}
+
+/** Opens a rulebook by name, at a version when one is given. */
+export function rulebookLink(name: string, version?: number) {
+  return '/u/rulebooks/by-name/' + encodeURIComponent(name) + (version ? `?version=${version}` : '');
 }

@@ -204,6 +204,9 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	notificationService.waitRepo = waitRepo
 	codeRulebooks := NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
 	notificationService.codeRulebooks = codeRulebooks
+	if timeoutMonitor != nil {
+		timeoutMonitor.SetRuleAfterHandler(notificationService.EvaluateCodeRulebookAfterTimeout)
+	}
 
 	scopeResolver := NewScopeResolver(b.cfg, b.threadRepo, b.logger)
 	var notificationConsumer *NotificationConsumer

@@ -355,6 +355,22 @@ class ApiClient {
     return this.request('/engine/settings/retention', { method: 'PUT', body: JSON.stringify({ thread_retention_days }) });
   }
 
+  getAISettings(): Promise<AISettings> {
+    return this.request('/engine/settings/ai');
+  }
+
+  saveAISettings(update: AISettingsUpdate): Promise<AISettings> {
+    return this.request('/engine/settings/ai', { method: 'PUT', body: JSON.stringify(update) });
+  }
+
+  resetAISettings(): Promise<AISettings> {
+    return this.request('/engine/settings/ai', { method: 'DELETE' });
+  }
+
+  testAIConnection(candidate?: AISettingsUpdate): Promise<AITestConnectionResult> {
+    return this.request('/engine/settings/ai/test', { method: 'POST', body: JSON.stringify(candidate ?? {}) });
+  }
+
   approveCLILogin(transaction_id: string, browser_token: string): Promise<{ status: string }> {
     return this.browserAuth('cli/approve', { method: 'POST', body: JSON.stringify({ transaction_id, browser_token }) });
   }
@@ -462,16 +478,6 @@ class ApiClient {
 
   async getContractVersion(id: string, version: string): Promise<any> {
     return this.request(`/contracts/${id}/versions/${version}`);
-  }
-
-  /** Map and score the paths a set of threads took (nothing is saved). */
-  async generateRulebookPaths(body: unknown): Promise<unknown> {
-    return this.request('/rulebooks/generate/paths', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  /** Draft a rulebook from the paths marked right, backtested on the same threads (nothing is saved). */
-  async generateRulebookDraft(body: unknown): Promise<unknown> {
-    return this.request('/rulebooks/generate/draft', { method: 'POST', body: JSON.stringify(body) });
   }
 
   /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
@@ -808,6 +814,69 @@ export interface EngineSettings {
   can_manage: boolean;
   thread_retention_days: number;
   endpoints: Record<string, string>;
+}
+
+export interface AITLSCertSummary {
+  subject?: string;
+  issuer?: string;
+  not_after?: string;
+  sha256?: string;
+}
+
+export interface AISettings {
+  enabled: boolean;
+  source: 'ui' | 'config' | 'unset';
+  agent_mode: 'local' | 'external' | 'none';
+  auth: 'custom' | 'threadify_license';
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_env?: string;
+  tls: {
+    has_ca_cert: boolean;
+    has_client_cert: boolean;
+    has_client_key: boolean;
+    mtls_configured: boolean;
+    using_files?: boolean;
+    ca_cert?: AITLSCertSummary;
+    client_cert?: AITLSCertSummary;
+  };
+  config_default: {
+    configured: boolean;
+    auth: 'custom' | 'threadify_license';
+    base_url?: string;
+    model?: string;
+    has_api_key: boolean;
+    mtls_configured: boolean;
+  };
+  can_manage: boolean;
+  updated_at?: string;
+}
+
+export interface AISettingsUpdate {
+  enabled?: boolean;
+  auth?: 'custom' | 'threadify_license';
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  ca_cert_pem?: string;
+  clear_ca_cert?: boolean;
+  client_cert_pem?: string;
+  client_key_pem?: string;
+  clear_client_tls?: boolean;
+}
+
+export interface AITestConnectionResult {
+  ok: boolean;
+  code?: string;
+  status_code?: number;
+  latency_ms: number;
+  auth: string;
+  mtls: boolean;
+  model?: string;
+  model_found?: boolean;
+  message: string;
 }
 
 export interface EngineUser {

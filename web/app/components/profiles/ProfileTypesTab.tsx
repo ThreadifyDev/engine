@@ -74,24 +74,24 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white px-6 py-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-[3px] border-ink bg-white px-6 py-5 shadow-md">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-600">{profileTypes.length}</span></h2>
+          <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{profileTypes.length}</span></h2>
           <p className="mt-1 text-sm text-stone-500">Define the entities and metrics tracked across your threads.</p>
         </div>
         <button
           onClick={() => setIsCreateModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-stone-700"
+          className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
         >
           <Plus className="h-4 w-4" /> New profile type
         </button>
       </div>
 
       {/* Content */}
-      <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         {isLoading ? (
           <div className="flex flex-col items-center p-12 text-center text-stone-500">
-            <div className="w-8 h-8 border-2 border-gray-300 border-t-black rounded-full animate-spin mb-3"></div>
+            <div className="w-8 h-8 border-[3px] border-ink/15 border-t-ink rounded-full animate-spin mb-3"></div>
             Loading profile types...
           </div>
         ) : error ? (
@@ -100,16 +100,16 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           </div>
         ) : profileTypes.length === 0 ? (
           <div className="flex flex-col items-center p-12 text-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50">
-              <Database className="h-7 w-7 text-emerald-700" />
+            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm">
+              <Database className="h-7 w-7 text-ink" strokeWidth={2.2} />
             </div>
-            <h3 className="mb-2 text-lg font-semibold text-stone-900">No profile types yet</h3>
+            <h3 className="font-display mb-2 text-xl text-ink">No profile types yet</h3>
             <p className="mx-auto mb-6 max-w-md text-sm text-stone-500">
               Create a profile type to start tracking entity metrics (like customers, couriers, or vendors) across your threads.
             </p>
             <button
               onClick={() => setIsCreateModalOpen(true)}
-              className="rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700"
+              className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
             >
               Create Your First Profile Type
             </button>
@@ -119,7 +119,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
             {profileTypes.map((pt) => (
               <div 
                 key={pt.id} 
-                className="group flex min-w-0 flex-col rounded-xl border border-stone-200 bg-white p-5 transition-all duration-200 hover:border-emerald-200 hover:shadow-md"
+                className="press group flex min-w-0 flex-col rounded-xl border-2 border-ink bg-white p-5 shadow-sm"
               >
                 <div className="flex justify-between items-start mb-3">
                   <h3 className="min-w-0 break-words text-base font-semibold text-stone-900">{pt.name}</h3>
@@ -127,14 +127,14 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                     <button
                       title="Duplicate"
                       onClick={() => handleDuplicate(pt)}
-                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
                     <button
                       title="Edit"
                       onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
-                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
@@ -150,7 +150,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
 
                 <div className="flex flex-wrap gap-1 mb-3">
                   {pt.type.map(t => (
-                    <code key={t} className="rounded-md border border-emerald-100 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] text-emerald-700">
+                    <code key={t} className="rounded-md border-2 border-ink bg-emerald-200 px-2 py-0.5 font-mono text-[11px] text-ink">
                       {t}
                     </code>
                   ))}
@@ -164,7 +164,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                     {pt.metrics.map((m, i) => {
                       if (m.custom_definition) {
                         return (
-                          <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-purple-50 text-purple-600 border border-purple-100 px-1.5 py-0.5 rounded group cursor-pointer hover:bg-purple-100 transition-colors"
+                          <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-purple-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded group cursor-pointer hover:bg-purple-100 transition-colors"
                             onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
                             title="Click to edit this metric"
                           >
@@ -175,7 +175,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                       }
                       const tmpl = metricsTemplates.find(t => t.id === m.template_id);
                       return (
-                        <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-50 text-blue-600 border border-blue-100 px-1.5 py-0.5 rounded">
+                        <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
                           <Settings className="w-2.5 h-2.5" />
                           {tmpl?.metrics_name ?? m.template_id}
                         </span>
@@ -227,23 +227,23 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
       {/* Delete/Archive Confirmation Modal */}
       {deleteData && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 text-center shadow-xl">
-            <div className="w-12 h-12 rounded-full bg-red-100 mx-auto flex items-center justify-center mb-4">
-              <Trash2 className="w-6 h-6 text-red-600" />
+          <div className="w-full max-w-sm rounded-2xl border-[3px] border-ink bg-white p-6 text-center shadow-xl">
+            <div className="w-12 h-12 rounded-full border-[2.5px] border-ink bg-coral-light mx-auto flex items-center justify-center mb-4 shadow-sm">
+              <Trash2 className="w-6 h-6 text-ink" strokeWidth={2.4} />
             </div>
-            <h3 className="text-lg font-bold text-gray-900 mb-2">Archive Profile Type?</h3>
+            <h3 className="font-display text-xl text-ink mb-2">Archive Profile Type?</h3>
             <p className="text-sm text-gray-500 mb-6">
               Are you sure you want to archive <strong>{deleteData.name}</strong>? This will stop tracking new profiles of this type, but existing data will be preserved.
             </p>
             {deleteError && (
-              <div className="mb-4 p-3 bg-red-50 text-red-600 text-sm rounded border border-red-100 text-left">
+              <div className="mb-4 p-3 bg-red-50 text-red-600 text-sm rounded border-2 border-ink text-left">
                 {deleteError}
               </div>
             )}
             <div className="flex gap-3 justify-center">
               <button
                 onClick={() => { setDeleteData(null); setDeleteError(null); }}
-                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded hover:bg-gray-50 transition-colors"
+                className="px-4 py-2 text-sm font-extrabold text-ink bg-white border-2 border-ink rounded hover:bg-gray-50 transition-colors shadow-sm press"
                 disabled={isDeleting}
               >
                 Cancel
@@ -251,9 +251,9 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
               <button
                 onClick={handleDelete}
                 disabled={isDeleting}
-                className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded hover:bg-red-700 disabled:opacity-50 transition-colors flex items-center gap-2"
+                className="press px-4 py-2 text-sm font-extrabold text-ink bg-coral rounded-lg border-[2.5px] border-ink shadow-sm disabled:opacity-50 flex items-center gap-2"
               >
-                {isDeleting && <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
+                {isDeleting && <div className="w-3.5 h-3.5 border-2 border-ink/30 border-t-ink rounded-full animate-spin" />}
                 Archive Profile Type
               </button>
             </div>

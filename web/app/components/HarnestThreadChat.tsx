@@ -285,7 +285,7 @@ export default function HarnestThreadChat() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search conversations"
-            className="w-full rounded-lg border border-gray-200 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-100"
+            className="w-full rounded-lg border-2 border-ink bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
           />
         </div>
       </div>
@@ -298,7 +298,7 @@ export default function HarnestThreadChat() {
           filteredSessions.map((session) => (
             <div
               key={session.id}
-              className={`group mb-1 flex items-center rounded-lg ${session.id === sessionId ? 'bg-gray-900 text-white' : 'text-gray-700 hover:bg-gray-100'}`}
+              className={`group mb-1 flex items-center rounded-lg ${session.id === sessionId ? 'border-2 border-ink bg-sun text-ink shadow-sm' : 'border-2 border-transparent text-gray-700 hover:border-ink hover:bg-sun-light'}`}
             >
               <button
                 onClick={() => void openSession(session.id)}
@@ -331,7 +331,7 @@ export default function HarnestThreadChat() {
         <div className="border-b border-gray-200 p-3">
           <button
             onClick={startNewSession}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-gray-900 px-3 py-2.5 text-sm font-medium text-white hover:bg-gray-800"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-pitch px-3 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
           >
             <Plus className="h-4 w-4" /> New conversation
           </button>
@@ -346,7 +346,7 @@ export default function HarnestThreadChat() {
             onClick={() => setIsMobileSessionsOpen(false)}
             aria-label="Close conversations"
           />
-          <aside className="relative z-10 flex h-full w-[min(20rem,88vw)] flex-col bg-white shadow-xl">
+          <aside className="relative z-10 flex h-full w-[min(20rem,88vw)] flex-col border-r-[3px] border-ink bg-white">
             <div className="flex items-center justify-between border-b border-gray-200 p-3">
               <span className="text-sm font-semibold text-gray-900">Conversations</span>
               <button
@@ -360,7 +360,7 @@ export default function HarnestThreadChat() {
             <div className="border-b border-gray-200 p-3">
               <button
                 onClick={startNewSession}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-gray-900 px-3 py-2.5 text-sm font-medium text-white"
+                className="press flex w-full items-center justify-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-3 py-2.5 text-sm font-extrabold text-ink shadow-sm"
               >
                 <Plus className="h-4 w-4" /> New conversation
               </button>
@@ -374,7 +374,7 @@ export default function HarnestThreadChat() {
         <header className="flex items-center gap-3 border-b border-gray-200 bg-white px-3 py-3 sm:px-5">
           <button
             onClick={() => setIsMobileSessionsOpen(true)}
-            className="rounded-lg border border-gray-200 p-2 text-gray-600 hover:bg-gray-50 lg:hidden"
+            className="rounded-lg border-2 border-ink p-2 text-ink hover:bg-gray-50 lg:hidden shadow-sm press"
             aria-label="Open conversations"
           >
             <Menu className="h-4 w-4" />
@@ -394,7 +394,7 @@ export default function HarnestThreadChat() {
               <ChevronDown className="h-4 w-4" />
             </button>
             {isSessionMenuOpen && (
-              <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border border-gray-200 bg-white p-1 shadow-lg">
+              <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-lg border-2 border-ink bg-white p-1 shadow-lg">
                 <button onClick={startNewSession} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-gray-50">
                   <Plus className="h-4 w-4" /> New conversation
                 </button>
@@ -407,7 +407,7 @@ export default function HarnestThreadChat() {
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
             {messages.length === 0 && (
               <div className="flex min-h-[22rem] flex-col items-center justify-center px-4 text-center">
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
+                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-200 text-ink ring-2 ring-inset ring-ink">
                   <Bot className="h-6 w-6" />
                 </div>
                 <h2 className="text-lg font-semibold text-gray-900">Ask your execution data</h2>
@@ -423,15 +423,15 @@ export default function HarnestThreadChat() {
                 className={`flex gap-3 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 {message.role === 'assistant' && (
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-700">
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-200 text-ink ring-2 ring-inset ring-ink">
                     <Bot className="h-4 w-4" />
                   </div>
                 )}
-                <div className={`min-w-0 max-w-[88%] sm:max-w-[80%] ${message.role === 'user' ? 'rounded-2xl rounded-br-md bg-gray-900 px-4 py-2.5 text-white' : 'text-gray-800'}`}>
+                <div className={`min-w-0 max-w-[88%] sm:max-w-[80%] ${message.role === 'user' ? 'rounded-2xl rounded-br-md border-2 border-ink bg-sun-light px-4 py-2.5 text-ink shadow-sm' : 'text-gray-800'}`}>
                   {message.tools && message.tools.length > 0 && (
                     <div className="mb-3 flex flex-wrap gap-2">
                       {message.tools.map((tool) => (
-                        <span key={tool.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-medium text-violet-700">
+                        <span key={tool.id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border-2 border-ink bg-violet-200 px-2.5 py-1 text-xs font-medium text-ink">
                           {tool.status === 'completed' ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           <Wrench className="h-3 w-3" />
                           <span className="truncate">{tool.name}</span>
@@ -467,11 +467,11 @@ export default function HarnestThreadChat() {
         <div className="border-t border-gray-200 bg-white p-3 sm:p-5">
           <div className="mx-auto max-w-3xl">
             {error && (
-              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div className="mb-3 rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">
                 {error}
               </div>
             )}
-            <form onSubmit={submit} className="flex items-end gap-2 rounded-2xl border border-gray-300 bg-white p-2 shadow-sm focus-within:border-gray-500 focus-within:ring-2 focus-within:ring-gray-100">
+            <form onSubmit={submit} className="flex items-end gap-2 rounded-2xl border-[3px] border-ink bg-white p-2 shadow-md focus-within:border-ink focus-within:ring-[3px] focus-within:ring-cloud-dark">
               <textarea
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
@@ -483,7 +483,7 @@ export default function HarnestThreadChat() {
               <button
                 type="submit"
                 disabled={!input.trim() || isSending}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-900 text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-pitch text-ink disabled:cursor-not-allowed disabled:opacity-40 border-[2.5px] border-ink shadow-sm press"
                 aria-label="Send message"
               >
                 {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

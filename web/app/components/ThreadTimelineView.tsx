@@ -67,15 +67,15 @@ const getStatusIcon = (status: string) => {
 const getStatusBadge = (status: string) => {
   switch (status) {
     case 'success':
-      return 'bg-green-100 text-green-700 border border-green-200';
+      return 'bg-green-200 text-ink border-2 border-ink';
     case 'failed':
-      return 'bg-red-100 text-red-700 border border-red-200';
+      return 'bg-red-200 text-ink border-2 border-ink';
     case 'violated':
-      return 'bg-orange-100 text-orange-700 border border-orange-200';
+      return 'bg-orange-200 text-ink border-2 border-ink';
     case 'in_progress':
-      return 'bg-blue-100 text-blue-700 border border-blue-200';
+      return 'bg-blue-200 text-ink border-2 border-ink';
     default:
-      return 'bg-yellow-100 text-yellow-700 border border-yellow-200';
+      return 'bg-yellow-200 text-ink border-2 border-ink';
   }
 };
 
@@ -105,13 +105,13 @@ function SubStepItem({ subStep }: { subStep: GraphQLSubStep }) {
         <div className="mt-1.5 ml-6">
           <button
             onClick={() => setShowPayload(!showPayload)}
-            className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1"
+            className="text-xs font-extrabold text-pitch-dark hover:text-ink flex items-center gap-1"
           >
             {showPayload ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
             Context
           </button>
           {showPayload && (
-            <pre className="mt-1.5 p-2 bg-gray-50 rounded text-xs overflow-x-auto max-h-32 border border-gray-200">
+            <pre className="mt-1.5 p-2 bg-gray-50 rounded text-xs overflow-x-auto max-h-32 border-2 border-ink">
               {typeof subStep.payload === 'string' 
                 ? JSON.stringify(JSON.parse(subStep.payload), null, 2)
                 : JSON.stringify(subStep.payload, null, 2)
@@ -140,7 +140,7 @@ function StepCard({ step, onClick }: { step: StepStateInfo; onClick: () => void 
       <div className="ml-6">
         <div
           onClick={onClick}
-          className="bg-white rounded-md border border-gray-200 hover:border-blue-400 hover:shadow-sm transition-all cursor-pointer p-3"
+          className="press bg-white rounded-lg border-2 border-ink shadow-sm cursor-pointer p-3"
         >
           {/* Main row */}
           <div className="flex items-center gap-3">
@@ -196,7 +196,7 @@ function StepCard({ step, onClick }: { step: StepStateInfo; onClick: () => void 
 
         {/* Expanded Sub-Steps */}
         {expanded && hasSubSteps && (
-          <div className="mt-2 ml-8 bg-gray-50 rounded-md border border-gray-200 p-3">
+          <div className="mt-2 ml-8 bg-gray-50 rounded-md border-2 border-ink p-3">
             <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
               Sub-Steps
             </div>
@@ -221,10 +221,10 @@ function ServiceGroup({ group, onStepClick }: { group: ServiceGroup; onStepClick
       {/* Service Header */}
       <button
         onClick={() => setCollapsed(!collapsed)}
-        className="w-full flex items-center gap-2 px-3 py-2 rounded-md border hover:shadow-sm transition-all mb-2"
+        className="press w-full flex items-center gap-2 px-3 py-2 rounded-lg border-2 shadow-sm mb-2"
         style={{ 
           backgroundColor: serviceColor.bg,
-          borderColor: serviceColor.border,
+          borderColor: '#1B1B2F',
         }}
       >
         {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -325,14 +325,14 @@ export default function ThreadTimelineView({ steps, onStepClick, threadStatus }:
               )}
               
               {/* Status Label */}
-              <div className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+              <div className={`px-2.5 py-1 rounded-full text-xs font-extrabold ${
                 threadStatus === 'active' 
-                  ? 'bg-blue-100 text-blue-700 border border-blue-200' 
+                  ? 'bg-blue-200 text-ink border-2 border-ink' 
                   : threadStatus === 'completed'
-                  ? 'bg-green-100 text-green-700 border border-green-200'
+                  ? 'bg-green-200 text-ink border-2 border-ink'
                   : threadStatus === 'cancelled'
-                  ? 'bg-gray-100 text-gray-700 border border-gray-200'
-                  : 'bg-yellow-100 text-yellow-700 border border-yellow-200'
+                  ? 'bg-gray-100 text-ink border-2 border-ink'
+                  : 'bg-yellow-200 text-ink border-2 border-ink'
               }`}>
                 {threadStatus === 'active' && 'Active - Waiting for next step'}
                 {threadStatus === 'completed' && 'Thread Completed'}

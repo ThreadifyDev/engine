@@ -57,3 +57,42 @@ func TestValidationActivityPopulatesNotificationProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteThreadValidationsParsesTypedValues(t *testing.T) {
+	event := StreamEvent{Data: map[string]string{
+		"validationID":         "val-1",
+		"threadID":             "thread-1",
+		"stepID":               "dispatch:k1",
+		"stepName":             "dispatch",
+		"idempotencyKey":       "k1",
+		"timestamp":            "2026-11-28T00:00:00Z",
+		"validations":          `[{"Type":"critical","Message":"Blocked","Rule":"Sanctions"}]`,
+		"overallStatus":        "violated",
+		"hasCriticalViolation": "true",
+		"criticalCount":        "1",
+		"warningCount":         "2",
+		"minorCount":           "0",
+		"infoCount":            "0",
+		"totalValidations":     "3",
+	}}
+	calls := 0
+	db := notificationArchiveDB{exec: func(query string, args []any) (pgconn.CommandTag, error) {
+		calls++
+		require.Contains(t, query, "INSERT INTO thread_validations")
+		require.Len(t, args, 14)
+		require.Equal(t, "val-1", args[0])
+		require.Equal(t, "thread-1", args[1])
+		require.Equal(t, "dispatch:k1", args[2])
+		require.Equal(t, "violated", args[7])
+		require.Equal(t, true, args[8])
+		require.Equal(t, 1, args[9])
+		require.Equal(t, 2, args[10])
+		require.Equal(t, 0, args[11])
+		require.Equal(t, 0, args[12])
+		require.Equal(t, 3, args[13])
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}}
+	err := NewPostgresWriter(db, zap.NewNop()).WriteThreadValidations(context.Background(), []StreamEvent{event})
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+}

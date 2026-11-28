@@ -284,6 +284,66 @@ func (s *RulebookAPIService) GetReach(ctx context.Context, companyID, name strin
 	return 200, reach
 }
 
+// RulebookResultsReader counts what a rulebook version caught on real threads.
+// *postgres.BacktestRepository satisfies it.
+type RulebookResultsReader interface {
+	VersionResults(ctx context.Context, companyID, name string, version int, since time.Time, recent int) (*postgres.RulebookResults, error)
+}
+
+// RulebookResultsResponse is what the rulebookResults GraphQL query returns.
+type RulebookResultsResponse struct {
+	Name    string    `json:"name"`
+	Version int       `json:"version"`
+	Days    int       `json:"days"`
+	Since   time.Time `json:"since"`
+	*postgres.RulebookResults
+}
+
+// GetResults returns what one version caught over the last `days` days:
+// threads checked, how they turned out, rules broken most, and the latest
+// violations. Without a version it reports the live one, else the latest.
+func (s *RulebookAPIService) GetResults(ctx context.Context, companyID, name string, version *int, days int, now time.Time) (int, any) {
+	reader, ok := s.backtest.(RulebookResultsReader)
+	if !ok || reader == nil {
+		return 503, map[string]string{"message": "Results need the Engine's PostgreSQL store"}
+	}
+	if days <= 0 {
+		days = 30
+	}
+	if days > 365 {
+		return 400, map[string]string{"message": "days must be between 1 and 365"}
+	}
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	var ver *domain.ContractVersion
+	switch {
+	case version != nil && *version > 0:
+		ver, err = s.store.GetVersion(ctx, contract.ID, *version)
+	case contract.LiveVersion != nil && *contract.LiveVersion > 0:
+		ver, err = s.store.GetVersion(ctx, contract.ID, *contract.LiveVersion)
+	default:
+		ver, err = s.store.GetLatestVersion(ctx, contract.ID)
+	}
+	if err != nil || ver == nil {
+		if err == nil || errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": "Rulebook version not found"}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook version"}
+	}
+	since := now.UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	results, err := reader.VersionResults(ctx, companyID, contract.Name, ver.Version, since, 20)
+	if err != nil {
+		s.logger.Error("rulebook results failed", zap.String("rulebook", contract.Name), zap.Int("version", ver.Version), zap.Error(err))
+		return 500, map[string]string{"message": "Failed to load rulebook results"}
+	}
+	return 200, RulebookResultsResponse{Name: contract.Name, Version: ver.Version, Days: days, Since: since, RulebookResults: results}
+}
+
 // SyncRulebook uploads a compiled + authored rulebook as a new draft version (or live when publish=true).
 func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyID, actorID string, req SyncRulebookRequest) (int, any) {
 	if strings.TrimSpace(req.Compiled) == "" {
@@ -645,7 +705,17 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 		baselineVer = &v
 	}
 
-	threads, err := s.backtest.QueryThreads(ctx, companyID, req.Selectors)
+	sel := req.Selectors
+	if sel.Contract == "*" {
+		sel.Contract = ""
+	} else if sel.Contract == "" && len(sel.Refs) == 0 && sel.Step == "" && sel.Tag == "" && candidate.Name != "" {
+		// Default to the rulebook's own contract so backtesting doesn't pull in
+		// threads belonging to unrelated contracts. Pass contract="*" (or any
+		// explicit ref/step/tag selector) to evaluate across all contracts.
+		sel.Contract = candidate.Name
+	}
+
+	threads, err := s.backtest.QueryThreads(ctx, companyID, sel)
 	if err != nil {
 		s.logger.Error("backtest thread query failed", zap.Error(err))
 		return 500, map[string]string{"message": "Failed to query threads for backtest"}
@@ -849,6 +919,13 @@ func replayThread(ctx context.Context, bundle *rulebook.Bundle, item postgres.Ba
 			})
 		}
 	}
+
+	afterViolations, err := replayAfterRules(ctx, bundle, item, privateKeys, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	violations = append(violations, afterViolations...)
+
 	if item.Thread.Status == domain.ThreadStatusCompleted || item.Thread.Status == domain.ThreadStatusCancelled {
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:     rulebook.TriggerThreadEnd,
@@ -864,6 +941,128 @@ func replayThread(ctx context.Context, bundle *rulebook.Bundle, item postgres.Ba
 			}
 			violations = append(violations, BacktestViolation{
 				Step:           "thread_end",
+				Rule:           v.Rule,
+				SourceRulebook: v.SourceRulebook,
+				SourceVersion:  v.SourceVersion,
+				Severity:       v.Severity,
+				Outcome:        v.Outcome,
+				Message:        v.Message,
+				Evidence:       v.Evidence,
+			})
+		}
+	}
+	return violations, nil
+}
+
+func parseStepTimestamp(raw string) (time.Time, bool) {
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t.UTC(), true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+// replayAfterRules deterministically evaluates time-based `after` rules against
+// a historical thread by reconstructing the exact step log as of each deadline.
+func replayAfterRules(
+	ctx context.Context,
+	bundle *rulebook.Bundle,
+	item postgres.BacktestThreadData,
+	privateKeys []string,
+	now time.Time,
+) ([]BacktestViolation, error) {
+	type scheduledCheck struct {
+		sourceRulebook string
+		rule           rulebook.Rule
+		triggerStep    *rulebook.Step
+		deadline       time.Time
+		stepLabel      string
+	}
+	var checks []scheduledCheck
+	for _, m := range bundle.Members {
+		if m.Rulebook == nil {
+			continue
+		}
+		for _, rule := range m.Rulebook.Rules {
+			if rule.After == nil || rule.After.WaitDuration() <= 0 {
+				continue
+			}
+			wait := rule.After.WaitDuration()
+			if len(rule.After.Steps) == 0 {
+				if item.Thread.StartedAt.IsZero() {
+					continue
+				}
+				checks = append(checks, scheduledCheck{
+					sourceRulebook: m.Rulebook.Name,
+					rule:           rule,
+					deadline:       item.Thread.StartedAt.UTC().Add(wait),
+					stepLabel:      "after:" + rule.After.Wait,
+				})
+				continue
+			}
+			for i := range item.Steps {
+				st := item.Steps[i]
+				if !rule.After.MatchesStep(st.Name, st.Status) {
+					continue
+				}
+				stepAt, ok := parseStepTimestamp(st.At)
+				if !ok {
+					continue
+				}
+				stepCopy := st
+				checks = append(checks, scheduledCheck{
+					sourceRulebook: m.Rulebook.Name,
+					rule:           rule,
+					triggerStep:    &stepCopy,
+					deadline:       stepAt.Add(wait),
+					stepLabel:      st.Name,
+				})
+			}
+		}
+	}
+	if len(checks) == 0 {
+		return nil, nil
+	}
+
+	var violations []BacktestViolation
+	for _, chk := range checks {
+		// Thread ended before the timer expired: timer would have been cancelled.
+		if item.Thread.CompletedAt != nil && item.Thread.CompletedAt.UTC().Before(chk.deadline) {
+			continue
+		}
+		// Active thread whose deadline is still in the future: hasn't fired yet.
+		if item.Thread.CompletedAt == nil && chk.deadline.After(now) {
+			continue
+		}
+		snapshotSteps := make([]rulebook.Step, 0, len(item.Steps))
+		for _, st := range item.Steps {
+			if stepAt, ok := parseStepTimestamp(st.At); ok && !stepAt.After(chk.deadline) {
+				snapshotSteps = append(snapshotSteps, st)
+			}
+		}
+		res, err := bundle.Evaluate(ctx, rulebook.Input{
+			Trigger:        rulebook.TriggerAfter,
+			Step:           chk.triggerStep,
+			RuleName:       chk.rule.Name,
+			SourceRulebook: chk.sourceRulebook,
+			DeadlineAt:     chk.deadline.UTC().Format(time.RFC3339Nano),
+			Thread:         ruleThread(item.Thread, snapshotSteps),
+			PrivateKeys:    privateKeys,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range res.Verdicts {
+			if v.Outcome == rulebook.OutcomePassed {
+				continue
+			}
+			violations = append(violations, BacktestViolation{
+				Step:           chk.stepLabel,
 				Rule:           v.Rule,
 				SourceRulebook: v.SourceRulebook,
 				SourceVersion:  v.SourceVersion,

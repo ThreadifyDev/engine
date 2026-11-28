@@ -225,29 +225,15 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_step_key VARCHAR(512) NOT NULL DEFAULT '';
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0;
 
-	-- Migrate owner_id foreign key from users to service_accounts
-	DO $$ 
+	-- threads.owner_id is polymorphic (either service_accounts.id or users.id,
+	-- matching thread_access.user_id), so drop legacy single-table FK constraints.
+	DO $$
 	BEGIN
-		-- Drop old constraint if it exists (references users)
 		IF EXISTS (
-			SELECT 1 FROM pg_constraint 
+			SELECT 1 FROM pg_constraint
 			WHERE conname = 'threads_owner_id_fkey'
-			AND confrelid = 'users'::regclass
 		) THEN
 			ALTER TABLE threads DROP CONSTRAINT threads_owner_id_fkey;
-		END IF;
-		
-		-- Add new constraint if it doesn't exist (references service_accounts)
-		-- IMPORTANT: to_regclass returns NULL if the table doesn't exist yet, avoiding errors on fresh DBs.
-		IF to_regclass('public.service_accounts') IS NOT NULL THEN
-			IF NOT EXISTS (
-				SELECT 1 FROM pg_constraint 
-				WHERE conname = 'threads_owner_id_fkey'
-				AND confrelid = to_regclass('public.service_accounts')
-			) THEN
-				ALTER TABLE threads ADD CONSTRAINT threads_owner_id_fkey 
-					FOREIGN KEY (owner_id) REFERENCES service_accounts(id) ON DELETE SET NULL;
-			END IF;
 		END IF;
 	END $$;
 
@@ -935,19 +921,14 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 	);
 
-	-- Ensure threads.owner_id references service_accounts when possible.
-	-- (threads table may be created before service_accounts on fresh DB init)
+	-- Drop legacy single-table threads_owner_id_fkey if still present (owner_id may be a user or service account).
 	DO $$
 	BEGIN
-		IF to_regclass('public.threads') IS NOT NULL AND to_regclass('public.service_accounts') IS NOT NULL THEN
-			IF NOT EXISTS (
-				SELECT 1 FROM pg_constraint
-				WHERE conname = 'threads_owner_id_fkey'
-				AND confrelid = to_regclass('public.service_accounts')
-			) THEN
-				ALTER TABLE threads ADD CONSTRAINT threads_owner_id_fkey
-					FOREIGN KEY (owner_id) REFERENCES service_accounts(id) ON DELETE SET NULL;
-			END IF;
+		IF to_regclass('public.threads') IS NOT NULL AND EXISTS (
+			SELECT 1 FROM pg_constraint
+			WHERE conname = 'threads_owner_id_fkey'
+		) THEN
+			ALTER TABLE threads DROP CONSTRAINT threads_owner_id_fkey;
 		END IF;
 	END $$;
 

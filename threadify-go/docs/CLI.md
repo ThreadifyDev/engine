@@ -8,9 +8,9 @@ See [the CLI guide](../../threadify-cli/README.md) in a source checkout, or the
 The Engine binary runs the server. The client-only binary is `threadify-cli`:
 
 ```sh
-threadify-cli config set api-url https://threadify.example.com
-threadify-cli login
-threadify-cli contracts create --file contract.feature
+threadify config set api-url https://threadify.example.com
+threadify login
+threadify contracts create --file contract.feature
 ```
 
 The Engine retains `/auth/cli/*`, profile management, contracts, GraphQL and

@@ -14,8 +14,8 @@ interface ProfileTabProps {
 export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmit }: ProfileTabProps) {
   return (
     <form key="profile-tab" onSubmit={onSubmit} className="space-y-5">
-      <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-        <h3 className="mb-6 border-b border-stone-100 pb-5 text-lg font-semibold tracking-tight text-stone-900">Personal Information</h3>
+      <div className="rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+        <h3 className="font-display mb-6 border-b border-stone-100 pb-5 text-xl text-ink">Personal Information</h3>
 
         <div className="grid gap-5 md:grid-cols-2">
           <div>
@@ -26,7 +26,7 @@ export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmi
               type="email"
               value={user?.email || ''}
               disabled
-              className="w-full cursor-not-allowed rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-500"
+              className="w-full cursor-not-allowed rounded-lg border-2 border-ink bg-stone-50 px-4 py-3 text-sm text-stone-500"
             />
             <p className="text-sm text-gray-600 mt-1">
               Email cannot be changed
@@ -42,7 +42,7 @@ export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmi
               required
               value={profileForm.full_name}
               onChange={(e) => setProfileForm({ ...profileForm, full_name: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             />
           </div>
 
@@ -55,7 +55,7 @@ export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmi
               required
               value={profileForm.job_role}
               onChange={(e) => setProfileForm({ ...profileForm, job_role: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             />
           </div>
         </div>
@@ -64,7 +64,7 @@ export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmi
       <button
         type="submit"
         disabled={loading}
-        className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-lg bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
       >
         {loading ? 'Saving...' : 'Save changes'}
       </button>

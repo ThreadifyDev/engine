@@ -64,12 +64,50 @@ func TestChildEnvironmentUsesEngineAuthority(t *testing.T) {
 	t.Setenv("THREADIFY_ENGINE_URL", "http://wrong")
 	t.Setenv("HARNEST_DATABASE_URL", "shared")
 	t.Setenv("THREADIFY_API_KEY", "service")
-	env := strings.Join(childEnvironment(Options{EngineURL: "http://127.0.0.1:1234", ConfigPath: "/config.yaml"}), "\n")
+	env := strings.Join(childEnvironment(Options{EngineURL: "http://127.0.0.1:1234", ConfigPath: "/config.yaml"}, "/config.yaml", nil), "\n")
 	if strings.Contains(env, "http://wrong") || strings.Contains(env, "HARNEST_DATABASE_URL=") || strings.Contains(env, "THREADIFY_API_KEY=") {
 		t.Fatal("inherited shared authority")
 	}
 	if !strings.Contains(env, "THREADIFY_GRAPHQL_URL=http://127.0.0.1:1234/graphql") {
 		t.Fatal("missing local GraphQL URL")
+	}
+}
+
+func TestPrepareGatewayConfigWritesMTLSAndIsolatesSecrets(t *testing.T) {
+	work := t.TempDir()
+	cfgPath, extraEnv, err := prepareGatewayConfig(work, Options{
+		Gateway: &GatewayConfig{
+			Enabled:       true,
+			Auth:          "custom",
+			BaseURL:       "https://gw.internal.test/v1/",
+			Model:         "org/model",
+			APIKey:        "top-secret-byom-key",
+			CACertPEM:     "---CA---",
+			ClientCertPEM: "---CERT---",
+			ClientKeyPEM:  "---KEY---",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "top-secret-byom-key") {
+		t.Fatal("API key must never be written to runtime YAML")
+	}
+	if !strings.Contains(text, `"api_key_env":"THREADIFY_AI_GATEWAY_RUNTIME_KEY"`) {
+		t.Fatalf("expected runtime key env reference in YAML: %s", text)
+	}
+	if extraEnv[runtimeGatewayKeyEnv] != "top-secret-byom-key" {
+		t.Fatal("expected API key in child env map")
+	}
+	for _, name := range []string{"gateway-ca.pem", "gateway-client.pem", "gateway-client-key.pem"} {
+		if _, err := os.Stat(filepath.Join(work, name)); err != nil {
+			t.Fatalf("expected %s to be written: %v", name, err)
+		}
 	}
 }
 

@@ -146,7 +146,7 @@ export function APIKeysTab() {
     <div>
       {/* Copy Success Notification */}
       {copySuccess && (
-        <div role="status" className="fixed right-4 top-4 z-50 flex items-center gap-2 rounded-lg bg-emerald-800 px-4 py-3 text-sm text-white shadow-lg">
+        <div role="status" className="fixed right-4 top-4 z-50 flex items-center gap-2 rounded-xl border-[3px] border-ink bg-mint px-4 py-3 text-sm font-bold text-ink shadow-md">
           <Check className="w-4 h-4" /> Copied to clipboard!
         </div>
       )}
@@ -167,32 +167,32 @@ export function APIKeysTab() {
 
       {/* API Keys List */}
       {loading ? (
-        <div role="status" className="space-y-3 rounded-2xl border border-stone-200 bg-white p-6">
+        <div role="status" className="space-y-3 rounded-2xl border-[3px] border-ink bg-white p-6">
           {[0, 1, 2].map(item => <div key={item} className="h-14 animate-pulse rounded-lg bg-stone-100" />)}
           <span className="sr-only">Loading API keys</span>
         </div>
       ) : apiKeys.length === 0 ? (
-        <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center shadow-sm shadow-stone-200/40">
+        <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-16 text-center shadow-md">
           <div className="flex justify-center mb-4">
-            <div className="rounded-2xl bg-stone-100 p-4">
-              <Key className="h-6 w-6 text-stone-500" />
+            <div className="rounded-2xl border-[2.5px] border-ink bg-sun p-4 shadow-sm">
+              <Key className="h-6 w-6 text-ink" strokeWidth={2.4} />
             </div>
           </div>
-          <h3 className="mb-2 text-base font-semibold text-stone-900">No API keys yet</h3>
+          <h3 className="mb-2 font-display text-xl text-ink">No API keys yet</h3>
           <p className="mb-6 text-sm text-stone-500">
             Create your first API key to start using the Threadify API
           </p>
           <button
             onClick={openCreateModal}
-            className="rounded-lg bg-stone-950 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+            className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
           >
             Create Your First API Key
           </button>
         </div>
       ) : (
-        <div className="max-w-full overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm shadow-stone-200/40">
+        <div className="max-w-full overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
           <table className="w-full">
-            <thead className="border-b border-stone-200 bg-stone-50">
+            <thead className="border-b-2 border-ink bg-cream">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Name</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Key</th>
@@ -247,14 +247,14 @@ export function APIKeysTab() {
       {/* Create Modal */}
       {showCreateModal && (
         <div role="dialog" aria-modal="true" aria-label="Create API key" className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl sm:p-8">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8">
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">
               Create API Key
             </h2>
 
             {createdKey ? (
               <div>
-                <div className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <div className="mb-6 rounded-xl border-2 border-ink bg-emerald-50 p-4">
                   <p className="text-green-800 font-semibold mb-2 flex items-center gap-1">
                     <Check className="w-4 h-4" /> API Key Created!
                   </p>
@@ -262,12 +262,12 @@ export function APIKeysTab() {
                     Copy this key now. You won't be able to see it again.
                   </p>
                   <div className="flex gap-2">
-                    <code className="flex-1 bg-white border border-gray-300 px-3 py-2 text-sm break-all rounded font-mono">
+                    <code className="flex-1 bg-white border-2 border-ink px-3 py-2 text-sm break-all rounded font-mono">
                       {createdKey}
                     </code>
                     <button
                       onClick={() => copyToClipboard(createdKey)}
-                      className="whitespace-nowrap rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-stone-700"
+                      className="whitespace-nowrap rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                     >
                       Copy
                     </button>
@@ -278,7 +278,7 @@ export function APIKeysTab() {
                     setCreatedKey(null);
                     setShowCreateModal(false);
                   }}
-                  className="w-full rounded-lg bg-stone-900 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-stone-700"
+                  className="w-full rounded-lg bg-pitch px-6 py-3 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                 >
                   Done
                 </button>
@@ -296,7 +296,7 @@ export function APIKeysTab() {
                     required
                     value={newKeyName}
                     onChange={(e) => setNewKeyName(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                     placeholder="Production API Key"
                   />
                 </div>
@@ -309,7 +309,7 @@ export function APIKeysTab() {
                     id="expires"
                     value={expiresIn}
                     onChange={(e) => setExpiresIn(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 bg-white"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark bg-white"
                   >
                     <option value="never">Never</option>
                     <option value="30">30 days</option>
@@ -325,12 +325,12 @@ export function APIKeysTab() {
                     <label htmlFor="customExpiryDate" className="mb-2 block text-sm font-medium text-gray-700">Expiry date</label>
                     <input id="customExpiryDate" type="date" required min={localToday()} value={customExpiryDate}
                       onChange={e => setCustomExpiryDate(e.target.value)}
-                      className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100" />
+                      className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark" />
                     <p className="mt-1 text-xs text-gray-600">The key expires at the end of this day in your time zone.</p>
                   </div>
                 )}
 
-                <div className="mb-4 p-4 border border-gray-200 rounded bg-gray-50">
+                <div className="mb-4 p-4 border-2 border-ink rounded bg-gray-50">
                   {serviceAccountsLoading && <p className="mb-3 text-sm text-gray-600">Loading service accounts...</p>}
                   {serviceAccountsError && <div className="mb-3 text-sm text-red-700">{serviceAccountsError} <button type="button" className="underline" onClick={fetchServiceAccounts}>Retry</button></div>}
                   <div className="flex items-center mb-3">
@@ -340,7 +340,7 @@ export function APIKeysTab() {
                       checked={createServiceAccount}
                       onChange={(e) => setCreateServiceAccount(e.target.checked)}
                       disabled={serviceAccountsLoading || !!serviceAccountsError || activeServiceAccounts.length === 0}
-                      className="w-4 h-4 text-black border-gray-300 rounded focus:ring-black"
+                      className="w-4 h-4 text-black border-gray-300 rounded focus:ring-cloud-dark"
                     />
                     <label htmlFor="createServiceAccount" className="ml-2 text-sm font-medium text-gray-700">
                       Create new service account
@@ -359,7 +359,7 @@ export function APIKeysTab() {
                         id="existingServiceAccount"
                         value={selectedServiceAccountId}
                         onChange={(e) => setSelectedServiceAccountId(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent bg-white text-sm"
+                        className="w-full px-4 py-2 border-2 border-ink rounded focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink bg-white text-sm"
                         required={!createServiceAccount}
                       >
                         <option value="">Select a service account...</option>
@@ -381,7 +381,7 @@ export function APIKeysTab() {
                         id="role"
                         value={serviceAccountRole}
                         onChange={(e) => setServiceAccountRole(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-black focus:border-transparent bg-white text-sm"
+                        className="w-full px-4 py-2 border-2 border-ink rounded focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink bg-white text-sm"
                         disabled={rolesLoading}
                       >
                         {rolesLoading ? (
@@ -416,7 +416,7 @@ export function APIKeysTab() {
                   <button
                     type="submit"
                     disabled={creating || serviceAccountsLoading || !!serviceAccountsError}
-                    className="px-8 py-3 bg-black rounded-xl text-white hover:bg-gray-800 transition-colors font-medium disabled:opacity-50"
+                    className="px-8 py-3 bg-pitch rounded-xl text-ink font-extrabold disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
                   >
                     {creating ? 'Creating...' : 'Create Key'}
                   </button>

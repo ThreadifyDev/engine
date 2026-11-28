@@ -270,8 +270,8 @@ export default function ThreadDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div role="status" className="flex items-center justify-center min-h-screen bg-cream">
+        <div className="animate-spin rounded-full h-12 w-12 border-4 border-ink/15 border-t-ink"><span className="sr-only">Loading thread</span></div>
       </div>
     );
   }
@@ -279,7 +279,7 @@ export default function ThreadDetailPage() {
   if (error && !thread) {
     return (
       <div className="flex items-center justify-center min-h-screen">
-        <div className="bg-red-50 border border-red-200 rounded-lg p-6 max-w-md">
+        <div className="bg-red-50 border-2 border-ink rounded-lg p-6 max-w-md">
           <h2 className="text-red-800 font-semibold mb-2">Error loading thread</h2>
           <p className="text-red-600">{(error as Error).message}</p>
         </div>
@@ -303,7 +303,7 @@ export default function ThreadDetailPage() {
           
           {/* Tabs */}
           <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border border-stone-200 bg-white shadow-sm" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border-2 border-ink bg-white shadow-sm" />
             <TabBar label="Thread view" value={activeTab} onChange={setActiveTab} panelId="thread-panel" surface={false} className="relative w-full p-1.5 sm:flex-1"
               items={[{value:'timeline',label:'Timeline'}]} />
 
@@ -332,13 +332,13 @@ export default function ThreadDetailPage() {
                   <AlertTriangle className="w-4 h-4" />
                   Contract Validations
                   {thread.notificationSummary && (thread.notificationSummary.hasCritical || thread.notificationSummary.hasWarnings) && (
-                    <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-100 text-red-700">
+                    <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-200 text-ink ring-2 ring-inset ring-ink">
                       {thread.notificationSummary.criticalCount + thread.notificationSummary.warningCount}
                     </span>
                   )}
                 </button>
                 {!thread.contractName && (
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-gray-900 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-ink text-cream text-xs font-bold rounded-lg border-2 border-ink shadow-[3px_3px_0_0_#FFC83D] opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
                     Thread is not attached to a contract
                     <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-900"></div>
                   </div>

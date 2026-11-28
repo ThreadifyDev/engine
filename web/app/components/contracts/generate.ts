@@ -1,5 +1,5 @@
 // Types and helpers for drafting a rulebook from threads. The Engine does the
-// work (POST /rulebooks/generate/paths and /generate/draft); these shape the
+// work (the rulebookPaths and rulebookDraft GraphQL queries); these shape the
 // requests and read the answers.
 
 export type PathScore = 'right' | 'wrong' | 'unsure';

@@ -4,9 +4,10 @@ import { useParams, useNavigate, useSearchParams } from 'react-router';
 import { type EntityProfile } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
+import { RefCard, Referee } from '~/components/Mascots';
 import {
   Activity,
-  ChevronLeft, AlertTriangle,
+  ChevronLeft,
   History as HistoryIcon, LayoutDashboard, BarChart2
 } from 'lucide-react';
 
@@ -107,16 +108,16 @@ export default function EntityProfileDetail() {
         <div className="p-4 sm:p-6 lg:p-8">
           <button
             onClick={() => navigate(type ? `/u/profiles/${encodeURIComponent(type)}` : '/u/profiles')}
-            className="text-red-700 hover:text-red-800 mb-6 flex items-center gap-2 text-sm font-medium transition-colors"
+            className="text-stone-600 hover:text-ink mb-6 flex items-center gap-2 text-sm font-extrabold transition-colors"
           >
             <ChevronLeft className="w-4 h-4" /> Back to Profiles
           </button>
 
-          <div className="bg-red-50 border border-red-100 rounded-xl p-5 text-center flex flex-col items-center sm:p-8">
-            <AlertTriangle className="w-12 h-12 text-red-400 mb-4" />
-            <h2 className="text-xl font-bold text-red-900 mb-2">Profile Not Found</h2>
-            <p className="text-red-700">{error}</p>
-            <p className="text-sm text-red-500 mt-4 max-w-md">
+          <div className="bg-white border-[3px] border-ink rounded-2xl p-5 text-center flex flex-col items-center shadow-md sm:p-8">
+            <div className="mb-4 flex items-end gap-1"><Referee className="h-24 w-auto" /><RefCard color="yellow" className="mb-12 h-10 w-auto" /></div>
+            <h2 className="text-2xl text-ink mb-2">Profile Not Found</h2>
+            <p className="font-bold text-red-700">{error}</p>
+            <p className="text-sm text-stone-600 mt-4 max-w-md">
               The entity <strong>{refKey}</strong> of type <strong>{type}</strong> either doesn't exist, has no associated activity logged in Archival storage, or has not yet been processed by the Intelligence stream.
             </p>
           </div>
@@ -127,7 +128,7 @@ export default function EntityProfileDetail() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen overflow-hidden bg-[#f8f8f6] px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen overflow-hidden bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-6xl">
         {/* Back */}
         <button
@@ -138,16 +139,16 @@ export default function EntityProfileDetail() {
         </button>
 
         {/* Identity header */}
-        <header className="mb-7 min-w-0 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Entity profiles / {type}</p>
-          <h1 className="break-words text-3xl font-semibold leading-snug tracking-tight text-stone-950 sm:text-4xl">
+        <header className="mb-7 min-w-0 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+          <p className="eyebrow mb-4">Entity profiles / {type}</p>
+          <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">
             {profile.name || refKey}
           </h1>
           {profile.profileType?.name && (
             <p className="mt-1 text-sm text-gray-500">{profile.profileType.name}</p>
           )}
           <details className="group mt-3 text-sm text-gray-500">
-            <summary className="w-fit cursor-pointer rounded hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gray-400">
+            <summary className="w-fit cursor-pointer rounded hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cloud-dark">
               Reference details
             </summary>
             <dl className="mt-3 space-y-3 border-l border-gray-200 pl-4 text-xs">

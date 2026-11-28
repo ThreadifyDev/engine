@@ -28,22 +28,22 @@ export default function RightSidebar({
     <>
       {/* Backdrop */}
       <div 
-        className="fixed inset-0 bg-black/10 z-40"
+        className="fixed inset-0 bg-ink/20 z-40"
         onClick={onClose}
       />
       
       {/* Sidebar */}
       <div 
-        className={`fixed right-0 top-0 h-full ${widthClasses[width]} bg-white border-l border-gray-200 shadow-xl overflow-y-auto z-50 animate-slide-in-right`}
+        className={`fixed right-0 top-0 h-full ${widthClasses[width]} bg-white border-l-[3px] border-ink shadow-xl overflow-y-auto z-50 animate-slide-in-right`}
       >
         {/* Header */}
-        <div className="sticky top-0 bg-white border-b border-gray-200 p-4 flex items-center justify-between gap-3 z-10">
-          <h3 className="min-w-0 font-semibold text-base text-gray-900 sm:text-lg">{title}</h3>
+        <div className="sticky top-0 bg-cream border-b-[3px] border-ink p-4 flex items-center justify-between gap-3 z-10">
+          <h3 className="min-w-0 font-display text-lg text-ink sm:text-xl">{title}</h3>
           <button
             onClick={onClose}
-            className="hover:bg-gray-100 p-1.5 rounded-md transition-colors"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border-[2.5px] border-ink bg-white shadow-sm press"
           >
-            <X className="w-5 h-5 text-gray-500" />
+            <X className="w-5 h-5 text-ink" strokeWidth={3} />
           </button>
         </div>
 

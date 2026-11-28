@@ -8,7 +8,7 @@ description: Give accurate Threadify CLI installation, sign-in, contract, profil
 Use this skill when a user asks how to run `threadify-cli` or wants terminal
 commands for managing a Threadify Engine. Call
 `get_developer_reference("cli", "commands")` to read the published public command
-guide. If the guide lacks a flag or detail, use `threadify-cli help` as a
+guide. If the guide lacks a flag or detail, use `threadify help` as a
 suggestion to the user instead of inventing a command. The published guide may
 differ from the installed CLI; ask for `threadify-cli --version` if compatibility matters.
 
@@ -20,7 +20,7 @@ for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` Engine server. The CLI manages contracts, profiles, threads, and
 ingestion rules; use an SDK or OTEL to record runtime events.
 
-Never request or expose API keys. Prefer managed `threadify-cli login` for
+Never request or expose API keys. Prefer managed `threadify login` for
 interactive use and `THREADIFY_API_KEY` for automation. Do not claim a command
 ran or changed the workspace unless a tool result confirms it. A timed-out
 write has an uncertain outcome; inspect the resource before retrying.

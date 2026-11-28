@@ -531,3 +531,107 @@ func TestPublishingMarksReplacedAndLiveCannotBeArchived(t *testing.T) {
 	require.Equal(t, domain.ContractVersionStatusArchived, versionStatus(2), "archived stays archived")
 	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(3))
 }
+
+// resultsBacktestReader records which version results were asked for.
+type resultsBacktestReader struct {
+	memoryBacktestReader
+	name    string
+	version int
+	since   time.Time
+}
+
+func (r *resultsBacktestReader) VersionResults(_ context.Context, _ string, name string, version int, since time.Time, _ int) (*postgres.RulebookResults, error) {
+	r.name, r.version, r.since = name, version, since
+	return &postgres.RulebookResults{
+		Threads: postgres.RulebookResultCounts{Total: 3, Violated: 1, Clean: 1, Running: 1},
+		Rules:   []postgres.RulebookRuleCount{{Rule: "approve-first", Violations: 1, Threads: 1}},
+		Recent:  []postgres.RulebookRecentViolation{{ThreadID: "t1", Rule: "approve-first", Message: "No approval"}},
+	}, nil
+}
+
+func TestRulebookResultsPicksTheVersion(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	reader := &resultsBacktestReader{}
+	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
+	// No results without a store that can count them.
+	status, _ := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop()).GetResults(ctx, "co", "payments", nil, 0, now)
+	require.Equal(t, 503, status)
+
+	status, _ = api.GetResults(ctx, "co", "payments", nil, 0, now)
+	require.Equal(t, 404, status)
+
+	status, resp := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV1, Publish: true})
+	require.Equal(t, 200, status, "%v", resp)
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV2})
+	require.Equal(t, 200, status, "%v", resp)
+
+	// Without a version: the live one, not the newer draft. Default 30 days.
+	status, resp = api.GetResults(ctx, "co", "payments", nil, 0, now)
+	require.Equal(t, 200, status, "%v", resp)
+	out := resp.(RulebookResultsResponse)
+	require.Equal(t, 1, out.Version)
+	require.Equal(t, 30, out.Days)
+	require.Equal(t, now.Add(-30*24*time.Hour), out.Since)
+	require.Equal(t, "payments", reader.name)
+	require.Equal(t, 1, reader.version)
+	require.Equal(t, 1, out.Threads.Violated)
+	require.Len(t, out.Recent, 1)
+
+	// A named version and window.
+	v := 2
+	status, resp = api.GetResults(ctx, "co", "payments", &v, 7, now)
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, 2, reader.version)
+	require.Equal(t, now.Add(-7*24*time.Hour), reader.since)
+
+	missing := 9
+	status, _ = api.GetResults(ctx, "co", "payments", &missing, 0, now)
+	require.Equal(t, 404, status)
+	status, _ = api.GetResults(ctx, "co", "payments", nil, 400, now)
+	require.Equal(t, 400, status)
+}
+
+type recordingBacktestReader struct {
+	lastSelector postgres.BacktestThreadSelector
+}
+
+func (r *recordingBacktestReader) QueryThreads(_ context.Context, _ string, sel postgres.BacktestThreadSelector) ([]postgres.BacktestThreadData, error) {
+	r.lastSelector = sel
+	return nil, nil
+}
+
+func TestBacktestDefaultsToOwnContractAndSupportsWildcard(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	reader := &recordingBacktestReader{}
+	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
+
+	// Default with no explicit filters -> scoped to candidate rulebook's own contract.
+	status, _ := api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
+		Compiled:  paymentsV1,
+		Selectors: postgres.BacktestThreadSelector{Limit: 20},
+	})
+	require.Equal(t, 200, status)
+	require.Equal(t, "payments", reader.lastSelector.Contract)
+
+	// Explicit wildcard "*" -> queries across all contracts.
+	status, _ = api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
+		Compiled:  paymentsV1,
+		Selectors: postgres.BacktestThreadSelector{Contract: "*", Limit: 20},
+	})
+	require.Equal(t, 200, status)
+	require.Equal(t, "", reader.lastSelector.Contract)
+
+	// Explicit parent contract -> preserves requested contract.
+	status, _ = api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
+		Compiled:  paymentsV1,
+		Selectors: postgres.BacktestThreadSelector{Contract: "refunds", Limit: 20},
+	})
+	require.Equal(t, 200, status)
+	require.Equal(t, "refunds", reader.lastSelector.Contract)
+}

@@ -9,6 +9,7 @@ const (
 	TimeoutTypeTransition  TimeoutType = "transition"
 	TimeoutTypeMaxDuration TimeoutType = "max_duration"
 	TimeoutTypeStep        TimeoutType = "step"
+	TimeoutTypeRuleAfter   TimeoutType = "rule_after"
 )
 
 // TimeoutEvent represents a scheduled timeout check

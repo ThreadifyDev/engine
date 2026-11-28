@@ -349,12 +349,12 @@ export default function ThreadsPage() {
             <div className="mt-6">
               {isSearching && (
                 <div className="flex items-center justify-center py-12">
-                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-stone-200 border-t-emerald-600"></div>
+                  <div className="h-8 w-8 animate-spin rounded-full border-[3px] border-ink/15 border-t-ink"></div>
                 </div>
               )}
 
               {error && (
-                <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6">
+                <div className="mt-4 rounded-2xl border-2 border-ink bg-red-50 p-6">
                   <h3 className="text-red-800 font-bold mb-2">Search Error</h3>
                   <p className="text-red-600">{error}</p>
                 </div>
@@ -408,7 +408,7 @@ function PaginationControls({
   const endResult = Math.min(currentPage * resultsPerPage, totalResults);
 
   return (
-    <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+    <div className="mt-5 flex flex-col gap-3 rounded-2xl border-[3px] border-ink bg-white px-5 py-4 shadow-md sm:flex-row sm:items-center sm:justify-between">
       <div className="text-sm text-gray-600 text-center sm:text-left">
         Showing {startResult}-{endResult} of {totalResults.toLocaleString()} results
       </div>
@@ -416,7 +416,7 @@ function PaginationControls({
         <button
           onClick={() => onPageChange(currentPage - 1)}
           disabled={!hasPrevPage}
-          className="flex items-center justify-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
         >
           <ChevronLeft className="w-4 h-4" />
           Previous
@@ -424,7 +424,7 @@ function PaginationControls({
         <button
           onClick={() => onPageChange(currentPage + 1)}
           disabled={!hasNextPage}
-          className="flex items-center justify-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
         >
           Next
           <ChevronRight className="w-4 h-4" />
@@ -461,7 +461,7 @@ function AdvancedSearchFilters({
   };
 
   return (
-    <div className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
+    <div className="space-y-5 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-6">
       {/* Simple Search Box */}
       <div>
         <label className="mb-2 block text-sm font-semibold text-stone-800">
@@ -475,16 +475,16 @@ function AdvancedSearchFilters({
             value={filters.searchQuery || ''}
             onChange={(e) => onChange({ ...filters, searchQuery: e.target.value })}
             onKeyPress={handleKeyPress}
-            className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+            className="min-w-0 flex-1 rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
           />
           <button
             onClick={() => onSearch(1)}
             disabled={isSearching}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-stone-900 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-pitch px-6 py-3 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
           >
             {isSearching ? (
               <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-ink/25 border-t-ink"></div>
                 Searching...
               </>
             ) : (
@@ -525,7 +525,7 @@ function AdvancedSearchFilters({
               placeholder="e.g., order_fulfillment (optional)"
               value={filters.contractName || ''}
               onChange={(e) => onChange({ ...filters, contractName: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             />
           </div>
 
@@ -538,7 +538,7 @@ function AdvancedSearchFilters({
             <select
               value={filters.timeRange}
               onChange={(e) => onChange({ ...filters, timeRange: e.target.value as any })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             >
               <option value="all">All Time</option>
               <option value="24h">Last 24 Hours</option>
@@ -557,7 +557,7 @@ function AdvancedSearchFilters({
                   type="datetime-local"
                   value={filters.startedAfter || ''}
                   onChange={(e) => onChange({ ...filters, startedAfter: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 />
               </div>
               <div className="flex-1">
@@ -566,7 +566,7 @@ function AdvancedSearchFilters({
                   type="datetime-local"
                   value={filters.startedBefore || ''}
                   onChange={(e) => onChange({ ...filters, startedBefore: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 />
               </div>
             </div>
@@ -586,14 +586,14 @@ function AdvancedSearchFilters({
                     placeholder="Ref key (e.g., customer)"
                     value={ref.key}
                     onChange={(e) => updateRefFilter(index, 'key', e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   />
                   <input
                     type="text"
                     placeholder="Ref value (e.g., customer@example.com)"
                     value={ref.value}
                     onChange={(e) => updateRefFilter(index, 'value', e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   />
                   <div className="flex justify-end gap-1 sm:justify-start">
                     {filters.refs.length > 1 && (
@@ -631,7 +631,7 @@ function AdvancedSearchFilters({
             <select
               value={filters.status || ''}
               onChange={(e) => onChange({ ...filters, status: e.target.value || undefined })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             >
               <option value="">All Statuses</option>
               <option value="active">Active</option>
@@ -658,9 +658,9 @@ function ThreadSearchResults({
 }) {
   if (threads.length === 0) {
     return (
-      <div className="rounded-2xl border border-stone-200 bg-white p-12 text-center shadow-sm">
-        <Search className="mx-auto mb-4 h-12 w-12 rounded-xl bg-emerald-50 p-2.5 text-emerald-700" />
-        <h3 className="text-lg font-semibold text-gray-900 mb-1">No threads found</h3>
+      <div className="rounded-2xl border-[3px] border-ink bg-white p-12 text-center shadow-md">
+        <Search className="mx-auto mb-4 h-12 w-12 rounded-xl border-[2.5px] border-ink bg-mint p-2 text-ink shadow-sm" />
+        <h3 className="font-display text-xl text-ink mb-1">No threads found</h3>
         <p className="text-sm text-gray-600">Try adjusting your search criteria</p>
       </div>
     );
@@ -669,9 +669,9 @@ function ThreadSearchResults({
   const getStatusBadge = (status: string) => {
     const baseClasses = 'rounded-full px-2.5 py-1 text-xs font-medium capitalize';
     const configs = {
-      active: `${baseClasses} bg-amber-50 text-amber-700`,
-      completed: `${baseClasses} bg-emerald-50 text-emerald-700`,
-      failed: `${baseClasses} bg-red-50 text-red-700`,
+      active: `${baseClasses} bg-amber-200 text-ink ring-2 ring-inset ring-ink`,
+      completed: `${baseClasses} bg-emerald-200 text-ink ring-2 ring-inset ring-ink`,
+      failed: `${baseClasses} bg-red-200 text-ink ring-2 ring-inset ring-ink`,
       cancelled: `${baseClasses} bg-gray-100 text-gray-700`,
     };
     return configs[status as keyof typeof configs] || `${baseClasses} bg-gray-100 text-gray-700`;
@@ -708,7 +708,7 @@ function ThreadSearchResults({
                 navigate(`/u/threads/${thread.id}`);
               }
             }}
-            className="cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-white p-5 shadow-sm transition-all hover:border-emerald-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            className="press cursor-pointer overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-start">
               <div className="flex-1 min-w-0">
@@ -736,7 +736,7 @@ function ThreadSearchResults({
                                 onTagClick(tag);
                               }
                             }}
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-200 text-ink border-2 border-ink ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
                           >
                             {tag}
                           </span>
@@ -761,7 +761,7 @@ function ThreadSearchResults({
                       {Object.entries(refs).slice(0, 2).map(([key, value]) => (
                         <span
                           key={key}
-                          className="inline-flex min-w-0 max-w-full items-center px-1.5 py-0.5 bg-gray-50 border border-gray-200 text-xs rounded"
+                          className="inline-flex min-w-0 max-w-full items-center px-1.5 py-0.5 bg-gray-50 border-2 border-ink text-xs rounded"
                         >
                           <span className="shrink-0 font-medium text-gray-500">{key}:</span>
                           <span className="ml-0.5 min-w-0 truncate font-mono text-gray-700">{String(value)}</span>
@@ -784,7 +784,7 @@ function ThreadSearchResults({
                               onTagClick(tag);
                             }
                           }}
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-200 text-ink border-2 border-ink ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
                         >
                           {tag}
                         </span>

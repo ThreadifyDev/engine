@@ -211,6 +211,9 @@ type ComplexityRoot struct {
 		EntityProfilesByType  func(childComplexity int, typeArg string, search *string, limit *int, offset *int) int
 		Next                  func(childComplexity int, threadID string) int
 		ResolveActors         func(childComplexity int, ids []string) int
+		RulebookDraft         func(childComplexity int, input RulebookDraftInput) int
+		RulebookPaths         func(childComplexity int, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) int
+		RulebookResults       func(childComplexity int, name string, version *int, days *int) int
 		Should                func(childComplexity int, threadID string, action *string, goal *string) int
 		StepHistory           func(childComplexity int, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) int
 		Thread                func(childComplexity int, id string) int
@@ -221,6 +224,154 @@ type ComplexityRoot struct {
 		ValidationResults     func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyStepIntegrity   func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyThreadIntegrity func(childComplexity int, threadID string) int
+	}
+
+	RulebookBacktest struct {
+		BaselineVersion     func(childComplexity int) int
+		BaselineViolations  func(childComplexity int) int
+		CandidateViolations func(childComplexity int) int
+		Examples            func(childComplexity int) int
+		NewViolations       func(childComplexity int) int
+		ResolvedViolations  func(childComplexity int) int
+		Rulebook            func(childComplexity int) int
+		ThreadsEvaluated    func(childComplexity int) int
+		UnchangedViolations func(childComplexity int) int
+		WouldFail           func(childComplexity int) int
+		WouldPass           func(childComplexity int) int
+	}
+
+	RulebookBacktestExample struct {
+		Added     func(childComplexity int) int
+		Resolved  func(childComplexity int) int
+		Status    func(childComplexity int) int
+		Tags      func(childComplexity int) int
+		ThreadID  func(childComplexity int) int
+		Unchanged func(childComplexity int) int
+		WouldPass func(childComplexity int) int
+	}
+
+	RulebookBacktestViolation struct {
+		Evidence       func(childComplexity int) int
+		Message        func(childComplexity int) int
+		Outcome        func(childComplexity int) int
+		Rule           func(childComplexity int) int
+		Severity       func(childComplexity int) int
+		SourceRulebook func(childComplexity int) int
+		SourceVersion  func(childComplexity int) int
+		Step           func(childComplexity int) int
+	}
+
+	RulebookCohortStep struct {
+		Name    func(childComplexity int) int
+		Share   func(childComplexity int) int
+		Threads func(childComplexity int) int
+	}
+
+	RulebookDraft struct {
+		Backtest    func(childComplexity int) int
+		BasedOn     func(childComplexity int) int
+		Compiled    func(childComplexity int) int
+		Exists      func(childComplexity int) int
+		Name        func(childComplexity int) int
+		Rules       func(childComplexity int) int
+		Source      func(childComplexity int) int
+		Suggestions func(childComplexity int) int
+	}
+
+	RulebookDraftBasis struct {
+		RightPaths   func(childComplexity int) int
+		RightThreads func(childComplexity int) int
+		Threads      func(childComplexity int) int
+		WrongPaths   func(childComplexity int) int
+	}
+
+	RulebookDraftRule struct {
+		Description func(childComplexity int) int
+		Evidence    func(childComplexity int) int
+		Kind        func(childComplexity int) int
+		Name        func(childComplexity int) int
+		Step        func(childComplexity int) int
+		Trigger     func(childComplexity int) int
+	}
+
+	RulebookDraftSuggestion struct {
+		Soon func(childComplexity int) int
+		Text func(childComplexity int) int
+	}
+
+	RulebookPath struct {
+		AvgRetries      func(childComplexity int) int
+		BreaksLive      func(childComplexity int) int
+		Clean           func(childComplexity int) int
+		EndsOnUsualStep func(childComplexity int) int
+		Examples        func(childComplexity int) int
+		Failing         func(childComplexity int) int
+		ID              func(childComplexity int) int
+		Reasons         func(childComplexity int) int
+		Score           func(childComplexity int) int
+		Share           func(childComplexity int) int
+		Steps           func(childComplexity int) int
+		Threads         func(childComplexity int) int
+	}
+
+	RulebookPathThresholdsUsed struct {
+		CleanRate      func(childComplexity int) int
+		CommonShare    func(childComplexity int) int
+		FailingRate    func(childComplexity int) int
+		HeavyRetries   func(childComplexity int) int
+		MinPathThreads func(childComplexity int) int
+		MinThreads     func(childComplexity int) int
+		RareShare      func(childComplexity int) int
+	}
+
+	RulebookPaths struct {
+		LiveVersion     func(childComplexity int) int
+		Paths           func(childComplexity int) int
+		Processes       func(childComplexity int) int
+		Rulebooks       func(childComplexity int) int
+		Steps           func(childComplexity int) int
+		ThreadsActive   func(childComplexity int) int
+		ThreadsFinished func(childComplexity int) int
+		ThreadsMatched  func(childComplexity int) int
+		Thresholds      func(childComplexity int) int
+		UsualEnd        func(childComplexity int) int
+		Warnings        func(childComplexity int) int
+	}
+
+	RulebookRecentViolation struct {
+		At          func(childComplexity int) int
+		Message     func(childComplexity int) int
+		Rule        func(childComplexity int) int
+		Severity    func(childComplexity int) int
+		StepName    func(childComplexity int) int
+		ThreadID    func(childComplexity int) int
+		ThreadLabel func(childComplexity int) int
+	}
+
+	RulebookResultCounts struct {
+		Clean    func(childComplexity int) int
+		Failed   func(childComplexity int) int
+		Running  func(childComplexity int) int
+		Total    func(childComplexity int) int
+		Violated func(childComplexity int) int
+	}
+
+	RulebookResults struct {
+		Days    func(childComplexity int) int
+		Name    func(childComplexity int) int
+		Recent  func(childComplexity int) int
+		Rules   func(childComplexity int) int
+		Since   func(childComplexity int) int
+		Threads func(childComplexity int) int
+		Version func(childComplexity int) int
+	}
+
+	RulebookRuleCount struct {
+		LastAt     func(childComplexity int) int
+		Rule       func(childComplexity int) int
+		Severity   func(childComplexity int) int
+		Threads    func(childComplexity int) int
+		Violations func(childComplexity int) int
 	}
 
 	ShouldDecision struct {
@@ -418,6 +569,9 @@ type QueryResolver interface {
 	EntityProfile(ctx context.Context, id *string, refKey *string, typeArg *string) (*EntityProfile, error)
 	EntityProfileTypes(ctx context.Context) ([]*EntityProfileType, error)
 	EntityProfilesByType(ctx context.Context, typeArg string, search *string, limit *int, offset *int) (*EntityProfileConnection, error)
+	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
+	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
+	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
 	ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
 }
 type StepHistoryResolver interface {
@@ -1227,6 +1381,39 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ResolveActors(childComplexity, args["ids"].([]string)), true
+	case "Query.rulebookDraft":
+		if e.ComplexityRoot.Query.RulebookDraft == nil {
+			break
+		}
+
+		args, err := ec.field_Query_rulebookDraft_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.RulebookDraft(childComplexity, args["input"].(RulebookDraftInput)), true
+	case "Query.rulebookPaths":
+		if e.ComplexityRoot.Query.RulebookPaths == nil {
+			break
+		}
+
+		args, err := ec.field_Query_rulebookPaths_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.RulebookPaths(childComplexity, args["selectors"].(RulebookThreadSelector), args["thresholds"].(*RulebookPathThresholds)), true
+	case "Query.rulebookResults":
+		if e.ComplexityRoot.Query.RulebookResults == nil {
+			break
+		}
+
+		args, err := ec.field_Query_rulebookResults_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.RulebookResults(childComplexity, args["name"].(string), args["version"].(*int), args["days"].(*int)), true
 	case "Query.should":
 		if e.ComplexityRoot.Query.Should == nil {
 			break
@@ -1337,6 +1524,639 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.VerifyThreadIntegrity(childComplexity, args["threadId"].(string)), true
+
+	case "RulebookBacktest.baselineVersion":
+		if e.ComplexityRoot.RulebookBacktest.BaselineVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.BaselineVersion(childComplexity), true
+	case "RulebookBacktest.baselineViolations":
+		if e.ComplexityRoot.RulebookBacktest.BaselineViolations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.BaselineViolations(childComplexity), true
+	case "RulebookBacktest.candidateViolations":
+		if e.ComplexityRoot.RulebookBacktest.CandidateViolations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.CandidateViolations(childComplexity), true
+	case "RulebookBacktest.examples":
+		if e.ComplexityRoot.RulebookBacktest.Examples == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.Examples(childComplexity), true
+	case "RulebookBacktest.newViolations":
+		if e.ComplexityRoot.RulebookBacktest.NewViolations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.NewViolations(childComplexity), true
+	case "RulebookBacktest.resolvedViolations":
+		if e.ComplexityRoot.RulebookBacktest.ResolvedViolations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.ResolvedViolations(childComplexity), true
+	case "RulebookBacktest.rulebook":
+		if e.ComplexityRoot.RulebookBacktest.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.Rulebook(childComplexity), true
+	case "RulebookBacktest.threadsEvaluated":
+		if e.ComplexityRoot.RulebookBacktest.ThreadsEvaluated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.ThreadsEvaluated(childComplexity), true
+	case "RulebookBacktest.unchangedViolations":
+		if e.ComplexityRoot.RulebookBacktest.UnchangedViolations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.UnchangedViolations(childComplexity), true
+	case "RulebookBacktest.wouldFail":
+		if e.ComplexityRoot.RulebookBacktest.WouldFail == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.WouldFail(childComplexity), true
+	case "RulebookBacktest.wouldPass":
+		if e.ComplexityRoot.RulebookBacktest.WouldPass == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktest.WouldPass(childComplexity), true
+
+	case "RulebookBacktestExample.added":
+		if e.ComplexityRoot.RulebookBacktestExample.Added == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.Added(childComplexity), true
+	case "RulebookBacktestExample.resolved":
+		if e.ComplexityRoot.RulebookBacktestExample.Resolved == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.Resolved(childComplexity), true
+	case "RulebookBacktestExample.status":
+		if e.ComplexityRoot.RulebookBacktestExample.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.Status(childComplexity), true
+	case "RulebookBacktestExample.tags":
+		if e.ComplexityRoot.RulebookBacktestExample.Tags == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.Tags(childComplexity), true
+	case "RulebookBacktestExample.threadId":
+		if e.ComplexityRoot.RulebookBacktestExample.ThreadID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.ThreadID(childComplexity), true
+	case "RulebookBacktestExample.unchanged":
+		if e.ComplexityRoot.RulebookBacktestExample.Unchanged == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.Unchanged(childComplexity), true
+	case "RulebookBacktestExample.wouldPass":
+		if e.ComplexityRoot.RulebookBacktestExample.WouldPass == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestExample.WouldPass(childComplexity), true
+
+	case "RulebookBacktestViolation.evidence":
+		if e.ComplexityRoot.RulebookBacktestViolation.Evidence == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Evidence(childComplexity), true
+	case "RulebookBacktestViolation.message":
+		if e.ComplexityRoot.RulebookBacktestViolation.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Message(childComplexity), true
+	case "RulebookBacktestViolation.outcome":
+		if e.ComplexityRoot.RulebookBacktestViolation.Outcome == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Outcome(childComplexity), true
+	case "RulebookBacktestViolation.rule":
+		if e.ComplexityRoot.RulebookBacktestViolation.Rule == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Rule(childComplexity), true
+	case "RulebookBacktestViolation.severity":
+		if e.ComplexityRoot.RulebookBacktestViolation.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Severity(childComplexity), true
+	case "RulebookBacktestViolation.sourceRulebook":
+		if e.ComplexityRoot.RulebookBacktestViolation.SourceRulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.SourceRulebook(childComplexity), true
+	case "RulebookBacktestViolation.sourceVersion":
+		if e.ComplexityRoot.RulebookBacktestViolation.SourceVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.SourceVersion(childComplexity), true
+	case "RulebookBacktestViolation.step":
+		if e.ComplexityRoot.RulebookBacktestViolation.Step == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookBacktestViolation.Step(childComplexity), true
+
+	case "RulebookCohortStep.name":
+		if e.ComplexityRoot.RulebookCohortStep.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookCohortStep.Name(childComplexity), true
+	case "RulebookCohortStep.share":
+		if e.ComplexityRoot.RulebookCohortStep.Share == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookCohortStep.Share(childComplexity), true
+	case "RulebookCohortStep.threads":
+		if e.ComplexityRoot.RulebookCohortStep.Threads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookCohortStep.Threads(childComplexity), true
+
+	case "RulebookDraft.backtest":
+		if e.ComplexityRoot.RulebookDraft.Backtest == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Backtest(childComplexity), true
+	case "RulebookDraft.basedOn":
+		if e.ComplexityRoot.RulebookDraft.BasedOn == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.BasedOn(childComplexity), true
+	case "RulebookDraft.compiled":
+		if e.ComplexityRoot.RulebookDraft.Compiled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Compiled(childComplexity), true
+	case "RulebookDraft.exists":
+		if e.ComplexityRoot.RulebookDraft.Exists == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Exists(childComplexity), true
+	case "RulebookDraft.name":
+		if e.ComplexityRoot.RulebookDraft.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Name(childComplexity), true
+	case "RulebookDraft.rules":
+		if e.ComplexityRoot.RulebookDraft.Rules == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Rules(childComplexity), true
+	case "RulebookDraft.source":
+		if e.ComplexityRoot.RulebookDraft.Source == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Source(childComplexity), true
+	case "RulebookDraft.suggestions":
+		if e.ComplexityRoot.RulebookDraft.Suggestions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraft.Suggestions(childComplexity), true
+
+	case "RulebookDraftBasis.rightPaths":
+		if e.ComplexityRoot.RulebookDraftBasis.RightPaths == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftBasis.RightPaths(childComplexity), true
+	case "RulebookDraftBasis.rightThreads":
+		if e.ComplexityRoot.RulebookDraftBasis.RightThreads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftBasis.RightThreads(childComplexity), true
+	case "RulebookDraftBasis.threads":
+		if e.ComplexityRoot.RulebookDraftBasis.Threads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftBasis.Threads(childComplexity), true
+	case "RulebookDraftBasis.wrongPaths":
+		if e.ComplexityRoot.RulebookDraftBasis.WrongPaths == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftBasis.WrongPaths(childComplexity), true
+
+	case "RulebookDraftRule.description":
+		if e.ComplexityRoot.RulebookDraftRule.Description == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Description(childComplexity), true
+	case "RulebookDraftRule.evidence":
+		if e.ComplexityRoot.RulebookDraftRule.Evidence == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Evidence(childComplexity), true
+	case "RulebookDraftRule.kind":
+		if e.ComplexityRoot.RulebookDraftRule.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Kind(childComplexity), true
+	case "RulebookDraftRule.name":
+		if e.ComplexityRoot.RulebookDraftRule.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Name(childComplexity), true
+	case "RulebookDraftRule.step":
+		if e.ComplexityRoot.RulebookDraftRule.Step == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Step(childComplexity), true
+	case "RulebookDraftRule.trigger":
+		if e.ComplexityRoot.RulebookDraftRule.Trigger == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftRule.Trigger(childComplexity), true
+
+	case "RulebookDraftSuggestion.soon":
+		if e.ComplexityRoot.RulebookDraftSuggestion.Soon == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftSuggestion.Soon(childComplexity), true
+	case "RulebookDraftSuggestion.text":
+		if e.ComplexityRoot.RulebookDraftSuggestion.Text == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookDraftSuggestion.Text(childComplexity), true
+
+	case "RulebookPath.avgRetries":
+		if e.ComplexityRoot.RulebookPath.AvgRetries == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.AvgRetries(childComplexity), true
+	case "RulebookPath.breaksLive":
+		if e.ComplexityRoot.RulebookPath.BreaksLive == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.BreaksLive(childComplexity), true
+	case "RulebookPath.clean":
+		if e.ComplexityRoot.RulebookPath.Clean == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Clean(childComplexity), true
+	case "RulebookPath.endsOnUsualStep":
+		if e.ComplexityRoot.RulebookPath.EndsOnUsualStep == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.EndsOnUsualStep(childComplexity), true
+	case "RulebookPath.examples":
+		if e.ComplexityRoot.RulebookPath.Examples == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Examples(childComplexity), true
+	case "RulebookPath.failing":
+		if e.ComplexityRoot.RulebookPath.Failing == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Failing(childComplexity), true
+	case "RulebookPath.id":
+		if e.ComplexityRoot.RulebookPath.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.ID(childComplexity), true
+	case "RulebookPath.reasons":
+		if e.ComplexityRoot.RulebookPath.Reasons == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Reasons(childComplexity), true
+	case "RulebookPath.score":
+		if e.ComplexityRoot.RulebookPath.Score == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Score(childComplexity), true
+	case "RulebookPath.share":
+		if e.ComplexityRoot.RulebookPath.Share == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Share(childComplexity), true
+	case "RulebookPath.steps":
+		if e.ComplexityRoot.RulebookPath.Steps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Steps(childComplexity), true
+	case "RulebookPath.threads":
+		if e.ComplexityRoot.RulebookPath.Threads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPath.Threads(childComplexity), true
+
+	case "RulebookPathThresholdsUsed.cleanRate":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.CleanRate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.CleanRate(childComplexity), true
+	case "RulebookPathThresholdsUsed.commonShare":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.CommonShare == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.CommonShare(childComplexity), true
+	case "RulebookPathThresholdsUsed.failingRate":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.FailingRate == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.FailingRate(childComplexity), true
+	case "RulebookPathThresholdsUsed.heavyRetries":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.HeavyRetries == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.HeavyRetries(childComplexity), true
+	case "RulebookPathThresholdsUsed.minPathThreads":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.MinPathThreads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.MinPathThreads(childComplexity), true
+	case "RulebookPathThresholdsUsed.minThreads":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.MinThreads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.MinThreads(childComplexity), true
+	case "RulebookPathThresholdsUsed.rareShare":
+		if e.ComplexityRoot.RulebookPathThresholdsUsed.RareShare == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPathThresholdsUsed.RareShare(childComplexity), true
+
+	case "RulebookPaths.liveVersion":
+		if e.ComplexityRoot.RulebookPaths.LiveVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.LiveVersion(childComplexity), true
+	case "RulebookPaths.paths":
+		if e.ComplexityRoot.RulebookPaths.Paths == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Paths(childComplexity), true
+	case "RulebookPaths.processes":
+		if e.ComplexityRoot.RulebookPaths.Processes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Processes(childComplexity), true
+	case "RulebookPaths.rulebooks":
+		if e.ComplexityRoot.RulebookPaths.Rulebooks == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Rulebooks(childComplexity), true
+	case "RulebookPaths.steps":
+		if e.ComplexityRoot.RulebookPaths.Steps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Steps(childComplexity), true
+	case "RulebookPaths.threadsActive":
+		if e.ComplexityRoot.RulebookPaths.ThreadsActive == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.ThreadsActive(childComplexity), true
+	case "RulebookPaths.threadsFinished":
+		if e.ComplexityRoot.RulebookPaths.ThreadsFinished == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.ThreadsFinished(childComplexity), true
+	case "RulebookPaths.threadsMatched":
+		if e.ComplexityRoot.RulebookPaths.ThreadsMatched == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.ThreadsMatched(childComplexity), true
+	case "RulebookPaths.thresholds":
+		if e.ComplexityRoot.RulebookPaths.Thresholds == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Thresholds(childComplexity), true
+	case "RulebookPaths.usualEnd":
+		if e.ComplexityRoot.RulebookPaths.UsualEnd == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.UsualEnd(childComplexity), true
+	case "RulebookPaths.warnings":
+		if e.ComplexityRoot.RulebookPaths.Warnings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookPaths.Warnings(childComplexity), true
+
+	case "RulebookRecentViolation.at":
+		if e.ComplexityRoot.RulebookRecentViolation.At == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.At(childComplexity), true
+	case "RulebookRecentViolation.message":
+		if e.ComplexityRoot.RulebookRecentViolation.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.Message(childComplexity), true
+	case "RulebookRecentViolation.rule":
+		if e.ComplexityRoot.RulebookRecentViolation.Rule == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.Rule(childComplexity), true
+	case "RulebookRecentViolation.severity":
+		if e.ComplexityRoot.RulebookRecentViolation.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.Severity(childComplexity), true
+	case "RulebookRecentViolation.stepName":
+		if e.ComplexityRoot.RulebookRecentViolation.StepName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.StepName(childComplexity), true
+	case "RulebookRecentViolation.threadId":
+		if e.ComplexityRoot.RulebookRecentViolation.ThreadID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.ThreadID(childComplexity), true
+	case "RulebookRecentViolation.threadLabel":
+		if e.ComplexityRoot.RulebookRecentViolation.ThreadLabel == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRecentViolation.ThreadLabel(childComplexity), true
+
+	case "RulebookResultCounts.clean":
+		if e.ComplexityRoot.RulebookResultCounts.Clean == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResultCounts.Clean(childComplexity), true
+	case "RulebookResultCounts.failed":
+		if e.ComplexityRoot.RulebookResultCounts.Failed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResultCounts.Failed(childComplexity), true
+	case "RulebookResultCounts.running":
+		if e.ComplexityRoot.RulebookResultCounts.Running == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResultCounts.Running(childComplexity), true
+	case "RulebookResultCounts.total":
+		if e.ComplexityRoot.RulebookResultCounts.Total == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResultCounts.Total(childComplexity), true
+	case "RulebookResultCounts.violated":
+		if e.ComplexityRoot.RulebookResultCounts.Violated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResultCounts.Violated(childComplexity), true
+
+	case "RulebookResults.days":
+		if e.ComplexityRoot.RulebookResults.Days == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Days(childComplexity), true
+	case "RulebookResults.name":
+		if e.ComplexityRoot.RulebookResults.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Name(childComplexity), true
+	case "RulebookResults.recent":
+		if e.ComplexityRoot.RulebookResults.Recent == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Recent(childComplexity), true
+	case "RulebookResults.rules":
+		if e.ComplexityRoot.RulebookResults.Rules == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Rules(childComplexity), true
+	case "RulebookResults.since":
+		if e.ComplexityRoot.RulebookResults.Since == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Since(childComplexity), true
+	case "RulebookResults.threads":
+		if e.ComplexityRoot.RulebookResults.Threads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Threads(childComplexity), true
+	case "RulebookResults.version":
+		if e.ComplexityRoot.RulebookResults.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookResults.Version(childComplexity), true
+
+	case "RulebookRuleCount.lastAt":
+		if e.ComplexityRoot.RulebookRuleCount.LastAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRuleCount.LastAt(childComplexity), true
+	case "RulebookRuleCount.rule":
+		if e.ComplexityRoot.RulebookRuleCount.Rule == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRuleCount.Rule(childComplexity), true
+	case "RulebookRuleCount.severity":
+		if e.ComplexityRoot.RulebookRuleCount.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRuleCount.Severity(childComplexity), true
+	case "RulebookRuleCount.threads":
+		if e.ComplexityRoot.RulebookRuleCount.Threads == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRuleCount.Threads(childComplexity), true
+	case "RulebookRuleCount.violations":
+		if e.ComplexityRoot.RulebookRuleCount.Violations == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookRuleCount.Violations(childComplexity), true
 
 	case "ShouldDecision.eligible":
 		if e.ComplexityRoot.ShouldDecision.Eligible == nil {
@@ -2085,6 +2905,11 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	opCtx := graphql.GetOperationContext(ctx)
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalMap := graphql.BuildUnmarshalerMap(
+		ec.unmarshalInputRulebookDraftInput,
+		ec.unmarshalInputRulebookPathDecision,
+		ec.unmarshalInputRulebookPathThresholds,
+		ec.unmarshalInputRulebookRefFilter,
+		ec.unmarshalInputRulebookThreadSelector,
 		ec.unmarshalInputThreadNotificationQueryOptions,
 		ec.unmarshalInputValidationQueryOptions,
 	)
@@ -2464,6 +3289,18 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # What one code rulebook version caught on real threads over the last ` + "`" + `days` + "`" + `
+  # (default 30, up to 365). Without a version: the live one, else the latest.
+  rulebookResults(name: String!, version: Int, days: Int): RulebookResults!
+
+  # Map the paths a set of finished threads took and score each one right,
+  # wrong or unsure. Read-only: nothing is saved.
+  rulebookPaths(selectors: RulebookThreadSelector!, thresholds: RulebookPathThresholds): RulebookPaths!
+
+  # Draft a code rulebook from the paths that are right and backtest it on the
+  # same threads. Read-only: save it as a draft version with POST /v1/rulebooks/sync.
+  rulebookDraft(input: RulebookDraftInput!): RulebookDraft!
+
   # Get violations across threads, filterable by contract, entity, and severity.
   contractViolations(
     contractName: String
@@ -2636,6 +3473,209 @@ type EntityProfileType {
   createdAt: String!
   updatedAt: String!
   metricsConfig: [EntityTypeMetricConfig!]
+}
+
+# ---------- Code rulebooks ----------
+
+# What one rulebook version caught: the threads it checked since ` + "`" + `since` + "`" + `.
+type RulebookResults {
+  name: String!
+  version: Int!
+  days: Int!
+  since: String!
+  threads: RulebookResultCounts!
+  # Rules broken most, by how many threads broke each one (up to 50).
+  rules: [RulebookRuleCount!]!
+  # The latest violations, newest first (up to 20).
+  recent: [RulebookRecentViolation!]!
+}
+
+# Threads checked, split into groups that don't overlap, plus how many ended failed.
+type RulebookResultCounts {
+  total: Int!
+  violated: Int!
+  clean: Int!
+  running: Int!
+  failed: Int!
+}
+
+type RulebookRuleCount {
+  rule: String!
+  severity: String
+  violations: Int!
+  threads: Int!
+  lastAt: String!
+}
+
+type RulebookRecentViolation {
+  threadId: String!
+  threadLabel: String
+  stepName: String!
+  rule: String!
+  severity: String
+  message: String!
+  at: String!
+}
+
+# Which threads to map, draft from or backtest on. ` + "`" + `since` + "`" + ` and ` + "`" + `until` + "`" + ` are RFC 3339 times.
+input RulebookThreadSelector {
+  contract: String
+  refs: [RulebookRefFilter!]
+  step: String
+  tag: String
+  status: String
+  since: String
+  until: String
+  limit: Int
+}
+
+input RulebookRefFilter {
+  key: String!
+  value: String!
+}
+
+# Path scoring thresholds. Anything left out takes its default.
+input RulebookPathThresholds {
+  minThreads: Int
+  minPathThreads: Int
+  commonShare: Float
+  rareShare: Float
+  cleanRate: Float
+  failingRate: Float
+  heavyRetries: Float
+}
+
+type RulebookPathThresholdsUsed {
+  minThreads: Int!
+  minPathThreads: Int!
+  commonShare: Float!
+  rareShare: Float!
+  cleanRate: Float!
+  failingRate: Float!
+  heavyRetries: Float!
+}
+
+type RulebookCohortStep {
+  name: String!
+  threads: Int!
+  share: Float!
+}
+
+# One distinct route threads took through the process.
+type RulebookPath {
+  id: ID!
+  steps: [String!]!
+  threads: Int!
+  share: Float!
+  clean: Int!
+  failing: Int!
+  avgRetries: Float!
+  endsOnUsualStep: Boolean!
+  # Threads on this path that break the live rulebook, when there is one.
+  breaksLive: Int
+  # right, wrong or unsure
+  score: String!
+  reasons: [String!]!
+  examples: [String!]!
+}
+
+type RulebookPaths {
+  threadsMatched: Int!
+  threadsFinished: Int!
+  threadsActive: Int!
+  usualEnd: String
+  steps: [RulebookCohortStep!]!
+  paths: [RulebookPath!]!
+  rulebooks: [String!]!
+  processes: [[String!]!]!
+  liveVersion: Int
+  warnings: [String!]!
+  thresholds: RulebookPathThresholdsUsed!
+}
+
+# Settles or overrides one path's score.
+input RulebookPathDecision {
+  pathId: ID!
+  # right or wrong
+  decision: String!
+}
+
+input RulebookDraftInput {
+  name: String!
+  selectors: RulebookThreadSelector!
+  thresholds: RulebookPathThresholds
+  decisions: [RulebookPathDecision!]
+  # Context fields whose values must never appear in the draft.
+  privateKeys: [String!]
+}
+
+type RulebookDraftRule {
+  name: String!
+  description: String!
+  kind: String!
+  step: String
+  trigger: String!
+  evidence: String!
+}
+
+type RulebookDraftSuggestion {
+  text: String!
+  soon: Boolean!
+}
+
+type RulebookDraftBasis {
+  threads: Int!
+  rightPaths: Int!
+  rightThreads: Int!
+  wrongPaths: Int!
+}
+
+type RulebookDraft {
+  name: String!
+  # TypeScript source and the CommonJS the Engine runs.
+  source: String!
+  compiled: String!
+  rules: [RulebookDraftRule!]!
+  suggestions: [RulebookDraftSuggestion!]!
+  basedOn: RulebookDraftBasis!
+  # A rulebook with this name already exists; saving adds a version.
+  exists: Boolean!
+  backtest: RulebookBacktest
+}
+
+type RulebookBacktestViolation {
+  step: String!
+  rule: String!
+  sourceRulebook: String!
+  sourceVersion: Int
+  severity: String!
+  outcome: String!
+  message: String!
+  evidence: JSON
+}
+
+type RulebookBacktestExample {
+  threadId: String!
+  status: String!
+  tags: [String!]!
+  added: [RulebookBacktestViolation!]!
+  resolved: [RulebookBacktestViolation!]!
+  unchanged: [RulebookBacktestViolation!]!
+  wouldPass: Boolean!
+}
+
+type RulebookBacktest {
+  rulebook: String!
+  baselineVersion: Int
+  threadsEvaluated: Int!
+  wouldPass: Int!
+  wouldFail: Int!
+  baselineViolations: Int!
+  candidateViolations: Int!
+  newViolations: Int!
+  resolvedViolations: Int!
+  unchangedViolations: Int!
+  examples: [RulebookBacktestExample!]!
 }
 `, BuiltIn: false},
 }
@@ -2895,6 +3935,54 @@ func (ec *executionContext) field_Query_resolveActors_args(ctx context.Context, 
 		return nil, err
 	}
 	args["ids"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_rulebookDraft_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNRulebookDraftInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftInput)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_rulebookPaths_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "selectors", ec.unmarshalNRulebookThreadSelector2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookThreadSelector)
+	if err != nil {
+		return nil, err
+	}
+	args["selectors"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "thresholds", ec.unmarshalORulebookPathThresholds2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathThresholds)
+	if err != nil {
+		return nil, err
+	}
+	args["thresholds"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_rulebookResults_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["version"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "days", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["days"] = arg2
 	return args, nil
 }
 
@@ -7598,6 +8686,187 @@ func (ec *executionContext) fieldContext_Query_entityProfilesByType(ctx context.
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_rulebookResults(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_rulebookResults,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().RulebookResults(ctx, fc.Args["name"].(string), fc.Args["version"].(*int), fc.Args["days"].(*int))
+		},
+		nil,
+		ec.marshalNRulebookResults2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookResults,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_rulebookResults(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_RulebookResults_name(ctx, field)
+			case "version":
+				return ec.fieldContext_RulebookResults_version(ctx, field)
+			case "days":
+				return ec.fieldContext_RulebookResults_days(ctx, field)
+			case "since":
+				return ec.fieldContext_RulebookResults_since(ctx, field)
+			case "threads":
+				return ec.fieldContext_RulebookResults_threads(ctx, field)
+			case "rules":
+				return ec.fieldContext_RulebookResults_rules(ctx, field)
+			case "recent":
+				return ec.fieldContext_RulebookResults_recent(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookResults", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_rulebookResults_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_rulebookPaths(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_rulebookPaths,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().RulebookPaths(ctx, fc.Args["selectors"].(RulebookThreadSelector), fc.Args["thresholds"].(*RulebookPathThresholds))
+		},
+		nil,
+		ec.marshalNRulebookPaths2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPaths,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_rulebookPaths(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "threadsMatched":
+				return ec.fieldContext_RulebookPaths_threadsMatched(ctx, field)
+			case "threadsFinished":
+				return ec.fieldContext_RulebookPaths_threadsFinished(ctx, field)
+			case "threadsActive":
+				return ec.fieldContext_RulebookPaths_threadsActive(ctx, field)
+			case "usualEnd":
+				return ec.fieldContext_RulebookPaths_usualEnd(ctx, field)
+			case "steps":
+				return ec.fieldContext_RulebookPaths_steps(ctx, field)
+			case "paths":
+				return ec.fieldContext_RulebookPaths_paths(ctx, field)
+			case "rulebooks":
+				return ec.fieldContext_RulebookPaths_rulebooks(ctx, field)
+			case "processes":
+				return ec.fieldContext_RulebookPaths_processes(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_RulebookPaths_liveVersion(ctx, field)
+			case "warnings":
+				return ec.fieldContext_RulebookPaths_warnings(ctx, field)
+			case "thresholds":
+				return ec.fieldContext_RulebookPaths_thresholds(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookPaths", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_rulebookPaths_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_rulebookDraft(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_rulebookDraft,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().RulebookDraft(ctx, fc.Args["input"].(RulebookDraftInput))
+		},
+		nil,
+		ec.marshalNRulebookDraft2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraft,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_rulebookDraft(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_RulebookDraft_name(ctx, field)
+			case "source":
+				return ec.fieldContext_RulebookDraft_source(ctx, field)
+			case "compiled":
+				return ec.fieldContext_RulebookDraft_compiled(ctx, field)
+			case "rules":
+				return ec.fieldContext_RulebookDraft_rules(ctx, field)
+			case "suggestions":
+				return ec.fieldContext_RulebookDraft_suggestions(ctx, field)
+			case "basedOn":
+				return ec.fieldContext_RulebookDraft_basedOn(ctx, field)
+			case "exists":
+				return ec.fieldContext_RulebookDraft_exists(ctx, field)
+			case "backtest":
+				return ec.fieldContext_RulebookDraft_backtest(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookDraft", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_rulebookDraft_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_contractViolations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -7772,6 +9041,3207 @@ func (ec *executionContext) fieldContext_Query___schema(_ context.Context, field
 				return ec.fieldContext___Schema_directives(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type __Schema", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_rulebook(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_rulebook,
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebook, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_baselineVersion(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_baselineVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.BaselineVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_baselineVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_threadsEvaluated(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_threadsEvaluated,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadsEvaluated, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_threadsEvaluated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_wouldPass(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_wouldPass,
+		func(ctx context.Context) (any, error) {
+			return obj.WouldPass, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_wouldPass(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_wouldFail(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_wouldFail,
+		func(ctx context.Context) (any, error) {
+			return obj.WouldFail, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_wouldFail(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_baselineViolations(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_baselineViolations,
+		func(ctx context.Context) (any, error) {
+			return obj.BaselineViolations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_baselineViolations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_candidateViolations(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_candidateViolations,
+		func(ctx context.Context) (any, error) {
+			return obj.CandidateViolations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_candidateViolations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_newViolations(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_newViolations,
+		func(ctx context.Context) (any, error) {
+			return obj.NewViolations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_newViolations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_resolvedViolations(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_resolvedViolations,
+		func(ctx context.Context) (any, error) {
+			return obj.ResolvedViolations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_resolvedViolations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_unchangedViolations(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_unchangedViolations,
+		func(ctx context.Context) (any, error) {
+			return obj.UnchangedViolations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_unchangedViolations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktest_examples(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktest_examples,
+		func(ctx context.Context) (any, error) {
+			return obj.Examples, nil
+		},
+		nil,
+		ec.marshalNRulebookBacktestExample2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestExampleᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktest_examples(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "threadId":
+				return ec.fieldContext_RulebookBacktestExample_threadId(ctx, field)
+			case "status":
+				return ec.fieldContext_RulebookBacktestExample_status(ctx, field)
+			case "tags":
+				return ec.fieldContext_RulebookBacktestExample_tags(ctx, field)
+			case "added":
+				return ec.fieldContext_RulebookBacktestExample_added(ctx, field)
+			case "resolved":
+				return ec.fieldContext_RulebookBacktestExample_resolved(ctx, field)
+			case "unchanged":
+				return ec.fieldContext_RulebookBacktestExample_unchanged(ctx, field)
+			case "wouldPass":
+				return ec.fieldContext_RulebookBacktestExample_wouldPass(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookBacktestExample", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_threadId(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_threadId,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_status(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_tags(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_tags,
+		func(ctx context.Context) (any, error) {
+			return obj.Tags, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_tags(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_added(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_added,
+		func(ctx context.Context) (any, error) {
+			return obj.Added, nil
+		},
+		nil,
+		ec.marshalNRulebookBacktestViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolationᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_added(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "step":
+				return ec.fieldContext_RulebookBacktestViolation_step(ctx, field)
+			case "rule":
+				return ec.fieldContext_RulebookBacktestViolation_rule(ctx, field)
+			case "sourceRulebook":
+				return ec.fieldContext_RulebookBacktestViolation_sourceRulebook(ctx, field)
+			case "sourceVersion":
+				return ec.fieldContext_RulebookBacktestViolation_sourceVersion(ctx, field)
+			case "severity":
+				return ec.fieldContext_RulebookBacktestViolation_severity(ctx, field)
+			case "outcome":
+				return ec.fieldContext_RulebookBacktestViolation_outcome(ctx, field)
+			case "message":
+				return ec.fieldContext_RulebookBacktestViolation_message(ctx, field)
+			case "evidence":
+				return ec.fieldContext_RulebookBacktestViolation_evidence(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookBacktestViolation", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_resolved(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_resolved,
+		func(ctx context.Context) (any, error) {
+			return obj.Resolved, nil
+		},
+		nil,
+		ec.marshalNRulebookBacktestViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolationᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_resolved(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "step":
+				return ec.fieldContext_RulebookBacktestViolation_step(ctx, field)
+			case "rule":
+				return ec.fieldContext_RulebookBacktestViolation_rule(ctx, field)
+			case "sourceRulebook":
+				return ec.fieldContext_RulebookBacktestViolation_sourceRulebook(ctx, field)
+			case "sourceVersion":
+				return ec.fieldContext_RulebookBacktestViolation_sourceVersion(ctx, field)
+			case "severity":
+				return ec.fieldContext_RulebookBacktestViolation_severity(ctx, field)
+			case "outcome":
+				return ec.fieldContext_RulebookBacktestViolation_outcome(ctx, field)
+			case "message":
+				return ec.fieldContext_RulebookBacktestViolation_message(ctx, field)
+			case "evidence":
+				return ec.fieldContext_RulebookBacktestViolation_evidence(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookBacktestViolation", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_unchanged(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_unchanged,
+		func(ctx context.Context) (any, error) {
+			return obj.Unchanged, nil
+		},
+		nil,
+		ec.marshalNRulebookBacktestViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolationᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_unchanged(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "step":
+				return ec.fieldContext_RulebookBacktestViolation_step(ctx, field)
+			case "rule":
+				return ec.fieldContext_RulebookBacktestViolation_rule(ctx, field)
+			case "sourceRulebook":
+				return ec.fieldContext_RulebookBacktestViolation_sourceRulebook(ctx, field)
+			case "sourceVersion":
+				return ec.fieldContext_RulebookBacktestViolation_sourceVersion(ctx, field)
+			case "severity":
+				return ec.fieldContext_RulebookBacktestViolation_severity(ctx, field)
+			case "outcome":
+				return ec.fieldContext_RulebookBacktestViolation_outcome(ctx, field)
+			case "message":
+				return ec.fieldContext_RulebookBacktestViolation_message(ctx, field)
+			case "evidence":
+				return ec.fieldContext_RulebookBacktestViolation_evidence(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookBacktestViolation", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestExample_wouldPass(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestExample) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestExample_wouldPass,
+		func(ctx context.Context) (any, error) {
+			return obj.WouldPass, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestExample_wouldPass(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestExample",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_step(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_step,
+		func(ctx context.Context) (any, error) {
+			return obj.Step, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_step(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_rule(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_rule,
+		func(ctx context.Context) (any, error) {
+			return obj.Rule, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_rule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_sourceRulebook(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_sourceRulebook,
+		func(ctx context.Context) (any, error) {
+			return obj.SourceRulebook, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_sourceRulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_sourceVersion(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_sourceVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.SourceVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_sourceVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_severity(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_severity,
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_outcome(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_outcome,
+		func(ctx context.Context) (any, error) {
+			return obj.Outcome, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_outcome(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_message(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_message,
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookBacktestViolation_evidence(ctx context.Context, field graphql.CollectedField, obj *RulebookBacktestViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookBacktestViolation_evidence,
+		func(ctx context.Context) (any, error) {
+			return obj.Evidence, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookBacktestViolation_evidence(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookBacktestViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookCohortStep_name(ctx context.Context, field graphql.CollectedField, obj *RulebookCohortStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookCohortStep_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookCohortStep_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookCohortStep",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookCohortStep_threads(ctx context.Context, field graphql.CollectedField, obj *RulebookCohortStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookCohortStep_threads,
+		func(ctx context.Context) (any, error) {
+			return obj.Threads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookCohortStep_threads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookCohortStep",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookCohortStep_share(ctx context.Context, field graphql.CollectedField, obj *RulebookCohortStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookCohortStep_share,
+		func(ctx context.Context) (any, error) {
+			return obj.Share, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookCohortStep_share(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookCohortStep",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_name(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_source(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_source,
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_compiled(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_compiled,
+		func(ctx context.Context) (any, error) {
+			return obj.Compiled, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_compiled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_rules(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_rules,
+		func(ctx context.Context) (any, error) {
+			return obj.Rules, nil
+		},
+		nil,
+		ec.marshalNRulebookDraftRule2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftRuleᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_rules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_RulebookDraftRule_name(ctx, field)
+			case "description":
+				return ec.fieldContext_RulebookDraftRule_description(ctx, field)
+			case "kind":
+				return ec.fieldContext_RulebookDraftRule_kind(ctx, field)
+			case "step":
+				return ec.fieldContext_RulebookDraftRule_step(ctx, field)
+			case "trigger":
+				return ec.fieldContext_RulebookDraftRule_trigger(ctx, field)
+			case "evidence":
+				return ec.fieldContext_RulebookDraftRule_evidence(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookDraftRule", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_suggestions(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_suggestions,
+		func(ctx context.Context) (any, error) {
+			return obj.Suggestions, nil
+		},
+		nil,
+		ec.marshalNRulebookDraftSuggestion2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftSuggestionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_suggestions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "text":
+				return ec.fieldContext_RulebookDraftSuggestion_text(ctx, field)
+			case "soon":
+				return ec.fieldContext_RulebookDraftSuggestion_soon(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookDraftSuggestion", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_basedOn(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_basedOn,
+		func(ctx context.Context) (any, error) {
+			return obj.BasedOn, nil
+		},
+		nil,
+		ec.marshalNRulebookDraftBasis2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftBasis,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_basedOn(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "threads":
+				return ec.fieldContext_RulebookDraftBasis_threads(ctx, field)
+			case "rightPaths":
+				return ec.fieldContext_RulebookDraftBasis_rightPaths(ctx, field)
+			case "rightThreads":
+				return ec.fieldContext_RulebookDraftBasis_rightThreads(ctx, field)
+			case "wrongPaths":
+				return ec.fieldContext_RulebookDraftBasis_wrongPaths(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookDraftBasis", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_exists(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_exists,
+		func(ctx context.Context) (any, error) {
+			return obj.Exists, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_exists(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraft_backtest(ctx context.Context, field graphql.CollectedField, obj *RulebookDraft) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraft_backtest,
+		func(ctx context.Context) (any, error) {
+			return obj.Backtest, nil
+		},
+		nil,
+		ec.marshalORulebookBacktest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktest,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraft_backtest(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraft",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "rulebook":
+				return ec.fieldContext_RulebookBacktest_rulebook(ctx, field)
+			case "baselineVersion":
+				return ec.fieldContext_RulebookBacktest_baselineVersion(ctx, field)
+			case "threadsEvaluated":
+				return ec.fieldContext_RulebookBacktest_threadsEvaluated(ctx, field)
+			case "wouldPass":
+				return ec.fieldContext_RulebookBacktest_wouldPass(ctx, field)
+			case "wouldFail":
+				return ec.fieldContext_RulebookBacktest_wouldFail(ctx, field)
+			case "baselineViolations":
+				return ec.fieldContext_RulebookBacktest_baselineViolations(ctx, field)
+			case "candidateViolations":
+				return ec.fieldContext_RulebookBacktest_candidateViolations(ctx, field)
+			case "newViolations":
+				return ec.fieldContext_RulebookBacktest_newViolations(ctx, field)
+			case "resolvedViolations":
+				return ec.fieldContext_RulebookBacktest_resolvedViolations(ctx, field)
+			case "unchangedViolations":
+				return ec.fieldContext_RulebookBacktest_unchangedViolations(ctx, field)
+			case "examples":
+				return ec.fieldContext_RulebookBacktest_examples(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookBacktest", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftBasis_threads(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftBasis) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftBasis_threads,
+		func(ctx context.Context) (any, error) {
+			return obj.Threads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftBasis_threads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftBasis",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftBasis_rightPaths(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftBasis) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftBasis_rightPaths,
+		func(ctx context.Context) (any, error) {
+			return obj.RightPaths, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftBasis_rightPaths(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftBasis",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftBasis_rightThreads(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftBasis) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftBasis_rightThreads,
+		func(ctx context.Context) (any, error) {
+			return obj.RightThreads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftBasis_rightThreads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftBasis",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftBasis_wrongPaths(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftBasis) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftBasis_wrongPaths,
+		func(ctx context.Context) (any, error) {
+			return obj.WrongPaths, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftBasis_wrongPaths(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftBasis",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_name(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_description(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_description,
+		func(ctx context.Context) (any, error) {
+			return obj.Description, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_description(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_kind(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_kind,
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_step(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_step,
+		func(ctx context.Context) (any, error) {
+			return obj.Step, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_step(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_trigger(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_trigger,
+		func(ctx context.Context) (any, error) {
+			return obj.Trigger, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_trigger(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftRule_evidence(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftRule) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftRule_evidence,
+		func(ctx context.Context) (any, error) {
+			return obj.Evidence, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftRule_evidence(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftRule",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftSuggestion_text(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftSuggestion_text,
+		func(ctx context.Context) (any, error) {
+			return obj.Text, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftSuggestion_text(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftSuggestion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookDraftSuggestion_soon(ctx context.Context, field graphql.CollectedField, obj *RulebookDraftSuggestion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookDraftSuggestion_soon,
+		func(ctx context.Context) (any, error) {
+			return obj.Soon, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookDraftSuggestion_soon(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookDraftSuggestion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_id(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_steps(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_steps,
+		func(ctx context.Context) (any, error) {
+			return obj.Steps, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_steps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_threads(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_threads,
+		func(ctx context.Context) (any, error) {
+			return obj.Threads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_threads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_share(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_share,
+		func(ctx context.Context) (any, error) {
+			return obj.Share, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_share(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_clean(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_clean,
+		func(ctx context.Context) (any, error) {
+			return obj.Clean, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_clean(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_failing(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_failing,
+		func(ctx context.Context) (any, error) {
+			return obj.Failing, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_failing(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_avgRetries(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_avgRetries,
+		func(ctx context.Context) (any, error) {
+			return obj.AvgRetries, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_avgRetries(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_endsOnUsualStep(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_endsOnUsualStep,
+		func(ctx context.Context) (any, error) {
+			return obj.EndsOnUsualStep, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_endsOnUsualStep(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_breaksLive(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_breaksLive,
+		func(ctx context.Context) (any, error) {
+			return obj.BreaksLive, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_breaksLive(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_score(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_score,
+		func(ctx context.Context) (any, error) {
+			return obj.Score, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_score(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_reasons(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_reasons,
+		func(ctx context.Context) (any, error) {
+			return obj.Reasons, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_reasons(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPath_examples(ctx context.Context, field graphql.CollectedField, obj *RulebookPath) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPath_examples,
+		func(ctx context.Context) (any, error) {
+			return obj.Examples, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPath_examples(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPath",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_minThreads(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_minThreads,
+		func(ctx context.Context) (any, error) {
+			return obj.MinThreads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_minThreads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_minPathThreads(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_minPathThreads,
+		func(ctx context.Context) (any, error) {
+			return obj.MinPathThreads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_minPathThreads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_commonShare(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_commonShare,
+		func(ctx context.Context) (any, error) {
+			return obj.CommonShare, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_commonShare(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_rareShare(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_rareShare,
+		func(ctx context.Context) (any, error) {
+			return obj.RareShare, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_rareShare(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_cleanRate(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_cleanRate,
+		func(ctx context.Context) (any, error) {
+			return obj.CleanRate, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_cleanRate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_failingRate(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_failingRate,
+		func(ctx context.Context) (any, error) {
+			return obj.FailingRate, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_failingRate(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed_heavyRetries(ctx context.Context, field graphql.CollectedField, obj *RulebookPathThresholdsUsed) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPathThresholdsUsed_heavyRetries,
+		func(ctx context.Context) (any, error) {
+			return obj.HeavyRetries, nil
+		},
+		nil,
+		ec.marshalNFloat2float64,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPathThresholdsUsed_heavyRetries(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPathThresholdsUsed",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Float does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_threadsMatched(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_threadsMatched,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadsMatched, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_threadsMatched(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_threadsFinished(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_threadsFinished,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadsFinished, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_threadsFinished(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_threadsActive(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_threadsActive,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadsActive, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_threadsActive(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_usualEnd(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_usualEnd,
+		func(ctx context.Context) (any, error) {
+			return obj.UsualEnd, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_usualEnd(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_steps(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_steps,
+		func(ctx context.Context) (any, error) {
+			return obj.Steps, nil
+		},
+		nil,
+		ec.marshalNRulebookCohortStep2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookCohortStepᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_steps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "name":
+				return ec.fieldContext_RulebookCohortStep_name(ctx, field)
+			case "threads":
+				return ec.fieldContext_RulebookCohortStep_threads(ctx, field)
+			case "share":
+				return ec.fieldContext_RulebookCohortStep_share(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookCohortStep", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_paths(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_paths,
+		func(ctx context.Context) (any, error) {
+			return obj.Paths, nil
+		},
+		nil,
+		ec.marshalNRulebookPath2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_paths(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_RulebookPath_id(ctx, field)
+			case "steps":
+				return ec.fieldContext_RulebookPath_steps(ctx, field)
+			case "threads":
+				return ec.fieldContext_RulebookPath_threads(ctx, field)
+			case "share":
+				return ec.fieldContext_RulebookPath_share(ctx, field)
+			case "clean":
+				return ec.fieldContext_RulebookPath_clean(ctx, field)
+			case "failing":
+				return ec.fieldContext_RulebookPath_failing(ctx, field)
+			case "avgRetries":
+				return ec.fieldContext_RulebookPath_avgRetries(ctx, field)
+			case "endsOnUsualStep":
+				return ec.fieldContext_RulebookPath_endsOnUsualStep(ctx, field)
+			case "breaksLive":
+				return ec.fieldContext_RulebookPath_breaksLive(ctx, field)
+			case "score":
+				return ec.fieldContext_RulebookPath_score(ctx, field)
+			case "reasons":
+				return ec.fieldContext_RulebookPath_reasons(ctx, field)
+			case "examples":
+				return ec.fieldContext_RulebookPath_examples(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookPath", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_rulebooks(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_rulebooks,
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebooks, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_rulebooks(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_processes(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_processes,
+		func(ctx context.Context) (any, error) {
+			return obj.Processes, nil
+		},
+		nil,
+		ec.marshalNString2ᚕᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_processes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_liveVersion(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_liveVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LiveVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_liveVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_warnings(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_warnings,
+		func(ctx context.Context) (any, error) {
+			return obj.Warnings, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_warnings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookPaths_thresholds(ctx context.Context, field graphql.CollectedField, obj *RulebookPaths) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookPaths_thresholds,
+		func(ctx context.Context) (any, error) {
+			return obj.Thresholds, nil
+		},
+		nil,
+		ec.marshalNRulebookPathThresholdsUsed2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathThresholdsUsed,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookPaths_thresholds(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookPaths",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "minThreads":
+				return ec.fieldContext_RulebookPathThresholdsUsed_minThreads(ctx, field)
+			case "minPathThreads":
+				return ec.fieldContext_RulebookPathThresholdsUsed_minPathThreads(ctx, field)
+			case "commonShare":
+				return ec.fieldContext_RulebookPathThresholdsUsed_commonShare(ctx, field)
+			case "rareShare":
+				return ec.fieldContext_RulebookPathThresholdsUsed_rareShare(ctx, field)
+			case "cleanRate":
+				return ec.fieldContext_RulebookPathThresholdsUsed_cleanRate(ctx, field)
+			case "failingRate":
+				return ec.fieldContext_RulebookPathThresholdsUsed_failingRate(ctx, field)
+			case "heavyRetries":
+				return ec.fieldContext_RulebookPathThresholdsUsed_heavyRetries(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookPathThresholdsUsed", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_threadId(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_threadId,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_threadLabel(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_threadLabel,
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadLabel, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_threadLabel(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_stepName(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_stepName,
+		func(ctx context.Context) (any, error) {
+			return obj.StepName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_rule(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_rule,
+		func(ctx context.Context) (any, error) {
+			return obj.Rule, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_rule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_severity(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_severity,
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_message(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_message,
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRecentViolation_at(ctx context.Context, field graphql.CollectedField, obj *RulebookRecentViolation) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRecentViolation_at,
+		func(ctx context.Context) (any, error) {
+			return obj.At, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRecentViolation_at(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRecentViolation",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResultCounts_total(ctx context.Context, field graphql.CollectedField, obj *RulebookResultCounts) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResultCounts_total,
+		func(ctx context.Context) (any, error) {
+			return obj.Total, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResultCounts_total(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResultCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResultCounts_violated(ctx context.Context, field graphql.CollectedField, obj *RulebookResultCounts) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResultCounts_violated,
+		func(ctx context.Context) (any, error) {
+			return obj.Violated, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResultCounts_violated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResultCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResultCounts_clean(ctx context.Context, field graphql.CollectedField, obj *RulebookResultCounts) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResultCounts_clean,
+		func(ctx context.Context) (any, error) {
+			return obj.Clean, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResultCounts_clean(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResultCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResultCounts_running(ctx context.Context, field graphql.CollectedField, obj *RulebookResultCounts) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResultCounts_running,
+		func(ctx context.Context) (any, error) {
+			return obj.Running, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResultCounts_running(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResultCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResultCounts_failed(ctx context.Context, field graphql.CollectedField, obj *RulebookResultCounts) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResultCounts_failed,
+		func(ctx context.Context) (any, error) {
+			return obj.Failed, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResultCounts_failed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResultCounts",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_name(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_version(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_days(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_days,
+		func(ctx context.Context) (any, error) {
+			return obj.Days, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_days(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_since(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_since,
+		func(ctx context.Context) (any, error) {
+			return obj.Since, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_since(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_threads(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_threads,
+		func(ctx context.Context) (any, error) {
+			return obj.Threads, nil
+		},
+		nil,
+		ec.marshalNRulebookResultCounts2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookResultCounts,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_threads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "total":
+				return ec.fieldContext_RulebookResultCounts_total(ctx, field)
+			case "violated":
+				return ec.fieldContext_RulebookResultCounts_violated(ctx, field)
+			case "clean":
+				return ec.fieldContext_RulebookResultCounts_clean(ctx, field)
+			case "running":
+				return ec.fieldContext_RulebookResultCounts_running(ctx, field)
+			case "failed":
+				return ec.fieldContext_RulebookResultCounts_failed(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookResultCounts", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_rules(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_rules,
+		func(ctx context.Context) (any, error) {
+			return obj.Rules, nil
+		},
+		nil,
+		ec.marshalNRulebookRuleCount2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRuleCountᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_rules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "rule":
+				return ec.fieldContext_RulebookRuleCount_rule(ctx, field)
+			case "severity":
+				return ec.fieldContext_RulebookRuleCount_severity(ctx, field)
+			case "violations":
+				return ec.fieldContext_RulebookRuleCount_violations(ctx, field)
+			case "threads":
+				return ec.fieldContext_RulebookRuleCount_threads(ctx, field)
+			case "lastAt":
+				return ec.fieldContext_RulebookRuleCount_lastAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookRuleCount", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookResults_recent(ctx context.Context, field graphql.CollectedField, obj *RulebookResults) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookResults_recent,
+		func(ctx context.Context) (any, error) {
+			return obj.Recent, nil
+		},
+		nil,
+		ec.marshalNRulebookRecentViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRecentViolationᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookResults_recent(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookResults",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "threadId":
+				return ec.fieldContext_RulebookRecentViolation_threadId(ctx, field)
+			case "threadLabel":
+				return ec.fieldContext_RulebookRecentViolation_threadLabel(ctx, field)
+			case "stepName":
+				return ec.fieldContext_RulebookRecentViolation_stepName(ctx, field)
+			case "rule":
+				return ec.fieldContext_RulebookRecentViolation_rule(ctx, field)
+			case "severity":
+				return ec.fieldContext_RulebookRecentViolation_severity(ctx, field)
+			case "message":
+				return ec.fieldContext_RulebookRecentViolation_message(ctx, field)
+			case "at":
+				return ec.fieldContext_RulebookRecentViolation_at(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type RulebookRecentViolation", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRuleCount_rule(ctx context.Context, field graphql.CollectedField, obj *RulebookRuleCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRuleCount_rule,
+		func(ctx context.Context) (any, error) {
+			return obj.Rule, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRuleCount_rule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRuleCount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRuleCount_severity(ctx context.Context, field graphql.CollectedField, obj *RulebookRuleCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRuleCount_severity,
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRuleCount_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRuleCount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRuleCount_violations(ctx context.Context, field graphql.CollectedField, obj *RulebookRuleCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRuleCount_violations,
+		func(ctx context.Context) (any, error) {
+			return obj.Violations, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRuleCount_violations(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRuleCount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRuleCount_threads(ctx context.Context, field graphql.CollectedField, obj *RulebookRuleCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRuleCount_threads,
+		func(ctx context.Context) (any, error) {
+			return obj.Threads, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRuleCount_threads(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRuleCount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookRuleCount_lastAt(ctx context.Context, field graphql.CollectedField, obj *RulebookRuleCount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookRuleCount_lastAt,
+		func(ctx context.Context) (any, error) {
+			return obj.LastAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookRuleCount_lastAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookRuleCount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -12968,6 +17438,269 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** input.gotpl *****************************
 
+func (ec *executionContext) unmarshalInputRulebookDraftInput(ctx context.Context, obj any) (RulebookDraftInput, error) {
+	var it RulebookDraftInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"name", "selectors", "thresholds", "decisions", "privateKeys"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "name":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("name"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Name = data
+		case "selectors":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("selectors"))
+			data, err := ec.unmarshalNRulebookThreadSelector2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookThreadSelector(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Selectors = data
+		case "thresholds":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("thresholds"))
+			data, err := ec.unmarshalORulebookPathThresholds2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathThresholds(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Thresholds = data
+		case "decisions":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("decisions"))
+			data, err := ec.unmarshalORulebookPathDecision2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathDecisionᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Decisions = data
+		case "privateKeys":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("privateKeys"))
+			data, err := ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.PrivateKeys = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputRulebookPathDecision(ctx context.Context, obj any) (RulebookPathDecision, error) {
+	var it RulebookPathDecision
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"pathId", "decision"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "pathId":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("pathId"))
+			data, err := ec.unmarshalNID2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.PathID = data
+		case "decision":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("decision"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Decision = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputRulebookPathThresholds(ctx context.Context, obj any) (RulebookPathThresholds, error) {
+	var it RulebookPathThresholds
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"minThreads", "minPathThreads", "commonShare", "rareShare", "cleanRate", "failingRate", "heavyRetries"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "minThreads":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("minThreads"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MinThreads = data
+		case "minPathThreads":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("minPathThreads"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.MinPathThreads = data
+		case "commonShare":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("commonShare"))
+			data, err := ec.unmarshalOFloat2ᚖfloat64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.CommonShare = data
+		case "rareShare":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rareShare"))
+			data, err := ec.unmarshalOFloat2ᚖfloat64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RareShare = data
+		case "cleanRate":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("cleanRate"))
+			data, err := ec.unmarshalOFloat2ᚖfloat64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.CleanRate = data
+		case "failingRate":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("failingRate"))
+			data, err := ec.unmarshalOFloat2ᚖfloat64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.FailingRate = data
+		case "heavyRetries":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("heavyRetries"))
+			data, err := ec.unmarshalOFloat2ᚖfloat64(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.HeavyRetries = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputRulebookRefFilter(ctx context.Context, obj any) (RulebookRefFilter, error) {
+	var it RulebookRefFilter
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"key", "value"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "key":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("key"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Key = data
+		case "value":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("value"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Value = data
+		}
+	}
+	return it, nil
+}
+
+func (ec *executionContext) unmarshalInputRulebookThreadSelector(ctx context.Context, obj any) (RulebookThreadSelector, error) {
+	var it RulebookThreadSelector
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"contract", "refs", "step", "tag", "status", "since", "until", "limit"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "contract":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("contract"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Contract = data
+		case "refs":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("refs"))
+			data, err := ec.unmarshalORulebookRefFilter2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRefFilterᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Refs = data
+		case "step":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("step"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Step = data
+		case "tag":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("tag"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Tag = data
+		case "status":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("status"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Status = data
+		case "since":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("since"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Since = data
+		case "until":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("until"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Until = data
+		case "limit":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("limit"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Limit = data
+		}
+	}
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputThreadNotificationQueryOptions(ctx context.Context, obj any) (domain.ThreadNotificationQueryOptions, error) {
 	var it domain.ThreadNotificationQueryOptions
 	asMap := map[string]any{}
@@ -14736,6 +19469,72 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rulebookResults":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rulebookResults(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rulebookPaths":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rulebookPaths(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "rulebookDraft":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_rulebookDraft(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "contractViolations":
 			field := field
 
@@ -14766,6 +19565,998 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Query___schema(ctx, field)
 			})
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookBacktestImplementors = []string{"RulebookBacktest"}
+
+func (ec *executionContext) _RulebookBacktest(ctx context.Context, sel ast.SelectionSet, obj *RulebookBacktest) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookBacktestImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookBacktest")
+		case "rulebook":
+			out.Values[i] = ec._RulebookBacktest_rulebook(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "baselineVersion":
+			out.Values[i] = ec._RulebookBacktest_baselineVersion(ctx, field, obj)
+		case "threadsEvaluated":
+			out.Values[i] = ec._RulebookBacktest_threadsEvaluated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wouldPass":
+			out.Values[i] = ec._RulebookBacktest_wouldPass(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wouldFail":
+			out.Values[i] = ec._RulebookBacktest_wouldFail(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "baselineViolations":
+			out.Values[i] = ec._RulebookBacktest_baselineViolations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "candidateViolations":
+			out.Values[i] = ec._RulebookBacktest_candidateViolations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "newViolations":
+			out.Values[i] = ec._RulebookBacktest_newViolations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "resolvedViolations":
+			out.Values[i] = ec._RulebookBacktest_resolvedViolations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unchangedViolations":
+			out.Values[i] = ec._RulebookBacktest_unchangedViolations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "examples":
+			out.Values[i] = ec._RulebookBacktest_examples(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookBacktestExampleImplementors = []string{"RulebookBacktestExample"}
+
+func (ec *executionContext) _RulebookBacktestExample(ctx context.Context, sel ast.SelectionSet, obj *RulebookBacktestExample) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookBacktestExampleImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookBacktestExample")
+		case "threadId":
+			out.Values[i] = ec._RulebookBacktestExample_threadId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._RulebookBacktestExample_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "tags":
+			out.Values[i] = ec._RulebookBacktestExample_tags(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "added":
+			out.Values[i] = ec._RulebookBacktestExample_added(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "resolved":
+			out.Values[i] = ec._RulebookBacktestExample_resolved(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unchanged":
+			out.Values[i] = ec._RulebookBacktestExample_unchanged(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wouldPass":
+			out.Values[i] = ec._RulebookBacktestExample_wouldPass(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookBacktestViolationImplementors = []string{"RulebookBacktestViolation"}
+
+func (ec *executionContext) _RulebookBacktestViolation(ctx context.Context, sel ast.SelectionSet, obj *RulebookBacktestViolation) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookBacktestViolationImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookBacktestViolation")
+		case "step":
+			out.Values[i] = ec._RulebookBacktestViolation_step(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rule":
+			out.Values[i] = ec._RulebookBacktestViolation_rule(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sourceRulebook":
+			out.Values[i] = ec._RulebookBacktestViolation_sourceRulebook(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "sourceVersion":
+			out.Values[i] = ec._RulebookBacktestViolation_sourceVersion(ctx, field, obj)
+		case "severity":
+			out.Values[i] = ec._RulebookBacktestViolation_severity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "outcome":
+			out.Values[i] = ec._RulebookBacktestViolation_outcome(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "message":
+			out.Values[i] = ec._RulebookBacktestViolation_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "evidence":
+			out.Values[i] = ec._RulebookBacktestViolation_evidence(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookCohortStepImplementors = []string{"RulebookCohortStep"}
+
+func (ec *executionContext) _RulebookCohortStep(ctx context.Context, sel ast.SelectionSet, obj *RulebookCohortStep) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookCohortStepImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookCohortStep")
+		case "name":
+			out.Values[i] = ec._RulebookCohortStep_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threads":
+			out.Values[i] = ec._RulebookCohortStep_threads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "share":
+			out.Values[i] = ec._RulebookCohortStep_share(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookDraftImplementors = []string{"RulebookDraft"}
+
+func (ec *executionContext) _RulebookDraft(ctx context.Context, sel ast.SelectionSet, obj *RulebookDraft) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookDraftImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookDraft")
+		case "name":
+			out.Values[i] = ec._RulebookDraft_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "source":
+			out.Values[i] = ec._RulebookDraft_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "compiled":
+			out.Values[i] = ec._RulebookDraft_compiled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rules":
+			out.Values[i] = ec._RulebookDraft_rules(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "suggestions":
+			out.Values[i] = ec._RulebookDraft_suggestions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "basedOn":
+			out.Values[i] = ec._RulebookDraft_basedOn(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "exists":
+			out.Values[i] = ec._RulebookDraft_exists(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "backtest":
+			out.Values[i] = ec._RulebookDraft_backtest(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookDraftBasisImplementors = []string{"RulebookDraftBasis"}
+
+func (ec *executionContext) _RulebookDraftBasis(ctx context.Context, sel ast.SelectionSet, obj *RulebookDraftBasis) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookDraftBasisImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookDraftBasis")
+		case "threads":
+			out.Values[i] = ec._RulebookDraftBasis_threads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rightPaths":
+			out.Values[i] = ec._RulebookDraftBasis_rightPaths(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rightThreads":
+			out.Values[i] = ec._RulebookDraftBasis_rightThreads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wrongPaths":
+			out.Values[i] = ec._RulebookDraftBasis_wrongPaths(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookDraftRuleImplementors = []string{"RulebookDraftRule"}
+
+func (ec *executionContext) _RulebookDraftRule(ctx context.Context, sel ast.SelectionSet, obj *RulebookDraftRule) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookDraftRuleImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookDraftRule")
+		case "name":
+			out.Values[i] = ec._RulebookDraftRule_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "description":
+			out.Values[i] = ec._RulebookDraftRule_description(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._RulebookDraftRule_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "step":
+			out.Values[i] = ec._RulebookDraftRule_step(ctx, field, obj)
+		case "trigger":
+			out.Values[i] = ec._RulebookDraftRule_trigger(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "evidence":
+			out.Values[i] = ec._RulebookDraftRule_evidence(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookDraftSuggestionImplementors = []string{"RulebookDraftSuggestion"}
+
+func (ec *executionContext) _RulebookDraftSuggestion(ctx context.Context, sel ast.SelectionSet, obj *RulebookDraftSuggestion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookDraftSuggestionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookDraftSuggestion")
+		case "text":
+			out.Values[i] = ec._RulebookDraftSuggestion_text(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "soon":
+			out.Values[i] = ec._RulebookDraftSuggestion_soon(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookPathImplementors = []string{"RulebookPath"}
+
+func (ec *executionContext) _RulebookPath(ctx context.Context, sel ast.SelectionSet, obj *RulebookPath) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookPathImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookPath")
+		case "id":
+			out.Values[i] = ec._RulebookPath_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "steps":
+			out.Values[i] = ec._RulebookPath_steps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threads":
+			out.Values[i] = ec._RulebookPath_threads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "share":
+			out.Values[i] = ec._RulebookPath_share(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "clean":
+			out.Values[i] = ec._RulebookPath_clean(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failing":
+			out.Values[i] = ec._RulebookPath_failing(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "avgRetries":
+			out.Values[i] = ec._RulebookPath_avgRetries(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "endsOnUsualStep":
+			out.Values[i] = ec._RulebookPath_endsOnUsualStep(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "breaksLive":
+			out.Values[i] = ec._RulebookPath_breaksLive(ctx, field, obj)
+		case "score":
+			out.Values[i] = ec._RulebookPath_score(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "reasons":
+			out.Values[i] = ec._RulebookPath_reasons(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "examples":
+			out.Values[i] = ec._RulebookPath_examples(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookPathThresholdsUsedImplementors = []string{"RulebookPathThresholdsUsed"}
+
+func (ec *executionContext) _RulebookPathThresholdsUsed(ctx context.Context, sel ast.SelectionSet, obj *RulebookPathThresholdsUsed) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookPathThresholdsUsedImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookPathThresholdsUsed")
+		case "minThreads":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_minThreads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "minPathThreads":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_minPathThreads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "commonShare":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_commonShare(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rareShare":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_rareShare(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "cleanRate":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_cleanRate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failingRate":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_failingRate(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "heavyRetries":
+			out.Values[i] = ec._RulebookPathThresholdsUsed_heavyRetries(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookPathsImplementors = []string{"RulebookPaths"}
+
+func (ec *executionContext) _RulebookPaths(ctx context.Context, sel ast.SelectionSet, obj *RulebookPaths) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookPathsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookPaths")
+		case "threadsMatched":
+			out.Values[i] = ec._RulebookPaths_threadsMatched(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threadsFinished":
+			out.Values[i] = ec._RulebookPaths_threadsFinished(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threadsActive":
+			out.Values[i] = ec._RulebookPaths_threadsActive(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "usualEnd":
+			out.Values[i] = ec._RulebookPaths_usualEnd(ctx, field, obj)
+		case "steps":
+			out.Values[i] = ec._RulebookPaths_steps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "paths":
+			out.Values[i] = ec._RulebookPaths_paths(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebooks":
+			out.Values[i] = ec._RulebookPaths_rulebooks(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "processes":
+			out.Values[i] = ec._RulebookPaths_processes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "liveVersion":
+			out.Values[i] = ec._RulebookPaths_liveVersion(ctx, field, obj)
+		case "warnings":
+			out.Values[i] = ec._RulebookPaths_warnings(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "thresholds":
+			out.Values[i] = ec._RulebookPaths_thresholds(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookRecentViolationImplementors = []string{"RulebookRecentViolation"}
+
+func (ec *executionContext) _RulebookRecentViolation(ctx context.Context, sel ast.SelectionSet, obj *RulebookRecentViolation) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookRecentViolationImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookRecentViolation")
+		case "threadId":
+			out.Values[i] = ec._RulebookRecentViolation_threadId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threadLabel":
+			out.Values[i] = ec._RulebookRecentViolation_threadLabel(ctx, field, obj)
+		case "stepName":
+			out.Values[i] = ec._RulebookRecentViolation_stepName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rule":
+			out.Values[i] = ec._RulebookRecentViolation_rule(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "severity":
+			out.Values[i] = ec._RulebookRecentViolation_severity(ctx, field, obj)
+		case "message":
+			out.Values[i] = ec._RulebookRecentViolation_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "at":
+			out.Values[i] = ec._RulebookRecentViolation_at(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookResultCountsImplementors = []string{"RulebookResultCounts"}
+
+func (ec *executionContext) _RulebookResultCounts(ctx context.Context, sel ast.SelectionSet, obj *RulebookResultCounts) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookResultCountsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookResultCounts")
+		case "total":
+			out.Values[i] = ec._RulebookResultCounts_total(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "violated":
+			out.Values[i] = ec._RulebookResultCounts_violated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "clean":
+			out.Values[i] = ec._RulebookResultCounts_clean(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "running":
+			out.Values[i] = ec._RulebookResultCounts_running(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failed":
+			out.Values[i] = ec._RulebookResultCounts_failed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookResultsImplementors = []string{"RulebookResults"}
+
+func (ec *executionContext) _RulebookResults(ctx context.Context, sel ast.SelectionSet, obj *RulebookResults) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookResultsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookResults")
+		case "name":
+			out.Values[i] = ec._RulebookResults_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._RulebookResults_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "days":
+			out.Values[i] = ec._RulebookResults_days(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "since":
+			out.Values[i] = ec._RulebookResults_since(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threads":
+			out.Values[i] = ec._RulebookResults_threads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rules":
+			out.Values[i] = ec._RulebookResults_rules(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "recent":
+			out.Values[i] = ec._RulebookResults_recent(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var rulebookRuleCountImplementors = []string{"RulebookRuleCount"}
+
+func (ec *executionContext) _RulebookRuleCount(ctx context.Context, sel ast.SelectionSet, obj *RulebookRuleCount) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookRuleCountImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookRuleCount")
+		case "rule":
+			out.Values[i] = ec._RulebookRuleCount_rule(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "severity":
+			out.Values[i] = ec._RulebookRuleCount_severity(ctx, field, obj)
+		case "violations":
+			out.Values[i] = ec._RulebookRuleCount_violations(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threads":
+			out.Values[i] = ec._RulebookRuleCount_threads(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "lastAt":
+			out.Values[i] = ec._RulebookRuleCount_lastAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -16931,6 +22722,22 @@ func (ec *executionContext) marshalNEntityTypeMetricConfig2ᚖgithubᚗcomᚋthr
 	return ec._EntityTypeMetricConfig(ctx, sel, v)
 }
 
+func (ec *executionContext) unmarshalNFloat2float64(ctx context.Context, v any) (float64, error) {
+	res, err := graphql.UnmarshalFloatContext(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNFloat2float64(ctx context.Context, sel ast.SelectionSet, v float64) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalFloatContext(v)
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return graphql.WrapContextMarshaler(ctx, res)
+}
+
 func (ec *executionContext) marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx context.Context, sel ast.SelectionSet, v domain.Graph) graphql.Marshaler {
 	return ec._Graph(ctx, sel, &v)
 }
@@ -17061,6 +22868,311 @@ func (ec *executionContext) marshalNNotificationSummary2ᚖgithubᚗcomᚋthread
 	return ec._NotificationSummary(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNRulebookBacktestExample2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestExampleᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookBacktestExample) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookBacktestExample2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestExample(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookBacktestExample2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestExample(ctx context.Context, sel ast.SelectionSet, v *RulebookBacktestExample) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookBacktestExample(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookBacktestViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolationᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookBacktestViolation) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookBacktestViolation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolation(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookBacktestViolation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktestViolation(ctx context.Context, sel ast.SelectionSet, v *RulebookBacktestViolation) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookBacktestViolation(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookCohortStep2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookCohortStepᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookCohortStep) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookCohortStep2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookCohortStep(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookCohortStep2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookCohortStep(ctx context.Context, sel ast.SelectionSet, v *RulebookCohortStep) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookCohortStep(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookDraft2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraft(ctx context.Context, sel ast.SelectionSet, v RulebookDraft) graphql.Marshaler {
+	return ec._RulebookDraft(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRulebookDraft2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraft(ctx context.Context, sel ast.SelectionSet, v *RulebookDraft) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookDraft(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookDraftBasis2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftBasis(ctx context.Context, sel ast.SelectionSet, v *RulebookDraftBasis) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookDraftBasis(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNRulebookDraftInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftInput(ctx context.Context, v any) (RulebookDraftInput, error) {
+	res, err := ec.unmarshalInputRulebookDraftInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNRulebookDraftRule2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftRuleᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookDraftRule) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookDraftRule2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftRule(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookDraftRule2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftRule(ctx context.Context, sel ast.SelectionSet, v *RulebookDraftRule) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookDraftRule(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookDraftSuggestion2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftSuggestionᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookDraftSuggestion) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookDraftSuggestion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftSuggestion(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookDraftSuggestion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookDraftSuggestion(ctx context.Context, sel ast.SelectionSet, v *RulebookDraftSuggestion) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookDraftSuggestion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookPath2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookPath) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookPath2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPath(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookPath2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPath(ctx context.Context, sel ast.SelectionSet, v *RulebookPath) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookPath(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNRulebookPathDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathDecision(ctx context.Context, v any) (*RulebookPathDecision, error) {
+	res, err := ec.unmarshalInputRulebookPathDecision(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNRulebookPathThresholdsUsed2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathThresholdsUsed(ctx context.Context, sel ast.SelectionSet, v *RulebookPathThresholdsUsed) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookPathThresholdsUsed(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookPaths2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPaths(ctx context.Context, sel ast.SelectionSet, v RulebookPaths) graphql.Marshaler {
+	return ec._RulebookPaths(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRulebookPaths2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPaths(ctx context.Context, sel ast.SelectionSet, v *RulebookPaths) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookPaths(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookRecentViolation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRecentViolationᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookRecentViolation) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookRecentViolation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRecentViolation(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookRecentViolation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRecentViolation(ctx context.Context, sel ast.SelectionSet, v *RulebookRecentViolation) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookRecentViolation(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNRulebookRefFilter2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRefFilter(ctx context.Context, v any) (*RulebookRefFilter, error) {
+	res, err := ec.unmarshalInputRulebookRefFilter(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNRulebookResultCounts2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookResultCounts(ctx context.Context, sel ast.SelectionSet, v *RulebookResultCounts) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookResultCounts(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookResults2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookResults(ctx context.Context, sel ast.SelectionSet, v RulebookResults) graphql.Marshaler {
+	return ec._RulebookResults(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRulebookResults2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookResults(ctx context.Context, sel ast.SelectionSet, v *RulebookResults) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookResults(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookRuleCount2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRuleCountᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookRuleCount) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRulebookRuleCount2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRuleCount(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNRulebookRuleCount2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRuleCount(ctx context.Context, sel ast.SelectionSet, v *RulebookRuleCount) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._RulebookRuleCount(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNRulebookThreadSelector2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookThreadSelector(ctx context.Context, v any) (RulebookThreadSelector, error) {
+	res, err := ec.unmarshalInputRulebookThreadSelector(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNRulebookThreadSelector2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookThreadSelector(ctx context.Context, v any) (*RulebookThreadSelector, error) {
+	res, err := ec.unmarshalInputRulebookThreadSelector(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) marshalNShouldDecision2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐShouldDecision(ctx context.Context, sel ast.SelectionSet, v domain.ShouldDecision) graphql.Marshaler {
 	return ec._ShouldDecision(ctx, sel, &v)
 }
@@ -17176,6 +23288,36 @@ func (ec *executionContext) marshalNString2ᚕstringᚄ(ctx context.Context, sel
 	ret := make(graphql.Array, len(v))
 	for i := range v {
 		ret[i] = ec.marshalNString2string(ctx, sel, v[i])
+	}
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) unmarshalNString2ᚕᚕstringᚄ(ctx context.Context, v any) ([][]string, error) {
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([][]string, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNString2ᚕstringᚄ(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalNString2ᚕᚕstringᚄ(ctx context.Context, sel ast.SelectionSet, v [][]string) graphql.Marshaler {
+	ret := make(graphql.Array, len(v))
+	for i := range v {
+		ret[i] = ec.marshalNString2ᚕstringᚄ(ctx, sel, v[i])
 	}
 
 	for _, e := range ret {
@@ -17624,6 +23766,57 @@ func (ec *executionContext) marshalONotificationConfig2ᚖgithubᚗcomᚋthreadi
 		return graphql.Null
 	}
 	return ec._NotificationConfig(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalORulebookBacktest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktest(ctx context.Context, sel ast.SelectionSet, v *RulebookBacktest) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._RulebookBacktest(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalORulebookPathDecision2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathDecisionᚄ(ctx context.Context, v any) ([]*RulebookPathDecision, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*RulebookPathDecision, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNRulebookPathDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathDecision(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) unmarshalORulebookPathThresholds2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookPathThresholds(ctx context.Context, v any) (*RulebookPathThresholds, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputRulebookPathThresholds(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalORulebookRefFilter2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRefFilterᚄ(ctx context.Context, v any) ([]*RulebookRefFilter, error) {
+	if v == nil {
+		return nil, nil
+	}
+	var vSlice []any
+	vSlice = graphql.CoerceList(v)
+	var err error
+	res := make([]*RulebookRefFilter, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNRulebookRefFilter2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRefFilter(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }
 
 func (ec *executionContext) unmarshalOString2string(ctx context.Context, v any) (string, error) {

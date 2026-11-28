@@ -1076,6 +1076,21 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 	}, nil
 }
 
+// RulebookResults is the resolver for the rulebookResults field.
+func (r *queryResolver) RulebookResults(ctx context.Context, name string, version *int, days *int) (*generated.RulebookResults, error) {
+	return r.rulebookResults(ctx, name, version, days)
+}
+
+// RulebookPaths is the resolver for the rulebookPaths field.
+func (r *queryResolver) RulebookPaths(ctx context.Context, selectors generated.RulebookThreadSelector, thresholds *generated.RulebookPathThresholds) (*generated.RulebookPaths, error) {
+	return r.rulebookPaths(ctx, selectors, thresholds)
+}
+
+// RulebookDraft is the resolver for the rulebookDraft field.
+func (r *queryResolver) RulebookDraft(ctx context.Context, input generated.RulebookDraftInput) (*generated.RulebookDraft, error) {
+	return r.rulebookDraft(ctx, input)
+}
+
 // ContractViolations is the resolver for the contractViolations field.
 func (r *queryResolver) ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) ([]*domain.ThreadNotification, error) {
 	authCtx, err := getUserInfoFromContext(ctx)

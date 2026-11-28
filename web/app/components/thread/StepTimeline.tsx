@@ -33,15 +33,15 @@ export function CompactStepTimeline({ steps, onStepClick, currentCompanyId }: { 
   const getStepBgColor = (status: string) => {
     switch (status) {
       case 'success':
-        return 'bg-green-50 border-green-200 hover:bg-green-100';
+        return 'bg-green-50 hover:bg-green-100';
       case 'failed':
-        return 'bg-red-50 border-red-200 hover:bg-red-100';
+        return 'bg-red-50 hover:bg-red-100';
       case 'violated':
-        return 'bg-orange-50 border-orange-200 hover:bg-orange-100';
+        return 'bg-orange-50 hover:bg-orange-100';
       case 'in_progress':
-        return 'bg-blue-50 border-blue-200 hover:bg-blue-100';
+        return 'bg-blue-50 hover:bg-blue-100';
       default:
-        return 'bg-gray-50 border-gray-200 hover:bg-gray-100';
+        return 'bg-gray-50 hover:bg-gray-100';
     }
   };
 
@@ -56,16 +56,16 @@ export function CompactStepTimeline({ steps, onStepClick, currentCompanyId }: { 
     
     // Pastel colors (light, subtle, professional)
     const colors = [
-      { border: 'border-purple-200', bg: 'bg-purple-50', text: 'text-purple-700' },
-      { border: 'border-blue-200', bg: 'bg-blue-50', text: 'text-blue-700' },
-      { border: 'border-cyan-200', bg: 'bg-cyan-50', text: 'text-cyan-700' },
-      { border: 'border-teal-200', bg: 'bg-teal-50', text: 'text-teal-700' },
-      { border: 'border-emerald-200', bg: 'bg-emerald-50', text: 'text-emerald-700' },
-      { border: 'border-amber-200', bg: 'bg-amber-50', text: 'text-amber-700' },
-      { border: 'border-orange-200', bg: 'bg-orange-50', text: 'text-orange-700' },
-      { border: 'border-pink-200', bg: 'bg-pink-50', text: 'text-pink-700' },
-      { border: 'border-rose-200', bg: 'bg-rose-50', text: 'text-rose-700' },
-      { border: 'border-indigo-200', bg: 'bg-indigo-50', text: 'text-indigo-700' },
+      { border: 'border-ink', bg: 'bg-purple-50', text: 'text-purple-700' },
+      { border: 'border-ink', bg: 'bg-blue-50', text: 'text-blue-700' },
+      { border: 'border-ink', bg: 'bg-cyan-50', text: 'text-cyan-700' },
+      { border: 'border-ink', bg: 'bg-teal-50', text: 'text-teal-700' },
+      { border: 'border-ink', bg: 'bg-emerald-50', text: 'text-emerald-700' },
+      { border: 'border-ink', bg: 'bg-amber-50', text: 'text-amber-700' },
+      { border: 'border-ink', bg: 'bg-orange-50', text: 'text-orange-700' },
+      { border: 'border-ink', bg: 'bg-pink-50', text: 'text-pink-700' },
+      { border: 'border-ink', bg: 'bg-rose-50', text: 'text-rose-700' },
+      { border: 'border-ink', bg: 'bg-indigo-50', text: 'text-indigo-700' },
     ];
     
     return colors[Math.abs(hash) % colors.length];
@@ -73,7 +73,7 @@ export function CompactStepTimeline({ steps, onStepClick, currentCompanyId }: { 
 
   if (steps.length === 0) {
     return (
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 text-center">
+      <div className="bg-white rounded-lg shadow-sm border-2 border-ink p-8 text-center">
         <Clock className="w-12 h-12 text-gray-400 mx-auto mb-3" />
         <p className="text-gray-500">No steps recorded yet</p>
       </div>
@@ -81,7 +81,7 @@ export function CompactStepTimeline({ steps, onStepClick, currentCompanyId }: { 
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+    <div className="bg-white rounded-lg shadow-sm border-2 border-ink p-6">
       <h2 className="text-lg font-semibold text-gray-900 mb-4">Step Timeline</h2>
       
       <div className="space-y-2">
@@ -253,22 +253,22 @@ function StepTimelineItem({
   return (
     <button
       onClick={() => onStepClick(step)}
-      className={`w-full border rounded-lg p-3 transition-all text-left relative ${getStepBgColor(step.status)}`}
+      className={`press w-full border-2 border-ink rounded-lg p-3 shadow-sm text-left relative ${getStepBgColor(step.status)}`}
     >
       {/* Status badges in top-right corner */}
       <div className="absolute -top-2 -right-2 flex items-center gap-1">
         {step.status === 'violated' && (
-          <div className="bg-orange-500 text-white rounded-full p-1.5 shadow-md">
+          <div className="bg-sun text-ink rounded-full p-1.5 ring-2 ring-ink shadow-sm">
             <AlertTriangle className="w-3.5 h-3.5" />
           </div>
         )}
         {step.status === 'failed' && (
-          <div className="bg-red-500 text-white rounded-full p-1.5 shadow-md">
+          <div className="bg-coral text-ink rounded-full p-1.5 ring-2 ring-ink shadow-sm">
             <XOctagon className="w-3.5 h-3.5" />
           </div>
         )}
         {step.retryCount > 1 && (
-          <div className="bg-orange-500 text-white rounded-full px-2 py-1 text-xs font-bold shadow-md flex items-center gap-1">
+          <div className="bg-sun text-ink rounded-full px-2 py-1 text-xs font-bold ring-2 ring-ink shadow-sm flex items-center gap-1">
             <RefreshCw className="w-3 h-3" />
             {step.retryCount}
           </div>

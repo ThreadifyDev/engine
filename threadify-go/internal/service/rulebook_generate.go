@@ -76,7 +76,7 @@ func (t GenerateThresholds) withDefaults() GenerateThresholds {
 	return t
 }
 
-// GeneratePathsRequest is the JSON payload for POST /v1/rulebooks/generate/paths.
+// GeneratePathsRequest is what the rulebookPaths GraphQL query asks for.
 type GeneratePathsRequest struct {
 	Selectors  postgres.BacktestThreadSelector `json:"selectors"`
 	Thresholds GenerateThresholds              `json:"thresholds"`
@@ -108,7 +108,7 @@ type CohortStep struct {
 	Share   float64 `json:"share"`
 }
 
-// GeneratePathsResponse is returned by POST /v1/rulebooks/generate/paths.
+// GeneratePathsResponse is what the rulebookPaths GraphQL query returns.
 type GeneratePathsResponse struct {
 	ThreadsMatched  int                `json:"threadsMatched"`
 	ThreadsFinished int                `json:"threadsFinished"`
@@ -123,7 +123,7 @@ type GeneratePathsResponse struct {
 	Thresholds      GenerateThresholds `json:"thresholds"`
 }
 
-// GenerateDraftRequest is the JSON payload for POST /v1/rulebooks/generate/draft.
+// GenerateDraftRequest is what the rulebookDraft GraphQL query asks for.
 type GenerateDraftRequest struct {
 	Name       string                          `json:"name"`
 	Selectors  postgres.BacktestThreadSelector `json:"selectors"`
@@ -158,7 +158,7 @@ type DraftBasis struct {
 	WrongPaths   int `json:"wrongPaths"`
 }
 
-// GenerateDraftResponse is returned by POST /v1/rulebooks/generate/draft.
+// GenerateDraftResponse is what the rulebookDraft GraphQL query returns.
 type GenerateDraftResponse struct {
 	Name        string                    `json:"name"`
 	Source      string                    `json:"source"`

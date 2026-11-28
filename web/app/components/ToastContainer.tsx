@@ -12,26 +12,26 @@ export default function ToastContainer({ toasts, onRemove }: ToastContainerProps
   const getIcon = (type: Toast['type']) => {
     switch (type) {
       case 'success':
-        return <CheckCircle className="w-5 h-5 text-green-500" />;
+        return <CheckCircle className="w-5 h-5 text-green-800" strokeWidth={2.5} />;
       case 'error':
-        return <XCircle className="w-5 h-5 text-red-500" />;
+        return <XCircle className="w-5 h-5 text-red-700" strokeWidth={2.5} />;
       case 'warning':
-        return <AlertTriangle className="w-5 h-5 text-yellow-500" />;
+        return <AlertTriangle className="w-5 h-5 text-yellow-800" strokeWidth={2.5} />;
       case 'info':
-        return <Info className="w-5 h-5 text-blue-500" />;
+        return <Info className="w-5 h-5 text-blue-800" strokeWidth={2.5} />;
     }
   };
 
   const getStyles = (type: Toast['type']) => {
     switch (type) {
       case 'success':
-        return 'bg-green-50 border-green-200';
+        return 'bg-mint';
       case 'error':
-        return 'bg-red-50 border-red-200';
+        return 'bg-[#FFE3E3]';
       case 'warning':
-        return 'bg-yellow-50 border-yellow-200';
+        return 'bg-sun-light';
       case 'info':
-        return 'bg-blue-50 border-blue-200';
+        return 'bg-cloud-light';
     }
   };
 
@@ -40,13 +40,13 @@ export default function ToastContainer({ toasts, onRemove }: ToastContainerProps
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className={`flex items-center gap-3 px-4 py-3 rounded-lg border shadow-lg min-w-[300px] max-w-md animate-in slide-in-from-right ${getStyles(toast.type)}`}
+          className={`flex items-center gap-3 px-4 py-3 rounded-2xl border-[3px] border-ink shadow-md min-w-[300px] max-w-md animate-slide-in-right motion-reduce:animate-none ${getStyles(toast.type)}`}
         >
           {getIcon(toast.type)}
-          <p className="flex-1 text-sm text-gray-800">{toast.message}</p>
+          <p className="flex-1 text-sm font-bold text-ink">{toast.message}</p>
           <button
             onClick={() => onRemove(toast.id)}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border-2 border-ink bg-white text-ink press"
           >
             <X className="w-4 h-4" />
           </button>

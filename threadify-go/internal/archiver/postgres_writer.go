@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/registry"
@@ -743,6 +744,14 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 	return nil
 }
 
+func parseIntOrZero(s string) int {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
 func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -751,21 +760,25 @@ func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []St
 	const cols = 14
 	rb := newRowBuilder(cols)
 	for _, e := range events {
+		validationsJSON := strings.TrimSpace(e.Data["validations"])
+		if validationsJSON == "" {
+			validationsJSON = "[]"
+		}
 		rb.add(
 			e.Data["validationID"],
-			e.Data["threadID"],
-			e.Data["stepID"],
+			firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
+			firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
 			e.Data["stepName"],
 			e.Data["idempotencyKey"],
 			nullableStr(e.Data["timestamp"]),
-			e.Data["validations"],
-			e.Data["overallStatus"],
-			e.Data["hasCriticalViolation"],
-			e.Data["criticalCount"],
-			e.Data["warningCount"],
-			e.Data["minorCount"],
-			e.Data["infoCount"],
-			e.Data["totalValidations"],
+			validationsJSON,
+			firstNonEmpty(e.Data["overallStatus"], "passed"),
+			strings.EqualFold(strings.TrimSpace(e.Data["hasCriticalViolation"]), "true"),
+			parseIntOrZero(e.Data["criticalCount"]),
+			parseIntOrZero(e.Data["warningCount"]),
+			parseIntOrZero(e.Data["minorCount"]),
+			parseIntOrZero(e.Data["infoCount"]),
+			parseIntOrZero(e.Data["totalValidations"]),
 		)
 	}
 

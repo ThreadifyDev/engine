@@ -64,10 +64,10 @@ export default function DeliveryHealthTab({ refKey, type, initialRange = '7d', s
             <button
               key={r}
               onClick={() => setRange(r)}
-              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
+              className={`px-3 py-1.5 text-sm font-extrabold rounded-lg border-2 transition-colors ${
                 range === r
-                  ? 'bg-gray-900 text-white'
-                  : 'bg-white border border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900'
+                  ? 'border-ink bg-sun text-ink shadow-sm'
+                  : 'border-ink/30 bg-white text-gray-600 hover:border-ink hover:text-ink'
               }`}
             >
               {r}
@@ -81,19 +81,19 @@ export default function DeliveryHealthTab({ refKey, type, initialRange = '7d', s
       </div>
 
       {isLoading && (
-        <div className="bg-white border border-gray-200 rounded-lg p-12 text-center text-gray-500 flex items-center justify-center gap-2">
+        <div className="bg-white border-2 border-ink rounded-lg p-12 text-center text-gray-500 flex items-center justify-center gap-2">
           <Activity className="w-5 h-5 animate-pulse" /> Loading delivery health…
         </div>
       )}
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-6 text-red-600 text-sm">
+        <div className="bg-red-50 border-2 border-ink rounded-lg p-6 text-red-600 text-sm">
           {error}
         </div>
       )}
 
       {!isLoading && !error && !data && (
-        <div className="bg-white border border-gray-200 rounded-lg p-12 text-center flex flex-col items-center">
+        <div className="bg-white border-2 border-ink rounded-lg p-12 text-center flex flex-col items-center">
           <BarChart2 className="w-12 h-12 text-gray-300 mb-3" />
           <h3 className="text-base font-medium text-gray-900">No data available yet</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm">
@@ -143,9 +143,9 @@ export default function DeliveryHealthTab({ refKey, type, initialRange = '7d', s
                         {Math.round(data.health_score.value)}/100
                       </span>
                       <span className={`text-sm font-medium px-2 py-1 rounded ${
-                        data.health_score.trend === 'Stable' ? 'bg-blue-100 text-blue-700' :
-                        data.health_score.trend === 'Improving' ? 'bg-green-100 text-green-700' :
-                        data.health_score.trend === 'Declining' ? 'bg-red-100 text-red-700' :
+                        data.health_score.trend === 'Stable' ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' :
+                        data.health_score.trend === 'Improving' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
+                        data.health_score.trend === 'Declining' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
                         'bg-gray-100 text-gray-700'
                       }`}>
                         {data.health_score.trend}
@@ -168,12 +168,12 @@ export default function DeliveryHealthTab({ refKey, type, initialRange = '7d', s
           {/* Scalar Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
             {statCards.map((stat, idx) => (
-              <div key={idx} className="bg-white border border-gray-200 rounded-xl shadow-sm p-5 flex flex-col">
+              <div key={idx} className="bg-white border-2 border-ink rounded-xl shadow-sm p-5 flex flex-col">
                 <div className="flex items-center gap-1.5 mb-2">
                   <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tight">{stat.label}</span>
                   <span title={stat.description}><Info className="w-3.5 h-3.5 text-gray-300 cursor-help hover:text-gray-500 transition-colors" /></span>
                 </div>
-                <span className="text-2xl font-bold text-gray-900 tabular-nums tracking-tight">
+                <span className="font-display text-2xl text-ink tabular-nums">
                   {formatValue(stat.value, stat.isPercentage, stat.isMs)}
                 </span>
               </div>
@@ -182,7 +182,7 @@ export default function DeliveryHealthTab({ refKey, type, initialRange = '7d', s
 
           {/* Most Common Errors Table */}
           {data.most_common_errors?.value && (
-            <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden max-w-full">
+            <div className="bg-white border-2 border-ink rounded-xl shadow-sm overflow-hidden max-w-full">
               <div className="px-5 py-3.5 border-b border-gray-100 bg-gray-50/80 flex items-center gap-1.5">
                 <h2 className="text-[11px] font-black text-gray-800 uppercase tracking-[0.15em]">
                   Most Common Errors

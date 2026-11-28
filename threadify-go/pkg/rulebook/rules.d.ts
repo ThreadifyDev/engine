@@ -14,20 +14,46 @@ declare module "@threadify/rules" {
     /** e.g. "success", "failed", "in_progress". */
     readonly status: string;
     readonly context: Readonly<Record<string, Json>>;
-    /** Who recorded the step. */
+    /**
+     * Authenticated API key / principal ID that recorded the step (NOT the SDK
+     * service name or end-user ID). Use `step.service` for the SDK service name,
+     * or put human/business actor IDs in `step.context` when services share a key.
+     */
     readonly actor: string;
-    /** The service that recorded the step. */
+    /** The SDK service name that recorded the step. */
     readonly service: string;
     /** When the step finished, as an ISO 8601 string. Use this instead of the clock. */
     readonly at: string;
     readonly retries: number;
   }
 
+  /** Duration string using ms, s, m, h or d (100ms–7d), e.g. "30s", "15m", "1h30m", "2d". */
+  export type Duration = string;
+
+  /**
+   * Time-based trigger that evaluates `check` after a delay while the thread is
+   * still active:
+   * - A duration string (e.g. `"10m"`) measures from when the thread starts.
+   * - `{ step, wait, status? }` starts the timer when `step` lands (default status `"success"`, `"*"` for any).
+   */
+  export type AfterTrigger =
+    | Duration
+    | {
+        /** Start the timer when this step (or any of these steps) lands. Omit to measure from thread start. */
+        readonly step?: string | string[];
+        /** Step status that starts the timer (defaults to "success"; use "*" for any status). */
+        readonly status?: string;
+        /** How long to wait before running `check`, e.g. "30s", "15m", "2h", "1d". */
+        readonly wait: Duration;
+      };
+
   export interface Thread {
     readonly id: string;
     /** Name of the rulebook (contract) the thread follows. */
     readonly contract: string;
     readonly status: string;
+    /** When the thread started, as an ISO 8601 string. */
+    readonly startedAt: string;
     readonly refs: Readonly<Record<string, string>>;
     readonly tags: readonly string[];
     /** Steps recorded so far, oldest first. */
@@ -52,11 +78,18 @@ declare module "@threadify/rules" {
     readonly thread: Thread;
     /**
      * For `on` rules, the step that just landed. For `before` rules, the step
-     * asking to run. Null when the thread ends.
+     * asking to run. For step-based `after` rules, the step that started the
+     * timer. Null when the thread ends or for thread-start `after` rules.
      */
     readonly step: Step | null;
-    readonly trigger: "step" | "before" | "thread_end";
-    /** Record a violation. The first call in a check wins. */
+    readonly trigger: "step" | "before" | "thread_end" | "after";
+    /** For `after` rules, the ISO 8601 timestamp when the timer expired. Null otherwise. */
+    readonly deadlineAt: string | null;
+    /**
+     * Record a violation. Only the first `violate(...)` call in a single check
+     * is recorded; aggregate multiple issues into one message or split them into
+     * separate `buildRule(...)` definitions.
+     */
     violate(message: string, options?: ViolationOptions): void;
     /** Before rules only: stop the step from running (`waitFor` rejects). */
     deny(message: string): void;
@@ -71,6 +104,8 @@ declare module "@threadify/rules" {
     before?: string | string[];
     /** Run when the thread ends. */
     atThreadEnd?: boolean;
+    /** Run after a period of time from thread start or from a step landing. */
+    after?: AfterTrigger;
     /** Defaults to "major". */
     severity?: Severity;
     /**
@@ -86,8 +121,9 @@ declare module "@threadify/rules" {
 
   /**
    * Reference to another rulebook whose rules should also judge this process.
-   * Use `"payments"` to follow the latest published version, or `"fraud@3"` /
-   * `{ name: "fraud", version: 3 }` to pin a version.
+   * Use `"payments"` to follow the latest published `live` version (publish the
+   * imported rulebook before live threads depend on it), or `"fraud@3"` /
+   * `{ name: "fraud", version: 3 }` to pin a specific version.
    */
   export type RulebookImport =
     | string

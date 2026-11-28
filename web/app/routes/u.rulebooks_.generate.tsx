@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Route, TriangleAlert } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import CodeDiff from '~/components/contracts/CodeDiff';
 import {
@@ -11,16 +12,16 @@ import {
   type Decision, type DraftResult, type FilterForm, type GeneratedPath, type PathsResult, type ThreadSelectors,
 } from '~/components/contracts/generate';
 
-const card = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm shadow-stone-200/40 sm:p-6';
-const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700';
-const input = `w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 ${focus}`;
-const primary = `inline-flex items-center gap-2 rounded-lg bg-stone-950 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-50 ${focus}`;
-const secondary = `inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 ${focus}`;
+const card = 'rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-6';
+const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
+const input = `w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 ${focus}`;
+const primary = `inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink press ${focus}`;
+const secondary = `inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink hover:bg-stone-50 shadow-sm press ${focus}`;
 
 const scoreClass = {
-  right: 'bg-emerald-50 text-emerald-800 ring-emerald-100',
-  wrong: 'bg-red-50 text-red-700 ring-red-100',
-  unsure: 'bg-amber-50 text-amber-900 ring-amber-200',
+  right: 'bg-emerald-200 text-ink ring-ink ring-2 ring-inset',
+  wrong: 'bg-red-200 text-ink ring-ink ring-2 ring-inset',
+  unsure: 'bg-amber-200 text-ink ring-ink ring-2 ring-inset',
 };
 
 /** Long IDs (UUIDs) are shortened; short ones are shown whole so they stay distinct. */
@@ -46,7 +47,7 @@ function StepSection({ n, title, children, id }: { n: number; title: string; chi
   return (
     <section aria-labelledby={id} className={card}>
       <h2 id={id} className="mb-4 flex items-center gap-3 text-base font-semibold text-stone-950">
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-950 text-xs font-semibold text-white">{n}</span>
+        <span className="flex h-8 w-8 items-center justify-center rounded-full border-[2.5px] border-ink bg-sun font-display text-base text-ink">{n}</span>
         {title}
       </h2>
       {children}
@@ -57,16 +58,16 @@ function StepSection({ n, title, children, id }: { n: number; title: string; chi
 function PathCard({ path, decision, onDecide }: { path: GeneratedPath; decision?: Decision; onDecide: (d: Decision) => void }) {
   const name = `decision-${path.id}`;
   return (
-    <li className={`rounded-xl border p-4 ${!decision ? 'border-amber-300 bg-amber-50/40' : 'border-stone-200 bg-white'}`}>
+    <li className={`rounded-xl border-2 border-ink p-4 shadow-sm ${!decision ? 'bg-sun-light' : 'bg-white'}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ${scoreClass[path.score]}`}>{scoreLabel[path.score]}</span>
           <span className="text-xs text-stone-600">{path.threads} {path.threads === 1 ? 'thread' : 'threads'} · {sharePercent(path.share)}</span>
         </div>
-        <fieldset className="flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 p-1 text-xs">
+        <fieldset className="flex items-center gap-1 rounded-lg border-2 border-ink bg-stone-50 p-1 text-xs">
           <legend className="sr-only">Is this path right?</legend>
           {(['right', 'wrong'] as Decision[]).map(option => (
-            <label key={option} className={`cursor-pointer rounded-md px-3 py-1.5 font-medium has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-emerald-700 ${decision === option ? (option === 'right' ? 'bg-emerald-700 text-white' : 'bg-red-600 text-white') : 'text-stone-600 hover:bg-white'}`}>
+            <label key={option} className={`cursor-pointer rounded-md px-3 py-1.5 font-extrabold has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-cloud-dark ${decision === option ? (option === 'right' ? 'bg-pitch text-ink shadow-sm ring-2 ring-ink' : 'bg-coral text-ink shadow-sm ring-2 ring-ink') : 'text-stone-600 hover:bg-white'}`}>
               <input type="radio" className="sr-only" name={name} value={option} checked={decision === option} onChange={() => onDecide(option)} />
               {option === 'right' ? 'Right' : 'Wrong'}
             </label>
@@ -80,7 +81,7 @@ function PathCard({ path, decision, onDecide }: { path: GeneratedPath; decision?
         {path.steps.map((step, i) => (
           <li key={i} className="flex items-center gap-1.5">
             {i > 0 && <ArrowRight className="h-3 w-3 text-stone-400" aria-hidden="true" />}
-            <span className="rounded-md border border-stone-200 bg-stone-50 px-2 py-1 text-stone-800">{step}</span>
+            <span className="rounded-md border-2 border-ink bg-stone-50 px-2 py-1 text-stone-800">{step}</span>
           </li>
         ))}
       </ol>
@@ -147,7 +148,7 @@ export default function GenerateRulebook() {
     setSaved(null);
     try {
       const selectors = selectorsFromForm(form);
-      const result = await api.generateRulebookPaths({ selectors }) as PathsResult;
+      const result = await graphqlClient.getRulebookPaths(selectors);
       setPaths(result);
       setMappedWith(form);
       setMappedSelectors(selectors);
@@ -173,12 +174,12 @@ export default function GenerateRulebook() {
     setDraft(null);
     setSaved(null);
     try {
-      const result = await api.generateRulebookDraft({
+      const result = await graphqlClient.getRulebookDraft({
         name,
         selectors: mappedSelectors,
         decisions: decisionOverrides(paths.paths, decisions),
         privateKeys: privateKeysFromForm(mappedWith),
-      }) as DraftResult;
+      });
       setDraft(result);
     } catch (cause) {
       setDraftError(errorText(cause, 'Could not draft the rulebook.'));
@@ -217,15 +218,15 @@ export default function GenerateRulebook() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen bg-[#f8f8f6] px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-5xl space-y-6">
           <Link to="/u/rulebooks" className={`inline-flex items-center gap-2 text-sm font-medium text-stone-500 hover:text-stone-900 ${focus}`}>
             <ArrowLeft className="h-4 w-4" /> All rulebooks
           </Link>
           <header>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Rulebooks</p>
-            <h1 className="text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl">Generate a rulebook from threads</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-stone-500">
+            <p className="eyebrow mb-4">Rulebooks</p>
+            <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Generate a rulebook from threads</h1>
+            <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">
               Pick threads that ran one process. Threadify maps the paths they took and scores each one; you say which are right,
               and it drafts rules that every right path obeys. Nothing goes live: the draft is saved as a new version you pull into your repo.
             </p>
@@ -276,7 +277,7 @@ export default function GenerateRulebook() {
                 </button>
                 {stale && <span className="text-xs text-amber-800">The filters changed since these paths were mapped.</span>}
               </div>
-              {mapError && <p role="alert" className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">{mapError}</p>}
+              {mapError && <p role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">{mapError}</p>}
             </form>
           </StepSection>
 
@@ -289,7 +290,7 @@ export default function GenerateRulebook() {
                 {paths.liveVersion && <> Paths were also checked against the live rulebook (version {paths.liveVersion}).</>}
               </p>
               {paths.warnings?.map(w => (
-                <p key={w} role="status" className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <p key={w} role="status" className="mt-3 flex items-start gap-2 rounded-lg border-2 border-ink bg-amber-50 px-3 py-2 text-sm text-amber-900">
                   <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {w}
                 </p>
               ))}
@@ -317,7 +318,7 @@ export default function GenerateRulebook() {
               <p id="name-hint" className="mt-1 text-xs text-stone-500">Lowercase letters, numbers, - or _.</p>
               {left.length > 0 && <p className="mt-2 text-xs text-stone-500">Decide every unsure path first.</p>}
               {stale && <p className="mt-2 text-xs text-stone-500">Map the paths again with the new filters first.</p>}
-              {draftError && <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">{draftError}</p>}
+              {draftError && <p role="alert" className="mt-3 rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">{draftError}</p>}
 
               {draft && (
                 <div className="mt-6 space-y-5">
@@ -326,12 +327,12 @@ export default function GenerateRulebook() {
                     Every rule in it held on all of them.
                   </p>
                   {draft.exists && (
-                    <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <p role="status" className="rounded-lg border-2 border-ink bg-amber-50 px-3 py-2 text-sm text-amber-900">
                       A rulebook named {draft.name} already exists. Saving adds this as its next version, as a draft.
                     </p>
                   )}
                   {draft.backtest && (
-                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
+                    <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
                       <h3 className="text-sm font-semibold text-stone-900">On these threads</h3>
                       <p className="mt-1 text-sm text-stone-600">
                         It would pass {draft.backtest.wouldPass} of {draft.backtest.threadsEvaluated} and flag {draft.backtest.wouldFail}.
@@ -355,7 +356,7 @@ export default function GenerateRulebook() {
                   {draft.suggestions.length > 0 && (
                     <ul className="space-y-2">
                       {draft.suggestions.map(s => (
-                        <li key={s.text} className="flex items-start gap-2 rounded-lg border border-dashed border-stone-300 px-3 py-2 text-xs leading-5 text-stone-500">
+                        <li key={s.text} className="flex items-start gap-2 rounded-lg border-2 border-dashed border-ink/40 px-3 py-2 text-xs leading-5 text-stone-500">
                           {s.soon && <span className="mt-0.5 shrink-0 rounded bg-stone-200 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-stone-600">SOON</span>}
                           {s.text}
                         </li>
@@ -372,17 +373,17 @@ export default function GenerateRulebook() {
                         : <div role="status" className="h-24 animate-pulse rounded-xl bg-stone-100"><span className="sr-only">Loading the current version</span></div>}
                     </section>
                   )}
-                  <div className="overflow-hidden rounded-xl border border-stone-200">
+                  <div className="overflow-hidden rounded-xl border-2 border-ink">
                     <div className="flex items-center justify-between gap-2 border-b border-stone-200 bg-white px-4 py-2.5">
                       <span className="font-mono text-xs text-stone-600">{draft.name}.rulebook.ts</span>
                       <button type="button" className={secondary} onClick={copy}>
                         {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />} {copied ? 'Copied' : 'Copy code'}
                       </button>
                     </div>
-                    <pre tabIndex={0} className={`max-h-[28rem] overflow-y-auto whitespace-pre-wrap break-words bg-stone-950 p-4 font-mono text-xs leading-5 text-stone-100 ${focus}`}>{draft.source}</pre>
+                    <pre tabIndex={0} className={`max-h-[28rem] overflow-y-auto whitespace-pre-wrap break-words bg-ink p-4 font-mono text-xs leading-5 text-cream ${focus}`}>{draft.source}</pre>
                   </div>
                   {saved ? (
-                    <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+                    <div role="status" className="rounded-xl border-2 border-ink bg-emerald-50 p-4 text-sm text-emerald-900">
                       <p className="font-medium">Saved as a draft: {draft.name} version {saved.version}.</p>
                       <p className="mt-1">Pull it into your repo with <code className="rounded bg-white px-1 font-mono text-xs">threadify rule pull {draft.name}</code>, then test and publish it from there.</p>
                       <Link to={`/u/rulebooks/${saved.id}/versions/${saved.version}`} className="mt-3 inline-flex items-center gap-1 font-medium underline underline-offset-2">Open the rulebook <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
@@ -395,7 +396,7 @@ export default function GenerateRulebook() {
                       <span className="text-xs text-stone-500">Nothing goes live until someone publishes it.</span>
                     </div>
                   )}
-                  {saveError && <p role="alert" className="rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">{saveError}</p>}
+                  {saveError && <p role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">{saveError}</p>}
                 </div>
               )}
             </StepSection>

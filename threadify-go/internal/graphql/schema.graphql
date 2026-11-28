@@ -300,6 +300,18 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # What one code rulebook version caught on real threads over the last `days`
+  # (default 30, up to 365). Without a version: the live one, else the latest.
+  rulebookResults(name: String!, version: Int, days: Int): RulebookResults!
+
+  # Map the paths a set of finished threads took and score each one right,
+  # wrong or unsure. Read-only: nothing is saved.
+  rulebookPaths(selectors: RulebookThreadSelector!, thresholds: RulebookPathThresholds): RulebookPaths!
+
+  # Draft a code rulebook from the paths that are right and backtest it on the
+  # same threads. Read-only: save it as a draft version with POST /v1/rulebooks/sync.
+  rulebookDraft(input: RulebookDraftInput!): RulebookDraft!
+
   # Get violations across threads, filterable by contract, entity, and severity.
   contractViolations(
     contractName: String
@@ -472,4 +484,207 @@ type EntityProfileType {
   createdAt: String!
   updatedAt: String!
   metricsConfig: [EntityTypeMetricConfig!]
+}
+
+# ---------- Code rulebooks ----------
+
+# What one rulebook version caught: the threads it checked since `since`.
+type RulebookResults {
+  name: String!
+  version: Int!
+  days: Int!
+  since: String!
+  threads: RulebookResultCounts!
+  # Rules broken most, by how many threads broke each one (up to 50).
+  rules: [RulebookRuleCount!]!
+  # The latest violations, newest first (up to 20).
+  recent: [RulebookRecentViolation!]!
+}
+
+# Threads checked, split into groups that don't overlap, plus how many ended failed.
+type RulebookResultCounts {
+  total: Int!
+  violated: Int!
+  clean: Int!
+  running: Int!
+  failed: Int!
+}
+
+type RulebookRuleCount {
+  rule: String!
+  severity: String
+  violations: Int!
+  threads: Int!
+  lastAt: String!
+}
+
+type RulebookRecentViolation {
+  threadId: String!
+  threadLabel: String
+  stepName: String!
+  rule: String!
+  severity: String
+  message: String!
+  at: String!
+}
+
+# Which threads to map, draft from or backtest on. `since` and `until` are RFC 3339 times.
+input RulebookThreadSelector {
+  contract: String
+  refs: [RulebookRefFilter!]
+  step: String
+  tag: String
+  status: String
+  since: String
+  until: String
+  limit: Int
+}
+
+input RulebookRefFilter {
+  key: String!
+  value: String!
+}
+
+# Path scoring thresholds. Anything left out takes its default.
+input RulebookPathThresholds {
+  minThreads: Int
+  minPathThreads: Int
+  commonShare: Float
+  rareShare: Float
+  cleanRate: Float
+  failingRate: Float
+  heavyRetries: Float
+}
+
+type RulebookPathThresholdsUsed {
+  minThreads: Int!
+  minPathThreads: Int!
+  commonShare: Float!
+  rareShare: Float!
+  cleanRate: Float!
+  failingRate: Float!
+  heavyRetries: Float!
+}
+
+type RulebookCohortStep {
+  name: String!
+  threads: Int!
+  share: Float!
+}
+
+# One distinct route threads took through the process.
+type RulebookPath {
+  id: ID!
+  steps: [String!]!
+  threads: Int!
+  share: Float!
+  clean: Int!
+  failing: Int!
+  avgRetries: Float!
+  endsOnUsualStep: Boolean!
+  # Threads on this path that break the live rulebook, when there is one.
+  breaksLive: Int
+  # right, wrong or unsure
+  score: String!
+  reasons: [String!]!
+  examples: [String!]!
+}
+
+type RulebookPaths {
+  threadsMatched: Int!
+  threadsFinished: Int!
+  threadsActive: Int!
+  usualEnd: String
+  steps: [RulebookCohortStep!]!
+  paths: [RulebookPath!]!
+  rulebooks: [String!]!
+  processes: [[String!]!]!
+  liveVersion: Int
+  warnings: [String!]!
+  thresholds: RulebookPathThresholdsUsed!
+}
+
+# Settles or overrides one path's score.
+input RulebookPathDecision {
+  pathId: ID!
+  # right or wrong
+  decision: String!
+}
+
+input RulebookDraftInput {
+  name: String!
+  selectors: RulebookThreadSelector!
+  thresholds: RulebookPathThresholds
+  decisions: [RulebookPathDecision!]
+  # Context fields whose values must never appear in the draft.
+  privateKeys: [String!]
+}
+
+type RulebookDraftRule {
+  name: String!
+  description: String!
+  kind: String!
+  step: String
+  trigger: String!
+  evidence: String!
+}
+
+type RulebookDraftSuggestion {
+  text: String!
+  soon: Boolean!
+}
+
+type RulebookDraftBasis {
+  threads: Int!
+  rightPaths: Int!
+  rightThreads: Int!
+  wrongPaths: Int!
+}
+
+type RulebookDraft {
+  name: String!
+  # TypeScript source and the CommonJS the Engine runs.
+  source: String!
+  compiled: String!
+  rules: [RulebookDraftRule!]!
+  suggestions: [RulebookDraftSuggestion!]!
+  basedOn: RulebookDraftBasis!
+  # A rulebook with this name already exists; saving adds a version.
+  exists: Boolean!
+  backtest: RulebookBacktest
+}
+
+type RulebookBacktestViolation {
+  step: String!
+  rule: String!
+  sourceRulebook: String!
+  sourceVersion: Int
+  severity: String!
+  outcome: String!
+  message: String!
+  evidence: JSON
+}
+
+type RulebookBacktestExample {
+  threadId: String!
+  status: String!
+  tags: [String!]!
+  added: [RulebookBacktestViolation!]!
+  resolved: [RulebookBacktestViolation!]!
+  unchanged: [RulebookBacktestViolation!]!
+  wouldPass: Boolean!
+}
+
+type RulebookBacktest {
+  rulebook: String!
+  baselineVersion: Int
+  threadsEvaluated: Int!
+  wouldPass: Int!
+  wouldFail: Int!
+  baselineViolations: Int!
+  candidateViolations: Int!
+  newViolations: Int!
+  resolvedViolations: Int!
+  unchangedViolations: Int!
+  examples: [RulebookBacktestExample!]!
 }

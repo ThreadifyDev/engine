@@ -5,9 +5,9 @@ import { useServiceAccountRoles } from '~/hooks/useRoles';
 import { useServiceAccounts, useCreateServiceAccount, useToggleServiceAccount, useDeleteServiceAccount } from '~/hooks/useServiceAccounts';
 
 const ROLE_COLORS: Record<string, string> = {
-  standard_service: 'bg-blue-50 text-blue-700 border-blue-200 text-xs px-2 py-0.5 rounded-full',
-  reader: 'bg-gray-50 text-gray-700 border-gray-200 text-xs px-2 py-0.5 rounded-full',
-  member: 'bg-purple-50 text-purple-700 border-purple-200 text-xs px-2 py-0.5 rounded-full',
+  standard_service: 'bg-blue-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
+  reader: 'bg-stone-100 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
+  member: 'bg-purple-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
 };
 
 export function ServiceAccountsTab() {
@@ -121,7 +121,7 @@ export function ServiceAccountsTab() {
   };
 
   const getRoleBadgeColor = (role: string) => {
-    return ROLE_COLORS[role] || 'bg-gray-50 text-gray-700 border-gray-200 text-xs px-2 py-0.5 rounded-full';
+    return ROLE_COLORS[role] || 'bg-stone-100 text-ink border-ink text-xs px-2 py-0.5 rounded-full';
   };
 
   const getRoleDisplayName = (roleKey: string) => {
@@ -150,37 +150,37 @@ export function ServiceAccountsTab() {
     <div>
       {/* Error Message */}
       {error && (
-        <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+        <div role="alert" className="mb-6 rounded-lg border-2 border-ink bg-red-50 p-4 text-sm text-red-800">
           {error}
         </div>
       )}
 
       {/* Service Accounts List */}
       {loading ? (
-        <div role="status" className="space-y-3 rounded-2xl border border-stone-200 bg-white p-6">
+        <div role="status" className="space-y-3 rounded-2xl border-[3px] border-ink bg-white p-6">
           {[0, 1, 2].map(item => <div key={item} className="h-14 animate-pulse rounded-lg bg-stone-100" />)}
           <span className="sr-only">Loading service accounts</span>
         </div>
       ) : serviceAccounts.length === 0 ? (
-        <div className="rounded-2xl border border-stone-200 bg-white px-6 py-16 text-center shadow-sm shadow-stone-200/40">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100">
-            <span className="text-sm font-semibold text-stone-500">SA</span>
+        <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-16 text-center shadow-md">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-sun shadow-sm">
+            <span className="font-display text-lg text-ink">SA</span>
           </div>
-          <h3 className="mb-2 text-base font-semibold text-stone-900">No service accounts yet</h3>
+          <h3 className="mb-2 font-display text-xl text-ink">No service accounts yet</h3>
           <p className="mb-6 text-sm text-stone-500">
             Create a service account to manage API access with specific roles
           </p>
           <button
             onClick={() => setShowCreateModal(true)}
-            className="rounded-lg bg-stone-950 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+            className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
           >
             Create Your First Service Account
           </button>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white shadow-sm shadow-stone-200/40">
+        <div className="overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
           <table className="w-full min-w-[800px]">
-            <thead className="border-b border-stone-200 bg-stone-50">
+            <thead className="border-b-2 border-ink bg-cream">
               <tr>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Name</th>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Role</th>
@@ -207,14 +207,14 @@ export function ServiceAccountsTab() {
                     </div>
                   </td>
                   <td className="px-4 sm:px-6 py-4">
-                    <span className={`px-2 sm:px-3 py-1 text-xs font-medium rounded-full border ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
+                    <span className={`px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full border-2 ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
                       {getRoleDisplayName(sa.role || 'standard_service')}
                     </span>
                   </td>
                   <td className="px-4 sm:px-6 py-4">
                     <span className={`px-2 sm:px-3 py-1 text-xs font-medium rounded-full ${
                       sa.is_active 
-                        ? 'bg-green-100 text-green-800' 
+                        ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' 
                         : 'bg-gray-100 text-gray-800'
                     }`}>
                       {sa.is_active ? 'Active' : 'Inactive'}
@@ -230,13 +230,13 @@ export function ServiceAccountsTab() {
                     <div className="flex flex-col sm:flex-row gap-4 justify-end items-center">
                       <button
                         onClick={() => handleViewPermissions(sa.role || 'standard_service')}
-                        className="rounded-lg border border-stone-200 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50"
+                        className="rounded-lg border-2 border-ink px-3 py-1.5 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 shadow-sm press"
                       >
                         Permissions
                       </button>
                       <button
                         onClick={() => handleToggleActive(sa.id, sa.is_active)}
-                        className="rounded-lg border border-stone-200 px-3 py-1.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50"
+                        className="rounded-lg border-2 border-ink px-3 py-1.5 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 shadow-sm press"
                       >
                         {sa.is_active ? 'Deactivate' : 'Activate'}
                       </button>
@@ -258,7 +258,7 @@ export function ServiceAccountsTab() {
       {/* Create Modal */}
       {showCreateModal && (
         <div role="dialog" aria-modal="true" aria-label="Create service account" className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl sm:p-8">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8">
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">Create Service Account</h2>
 
             <form onSubmit={handleCreateServiceAccount}>
@@ -272,7 +272,7 @@ export function ServiceAccountsTab() {
                   required
                   value={createForm.name}
                   onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   placeholder="CI/CD Pipeline"
                 />
               </div>
@@ -285,7 +285,7 @@ export function ServiceAccountsTab() {
                   id="description"
                   value={createForm.description}
                   onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   placeholder="GitHub Actions deployment"
                   rows={3}
                 />
@@ -299,7 +299,7 @@ export function ServiceAccountsTab() {
                   id="role"
                   value={createForm.role}
                   onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 bg-white"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark bg-white"
                 >
                   {(roles || []).map((role) => (
                     <option key={role.value} value={role.value}>
@@ -326,7 +326,7 @@ export function ServiceAccountsTab() {
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="px-8 py-3 bg-black rounded-xl text-white hover:bg-gray-800 transition-colors font-medium disabled:opacity-50"
+                  className="px-8 py-3 bg-pitch rounded-xl text-ink font-extrabold disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
                 >
                   {createMutation.isPending ? 'Creating...' : 'Create'}
                 </button>
@@ -339,7 +339,7 @@ export function ServiceAccountsTab() {
       {/* Permissions Modal */}
       {showPermissionsModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-xl p-8 max-w-3xl w-full mx-4 max-h-[80vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl border-[3px] border-ink shadow-xl p-8 max-w-3xl w-full mx-4 max-h-[80vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h2 className="text-2xl font-bold">
@@ -472,7 +472,7 @@ export function ServiceAccountsTab() {
 
             <button
               onClick={() => setShowPermissionsModal(false)}
-              className="w-full mt-6 px-6 py-3 bg-black text-white font-medium hover:bg-gray-800 transition-colors rounded"
+              className="w-full mt-6 px-6 py-3 bg-pitch text-ink font-extrabold rounded border-[2.5px] border-ink shadow-sm press"
             >
               Close
             </button>

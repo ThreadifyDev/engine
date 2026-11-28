@@ -74,6 +74,17 @@ func NewBrowserService(ctx context.Context, pool *pgxpool.Pool, r BrowserRegistr
 	_, err = tx.Exec(ctx, `ALTER TABLE users ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'active' CHECK(status IN ('invited','active','suspended','archived'));
  CREATE TABLE IF NOT EXISTS threadify_user_audit(id bigserial PRIMARY KEY,company_id text NOT NULL,actor_id text NOT NULL,user_id text NOT NULL,action text NOT NULL,created_at timestamptz NOT NULL);
  CREATE TABLE IF NOT EXISTS threadify_engine_settings(company_id text NOT NULL,installation_id text NOT NULL,public_url text NOT NULL,updated_by text NOT NULL,updated_at timestamptz NOT NULL,PRIMARY KEY(installation_id));
+ CREATE TABLE IF NOT EXISTS threadify_ai_settings(
+ company_id text NOT NULL, installation_id text NOT NULL,
+ enabled boolean NOT NULL DEFAULT true,
+ auth text NOT NULL DEFAULT 'custom' CHECK(auth IN ('custom','threadify_license')),
+ base_url text NOT NULL DEFAULT '', model text NOT NULL DEFAULT '',
+ api_key_ciphertext text NOT NULL DEFAULT '',
+ ca_cert_pem text NOT NULL DEFAULT '',
+ client_cert_pem text NOT NULL DEFAULT '',
+ client_key_ciphertext text NOT NULL DEFAULT '',
+ updated_by text NOT NULL, updated_at timestamptz NOT NULL,
+ PRIMARY KEY(installation_id));
  CREATE TABLE IF NOT EXISTS threadify_browser_sessions(
  token_hash text PRIMARY KEY, company_id text NOT NULL, installation_id text NOT NULL,
  principal_id text NOT NULL, principal_type text NOT NULL CHECK(principal_type IN ('user','service_account')),

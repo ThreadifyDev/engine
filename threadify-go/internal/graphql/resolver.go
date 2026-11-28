@@ -50,6 +50,8 @@ type Resolver struct {
 	metricsRepo           *postgres.MetricsRepository
 	planService           domain.PlanService
 	classifier            service.DecisionClassifier
+	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
+	rbac                  domain.RBACLoader
 	logger                *zap.Logger
 }
 

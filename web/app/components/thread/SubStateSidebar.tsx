@@ -101,7 +101,7 @@ export function SubStateSidebar({ subSteps, stepName, stepStartedAt, onClose, on
           ) : (
             <div className="space-y-2">
               {subSteps.map((subStep, index) => (
-                <div key={subStep.id} className="border border-gray-200 rounded-lg overflow-hidden">
+                <div key={subStep.id} className="border-2 border-ink rounded-lg overflow-hidden">
                   {/* Accordion Header */}
                   <button
                     onClick={() => setExpandedIndex(expandedIndex === index ? -1 : index)}
@@ -124,9 +124,9 @@ export function SubStateSidebar({ subSteps, stepName, stepStartedAt, onClose, on
                         </div>
                       </div>
                       <span className={`ml-2 px-2 py-0.5 text-xs font-medium rounded-full flex-shrink-0 ${
-                        subStep.status === 'success' ? 'bg-green-100 text-green-800' :
-                        subStep.status === 'failed' ? 'bg-red-100 text-red-800' :
-                        subStep.status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
+                        subStep.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
+                        subStep.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
+                        subStep.status === 'in_progress' ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' :
                         'bg-gray-100 text-gray-800'
                       }`}>
                         {subStep.status}
@@ -142,7 +142,7 @@ export function SubStateSidebar({ subSteps, stepName, stepStartedAt, onClose, on
                         <div className="space-y-1">
                           <div className="text-xs font-medium text-gray-600">Payload</div>
                           <div className="relative">
-                            <pre className="text-xs bg-white p-2 pr-8 rounded border border-gray-200 overflow-x-auto font-mono max-h-60">
+                            <pre className="text-xs bg-white p-2 pr-8 rounded border-2 border-ink overflow-x-auto font-mono max-h-60">
                               {formatPayload(subStep.payload)}
                             </pre>
                             <button

@@ -24,12 +24,18 @@ const (
 	TimeoutKVBucket       = "timeout_cancellations"
 )
 
+// RuleAfterHandler evaluates a scheduled code-rulebook `after` timer when its
+// deadline expires. It returns violated=true when at least one violation fired.
+type RuleAfterHandler func(ctx context.Context, event domain.TimeoutEvent) (violated bool, err error)
+
 type TimeoutMonitor struct {
-	nc              *nats.Conn
-	js              jetstream.JetStream
-	kv              timeoutKV
-	notificationPub domain.NotificationPublisher
-	logger          *zap.Logger
+	nc               *nats.Conn
+	js               jetstream.JetStream
+	kv               timeoutKV
+	notificationPub  domain.NotificationPublisher
+	ruleAfterMu      sync.RWMutex
+	ruleAfterHandler RuleAfterHandler
+	logger           *zap.Logger
 	ctx             context.Context
 	cancel          context.CancelFunc
 	scheduledCount  atomic.Uint64
@@ -201,6 +207,29 @@ func (tm *TimeoutMonitor) Start() error {
 	return nil
 }
 
+// SetRuleAfterHandler registers the evaluator for code-rulebook `after` timers.
+func (tm *TimeoutMonitor) SetRuleAfterHandler(handler RuleAfterHandler) {
+	tm.ruleAfterMu.Lock()
+	tm.ruleAfterHandler = handler
+	tm.ruleAfterMu.Unlock()
+}
+
+func (tm *TimeoutMonitor) getRuleAfterHandler() RuleAfterHandler {
+	tm.ruleAfterMu.RLock()
+	defer tm.ruleAfterMu.RUnlock()
+	return tm.ruleAfterHandler
+}
+
+// CancelThreadTimeouts cancels all pending timers for a thread (e.g. on thread close).
+func (tm *TimeoutMonitor) CancelThreadTimeouts(ctx context.Context, threadID, reason string) error {
+	return tm.CancelTimeout(ctx, ThreadTimeoutCancellationID(threadID), threadID, reason)
+}
+
+// ThreadTimeoutCancellationID returns the thread-wide cancellation key checked before any timer fires.
+func ThreadTimeoutCancellationID(threadID string) string {
+	return "thread:" + threadID
+}
+
 // HandleTimeoutEvent is an exported wrapper around handleTimeoutEvent (primarily for tests).
 func (tm *TimeoutMonitor) HandleTimeoutEvent(msg jetstream.Msg) error {
 	if err := tm.beginOperation(); err != nil {
@@ -266,6 +295,16 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		// Do not ack — allow retry up to MaxDeliver.
 		return err
 	}
+	if !cancelled && domain.TimeoutType(model.Type) == domain.TimeoutTypeRuleAfter && model.ThreadID != "" {
+		cancelled, err = tm.isTimeoutCancelled(tm.ctx, ThreadTimeoutCancellationID(model.ThreadID))
+		if err != nil {
+			tm.logger.Error("failed to check thread cancellation",
+				zap.Error(err),
+				zap.String("thread_id", model.ThreadID),
+			)
+			return err
+		}
+	}
 
 	if cancelled {
 		tm.logger.Debug("timeout cancelled, skipping",
@@ -312,6 +351,34 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		ScheduledAt:  model.ScheduledAt,
 		ContractName: model.ContractName,
 		Metadata:     model.Metadata,
+	}
+
+	if event.Type == domain.TimeoutTypeRuleAfter {
+		handler := tm.getRuleAfterHandler()
+		if handler == nil {
+			tm.logger.Warn("no rule_after handler configured; dropping timer",
+				zap.String("timeout_id", event.ID),
+				zap.String("thread_id", event.ThreadID),
+			)
+			msg.Ack()
+			return nil
+		}
+		evalCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
+		violated, err := handler(evalCtx, event)
+		cancel()
+		if err != nil {
+			tm.logger.Error("failed to evaluate code rulebook after timer",
+				zap.Error(err),
+				zap.String("timeout_id", event.ID),
+				zap.String("thread_id", event.ThreadID),
+			)
+			return err
+		}
+		if violated {
+			tm.violationCount.Add(1)
+		}
+		msg.Ack()
+		return nil
 	}
 
 	violation := BuildTimeoutViolationNotification(uuid.New().String(), event, thread)

@@ -27,11 +27,11 @@ export default function AppLayout({
   const navWidth = isNavCollapsed ? 64 : 256; 
 
   return (
-    <div className="min-h-screen min-w-0 w-full bg-white flex">
+    <div className="min-h-screen min-w-0 w-full bg-cream flex">
       {/* Mobile Nav Overlay */}
       {isMobileOpen && (
         <div 
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          className="fixed inset-0 bg-ink/50 z-40 lg:hidden"
           onClick={() => setIsMobileOpen(false)}
         />
       )}
@@ -50,16 +50,16 @@ export default function AppLayout({
         style={{ "--nav-width": `${navWidth}px` } as CSSProperties}
       >
         {/* Mobile Header */}
-        <div className="sticky top-0 z-[80] flex h-14 items-center justify-between border-b border-gray-200 bg-white px-4 lg:hidden">
+        <div className="sticky top-0 z-[80] flex h-14 items-center justify-between border-b-[3px] border-ink bg-cream px-4 lg:hidden">
           <div className="flex items-center">
             <button
               aria-label="Open navigation"
               onClick={() => { closeAgent(); setIsMobileOpen(true); }}
-              className="p-2 hover:bg-gray-100 rounded text-black transition-colors mr-3"
+              className="mr-3 flex h-10 w-10 items-center justify-center rounded-xl border-[2.5px] border-ink bg-white text-ink shadow-sm press"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+              <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
             </button>
-            <span className="font-semibold">Threadify</span>
+            <span className="font-display text-xl text-ink">Threadify</span>
           </div>
         </div>
 
@@ -71,7 +71,7 @@ export default function AppLayout({
       {/* Right Sidebar (Optional) */}
       {showRightSidebar && (
         <aside 
-          className="fixed right-0 top-0 h-screen bg-white border-l border-gray-200 overflow-y-auto transition-all duration-300 z-10"
+          className="fixed right-0 top-0 h-screen bg-white border-l-[3px] border-ink overflow-y-auto transition-all duration-300 z-10"
           style={{ width: rightSidebarWidth, maxWidth: '100%' }}
         >
           {rightSidebarContent}

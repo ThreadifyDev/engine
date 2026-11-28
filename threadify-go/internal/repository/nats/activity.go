@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
 )
@@ -196,12 +197,17 @@ func (r *ActivityRepository) ArchiveValidationResults(
 	}
 
 	mappedNotifs := make([]map[string]interface{}, len(notifications))
+	issues := make([]domain.ValidationIssue, 0, len(notifications))
+	var criticalCount, warningCount, minorCount, infoCount int
+	var earliestTS time.Time
+	hasViolation := false
 	for i, n := range notifications {
 		mappedNotifs[i] = map[string]interface{}{
 			"notificationId":   n.NotificationID,
 			"threadId":         n.ThreadID,
 			"stepId":           n.StepID,
 			"stepName":         n.StepName,
+			"idempotencyKey":   idempotencyKey,
 			"ownerId":          n.OwnerID,
 			"contractName":     n.ContractName,
 			"source":           string(n.Source),
@@ -214,6 +220,35 @@ func (r *ActivityRepository) ArchiveValidationResults(
 			"details":          n.Details,
 			"timestamp":        n.Timestamp,
 		}
+		if !n.Timestamp.IsZero() && (earliestTS.IsZero() || n.Timestamp.Before(earliestTS)) {
+			earliestTS = n.Timestamp
+		}
+		if strings.EqualFold(n.Status, "violated") {
+			hasViolation = true
+		}
+		ruleName := n.ViolationType
+		if n.Details != nil {
+			if rn, ok := n.Details["rule"].(string); ok && rn != "" {
+				ruleName = rn
+			}
+		}
+		sev := strings.ToLower(strings.TrimSpace(n.Severity))
+		switch sev {
+		case "critical":
+			criticalCount++
+			hasCriticalViolation = true
+		case "major", "warning":
+			warningCount++
+		case "minor":
+			minorCount++
+		default:
+			infoCount++
+		}
+		issues = append(issues, domain.ValidationIssue{
+			Type:    sev,
+			Message: n.Message,
+			Rule:    ruleName,
+		})
 	}
 
 	if err := r.publishWithTimeout(ctx, func(pubCtx context.Context) error {
@@ -230,6 +265,52 @@ func (r *ActivityRepository) ArchiveValidationResults(
 			zap.Error(err),
 		)
 		return fmt.Errorf("failed to archive notifications: %w", err)
+	}
+
+	validationStepID := stepID
+	if stepName != "" && idempotencyKey != "" {
+		validationStepID = fmt.Sprintf("%s:%s", stepName, idempotencyKey)
+	} else if validationStepID == "" {
+		validationStepID = stepName
+	}
+	overallStatus := finalStatus
+	if hasViolation {
+		overallStatus = "violated"
+	} else if overallStatus == "" {
+		overallStatus = "passed"
+	}
+	if earliestTS.IsZero() {
+		earliestTS = time.Now().UTC()
+	}
+	validationsJSON, err := json.Marshal(issues)
+	if err != nil {
+		return fmt.Errorf("marshal validation issues: %w", err)
+	}
+	if err := r.publishWithTimeout(ctx, func(pubCtx context.Context) error {
+		return r.natsPublisher.PublishThreadValidation(pubCtx, map[string]interface{}{
+			"validationID":         uuid.New().String(),
+			"threadID":             threadID,
+			"threadId":             threadID,
+			"stepID":               validationStepID,
+			"stepName":             stepName,
+			"idempotencyKey":       idempotencyKey,
+			"timestamp":            earliestTS.UTC().Format(time.RFC3339Nano),
+			"validations":          string(validationsJSON),
+			"overallStatus":        overallStatus,
+			"hasCriticalViolation": hasCriticalViolation,
+			"criticalCount":        criticalCount,
+			"warningCount":         warningCount,
+			"minorCount":           minorCount,
+			"infoCount":            infoCount,
+			"totalValidations":     len(issues),
+		})
+	}); err != nil {
+		r.logger.Error("failed to publish thread validation results to NATS",
+			zap.String("thread_id", threadID),
+			zap.String("step_id", validationStepID),
+			zap.Error(err),
+		)
+		return fmt.Errorf("failed to archive validation results: %w", err)
 	}
 
 	return nil

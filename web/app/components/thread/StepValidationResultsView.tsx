@@ -31,7 +31,7 @@ export function StepValidationResultsView({
     
     if (validation.overallStatus === 'success') {
       return (
-        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-xs font-medium">
+        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-200 text-ink text-xs font-medium ring-2 ring-inset ring-ink">
           <CheckCircle2 className="w-3 h-3" />
           success
         </div>
@@ -41,21 +41,21 @@ export function StepValidationResultsView({
     switch (severity) {
       case 'critical':
         return (
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-xs font-medium">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-200 text-ink text-xs font-medium ring-2 ring-inset ring-ink">
             <AlertTriangle className="w-3 h-3" />
             critical
           </div>
         );
       case 'warning':
         return (
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700 text-xs font-medium">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-yellow-200 text-ink text-xs font-medium ring-2 ring-inset ring-ink">
             <AlertTriangle className="w-3 h-3" />
             warning
           </div>
         );
       default:
         return (
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-xs font-medium">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-blue-200 text-ink text-xs font-medium ring-2 ring-inset ring-ink">
             <Info className="w-3 h-3" />
             info
           </div>
@@ -114,7 +114,7 @@ export function StepValidationResultsView({
         <div className="space-y-3">
           <div>
             <div className="text-xs text-gray-600 mb-1">Idempotency Key:</div>
-            <div className="bg-gray-50 border border-gray-200 rounded px-3 py-2 text-sm font-mono text-gray-900">
+            <div className="bg-gray-50 border-2 border-ink rounded px-3 py-2 text-sm font-mono text-gray-900">
               {step.idempotencyKey}
             </div>
           </div>
@@ -165,11 +165,11 @@ export function StepValidationResultsView({
                 {validation.validations.length > 0 ? (
                   <div className="space-y-2">
                     {validation.validations.map((issue, idx) => (
-                      <div key={idx} className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+                      <div key={idx} className="bg-gray-50 border-2 border-ink rounded-lg p-3">
                         <div className="text-sm text-gray-900 font-medium mb-1">{issue.message}</div>
                         {issue.field && (
                           <div className="text-xs text-gray-600 mb-1">
-                            Field: <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-gray-200">{issue.field}</span>
+                            Field: <span className="font-mono bg-white px-1.5 py-0.5 rounded border-2 border-ink">{issue.field}</span>
                           </div>
                         )}
                         {issue.expected && issue.actual && (
@@ -182,7 +182,7 @@ export function StepValidationResultsView({
                     ))}
                   </div>
                 ) : (
-                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                  <div className="bg-blue-50 border-2 border-ink rounded-lg p-3">
                     <div className="flex items-start gap-2">
                       <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
                       <div className="text-sm text-blue-900">

@@ -33,10 +33,10 @@ export default function RulebookByName() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen bg-[#f8f8f6] px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-6xl">
           {error ? (
-            <div role="alert" className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-700">
+            <div role="alert" className="rounded-xl border-2 border-ink bg-white p-6 text-sm text-red-700">
               {error} <Link to="/u/rulebooks" className="font-medium underline">All rulebooks</Link>
             </div>
           ) : (

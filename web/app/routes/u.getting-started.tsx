@@ -1,8 +1,27 @@
-import { TabBar } from '~/components/TabBar';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { Check } from 'lucide-react';
+import { Check, Copy, Sparkles } from 'lucide-react';
 import { api } from '~/lib/api';
+import { getConfig } from '~/config.client';
+
+const LANGUAGE_META: Record<string, { label: string; filename: string; order: number }> = {
+  javascript: { label: 'JavaScript', filename: 'index.mjs', order: 0 },
+  typescript: { label: 'TypeScript', filename: 'index.ts', order: 1 },
+  python: { label: 'Python', filename: 'main.py', order: 2 },
+  go: { label: 'Go', filename: 'main.go', order: 3 },
+};
+
+function languageLabel(lang: string): string {
+  return LANGUAGE_META[lang]?.label ?? lang.charAt(0).toUpperCase() + lang.slice(1);
+}
+
+function orderedLanguages(samples: Record<string, string>): string[] {
+  return Object.keys(samples).sort((a, b) => {
+    const oa = LANGUAGE_META[a]?.order ?? 99;
+    const ob = LANGUAGE_META[b]?.order ?? 99;
+    return oa !== ob ? oa - ob : a.localeCompare(b);
+  });
+}
 
 
 export default function GettingStarted() {
@@ -87,9 +106,19 @@ export default function GettingStarted() {
 
   const copyAISkill = async () => {
     try {
-      const response = await fetch(`/AI-${selectedLanguage}.md`);
-      const content = await response.text();
-      await navigator.clipboard.writeText(content);
+      const engineUrl = getConfig().engineUrl;
+      const guide = [
+        `Use the Threadify ${languageLabel(activeLanguage)} SDK to instrument workflows against this Engine.`,
+        `Engine URL: ${engineUrl}`,
+        `Full AI guide: https://threadify.dev/AI.md`,
+        `CLI agent skills: threadify skills install --agent all`,
+        '',
+        `Example (${languageLabel(activeLanguage)}):`,
+        '```' + activeLanguage,
+        currentCode.trim(),
+        '```',
+      ].join('\n');
+      await navigator.clipboard.writeText(guide);
       setCopiedAISkill(true);
       setTimeout(() => setCopiedAISkill(false), 2000);
     } catch (err) {
@@ -117,13 +146,29 @@ export default function GettingStarted() {
     }
   };
 
-  const currentCode = codeSamples[selectedLanguage] || '';
-  const codeWithKey = hasApiKey 
+  const languages = orderedLanguages(codeSamples);
+  const activeLanguage = codeSamples[selectedLanguage] ? selectedLanguage : (languages[0] ?? 'javascript');
+  const currentCode = codeSamples[activeLanguage] || '';
+  const codeWithKey = hasApiKey
     ? currentCode.replace(/YOUR_API_KEY/g, apiKey)
     : currentCode; // Show placeholder if no key created yet
 
+  const handleLanguageKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!languages.length) return;
+    let next = index;
+    if (event.key === 'ArrowRight') next = (index + 1) % languages.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + languages.length) % languages.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = languages.length - 1;
+    else return;
+    event.preventDefault();
+    setSelectedLanguage(languages[next]);
+    const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs?.[next]?.focus();
+  };
+
   return (
-    <div className="min-h-screen bg-[#f8f8f6]">
+    <div className="min-h-screen bg-cream">
       <div className="border-b border-stone-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <span className="text-sm font-semibold tracking-tight text-stone-900">Threadify</span>
@@ -132,117 +177,175 @@ export default function GettingStarted() {
 
       <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
         <header className="mb-8">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Welcome / First connection</p>
-          <h1 className="text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl">Connect your first workflow</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-stone-500">Create an API key, instrument your application, and send your first thread.</p>
+          <p className="eyebrow mb-4">Welcome / First connection</p>
+          <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Connect your first workflow</h1>
+          <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">Create an API key, instrument your application, and send your first thread.</p>
         </header>
 
         {/* Error Message */}
         {error && (
-          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm">
+          <div className="mb-6 rounded-xl border-2 border-ink bg-red-50 p-4 text-sm">
             <p className="text-red-600">{error}</p>
           </div>
         )}
 
         {/* API Key Section */}
-        <div className="mb-8 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-          <h3 className="mb-2 text-lg font-semibold tracking-tight text-stone-900">Your API Key</h3>
+        <section className="mb-8 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+          <h2 className="text-lg font-semibold tracking-tight text-stone-950">Your API Key</h2>
           {!hasApiKey ? (
             <>
-              <p className="text-sm text-gray-600 mb-4">
+              <p className="mt-1.5 text-sm text-stone-500">
                 Create your first API key to start instrumenting your application with Threadify.
               </p>
               <button
+                type="button"
                 onClick={handleCreateAPIKey}
                 disabled={creatingKey}
-                className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-5 rounded-lg bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
               >
-                {creatingKey ? 'Creating...' : 'Create API Key'}
+                {creatingKey ? 'Creating…' : 'Create API Key'}
               </button>
             </>
           ) : (
             <>
-              <p className="text-sm text-gray-600 mb-4">
-                This is the <strong>only time</strong> you'll see this key. Copy it now and store it securely.
+              <p className="mt-1.5 text-sm text-stone-500">
+                This is the <strong className="font-semibold text-stone-800">only time</strong> you&apos;ll see this key. Copy it now and store it securely.
               </p>
-              <div className="mb-6 flex flex-col gap-2 sm:flex-row">
-                <code className="min-w-0 flex-1 break-all rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 font-mono text-sm">
+              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
+                <code className="flex min-w-0 flex-1 items-center break-all rounded-lg border-2 border-ink bg-stone-50 px-4 py-3 font-mono text-sm text-stone-900">
                   {apiKey}
                 </code>
                 <button
+                  type="button"
                   onClick={copyApiKey}
-                  className="whitespace-nowrap rounded-lg bg-stone-900 px-5 py-3 text-sm font-medium text-white transition hover:bg-stone-700"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-pitch px-5 py-3 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                 >
                   {copiedApiKey ? (
-                    <span className="flex items-center gap-1">
-                      <Check className="w-4 h-4" /> Copied!
-                    </span>
-                  ) : 'Copy'}
+                    <>
+                      <Check className="h-4 w-4 text-emerald-400" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" /> Copy
+                    </>
+                  )}
                 </button>
               </div>
 
               {/* AI Context Guide */}
-              <div className="border-t border-stone-100 pt-6">
-                <div className="flex items-start gap-3">
-                  <svg className="w-6 h-6 text-gray-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
-                  <div className="flex-1">
-                    <h4 className="text-base font-bold text-gray-900 mb-2">Building with an AI-Powered IDE?</h4>
-                    <p className="text-sm text-gray-700 mb-3">
-                      Give your AI assistant context about Threadify's SDK to accelerate development.
-                    </p>
-                    <button
-                      onClick={copyAISkill}
-                      className="rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700"
-                    >
-                      {copiedAISkill ? (
-                        <span className="flex items-center gap-1">
-                          <Check className="w-4 h-4" /> Copied!
-                        </span>
-                      ) : 'Copy AI Skill'}
-                    </button>
-                    <p className="text-xs text-gray-600 mt-3">
-                      Share with Cursor, Windsurf, or any LLM-powered IDE for better code suggestions.
-                    </p>
+              <div className="mt-6 flex flex-col gap-4 border-t border-stone-200/80 pt-6 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 shrink-0 text-emerald-700" />
+                    <h3 className="text-sm font-semibold text-stone-950">Building with an AI-powered IDE?</h3>
                   </div>
+                  <p className="mt-1 text-sm text-stone-500">
+                    Copy the {languageLabel(activeLanguage)} SDK guide for Cursor, Claude Code, Codex, or Windsurf.
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={copyAISkill}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 press"
+                >
+                  {copiedAISkill ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-600" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4 text-stone-500" /> Copy AI guide
+                    </>
+                  )}
+                </button>
               </div>
             </>
           )}
-        </div>
+        </section>
 
 
-        <TabBar label="SDK language" value={selectedLanguage} onChange={setSelectedLanguage} panelId="language-panel" className="mb-4"
-          items={Object.keys(codeSamples).map(lang => ({value:lang,label:lang.charAt(0).toUpperCase()+lang.slice(1)}))} />
+        {/* Code Sample with Integrated Language Selector */}
+        <section aria-label="SDK quickstart code" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center gap-3">
+              {loading ? (
+                <div className="h-9 w-56 animate-pulse rounded-lg bg-stone-200/80" />
+              ) : (
+                <div
+                  role="tablist"
+                  aria-label="SDK language"
+                  className="inline-flex items-center gap-1 rounded-lg border-2 border-ink bg-stone-100 p-1"
+                >
+                  {languages.map((lang, index) => {
+                    const selected = activeLanguage === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        aria-controls="language-panel"
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => setSelectedLanguage(lang)}
+                        onKeyDown={event => handleLanguageKeyDown(event, index)}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-1 ${
+                          selected
+                            ? 'bg-sun text-ink shadow-sm ring-2 ring-ink'
+                            : 'text-stone-600 hover:text-stone-950'
+                        }`}
+                      >
+                        {languageLabel(lang)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {!loading && LANGUAGE_META[activeLanguage]?.filename && (
+                <span className="hidden font-mono text-xs text-stone-400 sm:inline">
+                  {LANGUAGE_META[activeLanguage].filename}
+                </span>
+              )}
+            </div>
 
-        {/* Code Sample */}
-        <div id="language-panel" role="tabpanel" aria-label="SDK example" className="mb-8 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-          <div className="overflow-x-auto bg-stone-950 p-6">
-            <pre className="text-sm text-green-400 font-mono">
-              <code>{loading ? 'Loading...' : codeWithKey}</code>
-            </pre>
-          </div>
-          <div className="flex justify-end border-t border-stone-100 bg-white p-4">
             <button
+              type="button"
               onClick={copyCode}
-              className="rounded-lg border border-stone-200 px-4 py-2 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
+              disabled={loading || !codeWithKey}
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-50 press"
             >
               {copiedCode ? (
-                <span className="flex items-center gap-1">
-                  <Check className="w-4 h-4" /> Copied!
-                </span>
-              ) : 'Copy Code'}
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" /> Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-stone-500" /> Copy code
+                </>
+              )}
             </button>
           </div>
-        </div>
+
+          <div id="language-panel" role="tabpanel" aria-label={`${languageLabel(activeLanguage)} SDK example`} className="overflow-x-auto bg-ink p-5 sm:p-6">
+            {loading ? (
+              <div className="space-y-2.5 py-2">
+                <div className="h-4 w-2/3 animate-pulse rounded bg-stone-800" />
+                <div className="h-4 w-5/6 animate-pulse rounded bg-stone-800" />
+                <div className="h-4 w-1/2 animate-pulse rounded bg-stone-800" />
+              </div>
+            ) : (
+              <pre className="font-mono text-[13px] leading-6 text-stone-100">
+                <code>{codeWithKey}</code>
+              </pre>
+            )}
+          </div>
+        </section>
 
         {/* Check Instrumentation Button */}
         <div className="text-center">
           <button
             onClick={handleCheckInstrumentation}
             disabled={checkingInstrumentation || !hasApiKey}
-            className="rounded-lg bg-stone-900 px-6 py-3 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-pitch px-6 py-3 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
           >
             {checkingInstrumentation ? 'Checking...' : 'I\'ve Completed My First Instrumentation'}
           </button>

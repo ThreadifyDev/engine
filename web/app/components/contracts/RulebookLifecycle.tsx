@@ -3,14 +3,14 @@ import { Link } from 'react-router';
 import { ArrowDownToLine, ArrowUpFromLine, CircleDot, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { api } from '~/lib/api';
 import {
-  defaultVersion, displayDate, displayStatus, nextStatuses, originLabel, reachSummary, statusLabel,
+  defaultVersion, displayDate, displayStatus, nextStatuses, originLabel, reachSummary, rulebookLink, statusLabel,
   type DisplayStatus, type RulebookVersion, type RulebookVersionsInfo, type VersionStatus,
 } from '~/components/contracts/rulebook';
 
 const statusClass: Record<DisplayStatus, string> = {
   draft: 'bg-stone-100 text-stone-700 ring-stone-200',
-  testing: 'bg-sky-50 text-sky-800 ring-sky-100',
-  live: 'bg-emerald-50 text-emerald-800 ring-emerald-100',
+  testing: 'bg-sky-200 text-ink ring-ink ring-2 ring-inset',
+  live: 'bg-emerald-200 text-ink ring-ink ring-2 ring-inset',
   replaced: 'bg-stone-50 text-stone-500 ring-stone-200',
   archived: 'bg-stone-50 text-stone-500 ring-stone-200',
 };
@@ -20,16 +20,11 @@ const actionLabel: Record<VersionStatus, string> = { draft: 'Draft', testing: 'M
 function labelFor(target: VersionStatus, from: DisplayStatus) {
   return target === 'live' && from === 'replaced' ? 'Make live again' : actionLabel[target];
 }
-const card = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm shadow-stone-200/40';
-const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700';
+const card = 'rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md';
+const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export function StatusBadge({ status }: { status: DisplayStatus }) {
   return <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${statusClass[status]}`}>{statusLabel(status)}</span>;
-}
-
-/** Opens a rulebook by name, at a version when one is given. */
-function rulebookLink(name: string, version?: number) {
-  return '/u/rulebooks/by-name/' + encodeURIComponent(name) + (version ? `?version=${version}` : '');
 }
 
 function confirmText(target: VersionStatus, info: RulebookVersionsInfo | undefined) {
@@ -38,8 +33,9 @@ function confirmText(target: VersionStatus, info: RulebookVersionsInfo | undefin
   return 'Archived versions can’t be published again.';
 }
 
-function StatusCard({ id, name, version, versionData, info, onChanged }: {
+function StatusCard({ id, name, version, versionData, info, onChanged, publishedBy }: {
   id: string; name: string; version: number; versionData: RulebookVersion; info?: RulebookVersionsInfo; onChanged: () => Promise<void>;
+  publishedBy?: string | null;
 }) {
   const [confirming, setConfirming] = useState<VersionStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,33 +73,33 @@ function StatusCard({ id, name, version, versionData, info, onChanged }: {
               : 'No version is live yet, so threads that don’t name a version are rejected.'}
         </p>
       )}
-      {versionData.publishedAt && <p className="mt-1 text-xs text-stone-500">Published {displayDate(versionData.publishedAt)}</p>}
+      {versionData.publishedAt && <p className="mt-1 text-xs text-stone-500">Published {displayDate(versionData.publishedAt)}{publishedBy && <> by <span className="font-medium text-stone-700">{publishedBy}</span></>}</p>}
       {status === 'live' && info && <p className="mt-1 text-xs text-stone-500">To replace it, publish another version.</p>}
 
       {confirming ? (
-        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+        <div className="mt-4 rounded-xl border-2 border-ink bg-amber-50 p-3 text-xs leading-5 text-amber-900">
           <p className="font-semibold">{confirming === 'live'
               ? (status === 'replaced' ? `Make version ${version} live again?` : `Publish version ${version}?`)
               : `${actionLabel[confirming]}: version ${version}?`}</p>
           <p className="mt-1">{confirmText(confirming, info)}</p>
           <div className="mt-3 flex gap-2">
-            <button type="button" disabled={busy} onClick={() => apply(confirming)} className={`inline-flex items-center gap-1.5 rounded-lg bg-stone-950 px-3 py-2 font-medium text-white hover:bg-stone-800 disabled:opacity-50 ${focus}`}>
+            <button type="button" disabled={busy} onClick={() => apply(confirming)} className={`inline-flex items-center gap-1.5 rounded-lg bg-pitch px-3 py-2 font-extrabold text-ink disabled:opacity-50 border-[2.5px] border-ink shadow-sm press ${focus}`}>
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}{labelFor(confirming, status)}
             </button>
-            <button type="button" disabled={busy} onClick={() => setConfirming(null)} className={`rounded-lg border border-amber-200 bg-white px-3 py-2 font-medium text-stone-700 hover:bg-stone-50 ${focus}`}>Cancel</button>
+            <button type="button" disabled={busy} onClick={() => setConfirming(null)} className={`rounded-lg border-2 border-ink bg-white px-3 py-2 font-extrabold text-ink hover:bg-stone-50 shadow-sm press ${focus}`}>Cancel</button>
           </div>
         </div>
       ) : actions.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
           {actions.map(target => (
             <button key={target} type="button" onClick={() => { setError(''); setConfirming(target); }}
-              className={`rounded-lg px-3 py-2 text-xs font-medium ${target === 'live' ? 'bg-stone-950 text-white hover:bg-stone-800' : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'} ${focus}`}>
+              className={`rounded-lg px-3 py-2 text-xs font-medium ${target === 'live' ? 'bg-pitch text-ink border-[2.5px] border-ink shadow-sm press' : 'border-2 border-ink bg-white text-ink hover:bg-stone-50 shadow-sm press'} ${focus}`}>
               {labelFor(target, status)}
             </button>
           ))}
         </div>
       )}
-      {error && <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
     </section>
   );
 }
@@ -119,6 +115,8 @@ export default function RulebookLifecycle(props: {
   versionData: RulebookVersion;
   info?: RulebookVersionsInfo;
   onChanged: () => Promise<void>;
+  /** Who published this version, when known. */
+  publishedBy?: string | null;
 }) {
   const { versionData, info } = props;
   const importers = [...(info?.reach?.followingLatest ?? []), ...(info?.reach?.pinned ?? [])];
@@ -148,7 +146,7 @@ export default function RulebookLifecycle(props: {
         {versionData.imports?.length ? (
           <ul className="mt-3 space-y-2">
             {versionData.imports.map(item => (
-              <li key={item.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+              <li key={item.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border-2 border-ink bg-stone-50 px-3 py-2 text-xs">
                 <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name}</Link>
                 <span className="shrink-0 text-stone-500">{item.version ? `pinned to v${item.version}` : 'uses its live version'}</span>
               </li>
@@ -163,7 +161,7 @@ export default function RulebookLifecycle(props: {
           {importers.length ? (
             <ul className="mt-3 space-y-2">
               {importers.map(item => (
-                <li key={item.name + ':' + item.version} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                <li key={item.name + ':' + item.version} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border-2 border-ink bg-stone-50 px-3 py-2 text-xs">
                   <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name} v{item.version}</Link>
                   <span className="shrink-0 text-stone-500">{item.pinnedVersion ? `pinned to v${item.pinnedVersion}` : 'uses the live version'}</span>
                 </li>

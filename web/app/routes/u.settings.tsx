@@ -8,12 +8,13 @@ import { ProfileTab } from '~/components/settings/ProfileTab';
 import { BillingTab } from '~/components/settings/BillingTab';
 import { CompanyTab } from '~/components/settings/CompanyTab';
 import { EngineTab } from '~/components/settings/EngineTab';
+import { AITab } from '~/components/settings/AITab';
 import { TeamTab } from '~/components/settings/TeamTab';
 import { APIKeysTab } from '~/components/developer/APIKeysTab';
 import { ServiceAccountsTab } from '~/components/developer/ServiceAccountsTab';
 import { Plus } from 'lucide-react';
 
-const settingsTabs = ['engine', 'team', 'api-keys', 'service-accounts', 'profile', 'company', 'billing'] as const;
+const settingsTabs = ['engine', 'ai', 'team', 'api-keys', 'service-accounts', 'profile', 'company', 'billing'] as const;
 type SettingsTab = typeof settingsTabs[number];
 
 function formatBillingDate(dateString: string): string {
@@ -222,7 +223,7 @@ export default function Settings() {
     <WorkspacePage eyebrow="Workspace / Preferences" title="Settings" description="Manage the Engine, who can use it, the keys your integrations use, your account and billing.">
       <div className="min-w-0">
         <TabBar label="Settings" value={activeTab} onChange={tab => navigate(`?tab=${tab}`)} panelId="settings-panel" className="mb-6"
-          items={[{value:'engine',label:'Engine'},{value:'team',label:'Team'},{value:'api-keys',label:'API keys'},{value:'service-accounts',label:'Service accounts'},{value:'profile',label:'Profile'},{value:'company',label:'Company'},{value:'billing',label:'Billing & Credits'}]} />
+          items={[{value:'engine',label:'Engine'},{value:'ai',label:'AI'},{value:'team',label:'Team'},{value:'api-keys',label:'API keys'},{value:'service-accounts',label:'Service accounts'},{value:'profile',label:'Profile'},{value:'company',label:'Company'},{value:'billing',label:'Billing & Credits'}]} />
         <div id="settings-panel" role="tabpanel" aria-label="Settings content">
 
         {/* Messages */}
@@ -240,18 +241,19 @@ export default function Settings() {
           />
         )}
         {success && (
-          <div className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          <div className="mb-6 rounded-xl border-2 border-ink bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             {success}
           </div>
         )}
 
         {activeTab === 'engine' && <EngineTab />}
+        {activeTab === 'ai' && <AITab />}
         {activeTab === 'team' && <TeamTab />}
         {(activeTab === 'api-keys' || activeTab === 'service-accounts') && (
           <>
             <div className="mb-4 flex justify-end">
               <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(activeTab === 'api-keys' ? 'create-api-key' : 'create-service-account'))}
-                className="inline-flex items-center gap-2 rounded-lg bg-stone-950 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+                className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
                 <Plus className="h-4 w-4" /> {activeTab === 'api-keys' ? 'New API key' : 'New service account'}
               </button>
             </div>

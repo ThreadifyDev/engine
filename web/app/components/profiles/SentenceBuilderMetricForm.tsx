@@ -224,20 +224,20 @@ export default function SentenceBuilderMetricForm({
           value={definition.name}
           onChange={e => updateDefinition({ name: e.target.value })}
           placeholder="e.g. Failed Payment Rate"
-          className="w-full px-3 py-2 border border-gray-300 rounded focus:ring-1 focus:ring-black focus:border-black outline-none"
+          className="w-full px-3 py-2 border-2 border-ink rounded focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
           required
         />
       </div>
 
       {/* Sentence Builder */}
-      <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+      <div className="bg-gray-50 border-2 border-ink rounded-lg p-4">
         <div className="flex flex-wrap items-center gap-2 text-sm text-gray-800 leading-relaxed">
           <span className="text-gray-500">I want to see the</span>
           
           <select
             value={definition.operation}
             onChange={e => updateDefinition({ operation: e.target.value as any })}
-            className="bg-white border border-gray-300 rounded px-2 py-1 text-sm font-medium focus:ring-1 focus:ring-black focus:border-black outline-none"
+            className="bg-white border-2 border-ink rounded px-2 py-1 text-sm font-medium focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
           >
             {OPERATIONS.map(op => (
               <option key={op} value={op}>{op}</option>
@@ -249,7 +249,7 @@ export default function SentenceBuilderMetricForm({
           <select
             value={definition.field}
             onChange={e => updateDefinition({ field: e.target.value })}
-            className="bg-white border border-gray-300 rounded px-2 py-1 text-sm font-medium focus:ring-1 focus:ring-black focus:border-black outline-none"
+            className="bg-white border-2 border-ink rounded px-2 py-1 text-sm font-medium focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
           >
             {validFields.map(f => (
               <option key={f} value={f}>{f}</option>
@@ -262,7 +262,7 @@ export default function SentenceBuilderMetricForm({
               <select
                 value={target}
                 onChange={e => updateDefinition({ target: e.target.value as 'thread' | 'step' })}
-                className="bg-white border border-gray-300 rounded px-2 py-1 text-sm font-medium focus:ring-1 focus:ring-black focus:border-black outline-none"
+                className="bg-white border-2 border-ink rounded px-2 py-1 text-sm font-medium focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
               >
                 {targets.map(option => (
                   <option key={option} value={option}>{option}s</option>
@@ -282,7 +282,7 @@ export default function SentenceBuilderMetricForm({
               <select
                 value={filter.key}
                 onChange={e => updateFilter(index, e.target.value, '')}
-                className="bg-white border border-gray-300 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-black focus:border-black outline-none"
+                className="bg-white border-2 border-ink rounded px-2 py-1 text-sm focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
               >
                 <option value="">Select filter...</option>
                 {availableFilterKeys.map(k => (
@@ -294,7 +294,7 @@ export default function SentenceBuilderMetricForm({
                 <select
                   value={filter.value}
                   onChange={e => updateFilter(index, filter.key, e.target.value)}
-                  className="bg-white border border-gray-300 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-black focus:border-black outline-none flex-1"
+                  className="bg-white border-2 border-ink rounded px-2 py-1 text-sm focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none flex-1"
                 >
                   <option value="">Select value...</option>
                   {getFilterValueOptions(filter.key)!.map(v => (
@@ -307,7 +307,7 @@ export default function SentenceBuilderMetricForm({
                   value={filter.value}
                   onChange={e => updateFilter(index, filter.key, e.target.value)}
                   placeholder={filter.key === 'tags' ? 'comma separated' : 'Enter value...'}
-                  className="bg-white border border-gray-300 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-black focus:border-black outline-none flex-1"
+                  className="bg-white border-2 border-ink rounded px-2 py-1 text-sm focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none flex-1"
                 />
               )}
               <button
@@ -335,7 +335,7 @@ export default function SentenceBuilderMetricForm({
           <select
             value={definition.group_by}
             onChange={e => updateDefinition({ group_by: e.target.value })}
-            className="bg-white border border-gray-300 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-black focus:border-black outline-none"
+            className="bg-white border-2 border-ink rounded px-2 py-1 text-sm focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
           >
             {availableGroupByOptions.map(g => (
               <option key={g} value={g}>{g}</option>
@@ -347,7 +347,7 @@ export default function SentenceBuilderMetricForm({
               <select
                 value={definition.granularity || 'day'}
                 onChange={e => updateDefinition({ granularity: e.target.value })}
-                className="bg-white border border-gray-300 rounded px-2 py-1 text-sm focus:ring-1 focus:ring-black focus:border-black outline-none"
+                className="bg-white border-2 border-ink rounded px-2 py-1 text-sm focus:ring-[3px] focus:ring-cloud-dark focus:border-ink outline-none"
               >
                 {GRANULARITIES.map(granularity => (
                   <option key={granularity} value={granularity}>{granularity}</option>
@@ -386,10 +386,10 @@ export default function SentenceBuilderMetricForm({
           type="button"
           onClick={handleSave}
           disabled={justSaved}
-          className={`flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg transition-colors ${
+          className={`flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold rounded-lg transition-colors ${
             justSaved
-              ? 'bg-green-600 text-white'
-              : 'bg-black text-white hover:bg-gray-800'
+              ? 'bg-mint text-ink border-[2.5px] border-ink'
+              : 'bg-pitch text-ink border-[2.5px] border-ink shadow-sm press'
           }`}
         >
           {justSaved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}

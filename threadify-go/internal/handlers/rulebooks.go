@@ -121,34 +121,3 @@ func (h *RulebookHandler) BacktestRulebook(c *gin.Context) {
 	code, resp := h.svc.BacktestRulebook(c.Request.Context(), companyID, req)
 	c.JSON(code, resp)
 }
-
-// GeneratePaths maps and scores the paths a set of threads took, for drafting a rulebook.
-func (h *RulebookHandler) GeneratePaths(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-	var req service.GeneratePathsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid JSON payload"})
-		return
-	}
-	code, resp := h.svc.GeneratePaths(c.Request.Context(), companyID, req)
-	c.JSON(code, resp)
-}
-
-// GenerateDraft writes a draft rulebook from the paths marked right. It saves
-// nothing: the draft is saved through /sync like any other upload.
-func (h *RulebookHandler) GenerateDraft(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-	var req service.GenerateDraftRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid JSON payload"})
-		return
-	}
-	code, resp := h.svc.GenerateDraft(c.Request.Context(), companyID, req)
-	c.JSON(code, resp)
-}

@@ -27,7 +27,7 @@ export default function ProfileLookupTab({ profileTypes }: ProfileLookupTabProps
         </p>
       </div>
 
-      <div className="bg-white border border-gray-200 rounded-lg p-6">
+      <div className="bg-white border-2 border-ink rounded-lg p-6">
         <div className="flex items-center gap-2 mb-4">
           <Search className="w-5 h-5 text-gray-500" />
           <h3 className="font-medium text-gray-900">Search Profile</h3>
@@ -40,7 +40,7 @@ export default function ProfileLookupTab({ profileTypes }: ProfileLookupTabProps
               <select
                 value={searchType}
                 onChange={(e) => setSearchType(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+                className="w-full px-3 py-2 border-2 border-ink rounded-md focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
                 required
               >
                 <option value="">Select a type...</option>
@@ -61,7 +61,7 @@ export default function ProfileLookupTab({ profileTypes }: ProfileLookupTabProps
                 placeholder="e.g. user-1234"
                 value={searchRef}
                 onChange={(e) => setSearchRef(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+                className="w-full px-3 py-2 border-2 border-ink rounded-md focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
                 required
               />
             </div>
@@ -70,7 +70,7 @@ export default function ProfileLookupTab({ profileTypes }: ProfileLookupTabProps
           <div className="flex justify-end">
             <button
               type="submit"
-              className="px-6 py-2 bg-gray-900 text-white font-medium hover:bg-gray-800 transition-colors rounded-md flex items-center gap-2"
+              className="px-6 py-2 bg-pitch text-ink font-extrabold rounded-md flex items-center gap-2 border-[2.5px] border-ink shadow-sm press"
               disabled={!searchRef || !searchType}
             >
               <Search className="w-4 h-4" />
@@ -80,7 +80,7 @@ export default function ProfileLookupTab({ profileTypes }: ProfileLookupTabProps
         </form>
 
         {profileTypes.length === 0 && (
-          <div className="mt-6 p-4 bg-amber-50 border border-amber-200 rounded-md">
+          <div className="mt-6 p-4 bg-amber-50 border-2 border-ink rounded-md">
             <p className="text-sm text-amber-800">
               No profile types available. Create a profile type first to search for entity profiles.
             </p>

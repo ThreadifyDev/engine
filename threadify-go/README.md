@@ -50,10 +50,10 @@ operation with an external broker.
 ## CLI
 
 ```sh
-threadify-cli config set api-url https://threadify.example.com
-threadify-cli login
-threadify-cli whoami
-threadify-cli rule sync ./threadify/rulebooks/refunds.rulebook.ts
+threadify config set api-url https://threadify.example.com
+threadify login
+threadify whoami
+threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
 ```
 
 The management CLI lives in the separate `ThreadifyDev/cli` repository (local checkout: `../threadify-cli`). See [CLI.md](docs/CLI.md)
