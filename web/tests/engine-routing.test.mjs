@@ -25,12 +25,19 @@ test('all dashboard clients use Engine management routes even with an old Web AP
   globalThis.document = { cookie: 'threadify_csrf_dev=csrf-proof' };
   globalThis.fetch = async (url, options) => {
     calls.push({ url, ...options });
-    return Response.json(url.endsWith('/graphql') ? { data: { thread: { id: 'thread-1' } } } : { ok: true });
+    if (!url.endsWith('/graphql')) return Response.json({ ok: true });
+    const { query } = JSON.parse(options.body);
+    if (query.includes('rulebooks(')) return Response.json({ data: { rulebooks: { items: [], totalCount: 0 } } });
+    if (query.includes('rulebookVersions(')) {
+      return Response.json({ data: { rulebookVersions: { rulebook: { id: 'c1', name: 'support', latestVersion: 1 }, versions: [], reach: { followingLatest: [], pinned: [] } } } });
+    }
+    return Response.json({ data: { thread: { id: 'thread-1' } } });
   };
   try {
     await graphql.getThread('thread-1');
-    await api.getAllContracts({ search: 'support' });
-    await api.getRulebookVersions('support');
+    // Rulebook reads are GraphQL, the same queries the CLI uses.
+    await graphql.getRulebooks({ search: 'support' });
+    await graphql.getRulebookVersions({ name: 'support' });
     await api.getUserProfile();
     await api.listServiceAccounts();
     await api.listEngineUsers();
@@ -42,8 +49,8 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     await api.saveEngineThreadRetention(30);
     assert.deepEqual(calls.map(call => call.url), [
       'http://127.0.0.1:8083/graphql',
-      'http://127.0.0.1:8083/v1/contracts?search=support',
-      'http://127.0.0.1:8083/v1/rulebooks/support/versions',
+      'http://127.0.0.1:8083/graphql',
+      'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/v1/user/profile',
       'http://127.0.0.1:8083/v1/service-accounts',
       'http://127.0.0.1:8083/v1/users',
@@ -70,8 +77,10 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     assert.deepEqual(JSON.parse(calls[11].body), { thread_retention_days: 30 });
     // Changing runtime configuration must affect existing client instances.
     window.__ENV__.ENGINE_URL = 'https://engine.example.test';
-    await api.getContract('contract-1');
-    assert.equal(calls.at(-1).url, 'https://engine.example.test/v1/contracts/contract-1');
+    await api.getUserProfile();
+    assert.equal(calls.at(-1).url, 'https://engine.example.test/v1/user/profile');
+    await graphql.getRulebooks();
+    assert.equal(calls.at(-1).url, 'https://engine.example.test/graphql');
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.window = originalWindow;

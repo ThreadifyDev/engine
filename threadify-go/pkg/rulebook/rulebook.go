@@ -72,11 +72,20 @@ const (
 	DecisionError = "error"
 )
 
-// Limits for transitive rulebook imports.
+// Limits for transitive rulebook imports and related thread lookups.
 const (
 	MaxTransitiveImports = 16
 	MaxImportDepth       = 8
+	MaxRelationLookups   = 16
 )
+
+// RelationResolver lazily loads a thread's direct parent or child threads when
+// a rule calls `thread.parent()`, `thread.children(contract?)`, or
+// `thread.child(contract?)`. Implementations must scope lookups to the owning company.
+type RelationResolver interface {
+	Parent(ctx context.Context, threadID string, refs map[string]string) (*Thread, error)
+	Children(ctx context.Context, threadID string, refs map[string]string, contract string) ([]Thread, error)
+}
 
 // ImportRef names another rulebook imported by this rulebook.
 // Version is nil when the import follows the latest published version.
@@ -164,6 +173,9 @@ type Input struct {
 	// DeadlineAt is the deterministic ISO 8601 timestamp when a TriggerAfter timer fired.
 	DeadlineAt string `json:"deadlineAt,omitempty"`
 	Thread     Thread `json:"thread"`
+	// Relations lazily resolves parent/child threads when a rule calls
+	// thread.parent(), thread.children(), or thread.child(). Optional.
+	Relations RelationResolver `json:"-"`
 	// PrivateKeys are context keys whose values checks may read but never report.
 	PrivateKeys []string `json:"-"`
 }
@@ -362,6 +374,10 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		return nil, err
 	}
 	defer vm.Close()
+	loadedRelated, err := registerRelationHostFuncs(ctx, vm, in)
+	if err != nil {
+		return nil, fmt.Errorf("rulebook %q: relations: %w", rb.Name, err)
+	}
 	if err := vm.SetEvalTimeout(rb.limits.Load); err != nil {
 		return nil, err
 	}
@@ -384,11 +400,119 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		}
 		result.Verdicts = append(result.Verdicts, rb.runRule(vm, i))
 	}
-	scrubPrivate(result.Verdicts, in)
+	scrubPrivate(result.Verdicts, in, *loadedRelated)
 	if in.Trigger == TriggerBefore {
 		result.Decision = decide(result.Verdicts)
 	}
 	return result, nil
+}
+
+// registerRelationHostFuncs binds lazy, allowlist-scoped parent/child lookup
+// callbacks on the VM. Only thread IDs reachable from the root thread via
+// parent/child links can be queried, up to MaxRelationLookups per evaluation.
+func registerRelationHostFuncs(ctx context.Context, vm *quickjs.VM, in Input) (*[]Thread, error) {
+	loaded := new([]Thread)
+	if in.Relations == nil {
+		return loaded, nil
+	}
+	allowed := map[string]bool{in.Thread.ID: true}
+	parentCache := map[string]string{}
+	childrenCache := map[string]string{}
+	lookups := 0
+
+	parseRefs := func(raw string) map[string]string {
+		if raw == "" {
+			return nil
+		}
+		var out map[string]string
+		_ = json.Unmarshal([]byte(raw), &out)
+		return out
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyParent", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return "null", nil
+		}
+		threadID := fmt.Sprint(args[0])
+		if !allowed[threadID] {
+			return nil, errors.New("parent lookup is only allowed on the evaluated thread or its linked relatives")
+		}
+		if cached, ok := parentCache[threadID]; ok {
+			return cached, nil
+		}
+		if lookups >= MaxRelationLookups {
+			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
+		}
+		lookups++
+		refsRaw := ""
+		if len(args) >= 2 && args[1] != nil {
+			refsRaw = fmt.Sprint(args[1])
+		}
+		parent, err := in.Relations.Parent(ctx, threadID, parseRefs(refsRaw))
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			parentCache[threadID] = "null"
+			return "null", nil
+		}
+		allowed[parent.ID] = true
+		*loaded = append(*loaded, *parent)
+		encoded, err := json.Marshal(parent)
+		if err != nil {
+			return nil, err
+		}
+		parentCache[threadID] = string(encoded)
+		return string(encoded), nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyChildren", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return "[]", nil
+		}
+		threadID := fmt.Sprint(args[0])
+		if !allowed[threadID] {
+			return nil, errors.New("children lookup is only allowed on the evaluated thread or its linked relatives")
+		}
+		refsRaw, contract := "", ""
+		if len(args) >= 2 && args[1] != nil {
+			refsRaw = fmt.Sprint(args[1])
+		}
+		if len(args) >= 3 && args[2] != nil {
+			contract = strings.TrimSpace(fmt.Sprint(args[2]))
+		}
+		cacheKey := threadID + "\x00" + contract
+		if cached, ok := childrenCache[cacheKey]; ok {
+			return cached, nil
+		}
+		if lookups >= MaxRelationLookups {
+			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
+		}
+		lookups++
+		children, err := in.Relations.Children(ctx, threadID, parseRefs(refsRaw), contract)
+		if err != nil {
+			return nil, err
+		}
+		if children == nil {
+			children = []Thread{}
+		}
+		for _, child := range children {
+			allowed[child.ID] = true
+			*loaded = append(*loaded, child)
+		}
+		encoded, err := json.Marshal(children)
+		if err != nil {
+			return nil, err
+		}
+		childrenCache[cacheKey] = string(encoded)
+		return string(encoded), nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return loaded, nil
 }
 
 func (rb *Rulebook) runRule(vm *quickjs.VM, index int) Verdict {
@@ -432,8 +556,9 @@ func decide(verdicts []Verdict) string {
 
 const hidden = "[private]"
 
-// scrubPrivate hides private context values in what checks report.
-func scrubPrivate(verdicts []Verdict, in Input) {
+// scrubPrivate hides private context values in what checks report, including
+// any values read from linked parent/child threads.
+func scrubPrivate(verdicts []Verdict, in Input, related []Thread) {
 	if len(in.PrivateKeys) == 0 {
 		return
 	}
@@ -457,6 +582,11 @@ func scrubPrivate(verdicts []Verdict, in Input) {
 	collect(in.Step)
 	for i := range in.Thread.Steps {
 		collect(&in.Thread.Steps[i])
+	}
+	for i := range related {
+		for j := range related[i].Steps {
+			collect(&related[i].Steps[j])
+		}
 	}
 	if len(values) == 0 {
 		return

@@ -89,3 +89,18 @@ test('GraphQL nulls read as absent, the way the views expect', async () => {
   assert.equal('usualEnd' in out, false);
   assert.equal(withoutNulls(null), null);
 });
+
+test('a GraphQL rulebook version reads the way the views expect', async () => {
+  const gql = await build({
+    stdin: {contents: "export { toRulebookVersion } from './app/lib/graphql';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
+    bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
+  });
+  const {toRulebookVersion} = await import(`data:text/javascript;base64,${Buffer.from(gql.outputFiles[0].text).toString('base64')}`);
+  const rules = [{name: 'cap', severity: 'critical', on: ['refund'], before: [], atThreadEnd: false}];
+  const v = toRulebookVersion({version: 2, name: 'refunds', compiled: 'module.exports = 1', source: 'ts', sourceFormat: 'code', status: 'live', rules});
+  assert.equal(v.contractName, 'refunds');
+  assert.equal(v.content, 'module.exports = 1');
+  assert.deepEqual(v.graph, {format: 'code', rules});
+  assert.equal('compiled' in v, false);
+  assert.deepEqual(toRulebookVersion({version: 1, status: 'draft'}).graph.rules, []);
+});

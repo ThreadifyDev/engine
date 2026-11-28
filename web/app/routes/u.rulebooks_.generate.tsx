@@ -123,8 +123,8 @@ export default function GenerateRulebook() {
   const { data: existing } = useQuery({
     queryKey: ['rulebook', draft?.name, 'latest'],
     queryFn: async () => {
-      const res = await api.getRulebook(draft!.name) as { version?: { version: number; source?: string; content?: string } };
-      return { version: res.version?.version ?? 0, source: res.version?.source ?? res.version?.content ?? '' };
+      const res = await graphqlClient.getRulebookVersion({ name: draft!.name });
+      return { version: res.version.version ?? 0, source: res.version.source ?? res.version.content ?? '' };
     },
     enabled: !!draft?.exists,
   });

@@ -246,3 +246,67 @@ func TestRulebookQueriesNeedReadPermissionAndTheService(t *testing.T) {
 	err = c.Post(`query { rulebookResults(name: "refunds") { version } }`, &resp)
 	require.ErrorContains(t, err, "Rulebooks aren't available on this engine")
 }
+
+// rulebookByID adds id lookups across companies, for public and private rulebooks.
+type rulebookByID struct{ rulebookStore }
+
+func (rulebookByID) GetByID(_ context.Context, id string) (*domain.Contract, error) {
+	live := 1
+	switch id {
+	case "c1":
+		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", LatestVersion: 2, LiveVersion: &live}, nil
+	case "theirs-public":
+		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-2", LatestVersion: 2, IsPublic: true}, nil
+	case "theirs-private":
+		return &domain.Contract{ID: "x", Name: "secret", CompanyID: "co-2", LatestVersion: 1}, nil
+	case "deleted":
+		return &domain.Contract{ID: "d", Name: "gone", CompanyID: "co-1", LatestVersion: 1, IsDeleted: true}, nil
+	}
+	return nil, sharedErrors.ErrContractNotFound
+}
+
+func (rulebookByID) GetImporters(context.Context, string, string) (*domain.RulebookReach, error) {
+	return &domain.RulebookReach{FollowingLatest: []domain.RulebookImporter{{Name: "orders", Version: 3, Status: "live"}}}, nil
+}
+
+func TestRulebookReadsByID(t *testing.T) {
+	loader, err := rbac.NewEmbeddedLoader()
+	require.NoError(t, err)
+	r := &Resolver{logger: zap.NewNop()}
+	r.SetRulebooks(service.NewRulebookAPIService(rulebookByID{}, nil, nil, &threadHistory{}, zap.NewNop()), loader)
+	srv := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: r}))
+	c := client.New(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := context.WithValue(req.Context(), sharedauth.CtxUserID, "user-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"viewer"})
+		srv.ServeHTTP(w, req.WithContext(ctx))
+	}))
+
+	var resp struct {
+		Rulebook struct {
+			Rulebook struct {
+				Name    string
+				IsOwner bool
+			}
+			Version struct{ Version int }
+			Reach   struct{ FollowingLatest []struct{ Name string } }
+		}
+	}
+	c.MustPost(`{ rulebook(id: "c1", status: "live") { rulebook { name isOwner } version { version } reach { followingLatest { name } } } }`, &resp)
+	require.True(t, resp.Rulebook.Rulebook.IsOwner)
+	require.Equal(t, 1, resp.Rulebook.Version.Version)
+	require.Equal(t, "orders", resp.Rulebook.Reach.FollowingLatest[0].Name)
+
+	c.MustPost(`{ rulebook(id: "theirs-public") { rulebook { name isOwner } version { version } } }`, &resp)
+	require.False(t, resp.Rulebook.Rulebook.IsOwner, "another company's public rulebook can be read, not owned")
+	require.Equal(t, 2, resp.Rulebook.Version.Version)
+
+	err = c.Post(`{ rulebook(id: "theirs-private") { version { version } } }`, &resp)
+	require.ErrorContains(t, err, "This rulebook is private")
+	err = c.Post(`{ rulebook(id: "deleted") { version { version } } }`, &resp)
+	require.ErrorContains(t, err, "Rulebook not found")
+	err = c.Post(`{ rulebook { version { version } } }`, &resp)
+	require.ErrorContains(t, err, "Give the rulebook's id or name")
+	err = c.Post(`{ rulebook(id: "c1", status: "draft") { version { version } } }`, &resp)
+	require.ErrorContains(t, err, `status can only be \"live\"`)
+}

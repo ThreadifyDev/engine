@@ -300,6 +300,25 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # Rulebooks in the caller's company (limit defaults to 50, at most 200).
+  rulebooks(search: String, limit: Int, offset: Int): RulebookList!
+
+  # One version of a rulebook, by id or name. Without a version: the live one
+  # when status is "live", otherwise the latest.
+  rulebook(id: ID, name: String, version: Int, status: String): RulebookWithVersion!
+
+  # Every version of a rulebook, newest first, with the rulebooks that import it.
+  rulebookVersions(id: ID, name: String): RulebookWithVersions!
+
+  # The rulebooks that import this one, following its live version or pinned.
+  rulebookReach(name: String!): RulebookReach!
+
+  # Backtest unsynced rulebook code on recorded threads. Saves nothing.
+  rulebookTest(input: RulebookTestInput!): RulebookBacktest!
+
+  # TypeScript types for the rules SDK that ships with this Engine.
+  rulesSdk: RulesSdk!
+
   # What one code rulebook version caught on real threads over the last `days`
   # (default 30, up to 365). Without a version: the live one, else the latest.
   rulebookResults(name: String!, version: Int, days: Int): RulebookResults!
@@ -668,6 +687,7 @@ type RulebookBacktestViolation {
 type RulebookBacktestExample {
   threadId: String!
   status: String!
+  refs: JSON
   tags: [String!]!
   added: [RulebookBacktestViolation!]!
   resolved: [RulebookBacktestViolation!]!
@@ -678,6 +698,8 @@ type RulebookBacktestExample {
 type RulebookBacktest {
   rulebook: String!
   baselineVersion: Int
+  # Local rulebooks used in place of published imports.
+  overridesUsed: [String!]!
   threadsEvaluated: Int!
   wouldPass: Int!
   wouldFail: Int!
@@ -687,4 +709,118 @@ type RulebookBacktest {
   resolvedViolations: Int!
   unchangedViolations: Int!
   examples: [RulebookBacktestExample!]!
+}
+
+# A rulebook: one process's rules, kept as numbered versions.
+type Rulebook {
+  id: ID!
+  name: String!
+  description: String
+  latestVersion: Int!
+  # The version threads use when they don't name one.
+  liveVersion: Int
+  # False for a public rulebook from another company.
+  isOwner: Boolean!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type RulebookList {
+  items: [Rulebook!]!
+  totalCount: Int!
+}
+
+type RulebookRuleAfter {
+  steps: [String!]!
+  stepStatus: String
+  wait: String!
+  waitMs: Int!
+}
+
+# A rule as the rulebook declares it.
+type RulebookRule {
+  name: String!
+  description: String
+  severity: String!
+  on: [String!]!
+  before: [String!]!
+  atThreadEnd: Boolean!
+  after: RulebookRuleAfter
+}
+
+# A rulebook this version imports: pinned to a version, or following the live one.
+type RulebookImportRef {
+  name: String!
+  version: Int
+}
+
+type RulebookVersion {
+  id: ID!
+  rulebookId: ID!
+  name: String!
+  version: Int!
+  # draft, testing, live, replaced or archived
+  status: String!
+  # cli, dashboard or generated
+  origin: String
+  gitCommit: String
+  # The TypeScript as written, and the CommonJS the Engine runs.
+  source: String!
+  compiled: String!
+  contentHash: String!
+  sourceFormat: String!
+  rules: [RulebookRule!]!
+  imports: [RulebookImportRef!]!
+  createdAt: String!
+  createdBy: String
+  publishedAt: String
+  publishedBy: String
+}
+
+type RulebookWithVersion {
+  rulebook: Rulebook!
+  version: RulebookVersion!
+  reach: RulebookReach!
+}
+
+type RulebookWithVersions {
+  rulebook: Rulebook!
+  versions: [RulebookVersion!]!
+  reach: RulebookReach!
+}
+
+type RulebookImporter {
+  name: String!
+  version: Int!
+  status: String!
+  pinnedVersion: Int
+}
+
+type RulebookReach {
+  followingLatest: [RulebookImporter!]!
+  pinned: [RulebookImporter!]!
+}
+
+# A local rulebook used in place of a published import while testing.
+input RulebookTestOverride {
+  name: String!
+  compiled: String!
+}
+
+input RulebookTestInput {
+  # CommonJS from the CLI's compiler, and optionally its TypeScript source.
+  compiled: String!
+  source: String
+  overrides: [RulebookTestOverride!]
+  # Compare with this published version instead of the live one.
+  againstVersion: Int
+  privateKeys: [String!]
+  selectors: RulebookThreadSelector
+}
+
+type RulesSdk {
+  # Changes whenever the types change.
+  etag: String!
+  # rules.d.ts
+  types: String!
 }

@@ -110,7 +110,6 @@ export default function GettingStarted() {
       const guide = [
         `Use the Threadify ${languageLabel(activeLanguage)} SDK to instrument workflows against this Engine.`,
         `Engine URL: ${engineUrl}`,
-        `Full AI guide: https://threadify.dev/AI.md`,
         `CLI agent skills: threadify skills install --agent all`,
         '',
         `Example (${languageLabel(activeLanguage)}):`,

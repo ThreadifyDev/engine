@@ -451,48 +451,15 @@ class ApiClient {
     return this.request(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) });
   }
 
-  async getAllContracts(params?: { search?: string; limit?: number; offset?: number }): Promise<any> {
-    const query = new URLSearchParams();
-    if (params?.search) query.append('search', params.search);
-    if (params?.limit) query.append('limit', params.limit.toString());
-    if (params?.offset) query.append('offset', params.offset.toString());
-
-    const queryString = query.toString();
-    const endpoint = `/contracts${queryString ? `?${queryString}` : ''}`;
-    return this.request(endpoint);
-  }
-
-  async getContract(id: string): Promise<any> {
-    return this.request(`/contracts/${id}`);
-  }
-
   async deleteContract(id: string): Promise<any> {
     return this.request(`/contracts/${id}`, {
       method: 'DELETE',
     });
   }
 
-  async getContractVersions(id: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions`);
-  }
-
-  async getContractVersion(id: string, version: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions/${version}`);
-  }
-
   /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
   async syncRulebook(body: { source: string; compiled: string; origin: string }): Promise<unknown> {
     return this.request('/rulebooks/sync', { method: 'POST', body: JSON.stringify(body) });
-  }
-
-  /** A rulebook's versions with their status, plus which rulebooks import it. */
-  async getRulebookVersions(name: string): Promise<unknown> {
-    return this.request(`/rulebooks/${encodeURIComponent(name)}/versions`);
-  }
-
-  /** A rulebook by name (its latest version and contract). */
-  async getRulebook(name: string): Promise<unknown> {
-    return this.request(`/rulebooks/${encodeURIComponent(name)}`);
   }
 
   /** Move a version to testing, live or archived. */

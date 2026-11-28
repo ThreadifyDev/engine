@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import WorkspacePage from '~/components/WorkspacePage';
 import { TabBar } from '~/components/TabBar';
 import { TraceIngestionTab } from '~/components/settings/TraceIngestionTab';
@@ -18,13 +19,13 @@ function BrowserConnector() {
   const [rulebookId, setRulebookId] = useState('');
   const { data: rulebooks = [], isLoading } = useQuery({
     queryKey: ['contracts', 'all-for-connectors'],
-    queryFn: () => api.getAllContracts({ limit: 200 }).then(r => (r.contracts || []) as RulebookSummary[]),
+    queryFn: () => graphqlClient.getRulebooks({ limit: 200 }).then(r => r.items as RulebookSummary[]),
   });
   const selected = rulebooks.find(r => r.id === rulebookId) ?? rulebooks[0];
   const version = selected?.latestVersion || 0;
   const { data: versionData } = useQuery({
     queryKey: ['contract', selected?.id, 'version', version],
-    queryFn: () => api.getContractVersion(selected!.id, String(version)),
+    queryFn: () => graphqlClient.getRulebookVersion({ id: selected!.id, version }).then(res => res.version),
     enabled: !!selected && version > 0,
   });
 

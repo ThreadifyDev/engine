@@ -3,6 +3,7 @@
 package generated
 
 import (
+	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/scalars"
 )
 
@@ -75,9 +76,21 @@ type Mutation struct {
 type Query struct {
 }
 
+type Rulebook struct {
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	Description   *string `json:"description,omitempty"`
+	LatestVersion int     `json:"latestVersion"`
+	LiveVersion   *int    `json:"liveVersion,omitempty"`
+	IsOwner       bool    `json:"isOwner"`
+	CreatedAt     string  `json:"createdAt"`
+	UpdatedAt     string  `json:"updatedAt"`
+}
+
 type RulebookBacktest struct {
 	Rulebook            string                     `json:"rulebook"`
 	BaselineVersion     *int                       `json:"baselineVersion,omitempty"`
+	OverridesUsed       []string                   `json:"overridesUsed"`
 	ThreadsEvaluated    int                        `json:"threadsEvaluated"`
 	WouldPass           int                        `json:"wouldPass"`
 	WouldFail           int                        `json:"wouldFail"`
@@ -92,6 +105,7 @@ type RulebookBacktest struct {
 type RulebookBacktestExample struct {
 	ThreadID  string                       `json:"threadId"`
 	Status    string                       `json:"status"`
+	Refs      scalars.JSON                 `json:"refs,omitempty"`
 	Tags      []string                     `json:"tags"`
 	Added     []*RulebookBacktestViolation `json:"added"`
 	Resolved  []*RulebookBacktestViolation `json:"resolved"`
@@ -154,6 +168,16 @@ type RulebookDraftRule struct {
 type RulebookDraftSuggestion struct {
 	Text string `json:"text"`
 	Soon bool   `json:"soon"`
+}
+
+type RulebookImportRef struct {
+	Name    string `json:"name"`
+	Version *int   `json:"version,omitempty"`
+}
+
+type RulebookList struct {
+	Items      []*Rulebook `json:"items"`
+	TotalCount int         `json:"totalCount"`
 }
 
 type RulebookPath struct {
@@ -243,12 +267,43 @@ type RulebookResults struct {
 	Recent  []*RulebookRecentViolation `json:"recent"`
 }
 
+type RulebookRule struct {
+	Name        string             `json:"name"`
+	Description *string            `json:"description,omitempty"`
+	Severity    string             `json:"severity"`
+	On          []string           `json:"on"`
+	Before      []string           `json:"before"`
+	AtThreadEnd bool               `json:"atThreadEnd"`
+	After       *RulebookRuleAfter `json:"after,omitempty"`
+}
+
+type RulebookRuleAfter struct {
+	Steps      []string `json:"steps"`
+	StepStatus *string  `json:"stepStatus,omitempty"`
+	Wait       string   `json:"wait"`
+	WaitMs     int      `json:"waitMs"`
+}
+
 type RulebookRuleCount struct {
 	Rule       string  `json:"rule"`
 	Severity   *string `json:"severity,omitempty"`
 	Violations int     `json:"violations"`
 	Threads    int     `json:"threads"`
 	LastAt     string  `json:"lastAt"`
+}
+
+type RulebookTestInput struct {
+	Compiled       string                  `json:"compiled"`
+	Source         *string                 `json:"source,omitempty"`
+	Overrides      []*RulebookTestOverride `json:"overrides,omitempty"`
+	AgainstVersion *int                    `json:"againstVersion,omitempty"`
+	PrivateKeys    []string                `json:"privateKeys,omitempty"`
+	Selectors      *RulebookThreadSelector `json:"selectors,omitempty"`
+}
+
+type RulebookTestOverride struct {
+	Name     string `json:"name"`
+	Compiled string `json:"compiled"`
 }
 
 type RulebookThreadSelector struct {
@@ -260,4 +315,41 @@ type RulebookThreadSelector struct {
 	Since    *string              `json:"since,omitempty"`
 	Until    *string              `json:"until,omitempty"`
 	Limit    *int                 `json:"limit,omitempty"`
+}
+
+type RulebookVersion struct {
+	ID           string               `json:"id"`
+	RulebookID   string               `json:"rulebookId"`
+	Name         string               `json:"name"`
+	Version      int                  `json:"version"`
+	Status       string               `json:"status"`
+	Origin       *string              `json:"origin,omitempty"`
+	GitCommit    *string              `json:"gitCommit,omitempty"`
+	Source       string               `json:"source"`
+	Compiled     string               `json:"compiled"`
+	ContentHash  string               `json:"contentHash"`
+	SourceFormat string               `json:"sourceFormat"`
+	Rules        []*RulebookRule      `json:"rules"`
+	Imports      []*RulebookImportRef `json:"imports"`
+	CreatedAt    string               `json:"createdAt"`
+	CreatedBy    *string              `json:"createdBy,omitempty"`
+	PublishedAt  *string              `json:"publishedAt,omitempty"`
+	PublishedBy  *string              `json:"publishedBy,omitempty"`
+}
+
+type RulebookWithVersion struct {
+	Rulebook *Rulebook             `json:"rulebook"`
+	Version  *RulebookVersion      `json:"version"`
+	Reach    *domain.RulebookReach `json:"reach"`
+}
+
+type RulebookWithVersions struct {
+	Rulebook *Rulebook             `json:"rulebook"`
+	Versions []*RulebookVersion    `json:"versions"`
+	Reach    *domain.RulebookReach `json:"reach"`
+}
+
+type RulesSdk struct {
+	Etag  string `json:"etag"`
+	Types string `json:"types"`
 }

@@ -3,9 +3,10 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, GitCompare } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import RulebookVersionView from '~/components/contracts/RulebookVersionView';
-import { comparedWith, displayDate, displayStatus, statusLabel, type RulebookVersionsInfo } from '~/components/contracts/rulebook';
+import { comparedWith, displayDate, displayStatus, statusLabel } from '~/components/contracts/rulebook';
 
 type ContractVersion = { version: number; createdAt?: string; status?: string };
 
@@ -23,14 +24,15 @@ export default function ContractDetail() {
 
   const { data: contract, isLoading, error } = useQuery({
     queryKey: ['contract', id, 'versions'],
-    queryFn: () => api.getContractVersions(id!),
+    queryFn: () => graphqlClient.getRulebookVersions({ id: id! }, { light: true })
+      .then(info => ({ ...info.contract, versions: info.versions as ContractVersion[] })),
     enabled: !!id && api.isAuthenticated(),
     staleTime: 5 * 60 * 1000,
   });
   const name: string | undefined = contract?.name;
   const { data: lifecycleInfo } = useQuery({
     queryKey: ['rulebook', name, 'versions'],
-    queryFn: () => api.getRulebookVersions(name!) as Promise<RulebookVersionsInfo>,
+    queryFn: () => graphqlClient.getRulebookVersions({ name: name! }),
     enabled: !!name && api.isAuthenticated(),
     staleTime: 30 * 1000,
   });

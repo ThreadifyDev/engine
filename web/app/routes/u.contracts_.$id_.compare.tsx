@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import CodeDiff from '~/components/contracts/CodeDiff';
-import { comparedWith, displayDate, displayStatus, statusLabel, type RulebookVersion, type RulebookVersionsInfo } from '~/components/contracts/rulebook';
+import { comparedWith, displayDate, displayStatus, statusLabel, type RulebookVersion } from '~/components/contracts/rulebook';
 
 type ContractVersions = { name?: string; latestVersion?: number; versions?: { version: number; createdAt?: string }[] };
 
@@ -14,7 +15,7 @@ const select = 'w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-
 function useVersionSource(id: string | undefined, version: number) {
   return useQuery({
     queryKey: ['contract', id, 'version', version],
-    queryFn: (): Promise<RulebookVersion> => api.getContractVersion(id!, String(version)),
+    queryFn: (): Promise<RulebookVersion> => graphqlClient.getRulebookVersion({ id: id!, version }).then(res => res.version),
     enabled: !!id && version > 0 && api.isAuthenticated(),
     staleTime: 5 * 60 * 1000,
   });
@@ -32,14 +33,15 @@ export default function CompareVersions() {
 
   const { data: contract, isLoading, error } = useQuery({
     queryKey: ['contract', id, 'versions'],
-    queryFn: (): Promise<ContractVersions> => api.getContractVersions(id!),
+    queryFn: (): Promise<ContractVersions> => graphqlClient.getRulebookVersions({ id: id! }, { light: true })
+      .then(info => ({ ...info.contract, versions: info.versions as { version: number; createdAt?: string }[] })),
     enabled: !!id && api.isAuthenticated(),
     staleTime: 5 * 60 * 1000,
   });
   const name = contract?.name;
   const { data: info } = useQuery({
     queryKey: ['rulebook', name, 'versions'],
-    queryFn: () => api.getRulebookVersions(name!) as Promise<RulebookVersionsInfo>,
+    queryFn: () => graphqlClient.getRulebookVersions({ name: name! }),
     enabled: !!name && api.isAuthenticated(),
     staleTime: 30 * 1000,
   });

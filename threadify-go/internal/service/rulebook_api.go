@@ -72,6 +72,9 @@ func NewRulebookAPIService(
 	}
 }
 
+// Store is where rulebooks and their versions are kept, for the GraphQL reads.
+func (s *RulebookAPIService) Store() RulebookStore { return s.store }
+
 // SyncRulebookRequest is the JSON payload for POST /v1/rulebooks/sync.
 type SyncRulebookRequest struct {
 	Source      string  `json:"source"`
@@ -180,29 +183,6 @@ type BacktestRulebookResponse struct {
 	Examples            []BacktestThreadExample `json:"examples"`
 }
 
-// ListRulebooks returns company rulebooks.
-func (s *RulebookAPIService) ListRulebooks(ctx context.Context, companyID, search string, limit, offset int) (int, any) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 100 {
-		limit = 100
-	}
-	res, err := s.store.GetAllByCompany(ctx, companyID, domain.ContractListOptions{
-		Search: search,
-		Limit:  limit,
-		Offset: offset,
-	})
-	if err != nil {
-		s.logger.Error("list rulebooks failed", zap.Error(err))
-		return 500, map[string]string{"message": "Failed to list rulebooks"}
-	}
-	return 200, dto.ContractListResponse{
-		Contracts: mapper.ToContractDTOs(res.Contracts),
-		Total:     res.TotalCount,
-	}
-}
-
 // GetRulebook fetches a rulebook by name and version (or live/latest).
 func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name string, version *int, status string) (int, any) {
 	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
@@ -240,31 +220,6 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 	return 200, RulebookDetailResponse{
 		Contract: mapper.ToContractDTO(contract),
 		Version:  verDTO,
-		Reach:    reach,
-	}
-}
-
-// ListVersions returns all versions of a rulebook newest-first.
-func (s *RulebookAPIService) ListVersions(ctx context.Context, companyID, name string) (int, any) {
-	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
-		if errors.Is(err, shderrors.ErrContractNotFound) {
-			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
-		}
-		return 500, map[string]string{"message": "Failed to load rulebook"}
-	}
-	versions, err := s.store.GetAllVersions(ctx, contract.ID)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to list rulebook versions"}
-	}
-	dtos, err := mapper.ToContractVersionDTOs(versions, contract.Name)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to serialize rulebook versions"}
-	}
-	reach, _ := s.store.GetImporters(ctx, companyID, contract.Name)
-	return 200, RulebookVersionsResponse{
-		Contract: mapper.ToContractDTO(contract),
-		Versions: dtos,
 		Reach:    reach,
 	}
 }
@@ -729,19 +684,20 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 		Examples:        make([]BacktestThreadExample, 0),
 	}
 
+	relProvider, _ := s.backtest.(backtestRelationProvider)
 	for _, item := range threads {
 		if err := ctx.Err(); err != nil {
 			return 499, map[string]string{"message": "Backtest cancelled"}
 		}
 		resp.ThreadsEvaluated++
-		candViolations, err := replayThread(ctx, candidateBundle, item, req.PrivateKeys)
+		candViolations, err := replayThreadWithRelations(ctx, candidateBundle, item, req.PrivateKeys, companyID, relProvider)
 		if err != nil {
 			s.logger.Warn("candidate backtest replay error", zap.String("thread_id", item.Thread.ID), zap.Error(err))
 			continue
 		}
 		var baseViolations []BacktestViolation
 		if baselineBundle != nil {
-			baseViolations, err = replayThread(ctx, baselineBundle, item, req.PrivateKeys)
+			baseViolations, err = replayThreadWithRelations(ctx, baselineBundle, item, req.PrivateKeys, companyID, relProvider)
 			if err != nil {
 				s.logger.Warn("baseline backtest replay error", zap.String("thread_id", item.Thread.ID), zap.Error(err))
 			}
@@ -888,16 +844,39 @@ func normalizeOrigin(raw string) string {
 	}
 }
 
+type backtestRelationProvider interface {
+	RelationResolver(companyID string, asOf time.Time) rulebook.RelationResolver
+}
+
 func replayThread(ctx context.Context, bundle *rulebook.Bundle, item postgres.BacktestThreadData, privateKeys []string) ([]BacktestViolation, error) {
+	return replayThreadWithRelations(ctx, bundle, item, privateKeys, "", nil)
+}
+
+func replayThreadWithRelations(
+	ctx context.Context,
+	bundle *rulebook.Bundle,
+	item postgres.BacktestThreadData,
+	privateKeys []string,
+	companyID string,
+	relProvider backtestRelationProvider,
+) ([]BacktestViolation, error) {
+	resolverAt := func(at time.Time) rulebook.RelationResolver {
+		if relProvider == nil || companyID == "" {
+			return nil
+		}
+		return relProvider.RelationResolver(companyID, at)
+	}
 	var violations []BacktestViolation
 	seen := make([]rulebook.Step, 0, len(item.Steps))
 	for i := range item.Steps {
 		step := item.Steps[i]
 		seen = append(seen, step)
+		stepAt, _ := parseStepTimestamp(step.At)
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:     rulebook.TriggerStep,
 			Step:        &step,
 			Thread:      ruleThread(item.Thread, seen),
+			Relations:   resolverAt(stepAt),
 			PrivateKeys: privateKeys,
 		})
 		if err != nil {
@@ -920,16 +899,21 @@ func replayThread(ctx context.Context, bundle *rulebook.Bundle, item postgres.Ba
 		}
 	}
 
-	afterViolations, err := replayAfterRules(ctx, bundle, item, privateKeys, time.Now().UTC())
+	afterViolations, err := replayAfterRulesWithRelations(ctx, bundle, item, privateKeys, time.Now().UTC(), companyID, relProvider)
 	if err != nil {
 		return nil, err
 	}
 	violations = append(violations, afterViolations...)
 
 	if item.Thread.Status == domain.ThreadStatusCompleted || item.Thread.Status == domain.ThreadStatusCancelled {
+		var endAt time.Time
+		if item.Thread.CompletedAt != nil {
+			endAt = item.Thread.CompletedAt.UTC()
+		}
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:     rulebook.TriggerThreadEnd,
 			Thread:      ruleThread(item.Thread, seen),
+			Relations:   resolverAt(endAt),
 			PrivateKeys: privateKeys,
 		})
 		if err != nil {
@@ -975,6 +959,18 @@ func replayAfterRules(
 	item postgres.BacktestThreadData,
 	privateKeys []string,
 	now time.Time,
+) ([]BacktestViolation, error) {
+	return replayAfterRulesWithRelations(ctx, bundle, item, privateKeys, now, "", nil)
+}
+
+func replayAfterRulesWithRelations(
+	ctx context.Context,
+	bundle *rulebook.Bundle,
+	item postgres.BacktestThreadData,
+	privateKeys []string,
+	now time.Time,
+	companyID string,
+	relProvider backtestRelationProvider,
 ) ([]BacktestViolation, error) {
 	type scheduledCheck struct {
 		sourceRulebook string
@@ -1045,6 +1041,10 @@ func replayAfterRules(
 				snapshotSteps = append(snapshotSteps, st)
 			}
 		}
+		var rels rulebook.RelationResolver
+		if relProvider != nil && companyID != "" {
+			rels = relProvider.RelationResolver(companyID, chk.deadline)
+		}
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:        rulebook.TriggerAfter,
 			Step:           chk.triggerStep,
@@ -1052,6 +1052,7 @@ func replayAfterRules(
 			SourceRulebook: chk.sourceRulebook,
 			DeadlineAt:     chk.deadline.UTC().Format(time.RFC3339Nano),
 			Thread:         ruleThread(item.Thread, snapshotSteps),
+			Relations:      rels,
 			PrivateKeys:    privateKeys,
 		})
 		if err != nil {

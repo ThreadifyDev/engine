@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
-
-type RulebookDetail = { contract?: { id?: string }; version?: { version?: number } };
 
 /** Imports and reach name rulebooks rather than ids, so this finds the rulebook
  * by name and opens it, at ?version= when given. */
@@ -20,10 +19,9 @@ export default function RulebookByName() {
       return;
     }
     let cancelled = false;
-    (api.getRulebook(name) as Promise<RulebookDetail>)
-      .then(detail => {
+    graphqlClient.getRulebookId(name)
+      .then(id => {
         if (cancelled) return;
-        const id = detail.contract?.id;
         if (!id) throw new Error(`Rulebook "${name}" wasn't found.`);
         navigate(version ? `/u/rulebooks/${id}/versions/${version}` : `/u/rulebooks/${id}`, { replace: true });
       })

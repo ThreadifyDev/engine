@@ -151,26 +151,34 @@ Imported rulebooks run in the same sandboxed evaluation pipeline and keep their
 own `sourceRulebook` and `sourceVersion` attribution on verdicts. Circular
 imports are rejected on sync and publish.
 
-## Rulebook APIs (`/v1/rulebooks`) and CLI (`threadify rule`)
+## Rulebook APIs and CLI (`threadify rule`)
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /v1/rules/sdk` | Download `@threadify/rules` TypeScript definitions (`rules.d.ts`, with `ETag`) |
-| `GET /v1/rulebooks` | List company rulebooks with `latestVersion` and `liveVersion` |
-| `GET /v1/rulebooks/:name` | Fetch a rulebook version (`?version=N` or `?status=live`, default latest), including authored TS `source` and compiled JS `content` |
-| `GET /v1/rulebooks/:name/versions` | List versions newest-first with status, origin, `gitCommit`, `publishedAt`, and `imports` |
-| `GET /v1/rulebooks/:name/reach` | Return importers (`followingLatest` and `pinned`) for a shared rulebook |
-| `POST /v1/rulebooks/sync` | Compile-check and upload TS `source` + compiled JS as a `draft` by default (`publish: true` goes `live`), with optimistic `baseVersion` conflict detection (`409`) |
-| `POST /v1/rulebooks/:name/versions/:version/status` | Transition version status (`draft` → `testing` → `live` → `archived`). Publishing marks the previous live version `replaced`, which can go live again to roll back; the live version can't be archived |
-| `POST /v1/rulebooks/test` | Stateless backtest of unsynced compiled JS (plus local import `overrides`) against historical threads selected by contract, refs, step, tag, status, and date range |
+The CLI, the dashboard and the agent use the same APIs: every read is a GraphQL
+query (`POST /graphql`) and every write is a REST call. Both need the same
+permission: `contract.read.*` for reads, `contract.update.*` for writes.
 
-The dashboard reads rulebook results and generates rulebooks through GraphQL (`POST /graphql`, needs `contract.read.*`). These queries save nothing:
+**Reads (GraphQL).** None of these save anything.
 
 | Query | Purpose |
 | --- | --- |
+| `rulesSdk { etag types }` | The `@threadify/rules` TypeScript definitions (`rules.d.ts`) that ship with this Engine |
+| `rulebooks(search, limit, offset)` | Company rulebooks with `latestVersion` and `liveVersion` (limit defaults to 50, at most 200) |
+| `rulebook(id \| name, version, status)` | One version, by id or name: `version`, or `status: "live"`, otherwise the latest. Includes the TypeScript `source`, the `compiled` CommonJS, `rules`, `imports`, status, origin, `gitCommit`, who uploaded and published it, and the rulebook's `reach` |
+| `rulebookVersions(id \| name)` | Every version newest-first, with the rulebook's `reach` |
+| `rulebookReach(name)` | Importers (`followingLatest` and `pinned`) of a shared rulebook |
+| `rulebookTest(input)` | Backtest unsynced compiled JS (plus local import `overrides`) on recorded threads selected by contract, refs, step, tag, status and date range (`since`/`until` as RFC 3339 strings) |
 | `rulebookResults(name, version, days)` | What one version caught on real threads over the last `days` (default 30, up to 365): threads checked, split into broke a rule, finished clean and still running, plus how many ended failed; rules broken most; the 20 latest violations with thread IDs. Without `version`: the live version, otherwise the latest |
-| `rulebookPaths(selectors, thresholds)` | Map the paths a set of finished threads took (same selectors as `/test`, with `since`/`until` as RFC 3339 strings) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
+| `rulebookPaths(selectors, thresholds)` | Map the paths a set of finished threads took (same selectors as `rulebookTest`) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
 | `rulebookDraft(input)` | Draft a rulebook (TypeScript `source` and CommonJS `compiled`) from the paths that are right, after every unsure path is decided in `decisions` (`[{pathId, decision}]`), and backtest it on the same threads. Save it with `/sync` and `origin: "generated"` |
+
+**Writes (REST).**
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /v1/rulebooks/sync` | Compile-check and upload TS `source` + compiled JS as a `draft` by default (`publish: true` goes `live`), with optimistic `baseVersion` conflict detection (`409`) |
+| `POST /v1/rulebooks/:name/versions/:version/status` | Transition version status (`draft` → `testing` → `live` → `archived`). Publishing marks the previous live version `replaced`, which can go live again to roll back; the live version can't be archived |
+| `DELETE /v1/contracts/:id` | Delete a rulebook |
+| `DELETE /v1/contracts/:id/versions/:version` | Delete one version |
 
 The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-process
 (no Node.js required) and provides:

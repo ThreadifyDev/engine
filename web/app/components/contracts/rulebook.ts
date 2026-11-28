@@ -89,7 +89,7 @@ export function ruleTiming(rule: CodeRule): string {
 
 /** What GET /rulebooks/:name/versions returns. */
 export type RulebookVersionsInfo = {
-  contract: { id: string; name: string; latestVersion: number; liveVersion?: number };
+  contract: { id: string; name: string; latestVersion: number; liveVersion?: number; description?: string };
   versions: RulebookVersion[];
   reach?: RulebookReach;
 };

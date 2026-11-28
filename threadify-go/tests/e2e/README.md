@@ -160,7 +160,7 @@ From `threadify-go/tests`, using freshly built Engine and CLI binaries:
 
 ```sh
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
-THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify-cli \
+THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
 go test ./e2e -run '^TestStandaloneWorkflows$/^ingestion_filters$' -v -count=1 -timeout=4m
 ```
 

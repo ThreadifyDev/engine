@@ -223,22 +223,67 @@
 
   function threadView(data) {
     var steps = (data.steps || []).map(deepFreeze);
+    var refs = deepFreeze(data.refs || {});
+    var rawParentId = refs["linkedThread:parent"];
+    var parentId = typeof rawParentId === "string" && rawParentId.trim() ? rawParentId.trim() : null;
+    var parentLoaded = false;
+    var parentValue = null;
+    var childrenCache = {};
+
     function latest(name) {
       for (var i = steps.length - 1; i >= 0; i--) if (steps[i].name === name) return steps[i];
       return null;
+    }
+    function loadParent() {
+      if (parentLoaded) return parentValue;
+      parentLoaded = true;
+      if (typeof globalThis.__threadifyParent !== "function") return null;
+      var raw = globalThis.__threadifyParent(data.id || "", stringify(refs));
+      if (!raw || raw === "null") return null;
+      var parsed = parse(raw);
+      parentValue = parsed ? threadView(parsed) : null;
+      return parentValue;
+    }
+    function loadChildren(contract) {
+      var filter = "";
+      if (contract !== undefined && contract !== null) {
+        if (typeof contract !== "string") {
+          throw new TypeError("thread.children(contract) expects a rulebook name string");
+        }
+        filter = contract.trim();
+      }
+      if (Object.prototype.hasOwnProperty.call(childrenCache, filter)) {
+        return childrenCache[filter];
+      }
+      if (typeof globalThis.__threadifyChildren !== "function") {
+        childrenCache[filter] = Object.freeze([]);
+        return childrenCache[filter];
+      }
+      var raw = globalThis.__threadifyChildren(data.id || "", stringify(refs), filter);
+      var list = raw ? parse(raw) : [];
+      var views = Object.freeze((Array.isArray(list) ? list : []).map(threadView));
+      childrenCache[filter] = views;
+      return views;
     }
     return Object.freeze({
       id: data.id || "",
       contract: data.contract || "",
       status: data.status || "",
       startedAt: data.startedAt || "",
-      refs: deepFreeze(data.refs || {}),
+      parentId: parentId,
+      refs: refs,
       tags: deepFreeze(data.tags || []),
       steps: Object.freeze(steps),
       step: latest,
       stepsNamed: function (name) { return steps.filter(function (s) { return s.name === name; }); },
       has: function (name) { return latest(name) !== null; },
-      succeeded: function (name) { var s = latest(name); return s !== null && s.status === "success"; }
+      succeeded: function (name) { var s = latest(name); return s !== null && s.status === "success"; },
+      parent: loadParent,
+      children: loadChildren,
+      child: function (contract) {
+        var list = loadChildren(contract);
+        return list.length ? list[list.length - 1] : null;
+      }
     });
   }
 

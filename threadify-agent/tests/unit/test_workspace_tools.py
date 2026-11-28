@@ -75,3 +75,29 @@ def test_json_schema_results_survive_harnest_media_inspection():
     assert not transient_media_placeholders(result)
     ordinary = {"data": {"type": "workflow", "items": []}}
     assert runtime_safe_result(ordinary) is ordinary
+
+
+def test_rulebook_reads_use_the_shared_graphql_queries(tools, monkeypatch):
+    calls = []
+
+    async def execute(query, variables):
+        calls.append((query, dict(variables)))
+        return {"data": {}}
+
+    for name in ("get_contract", "list_contracts"):
+        implementation = tools[name]
+        while hasattr(implementation, "__wrapped__"):
+            implementation = implementation.__wrapped__
+        monkeypatch.setitem(implementation.__globals__, "execute_threadify_query", execute)
+
+    asyncio.run(tools["get_contract"]("11111111-1111-4111-8111-111111111111", version=2))
+    asyncio.run(tools["get_contract"]("11111111-1111-4111-8111-111111111111"))
+    asyncio.run(tools["list_contracts"](search="  refunds ", limit=500, offset=-3))
+    asyncio.run(tools["list_contracts"]())
+
+    assert "rulebook(id: $id, version: $version)" in calls[0][0]
+    assert calls[0][1] == {"id": "11111111-1111-4111-8111-111111111111", "version": 2}
+    assert calls[1][1] == {"id": "11111111-1111-4111-8111-111111111111"}
+    assert "rulebooks(search: $search" in calls[2][0]
+    assert calls[2][1] == {"search": "refunds", "limit": 100, "offset": 0}
+    assert calls[3][1] == {"limit": 20, "offset": 0}

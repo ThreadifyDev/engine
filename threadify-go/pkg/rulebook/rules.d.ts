@@ -54,6 +54,8 @@ declare module "@threadify/rules" {
     readonly status: string;
     /** When the thread started, as an ISO 8601 string. */
     readonly startedAt: string;
+    /** Linked parent thread ID from `linkedThread:parent`, or null. */
+    readonly parentId: string | null;
     readonly refs: Readonly<Record<string, string>>;
     readonly tags: readonly string[];
     /** Steps recorded so far, oldest first. */
@@ -65,6 +67,21 @@ declare module "@threadify/rules" {
     has(name: string): boolean;
     /** True when the latest step with this name succeeded. */
     succeeded(name: string): boolean;
+    /**
+     * Lazily loads this thread's linked parent thread, or null if none exists.
+     * Results are cached for the duration of the evaluation.
+     */
+    parent(): Thread | null;
+    /**
+     * Lazily loads direct child threads linked to this thread (oldest first).
+     * Pass a rulebook name to load only children following that rulebook.
+     */
+    children(contract?: string): readonly Thread[];
+    /**
+     * Lazily loads the latest direct child thread linked to this thread, or null.
+     * Pass a rulebook name to match only children following that rulebook.
+     */
+    child(contract?: string): Thread | null;
   }
 
   export interface ViolationOptions {

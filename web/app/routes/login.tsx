@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '~/lib/api';
 import { purgeLegacyToken } from '~/lib/browser-session';
 import { MANAGED_SIGN_IN_ERROR, managedLoginURL, waitForManagedLogin } from '~/lib/managed-login';
-import { Referee } from '~/components/Mascots';
 
 /** Both login methods exchange authority for an Engine-owned HttpOnly session. */
 function afterLogin() {
@@ -60,10 +59,11 @@ export default function Login() {
   return <main className="flex min-h-screen items-center justify-center bg-cream px-4 py-12">
     <div className="w-full max-w-md">
       <header className="mb-8 flex flex-col items-center text-center">
-        <Referee className="mb-5 h-28 w-auto animate-bob motion-reduce:animate-none" />
-        <p className="eyebrow mb-4">Threadify / Engine access</p>
+        <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border-[3px] border-ink bg-white shadow-md">
+          <img src="/favicon-black.svg" alt="Threadify" className="h-9 w-9" />
+        </div>
         <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Welcome to Threadify</h1>
-        <p className="mt-3 text-base font-semibold leading-7 text-stone-700">Sign in to manage your workflows and their activity.</p>
+        <p className="mt-3 text-base font-semibold leading-7 text-stone-700">Sign in to referee your business processes.</p>
       </header>
       <section className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         <div className="border-b-[3px] border-ink bg-pitch bg-[repeating-linear-gradient(90deg,rgba(255,255,255,.14)_0_10%,rgba(255,255,255,0)_10%_20%)] px-6 py-5 sm:px-8"><h2 className="text-2xl text-ink">Sign in to your Engine</h2><p className="mt-1 text-sm font-bold text-ink/80">Use your Fused account with email or SSO.</p></div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ArrowRight, FileText, Layers3, Route, Search, Trash2 } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import ContractDraftEditor from '~/components/contracts/ContractDraftEditor';
 import { useAgent } from '~/components/agent/agent-context';
@@ -49,11 +50,11 @@ export default function Contracts() {
     let active = true;
     setLoading(true);
     setError('');
-    api.getAllContracts({ search: debouncedSearch || undefined, limit: PAGE_SIZE, offset })
+    graphqlClient.getRulebooks({ search: debouncedSearch || undefined, limit: PAGE_SIZE, offset })
       .then(response => {
         if (!active) return;
-        setContracts(response.contracts || []);
-        setTotal(response.total || 0);
+        setContracts(response.items as ContractSummary[]);
+        setTotal(response.totalCount);
       })
       .catch(cause => {
         if (active) setError(cause instanceof Error ? cause.message : 'Failed to load contracts');

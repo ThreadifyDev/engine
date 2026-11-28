@@ -492,6 +492,7 @@ func initServices(
 	// --- contract & rulebooks ---
 	svcs.contract = service.NewContractService(repos.contract, planSvc, logger)
 	codeRulebooksSvc := service.NewCodeRulebookService(repos.contract, repos.ruleSteps, logger)
+	codeRulebooksSvc.SetRelationProvider(postgres.NewLiveThreadRelationProvider(inf.db.Pool, repos.ruleSteps))
 	svcs.rulebookAPI = service.NewRulebookAPIService(
 		repos.contract,
 		planSvc,
@@ -674,33 +675,22 @@ func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 	ch := hdlrs.contractHandler
 
 	contracts := rg.Group("/contracts")
-	readGuard := middleware.ContractRBACMiddleware(rbac, "contract.read.*")
 	writeGuard := middleware.ContractRBACMiddleware(rbac, "contract.update.*")
 	creditGuard := middleware.CreditUsageMiddleware(plan, logger)
 
-	contracts.GET("", readGuard, ch.GetAllContracts)
-	contracts.GET("/:id", readGuard, ch.GetContract)
-	contracts.GET("/:id/versions", readGuard, ch.GetAllContractVersions)
-	contracts.GET("/:id/versions/:version", readGuard, ch.GetContractVersion)
+	// Reads are GraphQL (rulebooks, rulebook, rulebookVersions, ...), shared by
+	// the CLI, the dashboard and the agent. Writes stay here.
 	contracts.DELETE("/:id", writeGuard, ch.DeleteContract)
 	contracts.DELETE("/:id/versions/:version", writeGuard, ch.DeleteContractVersion)
 	contracts.POST("", creditGuard, middleware.ContractRBACMiddleware(rbac, "contract.create"), ch.CreateContract)
 	contracts.PUT("/:id", creditGuard, writeGuard, ch.UpdateContract)
 
-	// Types for the rules SDK that ships with the Engine, for the CLI to download.
-	rg.GET("/rules/sdk", readGuard, handlers.RulesSDKTypes)
-	rg.GET("/rules/engine", readGuard, handlers.RulesEngine())
-
-	// Code rulebook APIs (shared by the `threadify rule` CLI and Rulebook page).
+	// Code rulebook writes, shared by the `threadify rule` CLI and the Rulebook
+	// page. Reads, backtests and the rules SDK types are GraphQL queries.
 	if rh := hdlrs.rulebookHandler; rh != nil {
 		rb := rg.Group("/rulebooks")
-		rb.GET("", readGuard, rh.ListRulebooks)
-		rb.GET("/:name", readGuard, rh.GetRulebook)
-		rb.GET("/:name/versions", readGuard, rh.ListVersions)
-		rb.GET("/:name/reach", readGuard, rh.GetReach)
 		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
 		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
-		rb.POST("/test", readGuard, rh.BacktestRulebook)
 	}
 }
 

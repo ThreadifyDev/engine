@@ -547,6 +547,202 @@ func TestAfterRulesRejectInvalidSpecs(t *testing.T) {
 	}
 }
 
+type fakeRelations struct {
+	parents       map[string]*Thread
+	children      map[string][]Thread
+	parentCalls   int
+	childrenCalls int
+}
+
+func (f *fakeRelations) Parent(_ context.Context, threadID string, _ map[string]string) (*Thread, error) {
+	f.parentCalls++
+	return f.parents[threadID], nil
+}
+
+func (f *fakeRelations) Children(_ context.Context, threadID string, _ map[string]string, contract string) ([]Thread, error) {
+	f.childrenCalls++
+	var out []Thread
+	for _, c := range f.children[threadID] {
+		if contract == "" || c.Contract == contract {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func TestThreadParentAndChildrenLazyScopedAndCached(t *testing.T) {
+	grandparent := Thread{
+		ID: "th-gp", Contract: "master_order", Status: "completed",
+		Steps: []Step{{Name: "credit_ok", Status: "success", Context: map[string]any{"secret_ssn": "999-88-7777"}}},
+	}
+	parent := Thread{
+		ID: "th-parent", Contract: "order", Status: "active",
+		Refs:  map[string]string{"linkedThread:parent": "th-gp"},
+		Steps: []Step{{Name: "approved", Status: "success", Context: map[string]any{"secret_ssn": "123-45-6789"}}},
+	}
+	childCustoms := Thread{
+		ID: "th-child-customs", Contract: "customs", Status: "completed",
+		Refs:  map[string]string{"linkedThread:parent": "th-parent"},
+		Steps: []Step{{Name: "cleared", Status: "success", Context: map[string]any{}}},
+	}
+	childCarrier := Thread{
+		ID: "th-child-carrier", Contract: "carrier", Status: "active",
+		Refs:  map[string]string{"linkedThread:parent": "th-parent"},
+		Steps: []Step{},
+	}
+
+	rels := &fakeRelations{
+		parents: map[string]*Thread{
+			"th-child-customs": &parent,
+			"th-parent":        &grandparent,
+		},
+		children: map[string][]Thread{
+			"th-parent": {childCustoms, childCarrier},
+		},
+	}
+
+	t.Run("zero lookups when rule never touches parent or children", func(t *testing.T) {
+		rb, err := Compile(`
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("plain", [
+  buildRule("just check step", {
+    on: "ping",
+    check({ thread, violate }) {
+      if (thread.parentId !== "th-parent") violate("expected parentId from refs");
+    },
+  }),
+]);`, DefaultLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rels.parentCalls, rels.childrenCalls = 0, 0
+		s := step("ping", "success", nil)
+		res, err := rb.Evaluate(context.Background(), Input{
+			Trigger:   TriggerStep,
+			Step:      s,
+			Thread:    childCustoms,
+			Relations: rels,
+		})
+		if err != nil || len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomePassed {
+			t.Fatalf("unexpected result: err=%v res=%+v", err, res)
+		}
+		if rels.parentCalls != 0 || rels.childrenCalls != 0 {
+			t.Fatalf("expected 0 relation lookups, got parent=%d children=%d", rels.parentCalls, rels.childrenCalls)
+		}
+	})
+
+	t.Run("lazy parent, multi-hop grandparent, caching, and private scrubbing", func(t *testing.T) {
+		rb, err := Compile(`
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("child_rb", [
+  buildRule("check parent and grandparent", {
+    on: "ship",
+    check({ thread, violate }) {
+      const p1 = thread.parent();
+      const p2 = thread.parent(); // cached
+      if (!p1 || !p2 || !p1.succeeded("approved")) violate("missing parent approval");
+      const gp = p1.parent();
+      if (!gp || !gp.succeeded("credit_ok")) violate("missing grandparent credit");
+      violate("Parent token " + p1.step("approved").context.secret_ssn, {
+        evidence: { gpSecret: gp.step("credit_ok").context.secret_ssn },
+      });
+    },
+  }),
+]);`, DefaultLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rels.parentCalls, rels.childrenCalls = 0, 0
+		s := step("ship", "success", nil)
+		res, err := rb.Evaluate(context.Background(), Input{
+			Trigger:     TriggerStep,
+			Step:        s,
+			Thread:      childCustoms,
+			Relations:   rels,
+			PrivateKeys: []string{"secret_ssn"},
+		})
+		if err != nil || len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated {
+			t.Fatalf("unexpected result: err=%v res=%+v", err, res)
+		}
+		// Only 2 lookups total: child->parent (cached on 2nd call) and parent->grandparent.
+		if rels.parentCalls != 2 {
+			t.Fatalf("expected 2 parent lookups (cached), got %d", rels.parentCalls)
+		}
+		if strings.Contains(res.Verdicts[0].Message, "123-45-6789") {
+			t.Fatalf("parent private value leaked in message: %s", res.Verdicts[0].Message)
+		}
+		if ev, _ := res.Verdicts[0].Evidence.(map[string]any); ev["gpSecret"] != "[private]" {
+			t.Fatalf("grandparent private value leaked in evidence: %+v", res.Verdicts[0].Evidence)
+		}
+	})
+
+	t.Run("parent checks filtered and unfiltered children", func(t *testing.T) {
+		rb, err := Compile(`
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("order", [
+  buildRule("all children must complete", {
+    atThreadEnd: true,
+    check({ thread, violate }) {
+      const customs = thread.child("customs");
+      if (!customs || !customs.succeeded("cleared")) {
+        violate("customs child did not clear");
+        return;
+      }
+      for (const c of thread.children()) {
+        if (c.status !== "completed") {
+          violate("child " + c.id + " is " + c.status);
+        }
+      }
+    },
+  }),
+]);`, DefaultLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rels.parentCalls, rels.childrenCalls = 0, 0
+		res, err := rb.Evaluate(context.Background(), Input{
+			Trigger:   TriggerThreadEnd,
+			Thread:    parent,
+			Relations: rels,
+		})
+		if err != nil || len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated {
+			t.Fatalf("expected violation for active carrier child, got err=%v res=%+v", err, res)
+		}
+		if !strings.Contains(res.Verdicts[0].Message, "th-child-carrier") {
+			t.Fatalf("unexpected message: %s", res.Verdicts[0].Message)
+		}
+	})
+
+	t.Run("cannot query arbitrary unlinked thread IDs", func(t *testing.T) {
+		rb, err := Compile(`
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("sneaky", [
+  buildRule("try arbitrary id", {
+    on: "ping",
+    check() {
+      __threadifyParent("some-other-customers-thread-id", "{}");
+    },
+  }),
+]);`, DefaultLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := step("ping", "success", nil)
+		res, err := rb.Evaluate(context.Background(), Input{
+			Trigger:   TriggerStep,
+			Step:      s,
+			Thread:    childCustoms,
+			Relations: rels,
+		})
+		if err != nil || len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeError {
+			t.Fatalf("expected error verdict when probing unlinked thread, got err=%v res=%+v", err, res)
+		}
+		if !strings.Contains(res.Verdicts[0].Message, "only allowed") {
+			t.Fatalf("unexpected error message: %s", res.Verdicts[0].Message)
+		}
+	})
+}
+
 func BenchmarkEvaluate(b *testing.B) {
 	rb, err := Compile(refunds, DefaultLimits)
 	if err != nil {

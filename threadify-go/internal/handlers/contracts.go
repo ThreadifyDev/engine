@@ -65,20 +65,6 @@ func recordContractMetrics(statusCode int) {
 	}
 }
 
-func (h *ContractHandler) GetAllContracts(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	search := c.Query("search")
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "0"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-
-	statusCode, response := h.contractService.GetAllContracts(c.Request.Context(), companyID, search, limit, offset)
-	c.JSON(statusCode, response)
-}
-
 func (h *ContractHandler) CreateContract(c *gin.Context) {
 	companyID, ok := claimsCompanyID(c)
 	if !ok {
@@ -96,23 +82,6 @@ func (h *ContractHandler) CreateContract(c *gin.Context) {
 		c.GetString(sharedauth.CtxUserID), string(sourceBytes),
 	)
 	recordContractMetrics(statusCode)
-	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) GetContract(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	var version *int
-	if v := c.Query("version"); v != "" {
-		if ver, err := strconv.Atoi(v); err == nil {
-			version = &ver
-		}
-	}
-
-	statusCode, response := h.contractService.GetContract(c.Request.Context(), c.Param("id"), companyID, version)
 	c.JSON(statusCode, response)
 }
 
@@ -142,35 +111,6 @@ func (h *ContractHandler) DeleteContract(c *gin.Context) {
 		return
 	}
 	statusCode, response := h.contractService.DeleteContract(c.Request.Context(), c.Param("id"), companyID)
-	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) GetAllContractVersions(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-
-	statusCode, response := h.contractService.GetAllContractVersions(c.Request.Context(), c.Param("id"), companyID, limit, offset)
-	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) GetContractVersion(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	version, err := strconv.Atoi(c.Param("version"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Valid version number is required"})
-		return
-	}
-
-	statusCode, response := h.contractService.GetContractVersion(c.Request.Context(), c.Param("id"), version, companyID)
 	c.JSON(statusCode, response)
 }
 

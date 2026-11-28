@@ -2,9 +2,44 @@ import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
 import type { RulebookResults } from '../components/contracts/results';
+import type { RulebookReach, RulebookVersion, RulebookVersionsInfo } from '../components/contracts/rulebook';
 import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/contracts/generate';
 
 const GRAPHQL_ENDPOINT = '/graphql';
+
+// Rulebook reads, shared with the CLI and the agent. Writes go through the REST API.
+const RULEBOOK_FIELDS = 'id name description latestVersion liveVersion isOwner createdAt updatedAt';
+const RULEBOOK_VERSION_FIELDS = `id version name status origin gitCommit source compiled sourceFormat contentHash
+  createdAt createdBy publishedAt publishedBy imports { name version }
+  rules { name description severity on before atThreadEnd after { steps stepStatus wait waitMs } }`;
+const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion }';
+
+/** A rulebook as the rulebook queries return it. */
+export type RulebookSummary = {
+  id: string;
+  name: string;
+  description?: string;
+  latestVersion: number;
+  liveVersion?: number;
+  isOwner?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+/** Which rulebook: by id (the dashboard's links) or by name (imports, the CLI). */
+export type RulebookRef = { id?: string; name?: string };
+
+type GraphRulebookVersion = Omit<RulebookVersion, 'contractName' | 'content' | 'graph'> & {
+  name?: string;
+  compiled?: string;
+  rules?: NonNullable<RulebookVersion['graph']>['rules'];
+};
+
+/** The views read a version's compiled code as `content` and its rules from `graph`. */
+export function toRulebookVersion(v: GraphRulebookVersion): RulebookVersion {
+  const { name, compiled, rules, ...rest } = v;
+  return { ...rest, contractName: name, content: compiled, graph: { format: v.sourceFormat, rules: rules ?? [] } };
+}
 
 /** GraphQL sends a missing optional field as null; the views treat it as absent. */
 export function withoutNulls<T>(value: T): T {
@@ -497,6 +532,67 @@ class GraphQLClient {
 
     const data = await this.request<{ resolveActors: ActorInfo[] }>(query, { ids });
     return data.resolveActors;
+  }
+
+  /** Rulebooks in the company, a page at a time. */
+  async getRulebooks(params: { search?: string; limit?: number; offset?: number } = {}): Promise<{ items: RulebookSummary[]; totalCount: number }> {
+    const query = `
+      query Rulebooks($search: String, $limit: Int, $offset: Int) {
+        rulebooks(search: $search, limit: $limit, offset: $offset) {
+          totalCount
+          items { ${RULEBOOK_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebooks: { items: RulebookSummary[]; totalCount: number } }>(query, params);
+    return withoutNulls(data.rulebooks);
+  }
+
+  /** A rulebook's id, from its name. */
+  async getRulebookId(name: string): Promise<string> {
+    const query = `
+      query RulebookId($name: String) {
+        rulebook(name: $name) { rulebook { id } }
+      }
+    `;
+    const data = await this.request<{ rulebook: { rulebook: { id: string } } }>(query, { name });
+    return data.rulebook.rulebook.id;
+  }
+
+  /**
+   * Every version of a rulebook, by id or name, with the rulebooks that import it.
+   * `light` asks only for each version's number, status and date.
+   */
+  async getRulebookVersions(ref: RulebookRef, options: { light?: boolean } = {}): Promise<RulebookVersionsInfo> {
+    const versionFields = options.light ? 'version status createdAt' : RULEBOOK_VERSION_FIELDS;
+    const query = `
+      query RulebookVersions($id: ID, $name: String) {
+        rulebookVersions(id: $id, name: $name) {
+          rulebook { ${RULEBOOK_FIELDS} }
+          versions { ${versionFields} }
+          reach { ${RULEBOOK_REACH_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookVersions: { rulebook: RulebookSummary; versions: GraphRulebookVersion[]; reach: RulebookReach } }>(query, ref);
+    const res = withoutNulls(data.rulebookVersions);
+    return { contract: res.rulebook, versions: res.versions.map(toRulebookVersion), reach: res.reach };
+  }
+
+  /** One version of a rulebook, by id or name: `version`, or `status: 'live'`, otherwise the latest. */
+  async getRulebookVersion(ref: RulebookRef & { version?: number; status?: 'live' }): Promise<{ contract: RulebookSummary; version: RulebookVersion; reach: RulebookReach }> {
+    const query = `
+      query Rulebook($id: ID, $name: String, $version: Int, $status: String) {
+        rulebook(id: $id, name: $name, version: $version, status: $status) {
+          rulebook { ${RULEBOOK_FIELDS} }
+          version { ${RULEBOOK_VERSION_FIELDS} }
+          reach { ${RULEBOOK_REACH_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebook: { rulebook: RulebookSummary; version: GraphRulebookVersion; reach: RulebookReach } }>(query, ref);
+    const res = withoutNulls(data.rulebook);
+    return { contract: res.rulebook, version: toRulebookVersion(res.version), reach: res.reach };
   }
 
   /** What one rulebook version caught on real threads over the last `days` days. */

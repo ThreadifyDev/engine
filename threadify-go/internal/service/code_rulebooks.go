@@ -89,10 +89,17 @@ type contractRepo interface {
 	GetVersion(ctx context.Context, contractID string, version int) (*domain.ContractVersion, error)
 }
 
+// ThreadRelationProvider creates a company-scoped RelationResolver so rules can
+// lazily read linked parent/child threads via thread.parent() / thread.children().
+type ThreadRelationProvider interface {
+	ForCompany(companyID string) rulebook.RelationResolver
+}
+
 // CodeRulebookService loads compiled rulebooks and runs them for threads.
 type CodeRulebookService struct {
 	contracts contractRepo
 	steps     ruleStepLog
+	relations ThreadRelationProvider
 	limits    rulebook.Limits
 	logger    *zap.Logger
 	cache     sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
@@ -105,6 +112,20 @@ func NewCodeRulebookService(contracts contractRepo, steps ruleStepLog, logger *z
 		logger = zap.NewNop()
 	}
 	return &CodeRulebookService{contracts: contracts, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
+}
+
+// SetRelationProvider enables lazy parent/child thread lookups inside rules.
+func (s *CodeRulebookService) SetRelationProvider(provider ThreadRelationProvider) {
+	if s != nil {
+		s.relations = provider
+	}
+}
+
+func (s *CodeRulebookService) relationResolverFor(thread *domain.Thread) rulebook.RelationResolver {
+	if s == nil || s.relations == nil || thread == nil || thread.CompanyID == "" {
+		return nil
+	}
+	return s.relations.ForCompany(thread.CompanyID)
 }
 
 func rulebookCacheKey(companyID, name string, version int) string {
@@ -351,9 +372,10 @@ func (s *CodeRulebookService) EvaluateStepOnly(ctx context.Context, rb *rulebook
 	}
 	step := ruleStepFromEvent(req, ownerID, history)
 	result, err := rb.Evaluate(ctx, rulebook.Input{
-		Trigger: rulebook.TriggerStep,
-		Step:    &step,
-		Thread:  ruleThread(thread, append(history, step)),
+		Trigger:   rulebook.TriggerStep,
+		Step:      &step,
+		Thread:    ruleThread(thread, append(history, step)),
+		Relations: s.relationResolverFor(thread),
 	})
 	if err != nil {
 		return rulebook.Step{}, nil, err
@@ -381,7 +403,12 @@ func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.B
 		return nil, err
 	}
 	step := rulebook.Step{Name: stepName, Status: "pending", Context: map[string]any{}, Actor: ownerID}
-	return rb.Evaluate(ctx, rulebook.Input{Trigger: rulebook.TriggerBefore, Step: &step, Thread: ruleThread(thread, history)})
+	return rb.Evaluate(ctx, rulebook.Input{
+		Trigger:   rulebook.TriggerBefore,
+		Step:      &step,
+		Thread:    ruleThread(thread, history),
+		Relations: s.relationResolverFor(thread),
+	})
 }
 
 // EvaluateThreadEnd runs `atThreadEnd` rules.
@@ -390,7 +417,11 @@ func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *ruleboo
 	if err != nil {
 		return nil, err
 	}
-	return rb.Evaluate(ctx, rulebook.Input{Trigger: rulebook.TriggerThreadEnd, Thread: ruleThread(thread, history)})
+	return rb.Evaluate(ctx, rulebook.Input{
+		Trigger:   rulebook.TriggerThreadEnd,
+		Thread:    ruleThread(thread, history),
+		Relations: s.relationResolverFor(thread),
+	})
 }
 
 // EvaluateAfter runs a single `after` rule when its deadline expires.
@@ -413,6 +444,7 @@ func (s *CodeRulebookService) EvaluateAfter(
 		SourceRulebook: sourceRulebook,
 		DeadlineAt:     deadlineAt.UTC().Format(time.RFC3339Nano),
 		Thread:         ruleThread(thread, history),
+		Relations:      s.relationResolverFor(thread),
 	})
 }
 

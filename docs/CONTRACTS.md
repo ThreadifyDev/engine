@@ -28,6 +28,6 @@ export default rulebook("payment_flow", [
 
 ## Sync and publish
 
-- `POST /v1/rulebooks/sync` uploads a compiled rulebook and TypeScript source as a new draft version (used by `threadify-cli rule sync`).
+- `POST /v1/rulebooks/sync` uploads a compiled rulebook and TypeScript source as a new draft version (used by `threadify rule sync`).
 - `POST /v1/rulebooks/{name}/versions/{version}/status` promotes a version to `testing`, `live`, or `archived`.
-- `GET /v1/contracts/{id}/versions/{version}` returns the source, compiled code, and rule metadata.
+- Reads are GraphQL queries shared by the CLI, the dashboard and the agent: `rulebook(id | name, version, status)` returns the TypeScript source, compiled code and rules; `rulebooks`, `rulebookVersions`, `rulebookReach`, `rulebookTest` and `rulesSdk` cover the rest (see `threadify-go/docs/CODE_RULEBOOKS.md`).

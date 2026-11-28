@@ -330,21 +330,8 @@ func (r *queryResolver) rulebookDraft(ctx context.Context, input generated.Ruleb
 	for _, s := range res.Suggestions {
 		out.Suggestions = append(out.Suggestions, &generated.RulebookDraftSuggestion{Text: s.Text, Soon: s.Soon})
 	}
-	if bt := res.Backtest; bt != nil {
-		out.Backtest = &generated.RulebookBacktest{
-			Rulebook: bt.Rulebook, BaselineVersion: bt.BaselineVersion, ThreadsEvaluated: bt.ThreadsEvaluated,
-			WouldPass: bt.WouldPass, WouldFail: bt.WouldFail, BaselineViolations: bt.BaselineViolations,
-			CandidateViolations: bt.CandidateViolations, NewViolations: bt.NewViolations,
-			ResolvedViolations: bt.ResolvedViolations, UnchangedViolations: bt.UnchangedViolations,
-			Examples: make([]*generated.RulebookBacktestExample, 0, len(bt.Examples)),
-		}
-		for _, ex := range bt.Examples {
-			out.Backtest.Examples = append(out.Backtest.Examples, &generated.RulebookBacktestExample{
-				ThreadID: ex.ThreadID, Status: ex.Status, Tags: append([]string{}, ex.Tags...),
-				Added: toBacktestViolations(ex.Added), Resolved: toBacktestViolations(ex.Resolved),
-				Unchanged: toBacktestViolations(ex.Unchanged), WouldPass: ex.WouldPass,
-			})
-		}
+	if res.Backtest != nil {
+		out.Backtest = toGraphBacktest(*res.Backtest)
 	}
 	return out, nil
 }

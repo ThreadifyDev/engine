@@ -1076,6 +1076,36 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 	}, nil
 }
 
+// Rulebooks is the resolver for the rulebooks field.
+func (r *queryResolver) Rulebooks(ctx context.Context, search *string, limit *int, offset *int) (*generated.RulebookList, error) {
+	return r.rulebookList(ctx, search, limit, offset)
+}
+
+// Rulebook is the resolver for the rulebook field.
+func (r *queryResolver) Rulebook(ctx context.Context, id *string, name *string, version *int, status *string) (*generated.RulebookWithVersion, error) {
+	return r.rulebookOne(ctx, id, name, version, status)
+}
+
+// RulebookVersions is the resolver for the rulebookVersions field.
+func (r *queryResolver) RulebookVersions(ctx context.Context, id *string, name *string) (*generated.RulebookWithVersions, error) {
+	return r.rulebookAllVersions(ctx, id, name)
+}
+
+// RulebookReach is the resolver for the rulebookReach field.
+func (r *queryResolver) RulebookReach(ctx context.Context, name string) (*domain.RulebookReach, error) {
+	return r.rulebookReachOf(ctx, name)
+}
+
+// RulebookTest is the resolver for the rulebookTest field.
+func (r *queryResolver) RulebookTest(ctx context.Context, input generated.RulebookTestInput) (*generated.RulebookBacktest, error) {
+	return r.rulebookBacktest(ctx, input)
+}
+
+// RulesSdk is the resolver for the rulesSdk field.
+func (r *queryResolver) RulesSdk(ctx context.Context) (*generated.RulesSdk, error) {
+	return r.rulesSdkTypes(ctx)
+}
+
 // RulebookResults is the resolver for the rulebookResults field.
 func (r *queryResolver) RulebookResults(ctx context.Context, name string, version *int, days *int) (*generated.RulebookResults, error) {
 	return r.rulebookResults(ctx, name, version, days)

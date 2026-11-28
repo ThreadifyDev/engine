@@ -8,14 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/rbac"
 
 	"github.com/threadify/engine/internal/domain"
+	gqlresolver "github.com/threadify/engine/internal/graphql"
+	"github.com/threadify/engine/internal/graphql/generated"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/pkg/rulebook"
@@ -166,7 +170,9 @@ func (r *stubBacktestReader) QueryThreads(_ context.Context, _ string, _ postgre
 	return r.threads, nil
 }
 
-func TestRulebookHandlerEndpoints(t *testing.T) {
+// The CLI and the dashboard share these paths: writes over REST, reads over
+// GraphQL. This walks one rulebook through both.
+func TestRulebookWritesAndGraphQLReads(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := newStubRulebookStore()
 	reader := &stubBacktestReader{
@@ -179,21 +185,27 @@ func TestRulebookHandlerEndpoints(t *testing.T) {
 	}
 	svc := service.NewRulebookAPIService(store, nil, nil, reader, zap.NewNop())
 	h := NewRulebookHandler(svc, zap.NewNop())
+	loader, err := rbac.NewEmbeddedLoader()
+	require.NoError(t, err)
+	resolver := &gqlresolver.Resolver{}
+	resolver.SetRulebooks(svc, loader)
+	gql := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: resolver}))
 
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		c.Set(sharedauth.CtxUserID, "user-1")
 		c.Set(sharedauth.CtxCompanyID, "co-1")
+		c.Set(sharedauth.CtxRoles, []string{"member"})
 		c.Next()
 	})
-	r.GET("/v1/rules/sdk", RulesSDKTypes)
-	r.GET("/v1/rulebooks", h.ListRulebooks)
-	r.GET("/v1/rulebooks/:name", h.GetRulebook)
-	r.GET("/v1/rulebooks/:name/versions", h.ListVersions)
-	r.GET("/v1/rulebooks/:name/reach", h.GetReach)
 	r.POST("/v1/rulebooks/sync", h.SyncRulebook)
 	r.POST("/v1/rulebooks/:name/versions/:version/status", h.TransitionStatus)
-	r.POST("/v1/rulebooks/test", h.BacktestRulebook)
+	r.POST("/graphql", func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), sharedauth.CtxUserID, "user-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"member"})
+		gql.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
+	})
 
 	compiled := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("refunds", [
@@ -211,40 +223,82 @@ module.exports = rulebook("refunds", [
 		r.ServeHTTP(w, req)
 		return w
 	}
+	type gqlResult struct {
+		Data   map[string]json.RawMessage `json:"data"`
+		Errors []struct{ Message string } `json:"errors"`
+	}
+	query := func(q string, vars map[string]any) gqlResult {
+		w := do("POST", "/graphql", map[string]any{"query": q, "variables": vars})
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var res gqlResult
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		return res
+	}
 
-	// SDK types
-	w := do("GET", "/v1/rules/sdk", nil)
-	require.Equal(t, 200, w.Code)
-	require.Contains(t, w.Body.String(), "RulebookOptions")
+	// The rules SDK types.
+	res := query(`{ rulesSdk { etag types } }`, nil)
+	require.Empty(t, res.Errors)
+	require.Contains(t, string(res.Data["rulesSdk"]), "RulebookOptions")
 
-	// Sync draft
-	w = do("POST", "/v1/rulebooks/sync", map[string]any{"source": "// ts\n" + compiled, "compiled": compiled})
+	// Sync a draft (REST), then read it back (GraphQL).
+	w := do("POST", "/v1/rulebooks/sync", map[string]any{"source": "// ts\n" + compiled, "compiled": compiled})
 	require.Equal(t, 200, w.Code, w.Body.String())
+	res = query(`query($n: String) { rulebook(name: $n) { rulebook { id name latestVersion liveVersion isOwner } version { version status source compiled rules { name severity on } } } }`, map[string]any{"n": "refunds"})
+	require.Empty(t, res.Errors)
+	var one struct {
+		Rulebook struct {
+			ID            string
+			LatestVersion int
+			LiveVersion   *int
+			IsOwner       bool
+		}
+		Version struct {
+			Version int
+			Status  string
+			Source  string
+			Rules   []struct{ Name, Severity string }
+		}
+	}
+	require.NoError(t, json.Unmarshal(res.Data["rulebook"], &one))
+	require.Equal(t, 1, one.Version.Version)
+	require.Equal(t, "draft", one.Version.Status)
+	require.True(t, one.Rulebook.IsOwner)
+	require.Nil(t, one.Rulebook.LiveVersion)
+	require.Equal(t, "cap", one.Version.Rules[0].Name)
 
-	// Get rulebook latest (draft) & verify ?status=live is 404 before publish
-	w = do("GET", "/v1/rulebooks/refunds", nil)
-	require.Equal(t, 200, w.Code)
-	w = do("GET", "/v1/rulebooks/refunds?status=live", nil)
-	require.Equal(t, 404, w.Code)
+	res = query(`{ rulebook(name: "refunds", status: "live") { version { version } } }`, nil)
+	require.Len(t, res.Errors, 1)
+	require.Contains(t, res.Errors[0].Message, "has no live published version")
 
-	// Publish v1 -> live
+	// Publish v1 (REST); the live read and the id read now find it.
 	w = do("POST", "/v1/rulebooks/refunds/versions/1/status", map[string]any{"status": "live"})
 	require.Equal(t, 200, w.Code, w.Body.String())
+	res = query(`query($id: ID) { rulebook(id: $id, status: "live") { version { version status } } }`, map[string]any{"id": one.Rulebook.ID})
+	require.Empty(t, res.Errors)
+	require.Contains(t, string(res.Data["rulebook"]), `"status":"live"`)
 
-	w = do("GET", "/v1/rulebooks/refunds?status=live", nil)
-	require.Equal(t, 200, w.Code)
+	// List, versions and reach.
+	res = query(`{ rulebooks { totalCount items { name latestVersion liveVersion } } }`, nil)
+	require.Empty(t, res.Errors)
+	require.Contains(t, string(res.Data["rulebooks"]), `"totalCount":1`)
+	res = query(`{ rulebookVersions(name: "refunds") { versions { version status } reach { followingLatest { name } pinned { name } } } }`, nil)
+	require.Empty(t, res.Errors)
+	require.Contains(t, string(res.Data["rulebookVersions"]), `"followingLatest":[]`)
+	res = query(`{ rulebookReach(name: "refunds") { followingLatest { name } } }`, nil)
+	require.Empty(t, res.Errors)
+	res = query(`{ rulebook(name: "nope") { version { version } } }`, nil)
+	require.Contains(t, res.Errors[0].Message, `Rulebook "nope" not found`)
 
-	// List & versions & reach
-	require.Equal(t, 200, do("GET", "/v1/rulebooks", nil).Code)
-	require.Equal(t, 200, do("GET", "/v1/rulebooks/refunds/versions", nil).Code)
-	require.Equal(t, 200, do("GET", "/v1/rulebooks/refunds/reach", nil).Code)
-
-
-	// Backtest
-	w = do("POST", "/v1/rulebooks/test", map[string]any{"compiled": compiled, "selectors": map[string]any{"limit": 10}})
-	require.Equal(t, 200, w.Code, w.Body.String())
-	var bt service.BacktestRulebookResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &bt))
+	// Backtest unsynced code.
+	res = query(`query($in: RulebookTestInput!) { rulebookTest(input: $in) { threadsEvaluated wouldFail overridesUsed examples { threadId added { rule message } } } }`,
+		map[string]any{"in": map[string]any{"compiled": compiled, "selectors": map[string]any{"limit": 10}}})
+	require.Empty(t, res.Errors)
+	var bt struct {
+		ThreadsEvaluated, WouldFail int
+		OverridesUsed               []string
+	}
+	require.NoError(t, json.Unmarshal(res.Data["rulebookTest"], &bt))
 	require.Equal(t, 1, bt.ThreadsEvaluated)
 	require.Equal(t, 1, bt.WouldFail)
+	require.NotNil(t, bt.OverridesUsed)
 }

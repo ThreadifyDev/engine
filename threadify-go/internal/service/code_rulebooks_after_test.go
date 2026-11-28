@@ -452,3 +452,103 @@ func TestReplayAfterRulesDeterministicBacktest(t *testing.T) {
 		require.Empty(t, violations)
 	})
 }
+
+type stubRelationProvider struct {
+	resolver rulebook.RelationResolver
+}
+
+func (p stubRelationProvider) ForCompany(string) rulebook.RelationResolver { return p.resolver }
+func (p stubRelationProvider) RelationResolver(string, time.Time) rulebook.RelationResolver {
+	return p.resolver
+}
+
+type memRelationResolver struct {
+	parents  map[string]*rulebook.Thread
+	children map[string][]rulebook.Thread
+}
+
+func (m memRelationResolver) Parent(_ context.Context, threadID string, _ map[string]string) (*rulebook.Thread, error) {
+	return m.parents[threadID], nil
+}
+
+func (m memRelationResolver) Children(_ context.Context, threadID string, _ map[string]string, contract string) ([]rulebook.Thread, error) {
+	var out []rulebook.Thread
+	for _, c := range m.children[threadID] {
+		if contract == "" || c.Contract == contract {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func TestCodeRulebookServiceParentChildLiveAndBacktest(t *testing.T) {
+	ctx := context.Background()
+	const childRulebook = `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("shipment", [
+  buildRule("Parent must be approved before ship", {
+    before: "ship",
+    check({ thread, deny }) {
+      const parent = thread.parent();
+      if (!parent || !parent.succeeded("approved")) {
+        deny("Parent order is not approved");
+      }
+    },
+  }),
+  buildRule("Parent approved on ship", {
+    on: "ship",
+    severity: "critical",
+    check({ thread, violate }) {
+      const parent = thread.parent();
+      if (!parent || !parent.succeeded("approved")) {
+        violate("Shipped without approved parent");
+      }
+    },
+  }),
+]);
+`
+	contracts := &stubContractsForAfter{
+		contracts: map[string]*domain.Contract{
+			"shipment": {ID: "c-ship", Name: "shipment", CompanyID: "co-1", LatestVersion: 1},
+		},
+		versions: map[string]*domain.ContractVersion{
+			"c-ship:1": {ID: "v-1", Version: 1, Content: childRulebook, Graph: []byte(`{"format":"code"}`)},
+		},
+	}
+	steps := &stubStepLogForAfter{}
+	codeSvc := NewCodeRulebookService(contracts, steps, zap.NewNop())
+
+	unapprovedParent := &rulebook.Thread{ID: "th-parent", Contract: "order", Status: "active", Steps: []rulebook.Step{}}
+	rel := memRelationResolver{parents: map[string]*rulebook.Thread{"th-child": unapprovedParent}}
+	codeSvc.SetRelationProvider(stubRelationProvider{resolver: rel})
+
+	ver := 1
+	child := &domain.Thread{
+		ID: "th-child", CompanyID: "co-1", OwnerID: "owner-1",
+		ContractName: "shipment", ContractVersion: &ver, Status: domain.ThreadStatusActive,
+		Refs: map[string]string{"linkedThread:parent": "th-parent"},
+	}
+	_, bundle, err := codeSvc.ResolveBundle(ctx, "shipment", 1, "co-1", nil)
+	require.NoError(t, err)
+
+	// Before parent is approved, waitFor (`before`) denies.
+	res, err := codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1")
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionDeny, res.Decision)
+
+	// Once parent approves, `before` allows.
+	unapprovedParent.Steps = append(unapprovedParent.Steps, rulebook.Step{Name: "approved", Status: "success"})
+	res, err = codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1")
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionAllow, res.Decision)
+
+	// Backtest replay passes relation resolver through to `on` rules.
+	unapprovedParent.Steps = nil
+	violations, err := replayThreadWithRelations(ctx, bundle, postgres.BacktestThreadData{
+		Thread: child,
+		Steps:  []rulebook.Step{{Name: "ship", Status: "success", At: time.Now().UTC().Format(time.RFC3339Nano)}},
+	}, nil, "co-1", stubRelationProvider{resolver: rel})
+	require.NoError(t, err)
+	require.Len(t, violations, 1)
+	require.Equal(t, "Parent approved on ship", violations[0].Rule)
+}

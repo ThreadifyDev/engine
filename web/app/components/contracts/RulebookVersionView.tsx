@@ -109,7 +109,7 @@ function ImportedRules({ imports }: { imports: RulebookImport[] }) {
   const results = useQueries({
     queries: imports.map(item => ({
       queryKey: ['rulebook', item.name, 'versions'],
-      queryFn: () => api.getRulebookVersions(item.name) as Promise<RulebookVersionsInfo>,
+      queryFn: () => graphqlClient.getRulebookVersions({ name: item.name }),
       enabled: api.isAuthenticated(),
       staleTime: 30 * 1000,
     })),
@@ -188,7 +188,7 @@ export default function RulebookVersionView({ id, version, lifecycle }: { id: st
   const [actionLinksOpen, setActionLinksOpen] = useState(false);
   const { data: versionData, isLoading, error } = useQuery({
     queryKey: ['contract', id, 'version', version],
-    queryFn: (): Promise<RulebookVersion> => api.getContractVersion(id, String(version)),
+    queryFn: (): Promise<RulebookVersion> => graphqlClient.getRulebookVersion({ id, version }).then(res => res.version),
     staleTime: 5 * 60 * 1000,
   });
   const [searchParams] = useSearchParams();

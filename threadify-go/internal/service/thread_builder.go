@@ -203,6 +203,9 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 
 	notificationService.waitRepo = waitRepo
 	codeRulebooks := NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
+	if b.db != nil && b.db.Pool != nil {
+		codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
+	}
 	notificationService.codeRulebooks = codeRulebooks
 	if timeoutMonitor != nil {
 		timeoutMonitor.SetRuleAfterHandler(notificationService.EvaluateCodeRulebookAfterTimeout)

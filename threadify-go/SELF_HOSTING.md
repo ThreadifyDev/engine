@@ -57,7 +57,7 @@ Open `http://localhost:8081` to use the bundled dashboard.
 
 ## Manage an Engine from the CLI
 
-Install the separate `threadify-cli` client from `ThreadifyDev/cli` for login and resource commands:
+Install the separate `threadify` CLI client from `ThreadifyDev/cli` for login and resource commands:
 
 ```sh
 threadify config set api-url https://threadify.example.com
