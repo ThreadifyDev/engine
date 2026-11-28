@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Contract represents a workflow contract for JSON serialization
+// Contract represents a workflow contract or rulebook for JSON serialization
 type Contract struct {
 	ID            string    `json:"id"`
 	Name          string    `json:"name"`
@@ -13,6 +13,7 @@ type Contract struct {
 	Description   string    `json:"description"`
 	ContentHash   *string   `json:"contentHash"`
 	LatestVersion int       `json:"latestVersion"`
+	LiveVersion   *int      `json:"liveVersion,omitempty"`
 	OwnerID       string    `json:"ownerId"`
 	IsPublic      bool      `json:"isPublic"`
 	IsDeleted     bool      `json:"isDeleted"`
@@ -20,22 +21,34 @@ type Contract struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-// ContractVersion represents a specific version of a contract
+// RulebookImport represents a dependency declared by a code rulebook version.
+type RulebookImport struct {
+	Name    string `json:"name"`
+	Version *int   `json:"version,omitempty"`
+}
+
+// ContractVersion represents a specific version of a contract or rulebook
 type ContractVersion struct {
-	Source             string          `json:"source"`
-	SourceFormat       string          `json:"sourceFormat"`
-	ID                 string          `json:"id"`
-	Version            int             `json:"version"`
-	Content            string          `json:"content"`
-	ContentHash        string          `json:"contentHash"`
-	ContractID         string          `json:"contractId"`
-	ContractName       string          `json:"contractName"`
-	CreatedBy          string          `json:"createdBy"`
-	Graph              json.RawMessage `json:"graph"`
-	ExpectedDurationMs *int64          `json:"expectedDurationMs"`
-	IsDeleted          bool            `json:"isDeleted"`
-	CreatedAt          time.Time       `json:"createdAt"`
-	UpdatedAt          time.Time       `json:"updatedAt"`
+	Source             string           `json:"source"`
+	SourceFormat       string           `json:"sourceFormat"`
+	ID                 string           `json:"id"`
+	Version            int              `json:"version"`
+	Content            string           `json:"content"`
+	ContentHash        string           `json:"contentHash"`
+	ContractID         string           `json:"contractId"`
+	ContractName       string           `json:"contractName"`
+	CreatedBy          string           `json:"createdBy"`
+	Graph              json.RawMessage  `json:"graph"`
+	ExpectedDurationMs *int64           `json:"expectedDurationMs"`
+	Status             string           `json:"status,omitempty"`
+	Origin             string           `json:"origin,omitempty"`
+	GitCommit          *string          `json:"gitCommit,omitempty"`
+	PublishedAt        *time.Time       `json:"publishedAt,omitempty"`
+	PublishedBy        *string          `json:"publishedBy,omitempty"`
+	Imports            []RulebookImport `json:"imports,omitempty"`
+	IsDeleted          bool             `json:"isDeleted"`
+	CreatedAt          time.Time        `json:"createdAt"`
+	UpdatedAt          time.Time        `json:"updatedAt"`
 }
 
 // ContractListResponse represents paginated list of contracts

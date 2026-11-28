@@ -121,6 +121,14 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	
 	-- Add company_id column if it doesn't exist (for existing databases)
 	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
+
+	-- Add live_version column and backfill once for existing contracts
+	DO $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'contracts' AND column_name = 'live_version') THEN
+			ALTER TABLE contracts ADD COLUMN live_version INT;
+			UPDATE contracts SET live_version = latest_version WHERE is_deleted = false;
+		END IF;
+	END $$;
 	
 	-- Drop old constraint if it exists
 	ALTER TABLE contracts DROP CONSTRAINT IF EXISTS unique_contract_name;
@@ -140,6 +148,11 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
 		created_by VARCHAR(255) NOT NULL DEFAULT '',
 		graph JSONB,
+		status VARCHAR(32) NOT NULL DEFAULT 'live',
+		origin VARCHAR(32) NOT NULL DEFAULT 'dashboard',
+		git_commit VARCHAR(64),
+		published_at TIMESTAMP,
+		published_by VARCHAR(255),
 		is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -157,10 +170,27 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		END IF;
 	END $$;
 	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS source TEXT;
+	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'live';
+	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS origin VARCHAR(32) NOT NULL DEFAULT 'dashboard';
+	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS git_commit VARCHAR(64);
+	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS published_by VARCHAR(255);
 
 	CREATE INDEX IF NOT EXISTS idx_contract_versions_contract_id ON contract_versions(contract_id);
 	CREATE INDEX IF NOT EXISTS idx_contract_versions_graph ON contract_versions USING GIN (graph) WHERE graph IS NOT NULL;
 	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS expected_duration_ms BIGINT;
+
+	CREATE TABLE IF NOT EXISTS rulebook_imports (
+		id UUID PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL,
+		importer_contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+		importer_version INT NOT NULL,
+		target_name VARCHAR(255) NOT NULL,
+		pinned_version INT,
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		CONSTRAINT unique_rulebook_import UNIQUE(importer_contract_id, importer_version, target_name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_rulebook_imports_target ON rulebook_imports(company_id, target_name);
 
 	CREATE TABLE IF NOT EXISTS threads (
 		id VARCHAR(255) PRIMARY KEY,
@@ -188,6 +218,12 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS terminal_archived_at TIMESTAMP;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS has_entity_refs BOOLEAN;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_hash VARCHAR(255) NOT NULL DEFAULT '';
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS hash_version VARCHAR(64) NOT NULL DEFAULT '';
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS success_order BIGINT NOT NULL DEFAULT 0;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_validated_success BIGINT NOT NULL DEFAULT 0;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_step_key VARCHAR(512) NOT NULL DEFAULT '';
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0;
 
 	-- Migrate owner_id foreign key from users to service_accounts
 	DO $$ 
@@ -566,7 +602,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_substeps_thread_id ON step_substeps(thread_id);
 	CREATE INDEX IF NOT EXISTS idx_substeps_recorded_at ON step_substeps(recorded_at DESC);
 
-	-- Step State Table: Archived snapshots of step state from Redis
+	-- Step State Table: Archived snapshots of step state
 	-- This provides fast queries for historical step state without reconstructing from activities
 	CREATE TABLE IF NOT EXISTS thread_successful_contexts (
   thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -742,6 +778,124 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_notif_payload_gin 
 		ON thread_activities USING gin(payload)
 		WHERE activity_type = 'validation_result';
+
+	-- ========================================
+	-- POSTGRES LIVE-STATE TABLES
+	-- ========================================
+	ALTER TABLE thread_access ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP;
+
+	CREATE TABLE IF NOT EXISTS thread_role_assignments (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		role VARCHAR(255) NOT NULL,
+		user_id VARCHAR(255) NOT NULL,
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, role)
+	);
+
+	CREATE TABLE IF NOT EXISTS thread_live_steps (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		seq BIGSERIAL NOT NULL,
+		step_json JSONB NOT NULL,
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, seq)
+	);
+
+	CREATE TABLE IF NOT EXISTS thread_live_step_states (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		step_name VARCHAR(255) NOT NULL,
+		idempotency_key VARCHAR(255) NOT NULL,
+		latest_step_id VARCHAR(255) NOT NULL,
+		status VARCHAR(50) NOT NULL,
+		retry_count INT NOT NULL DEFAULT 0,
+		first_seen_at TIMESTAMP(6) NOT NULL,
+		last_updated_at TIMESTAMP(6) NOT NULL,
+		previous_step VARCHAR(512) NOT NULL DEFAULT '',
+		actor VARCHAR(255) NOT NULL DEFAULT '',
+		PRIMARY KEY (thread_id, step_name, idempotency_key)
+	);
+	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_status
+		ON thread_live_step_states(thread_id, status);
+
+	CREATE TABLE IF NOT EXISTS thread_step_grants (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		invocation_id VARCHAR(255) NOT NULL,
+		step_name VARCHAR(255) NOT NULL,
+		owner_id VARCHAR(255) NOT NULL,
+		decision VARCHAR(32) NOT NULL,
+		bound_step_id VARCHAR(255),
+		grant_order BIGINT NOT NULL DEFAULT 0,
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, invocation_id)
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_step_grants_active_step
+		ON thread_step_grants(thread_id, step_name)
+		WHERE decision = 'allowed';
+
+	CREATE TABLE IF NOT EXISTS thread_step_validations (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		step_id VARCHAR(255) NOT NULL,
+		step_name VARCHAR(255) NOT NULL,
+		invocation_id VARCHAR(255),
+		decision VARCHAR(32) NOT NULL,
+		payload JSONB NOT NULL,
+		pending_state VARCHAR(32),
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, step_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_thread_step_validations_pending
+		ON thread_step_validations(thread_id)
+		WHERE pending_state IS NOT NULL;
+
+	CREATE TABLE IF NOT EXISTS thread_step_invocation_order (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		step_name VARCHAR(255) NOT NULL,
+		last_order BIGINT NOT NULL DEFAULT 0,
+		PRIMARY KEY (thread_id, step_name)
+	);
+
+	CREATE TABLE IF NOT EXISTS otel_trace_correlations (
+		company_id VARCHAR(255) NOT NULL,
+		trace_id VARCHAR(255) NOT NULL,
+		thread_id VARCHAR(255) NOT NULL DEFAULT '',
+		completed BOOLEAN NOT NULL DEFAULT FALSE,
+		lock_token VARCHAR(255),
+		lock_expires_at TIMESTAMP,
+		expires_at TIMESTAMP NOT NULL,
+		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (company_id, trace_id)
+	);
+
+	CREATE TABLE IF NOT EXISTS otel_span_states (
+		company_id VARCHAR(255) NOT NULL,
+		trace_id VARCHAR(255) NOT NULL,
+		span_id VARCHAR(255) NOT NULL,
+		state VARCHAR(255) NOT NULL,
+		token VARCHAR(255) NOT NULL DEFAULT '',
+		expires_at TIMESTAMP NOT NULL,
+		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (company_id, trace_id, span_id)
+	);
+	ALTER TABLE otel_span_states ALTER COLUMN state TYPE VARCHAR(255);
+
+	CREATE TABLE IF NOT EXISTS ingestion_rules_state (
+		company_id VARCHAR(255) PRIMARY KEY,
+		revision VARCHAR(255) NOT NULL DEFAULT '',
+		mode VARCHAR(32) NOT NULL DEFAULT 'include',
+		filters JSONB NOT NULL DEFAULT '["*"]'::jsonb,
+		exclude JSONB NOT NULL DEFAULT '[]'::jsonb,
+		updated_at TIMESTAMP,
+		evaluated BIGINT NOT NULL DEFAULT 0,
+		dropped BIGINT NOT NULL DEFAULT 0
+	);
+
+	CREATE TABLE IF NOT EXISTS browser_action_mappings_state (
+		id VARCHAR(64) PRIMARY KEY,
+		revision VARCHAR(255) NOT NULL DEFAULT '',
+		rules JSONB NOT NULL DEFAULT '[]'::jsonb,
+		updated_at TIMESTAMP
+	);
 
 	-- ========================================
 	-- WEB API TABLES

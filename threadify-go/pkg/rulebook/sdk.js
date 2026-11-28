@@ -1,0 +1,293 @@
+// Threadify rules SDK and evaluator.
+//
+// This file runs inside the engine's QuickJS sandbox before a rulebook's code.
+// It locks down anything that would make verdicts unrepeatable, provides the
+// `@threadify/rules` module that rulebooks import, and exposes the two entry
+// points the engine calls: __threadifyPrepare and __threadifyRunRule.
+// rules.d.ts describes the same API for editors; keep them in step.
+(function () {
+  "use strict";
+
+  // Nothing outside the rulebook: drop shared memory and GC-dependent objects.
+  ["Atomics", "SharedArrayBuffer", "WeakRef", "FinalizationRegistry"].forEach(function (name) {
+    delete globalThis[name];
+  });
+
+  // No clock: verdicts must be the same every time a thread is judged.
+  var RealDate = Date;
+  function noClock() {
+    throw new Error("The clock isn't available in rules. Use step times (step.at) instead.");
+  }
+  function SafeDate() {
+    if (!new.target || arguments.length === 0) noClock();
+    return Reflect.construct(RealDate, arguments, new.target);
+  }
+  SafeDate.prototype = RealDate.prototype;
+  SafeDate.parse = RealDate.parse;
+  SafeDate.UTC = RealDate.UTC;
+  SafeDate.now = noClock;
+  Object.defineProperty(RealDate.prototype, "constructor", { value: SafeDate });
+  globalThis.Date = SafeDate;
+  Math.random = function () {
+    throw new Error("Math.random isn't available in rules: verdicts must be repeatable.");
+  };
+  Object.freeze(Math);
+
+  var stringify = JSON.stringify;
+  var parse = JSON.parse;
+  var SEVERITIES = ["critical", "major", "minor", "warning", "info"];
+  var MARK = typeof Symbol === "function" ? Symbol("threadify.rulebook") : "__threadifyRulebook";
+
+  function list(value, field, ruleName) {
+    if (value === undefined || value === null) return [];
+    var items = Array.isArray(value) ? value.slice() : [value];
+    items.forEach(function (item) {
+      if (typeof item !== "string" || !item.trim()) {
+        throw new TypeError('Rule "' + ruleName + '": ' + field + " must be a step name or a list of step names");
+      }
+    });
+    return items.map(function (item) { return item.trim(); });
+  }
+
+  function checkSeverity(severity, ruleName) {
+    if (SEVERITIES.indexOf(severity) < 0) {
+      throw new TypeError('Rule "' + ruleName + '": severity must be one of ' + SEVERITIES.join(", "));
+    }
+    return severity;
+  }
+
+  function buildRule(name, options) {
+    if (typeof name !== "string" || !name.trim()) throw new TypeError("buildRule needs a name");
+    name = name.trim();
+    if (!options || typeof options.check !== "function") {
+      throw new TypeError('Rule "' + name + '" needs a check function');
+    }
+    var on = list(options.on, "on", name);
+    var before = list(options.before, "before", name);
+    var atThreadEnd = options.atThreadEnd === true;
+    if (!on.length && !before.length && !atThreadEnd) {
+      throw new TypeError('Rule "' + name + '" needs on, before or atThreadEnd to say when it runs');
+    }
+    return Object.freeze({
+      kind: "rule",
+      name: name,
+      description: typeof options.description === "string" ? options.description : "",
+      on: Object.freeze(on),
+      before: Object.freeze(before),
+      atThreadEnd: atThreadEnd,
+      severity: checkSeverity(options.severity || "major", name),
+      check: options.check
+    });
+  }
+
+  function parseImport(item, bookName) {
+    var name, version;
+    if (typeof item === "string") {
+      var trimmed = item.trim();
+      if (!trimmed) throw new TypeError('Rulebook "' + bookName + '": import name cannot be empty');
+      var at = trimmed.indexOf("@");
+      if (at >= 0) {
+        name = trimmed.slice(0, at).trim();
+        var rawVer = trimmed.slice(at + 1).trim();
+        if (!/^[1-9][0-9]*$/.test(rawVer)) {
+          throw new TypeError('Rulebook "' + bookName + '": import "' + trimmed + '" must pin a positive integer version');
+        }
+        version = Number(rawVer);
+      } else {
+        name = trimmed;
+      }
+    } else if (item && typeof item === "object") {
+      if (typeof item.name !== "string" || !item.name.trim()) {
+        throw new TypeError('Rulebook "' + bookName + '": import needs a name');
+      }
+      name = item.name.trim();
+      if (item.version !== undefined && item.version !== null) {
+        if (typeof item.version !== "number" || !Number.isInteger(item.version) || item.version < 1) {
+          throw new TypeError('Rulebook "' + bookName + '": import "' + name + '" version must be a positive integer');
+        }
+        version = item.version;
+      }
+    } else {
+      throw new TypeError('Rulebook "' + bookName + '": imports must be strings or { name, version } objects');
+    }
+    if (!name) throw new TypeError('Rulebook "' + bookName + '": import name cannot be empty');
+    if (name === bookName) throw new TypeError('Rulebook "' + bookName + '" cannot import itself');
+    var ref = version !== undefined ? { name: name, version: version } : { name: name };
+    return Object.freeze(ref);
+  }
+
+  function parseImports(raw, bookName) {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) throw new TypeError('Rulebook "' + bookName + '": imports must be an array');
+    if (raw.length > 16) throw new TypeError('Rulebook "' + bookName + '" can import at most 16 rulebooks');
+    var seen = {};
+    var out = [];
+    raw.forEach(function (item) {
+      var ref = parseImport(item, bookName);
+      if (seen[ref.name]) {
+        throw new TypeError('Rulebook "' + bookName + '" imports "' + ref.name + '" more than once');
+      }
+      seen[ref.name] = true;
+      out.push(ref);
+    });
+    return out;
+  }
+
+  function rulebook(name, rules, options) {
+    if (typeof name !== "string" || !name.trim()) throw new TypeError("rulebook needs a name");
+    name = name.trim();
+    if (!Array.isArray(rules)) {
+      throw new TypeError('Rulebook "' + name + '" needs a list of rules');
+    }
+    var imports = parseImports(options && options.imports, name);
+    if (rules.length === 0 && imports.length === 0) {
+      throw new TypeError('Rulebook "' + name + '" needs at least one rule or import');
+    }
+    var seen = {};
+    rules.forEach(function (rule) {
+      if (!rule || rule.kind !== "rule") throw new TypeError('Rulebook "' + name + '": every rule must come from buildRule');
+      if (seen[rule.name]) throw new TypeError('Rulebook "' + name + '" has two rules named "' + rule.name + '"');
+      seen[rule.name] = true;
+    });
+    var book = { name: name, rules: Object.freeze(rules.slice()), imports: Object.freeze(imports) };
+    Object.defineProperty(book, MARK, { value: true });
+    return Object.freeze(book);
+  }
+
+  var sdk = Object.freeze({ rulebook: rulebook, buildRule: buildRule });
+
+  function requireModule(id) {
+    if (id === "@threadify/rules") return sdk;
+    throw new Error('Rulebooks can only import "@threadify/rules" (tried "' + id + '")');
+  }
+
+  function deepFreeze(value) {
+    if (value && typeof value === "object" && !Object.isFrozen(value)) {
+      Object.freeze(value);
+      Object.keys(value).forEach(function (key) { deepFreeze(value[key]); });
+    }
+    return value;
+  }
+
+  function threadView(data) {
+    var steps = (data.steps || []).map(deepFreeze);
+    function latest(name) {
+      for (var i = steps.length - 1; i >= 0; i--) if (steps[i].name === name) return steps[i];
+      return null;
+    }
+    return Object.freeze({
+      id: data.id || "",
+      contract: data.contract || "",
+      status: data.status || "",
+      refs: deepFreeze(data.refs || {}),
+      tags: deepFreeze(data.tags || []),
+      steps: Object.freeze(steps),
+      step: latest,
+      stepsNamed: function (name) { return steps.filter(function (s) { return s.name === name; }); },
+      has: function (name) { return latest(name) !== null; },
+      succeeded: function (name) { var s = latest(name); return s !== null && s.status === "success"; }
+    });
+  }
+
+  function message(value) {
+    return typeof value === "string" ? value : stringify(value);
+  }
+
+  var moduleRecord = { exports: {} };
+  var current = null;
+
+  function loadedRulebook() {
+    var book = moduleRecord.exports;
+    if (book && !book[MARK] && book["default"]) book = book["default"];
+    if (!book || !book[MARK]) {
+      throw new Error("A rulebook file must export a rulebook(...) as its default export");
+    }
+    return book;
+  }
+
+  function matches(rule, trigger) {
+    if (trigger.kind === "step") return rule.on.indexOf(trigger.step) >= 0;
+    if (trigger.kind === "before") return rule.before.indexOf(trigger.step) >= 0;
+    if (trigger.kind === "thread_end") return rule.atThreadEnd;
+    return false;
+  }
+
+  function describe() {
+    var book = loadedRulebook();
+    return stringify({
+      name: book.name,
+      imports: book.imports,
+      rules: book.rules.map(function (rule) {
+        return {
+          name: rule.name,
+          description: rule.description,
+          on: rule.on,
+          before: rule.before,
+          atThreadEnd: rule.atThreadEnd,
+          severity: rule.severity
+        };
+      })
+    });
+  }
+
+  function prepare(json) {
+    var input = parse(json);
+    var book = loadedRulebook();
+    var trigger = { kind: input.trigger, step: input.step ? input.step.name : "" };
+    current = {
+      book: book,
+      kind: input.trigger,
+      step: input.step ? deepFreeze(input.step) : null,
+      thread: threadView(input.thread || {})
+    };
+    var indexes = [];
+    book.rules.forEach(function (rule, i) { if (matches(rule, trigger)) indexes.push(i); });
+    return stringify(indexes);
+  }
+
+  function runRule(index) {
+    var rule = current.book.rules[index];
+    var isBefore = current.kind === "before";
+    var verdict = { rule: rule.name, outcome: "passed", severity: rule.severity };
+    var ctx = Object.freeze({
+      thread: current.thread,
+      step: current.step,
+      trigger: current.kind,
+      violate: function (text, options) {
+        if (verdict.outcome !== "passed") return;
+        verdict.outcome = "violated";
+        verdict.message = message(text);
+        if (options && options.severity) verdict.severity = checkSeverity(options.severity, rule.name);
+        if (options && options.evidence !== undefined) verdict.evidence = parse(stringify(options.evidence));
+      },
+      deny: function (text) {
+        if (!isBefore) throw new Error("deny() only works in a before rule. Use violate() instead.");
+        verdict.outcome = "denied";
+        verdict.message = message(text);
+      }
+    });
+    try {
+      var returned = rule.check(ctx);
+      if (returned && typeof returned.then === "function") {
+        throw new Error("Checks must be synchronous: they can't await anything.");
+      }
+    } catch (err) {
+      verdict = {
+        rule: rule.name,
+        outcome: "error",
+        severity: rule.severity,
+        message: String(err && err.message ? err.message : err)
+      };
+    }
+    return stringify(verdict);
+  }
+
+  function fixed(name, value) {
+    Object.defineProperty(globalThis, name, { value: value, writable: false, configurable: false, enumerable: false });
+  }
+  fixed("__threadifyModule", moduleRecord);
+  fixed("__threadifyRequire", requireModule);
+  fixed("__threadifyDescribe", describe);
+  fixed("__threadifyPrepare", prepare);
+  fixed("__threadifyRunRule", runRule);
+})();

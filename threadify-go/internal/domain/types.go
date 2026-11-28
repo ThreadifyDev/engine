@@ -20,6 +20,7 @@ type UpdateContractParams struct {
 	Description     string
 	ContentHash     string
 	LatestVersion   int
+	LiveVersion     *int
 	ExpectedVersion int
 	UpdatedAt       time.Time
 }
@@ -80,36 +81,8 @@ type GrantAccessParams struct {
 	RuntimeRole string
 	Permissions []string
 	InvitedBy   string
-	LuaRegistry LuaRegistry
 	ThreadData  *string
 	ThreadTTL   *int
-}
-
-type DebitParams struct {
-	BalanceKey        string
-	ChargedKey        string
-	PendingKey        string
-	StreamKey         string
-	Cost              int64
-	MinBalance        int64
-	TopupAmount       int64
-	MaxMonthly        int64
-	AllowTopup        bool
-	SpendEventID      string
-	TopupEventID      string
-	CompanyID         string
-	BillingCycleStart time.Time
-	OccurredAt        time.Time
-	SeedBalance       int64
-	SeedCharged       int64
-}
-
-type DebitResult struct {
-	NewBalance    int64
-	Allowed       int64
-	SpendStreamID string
-	TopupStreamID string
-	TopupApplied  int64
 }
 
 type NATSMessage struct {

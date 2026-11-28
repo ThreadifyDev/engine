@@ -192,16 +192,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
               await new Promise(resolve => setTimeout(resolve, 20));
             }
           },
-          previewDraft: async draft => {
-            const result = await api.previewContract({ source: draft.source });
-            controller.signal.throwIfAborted();
-            if (draftRef.current.revision === draft.revision) {
-              const next = { ...draftRef.current, preview: result };
-              draftRef.current = next;
-              setContractDraft(next);
-            }
-            return result;
-          },
         }, controller.signal);
         toolStatus(`client:${call.id}`, call.name, output && typeof output === 'object' && 'ok' in output && !output.ok ? 'failed' : 'completed');
         return output;

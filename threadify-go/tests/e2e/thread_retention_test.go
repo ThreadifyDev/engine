@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/archiver"
 	"github.com/threadify/engine/internal/retention"
@@ -25,18 +24,7 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 		defer cleanupCancel()
 		require.NoError(t, pg.Terminate(cleanupCtx))
 	})
-	vk, err := testenv.StartValkeyContainer(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cleanupCancel()
-		require.NoError(t, vk.Terminate(cleanupCtx))
-	})
 	require.NoError(t, pg.InitSchema(ctx))
-	options, err := redis.ParseURL(vk.URI)
-	require.NoError(t, err)
-	cache := redis.NewClient(options)
-	defer cache.Close()
 	now := time.Now().UTC().Truncate(time.Second)
 	old := now.Add(-31 * 24 * time.Hour)
 	recent := now.Add(-2 * 24 * time.Hour)
@@ -55,8 +43,6 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 	} {
 		_, err = pg.Pool.Exec(ctx, `INSERT INTO threads(id,company_id,status,created_at,updated_at,terminal_archived_at) VALUES($1,$2,$3,$4,$4,$4)`, row.id, row.company, row.status, row.updated)
 		require.NoError(t, err)
-		require.NoError(t, cache.Set(ctx, "thread:"+row.id, "cached", 0).Err())
-		require.NoError(t, cache.Set(ctx, "thread:"+row.id+":grant:invocation", "cached", 0).Err())
 	}
 	for _, id := range []string{"old-completed", "old-closed", "old-failed", "recent-completed", "old-active"} {
 		_, err = pg.Pool.Exec(ctx, `INSERT INTO thread_activities(thread_id,activity_type,actor,actor_service,payload) VALUES($1,'step_recorded','actor','service','{}')`, id)
@@ -81,9 +67,7 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 		{Data: map[string]string{"threadId": "late-completed", "companyId": "retention-a", "status": "completed", "completedAt": oldEventTime}},
 	})
 	require.NoError(t, err)
-	require.NoError(t, cache.Set(ctx, "thread:late-completed", "cached", 0).Err())
-	require.NoError(t, cache.Set(ctx, "thread:late-completed:grant:invocation", "cached", 0).Err())
-	disabled := retention.NewCleaner(pg.Pool, cache, "retention-a", zap.NewNop())
+	disabled := retention.NewCleaner(pg.Pool, "retention-a", zap.NewNop())
 	deleted, err := disabled.Sweep(ctx, now)
 	require.NoError(t, err)
 	require.Zero(t, deleted)
@@ -97,7 +81,7 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 	require.Equal(t, 30, company.ThreadRetentionDays)
 	_, err = pg.Pool.Exec(ctx, `UPDATE companies SET thread_retention_days=-1 WHERE id='retention-a'`)
 	require.Error(t, err)
-	cleaner := retention.NewCleaner(pg.Pool, cache, "retention-a", zap.NewNop())
+	cleaner := retention.NewCleaner(pg.Pool, "retention-a", zap.NewNop())
 	deleted, err = cleaner.Sweep(ctx, now)
 	require.NoError(t, err)
 	require.Equal(t, 4, deleted)
@@ -113,13 +97,11 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 			require.NoError(t, pg.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE "+map[string]string{"threads": "id", "thread_activities": "thread_id", "thread_refs": "thread_id", "thread_access": "thread_id", "thread_validations": "thread_id", "thread_step_states": "thread_id", "thread_notifications": "thread_id", "step_substeps": "thread_id"}[table]+"=$1", id).Scan(&count))
 			require.Zero(t, count, table)
 		}
-		require.EqualValues(t, 0, cache.Exists(ctx, "thread:"+id, "thread:"+id+":grant:invocation").Val())
 	}
 	for _, id := range []string{"recent-completed", "old-active", "late-completed"} {
 		var count int
 		require.NoError(t, pg.Pool.QueryRow(ctx, `SELECT count(*) FROM threads WHERE id=$1`, id).Scan(&count))
 		require.Equal(t, 1, count)
-		require.EqualValues(t, 2, cache.Exists(ctx, "thread:"+id, "thread:"+id+":grant:invocation").Val())
 	}
 	_, err = pg.Pool.Exec(ctx, `INSERT INTO threads(id,company_id,status,created_at,updated_at,terminal_archived_at)
 		VALUES('policy-disabled','retention-a','completed',$1,$1,$1)`, old)

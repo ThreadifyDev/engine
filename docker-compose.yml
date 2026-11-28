@@ -19,41 +19,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-  threadify-queue:
-    image: 'valkey/valkey:9.0.0'
-    ports:
-      - '6379:6379'
-    volumes:
-      - 'threadify-queue:/data'
-      - './config/valkey.conf:/etc/valkey/valkey.conf'
-    command:
-      - valkey-server
-      - /etc/valkey/valkey.conf
-    networks:
-      - threadify-network
-    restart: unless-stopped
-    healthcheck:
-      test:
-        - CMD
-        - valkey-cli
-        - '-a'
-        - '${FAST_STORAGE_PASSWORD:-threadify_secure_password}'
-        - ping
-      interval: 10s
-      timeout: 5s
-      retries: 5
-  # redis-commander:
-  #   image: 'ghcr.io/joeferner/redis-commander:latest'
-  #   container_name: redis-commander
-  #   ports:
-  #     - '8082:8081'
-  #   environment:
-  #     - 'REDIS_HOSTS=valkey:valkey:6379:0:thread0fy_server'
-  #   depends_on:
-  #     - threadify-queue
-  #   networks:
-  #     - threadify-network
-  #   restart: unless-stopped
   nats:
     image: 'nats:latest'
     container_name: threadify-nats
@@ -95,13 +60,11 @@ services:
   #   volumes:
   #     - './threadify-go/config:/app/config:ro'
   #   environment:
-  #     # Config defaults to Docker service names (threadify_storage, threadify-queue, nats)
+  #     # Config defaults to Docker service names (threadify_storage, nats)
   #     # Only override if needed
   #     JWT_SECRET: "${JWT_SECRET:-your-256-bit-secret-key-change-this-in-production-min-32-chars}"
   #   depends_on:
   #     threadify_storage:
-  #       condition: service_healthy
-  #     threadify-queue:
   #       condition: service_healthy
   #     nats:
   #       condition: service_healthy
@@ -146,8 +109,6 @@ services:
 
 volumes:
   threadify-pg16:
-    driver: local
-  threadify-queue:
     driver: local
   nats-data:
     driver: local

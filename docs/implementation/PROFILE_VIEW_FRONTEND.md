@@ -117,7 +117,7 @@ Backend:
 (cd threadify-go && go test ./internal/app)
 # Creates and drops a private test schema in the supplied local test database:
 (cd threadify-go/shared && THREADIFY_TEST_DATABASE_URL='<test-dsn>' go test ./repository -run '^TestProfileViewPostgres$' -count=1)
-# Uses disposable PostgreSQL/Valkey and a local Registry fixture:
+# Uses disposable PostgreSQL and a local Registry fixture:
 (cd threadify-go/tests && THREADIFY_E2E_BINARY='<built-engine>' go test ./e2e -run '^TestEmbeddedDashboard$' -count=1 -timeout=5m)
 ```
 

@@ -75,23 +75,6 @@ func run(configPath string, logger *zap.Logger) error {
 		return fmt.Errorf("init schema: %w", err)
 	}
 
-	valkeyClient, err := database.NewValkeyService(
-		cfg.Redis.URL,
-		cfg.Redis.PoolSize,
-		cfg.Redis.MinIdleConns,
-		cfg.Redis.MaxIdleConns,
-		cfg.Redis.MaxRetries,
-		cfg.Redis.DialTimeoutMs,
-		cfg.Redis.ReadTimeoutMs,
-		cfg.Redis.WriteTimeoutMs,
-		cfg.Redis.PoolTimeoutMs,
-		cfg.Redis.ConnMaxIdleTimeMs,
-	)
-	if err != nil {
-		return fmt.Errorf("connect valkey: %w", err)
-	}
-	defer valkeyClient.Close()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -106,13 +89,13 @@ func run(configPath string, logger *zap.Logger) error {
 		return fmt.Errorf("thread retention requires a bound company")
 	}
 
-	metricsRepo := postgresrepo.NewMetricsRepository(db.Pool, valkeyClient, logger)
+	metricsRepo := postgresrepo.NewMetricsRepository(db.Pool, logger)
 
 	runtime, natsConn, err := startNATSConsumers(ctx, cfg, db, metricsRepo, logger)
 	if err != nil {
 		return fmt.Errorf("start persistence: %w", err)
 	}
-	cleaner := retention.NewCleaner(db.Pool, valkeyClient.Client, companyID, logger)
+	cleaner := retention.NewCleaner(db.Pool, companyID, logger)
 	cleaner.Start()
 	// Cover startup failures as well as shutdown, checkpointing while NATS is open.
 	defer func() {

@@ -50,16 +50,13 @@ else:
         path.write_text(f"#!{sys.executable}\n" + script)
         path.chmod(0o755)
 
-    def release(self, target="linux_amd64", binary=True, checksum="valid", bundled=False):
+    def release(self, target="linux_amd64", binary=True, checksum="valid"):
         is_windows = target.startswith("windows")
-        name = f"threadify_1.2.3_{target}." + ("zip" if is_windows else "tar.gz")
+        name = f"threadify-engine_1.2.3_{target}." + ("zip" if is_windows else "tar.gz")
         archive = self.fixtures / name
         files = {"config/config.yaml": b"server:\n  port: 8081\n"}
         if binary:
-            files["threadify.exe" if is_windows else "threadify"] = b"verified test binary\n"
-        if bundled:
-            files["libexec/valkey-server"] = b"bundled test valkey\n"
-            files["libexec/VALKEY-LICENSES.txt"] = b"test notices\n"
+            files["threadify-engine.exe" if is_windows else "threadify-engine"] = b"verified test binary\n"
         if is_windows:
             with zipfile.ZipFile(archive, "w") as output:
                 for filename, data in files.items():
@@ -90,8 +87,8 @@ else:
     def test_latest_install_and_reinstall_preserve_configs(self):
         self.release()
         self.run_installer()
-        self.assertEqual((self.bin / "threadify").read_bytes(), b"verified test binary\n")
-        self.assertTrue(os.access(self.bin / "threadify", os.X_OK))
+        self.assertEqual((self.bin / "threadify-engine").read_bytes(), b"verified test binary\n")
+        self.assertTrue(os.access(self.bin / "threadify-engine", os.X_OK))
         self.assertFalse((self.config / "subscription.yaml").exists())
         (self.config / "config.yaml").write_text("existing operator settings")
         (self.config / "subscription.yaml").write_text("existing subscription")
@@ -100,18 +97,9 @@ else:
         self.assertEqual((self.config / "subscription.yaml").read_text(), "existing subscription")
         self.assertEqual(list(self.bin.glob(".threadify-install.*")), [])
 
-    def test_bundled_valkey_installed_with_notices(self):
-        self.release(bundled=True)
-        self.run_installer()
-        self.assertEqual((self.bin / "libexec/valkey-server").read_bytes(), b"bundled test valkey\n")
-        self.assertTrue(os.access(self.bin / "libexec/valkey-server", os.X_OK))
-        self.assertEqual((self.bin / "libexec/VALKEY-LICENSES.txt").read_bytes(), b"test notices\n")
-        self.run_installer()
-        self.assertEqual(list((self.bin / "libexec").glob(".threadify-install.*")), [])
-
     def test_platform_archive_selection(self):
-        for system, arch, target, binary in [("Darwin", "arm64", "darwin_arm64", "threadify"),
-                                              ("MINGW64_NT-10.0", "x86_64", "windows_amd64", "threadify.exe")]:
+        for system, arch, target, binary in [("Darwin", "arm64", "darwin_arm64", "threadify-engine"),
+                                              ("MINGW64_NT-10.0", "x86_64", "windows_amd64", "threadify-engine.exe")]:
             with self.subTest(target=target):
                 self.env.update(TEST_OS=system, TEST_ARCH=arch)
                 self.release(target)
@@ -126,12 +114,12 @@ else:
 
     def test_checksum_failure_preserves_existing_binary(self):
         self.bin.mkdir()
-        (self.bin / "threadify").write_text("old binary")
+        (self.bin / "threadify-engine").write_text("old binary")
         for mode in ["wrong", "missing", "duplicate"]:
             with self.subTest(mode=mode):
                 self.release(checksum=mode)
                 self.run_installer(success=False)
-                self.assertEqual((self.bin / "threadify").read_text(), "old binary")
+                self.assertEqual((self.bin / "threadify-engine").read_text(), "old binary")
                 self.assertFalse(self.config.exists())
 
     def test_download_failure_does_not_install(self):

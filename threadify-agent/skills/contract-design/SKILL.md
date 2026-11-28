@@ -1,50 +1,66 @@
 ---
 name: contract-design
-description: Create, revise, review, or explain a Threadify Gherkin contract using observed workflow evidence and the connected frontend editor.
+description: Create, revise, review, or explain a Threadify TypeScript code rulebook using observed workflow evidence and the connected frontend editor.
 ---
 
-# Threadify contract design
+# Threadify rulebook design
 
-1. Read `references/gherkin.md` for the exact supported language. Do not emit
-   arbitrary Gherkin, YAML, scenarios, expressions, or content-based branching.
-   Load `references/wait-for.md` only when the user asks about execution waits
-   or permission claims.
-2. For an existing thread/contract, recover its identity with get_page_context
-   or a typed search, then read it with get_thread/get_contract. Use
-   get_contract_graph to explain executable dependencies and transitions.
-   Do not silently choose an unrelated recent thread as the user's workflow.
-3. Propose owners and prerequisites from the user's intent and observed evidence.
+Rulebooks are TypeScript files in the user's repo, for example
+`threadify/rulebooks/refunds.rulebook.ts`. The Engine compiles and runs them in
+a sandbox.
+
+## Gathering evidence
+
+1. Call `get_page_context` first to recover the current page and draft revision.
+2. For an existing thread or rulebook, recover its identity with
+   `get_page_context` or a typed search, then read it with `get_thread` or
+   `get_contract`. Do not silently choose an unrelated recent thread as the
+   user's workflow. Load `references/wait-for.md` only when the user asks about
+   execution waits or permission claims.
+3. Propose rules and prerequisites from the user's intent and observed evidence.
    An observed sequence does not prove a strict transition. A field seen once
    does not establish that it is mandatory. Ask focused questions about unclear
-   owners, required steps, timing, or failure behavior before encoding those
-   decisions in a draft. Surface important assumptions.
-4. Describe each business step with `Step: "name"`, a declarative
-   `Description: "..."`, and one `Required context: "field"` or
-   `Optional context: "field"` line per registered field. Add `means "..."`
-   when a field's business meaning helps classification. Do not use
-   Given/When/And clauses inside new Step definitions. Give every defined step
-   one matching executable `Rule` with its owner. Required fields need evidence
-   or user intent; observed but nonessential fields should be optional.
-5. Use `Group: "name"` for two or more existing steps that may run in parallel.
-   Give every member its own Step definition and Rule. Include `Given parallel
-   steps are "a", "b"`; add `And all parallel steps must succeed` and a
-   combined duration only when those requirements are intended. Use explicit
-   prerequisites for any downstream step that must wait for group members.
-   An observed ordering alone does not justify a strict transition.
-6. Prefer successful prerequisites when unrelated work can intervene. If any
-   strict next-step clause is used, every permitted immediate edge must be listed.
-   For human approval, ask who may approve and whether one validated approval
-   can cover later invocations. Model the reviewer-owned approval as a Contract
-   step, then choose `must have succeeded` or `must succeed before each
-   invocation` accordingly. A Harnest prompt alone is not a Contract step;
-   the host must record an approved outcome under the authorized reviewer.
-7. Navigate to `contracts`, then call get_page_context to read the current
-   contract draft and revision. Then
-   open_contract_draft with the complete source and expected revision. Preserve
-   user edits; on conflict, read again before proposing a new draft.
-8. Call preview_contract_draft with the returned revision. Repair compiler errors
-   at most twice, without silently dropping requirements. Unsupported requirements
-   remain visible to the user. Only report validation success from the tool result.
-9. Summarize the rules and assumptions. The draft is not published; the user saves
-   it from the editor. If no frontend is connected, provide a fenced `gherkin`
-   draft without claiming to have opened or validated it.
+   prerequisites, timing, or failure behavior before encoding those decisions in
+   a draft. Surface important assumptions.
+
+## Authoring code rulebooks
+
+```ts
+import { rulebook, buildRule } from "@threadify/rules";
+
+export default rulebook("refunds", [
+  buildRule("Refund no more than paid", {
+    description: "A refund can't be bigger than the payment",
+    on: "issue_refund",            // or before: "ship_order", or atThreadEnd: true
+    severity: "critical",          // critical | major (default) | minor | warning | info
+    check({ thread, step, violate }) {
+      const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
+      if (Number(step.context.amount) > paid) violate(`Refund is more than the ${paid} paid`);
+    },
+  }),
+]);
+```
+
+- `on` runs when a step lands; `before` runs when a step asks to run and answers
+  `waitFor`; `atThreadEnd` runs when the thread ends.
+- `thread` has `steps` (oldest first), `step(name)` (latest), `stepsNamed(name)`,
+  `has(name)`, `succeeded(name)`, `refs`, `tags` and `status`. Each step has
+  `name`, `status`, `context`, `actor`, `service`, `at` (ISO time) and `retries`.
+- `violate(message, { severity, evidence })` records a violation. `deny(message)`
+  blocks the step and only works in `before` rules. A check that does neither passes.
+- Checks are synchronous and use only that thread data. There is no network,
+  environment, randomness or clock: `Date.now()` and `new Date()` throw, so use
+  step times (`new Date(step.at)`). The only import is `@threadify/rules`. Time
+  and memory are limited.
+- Context values can arrive as numbers or strings, so compare with `Number(...)`.
+- Keep one small rulebook per process. Check `step.actor` only for actor IDs the
+  user names.
+
+## Delivering the draft
+
+Navigate to `contracts` (the Rulebooks page), read the draft revision with
+`get_page_context`, and call `open_contract_draft` with the complete source and
+expected revision. Preserve user edits; on a revision conflict, read again
+before proposing a new draft. Tell the user to copy the file into their repo and
+upload it from there with the CLI; never say it was validated, saved or
+published. If no frontend is connected, provide a fenced `ts` rulebook instead.

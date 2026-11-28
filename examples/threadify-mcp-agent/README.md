@@ -110,14 +110,14 @@ OTLP ingestion in PostgreSQL. It exercises two Engine replicas and compares:
 - Custom span names, tool spans, and persisted trace IDs.
 
 Use the existing disposable binary-test settings (`THREADIFY_SMOKE_BINARY`,
-`THREADIFY_SMOKE_POSTGRES_URL`, `THREADIFY_SMOKE_MANAGED_VALKEY_BINARY`, and
-`THREADIFY_SMOKE_SDK_DIR`), then enable the agent test:
+`THREADIFY_SMOKE_POSTGRES_URL`, and `THREADIFY_SMOKE_SDK_DIR`), then run the
+multi-engine parity suite (`scripts/test-postgres-parity.sh`):
 
 ```sh
 export THREADIFY_HARNEST_TEST_PYTHON='<Python executable with this Harnest runtime>'
 export THREADIFY_HARNEST_EVIDENCE_DIR='<local output directory>'
 # From threadify-go:
-go test ./cmd/server -run '^TestTwoEnginesShareManagedValkey$' -count=1 -v
+bash scripts/test-postgres-parity.sh
 ```
 
 The test runner reads the existing sample agent's model settings from

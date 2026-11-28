@@ -4,10 +4,13 @@ from harnest.agent import client_tool
 
 @client_tool
 def open_contract_draft(source: str, expected_revision: int) -> dict[str, Any]:
-    """Open and populate the frontend contract editor with a local Gherkin draft. Does not save or publish.
+    """Open and populate the frontend rulebook draft editor. Does not save or publish.
+
+    The draft is a TypeScript code rulebook that the user copies into their repo and uploads
+    with the CLI.
 
     Args:
-        source: Complete Threadify Gherkin source beginning with Feature; use only supported clauses.
+        source: A complete TypeScript rulebook importing from "@threadify/rules" and exporting rulebook(...).
         expected_revision: Exact local draft revision from get_page_context; conflicts preserve newer user edits.
     """
     ...

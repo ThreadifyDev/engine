@@ -504,7 +504,7 @@ getThread does not return access control data:
 **Status:** NOT YET IMPLEMENTED
 
 **Next Steps:**
-1. Discuss data retrieval strategy (Valkey vs Postgres, hot/cold path)
+1. Discuss data retrieval strategy (live state vs archive path in PostgreSQL)
 2. Implement backend HTTP endpoints
 3. Add SDK methods to Thread.js
 4. Add permission filtering logic

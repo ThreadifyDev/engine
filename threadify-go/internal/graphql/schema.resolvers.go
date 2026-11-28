@@ -90,9 +90,8 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 	}
 	configHash := fmt.Sprintf("%x", sha256.Sum256(configBytes))
 
-	// Cache invalidation: We now rely on active cache invalidation in the Archiver (which deletes
-	// the entire Valkey hash for the profile when refs are added) combined with a 30m TTL.
-	// We no longer include LastActiveAt here to prevent field bloat inside the Valkey hash.
+	// Cache invalidation relies on active invalidation in the Archiver combined with a 30m TTL.
+	// We no longer include LastActiveAt here to prevent unbounded cache entry growth.
 	timeWindow := time.Now().Truncate(5 * time.Minute).Unix()
 	cacheVersion := fmt.Sprintf("metric_bindings_v1:%s:%d", configHash, timeWindow)
 
@@ -741,35 +740,8 @@ func (r *queryResolver) ContractGraph(ctx context.Context, name string, version 
 		zap.String("company_id", authContext.CompanyID),
 		zap.String("contract_name", name))
 
-	// Handle null version - default to 0 (latest version)
-	ver := 0
-	if version != nil {
-		ver = *version
-	}
-
-	r.logger.Info("Calling GetContractGraph",
-		zap.String("name", name),
-		zap.Int("version", ver),
-		zap.String("company_id", authContext.CompanyID))
-
-	// Use ContractValidationService to get contract graph with three-tier fallback
-	// version=0 will resolve to latest version automatically
-	graph, err := r.contractValidator.GetContractGraph(ctx, name, ver, authContext.CompanyID)
-	if err != nil {
-		r.logger.Error("GetContractGraph failed",
-			zap.String("name", name),
-			zap.Int("version", ver),
-			zap.String("company_id", authContext.CompanyID),
-			zap.Error(err))
-		return nil, apperrors.NewInternalError("Failed to load contract graph", err)
-	}
-
-	r.logger.Info("Contract graph loaded successfully",
-		zap.String("name", name),
-		zap.Int("version", ver))
-
-	// No additional access control needed - GetContractGraph now handles ownership validation
-	return graph, nil
+	// Code rulebooks do not compile to static Gherkin contract graphs.
+	return nil, service.ErrNotCodeRulebookGraph
 }
 
 // Can is the resolver for the can field.
@@ -1441,15 +1413,15 @@ func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName
 		return steps, nil
 	}
 
-	// Hot path: Try Valkey first with permission check
+	// Hot path: Try live step state store first with permission check
 	if r.accessRepo != nil {
 		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
 		if err == nil && permCheck != nil && permCheck.HasAccess {
 			steps, err := r.stepStateRepo.GetStepsWithPermissionCheck(ctx, obj.ID, ownerID, companyID, permCheck, stepName, idempotencyKey, status)
 			if err == nil {
 				// A filtered live-step query can use the archived row once it has
-				// caught up. Valkey supplies the newest status immediately; Postgres
-				// carries the richer timing, service, and context fields.
+				// caught up. Live state supplies the newest status immediately; archived rows
+				// carry the richer timing, service, and context fields.
 				if stepName != nil && idempotencyKey != nil && len(steps) == 1 {
 					archived, archivedErr := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status)
 					if archivedErr == nil && len(archived) == 1 && archived[0].Status == steps[0].Status &&
@@ -1486,7 +1458,7 @@ func (r *threadResolver) ValidationResults(ctx context.Context, obj *domain.Thre
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
 
-	// Hot path: Try Valkey first with permission check
+	// Hot path: Try live validation store first with permission check
 	if r.accessRepo != nil {
 		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
 		if err == nil && permCheck != nil && permCheck.HasAccess {

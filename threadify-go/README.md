@@ -1,9 +1,9 @@
 # Threadify Engine
 
-Threadify is a Go engine for contracts, threads, validation, real-time events, and
-activity history. The `threadify` executable can run the engine, embedded NATS
-JetStream, and PostgreSQL persistence workers together. PostgreSQL and Valkey
-remain external services.
+Threadify is a Go engine for TypeScript code rulebooks, threads, validation, real-time events, and
+activity history. The `threadify` executable runs the engine, embedded NATS
+JetStream, and PostgreSQL persistence workers together. PostgreSQL is the sole
+external database.
 
 The dashboard is embedded in release binaries and served at the Engine URL. CI
 builds its static assets before Go compilation. Fused Registry
@@ -42,7 +42,7 @@ make build
 ./bin/threadify --config /absolute/path/to/config.yaml
 ```
 
-The binary embeds RBAC definitions, Lua scripts, and the GraphQL schema. It does
+The binary embeds RBAC definitions and the GraphQL schema. It does
 not need a checkout or Node runtime at deployment. `--mode combined` is the
 normal single-process mode; `--mode engine` and `--mode writer` retain split
 operation with an external broker.
@@ -53,7 +53,7 @@ operation with an external broker.
 threadify-cli config set api-url https://threadify.example.com
 threadify-cli login
 threadify-cli whoami
-threadify-cli contracts create --file contract.feature
+threadify-cli rule sync ./threadify/rulebooks/refunds.rulebook.ts
 ```
 
 The management CLI lives in the separate `ThreadifyDev/cli` repository (local checkout: `../threadify-cli`). See [CLI.md](docs/CLI.md)
@@ -73,7 +73,7 @@ internal/archiver/   Persistence consumers and batching
 internal/database/   PostgreSQL schema initialization
 internal/graphql/    GraphQL schema, generated server, and resolvers
 internal/service/    Engine business logic
-internal/repository/ PostgreSQL and Valkey repositories
+internal/repository/ PostgreSQL and NATS repositories
 shared/              Shared module: authentication, billing, RBAC, configuration
 tests/               Integration test module
 ```
@@ -91,7 +91,7 @@ make test-engine
 make test-shared
 ```
 
-Some tests need PostgreSQL, Valkey, or NATS; see [tests/README.md](tests/README.md)
+Some tests need PostgreSQL or NATS; see [tests/README.md](tests/README.md)
 for the integration setup. Run `make help` for the existing API, archiver, Docker,
 and multi-architecture publishing targets.
 

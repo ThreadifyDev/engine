@@ -1,13 +1,11 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
-	"github.com/threadify/engine/pkg/validator"
 )
 
 const (
@@ -67,7 +65,7 @@ func TestContractHandler_GetAllContracts(t *testing.T) {
 }
 
 func TestContractHandler_CreateContract(t *testing.T) {
-	validSource := "Feature: test_contract\nVersion: 1"
+	validSource := `module.exports = { name: "test_contract", rules: [] };`
 
 	tests := []struct {
 		name       string
@@ -176,76 +174,6 @@ func TestContractHandler_GetContract(t *testing.T) {
 
 			w := DoRequest(t, r, http.MethodGet, "/contracts/"+tt.contractID, nil)
 			assert.Equal(t, tt.wantStatus, w.Code)
-		})
-	}
-}
-
-func TestContractHandler_PreviewContract(t *testing.T) {
-	validSource := "Feature: test_contract"
-
-	tests := []struct {
-		name        string
-		body        string
-		setupMock   func(d *MockedEngineHandlers)
-		wantStatus  int
-		wantValid   bool
-		wantWarning bool
-	}{
-		{
-			name: "success_valid",
-			body: validSource,
-			setupMock: func(d *MockedEngineHandlers) {
-				d.ContractSvc.EXPECT().
-					PreviewContract(gomock.Any(), "company", gomock.Any()).
-					Return(nil, nil, &validator.ValidationResult{IsValid: true}, nil)
-			},
-			wantStatus: http.StatusOK,
-			wantValid:  true,
-		},
-		{
-			name: "semantic_warning",
-			body: validSource,
-			setupMock: func(d *MockedEngineHandlers) {
-				d.ContractSvc.EXPECT().
-					PreviewContract(gomock.Any(), "company", gomock.Any()).
-					Return(nil, nil, &validator.ValidationResult{IsValid: true, Warnings: []string{"Possible semantic conflict"}}, nil)
-			},
-			wantStatus:  http.StatusOK,
-			wantValid:   true,
-			wantWarning: true,
-		},
-		{
-			name: "success_invalid_contract",
-			body: "bad-source",
-			setupMock: func(d *MockedEngineHandlers) {
-				d.ContractSvc.EXPECT().
-					PreviewContract(gomock.Any(), "company", gomock.Any()).
-					Return(nil, nil, &validator.ValidationResult{IsValid: false, Errors: []validator.ValidationError{{Message: "bad"}}}, nil)
-			},
-			wantStatus: http.StatusOK,
-			wantValid:  false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d := NewMockedEngineHandlers(t)
-			tt.setupMock(d)
-
-			h := NewContractHandler(d.ContractSvc, d.Logger)
-			r := SetupTestRouter()
-			r.POST("/preview", WithAuthContext(AuthIDs{UserID: "user", CompanyID: "company"}), h.PreviewContract)
-
-			w := DoRequest(t, r, http.MethodPost, "/preview", tt.body)
-			assert.Equal(t, tt.wantStatus, w.Code)
-
-			var resp struct {
-				Valid    bool     `json:"valid"`
-				Warnings []string `json:"warnings"`
-			}
-			json.Unmarshal(w.Body.Bytes(), &resp)
-			assert.Equal(t, tt.wantValid, resp.Valid)
-			assert.Equal(t, tt.wantWarning, len(resp.Warnings) > 0)
 		})
 	}
 }

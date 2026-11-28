@@ -7,7 +7,7 @@ import WorkspacePage from '~/components/WorkspacePage';
 const steps = [
   { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText },
   { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch },
-  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/developer', icon: Code2 },
+  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/settings?tab=api-keys', icon: Code2 },
 ];
 
 export default function Dashboard() {

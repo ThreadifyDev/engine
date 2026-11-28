@@ -67,9 +67,7 @@ type WebSocketHandler struct {
 	notificationConsumer domain.NotificationConsumer
 	notificationRouter   domain.NotificationRouter
 	planService          domain.PlanService
-	valkeyClient         domain.ValkeyClient
 	sessions             sync.Map
-	luaScriptManager     domain.LuaScriptManager
 	websocketConfig      *config.WebSocketConfig
 	logger               *zap.Logger
 	lifecycleMu          sync.Mutex
@@ -196,8 +194,6 @@ func NewWebSocketHandler(
 	notificationConsumer domain.NotificationConsumer,
 	notificationRouter domain.NotificationRouter,
 	planService domain.PlanService,
-	valkeyClient domain.ValkeyClient,
-	luaScriptManager domain.LuaScriptManager,
 	websocketConfig *config.WebSocketConfig,
 	logger *zap.Logger,
 ) *WebSocketHandler {
@@ -216,8 +212,6 @@ func NewWebSocketHandler(
 		notificationConsumer: notificationConsumer,
 		notificationRouter:   notificationRouter,
 		planService:          planService,
-		valkeyClient:         valkeyClient,
-		luaScriptManager:     luaScriptManager,
 		websocketConfig:      websocketConfig,
 		logger:               logger,
 	}

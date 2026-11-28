@@ -1,8 +1,6 @@
 package dto
 
-import "github.com/threadify/engine/pkg/contractcontent"
-
-// ContractGraphDTO represents the DAG structure of a contract for JSON serialization
+// ContractGraphDTO represents the graph structure for JSON serialization
 type ContractGraphDTO struct {
 	SemanticsVersion   int                 `json:"semantics_version,omitempty"`
 	Graph              GraphDTO            `json:"graph"`
@@ -22,23 +20,21 @@ type GraphDTO struct {
 
 // GraphNode represents a step or parallel group in the workflow
 type GraphNode struct {
-	ID              string                         `json:"id"`
-	Description     string                         `json:"description,omitempty"`
-	Owner           string                         `json:"owner,omitempty"`
-	Role            string                         `json:"role,omitempty"`
-	Type            string                         `json:"type"`
-	Mode            string                         `json:"mode,omitempty"`
-	Required        bool                           `json:"required"`
-	FreshDependsOn  []string                       `json:"fresh_depends_on,omitempty"`
-	DependsOn       []string                       `json:"depends_on,omitempty"`
-	Next            []string                       `json:"next,omitempty"`
-	Steps           []string                       `json:"steps,omitempty"`
-	Timeout         string                         `json:"timeout,omitempty"`
-	MaxDuration     string                         `json:"max_duration,omitempty"`
-	BusinessContext *BusinessContext               `json:"business_context,omitempty"`
-	ContentRules    []contractcontent.Rule         `json:"content_rules,omitempty"`
-	SemanticRules   []contractcontent.SemanticRule `json:"semantic_rules,omitempty"`
-	ParentGroup     string                         `json:"parent_group,omitempty"`
+	ID              string           `json:"id"`
+	Description     string           `json:"description,omitempty"`
+	Owner           string           `json:"owner,omitempty"`
+	Role            string           `json:"role,omitempty"`
+	Type            string           `json:"type"`
+	Mode            string           `json:"mode,omitempty"`
+	Required        bool             `json:"required"`
+	FreshDependsOn  []string         `json:"fresh_depends_on,omitempty"`
+	DependsOn       []string         `json:"depends_on,omitempty"`
+	Next            []string         `json:"next,omitempty"`
+	Steps           []string         `json:"steps,omitempty"`
+	Timeout         string           `json:"timeout,omitempty"`
+	MaxDuration     string           `json:"max_duration,omitempty"`
+	BusinessContext *BusinessContext `json:"business_context,omitempty"`
+	ParentGroup     string           `json:"parent_group,omitempty"`
 }
 
 // BusinessContext represents the required and optional fields for a step

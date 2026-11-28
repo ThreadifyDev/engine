@@ -14,11 +14,10 @@ set `THREADIFY_API_KEY` in the process environment. Avoid passing keys as
 command arguments.
 
 ```sh
-threadify-cli contracts preview --file contract.feature
-threadify-cli contracts create --file contract.feature
+threadify-cli rule sync ./threadify/rulebooks/refunds.rulebook.ts
+threadify-cli rule pull refunds
 threadify-cli contracts list
 threadify-cli contracts get --id CONTRACT_ID
-threadify-cli contracts update --id CONTRACT_ID --file contract-v2.feature
 threadify-cli threads list --status active
 threadify-cli threads get --id THREAD_ID
 threadify-cli profiles list --type Customers

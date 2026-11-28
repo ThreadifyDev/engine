@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/redis/go-redis/v9"
 	"io"
 	"net/http"
 	"os/exec"
@@ -23,7 +22,7 @@ import (
 )
 
 // Runs within the disposable binary fixture, also through the two-replica proxy.
-func prepareOTelCorrelationSmoke(t *testing.T, url, key, valkeyAddr string, pool *pgxpool.Pool) func() {
+func prepareOTelCorrelationSmoke(t *testing.T, url, key string, pool *pgxpool.Pool) func() {
 	t.Helper()
 	ref := "correlation-" + uuid.NewString()
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -151,14 +150,12 @@ func prepareOTelCorrelationSmoke(t *testing.T, url, key, valkeyAddr string, pool
 	t.Logf("live OTEL SDK: %s", output)
 	verify(15)
 	runHarnestCorrelationSmoke(t, url, key, threadID, pool)
-	// Simulate expiry of only this reference mapping in the disposable Valkey.
-	cache := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	// Simulate expiry of only this reference mapping in the correlation table.
 	digest := sha256.Sum256([]byte(ref))
-	cacheKey := fmt.Sprintf("otel:trace:8bf9099d-2ff9-4d88-a2eb-acb114679909:ref:%x", digest)
-	if err := cache.Del(context.Background(), cacheKey).Err(); err != nil {
+	corrID := fmt.Sprintf("ref:%x", digest)
+	if _, err := pool.Exec(context.Background(), `DELETE FROM otel_trace_correlations WHERE company_id = $1 AND trace_id = $2`, "8bf9099d-2ff9-4d88-a2eb-acb114679909", corrID); err != nil {
 		t.Fatal(err)
 	}
-	cache.Close()
 	return func() {
 		send(30, "", "", 0)
 		send(1, "", "", 0)

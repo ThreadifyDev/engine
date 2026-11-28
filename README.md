@@ -14,9 +14,9 @@ customer, partner and agent.
 - **Watch every player.** Record steps from your services with the JavaScript,
   Python or Go SDK, send the OpenTelemetry traces you already produce, capture
   actions from your web app, or invite a partner into the same thread.
-- **Know the rules.** Write a contract in plain sentences: which steps a process
-  needs, in what order, who may perform them and what data they must carry.
-  Every step is checked against it, the same way every time.
+- **Know the rules.** Write rulebooks in TypeScript (`@threadify/rules`): which
+  steps a process needs, in what order, what data they must carry, and what must
+  succeed before acting. Every step is checked against them, the same way every time.
 - **Stop the foul.** Before an action you can't undo, your code asks Threadify
   and only continues if the contract allows it. Agents can ask what they're
   allowed to do next, and human approvals are part of the contract.
@@ -33,8 +33,8 @@ tells you when something breaks.
 ## Run the Engine
 
 The Engine is one process that serves the dashboard, the SDK and OpenTelemetry
-endpoints, and the GraphQL and MCP APIs. Bring PostgreSQL; on Linux and macOS
-the Engine starts its own Valkey and NATS.
+endpoints, and the GraphQL and MCP APIs. Bring PostgreSQL; the Engine starts
+its own embedded NATS broker and keeps live state in PostgreSQL.
 
 ### 1. Get a license
 
@@ -93,7 +93,7 @@ threadify --config "${XDG_CONFIG_HOME:-$HOME/.config}/threadify/config.yaml"
 Open `http://localhost:8081`, sign in, and create an API key. Point an SDK at that
 address, or send OTLP/HTTP traces to `/v1/traces`.
 
-For Docker, HTTPS, replicas and external Valkey or NATS, see
+For Docker, HTTPS, replicas and external NATS, see
 [Run the Engine](https://docs.threadify.dev/self-hosting).
 
 ## Next steps

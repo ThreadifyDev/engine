@@ -446,36 +446,8 @@ class ApiClient {
     return this.request(endpoint);
   }
 
-  async createContract(data: { name: string; source: string }): Promise<any> {
-    return this.request('/contracts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: data.source,
-    });
-  }
-
-  async previewContract(data: { source: string }): Promise<any> {
-    return this.request('/contracts/preview', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-      body: data.source,
-    });
-  }
-
   async getContract(id: string): Promise<any> {
     return this.request(`/contracts/${id}`);
-  }
-
-  async updateContract(id: string, data: { source: string }): Promise<any> {
-    return this.request(`/contracts/${id}`, {
-      method: 'PUT',
-      body: data.source,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-    });
   }
 
   async deleteContract(id: string): Promise<any> {
@@ -490,6 +462,39 @@ class ApiClient {
 
   async getContractVersion(id: string, version: string): Promise<any> {
     return this.request(`/contracts/${id}/versions/${version}`);
+  }
+
+  /** Map and score the paths a set of threads took (nothing is saved). */
+  async generateRulebookPaths(body: unknown): Promise<unknown> {
+    return this.request('/rulebooks/generate/paths', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Draft a rulebook from the paths marked right, backtested on the same threads (nothing is saved). */
+  async generateRulebookDraft(body: unknown): Promise<unknown> {
+    return this.request('/rulebooks/generate/draft', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
+  async syncRulebook(body: { source: string; compiled: string; origin: string }): Promise<unknown> {
+    return this.request('/rulebooks/sync', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** A rulebook's versions with their status, plus which rulebooks import it. */
+  async getRulebookVersions(name: string): Promise<unknown> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/versions`);
+  }
+
+  /** A rulebook by name (its latest version and contract). */
+  async getRulebook(name: string): Promise<unknown> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}`);
+  }
+
+  /** Move a version to testing, live or archived. */
+  async setRulebookVersionStatus(name: string, version: number, status: string): Promise<unknown> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/versions/${version}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    });
   }
 
   async deleteContractVersion(id: string, version: string): Promise<any> {

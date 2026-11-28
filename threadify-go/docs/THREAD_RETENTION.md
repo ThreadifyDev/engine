@@ -13,7 +13,7 @@ failed threads whose terminal state was archived before the configured period.
 For threads archived before this field existed, the Engine uses `updated_at`.
 Active threads remain. Deleting a thread also
 removes its archived activities, access grants, references, step states,
-validation results, notifications, substeps, and Valkey keys. A compact
+validation results, notifications, substeps, and live-state rows. A compact
 tombstone prevents delayed archival events from restoring deleted history.
 
 Turning retention off stops future deletions; it does not restore threads that

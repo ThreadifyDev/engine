@@ -29,9 +29,8 @@ page context, or model messages. The browser does not handle bearer tokens.
 | `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
-| `open_contract_draft` | Place Gherkin into the visible contract editor, requiring the latest draft revision. |
-| `preview_contract_draft` | Run the existing Engine compiler preview and show its diagnostics. |
-| `list_contracts`, `get_contract`, `get_contract_graph` | Read contract source, versions, and the authored graph. |
+| `open_contract_draft` | Place a TypeScript rulebook into the visible draft editor, requiring the latest draft revision. |
+| `list_contracts`, `get_contract` | Read rulebook source and versions. |
 | `search_threads`, `get_oldest_thread`, `get_thread`, `get_contract_violations` | Inspect observed execution and validation failures. |
 | `list_entity_profile_types`, `list_entity_profiles`, `get_entity_profile` | Discover profile types and inspect entities. |
 | `get_developer_reference` | Read current public SDK and CLI guides from fixed official source paths for language-specific code and commands. |
@@ -56,10 +55,11 @@ the mock Engine allows deletion. The mock does not record a Contract approval
 step or grant a `waitFor` claim, so this demo must not be read as a test of
 Contract-driven approval. See [Contract decisions](../threadify-go/docs/DECISION_APIS.md#contract-driven-human-approval).
 
-Contract design uses the Engine's supported Gherkin syntax and a bounded preview
-repair loop. Trace ingestion filters can be explained and their settings opened;
-field extraction authoring remains a future capability. There is no WebMCP adapter
-yet; it can later expose these same frontend handlers.
+Rulebook design drafts TypeScript `@threadify/rules` rulebooks for the user to
+copy into their repository and upload via CLI. Trace ingestion filters can be
+explained and their settings opened; field extraction authoring remains a future
+capability. There is no WebMCP adapter yet; it can later expose these same
+frontend handlers.
 
 ## Configuration and startup
 
@@ -211,7 +211,7 @@ harnest serve threadify-agent --port 8090 --reload
 ```
 
 The server listens on port 8090. Sign into Threadify and open **Ask Agent**. Try
-“List my contracts” or “Help me create a Gherkin contract for a refund workflow.”
+“List my rulebooks” or “Help me create a TypeScript rulebook for a refund workflow.”
 The frontend requires no provider key or separate agent login.
 
 ## Build the bundled artifact and native runtime
@@ -278,8 +278,8 @@ synthetic Engine identity responses and an isolated SDK websocket, verifying ten
 separation and revoked sessions without calling a model or a live Engine.
 
 Live browser verification on 2026-09-22 passed with `ollama_chat/qwen3.5:cloud`:
-contract listing/source/graph, profile type/entity listing and profile reads,
-frontend navigation, page context, opening a Gherkin draft, and compiler preview.
+rulebook listing/source, profile type/entity listing and profile reads,
+frontend navigation, page context, and opening a rulebook draft.
 The draft was left unsaved. Harnest 0.20's media walker rejects array-valued JSON
 Schema `type` fields; affected tool results use lossless JSON text in `data_json`
 to preserve the data without changing the managed runtime.

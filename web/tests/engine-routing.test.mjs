@@ -30,8 +30,7 @@ test('all dashboard clients use Engine management routes even with an old Web AP
   try {
     await graphql.getThread('thread-1');
     await api.getAllContracts({ search: 'support' });
-    await api.createContract({ name: 'support', source: 'Feature: support' });
-    await api.previewContract({ source: 'Feature: support' });
+    await api.getRulebookVersions('support');
     await api.getUserProfile();
     await api.listServiceAccounts();
     await api.listEngineUsers();
@@ -44,8 +43,7 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     assert.deepEqual(calls.map(call => call.url), [
       'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/v1/contracts?search=support',
-      'http://127.0.0.1:8083/v1/contracts',
-      'http://127.0.0.1:8083/v1/contracts/preview',
+      'http://127.0.0.1:8083/v1/rulebooks/support/versions',
       'http://127.0.0.1:8083/v1/user/profile',
       'http://127.0.0.1:8083/v1/service-accounts',
       'http://127.0.0.1:8083/v1/users',
@@ -61,17 +59,15 @@ test('all dashboard clients use Engine management routes even with an old Web AP
       assert.equal(call.headers['X-Threadify-CSRF'], 'csrf-proof');
       assert.equal(call.credentials, 'include');
     }
-    assert.equal(calls[2].body, 'Feature: support');
-    assert.equal(calls[2].headers['Content-Type'], 'text/plain');
-    assert.equal(calls[7].method, 'POST');
-    assert.deepEqual(JSON.parse(calls[7].body), { email: 'member@example.test', full_name: 'Member', role: 'member' });
-    assert.equal(calls[8].method, 'PATCH');
-    assert.deepEqual(JSON.parse(calls[8].body), { status: 'suspended' });
-    assert.equal(calls[10].method, 'PUT');
-    assert.deepEqual(JSON.parse(calls[10].body), { public_url: 'https://threadify.example.test' });
-    assert.equal(calls[11].method, 'DELETE');
-    assert.equal(calls[12].method, 'PUT');
-    assert.deepEqual(JSON.parse(calls[12].body), { thread_retention_days: 30 });
+    assert.equal(calls[6].method, 'POST');
+    assert.deepEqual(JSON.parse(calls[6].body), { email: 'member@example.test', full_name: 'Member', role: 'member' });
+    assert.equal(calls[7].method, 'PATCH');
+    assert.deepEqual(JSON.parse(calls[7].body), { status: 'suspended' });
+    assert.equal(calls[9].method, 'PUT');
+    assert.deepEqual(JSON.parse(calls[9].body), { public_url: 'https://threadify.example.test' });
+    assert.equal(calls[10].method, 'DELETE');
+    assert.equal(calls[11].method, 'PUT');
+    assert.deepEqual(JSON.parse(calls[11].body), { thread_retention_days: 30 });
     // Changing runtime configuration must affect existing client instances.
     window.__ENV__.ENGINE_URL = 'https://engine.example.test';
     await api.getContract('contract-1');

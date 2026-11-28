@@ -30,8 +30,6 @@ type MockedEngineHandlers struct {
 	NotificationConsumer *enginemocks.MockNotificationConsumer
 	NotificationRouter   *enginemocks.MockNotificationRouter
 	PlanSvc              *enginemocks.MockPlanService
-	ValkeyClient         *enginemocks.MockValkeyClient
-	LuaScriptManager     *enginemocks.MockLuaScriptManager
 	WebhookProvider      *enginemocks.MockWebhookProvider
 	BillingWebhookSvc    *enginemocks.MockBillingWebhookService
 
@@ -53,8 +51,6 @@ func NewMockedEngineHandlers(t *testing.T) *MockedEngineHandlers {
 		NotificationConsumer: enginemocks.NewMockNotificationConsumer(ctrl),
 		NotificationRouter:   enginemocks.NewMockNotificationRouter(ctrl),
 		PlanSvc:              enginemocks.NewMockPlanService(ctrl),
-		ValkeyClient:         enginemocks.NewMockValkeyClient(ctrl),
-		LuaScriptManager:     enginemocks.NewMockLuaScriptManager(ctrl),
 		WebhookProvider:      enginemocks.NewMockWebhookProvider(ctrl),
 		BillingWebhookSvc:    enginemocks.NewMockBillingWebhookService(ctrl),
 

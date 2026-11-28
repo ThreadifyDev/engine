@@ -1,9 +1,8 @@
 # Self-hosting Threadify
 
 `threadify` runs the engine, an embedded NATS JetStream broker, and PostgreSQL
-persistence workers in one process. Linux/macOS releases also start a bundled
-Valkey child process. PostgreSQL remains external. Windows connects to an external
-Valkey server. See [managed and shared Valkey](docs/MANAGED_VALKEY.md).
+persistence workers in one process. PostgreSQL holds both live run state and
+durable history; no Redis or Valkey server is required.
 The dashboard is embedded in release binaries and served on the Engine port.
 Fused Registry provisions
 the licensed account and supplies Threadify bandwidth, rate, and entity-profile
@@ -54,12 +53,7 @@ hash-chain secret. Start using the command printed by the installer, normally:
 
 Embedded NATS data defaults to `data/jetstream` beside the executable. Set an
 absolute `nats.store_dir` in YAML if you want a separate persistent data location.
-The Linux/macOS installer also installs `libexec/valkey-server` beside the Engine.
-Managed Valkey data defaults to `data/valkey`; an absolute `redis.store_dir` can
-select a persistent volume. External Redis/Valkey uses `redis.url` (or `REDIS_URL`),
-for example `rediss://default:ENCODED_PASSWORD@redis.example.com:6379/0`.
-The old separate `redis.host`, `port`, `password`, and `db` fields are rejected;
-replace them before upgrading. Open `http://localhost:8081` to use the bundled dashboard.
+Open `http://localhost:8081` to use the bundled dashboard.
 
 ## Manage an Engine from the CLI
 
@@ -68,7 +62,7 @@ Install the separate `threadify-cli` client from `ThreadifyDev/cli` for login an
 ```sh
 threadify-cli config set api-url https://threadify.example.com
 threadify-cli login
-threadify-cli contracts create --file contract.feature
+threadify-cli rule sync ./threadify/rulebooks/refunds.rulebook.ts
 threadify-cli profile-types create --file customers.yaml
 ```
 
@@ -120,8 +114,8 @@ For local source/Docker builds, prepare assets using [the dashboard instructions
 
 Engine pull requests run the shared and engine unit suites, release-version
 script and installer tests, GoReleaser validation, and compiled-binary E2E tests against
-throwaway PostgreSQL and Valkey containers. The E2E suite includes entity
-profiles, contract creation and use, OTLP ingestion/completion, recorded trace
+throwaway PostgreSQL containers. The E2E suite includes entity
+profiles, rulebook creation and use, OTLP ingestion/completion, recorded trace
 timestamps, and hash verification.
 
 Validation and publishing share a Go module/build cache through
@@ -129,7 +123,7 @@ Validation and publishing share a Go module/build cache through
 to previous compatible entries. Both jobs use `CGO_ENABLED=0` and `-trimpath`, so
 publishing can reuse compiled packages while linking the final release metadata.
 All three archives and the Docker wrapper are still built and checked. Disposable
-E2E scenarios run up to three at a time, each with its own database, Valkey, broker,
+E2E scenarios run up to three at a time, each with its own database, broker,
 and Engine. Runs against an existing instance remain sequential. README-only
 changes do not trigger releases; changes to packaged guides still do.
 
@@ -158,7 +152,7 @@ and source commit without connecting to services.
 The workflow also publishes `ghcr.io/threadifydev/engine:vVERSION`
 and `:latest`. This Linux AMD64 image wraps the exact Linux release executable;
 `Dockerfile.goreleaser` does not compile it again. It runs as UID 65532, exposes
-port 8081, and stores NATS in `/data/jetstream` and Valkey in `/data/valkey` on a persistent
+port 8081, and stores NATS in `/data/jetstream` on a persistent
 `/data` volume. Mount reviewed configuration at `/app/config` and supply the
 same environment variables as a native deployment. PostgreSQL remains external.
 
@@ -188,12 +182,11 @@ Build with the Go version declared in `go.mod` (currently Go 1.26):
 ```sh
 cd threadify-go
 make build
-sh scripts/build-valkey.sh bin/libexec
 ```
 
 The output is `bin/threadify`. GraphQL generation is an explicit development step
 (`make generate-graphql`); a release build uses the checked-in generated code.
-RBAC definitions, Lua scripts, and the GraphQL schema are embedded in the binary.
+RBAC definitions and the GraphQL schema are embedded in the binary.
 No Go toolchain, source checkout, or Node runtime is needed on the target host.
 
 Create a deployment directory and copy the configuration template into it:
@@ -201,7 +194,6 @@ Create a deployment directory and copy the configuration template into it:
 ```sh
 mkdir -p "$HOME/threadify/config" "$HOME/threadify/data/jetstream"
 cp bin/threadify "$HOME/threadify/threadify"
-cp -R bin/libexec "$HOME/threadify/libexec"
 cp config/config.selfhost.yaml "$HOME/threadify/config/config.yaml"
 ```
 
@@ -211,9 +203,8 @@ Edit the deployed configuration before starting:
   `data/jetstream` beside its resolved executable, independent of the working
   directory. The directory is created at startup and must be writable by the
   service user. An explicit absolute `nats.store_dir` overrides this location.
-- Set `POSTGRES_URL`. Valkey requires no configuration for a new Linux/macOS
-  deployment. Existing Redis connection fields must be replaced with `redis.url`
-  pointing to the same server. See [sharing and migration](docs/MANAGED_VALKEY.md).
+- Set `POSTGRES_URL`. Live thread state, execution waits, and durable history
+  are stored in PostgreSQL; no Redis or Valkey server is required.
 - Set `THREADIFY_BROWSER_ORIGIN` to the exact public UI origin (for example,
   `https://threadify.example.com`). Browser sign-in uses Fused Registry identity;
   Supabase and JWKS settings are no longer required. See [browser authentication](docs/BROWSER_AUTH.md).
@@ -304,13 +295,12 @@ writes. Monitor free disk, stream bytes, pending acknowledgements, database erro
 and publisher errors; size capacity for your expected outage window. A full broker
 or disk makes archival publication fail and requires recovery before normal
 persistence can resume. Do not treat the queue as an unlimited backup or assume
-all engine operations are a transaction spanning Valkey, JetStream, and PostgreSQL.
+all engine operations are a single transaction spanning JetStream and PostgreSQL.
 
 Use normal SIGTERM/SIGINT shutdown and allow the configured service/container stop
 grace period to cover draining. Unacknowledged work remains in JetStream for
 redelivery after restart. Retain and back up the broker volume alongside the
-PostgreSQL database and the hash-chain secret history. Valkey still contains live
-engine state and should be configured for the recovery guarantees you require.
+PostgreSQL database and the hash-chain secret history.
 
 ## Upgrading an existing engine and writer deployment
 
@@ -330,7 +320,7 @@ For a move to a fresh embedded broker:
    and configuration for recovery; do not copy raw JetStream files into a live
    embedded store or delete the old store as part of rollout.
 4. Start the combined binary with a new, empty, persistent embedded store and the
-   same PostgreSQL/Valkey connections, then verify health and persistence before
+   same PostgreSQL connection, then verify health and persistence before
    reopening traffic.
 
 If any old queue cannot drain, keep the old writer/broker available and resolve
@@ -401,14 +391,13 @@ include real embedded JetStream restart/replay and storage-capacity checks.
 The opt-in executable smoke test launches the compiled binary from a temporary
 folder, provisions isolated test identities, creates threads over WebSockets,
 shuts down with a connection open, restarts, and checks the PostgreSQL rows.
-Use disposable PostgreSQL and Valkey instances only (the test initializes schema
+Use a disposable PostgreSQL instance only (the test initializes schema
 and writes test records):
 
 ```sh
 make build
 THREADIFY_SMOKE_BINARY="$PWD/bin/threadify" \
 THREADIFY_SMOKE_POSTGRES_URL='postgres://test:test@localhost:5432/threadify_test?sslmode=disable' \
-THREADIFY_SMOKE_VALKEY_ADDR='localhost:6379' \
 go test ./cmd/server -run TestStandaloneBinaryPersistenceAndRestart -v -count=1
 ```
 

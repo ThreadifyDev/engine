@@ -18,24 +18,19 @@ type contractInputMatch struct {
 	exact          bool
 }
 
-// matchContractInput shares version-pinned input mappings and advisory Jev
-// matching across capture sources. Only an authored mapping records a new name
-// as a contract step; semantic matches remain evidence for review.
+// matchContractInput shares version-pinned input mappings across capture
+// sources. Only an authored mapping records a captured UI action as a mapped step.
 func (s *ThreadService) matchContractInput(ctx context.Context, thread *domain.Thread, name string) (contractInputMatch, error) {
 	result := contractInputMatch{classification: "substep"}
 	version := 0
 	if thread.ContractVersion != nil {
 		version = *thread.ContractVersion
-	} else {
-		contract, err := s.contractValidator.GetContractByNameAndCompany(ctx, thread.ContractName, thread.CompanyID)
-		if err != nil || contract == nil {
-			return result, errors.New("contract unavailable")
+	} else if s.codeRulebooks != nil {
+		resolved, _, err := s.codeRulebooks.Resolve(ctx, thread.ContractName, 0, thread.CompanyID)
+		if err != nil {
+			return result, errors.New("rulebook unavailable")
 		}
-		version = contract.LatestVersion
-	}
-	graph, err := s.contractValidator.GetContractGraph(ctx, thread.ContractName, version, thread.CompanyID)
-	if err != nil || graph == nil {
-		return result, errors.New("contract unavailable")
+		version = resolved
 	}
 	if s.browserActionMappings != nil {
 		settings, err := s.browserActionMappings.Load(ctx, thread.CompanyID)
@@ -44,22 +39,8 @@ func (s *ThreadService) matchContractInput(ctx context.Context, thread *domain.T
 		}
 		if rule, ok := actionmapping.Match(settings.Rules, thread.ContractName, version, name); ok {
 			result.step = rule.Step
-			if node, exists := graph.Graph.Nodes[rule.Step]; exists && node.Type != "parallel_group" {
-				result.classification = "mapped_step"
-			} else {
-				result.classification = "mapping_rejected"
-				result.message = "mapped step is not in this thread's contract version"
-			}
+			result.classification = "mapped_step"
 			return result, nil
-		}
-	}
-	if node, ok := graph.Graph.Nodes[name]; ok && node.Type != "parallel_group" {
-		result.classification, result.step, result.exact = "step_candidate", name, true
-	} else if s.browserClassifier != nil {
-		if candidate, err := s.browserClassifier.MatchAction(ctx, name, contractActions(graph)); err == nil {
-			if node, ok := graph.Graph.Nodes[candidate]; ok && node.Type != "parallel_group" {
-				result.classification, result.step = "step_candidate", candidate
-			}
 		}
 	}
 	return result, nil

@@ -235,8 +235,6 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 				d.NotificationConsumer,
 				nRouter,
 				d.PlanSvc,
-				d.ValkeyClient,
-				d.LuaScriptManager,
 				&config.WebSocketConfig{},
 				d.Logger,
 			)
@@ -307,8 +305,6 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 				d.NotificationConsumer,
 				d.NotificationRouter,
 				d.PlanSvc,
-				d.ValkeyClient,
-				d.LuaScriptManager,
 				&config.WebSocketConfig{},
 				d.Logger,
 			)
@@ -346,7 +342,7 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 			assert.Equal(t, "worker-service", cmd.ServiceName)
 			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StatusSuccess, ThreadID: testThreadID, ThreadKey: "session-1", Label: "Original", ContractName: "agent", ContractVersion: &version, Refs: map[string]string{"customerId": "customer"}}
 		})
-	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, d.ValkeyClient, d.LuaScriptManager, &config.WebSocketConfig{}, d.Logger)
+	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
 	session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
 	msg := map[string]interface{}{"action": "thread", "threadKey": "session-1", "serviceName": "worker-service", "requestId": "request-1"}
 	raw, err := json.Marshal(msg)

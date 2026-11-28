@@ -2,10 +2,14 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	shareddomain "threadify-go/shared/domain"
 )
+
+// ErrThreadTerminal indicates a thread has already reached a terminal state.
+var ErrThreadTerminal = errors.New("thread already terminal")
 
 //go:generate mockgen -package=enginemocks -destination=../service/mocks/engine/repository_mocks.go -source=repository.go
 
@@ -58,126 +62,6 @@ type BillingRepository interface {
 	MarkSnapshotFailedByInvoiceID(ctx context.Context, externalInvoiceID string) error
 }
 
-// ValkeyStringClient covers plain key-value operations.
-type ValkeyStringClient interface {
-	Set(ctx context.Context, key, value string, ttl time.Duration) error
-	// SetNX sets key only if it does not already exist.
-	SetNX(ctx context.Context, key string, value interface{}, ttl time.Duration) (bool, error)
-	Get(ctx context.Context, key string) (string, error)
-	Exists(ctx context.Context, key string) (bool, error)
-	Keys(ctx context.Context, pattern string) ([]string, error)
-	MGet(ctx context.Context, keys ...string) (map[string]string, error)
-	Expire(ctx context.Context, key string, ttl time.Duration) error
-	Del(ctx context.Context, keys ...string) error
-	TTL(ctx context.Context, key string) (time.Duration, error)
-}
-
-// ValkeyHashClient covers hash (HSet/HGet/…) operations.
-type ValkeyHashClient interface {
-	HSet(ctx context.Context, key string, values ...interface{}) error
-	HGet(ctx context.Context, key, field string) (string, error)
-	HGetAll(ctx context.Context, key string) (map[string]string, error)
-	HDel(ctx context.Context, key string, fields ...string) error
-}
-
-type ValkeySortedSetClient interface {
-	ZAdd(ctx context.Context, key string, score float64, member string) error
-	ZCard(ctx context.Context, key string) (int64, error)
-	ZRange(ctx context.Context, key string, start, stop int64) ([]string, error)
-}
-
-type ValkeySetClient interface {
-	SAdd(ctx context.Context, key string, members ...interface{}) error
-	SMembers(ctx context.Context, key string) ([]string, error)
-	SRem(ctx context.Context, key string, members ...interface{}) error
-}
-
-type ValkeyScriptClient interface {
-	Eval(ctx context.Context, script string, keys []string, args ...interface{}) (interface{}, error)
-	ScriptLoad(ctx context.Context, script string) (string, error)
-	EvalSHA(ctx context.Context, sha string, keys []string, args ...interface{}) (interface{}, error)
-}
-
-type ValkeyStreamClient interface {
-	XAdd(ctx context.Context, stream string, id string, values interface{}) (string, error)
-}
-
-// ValkeyPipelineProvider allows creating a pipeline for atomic/batched operations.
-type ValkeyPipelineProvider interface {
-	Pipeline() ValkeyPipeline
-}
-
-type ValkeyBackoffExecutor interface {
-	ExecuteWithBackoff(ctx context.Context, operation func() error) error
-}
-
-type ValkeyCreditAtomic interface {
-	ApplyCreditTopupAtomic(ctx context.Context, balanceKey, pendingKey string, amount int64) (int64, error)
-}
-
-type ValidationValkeyClient interface {
-	ValkeyStringClient
-	ValkeyHashClient
-	ValkeyPipelineProvider
-}
-
-type AccessValkeyClient interface {
-	ValkeyStringClient
-	ValkeyHashClient
-	ValkeySetClient
-	ValkeyScriptClient
-	ValkeyPipelineProvider
-	ValkeyBackoffExecutor
-}
-
-type StepStateValkeyClient interface {
-	ValkeyScriptClient
-	ValkeyHashClient
-	ValkeyStringClient
-}
-
-type ThreadValkeyClient interface {
-	ValkeyStringClient
-	ValkeyHashClient
-	ValkeyScriptClient
-	ValkeySortedSetClient
-	ValkeyPipelineProvider
-}
-
-type StepEventValkeyClient interface {
-	ValkeyStringClient
-	ValkeyScriptClient
-}
-
-type PlanValkeyClient interface {
-	ValkeyStringClient
-	ValkeyScriptClient
-}
-
-type ValkeyClient interface {
-	ValkeyStringClient
-	ValkeyHashClient
-	ValkeySortedSetClient
-	ValkeySetClient
-	ValkeyScriptClient
-	ValkeyPipelineProvider
-	ValkeyBackoffExecutor
-	ValkeyCreditAtomic
-	ValkeyStreamClient
-}
-
-// ValkeyPipeline provides a fluent interface for batching Valkey commands.
-// Note: Method signatures mirror ValkeyStringClient/ValkeyHashClient but return the pipeline itself for chaining.
-type ValkeyPipeline interface {
-	HSet(ctx context.Context, key string, values ...interface{}) ValkeyPipeline
-	HDel(ctx context.Context, key string, fields ...string) ValkeyPipeline
-	LPush(ctx context.Context, key string, values ...interface{}) ValkeyPipeline
-	Set(ctx context.Context, key string, value interface{}, expiration time.Duration) ValkeyPipeline
-	Del(ctx context.Context, keys ...string) ValkeyPipeline
-	Expire(ctx context.Context, key string, expiration time.Duration) ValkeyPipeline
-	Exec(ctx context.Context) ([]interface{}, error)
-}
-
 type ThreadRepository interface {
 	Save(ctx context.Context, thread *Thread) error
 	Delete(ctx context.Context, threadID string) error
@@ -200,6 +84,32 @@ type AccessRepository interface {
 	RevokeAccess(ctx context.Context, threadID, userID string) error
 	GetUserAccess(ctx context.Context, threadID, userID string, opts ...AccessReadOptions) (*UserAccess, error)
 	GetAllAccess(ctx context.Context, threadID string, opts ...AccessReadOptions) (map[string]*UserAccess, error)
+}
+
+// LiveAccessRepository extends AccessRepository with role/permission queries
+// required by ThreadAccessService and GraphQL resolvers.
+type LiveAccessRepository interface {
+	AccessRepository
+	GetUserIDsByRuntimeRoles(ctx context.Context, threadID string, runtimeRoles []string) ([]string, error)
+	PopulateRoleSetsFromPostgres(ctx context.Context, threadID string, runtimeRoles []string) ([]string, error)
+	GetUsersByPermissions(ctx context.Context, threadID string, requiredPermissions []string) ([]UserPermissionInfo, error)
+	CheckUserReadPermission(ctx context.Context, threadID, userID string) (*PermissionCheckResult, error)
+}
+
+// WaitRepository coordinates step permission claims, pending-validation barriers,
+// and cross-instance wait wakeups.
+type WaitRepository interface {
+	Begin(ctx context.Context, req *RecordEventCmd, stepID, owner string) error
+	Complete(ctx context.Context, result WaitResult, clearBarrier bool) error
+	Result(ctx context.Context, threadID, stepID string) (*WaitResult, error)
+	Claim(ctx context.Context, req WaitRequest, owner string, graph *ContractGraph) (*WaitResult, error)
+	Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error)
+}
+
+// ThreadHashStore atomically advances a thread's HMAC hash chain while verifying
+// that the thread is still active (non-terminal).
+type ThreadHashStore interface {
+	AdvanceHash(ctx context.Context, threadID, version string, compute func(oldHash string) (string, error)) (oldHash, newHash string, err error)
 }
 
 type ActivityEventRepository interface {
@@ -233,27 +143,6 @@ type OTelTraceCorrelationRepository interface {
 	ClaimSpan(ctx context.Context, companyID, traceID, spanID, token string) (bool, error)
 	CompleteSpan(ctx context.Context, companyID, traceID, spanID, token string) error
 	ReleaseSpan(ctx context.Context, companyID, traceID, spanID, token string) error
-}
-
-type ContractGraphRepository interface {
-	Get(ctx context.Context, contractName string, version int, companyID string) (*ContractGraph, error)
-	Save(ctx context.Context, contractName string, version int, companyID string, graph *ContractGraph) error
-	Delete(ctx context.Context, contractName string, version int, companyID string) error
-	Exists(ctx context.Context, contractName string, version int, companyID string) (bool, error)
-}
-
-type LuaRegistry interface {
-	GetScriptHash(name string) (string, bool)
-}
-
-type CreditManager interface {
-	DecrementCreditWithAutoTopup(ctx context.Context, params *DebitParams) (DebitResult, error)
-	GetAndResetCharged(ctx context.Context, balanceKey, chargedKey string) (int64, int64, error)
-}
-
-type LuaScriptManager interface {
-	LuaRegistry
-	CreditManager
 }
 
 // NATSClient provides a minimal interface for consuming messages from NATS subjects.

@@ -4,7 +4,6 @@ export type ContractDraft = {
   source: string;
   revision: number;
   open: boolean;
-  preview?: { valid: boolean; errors?: string[]; warnings?: string[] };
 };
 
 export type ClientToolHost = {
@@ -13,16 +12,20 @@ export type ClientToolHost = {
   navigate: (path: string) => Promise<void>;
   getDraft: () => ContractDraft;
   writeDraft: (source: string) => ContractDraft;
-  previewDraft: (draft: ContractDraft) => Promise<unknown>;
 };
+
+/** A code rulebook imports the rules SDK and exports rulebook(...). */
+export function isCodeRulebookSource(source: string): boolean {
+  return /['"]@threadify\/rules['"]/.test(source) && /\brulebook\s*\(/.test(source);
+}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function navigationPath(args: Record<string, unknown>): string {
-  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', contracts: '/u/contracts', profiles: '/u/profiles', trace_settings: '/u/settings?tab=traces' };
+  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', contracts: '/u/rulebooks', profiles: '/u/profiles', trace_settings: '/u/connectors?tab=opentelemetry' };
   const page = typeof args.page === 'string' ? args.page : '';
   if (Object.hasOwn(routes, page)) return routes[page];
-  if ((page === 'thread' || page === 'contract') && typeof args.id === 'string' && uuid.test(args.id)) return `/u/${page}s/${args.id}`;
+  if ((page === 'thread' || page === 'contract') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
   if (page === 'profile_designer' && typeof args.profile_type === 'string' && args.profile_type.trim() && args.profile_type.length <= 500 && !['.', '..'].includes(args.profile_type)) return `/u/profile-views/${encodeURIComponent(args.profile_type)}`;
   if (page === 'entity_profile' && typeof args.profile_type === 'string' && typeof args.ref_key === 'string'
     && args.profile_type.trim() && args.ref_key.trim() && args.profile_type.length <= 500 && args.ref_key.length <= 500
@@ -52,24 +55,18 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
       await host.navigate(path);
       return { ok: true, path };
     }
-    if (call.name !== 'open_contract_draft' && call.name !== 'preview_contract_draft') throw new Error('Unknown frontend tool.');
+    if (call.name !== 'open_contract_draft') throw new Error('Unknown frontend tool.');
     const draft = host.getDraft();
     if (!Number.isInteger(args.expected_revision) || args.expected_revision !== draft.revision) {
-      return { ok: false, error: 'DRAFT_CONFLICT', revision: draft.revision, message: 'Read the current draft before changing or previewing it.' };
+      return { ok: false, error: 'DRAFT_CONFLICT', revision: draft.revision, message: 'Read the current draft before changing it.' };
     }
-    if (call.name === 'open_contract_draft') {
-      const source = args.source;
-      if (typeof source !== 'string' || source.length > 100_000 || !source.split(/\r?\n/).find(line => line.trim() && !line.trim().startsWith('#'))?.trim().startsWith('Feature:')) {
-        throw new Error('Provide complete Gherkin source starting with Feature:, up to 100000 characters.');
-      }
-      const updated = host.writeDraft(source);
-      await host.navigate('/u/contracts');
-      return { ok: true, revision: updated.revision, published: false };
+    const source = args.source;
+    if (typeof source !== 'string' || source.length > 100_000 || !isCodeRulebookSource(source)) {
+      throw new Error('Provide a complete TypeScript rulebook that imports from "@threadify/rules" and exports rulebook(...), up to 100000 characters.');
     }
-    const preview = await host.previewDraft(draft);
-    signal.throwIfAborted();
-    if (host.getDraft().revision !== draft.revision) return { ok: false, error: 'DRAFT_CONFLICT', message: 'The draft changed during validation. Preview the current revision again.' };
-    return { ok: true, revision: draft.revision, preview, published: false };
+    const updated = host.writeDraft(source);
+    await host.navigate('/u/rulebooks');
+    return { ok: true, revision: updated.revision, published: false, format: 'code', next_step: 'The user copies this rulebook into their repo and uploads it from there. It is not saved in the dashboard.' };
   } catch (error) {
     signal.throwIfAborted();
     return { ok: false, error: error instanceof Error ? error.message : 'Frontend action failed.' };

@@ -19,8 +19,8 @@ skills:
     examples:
       - Why did thread 5d724fa5-1234-5678-9abc-def012345678 fail?
   - id: design-contract
-    name: Design a Threadify contract
-    description: Drafts and previews Gherkin contracts in the connected Threadify editor.
-    tags: [threadify, contracts, gherkin, design]
+    name: Design a Threadify rulebook
+    description: Drafts TypeScript code rulebooks in the connected Threadify editor.
+    tags: [threadify, rulebooks, contracts, typescript, design]
     examples:
-      - Create a contract from thread 5d724fa5-1234-5678-9abc-def012345678.
+      - Create a rulebook from thread 5d724fa5-1234-5678-9abc-def012345678.

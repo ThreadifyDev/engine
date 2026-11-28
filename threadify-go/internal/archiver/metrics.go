@@ -10,7 +10,7 @@ var (
 	StreamMessagesConsumed = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "threadify_archiver_stream_messages_consumed_total",
-			Help: "Total number of messages consumed from Redis streams by stream name",
+			Help: "Total number of messages consumed from JetStream streams by stream name",
 		},
 		[]string{"stream"},
 	)

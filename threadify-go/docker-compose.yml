@@ -56,42 +56,8 @@ services:
     networks:
       - threadify-network
 
-  # Valkey master instance
-  threadify-queue:
-    image: valkey/valkey:9.0.0
-    # Ports not exposed to host - only accessible within Docker network
-    ports:
-      - "6379:6379"
-    volumes:
-      - threadify-queue:/data
-      - ./config/valkey.conf:/etc/valkey/valkey.conf
-    command: ["valkey-server", "/etc/valkey/valkey.conf"]
-    networks:
-      - threadify-network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "valkey-cli", "-a", "${FAST_STORAGE_PASSWORD:-threadify_secure_password}", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  redis-commander:
-    image: ghcr.io/joeferner/redis-commander:latest
-    container_name: redis-commander
-    ports:
-      - "8082:8081"
-    environment:
-      - REDIS_HOSTS=threadify-queue:threadify-queue:6379:0:threadify_secure_password
-    depends_on:
-      - threadify-queue
-    networks:
-      - threadify-network
-    restart: unless-stopped
-
 volumes:
   threadify-persist:
-    driver: local
-  threadify-queue:
     driver: local
 
 networks:

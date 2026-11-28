@@ -1,0 +1,262 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/golang/mock/gomock"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/threadify/engine/internal/domain"
+	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
+	"github.com/threadify/engine/pkg/rulebook"
+)
+
+const refundsRulebook = `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("refunds", [
+  buildRule("Refund no more than paid", {
+    on: "issue_refund",
+    severity: "critical",
+    check({ thread, step, violate }) {
+      const pay = thread.step("take_payment");
+      const paid = pay ? Number(pay.context.amount) : 0;
+      if (Number(step.context.amount) > paid) violate("Refund is more than the " + paid + " paid", { evidence: { paid } });
+    },
+  }),
+  buildRule("Ship only after payment", {
+    before: "ship_order",
+    check({ thread, deny }) { if (!thread.succeeded("take_payment")) deny("Payment not taken yet"); },
+  }),
+  buildRule("Receipt sent", {
+    atThreadEnd: true,
+    severity: "minor",
+    check({ thread, violate }) { if (!thread.has("send_receipt")) violate("No receipt was sent"); },
+  }),
+]);`
+
+// fakeContracts serves rulebook versions by name.
+type fakeContracts struct {
+	latest   int
+	versions map[int]*domain.ContractVersion
+	lookups  int
+}
+
+func (f *fakeContracts) GetByNameAndCompany(_ context.Context, name, _ string) (*domain.Contract, error) {
+	f.lookups++
+	if name != "refunds" {
+		return nil, errors.New("not found")
+	}
+	return &domain.Contract{ID: "c1", Name: name, LatestVersion: f.latest}, nil
+}
+
+func (f *fakeContracts) GetVersion(_ context.Context, _ string, version int) (*domain.ContractVersion, error) {
+	v, ok := f.versions[version]
+	if !ok {
+		return nil, errors.New("no such version")
+	}
+	return v, nil
+}
+
+func codeVersion(t *testing.T, code string) *domain.ContractVersion {
+	t.Helper()
+	rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
+	require.NoError(t, err)
+	graph, err := codeRulebookGraphJSON(rb)
+	require.NoError(t, err)
+	return &domain.ContractVersion{Content: code, Source: code, Graph: graph}
+}
+
+// memoryStepLog is an in-memory rulebook step log.
+type memoryStepLog map[string][]rulebook.Step
+
+func (m memoryStepLog) Append(_ context.Context, threadID string, step rulebook.Step) error {
+	m[threadID] = append(m[threadID], step)
+	return nil
+}
+
+func (m memoryStepLog) List(_ context.Context, threadID string) ([]rulebook.Step, error) {
+	return append([]rulebook.Step(nil), m[threadID]...), nil
+}
+
+func newCodeRulebooks(t *testing.T) (*CodeRulebookService, *fakeContracts, memoryStepLog) {
+	t.Helper()
+	contracts := &fakeContracts{latest: 2, versions: map[int]*domain.ContractVersion{
+		1: {Content: "gherkin", Graph: json.RawMessage(`{"Graph":{}}`)},
+		2: codeVersion(t, refundsRulebook),
+	}}
+	steps := memoryStepLog{}
+	return NewCodeRulebookService(contracts, steps, zap.NewNop()), contracts, steps
+}
+
+func codeThread() *domain.Thread {
+	v := 2
+	return &domain.Thread{ID: "t1", ContractName: "refunds", ContractVersion: &v, CompanyID: "co", Status: domain.ThreadStatusActive}
+}
+
+func TestResolvePinsLatestVersionAndCaches(t *testing.T) {
+	svc, contracts, _ := newCodeRulebooks(t)
+	version, rb, err := svc.Resolve(context.Background(), "refunds", 0, "co")
+	require.NoError(t, err)
+	require.Equal(t, 2, version)
+	require.Equal(t, "refunds", rb.Name)
+	require.Len(t, rb.Rules, 3)
+
+	lookups := contracts.lookups
+	_, again, err := svc.Resolve(context.Background(), "refunds", 2, "co")
+	require.NoError(t, err)
+	require.Same(t, rb, again, "a pinned version is compiled once")
+	require.Equal(t, lookups, contracts.lookups, "a cached pinned version needs no database lookup")
+}
+
+func TestResolveRejectsGherkinContracts(t *testing.T) {
+	svc, _, _ := newCodeRulebooks(t)
+	_, _, err := svc.Resolve(context.Background(), "refunds", 1, "co")
+	require.ErrorIs(t, err, ErrNotCodeRulebook)
+	_, _, err = svc.Resolve(context.Background(), "missing", 0, "co")
+	require.Error(t, err)
+}
+
+func TestEvaluateStepSeesHistoryAndRecordsTheStep(t *testing.T) {
+	svc, _, steps := newCodeRulebooks(t)
+	thread := codeThread()
+	rb, err := svc.ForThread(context.Background(), thread)
+	require.NoError(t, err)
+
+	pay := &domain.RecordEventCmd{StepName: "take_payment", Status: "success", Context: map[string]string{"amount": "50"}, ServiceName: "payments"}
+	res, err := svc.EvaluateStep(context.Background(), rb, thread, pay, "owner")
+	require.NoError(t, err)
+	require.Empty(t, res.Verdicts, "no rule watches take_payment")
+
+	refund := &domain.RecordEventCmd{StepName: "issue_refund", Status: "success", Context: map[string]string{"amount": "80"}}
+	res, err = svc.EvaluateStep(context.Background(), rb, thread, refund, "owner")
+	require.NoError(t, err)
+	require.Len(t, res.Verdicts, 1)
+	require.Equal(t, rulebook.OutcomeViolated, res.Verdicts[0].Outcome)
+	require.Equal(t, "Refund is more than the 50 paid", res.Verdicts[0].Message)
+
+	log := steps["t1"]
+	require.Len(t, log, 2)
+	require.Equal(t, "take_payment", log[0].Name)
+	require.Equal(t, "payments", log[0].Service)
+	require.Equal(t, "owner", log[0].Actor)
+	require.Equal(t, float64(50), log[0].Context["amount"], "context values are typed the same way as elsewhere in the engine")
+	require.NotEmpty(t, log[0].At)
+}
+
+func TestEvaluateStepCountsRetries(t *testing.T) {
+	svc, _, steps := newCodeRulebooks(t)
+	thread := codeThread()
+	rb, _ := svc.ForThread(context.Background(), thread)
+	for _, status := range []string{"failed", "error", "success"} {
+		_, err := svc.EvaluateStep(context.Background(), rb, thread, &domain.RecordEventCmd{StepName: "take_payment", Status: status}, "owner")
+		require.NoError(t, err)
+	}
+	require.Equal(t, []int{0, 1, 2}, []int{steps["t1"][0].Retries, steps["t1"][1].Retries, steps["t1"][2].Retries})
+}
+
+func TestEvaluateBeforeDecides(t *testing.T) {
+	svc, _, _ := newCodeRulebooks(t)
+	thread := codeThread()
+	rb, _ := svc.ForThread(context.Background(), thread)
+
+	res, err := svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner")
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionDeny, res.Decision)
+
+	_, err = svc.EvaluateStep(context.Background(), rb, thread, &domain.RecordEventCmd{StepName: "take_payment", Status: "success"}, "owner")
+	require.NoError(t, err)
+	res, err = svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner")
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionAllow, res.Decision)
+}
+
+func TestEvaluateThreadEnd(t *testing.T) {
+	svc, _, _ := newCodeRulebooks(t)
+	thread := codeThread()
+	rb, _ := svc.ForThread(context.Background(), thread)
+	res, err := svc.EvaluateThreadEnd(context.Background(), rb, thread)
+	require.NoError(t, err)
+	require.Len(t, res.Verdicts, 1)
+	require.Equal(t, rulebook.OutcomeViolated, res.Verdicts[0].Outcome)
+}
+
+func TestRuleViolationsKeepOnlyFailures(t *testing.T) {
+	out := ruleViolations("refunds", []rulebook.Verdict{
+		{Rule: "ok", Outcome: rulebook.OutcomePassed, Severity: "major"},
+		{Rule: "bad", Outcome: rulebook.OutcomeViolated, Severity: "critical", Message: "Too much", Evidence: map[string]any{"paid": 50.0}},
+		{Rule: "broken", Outcome: rulebook.OutcomeError, Severity: "minor", Message: "boom"},
+	})
+	require.Len(t, out, 2)
+	require.Equal(t, ViolationRuleViolated, out[0].ViolationType)
+	require.Equal(t, "critical", out[0].Severity)
+	require.Equal(t, "Too much", out[0].Message)
+	require.Equal(t, map[string]interface{}{"rule": "bad", "rulebook": "refunds", "outcome": "violated", "evidence": map[string]any{"paid": 50.0}}, out[0].Details)
+	require.Equal(t, ViolationRuleError, out[1].ViolationType)
+	require.Equal(t, `Rule "broken" couldn't run: boom`, out[1].Message)
+}
+
+// The legacy step-state script still records the step, but with an open
+// contract: no Gherkin transitions, prerequisites or terminal steps. Rulebook
+// verdicts go in as the existing violations.
+func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	states := enginemocks.NewMockStepStateRepository(ctrl)
+	var got domain.ValidateStepParams
+	states.EXPECT().ValidateAndUpdateStepState(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, p domain.ValidateStepParams) (*domain.StepStateResult, error) {
+			got = p
+			return &domain.StepStateResult{Status: "error", HasCriticalViolation: true,
+				Violations: []domain.Violation{{Type: "thread_already_terminal", Severity: "critical", Message: "stop here"}}}, nil
+		})
+	svc := &NotificationService{stepStateRepo: states, activityRepo: enginemocks.NewMockActivityRepository(ctrl), cacheManager: enginemocks.NewMockCacheManager(ctrl), logger: zap.NewNop()}
+
+	violations := ruleViolations("refunds", []rulebook.Verdict{{Rule: "bad", Outcome: rulebook.OutcomeViolated, Severity: "critical", Message: "Too much"}})
+	req := &domain.RecordEventCmd{ThreadID: "t1", StepName: "issue_refund", Status: "success", IdempotencyKey: "k"}
+	svc.processValidationNotifications(context.Background(), "t1", "s1", "issue_refund", "owner", "k", violations, openContractGraph(), codeThread(), "success", req)
+
+	require.Empty(t, got.TransitionsMap)
+	require.Empty(t, got.RequiredSteps)
+	require.Empty(t, got.FreshRequiredSteps)
+	require.Empty(t, got.TerminalSteps)
+	require.False(t, got.IsTerminalStep)
+	require.Zero(t, got.MaxRetries)
+	require.Len(t, got.ExistingViolations, 1)
+	require.Equal(t, ViolationRuleViolated, got.ExistingViolations[0].Type)
+	require.Equal(t, "Too much", got.ExistingViolations[0].Message)
+}
+
+func TestOpenWaitGraphAllowsAnyFirstStep(t *testing.T) {
+	g := openWaitGraph("ship_order")
+	require.Equal(t, []string{"ship_order"}, g.Graph.EntryPoints)
+	require.Empty(t, g.Transitions)
+	require.Empty(t, g.Graph.Nodes["ship_order"].DependsOn)
+}
+
+func TestCodeRulebookUploads(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := enginemocks.NewMockContractRepository(ctrl)
+	plan := enginemocks.NewMockPlanService(ctrl)
+	plan.EXPECT().CheckCreditAvailable(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	plan.EXPECT().ChargeContract(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	svc := NewContractService(repo, plan, zap.NewNop())
+
+	status, resp := svc.CreateContract(context.Background(), "owner", "co", "me", "Feature: not code")
+	require.Equal(t, 400, status, "%v", resp)
+
+	var stored *domain.ContractVersion
+	repo.EXPECT().CreateContractWithVersion(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
+			require.Equal(t, "refunds", c.Name)
+			stored = v
+			return nil
+		})
+	status, resp = svc.CreateContract(context.Background(), "owner", "co", "me", refundsRulebook)
+	require.Equal(t, 200, status, "%v", resp)
+	require.True(t, isCodeRulebookVersion(stored))
+	require.Equal(t, refundsRulebook, stored.Content)
+	require.Equal(t, "code", resp.(ContractResponse).ContractVersion.SourceFormat)
+}

@@ -80,7 +80,7 @@ test-engine-integration: ## Run engine integration tests
 check-dashboard: ## Verify CI-built dashboard assets are staged
 	@python3 scripts/check-dashboard.py
 
-test-e2e: check-dashboard build ## Run compiled-binary E2E with disposable PostgreSQL and Valkey (Docker required)
+test-e2e: check-dashboard build ## Run compiled-binary E2E with disposable PostgreSQL (Docker required)
 	@cd tests && THREADIFY_LIVE_DIR= THREADIFY_E2E_BINARY="$(CURDIR)/bin/threadify" $(GO) test -v ./e2e/... -count=1 -timeout=5m
 
 test-e2e-live: ## Run E2E against the explicit local config directory in THREADIFY_LIVE_DIR
@@ -149,7 +149,7 @@ fmt: ## Format all code
 	@cd tests && $(GO) fmt ./...
 	@$(GOFMT) -s -w .
 
-docker-up: ## Start PostgreSQL and Redis
+docker-up: ## Start PostgreSQL
 	docker-compose up -d
 
 docker-down: ## Stop all containers

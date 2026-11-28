@@ -7,9 +7,8 @@ import {
   LogOut,
   LayoutDashboard,
   GitBranch,
-  FileText,
-  Key,
-  Users,
+  BookOpen,
+  Plug,
   Settings,
   UserCircle
 } from 'lucide-react';
@@ -41,14 +40,16 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
     return location.pathname === path || location.pathname.startsWith(path + '/');
   };
 
+  // The four primary areas, then pages that sit outside them.
   const navItems = [
-    { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { path: '/u/threads', label: 'Threads', icon: GitBranch },
-    { path: '/u/profiles', label: 'Entity Profiles', icon: UserCircle },
-    { path: '/u/contracts', label: 'Contracts', icon: FileText },
-    { path: '/u/developer', label: 'Developer', icon: Key },
-    { path: '/u/team', label: 'Team', icon: Users },
+    { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'] },
+    { path: '/u/connectors', label: 'Connectors', icon: Plug },
     { path: '/u/settings', label: 'Settings', icon: Settings },
+  ];
+  const moreItems = [
+    { path: '/u/profiles', label: 'Entity Profiles', icon: UserCircle },
+    { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   ];
 
   return (
@@ -87,20 +88,28 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
       </div>
 
       {/* Navigation Items */}
-      <nav className="flex-1 py-4">
-        {navItems.map((item) => (
-          <button
-            key={item.path}
-            onClick={() => { navigate(item.path); onCloseMobile?.(); }}
-            className={`w-full py-3 text-left text-sm font-medium transition-all flex items-center gap-3 ${compact ? 'justify-center px-0' : 'px-4'} ${isActive(item.path)
-                ? 'bg-white text-black'
-                : 'text-gray-300 hover:bg-gray-900 hover:text-white'
-              }`}
-            title={isCollapsed ? item.label : undefined}
-          >
-            <item.icon className="w-5 h-5 flex-shrink-0" />
-            {(!isCollapsed || isMobileOpen) && <span className="truncate">{item.label}</span>}
-          </button>
+      <nav className="flex-1 py-4" aria-label="Main">
+        {[navItems, moreItems].map((group, groupIndex) => (
+          <div key={groupIndex} className={groupIndex ? 'mt-3 border-t border-gray-800 pt-3' : undefined}>
+            {group.map((item) => {
+              const active = isActive(item.path) || ('also' in item && (item.also as string[]).some(isActive));
+              return (
+                <button
+                  key={item.path}
+                  onClick={() => { navigate(item.path); onCloseMobile?.(); }}
+                  aria-current={active ? 'page' : undefined}
+                  className={`w-full py-3 text-left text-sm font-medium transition-all flex items-center gap-3 ${compact ? 'justify-center px-0' : 'px-4'} ${active
+                      ? 'bg-white text-black'
+                      : 'text-gray-300 hover:bg-gray-900 hover:text-white'
+                    }`}
+                  title={isCollapsed ? item.label : undefined}
+                >
+                  <item.icon className="w-5 h-5 flex-shrink-0" />
+                  {(!isCollapsed || isMobileOpen) && <span className="truncate">{item.label}</span>}
+                </button>
+              );
+            })}
+          </div>
         ))}
       </nav>
 

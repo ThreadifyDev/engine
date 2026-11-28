@@ -240,8 +240,8 @@ paths:
     post:
       tags:
         - Contracts
-      summary: Create a new contract
-      description: Creates a new contract with version 1 from Gherkin source
+      summary: Create a new rulebook
+      description: Creates a new rulebook with version 1 from compiled JavaScript rulebook source
       operationId: createContract
       security:
         - bearerAuth: []
@@ -252,12 +252,15 @@ paths:
             schema:
               type: string
               example: |
-                Feature: payment_processing
-                Version: 1
-
-                Step: "payment_initiated"
-                  Description: "The merchant started a payment."
-                  Required context: "payment_id" means "Merchant payment identifier."
+                const { rulebook, buildRule } = require("@threadify/rules");
+                module.exports = rulebook("payment_processing", [
+                  buildRule("Require payment_id", {
+                    on: "payment_initiated",
+                    check({ step, violate }) {
+                      if (!step.context.payment_id) violate("payment_id is required");
+                    },
+                  }),
+                ]);
 
                 Step: "payment_complete"
                   Description: "The processor confirmed payment."

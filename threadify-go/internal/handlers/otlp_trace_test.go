@@ -158,7 +158,7 @@ func TestOTLPTraceHandlerReturnsRetryableServiceError(t *testing.T) {
 	auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
 	plan.EXPECT().CheckBalancePositive(gomock.Any(), "company-1").Return(&shareddomain.CreditAccount{}, nil)
 	ingester := &fakeOTelTraceIngester{fn: func(context.Context, *collecttracepb.ExportTraceServiceRequest, string, string) (*collecttracepb.ExportTraceServiceResponse, error) {
-		return nil, errors.New("valkey unavailable")
+		return nil, errors.New("live store unavailable")
 	}}
 	handler := NewOTLPTraceHandler(ingester, auth, plan, zap.NewNop())
 	router := gin.New()

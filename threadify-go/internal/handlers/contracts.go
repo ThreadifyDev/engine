@@ -12,17 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/mapper"
 	"github.com/threadify/engine/internal/middleware"
 )
-
-type PreviewResponse struct {
-	Valid    bool        `json:"valid"`
-	Errors   []string    `json:"errors,omitempty"`
-	Warnings []string    `json:"warnings,omitempty"`
-	Graph    interface{} `json:"graph,omitempty"`
-	Contract interface{} `json:"contract,omitempty"`
-}
 
 type ContractHandler struct {
 	contractService domain.ContractService
@@ -197,39 +188,4 @@ func (h *ContractHandler) DeleteContractVersion(c *gin.Context) {
 
 	statusCode, response := h.contractService.DeleteContractVersion(c.Request.Context(), c.Param("id"), version, companyID)
 	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) PreviewContract(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-	sourceBody, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, PreviewResponse{Valid: false, Errors: []string{"Failed to read request body"}})
-		return
-	}
-
-	contract, graph, validationResult, err := h.contractService.PreviewContract(c.Request.Context(), companyID, string(sourceBody))
-	if err != nil {
-		h.logger.Error("failed to preview contract", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, PreviewResponse{Valid: false, Errors: []string{"Failed to process contract"}})
-		return
-	}
-
-	if !validationResult.IsValid {
-		errs := make([]string, len(validationResult.Errors))
-		for i, e := range validationResult.Errors {
-			errs[i] = fmt.Sprintf("%s: %s", e.Field, e.Message)
-		}
-		c.JSON(http.StatusOK, PreviewResponse{Valid: false, Errors: errs})
-		return
-	}
-
-	c.JSON(http.StatusOK, PreviewResponse{
-		Valid:    true,
-		Warnings: validationResult.Warnings,
-		Graph:    mapper.ToContractGraphDTO(graph),
-		Contract: contract,
-	})
 }

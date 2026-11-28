@@ -54,7 +54,7 @@ Omit the option to enable workflow correlation. These SDK changes require the ma
 
 ## Concurrency, retries and lifetime
 
-Replicas use a shared Valkey creation lock and correlation mapping. An thread key deterministically selects the internal UUID, allowing lookup of the existing thread after mapping expiry. Storage failures are propagated instead of treating an unavailable database as an absent thread. Existing authorization and contract checks still apply; changing a bound contract or its explicit version is rejected.
+Replicas use PostgreSQL live-state tables and correlation mappings. A thread key deterministically selects the internal UUID, allowing lookup of the existing thread across replicas and restarts. Storage failures are propagated instead of treating an unavailable database as an absent thread. Existing authorization and rulebook checks still apply; changing a bound rulebook or its explicit version is rejected.
 
 Each span retains its original trace ID and span ID in step context. Its idempotency key contains both IDs, so two distinct spans with identical names/content remain distinct, while retries do not append duplicate steps. The shared reference is stored as `threadify.thread_key`; unrelated `threadify.ref.*` attributes remain ordinary searchable references.
 
@@ -62,6 +62,6 @@ A root span ends one trace, which may be only part of a shared run. Shared, cont
 
 ## Validation
 
-Coverage includes reference precedence, workflow opt-out, invalid references, conflicting contracts and versions, company scoping, retries, missing attributes on later spans, lookup failure, and concurrent creation. The opt-in compiled-binary test `TestTwoEnginesShareManagedValkey` exercises two replicas, real HTTP/Protobuf exports, the Node SDK over WebSocket, PostgreSQL persistence, correlation mapping expiry, and restart recovery using disposable services.
+Coverage includes reference precedence, workflow opt-out, invalid references, conflicting contracts and versions, company scoping, retries, missing attributes on later spans, lookup failure, and concurrent creation. Multi-engine parity tests (`scripts/test-postgres-parity.sh`) exercise two replicas sharing PostgreSQL, real HTTP/Protobuf exports, WebSocket sessions, execution waits, and restart recovery using disposable services.
 
 Terminal threads reject further writes. Initialize contracted sessions before reporting spans; resuming uses the stored contract version, and a different supplied contract is rejected.

@@ -13,8 +13,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/threadify/engine/pkg/validator"
 )
 
 const unmatchedAction = "__none_of_these__"
@@ -127,25 +125,6 @@ func (c *HTTPClassifier) Recommend(ctx context.Context, action string, facts Dec
 		choice = "uncertain"
 	}
 	return choice, fmt.Sprintf("classifier selected %s with probability %.2f", answer.Choice, probability), nil
-}
-
-// ReviewComposition asks for a bounded, advisory semantic check. The choice
-// API cannot prove inconsistency, so only a high-confidence conflict is shown
-// as a warning in preview; it never makes a valid contract unpublishable.
-func (c *HTTPClassifier) ReviewComposition(ctx context.Context, source string, expanded *validator.Contract) (bool, error) {
-	answer, err := c.choice(ctx, map[string]any{"authored_source": source, "expanded_contract": expanded}, jevQuestion{
-		Type:         "choice",
-		Instructions: "Review the authored contract and its included rules. Is there a concrete semantic contradiction that would make the combined process impossible? Only flag a conflict when the rules cannot all hold. Independent branches and different wording are not conflicts.",
-		Criteria: map[string]string{
-			"potential_conflict": "A concrete contradiction appears between the combined rules",
-			"consistent":         "The combined rules appear compatible",
-			"uncertain":          "The information does not establish compatibility or contradiction",
-		},
-	})
-	if err != nil {
-		return false, err
-	}
-	return answer.Choice == "potential_conflict" && answer.Probabilities[answer.Choice] >= minimumChoiceProbability, nil
 }
 
 func (c *HTTPClassifier) choice(ctx context.Context, state any, question jevQuestion) (jevChoice, error) {

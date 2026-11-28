@@ -5,7 +5,6 @@ import (
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
-	"github.com/threadify/engine/pkg/validator"
 )
 
 func ToContractDTO(d *domain.Contract) *dto.Contract {
@@ -19,6 +18,7 @@ func ToContractDTO(d *domain.Contract) *dto.Contract {
 		Description:   d.Description,
 		ContentHash:   d.ContentHash,
 		LatestVersion: d.LatestVersion,
+		LiveVersion:   d.LiveVersion,
 		OwnerID:       d.OwnerID,
 		IsPublic:      d.IsPublic,
 		IsDeleted:     d.IsDeleted,
@@ -32,9 +32,22 @@ func ToContractVersionDTO(d *domain.ContractVersion, contractName string) (*dto.
 		return nil, nil
 	}
 
-	sourceFormat := "legacy"
-	if validator.IsGherkin(d.Source) {
-		sourceFormat = "gherkin"
+	sourceFormat := "code"
+	var marker struct {
+		Format  string               `json:"format"`
+		Imports []dto.RulebookImport `json:"imports"`
+	}
+	if len(d.Graph) > 0 && json.Unmarshal(d.Graph, &marker) == nil && marker.Format != "" {
+		sourceFormat = marker.Format
+	}
+	var imports []dto.RulebookImport
+	if len(d.Imports) > 0 {
+		imports = make([]dto.RulebookImport, len(d.Imports))
+		for i, imp := range d.Imports {
+			imports[i] = dto.RulebookImport{Name: imp.TargetName, Version: imp.PinnedVersion}
+		}
+	} else if len(marker.Imports) > 0 {
+		imports = marker.Imports
 	}
 	var normalizedGraph json.RawMessage = d.Graph
 
@@ -50,6 +63,12 @@ func ToContractVersionDTO(d *domain.ContractVersion, contractName string) (*dto.
 		CreatedBy:          d.CreatedBy,
 		Graph:              normalizedGraph,
 		ExpectedDurationMs: d.ExpectedDurationMs,
+		Status:             d.Status,
+		Origin:             d.Origin,
+		GitCommit:          d.GitCommit,
+		PublishedAt:        d.PublishedAt,
+		PublishedBy:        d.PublishedBy,
+		Imports:            imports,
 		IsDeleted:          d.IsDeleted,
 		CreatedAt:          d.CreatedAt,
 		UpdatedAt:          d.UpdatedAt,
@@ -114,8 +133,6 @@ func ToContractGraphDTO(d *domain.ContractGraph) *dto.ContractGraphDTO {
 				Timeout:        v.Timeout,
 				MaxDuration:    v.MaxDuration,
 				ParentGroup:    v.ParentGroup,
-				ContentRules:   v.ContentRules,
-				SemanticRules:  v.SemanticRules,
 			}
 
 			if v.BusinessContext != nil {
@@ -191,8 +208,6 @@ func FromContractGraphDTO(d *dto.ContractGraphDTO) *domain.ContractGraph {
 			Timeout:        v.Timeout,
 			MaxDuration:    v.MaxDuration,
 			ParentGroup:    v.ParentGroup,
-			ContentRules:   v.ContentRules,
-			SemanticRules:  v.SemanticRules,
 		}
 
 		if v.BusinessContext != nil {

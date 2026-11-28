@@ -94,7 +94,7 @@ func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.
 				browserError(w, 503, "ingestion_rules_unavailable")
 				return
 			}
-			// The transaction holds an authorization lock only; settings are persisted by Valkey.
+			// The transaction holds an authorization lock only; settings are persisted by the ingestion rules store.
 			browserJSON(w, 200, struct {
 				ingestion.Settings
 				CanManage bool `json:"can_manage"`

@@ -1,0 +1,533 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/pkg/rulebook"
+	shderrors "threadify-go/shared/errors"
+)
+
+// memoryRulebookStore is an in-memory RulebookStore for testing lifecycle, imports,
+// conflicts, reach, and backtest behavior without needing Postgres.
+type memoryRulebookStore struct {
+	contracts map[string]*domain.Contract              // id -> contract
+	byName    map[string]*domain.Contract              // company\0name -> contract
+	versions  map[string]map[int]*domain.ContractVersion // contractID -> version -> row
+}
+
+func newMemoryRulebookStore() *memoryRulebookStore {
+	return &memoryRulebookStore{
+		contracts: map[string]*domain.Contract{},
+		byName:    map[string]*domain.Contract{},
+		versions:  map[string]map[int]*domain.ContractVersion{},
+	}
+}
+
+func (m *memoryRulebookStore) key(companyID, name string) string { return companyID + "\x00" + name }
+
+func (m *memoryRulebookStore) Create(_ context.Context, c *domain.Contract) error {
+	cp := *c
+	m.contracts[c.ID] = &cp
+	m.byName[m.key(c.CompanyID, c.Name)] = &cp
+	return nil
+}
+
+func (m *memoryRulebookStore) CreateContractWithVersion(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
+	if _, exists := m.byName[m.key(c.CompanyID, c.Name)]; exists {
+		return shderrors.ErrContractAlreadyExists
+	}
+	cp := *c
+	m.contracts[c.ID] = &cp
+	m.byName[m.key(c.CompanyID, c.Name)] = &cp
+	if m.versions[c.ID] == nil {
+		m.versions[c.ID] = map[int]*domain.ContractVersion{}
+	}
+	vp := *v
+	m.versions[c.ID][v.Version] = &vp
+	return nil
+}
+
+func (m *memoryRulebookStore) Update(_ context.Context, p domain.UpdateContractParams) (*domain.Contract, error) {
+	c, ok := m.contracts[p.ContractID]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	if c.LatestVersion != p.ExpectedVersion {
+		return nil, errors.New("concurrent update detected: version mismatch")
+	}
+	c.Description = p.Description
+	h := p.ContentHash
+	c.ContentHash = &h
+	c.LatestVersion = p.LatestVersion
+	if p.LiveVersion != nil {
+		lv := *p.LiveVersion
+		c.LiveVersion = &lv
+	}
+	c.UpdatedAt = p.UpdatedAt
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) GetByID(_ context.Context, id string) (*domain.Contract, error) {
+	c, ok := m.contracts[id]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) GetByIDAndCompany(_ context.Context, id, companyID string) (*domain.Contract, error) {
+	c, ok := m.contracts[id]
+	if !ok || c.CompanyID != companyID {
+		return nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) GetByName(_ context.Context, name string) (*domain.Contract, error) {
+	for _, c := range m.contracts {
+		if c.Name == name {
+			cp := *c
+			return &cp, nil
+		}
+	}
+	return nil, shderrors.ErrContractNotFound
+}
+
+func (m *memoryRulebookStore) GetByNameSummary(ctx context.Context, name string) (*domain.Contract, error) {
+	return m.GetByName(ctx, name)
+}
+
+func (m *memoryRulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
+	c, ok := m.byName[m.key(companyID, name)]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) GetAllByCompany(_ context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
+	var list []*domain.Contract
+	for _, c := range m.contracts {
+		if c.CompanyID == companyID && !c.IsDeleted {
+			cp := *c
+			list = append(list, &cp)
+		}
+	}
+	return domain.ContractListResult{Contracts: list, TotalCount: len(list)}, nil
+}
+
+func (m *memoryRulebookStore) CountByCompany(_ context.Context, companyID string) (int, error) {
+	n := 0
+	for _, c := range m.contracts {
+		if c.CompanyID == companyID && !c.IsDeleted {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (m *memoryRulebookStore) SoftDelete(_ context.Context, id string) error {
+	if c, ok := m.contracts[id]; ok {
+		c.IsDeleted = true
+	}
+	return nil
+}
+
+func (m *memoryRulebookStore) CreateVersion(_ context.Context, v *domain.ContractVersion) error {
+	if m.versions[v.ContractID] == nil {
+		m.versions[v.ContractID] = map[int]*domain.ContractVersion{}
+	}
+	vp := *v
+	m.versions[v.ContractID][v.Version] = &vp
+	return nil
+}
+
+func (m *memoryRulebookStore) GetVersion(_ context.Context, contractID string, version int) (*domain.ContractVersion, error) {
+	v, ok := m.versions[contractID][version]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	vp := *v
+	return &vp, nil
+}
+
+func (m *memoryRulebookStore) GetLatestVersion(_ context.Context, contractID string) (*domain.ContractVersion, error) {
+	c, ok := m.contracts[contractID]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	return m.GetVersion(context.Background(), contractID, c.LatestVersion)
+}
+
+func (m *memoryRulebookStore) GetAllVersions(_ context.Context, contractID string) ([]*domain.ContractVersion, error) {
+	c, ok := m.contracts[contractID]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	var out []*domain.ContractVersion
+	for v := c.LatestVersion; v >= 1; v-- {
+		if row, ok := m.versions[contractID][v]; ok {
+			cp := *row
+			out = append(out, &cp)
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryRulebookStore) SoftDeleteVersion(_ context.Context, contractID string, version int) error {
+	if row, ok := m.versions[contractID][version]; ok {
+		row.IsDeleted = true
+	}
+	return nil
+}
+
+func (m *memoryRulebookStore) SetVersionStatus(
+	_ context.Context,
+	contractID string,
+	version int,
+	status string,
+	publishedBy *string,
+	publishedAt *time.Time,
+	setLive bool,
+) (*domain.Contract, *domain.ContractVersion, error) {
+	c, ok := m.contracts[contractID]
+	if !ok {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	v, ok := m.versions[contractID][version]
+	if !ok {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	v.Status = status
+	if publishedBy != nil {
+		v.PublishedBy = publishedBy
+	}
+	if publishedAt != nil {
+		v.PublishedAt = publishedAt
+	}
+	if setLive {
+		lv := version
+		c.LiveVersion = &lv
+	}
+	cp, vp := *c, *v
+	return &cp, &vp, nil
+}
+
+func (m *memoryRulebookStore) GetImporters(_ context.Context, companyID, targetName string) (*domain.RulebookReach, error) {
+	reach := &domain.RulebookReach{
+		FollowingLatest: []domain.RulebookImporter{},
+		Pinned:          []domain.RulebookImporter{},
+	}
+	for _, c := range m.contracts {
+		if c.CompanyID != companyID || c.IsDeleted {
+			continue
+		}
+		verNum := c.LatestVersion
+		if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			verNum = *c.LiveVersion
+		}
+		v := m.versions[c.ID][verNum]
+		if v == nil {
+			continue
+		}
+		for _, imp := range v.Imports {
+			if imp.TargetName != targetName {
+				continue
+			}
+			item := domain.RulebookImporter{
+				Name:          c.Name,
+				Version:       v.Version,
+				Status:        v.Status,
+				PinnedVersion: imp.PinnedVersion,
+			}
+			if imp.PinnedVersion == nil {
+				reach.FollowingLatest = append(reach.FollowingLatest, item)
+			} else {
+				reach.Pinned = append(reach.Pinned, item)
+			}
+		}
+	}
+	return reach, nil
+}
+
+type memoryBacktestReader struct {
+	threads []postgres.BacktestThreadData
+}
+
+func (r *memoryBacktestReader) QueryThreads(_ context.Context, _ string, _ postgres.BacktestThreadSelector) ([]postgres.BacktestThreadData, error) {
+	return r.threads, nil
+}
+
+const paymentsV1 = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("payments", [
+  buildRule("positive amount", {
+    on: "take_payment",
+    severity: "critical",
+    check({ step, violate }) {
+      if (Number(step.context.amount) <= 0) violate("Amount must be positive");
+    },
+  }),
+]);`
+
+const paymentsV2 = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("payments", [
+  buildRule("positive amount", {
+    on: "take_payment",
+    severity: "critical",
+    check({ step, violate }) {
+      if (Number(step.context.amount) <= 0) violate("Amount must be positive");
+    },
+  }),
+  buildRule("max amount", {
+    on: "take_payment",
+    severity: "major",
+    check({ step, violate }) {
+      if (Number(step.context.amount) > 100) violate("Amount exceeds 100");
+    },
+  }),
+]);`
+
+const refundsImportingPayments = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("refunds", [
+  buildRule("refund <= payment", {
+    on: "issue_refund",
+    severity: "critical",
+    check({ thread, step, violate }) {
+      const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
+      if (Number(step.context.amount) > paid) violate("Refund exceeds paid");
+    },
+  }),
+], { imports: ["payments"] });`
+
+const checkoutPinnedPayments = `const { rulebook } = require("@threadify/rules");
+module.exports = rulebook("checkout", [], { imports: ["payments@1"] });`
+
+func TestRulebookSyncDraftLifecycleConflictAndReach(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
+
+	// 1. Sync payments as draft by default; live resolution must reject unpublished draft.
+	commit := "abc1234"
+	status, resp := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
+		Source:    "// ts payments v1\n" + paymentsV1,
+		Compiled:  paymentsV1,
+		Origin:    "cli",
+		GitCommit: &commit,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	syncResp := resp.(SyncRulebookResponse)
+	require.True(t, syncResp.Created)
+	require.Equal(t, 1, syncResp.ContractVersion.Version)
+	require.Equal(t, domain.ContractVersionStatusDraft, syncResp.ContractVersion.Status)
+	require.Nil(t, syncResp.Contract.LiveVersion)
+	require.Contains(t, syncResp.ContractVersion.Source, "// ts payments v1")
+
+	_, _, err := codeSvc.Resolve(ctx, "payments", 0, "co")
+	require.ErrorIs(t, err, ErrNoLiveRulebookVersion)
+
+	// 2. Transition draft -> testing -> live.
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "testing")
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, domain.ContractVersionStatusTesting, resp.(RulebookDetailResponse).Version.Status)
+
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "live")
+	require.Equal(t, 200, status, "%v", resp)
+	detail := resp.(RulebookDetailResponse)
+	require.Equal(t, domain.ContractVersionStatusLive, detail.Version.Status)
+	require.NotNil(t, detail.Contract.LiveVersion)
+	require.Equal(t, 1, *detail.Contract.LiveVersion)
+
+	// 3. Publish refunds (follows latest payments) and checkout (pinned payments@1).
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
+		Source:   refundsImportingPayments,
+		Compiled: refundsImportingPayments,
+		Publish:  true,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
+		Source:   checkoutPinnedPayments,
+		Compiled: checkoutPinnedPayments,
+		Publish:  true,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+
+	// 4. Verify reach on payments: 1 following latest (refunds), 1 pinned to v1 (checkout).
+	status, resp = api.GetReach(ctx, "co", "payments")
+	require.Equal(t, 200, status)
+	reach := resp.(*domain.RulebookReach)
+	require.Len(t, reach.FollowingLatest, 1)
+	require.Equal(t, "refunds", reach.FollowingLatest[0].Name)
+	require.Len(t, reach.Pinned, 1)
+	require.Equal(t, "checkout", reach.Pinned[0].Name)
+	require.Equal(t, 1, *reach.Pinned[0].PinnedVersion)
+
+	// 5. Sync payments v2 (draft), then test conflict when another caller submits stale baseVersion=1.
+	base1 := 1
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
+		Source:      "// ts payments v2\n" + paymentsV2,
+		Compiled:    paymentsV2,
+		BaseVersion: &base1,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, 2, resp.(SyncRulebookResponse).ContractVersion.Version)
+	require.Equal(t, 1, *resp.(SyncRulebookResponse).Contract.LiveVersion, "draft sync must not advance live_version")
+
+	// Stale baseVersion=1 should return 409 Conflict with remote source.
+	status, resp = api.SyncRulebook(ctx, "u2", "co", "u2", SyncRulebookRequest{
+		Source:      paymentsV1 + "\n// edit",
+		Compiled:    paymentsV1,
+		BaseVersion: &base1,
+	})
+	require.Equal(t, 409, status)
+	conflict := resp.(SyncConflictResponse)
+	require.Equal(t, 1, conflict.ExpectedBaseVersion)
+	require.Equal(t, 2, conflict.RemoteLatestVersion)
+	require.Contains(t, conflict.RemoteSource, "// ts payments v2")
+}
+
+func TestRulebookCircularImportRejected(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
+
+	aV1 := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("alpha", [buildRule("r1", { on: "s", check() {} })]);`
+	bV1 := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("beta", [buildRule("r2", { on: "s", check() {} })], { imports: ["alpha"] });`
+	aCycle := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("alpha", [buildRule("r1", { on: "s", check() {} })], { imports: ["beta"] });`
+
+	status, _ := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: aV1, Publish: true})
+	require.Equal(t, 200, status)
+	status, _ = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: bV1, Publish: true})
+	require.Equal(t, 200, status)
+	status, resp := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: aCycle, Publish: true})
+	require.Equal(t, 400, status, "%v", resp)
+	require.Contains(t, resp.(map[string]any)["errors"].([]string)[0], "circular")
+}
+
+func TestBacktestWithLocalImportedOverrideAndPrivateScrubbing(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+
+	reader := &memoryBacktestReader{
+		threads: []postgres.BacktestThreadData{
+			{
+				Thread: &domain.Thread{ID: "th-1", ContractName: "refunds", Status: domain.ThreadStatusCompleted, Refs: map[string]string{"tier": "enterprise"}},
+				Steps: []rulebook.Step{
+					{Name: "take_payment", Status: "success", Context: map[string]any{"amount": 150, "card": "4111-secret"}, At: "2026-11-26T10:00:00Z"},
+					{Name: "issue_refund", Status: "success", Context: map[string]any{"amount": 100}, At: "2026-11-26T10:05:00Z"},
+				},
+			},
+			{
+				Thread: &domain.Thread{ID: "th-2", ContractName: "refunds", Status: domain.ThreadStatusCompleted},
+				Steps: []rulebook.Step{
+					{Name: "take_payment", Status: "success", Context: map[string]any{"amount": 50}, At: "2026-11-26T11:00:00Z"},
+					{Name: "issue_refund", Status: "success", Context: map[string]any{"amount": 80}, At: "2026-11-26T11:05:00Z"},
+				},
+			},
+		},
+	}
+	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
+
+	// Publish live payments v1 (only checks > 0) and refunds v1 (imports payments).
+	status, _ := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV1, Publish: true})
+	require.Equal(t, 200, status)
+	status, _ = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: refundsImportingPayments, Publish: true})
+	require.Equal(t, 200, status)
+
+	// Backtest refunds with a local unsynced override for payments (paymentsV2 adds max amount <= 100).
+	status, resp := api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Overrides: map[string]BacktestOverride{
+			"payments": {Compiled: paymentsV2},
+		},
+		PrivateKeys: []string{"card"},
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	bt := resp.(BacktestRulebookResponse)
+	require.Equal(t, 2, bt.ThreadsEvaluated)
+	require.Equal(t, 0, bt.WouldPass)
+	require.Equal(t, 2, bt.WouldFail)
+	require.Equal(t, 1, bt.BaselineViolations, "baseline only violates th-2 refund > paid")
+	require.Equal(t, 2, bt.CandidateViolations, "candidate also violates th-1 via overridden paymentsV2")
+	require.Equal(t, 1, bt.NewViolations)
+	require.Equal(t, 0, bt.ResolvedViolations)
+	require.Equal(t, 1, bt.UnchangedViolations)
+	require.Equal(t, []string{"payments"}, bt.OverridesUsed)
+	require.Len(t, bt.Examples, 2)
+	require.Equal(t, "payments", bt.Examples[0].Added[0].SourceRulebook)
+	require.Equal(t, "max amount", bt.Examples[0].Added[0].Rule)
+}
+
+func TestPublishingMarksReplacedAndLiveCannotBeArchived(t *testing.T) {
+	ctx := context.Background()
+	store := newMemoryRulebookStore()
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
+	versionStatus := func(v int) string {
+		status, resp := api.GetRulebook(ctx, "co", "payments", &v, "")
+		require.Equal(t, 200, status, "%v", resp)
+		return resp.(RulebookDetailResponse).Version.Status
+	}
+
+	// v1 is synced and published in one go.
+	status, resp := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV1, Publish: true})
+	require.Equal(t, 200, status, "%v", resp)
+
+	// The live version can't be archived: threads would keep using it.
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "archived")
+	require.Equal(t, 400, status)
+	require.Contains(t, resp.(map[string]string)["message"], "Publish another version")
+	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(1))
+
+	// A draft doesn't replace anything; publishing it does.
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV2})
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(1))
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 2, "live")
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(1))
+	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(2))
+
+	// Rolling back: v1 goes live again and v2 becomes the replaced one.
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "live")
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, 1, *resp.(RulebookDetailResponse).Contract.LiveVersion)
+	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(2))
+	resolved, _, err := codeSvc.Resolve(ctx, "payments", 0, "co")
+	require.NoError(t, err)
+	require.Equal(t, 1, resolved)
+
+	// A replaced version can be archived, and threads that name it still resolve.
+	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 2, "archived")
+	require.Equal(t, 200, status, "%v", resp)
+	named, _, err := codeSvc.Resolve(ctx, "payments", 2, "co")
+	require.NoError(t, err)
+	require.Equal(t, 2, named)
+
+	// `rule sync --publish` of a new version replaces the current live one too.
+	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV2 + "\n// v3", Publish: true})
+	require.Equal(t, 200, status, "%v", resp)
+	require.Equal(t, 3, resp.(SyncRulebookResponse).ContractVersion.Version)
+	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(1))
+	require.Equal(t, domain.ContractVersionStatusArchived, versionStatus(2), "archived stays archived")
+	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(3))
+}

@@ -786,6 +786,23 @@ func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []St
 	return nil
 }
 
+func nullableJSON(raw string) interface{} {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	return trimmed
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -794,22 +811,61 @@ func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []
 	const cols = 14
 	rb := newRowBuilder(cols)
 	for _, e := range events {
+		if rawList := strings.TrimSpace(e.Data["notifications"]); rawList != "" {
+			var items []map[string]interface{}
+			if err := json.Unmarshal([]byte(rawList), &items); err == nil {
+				parentThreadID := firstNonEmpty(e.Data["threadId"], e.Data["threadID"])
+				parentStepID := firstNonEmpty(e.Data["stepId"], e.Data["stepID"])
+				parentStepName := e.Data["stepName"]
+				for _, item := range items {
+					m := convertToStringMap(item)
+					notifID := firstNonEmpty(m["notificationId"], m["notificationID"])
+					threadID := firstNonEmpty(m["threadId"], m["threadID"], parentThreadID)
+					if notifID == "" || threadID == "" {
+						continue
+					}
+					rb.add(
+						notifID,
+						threadID,
+						firstNonEmpty(m["stepId"], m["stepID"], parentStepID),
+						firstNonEmpty(m["stepName"], parentStepName),
+						m["idempotencyKey"],
+						firstNonEmpty(m["source"], "rule"),
+						firstNonEmpty(m["notificationType"], "rule.violated"),
+						m["stepStatus"],
+						firstNonEmpty(m["validationStatus"], m["status"]),
+						m["violationType"],
+						m["severity"],
+						m["message"],
+						nullableJSON(m["details"]),
+						nullableStr(m["timestamp"]),
+					)
+				}
+				continue
+			}
+		}
+		if e.Data["notificationID"] == "" && e.Data["notificationId"] == "" {
+			continue
+		}
 		rb.add(
-			e.Data["notificationID"],
-			e.Data["threadID"],
-			e.Data["stepID"],
+			firstNonEmpty(e.Data["notificationID"], e.Data["notificationId"]),
+			firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
+			firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
 			e.Data["stepName"],
 			e.Data["idempotencyKey"],
 			e.Data["source"],
 			e.Data["notificationType"],
 			e.Data["stepStatus"],
-			e.Data["validationStatus"],
+			firstNonEmpty(e.Data["validationStatus"], e.Data["status"]),
 			e.Data["violationType"],
 			e.Data["severity"],
 			e.Data["message"],
-			e.Data["details"],
+			nullableJSON(e.Data["details"]),
 			nullableStr(e.Data["timestamp"]),
 		)
+	}
+	if rb.len() == 0 {
+		return nil
 	}
 
 	query := `INSERT INTO thread_notifications (

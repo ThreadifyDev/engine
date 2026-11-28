@@ -8,8 +8,7 @@ const (
 	AccessLevelExternal    = "external"
 )
 
-// UserRoleInfo contains minimal user info for notification routing
-// Used by both Valkey and PostgreSQL repositories
+// UserRoleInfo contains minimal user info for notification routing.
 type UserRoleInfo struct {
 	UserID      string
 	RuntimeRole string

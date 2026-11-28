@@ -4,13 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	sharedconfig "threadify-go/shared/config"
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/threadify/engine/internal/redisurl"
 )
 
 const defaultMetricsPort = 8082
@@ -18,11 +16,6 @@ const defaultMetricsPort = 8082
 func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if v == nil {
 		v = viper.GetViper()
-	}
-	for _, field := range []string{"host", "port", "password", "db", "username"} {
-		if v.IsSet("redis." + field) {
-			return nil, fmt.Errorf("redis.%s is no longer supported; use redis.url", field)
-		}
 	}
 	setRuntimeDefaults(v)
 	var cfg Config
@@ -65,25 +58,6 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 			return nil, fmt.Errorf("resolve installed binary: %w", err)
 		}
 		cfg.NATS.StoreDir = filepath.Join(filepath.Dir(executable), cfg.NATS.StoreDir)
-	}
-	cfg.Redis.URL = expandEnv(cfg.Redis.URL)
-	cfg.Redis.Bind = expandEnv(cfg.Redis.Bind)
-	cfg.Redis.StoreDir = expandEnv(cfg.Redis.StoreDir)
-	cfg.Redis.BinaryPath = expandEnv(cfg.Redis.BinaryPath)
-	if cfg.Redis.Mode == "managed" {
-		executable, err := os.Executable()
-		if err != nil {
-			return nil, fmt.Errorf("locate binary for Valkey: %w", err)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err != nil {
-			return nil, fmt.Errorf("resolve installed binary: %w", err)
-		}
-		for _, path := range []*string{&cfg.Redis.StoreDir, &cfg.Redis.BinaryPath} {
-			if *path != "" && !filepath.IsAbs(*path) {
-				*path = filepath.Join(filepath.Dir(executable), *path)
-			}
-		}
 	}
 	cfg.JWT.Secret = expandEnv(cfg.JWT.Secret)
 
@@ -141,25 +115,9 @@ func expandEnv(value string) string {
 
 // setRuntimeDefaults supplies safe defaults without overriding explicitly configured values.
 func setRuntimeDefaults(v *viper.Viper) {
-	// An explicit URL selects an external server unless managed mode is requested.
-	// An omitted redis section uses the bundled server on supported platforms.
-	mode := "managed"
-	if runtime.GOOS == "windows" || v.IsSet("redis.url") || os.Getenv("REDIS_URL") != "" {
-		mode = "external"
-	}
-	if !v.IsSet("redis.mode") {
-		v.SetDefault("redis.mode", mode)
-	}
-	v.SetDefault("redis.url", "$REDIS_URL:redis://127.0.0.1:6379/0")
-	v.SetDefault("redis.bind", "127.0.0.1")
-	v.SetDefault("redis.store_dir", "data/valkey")
-	v.SetDefault("redis.binary_path", "libexec/valkey-server")
-	v.SetDefault("redis.startup_timeout_seconds", 120)
-	// Preserve the former self-host template's connection capacity when the
-	// complete redis section is omitted.
-	v.SetDefault("redis.pool_size", 200)
 	v.SetDefault("server.public_url", "$THREADIFY_PUBLIC_URL:")
 	v.SetDefault("runtime_mode", "combined")
+	v.SetDefault("rules.engine", RulesEngineCode)
 	v.SetDefault("nats.mode", "embedded")
 	v.SetDefault("nats.store_dir", "data/jetstream")
 	v.SetDefault("nats.max_memory_bytes", int64(64<<20))
@@ -189,6 +147,11 @@ func setRuntimeDefaults(v *viper.Viper) {
 }
 
 func ValidateRuntime(cfg *Config) error {
+	switch cfg.Rules.Engine {
+	case "", RulesEngineCode:
+	default:
+		return fmt.Errorf("rules.engine must be %q (Gherkin has been removed)", RulesEngineCode)
+	}
 	if cfg.Classifier.BaseURL != "" {
 		if cfg.Classifier.Model == "" {
 			return fmt.Errorf("classifier.model is required when classifier.base_url is set")
@@ -202,21 +165,6 @@ func ValidateRuntime(cfg *Config) error {
 		if cfg.Classifier.TimeoutMs < 0 || cfg.Classifier.TimeoutMs > 30000 {
 			return fmt.Errorf("classifier.timeout_ms must be between 0 and 30000")
 		}
-	}
-	switch cfg.Redis.Mode {
-	case "managed", "external":
-	default:
-		return fmt.Errorf("redis.mode must be managed or external")
-	}
-	parse := redisurl.Parse
-	if cfg.Redis.Mode == "managed" {
-		parse = redisurl.Managed
-	}
-	if _, err := parse(cfg.Redis.URL); err != nil {
-		return err
-	}
-	if cfg.Redis.Mode == "managed" && (cfg.Redis.StoreDir == "" || cfg.Redis.BinaryPath == "" || cfg.Redis.StartupTimeoutSeconds < 1) {
-		return fmt.Errorf("managed Valkey requires store_dir, binary_path and a positive startup_timeout_seconds")
 	}
 	switch cfg.RuntimeMode {
 	case "", "combined", "engine", "writer":

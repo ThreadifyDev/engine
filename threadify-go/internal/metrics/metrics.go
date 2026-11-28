@@ -74,24 +74,6 @@ var (
 		[]string{"subject"},
 	)
 
-	// Redis/Valkey Metrics
-	RedisOperations = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "threadify_redis_operations_total",
-			Help: "Total number of Redis operations by operation and status",
-		},
-		[]string{"operation", "status"},
-	)
-
-	RedisOperationDuration = promauto.NewHistogramVec(
-		prometheus.HistogramOpts{
-			Name:    "threadify_redis_operation_duration_seconds",
-			Help:    "Redis operation duration in seconds",
-			Buckets: []float64{0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1},
-		},
-		[]string{"operation"},
-	)
-
 	// API Key Cache Metrics
 	APIKeyCacheHits = promauto.NewCounter(
 		prometheus.CounterOpts{

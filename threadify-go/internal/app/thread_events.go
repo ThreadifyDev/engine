@@ -9,14 +9,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nats-io/nats.go"
+	"github.com/threadify/engine/internal/domain"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
-	"github.com/threadify/engine/internal/repository/valkey"
 	sharedauth "threadify-go/shared/auth"
 )
 
+type threadPermissionReader interface {
+	GetThreadWithPermissionCheck(ctx context.Context, threadID, companyID string) (*domain.Thread, error)
+}
+
 // threadEvents streams invalidation signals only. The viewer fetches thread
 // data through GraphQL, which applies its normal field-level permissions.
-func threadEvents(threadRepo *valkey.ThreadRepository, broker *nats.Conn) gin.HandlerFunc {
+func threadEvents(threadRepo threadPermissionReader, broker *nats.Conn) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		threadID := c.Param("id")
 		companyID := c.GetString(sharedauth.CtxCompanyID)

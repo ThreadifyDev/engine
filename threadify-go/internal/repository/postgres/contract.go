@@ -9,6 +9,7 @@ import (
 
 	shderrors "threadify-go/shared/errors"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,8 +19,8 @@ import (
 
 // contractCols and versionCols are the canonical SELECT column lists,
 // kept in sync with the Scan calls in scanContract and scanVersion.
-const contractCols = `id, name, company_id, description, content_hash, latest_version, owner_id, is_public, is_deleted, created_at, updated_at`
-const versionCols = `id, version, content, source, content_hash, contract_id, created_by, graph, expected_duration_ms, is_deleted, created_at, updated_at`
+const contractCols = `id, name, company_id, description, content_hash, latest_version, live_version, owner_id, is_public, is_deleted, created_at, updated_at`
+const versionCols = `id, version, content, source, content_hash, contract_id, created_by, graph, expected_duration_ms, status, origin, git_commit, published_at, published_by, is_deleted, created_at, updated_at`
 
 const (
 	constrContractNameActive        = "idx_contracts_name_active"
@@ -39,7 +40,7 @@ func NewContractRepository(pool *pgxpool.Pool) *ContractRepository {
 func scanContract(row pgx.Row, c *domain.Contract) error {
 	return row.Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
 		&c.CreatedAt, &c.UpdatedAt,
 	)
 }
@@ -48,9 +49,40 @@ func scanContract(row pgx.Row, c *domain.Contract) error {
 func scanVersion(row pgx.Row, v *domain.ContractVersion) error {
 	return row.Scan(
 		&v.ID, &v.Version, &v.Content, &v.Source, &v.ContentHash,
-		&v.ContractID, &v.CreatedBy, &v.Graph, &v.ExpectedDurationMs, &v.IsDeleted,
-		&v.CreatedAt, &v.UpdatedAt,
+		&v.ContractID, &v.CreatedBy, &v.Graph, &v.ExpectedDurationMs,
+		&v.Status, &v.Origin, &v.GitCommit, &v.PublishedAt, &v.PublishedBy,
+		&v.IsDeleted, &v.CreatedAt, &v.UpdatedAt,
 	)
+}
+
+func defaultVersionMeta(v *domain.ContractVersion) (string, string) {
+	status := v.Status
+	if status == "" {
+		status = domain.ContractVersionStatusLive
+	}
+	origin := v.Origin
+	if origin == "" {
+		origin = domain.ContractVersionOriginDashboard
+	}
+	return status, origin
+}
+
+func insertRulebookImportsTx(ctx context.Context, tx pgx.Tx, companyID, contractID string, version int, imports []domain.RulebookImport) error {
+	if len(imports) == 0 {
+		return nil
+	}
+	for _, imp := range imports {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO rulebook_imports (id, company_id, importer_contract_id, importer_version, target_name, pinned_version)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (importer_contract_id, importer_version, target_name) DO UPDATE SET pinned_version = EXCLUDED.pinned_version`,
+			uuid.New().String(), companyID, contractID, version, imp.TargetName, imp.PinnedVersion,
+		)
+		if err != nil {
+			return fmt.Errorf("insert rulebook import %q: %w", imp.TargetName, err)
+		}
+	}
+	return nil
 }
 
 func contractErr(err error) error {
@@ -85,12 +117,12 @@ func versionErr(err error) error {
 
 func (r *ContractRepository) Create(ctx context.Context, contract *domain.Contract) error {
 	query := `INSERT INTO contracts (` + contractCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		RETURNING ` + contractCols
 
 	return contractErr(scanContract(r.pool.QueryRow(ctx, query,
 		contract.ID, contract.Name, contract.CompanyID, contract.Description, contract.ContentHash,
-		contract.LatestVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
+		contract.LatestVersion, contract.LiveVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
 		contract.CreatedAt, contract.UpdatedAt,
 	), contract))
 }
@@ -103,14 +135,21 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 	}
 	defer tx.Rollback(ctx)
 
+	status, origin := defaultVersionMeta(version)
+	liveVersion := contract.LiveVersion
+	if liveVersion == nil && status == domain.ContractVersionStatusLive {
+		v := contract.LatestVersion
+		liveVersion = &v
+	}
+
 	// Insert contract
 	contractQuery := `INSERT INTO contracts (` + contractCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		RETURNING ` + contractCols
 
 	if err := contractErr(scanContract(tx.QueryRow(ctx, contractQuery,
 		contract.ID, contract.Name, contract.CompanyID, contract.Description, contract.ContentHash,
-		contract.LatestVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
+		contract.LatestVersion, liveVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
 		contract.CreatedAt, contract.UpdatedAt,
 	), contract)); err != nil {
 		return err
@@ -118,14 +157,19 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 
 	// Insert version
 	versionQuery := `INSERT INTO contract_versions (` + versionCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		RETURNING ` + versionCols
 
 	if err := versionErr(scanVersion(tx.QueryRow(ctx, versionQuery,
 		version.ID, version.Version, version.Content, version.Source, version.ContentHash,
-		version.ContractID, version.CreatedBy, version.Graph, version.ExpectedDurationMs, version.IsDeleted,
-		version.CreatedAt, version.UpdatedAt,
+		version.ContractID, version.CreatedBy, version.Graph, version.ExpectedDurationMs,
+		status, origin, version.GitCommit, version.PublishedAt, version.PublishedBy,
+		version.IsDeleted, version.CreatedAt, version.UpdatedAt,
 	), version)); err != nil {
+		return err
+	}
+
+	if err := insertRulebookImportsTx(ctx, tx, contract.CompanyID, contract.ID, version.Version, version.Imports); err != nil {
 		return err
 	}
 
@@ -134,13 +178,13 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 
 func (r *ContractRepository) Update(ctx context.Context, params domain.UpdateContractParams) (*domain.Contract, error) {
 	query := `UPDATE contracts
-		SET description=$1, content_hash=$2, latest_version=$3, updated_at=$4
-		WHERE id=$5 AND latest_version=$6 AND is_deleted=false
+		SET description=$1, content_hash=$2, latest_version=$3, live_version=COALESCE($4, live_version), updated_at=$5
+		WHERE id=$6 AND latest_version=$7 AND is_deleted=false
 		RETURNING ` + contractCols
 
 	var c domain.Contract
 	if err := scanContract(r.pool.QueryRow(ctx, query,
-		params.Description, params.ContentHash, params.LatestVersion, params.UpdatedAt,
+		params.Description, params.ContentHash, params.LatestVersion, params.LiveVersion, params.UpdatedAt,
 		params.ContractID, params.ExpectedVersion,
 	), &c); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -273,15 +317,132 @@ func (r *ContractRepository) CountByCompany(ctx context.Context, companyID strin
 }
 
 func (r *ContractRepository) CreateVersion(ctx context.Context, v *domain.ContractVersion) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	status, origin := defaultVersionMeta(v)
 	query := `INSERT INTO contract_versions (` + versionCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		RETURNING ` + versionCols
 
-	return versionErr(scanVersion(r.pool.QueryRow(ctx, query,
+	if err := versionErr(scanVersion(tx.QueryRow(ctx, query,
 		v.ID, v.Version, v.Content, v.Source, v.ContentHash,
-		v.ContractID, v.CreatedBy, v.Graph, v.ExpectedDurationMs, v.IsDeleted,
-		v.CreatedAt, v.UpdatedAt,
-	), v))
+		v.ContractID, v.CreatedBy, v.Graph, v.ExpectedDurationMs,
+		status, origin, v.GitCommit, v.PublishedAt, v.PublishedBy,
+		v.IsDeleted, v.CreatedAt, v.UpdatedAt,
+	), v)); err != nil {
+		return err
+	}
+
+	if len(v.Imports) > 0 {
+		var companyID string
+		if err := tx.QueryRow(ctx, `SELECT company_id FROM contracts WHERE id=$1`, v.ContractID).Scan(&companyID); err != nil {
+			return fmt.Errorf("lookup contract company for imports: %w", err)
+		}
+		if err := insertRulebookImportsTx(ctx, tx, companyID, v.ContractID, v.Version, v.Imports); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+
+// SetVersionStatus transitions a version's lifecycle status and optionally advances contracts.live_version.
+func (r *ContractRepository) SetVersionStatus(
+	ctx context.Context,
+	contractID string,
+	version int,
+	status string,
+	publishedBy *string,
+	publishedAt *time.Time,
+	setLive bool,
+) (*domain.Contract, *domain.ContractVersion, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	now := time.Now()
+	var v domain.ContractVersion
+	err = scanVersion(tx.QueryRow(ctx, `
+		UPDATE contract_versions
+		SET status=$1, published_by=COALESCE($2, published_by), published_at=COALESCE($3, published_at), updated_at=$4
+		WHERE contract_id=$5 AND version=$6 AND is_deleted=false
+		RETURNING `+versionCols,
+		status, publishedBy, publishedAt, now, contractID, version,
+	), &v)
+	if err != nil {
+		return nil, nil, versionErr(err)
+	}
+
+	var c domain.Contract
+	if setLive {
+		err = scanContract(tx.QueryRow(ctx, `
+			UPDATE contracts
+			SET live_version=$1, updated_at=$2
+			WHERE id=$3 AND is_deleted=false
+			RETURNING `+contractCols,
+			version, now, contractID,
+		), &c)
+	} else {
+		err = scanContract(tx.QueryRow(ctx, `
+			SELECT `+contractCols+` FROM contracts WHERE id=$1 AND is_deleted=false`,
+			contractID,
+		), &c)
+	}
+	if err != nil {
+		return nil, nil, contractErr(err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, fmt.Errorf("commit status transition: %w", err)
+	}
+	return &c, &v, nil
+}
+
+// GetImporters returns all active rulebooks in the company whose live (or latest)
+// version imports targetName, separated into latest-followers and version-pinned importers.
+func (r *ContractRepository) GetImporters(ctx context.Context, companyID, targetName string) (*domain.RulebookReach, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT c.name, cv.version, cv.status, ri.pinned_version
+		FROM rulebook_imports ri
+		JOIN contracts c ON c.id = ri.importer_contract_id AND c.is_deleted = false
+		JOIN contract_versions cv ON cv.contract_id = c.id
+			AND cv.version = COALESCE(c.live_version, c.latest_version)
+			AND cv.is_deleted = false
+			AND ri.importer_version = cv.version
+		WHERE ri.company_id = $1 AND ri.target_name = $2
+		ORDER BY c.name ASC`,
+		companyID, targetName,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query rulebook importers: %w", err)
+	}
+	defer rows.Close()
+
+	reach := &domain.RulebookReach{
+		FollowingLatest: []domain.RulebookImporter{},
+		Pinned:          []domain.RulebookImporter{},
+	}
+	for rows.Next() {
+		var imp domain.RulebookImporter
+		if err := rows.Scan(&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion); err != nil {
+			return nil, fmt.Errorf("scan rulebook importer: %w", err)
+		}
+		if imp.PinnedVersion == nil {
+			reach.FollowingLatest = append(reach.FollowingLatest, imp)
+		} else {
+			reach.Pinned = append(reach.Pinned, imp)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate rulebook importers: %w", err)
+	}
+	return reach, nil
 }
 
 func (r *ContractRepository) GetVersion(ctx context.Context, contractID string, version int) (*domain.ContractVersion, error) {

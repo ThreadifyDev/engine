@@ -15,7 +15,6 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"github.com/threadify/engine/internal/workerpool"
 	"go.uber.org/zap"
 )
@@ -24,10 +23,11 @@ import (
 // It handles non-blocking validation processing, stores validation results in streams,
 // and manages the archival of validation notifications without blocking main execution.
 type NotificationService struct {
-	waitRepo              *valkey.WaitRepository
+	waitRepo              domain.WaitRepository
 	validationService     *ValidationService
 	activityRepo          domain.ActivityRepository
 	stepStateRepo         domain.StepStateRepository
+	codeRulebooks         *CodeRulebookService // set when code rulebooks check steps
 	threadRepo            domain.ThreadRepository
 	cacheManager          domain.CacheManager
 	natsPublisher         domain.NotificationPublisher
@@ -182,7 +182,10 @@ func (s *NotificationService) handleNoContractStep(
 	req *domain.RecordEventCmd,
 	thread *domain.Thread,
 ) {
-	s.finishWait(ctx, req, stepID, "unvalidated", "Thread has no contract", nil, true)
+	// Only complete a wait barrier when the thread had a contract or an explicit invocationId.
+	if (thread != nil && thread.ContractName != "") || (req != nil && req.InvocationID != "") {
+		s.finishWait(ctx, req, stepID, "unvalidated", "Thread has no contract", nil, true)
+	}
 	contractName := ""
 	if thread != nil {
 		contractName = thread.ContractName
@@ -293,14 +296,14 @@ func (s *NotificationService) performNonBlockingValidations(
 		})
 	}
 
-	// 3. Multiple Terminal States — handled atomically by Lua script.
-	// 4. Retry Limit Exceeded   — handled atomically by Lua script.
-	// 5. Invalid Transition     — handled atomically by Lua script.
+	// 3. Multiple Terminal States — handled atomically by live step-state transaction.
+	// 4. Retry Limit Exceeded   — handled atomically by live step-state transaction.
+	// 5. Invalid Transition     — handled atomically by live step-state transaction.
 
 	return notifications
 }
 
-// processValidationNotifications stores notifications and updates step state via Lua script.
+// processValidationNotifications stores notifications and updates step state atomically in PostgreSQL.
 func (s *NotificationService) processValidationNotifications(
 	ctx context.Context,
 	threadID, stepID, stepName, ownerID, idempotencyKey string,
@@ -347,14 +350,14 @@ func (s *NotificationService) processValidationNotifications(
 	params.RawContext = string(rawContext)
 	params.InvocationID = req.InvocationID
 
-	luaStart := perf.Now()
+	txStart := perf.Now()
 	result, err := s.stepStateRepo.ValidateAndUpdateStepState(ctx, params)
-	luaDuration := perf.Since(luaStart)
+	txDuration := perf.Since(txStart)
 
 	stepEventID := threadID + ":" + stepName + ":" + idempotencyKey
-	perf.LogStructured("Validation LUA_SCRIPT",
+	perf.LogStructured("Validation STEP_STATE_TX",
 		zap.String("step_event_id", stepEventID),
-		zap.Duration("duration", luaDuration),
+		zap.Duration("duration", txDuration),
 		zap.Bool("success", err == nil),
 	)
 
@@ -378,7 +381,7 @@ func (s *NotificationService) processValidationNotifications(
 		zap.Int("retry_count", result.RetryCount),
 	)
 
-	// Combine Go and Lua violations.
+	// Combine rulebook and live-store violations.
 	allViolations := make([]map[string]interface{}, 0, len(notifications)+len(result.Violations))
 	for _, notif := range notifications {
 		allViolations = append(allViolations, map[string]interface{}{
@@ -471,22 +474,22 @@ func (s *NotificationService) processValidationNotifications(
 	// to prevent race conditions with cancellation logic
 
 	// Handle terminal step completion.
-	// Lua returns the step outcome (success), while marking thread metadata
-	// completed separately. Persist completion for a successful terminal step.
+	// The live step-state transaction returns the step outcome (success), while marking
+	// thread metadata completed separately. Persist completion for a successful terminal step.
 	if isTerminal && result.Status == StepStatusSuccess && !result.HasCriticalViolation {
 		s.logger.Info("thread marked as COMPLETED", zap.String("thread_id", threadID))
 
 		// Cancel thread max duration timeout
 		s.cancelThreadMaxDurationTimeout(ctx, threadID)
 
-		// Update Valkey status to "completed" SYNCHRONOUSLY.
+		// Update thread status to "completed" synchronously.
 		// This is critical: it must happen before any WebSocket disconnect can call EndThread.
 		if s.threadRepo != nil {
 			if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, ThreadStatusCompleted, eventTimestamp); err != nil {
-				s.logger.Error("failed to update thread status in Valkey",
+				s.logger.Error("failed to update thread status",
 					zap.String("thread_id", threadID), zap.Error(err))
 			} else {
-				s.logger.Info("thread status updated to completed in Valkey",
+				s.logger.Info("thread status updated to completed",
 					zap.String("thread_id", threadID))
 			}
 		}

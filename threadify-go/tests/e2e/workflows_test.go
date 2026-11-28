@@ -239,33 +239,22 @@ func TestStandaloneWorkflows(t *testing.T) {
 		require.Equal(t, 200, code)
 		var health map[string]string
 		require.NoError(t, json.Unmarshal(data, &health))
-		for _, k := range []string{"postgres", "valkey", "nats", "persistence"} {
+		for _, k := range []string{"postgres", "nats", "persistence"} {
 			require.Equal(t, "ok", health[k], k)
 		}
 		checks[t.Name()] = true
 	})
 
 	contractName := "e2e_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	contractSource := fmt.Sprintf(`Feature: %s
-Version: 1
-Description: Standalone binary workflow verification
-
-Background:
-  Given the thread must finish within "1h"
-  And threads lock to this version
-
-Rule: Receive work
-  When step "received" is submitted
-  Then owner must be "worker"
-  And step type is "managed"
-  And this step is an entry point
-  And next step must be one of "completed"
-
-Rule: Complete work
-  When step "completed" is submitted
-  Then owner must be "worker"
-  And step type is "managed"
-  And this step is terminal
+	contractSource := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Complete after receive", {
+    on: "completed",
+    check({ thread, violate }) {
+      if (!thread.succeeded("received")) violate("received must succeed first");
+    },
+  }),
+]);
 `, contractName)
 	var contractID string
 	contractCreated := t.Run("contract_creation", func(t *testing.T) {

@@ -31,7 +31,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import AppLayout from '~/components/AppLayout';
-import ThreadGraphView from '~/components/ThreadGraphView';
 import ThreadTimelineView from '~/components/ThreadTimelineView';
 import GanttTimelineView from '~/components/GanttTimelineView';
 import RightSidebar from '~/components/RightSidebar';
@@ -45,7 +44,7 @@ import { CompactStepTimeline } from '~/components/thread/StepTimeline';
 import { StepValidationResultsView } from '~/components/thread/StepValidationResultsView';
 import { NotificationDetailView } from '~/components/thread/NotificationDetailView';
 
-type TabType = 'timeline' | 'graph' | 'gantt';
+type TabType = 'timeline' | 'gantt';
 type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' | 'step-violations' | null;
 
 // Helper function to calculate execution time from startedAt and finishedAt
@@ -380,29 +379,6 @@ export default function ThreadDetailPage() {
                   setSidebarView('step');
                 }}
               />
-            )}
-            
-            {activeTab === 'graph' && thread.contractName && (
-              <ThreadGraphView 
-                steps={thread.steps || []}
-                contractName={thread.contractName}
-                contractVersion={thread.contractVersion}
-                onNodeClick={(step: StepStateInfo) => {
-                  setSelectedStep(step);
-                  setSidebarView('step');
-                }}
-              />
-            )}
-            
-            {activeTab === 'graph' && !thread.contractName && (
-              <div className="flex items-center justify-center h-96 text-gray-500 border-2 border-gray-200 rounded-lg bg-gray-50">
-                <div className="text-center max-w-md">
-                  <p className="text-lg font-medium mb-2">Graph view is only available for threads with contracts</p>
-                  <p className="text-sm text-gray-400">
-                    Contracts define the flow structure that powers the graph visualization.
-                  </p>
-                </div>
-              </div>
             )}
           </div>
         </div>

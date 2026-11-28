@@ -23,19 +23,23 @@ An approval requirement belongs in the Contract as a step owned by the
 reviewer, with the protected action depending on that step. For a fresh approval
 before every invocation:
 
-```gherkin
-Feature: record_deletion
-Version: 1
+```ts
+import { rulebook, buildRule } from "@threadify/rules";
 
-Rule: Approve deletion
-  When step "delete_approval" is submitted
-  Then owner must be "reviewer"
-  And this step is an entry point
-
-Rule: Delete record
-  When step "delete_record" is submitted
-  Then owner must be "agent"
-  And step "delete_approval" must succeed before each invocation
+export default rulebook("record_deletion", [
+  buildRule("Require approval before deletion", {
+    before: "delete_record",
+    check({ thread, deny }) {
+      const approval = thread.step("delete_approval");
+      const lastDelete = thread.step("delete_record");
+      if (!approval || approval.status !== "success") {
+        deny("delete_approval must succeed before delete_record");
+      } else if (lastDelete && approval.at <= lastDelete.at) {
+        deny("A fresh delete_approval is required before each delete_record");
+      }
+    },
+  }),
+]);
 ```
 
 Before a validated approval, `can(threadId, action: "delete_record")` reports

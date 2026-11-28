@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/database"
-	valkeyrepo "github.com/threadify/engine/internal/repository/valkey"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/service"
 	"go.uber.org/zap"
 )
@@ -29,11 +29,6 @@ func TestThreadServiceBuilder_Build_RequiredFields(t *testing.T) {
 			wantErr: "database is required",
 		},
 		{
-			name:    "nil valkey service",
-			mutate:  func(b *service.ThreadServiceBuilder) { b.WithValkey(nil) },
-			wantErr: "valkey service is required",
-		},
-		{
 			name:    "nil thread repository",
 			mutate:  func(b *service.ThreadServiceBuilder) { b.WithThreadRepository(nil) },
 			wantErr: "thread repository is required",
@@ -50,8 +45,7 @@ func TestThreadServiceBuilder_Build_RequiredFields(t *testing.T) {
 			b := service.NewThreadServiceBuilder().
 				WithConfig(new(config.Config)).
 				WithDatabase(new(database.PostgresDB)).
-				WithValkey(new(database.ValkeyService)).
-				WithThreadRepository(new(valkeyrepo.ThreadRepository)).
+				WithThreadRepository(new(postgres.LiveThreadRepository)).
 				WithLogger(zap.NewNop())
 
 			tc.mutate(b)

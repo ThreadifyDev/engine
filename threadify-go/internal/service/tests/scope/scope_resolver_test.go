@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -64,7 +63,7 @@ func TestScopeResolver_ValidateConfig(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := service.NewScopeResolver(tc.cfg, nil, nil, zap.NewNop())
+			r := service.NewScopeResolver(tc.cfg, nil, zap.NewNop())
 			err := r.ValidateConfig()
 			if tc.wantErr {
 				require.Error(t, err)
@@ -91,16 +90,12 @@ type scopeResolveCase struct {
 	thread           *domain.Thread
 	threadErr        error
 
-	expectGraphCall bool
-	contract        *domain.ContractGraph
-	contractErr     error
-
 	want    string
 	wantErr bool
 }
 
 func TestScopeResolver_ResolveScope_Creator(t *testing.T) {
-	r := service.NewScopeResolver(testScopeResolverCfg, nil, nil, zap.NewNop())
+	r := service.NewScopeResolver(testScopeResolverCfg, nil, zap.NewNop())
 	got, err := r.ResolveScope(context.Background(), "t1", "u1", "merchant", true, nil)
 	require.NoError(t, err)
 	require.Equal(t, "owner", got)
@@ -132,7 +127,7 @@ func TestScopeResolver_ResolveScope_ExplicitScope(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := service.NewScopeResolver(testScopeResolverCfg, nil, nil, zap.NewNop())
+			r := service.NewScopeResolver(testScopeResolverCfg, nil, zap.NewNop())
 			got, err := r.ResolveScope(context.Background(), "t1", "u1", "", false, common.Ptr(tc.explicitScope))
 			if tc.wantErr {
 				require.Error(t, err)
@@ -147,57 +142,8 @@ func TestScopeResolver_ResolveScope_ExplicitScope(t *testing.T) {
 func TestScopeResolver_ResolveScope_Lookup(t *testing.T) {
 	tests := []scopeResolveCase{
 		{
-			name:             "thread repo error falls back to system default",
-			expectThreadCall: true,
-			threadErr:        errors.New("db unavailable"),
-			want:             "owner",
-		},
-		{
-			name:             "thread has no contract — falls back to system default",
-			expectThreadCall: true,
-			thread:           &domain.Thread{ID: "t1", CompanyID: "c1"},
-			want:             "owner",
-		},
-		{
-			name:             "contract repo error falls back to system default",
-			expectThreadCall: true,
-			thread:           &domain.Thread{ID: "t1", CompanyID: "c1", ContractName: "cn", ContractVersion: common.Ptr(1)},
-			expectGraphCall:  true,
-			contractErr:      errors.New("db unavailable"),
-			want:             "owner",
-		},
-		{
-			name:             "role_default in contract is used when valid",
-			role:             "merchant",
-			expectThreadCall: true,
-			thread:           &domain.Thread{ID: "t1", CompanyID: "c1", ContractName: "cn", ContractVersion: common.Ptr(1)},
-			expectGraphCall:  true,
-			contract: &domain.ContractGraph{NotificationConfig: &domain.NotificationConfig{
-				RoleDefaults: map[string]string{"merchant": "participant"},
-			}},
-			want: "participant",
-		},
-		{
-			name:             "invalid role_default ignored — contract default used",
-			role:             "merchant",
-			expectThreadCall: true,
-			thread:           &domain.Thread{ID: "t1", CompanyID: "c1", ContractName: "cn", ContractVersion: common.Ptr(1)},
-			expectGraphCall:  true,
-			contract: &domain.ContractGraph{NotificationConfig: &domain.NotificationConfig{
-				RoleDefaults: map[string]string{"merchant": "nope"},
-				DefaultScope: "observer",
-			}},
-			want: "observer",
-		},
-		{
-			name:             "invalid contract default ignored — system default used",
-			role:             "merchant",
-			expectThreadCall: true,
-			thread:           &domain.Thread{ID: "t1", CompanyID: "c1", ContractName: "cn", ContractVersion: common.Ptr(1)},
-			expectGraphCall:  true,
-			contract: &domain.ContractGraph{NotificationConfig: &domain.NotificationConfig{
-				DefaultScope: "nope",
-			}},
+			name: "thread without explicit scope falls back to system default",
+			role: "merchant",
 			want: "owner",
 		},
 	}
@@ -208,22 +154,7 @@ func TestScopeResolver_ResolveScope_Lookup(t *testing.T) {
 			defer ctrl.Finish()
 
 			threadRepo := enginemocks.NewMockThreadRepository(ctrl)
-			graphRepo := enginemocks.NewMockContractGraphRepository(ctrl)
-
-			if tc.expectThreadCall {
-				threadRepo.EXPECT().
-					Get(gomock.Any(), "t1").
-					Return(tc.thread, tc.threadErr).
-					Times(1)
-			}
-			if tc.expectGraphCall {
-				graphRepo.EXPECT().
-					Get(gomock.Any(), tc.thread.ContractName, *tc.thread.ContractVersion, tc.thread.CompanyID).
-					Return(tc.contract, tc.contractErr).
-					Times(1)
-			}
-
-			r := service.NewScopeResolver(testScopeResolverCfg, graphRepo, threadRepo, zap.NewNop())
+			r := service.NewScopeResolver(testScopeResolverCfg, threadRepo, zap.NewNop())
 			got, err := r.ResolveScope(context.Background(), "t1", "u1", tc.role, false, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)

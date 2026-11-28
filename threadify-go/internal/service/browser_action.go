@@ -25,19 +25,19 @@ func (s *ThreadService) SetBrowserActionMappings(store actionmapping.Store) {
 	s.browserActionMappings = store
 }
 
-// ValidateActionMapping checks the authored step in the latest contract graph.
-// Runtime recording checks the version pinned to each thread again.
+// ValidateActionMapping checks that the referenced rulebook version exists.
 func (s *ThreadService) ValidateActionMapping(ctx context.Context, companyID string, rule actionmapping.Rule) error {
 	if rule.Version < 1 {
 		return errors.New("contract version must be a positive integer")
 	}
-	graph, err := s.contractValidator.GetContractGraph(ctx, rule.Contract, rule.Version, companyID)
-	if err != nil || graph == nil {
-		return fmt.Errorf("contract %q version %d was not found", rule.Contract, rule.Version)
+	if strings.TrimSpace(rule.Step) == "" {
+		return errors.New("step name is required")
 	}
-	node, ok := graph.Graph.Nodes[rule.Step]
-	if !ok || node.Type == "parallel_group" {
-		return fmt.Errorf("step %q is not available in contract %q version %d", rule.Step, rule.Contract, rule.Version)
+	if s.codeRulebooks == nil {
+		return errors.New("rulebook service unavailable")
+	}
+	if _, _, err := s.codeRulebooks.Resolve(ctx, rule.Contract, rule.Version, companyID); err != nil {
+		return fmt.Errorf("rulebook %q version %d was not found", rule.Contract, rule.Version)
 	}
 	return nil
 }

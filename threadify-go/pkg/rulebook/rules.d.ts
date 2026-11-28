@@ -1,0 +1,117 @@
+// Types for "@threadify/rules", the Threadify rules SDK.
+//
+// The SDK isn't published to npm. It ships inside the Threadify engine, which
+// runs rulebooks in a sandbox; the CLI downloads this file so editors can
+// autocomplete. The implementation is sdk.js in the same engine package.
+declare module "@threadify/rules" {
+  export type Severity = "critical" | "major" | "minor" | "warning" | "info";
+
+  /** Plain JSON data, as stored on steps and in evidence. */
+  export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+  export interface Step {
+    readonly name: string;
+    /** e.g. "success", "failed", "in_progress". */
+    readonly status: string;
+    readonly context: Readonly<Record<string, Json>>;
+    /** Who recorded the step. */
+    readonly actor: string;
+    /** The service that recorded the step. */
+    readonly service: string;
+    /** When the step finished, as an ISO 8601 string. Use this instead of the clock. */
+    readonly at: string;
+    readonly retries: number;
+  }
+
+  export interface Thread {
+    readonly id: string;
+    /** Name of the rulebook (contract) the thread follows. */
+    readonly contract: string;
+    readonly status: string;
+    readonly refs: Readonly<Record<string, string>>;
+    readonly tags: readonly string[];
+    /** Steps recorded so far, oldest first. */
+    readonly steps: readonly Step[];
+    /** The latest step with this name, or null. */
+    step(name: string): Step | null;
+    /** Every step with this name, oldest first. */
+    stepsNamed(name: string): readonly Step[];
+    has(name: string): boolean;
+    /** True when the latest step with this name succeeded. */
+    succeeded(name: string): boolean;
+  }
+
+  export interface ViolationOptions {
+    /** Defaults to the rule's severity. */
+    severity?: Severity;
+    /** Extra data shown with the violation. Private values are hidden. */
+    evidence?: Json;
+  }
+
+  export interface CheckContext {
+    readonly thread: Thread;
+    /**
+     * For `on` rules, the step that just landed. For `before` rules, the step
+     * asking to run. Null when the thread ends.
+     */
+    readonly step: Step | null;
+    readonly trigger: "step" | "before" | "thread_end";
+    /** Record a violation. The first call in a check wins. */
+    violate(message: string, options?: ViolationOptions): void;
+    /** Before rules only: stop the step from running (`waitFor` rejects). */
+    deny(message: string): void;
+  }
+
+  export interface RuleOptions {
+    /** Plain-English summary, shown with the rule. */
+    description?: string;
+    /** Run when one of these steps lands. */
+    on?: string | string[];
+    /** Run before one of these steps runs, to answer `waitFor`. */
+    before?: string | string[];
+    /** Run when the thread ends. */
+    atThreadEnd?: boolean;
+    /** Defaults to "major". */
+    severity?: Severity;
+    /**
+     * Must be synchronous and use only the thread data it's given: no network,
+     * clock, randomness or environment. Time and memory are limited.
+     */
+    check(ctx: CheckContext): void;
+  }
+
+  export interface Rule {
+    readonly name: string;
+  }
+
+  /**
+   * Reference to another rulebook whose rules should also judge this process.
+   * Use `"payments"` to follow the latest published version, or `"fraud@3"` /
+   * `{ name: "fraud", version: 3 }` to pin a version.
+   */
+  export type RulebookImport =
+    | string
+    | {
+        readonly name: string;
+        readonly version?: number;
+      };
+
+  export interface RulebookImportRef {
+    readonly name: string;
+    readonly version?: number;
+  }
+
+  export interface RulebookOptions {
+    /** Reusable rulebooks to include alongside this rulebook's own rules. */
+    imports?: readonly RulebookImport[];
+  }
+
+  export interface Rulebook {
+    readonly name: string;
+    readonly rules: readonly Rule[];
+    readonly imports: readonly RulebookImportRef[];
+  }
+
+  export function buildRule(name: string, options: RuleOptions): Rule;
+  export function rulebook(name: string, rules: Rule[], options?: RulebookOptions): Rulebook;
+}

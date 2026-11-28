@@ -35,20 +35,6 @@ func (m *MockStepStateRepository) EXPECT() *MockStepStateRepositoryMockRecorder 
 	return m.recorder
 }
 
-// LoadScripts mocks base method.
-func (m *MockStepStateRepository) LoadScripts(ctx context.Context) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "LoadScripts", ctx)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// LoadScripts indicates an expected call of LoadScripts.
-func (mr *MockStepStateRepositoryMockRecorder) LoadScripts(ctx interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoadScripts", reflect.TypeOf((*MockStepStateRepository)(nil).LoadScripts), ctx)
-}
-
 // ValidateAndUpdateStepState mocks base method.
 func (m *MockStepStateRepository) ValidateAndUpdateStepState(ctx context.Context, params domain.ValidateStepParams) (*domain.StepStateResult, error) {
 	m.ctrl.T.Helper()

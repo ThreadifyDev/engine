@@ -13,7 +13,7 @@ interface ContractEditorProps {
 export default function ContractEditor({
   value,
   onChange,
-  placeholder = 'Feature: your_workflow',
+  placeholder = 'import { rulebook, buildRule } from "@threadify/rules";',
   height = '400px',
   readOnly = false,
   appearance = 'default',

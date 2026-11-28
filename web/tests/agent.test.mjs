@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({ stdin: { contents: "export { harnest } from './app/lib/harnest'; export * from './app/components/agent/client-tools'; export { agentInput, connectedPageContext, pageContextForAgent } from './app/components/agent/agent-input'; export { updateToolActivity } from './app/components/agent/tool-activity';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) }, bundle: true, write: false, format: 'esm', platform: 'node' });
-const { harnest, agentInput, connectedPageContext, pageContextForAgent, executeFrontendTool, navigationPath, updateToolActivity } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+const { harnest, agentInput, connectedPageContext, pageContextForAgent, executeFrontendTool, navigationPath, updateToolActivity, isCodeRulebookSource } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 const call = (name, args = {}, id = 'client-1') => ({ id, callId: 'call-1', name, arguments: args });
 
 test('navigation only targets supported local pages and encodes entity identifiers', () => {
@@ -52,25 +52,43 @@ test('connected Engine page context reads saved settings and rejects a route cha
   await assert.rejects(connectedPageContext(context, true, draft, undefined, read, () => false), /page changed/);
 });
 
+const codeRulebook = 'import { rulebook, buildRule } from "@threadify/rules";\nexport default rulebook("refund", [buildRule("x", { on: "a", check() {} })]);';
+
 test('draft writes fail closed on stale revision and do not publish', async () => {
   let draft = { source: 'User changes', revision: 2, open: true };
   const paths = [];
   const host = { getDraft: () => draft, writeDraft: source => (draft = { source, revision: 3, open: true }), navigate: async path => paths.push(path) };
   const signal = new AbortController().signal;
-  assert.equal((await executeFrontendTool(call('open_contract_draft', { expected_revision: 1, source: 'Feature: refund' }), host, signal)).error, 'DRAFT_CONFLICT');
+  assert.equal((await executeFrontendTool(call('open_contract_draft', { expected_revision: 1, source: codeRulebook }), host, signal)).error, 'DRAFT_CONFLICT');
   assert.equal(draft.source, 'User changes');
-  const result = await executeFrontendTool(call('open_contract_draft', { expected_revision: 2, source: 'Feature: refund' }), host, signal);
+  const result = await executeFrontendTool(call('open_contract_draft', { expected_revision: 2, source: codeRulebook }), host, signal);
+  assert.equal(result.ok, true);
   assert.equal(result.published, false);
-  assert.deepEqual(paths, ['/u/contracts']);
-  assert.equal(draft.source, 'Feature: refund');
+  assert.equal(result.format, 'code');
+  assert.deepEqual(paths, ['/u/rulebooks']);
+  assert.equal(draft.source, codeRulebook);
 });
 
-test('preview rejects results if the user edits while compilation is in flight', async () => {
-  let draft = { source: 'Feature: refund', revision: 1 };
-  const result = await executeFrontendTool(call('preview_contract_draft', { expected_revision: 1 }), {
-    getDraft: () => draft, previewDraft: async () => { draft = { ...draft, revision: 2 }; return { valid: true }; },
-  }, new AbortController().signal);
-  assert.equal(result.error, 'DRAFT_CONFLICT');
+test('code rulebook drafts reject non-TypeScript source', async () => {
+  let draft = { source: '', revision: 1, open: true };
+  const host = {
+    getDraft: () => draft, writeDraft: source => (draft = { source, revision: draft.revision + 1, open: true }),
+    navigate: async () => {}, getContext: () => ({ path: '/u/rulebooks' }),
+  };
+  const signal = new AbortController().signal;
+  const rejected = await executeFrontendTool(call('open_contract_draft', { expected_revision: 1, source: 'not a rulebook' }), host, signal);
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error, /TypeScript rulebook/);
+  assert.equal(draft.source, '', 'a rejected draft leaves the editor alone');
+  assert.equal(isCodeRulebookSource(codeRulebook), true);
+  assert.equal(isCodeRulebookSource('not a rulebook'), false);
+});
+
+test('rulebook and trace navigation lands on the new pages', () => {
+  assert.equal(navigationPath({ page: 'contracts' }), '/u/rulebooks');
+  assert.equal(navigationPath({ page: 'trace_settings' }), '/u/connectors?tab=opentelemetry');
+  assert.equal(navigationPath({ page: 'contract', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/rulebooks/123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(navigationPath({ page: 'thread', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/threads/123e4567-e89b-12d3-a456-426614174000');
 });
 
 test('Engine settings read returns only saved public addresses and reports failures', async () => {

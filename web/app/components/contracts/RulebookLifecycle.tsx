@@ -1,0 +1,177 @@
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { ArrowDownToLine, ArrowUpFromLine, CircleDot, GitCommitHorizontal, Loader2 } from 'lucide-react';
+import { api } from '~/lib/api';
+import {
+  defaultVersion, displayDate, displayStatus, nextStatuses, originLabel, reachSummary, statusLabel,
+  type DisplayStatus, type RulebookVersion, type RulebookVersionsInfo, type VersionStatus,
+} from '~/components/contracts/rulebook';
+
+const statusClass: Record<DisplayStatus, string> = {
+  draft: 'bg-stone-100 text-stone-700 ring-stone-200',
+  testing: 'bg-sky-50 text-sky-800 ring-sky-100',
+  live: 'bg-emerald-50 text-emerald-800 ring-emerald-100',
+  replaced: 'bg-stone-50 text-stone-500 ring-stone-200',
+  archived: 'bg-stone-50 text-stone-500 ring-stone-200',
+};
+const actionLabel: Record<VersionStatus, string> = { draft: 'Draft', testing: 'Move to testing', live: 'Publish', archived: 'Archive', replaced: 'Replaced' };
+
+/** "Publish" for a new version; going back to an older one reads as that. */
+function labelFor(target: VersionStatus, from: DisplayStatus) {
+  return target === 'live' && from === 'replaced' ? 'Make live again' : actionLabel[target];
+}
+const card = 'rounded-2xl border border-stone-200 bg-white p-5 shadow-sm shadow-stone-200/40';
+const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700';
+
+export function StatusBadge({ status }: { status: DisplayStatus }) {
+  return <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${statusClass[status]}`}>{statusLabel(status)}</span>;
+}
+
+/** Opens a rulebook by name, at a version when one is given. */
+function rulebookLink(name: string, version?: number) {
+  return '/u/rulebooks/by-name/' + encodeURIComponent(name) + (version ? `?version=${version}` : '');
+}
+
+function confirmText(target: VersionStatus, info: RulebookVersionsInfo | undefined) {
+  if (target === 'live') return reachSummary(info?.reach);
+  if (target === 'testing') return 'This doesn’t change which version is live.';
+  return 'Archived versions can’t be published again.';
+}
+
+function StatusCard({ id, name, version, versionData, info, onChanged }: {
+  id: string; name: string; version: number; versionData: RulebookVersion; info?: RulebookVersionsInfo; onChanged: () => Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState<VersionStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const status = displayStatus(version, versionData.status, info);
+  const current = defaultVersion(info);
+  const actions = info ? nextStatuses(status) : [];
+
+  const apply = async (target: VersionStatus) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.setRulebookVersionStatus(name, version, target);
+      setConfirming(null);
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not change the status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="status-heading" className={card}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="status-heading" className="text-sm font-semibold text-stone-900">Status</h2>
+        <StatusBadge status={status} />
+      </div>
+      {info && (
+        <p className="mt-2 text-xs leading-5 text-stone-500">
+          {current === version
+            ? 'Threads that don’t name a version use this one.'
+            : current
+              ? <>Threads that don’t name a version use <Link to={`/u/rulebooks/${id}/versions/${current}`} className="font-medium text-stone-800 underline underline-offset-2">version {current}</Link>.</>
+              : 'No version is live yet, so threads that don’t name a version are rejected.'}
+        </p>
+      )}
+      {versionData.publishedAt && <p className="mt-1 text-xs text-stone-500">Published {displayDate(versionData.publishedAt)}</p>}
+      {status === 'live' && info && <p className="mt-1 text-xs text-stone-500">To replace it, publish another version.</p>}
+
+      {confirming ? (
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+          <p className="font-semibold">{confirming === 'live'
+              ? (status === 'replaced' ? `Make version ${version} live again?` : `Publish version ${version}?`)
+              : `${actionLabel[confirming]}: version ${version}?`}</p>
+          <p className="mt-1">{confirmText(confirming, info)}</p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" disabled={busy} onClick={() => apply(confirming)} className={`inline-flex items-center gap-1.5 rounded-lg bg-stone-950 px-3 py-2 font-medium text-white hover:bg-stone-800 disabled:opacity-50 ${focus}`}>
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}{labelFor(confirming, status)}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setConfirming(null)} className={`rounded-lg border border-amber-200 bg-white px-3 py-2 font-medium text-stone-700 hover:bg-stone-50 ${focus}`}>Cancel</button>
+          </div>
+        </div>
+      ) : actions.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {actions.map(target => (
+            <button key={target} type="button" onClick={() => { setError(''); setConfirming(target); }}
+              className={`rounded-lg px-3 py-2 text-xs font-medium ${target === 'live' ? 'bg-stone-950 text-white hover:bg-stone-800' : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'} ${focus}`}>
+              {labelFor(target, status)}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+    </section>
+  );
+}
+
+/**
+ * A code rulebook version's place in the lifecycle (Draft → Testing → Live,
+ * or Archived), where it came from, what it imports and what imports it.
+ */
+export default function RulebookLifecycle(props: {
+  id: string;
+  name: string;
+  version: number;
+  versionData: RulebookVersion;
+  info?: RulebookVersionsInfo;
+  onChanged: () => Promise<void>;
+}) {
+  const { versionData, info } = props;
+  const importers = [...(info?.reach?.followingLatest ?? []), ...(info?.reach?.pinned ?? [])];
+  const origin = originLabel(versionData.origin);
+
+  return (
+    <aside className="space-y-4">
+      <StatusCard {...props} />
+
+      {origin && (
+        <section aria-labelledby="origin-heading" className={card}>
+          <h2 id="origin-heading" className="text-sm font-semibold text-stone-900">Where it came from</h2>
+          <p className="mt-2 flex items-start gap-2 text-xs leading-5 text-stone-600">
+            {versionData.gitCommit
+              ? <GitCommitHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-400" aria-hidden="true" />
+              : <CircleDot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-400" aria-hidden="true" />}
+            <span>
+              {origin}
+              {versionData.gitCommit && <> at commit <code title={versionData.gitCommit} className="rounded bg-stone-100 px-1 py-0.5 font-mono text-[11px] text-stone-800">{versionData.gitCommit.slice(0, 7)}</code></>}
+            </span>
+          </p>
+        </section>
+      )}
+
+      <section aria-labelledby="imports-heading" className={card}>
+        <h2 id="imports-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><ArrowDownToLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Imports</h2>
+        {versionData.imports?.length ? (
+          <ul className="mt-3 space-y-2">
+            {versionData.imports.map(item => (
+              <li key={item.name} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name}</Link>
+                <span className="shrink-0 text-stone-500">{item.version ? `pinned to v${item.version}` : 'uses its live version'}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-2 text-xs text-stone-500">This version doesn&apos;t import other rulebooks.</p>}
+      </section>
+
+      {info && (
+        <section aria-labelledby="used-by-heading" className={card}>
+          <h2 id="used-by-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><ArrowUpFromLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Used by</h2>
+          {importers.length ? (
+            <ul className="mt-3 space-y-2">
+              {importers.map(item => (
+                <li key={item.name + ':' + item.version} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                  <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name} v{item.version}</Link>
+                  <span className="shrink-0 text-stone-500">{item.pinnedVersion ? `pinned to v${item.pinnedVersion}` : 'uses the live version'}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-2 text-xs text-stone-500">No other rulebooks import this one.</p>}
+        </section>
+      )}
+    </aside>
+  );
+}

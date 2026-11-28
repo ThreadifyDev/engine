@@ -7,8 +7,6 @@ import (
 	"threadify-go/shared/rbac"
 
 	sharedauth "threadify-go/shared/auth"
-
-	"github.com/threadify/engine/pkg/validator"
 )
 
 //go:generate mockgen -package=enginemocks -destination=../service/mocks/engine/service_mocks.go -source=service.go
@@ -57,25 +55,10 @@ type CacheManager interface {
 	SetRuntimeRolePermissions(runtimeRole string, permissions []string)
 }
 
-// ContractGraphValidator defines the interface for contract graph operations
-type ContractGraphValidator interface {
-	ValidateStepInContract(ctx context.Context, contractName string, version int, stepName string, context map[string]string, companyID string) error
-	ValidateStepContext(ctx context.Context, stepNode GraphNode, context map[string]string, threadID ...string) error
-	GetContractGraph(ctx context.Context, contractName string, version int, companyID string) (*ContractGraph, error)
-	LoadContractGraphIntoCache(ctx context.Context, contractName string, version int, companyID string) (int, error)
-	GetContractByNameAndCompany(ctx context.Context, contractName string, companyID string) (*Contract, error)
-}
-
 // BackgroundService defines the interface for services that run in the background.
 type BackgroundService interface {
 	Start() error
 	Stop() error
-}
-
-// ContractValidator defines the interface for contract source validation
-type ContractValidator interface {
-	Validate(source string) (*validator.Contract, *validator.ValidationResult)
-	SerializeContract(contract *validator.Contract) (string, string, error)
 }
 
 // TimeoutMonitor defines the interface for thread timeouts
@@ -84,7 +67,7 @@ type TimeoutMonitor interface {
 	CancelTimeout(ctx context.Context, timeoutID, threadID, reason string) error
 }
 
-// ContractService defines the interface for contract management
+// ContractService defines the interface for rulebook/contract management
 type ContractService interface {
 	GetAllContracts(ctx context.Context, companyID string, search string, limit, offset int) (int, interface{})
 	CreateContract(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{})
@@ -94,7 +77,6 @@ type ContractService interface {
 	GetAllContractVersions(ctx context.Context, contractID, companyID string, limit, offset int) (int, interface{})
 	GetContractVersion(ctx context.Context, contractID string, version int, companyID string) (int, interface{})
 	DeleteContractVersion(ctx context.Context, contractID string, version int, companyID string) (int, interface{})
-	PreviewContract(ctx context.Context, companyID, source string) (*validator.Contract, *ContractGraph, *validator.ValidationResult, error)
 }
 
 // ThreadService defines the interface for thread-related operations

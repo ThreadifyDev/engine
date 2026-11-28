@@ -3,11 +3,12 @@ import type { ContractDraft } from './client-tools';
 
 export function pageContextForAgent(context: AgentContext, enabled: boolean, contractDraft: ContractDraft, profileViewDraft?: unknown) {
   if (!enabled) return { pageContextEnabled: false, pageContentAvailable: false };
+  const pathname = context.path.split('?')[0];
   return {
     ...context,
     pageContextEnabled: true,
     pageContentAvailable: false,
-    contractDraft: context.path.split('?')[0] === '/u/contracts' ? contractDraft : undefined,
+    contractDraft: pathname === '/u/rulebooks' || pathname === '/u/contracts' ? contractDraft : undefined,
     profileViewDraft,
   };
 }

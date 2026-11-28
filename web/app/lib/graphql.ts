@@ -66,40 +66,6 @@ export interface HashChainStatus {
   error?: string;
 }
 
-export interface ContractGraph {
-  graph: {
-    nodes: Record<string, {
-      id: string;
-      owner: string;
-      type: string;
-      mode?: string;
-      required: boolean;
-      next: string[];
-      timeout?: string;
-      maxDuration?: string;
-      businessContext?: any;
-    }>;
-    entryPoints: string[];
-    terminalSteps: string[];
-  };
-  transitions: Array<{
-    From: string;
-    To: string[];
-    CanRetry?: boolean;
-    MaxRetries?: number;
-  }>;
-  parties: string[];
-  validation?: {
-    MaxDuration?: string;
-    AllowMultipleTerminals?: boolean;
-    MultipleTerminalsSeverity?: string;
-  };
-  notificationConfig?: {
-    DefaultScope?: string;
-    RoleDefaults?: any;
-  };
-}
-
 export interface SubStep {
   id: string;
   threadId: string;
@@ -729,60 +695,6 @@ class GraphQLClient {
 
     const data = await this.request<{ verifyThreadIntegrity: HashChainStatus }>(query, { threadId });
     return data.verifyThreadIntegrity;
-  }
-
-  async getContractGraph(name: string, version?: number): Promise<any> {
-    const query = `
-      query GetContractGraph($name: String!, $version: Int) {
-        contractGraph(name: $name, version: $version) {
-          graph {
-            nodes {
-              id
-              owner
-              type
-              mode
-              required
-              next
-              timeout
-              maxDuration
-              businessContext
-            }
-            entryPoints
-            terminalSteps
-          }
-          transitions {
-            from
-            to
-            canRetry
-            maxRetries
-          }
-          parties
-        }
-      }
-    `;
-
-    const variables: { name: string; version?: number } = { name };
-    if (version !== undefined) {
-      variables.version = version;
-    }
-
-    const response = await this.request<{ contractGraph: any }>(query, variables);
-
-    // Nodes might come as array or object depending on GraphQL schema
-    // If array, convert to map. If already object, leave as is.
-    const contractGraph = response.contractGraph;
-    if (contractGraph?.graph?.nodes) {
-      if (Array.isArray(contractGraph.graph.nodes)) {
-        const nodesMap: Record<string, any> = {};
-        contractGraph.graph.nodes.forEach((node: any) => {
-          nodesMap[node.id] = node;
-        });
-        contractGraph.graph.nodes = nodesMap;
-      }
-      // If it's already an object/map, no conversion needed
-    }
-
-    return contractGraph;
   }
 
   async getEntityProfilesByType(options: {
