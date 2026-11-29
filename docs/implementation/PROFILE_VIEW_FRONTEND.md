@@ -43,10 +43,10 @@ Unavailable daily data is never reconstructed from aggregate percentages.
 
 Both the combined Engine and standalone management API expose these routes:
 
-- Engine: `GET` and `PUT /v1/entity-profile-views/:id`
+- Engine: the `entityProfileView(typeId)` GraphQL query and `PUT /v1/entity-profile-views/:id`
 - Management API: `GET` and `PUT /api/entity-profile-views/:id`
 
-`:id` is the stable profile type UUID. GET requires `entity_profile_type.read`;
+`:id` is the stable profile type UUID. Reading requires `entity_profile_type.read`;
 PUT requires `entity_profile_type.update`. Existing authentication, license, and
 browser-session CSRF middleware apply. Tenant identity and the updating principal
 come exclusively from verified request context. Other tenants, nonexistent types,

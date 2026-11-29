@@ -242,7 +242,7 @@ func runStandalone(t *testing.T, shared bool) {
 	}{
 		{"INSERT INTO companies(id,name) VALUES($1,'Standalone test') ON CONFLICT(id) DO NOTHING", []any{company}},
 		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Test service')", []any{account, company}},
-		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix) VALUES($1,$2,$3,$4,'tf_')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
+		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name) VALUES($1,$2,$3,$4,'tf_','Smoke key')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{account}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1)", []any{account}},
 	} {
@@ -280,6 +280,7 @@ func runStandalone(t *testing.T, shared bool) {
 		stop()
 		return
 	}
+	verifyReadsAreGraphQL(t, apiURL, apiKey)
 	verifyOTelAfterRestart := prepareOTelCorrelationSmoke(t, apiURL, apiKey, pool)
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(apiURL, "http")+"/threads", nil)
 	if err != nil {

@@ -97,8 +97,8 @@ the listener or browser authentication origins. The embedded dashboard uses its
 serving origin; set `server.browser_origin` to the public HTTPS origin behind a
 TLS-terminating proxy. The dashboard requires hosting at the root of its hostname. See [browser deployment](docs/BROWSER_AUTH.md).
 
-`GET /v1/engine/settings` returns the effective address, its config default,
-source (`config`, `ui`, or `unset`) and client endpoints. Administrators use
+The `engineSettings` GraphQL query returns the effective address, its config
+default, source (`config`, `ui`, or `unset`) and client endpoints. Administrators use
 `PUT /v1/engine/settings` with `{"public_url":"https://threadify.example.com"}`
 to save, or `DELETE /v1/engine/settings` to restore the config default.
 

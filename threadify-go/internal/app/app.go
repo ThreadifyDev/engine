@@ -27,6 +27,7 @@ import (
 	"threadify-go/shared/rbac"
 	sharedrepo "threadify-go/shared/repository"
 
+	gqlgen "github.com/99designs/gqlgen/graphql"
 	"github.com/threadify/engine/internal/archiver"
 	"github.com/threadify/engine/internal/broker"
 	"github.com/threadify/engine/internal/config"
@@ -240,6 +241,10 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
 	}
+	// Every read the CLI and the dashboard make is a GraphQL query: the settings
+	// and account queries run these handlers in-process, and their GETs are closed.
+	hdlrs.graphqlResolver.SetReads(&internalReads{handler: browser.Wrap(router)})
+	appHandler = graphQLOnlyReads(appHandler)
 	return &App{
 		Handler: appHandler,
 		infra:   inf,
@@ -785,6 +790,8 @@ func graphqlMiddleware(h *handler.Server) gin.HandlerFunc {
 				ctx = context.WithValue(ctx, key, v)
 			}
 		}
+		// Settings and account queries rerun their read handlers with this request's credentials.
+		ctx = graphql.WithHTTPRequest(ctx, c.Request)
 		h.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	}
 }
@@ -807,7 +814,8 @@ func sanitizeGraphQLError(ctx context.Context, err error) *gqlerror.Error {
 			return gqlerror.Errorf("An internal error occurred. Please try again or contact support.")
 		}
 	}
-	return gqlerror.Wrap(err)
+	// Keep the error's own message, path and extensions (status, code) for clients.
+	return gqlgen.DefaultErrorPresenter(ctx, err)
 }
 
 func LoadConfig() (*config.Config, error) {

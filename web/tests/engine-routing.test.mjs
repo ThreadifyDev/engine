@@ -31,6 +31,9 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     if (query.includes('rulebookVersions(')) {
       return Response.json({ data: { rulebookVersions: { rulebook: { id: 'c1', name: 'support', latestVersion: 1 }, versions: [], reach: { followingLatest: [], pinned: [] } } } });
     }
+    // Settings and account reads answer with the document the old GET returned.
+    const field = ['userProfile', 'serviceAccounts', 'engineUsers', 'engineSettings'].find(name => query.includes(`{ ${name}`));
+    if (field) return Response.json({ data: { [field]: { read: field } } });
     return Response.json({ data: { thread: { id: 'thread-1' } } });
   };
   try {
@@ -38,12 +41,13 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     // Rulebook reads are GraphQL, the same queries the CLI uses.
     await graphql.getRulebooks({ search: 'support' });
     await graphql.getRulebookVersions({ name: 'support' });
-    await api.getUserProfile();
-    await api.listServiceAccounts();
-    await api.listEngineUsers();
+    // Account and settings reads are GraphQL too; writes stay REST.
+    assert.deepEqual(await api.getUserProfile(), { read: 'userProfile' });
+    assert.deepEqual(await api.listServiceAccounts(), { read: 'serviceAccounts' });
+    assert.deepEqual(await api.listEngineUsers(), { read: 'engineUsers' });
     await api.inviteEngineUser({ email: 'member@example.test', full_name: 'Member', role: 'member' });
     await api.updateEngineUser('user-1', { status: 'suspended' });
-    await api.getEngineSettings();
+    assert.deepEqual(await api.getEngineSettings(), { read: 'engineSettings' });
     await api.saveEnginePublicURL('https://threadify.example.test');
     await api.resetEnginePublicURL();
     await api.saveEngineThreadRetention(30);
@@ -51,12 +55,12 @@ test('all dashboard clients use Engine management routes even with an old Web AP
       'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/graphql',
-      'http://127.0.0.1:8083/v1/user/profile',
-      'http://127.0.0.1:8083/v1/service-accounts',
-      'http://127.0.0.1:8083/v1/users',
+      'http://127.0.0.1:8083/graphql',
+      'http://127.0.0.1:8083/graphql',
+      'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/v1/users',
       'http://127.0.0.1:8083/v1/users/user-1',
-      'http://127.0.0.1:8083/v1/engine/settings',
+      'http://127.0.0.1:8083/graphql',
       'http://127.0.0.1:8083/v1/engine/settings',
       'http://127.0.0.1:8083/v1/engine/settings',
       'http://127.0.0.1:8083/v1/engine/settings/retention',
@@ -65,7 +69,10 @@ test('all dashboard clients use Engine management routes even with an old Web AP
       assert.equal(call.headers.Authorization, undefined);
       assert.equal(call.headers['X-Threadify-CSRF'], 'csrf-proof');
       assert.equal(call.credentials, 'include');
+      if (call.url.endsWith('/graphql')) assert.equal(call.method, 'POST');
     }
+    assert.match(JSON.parse(calls[3].body).query, /userProfile\(minimal: \$minimal\)/);
+    assert.deepEqual(JSON.parse(calls[3].body).variables, { minimal: false });
     assert.equal(calls[6].method, 'POST');
     assert.deepEqual(JSON.parse(calls[6].body), { email: 'member@example.test', full_name: 'Member', role: 'member' });
     assert.equal(calls[7].method, 'PATCH');
@@ -77,8 +84,9 @@ test('all dashboard clients use Engine management routes even with an old Web AP
     assert.deepEqual(JSON.parse(calls[11].body), { thread_retention_days: 30 });
     // Changing runtime configuration must affect existing client instances.
     window.__ENV__.ENGINE_URL = 'https://engine.example.test';
-    await api.getUserProfile();
-    assert.equal(calls.at(-1).url, 'https://engine.example.test/v1/user/profile');
+    await api.getUserProfile(true);
+    assert.equal(calls.at(-1).url, 'https://engine.example.test/graphql');
+    assert.deepEqual(JSON.parse(calls.at(-1).body).variables, { minimal: true });
     await graphql.getRulebooks();
     assert.equal(calls.at(-1).url, 'https://engine.example.test/graphql');
   } finally {
@@ -98,7 +106,10 @@ test('embedded dashboard uses its serving origin for GraphQL, REST and cookie au
   globalThis.localStorage = {getItem() {return null;}, setItem() {}, removeItem() {}};
   globalThis.fetch = async (url, options) => {
     calls.push({url, ...options});
-    return Response.json(url.endsWith('/graphql') ? {data: {thread: {id: 'thread-1'}}} : {authenticated: true, user: {id: 'owner'}});
+    if (!url.endsWith('/graphql')) return Response.json({authenticated: true, user: {id: 'owner'}});
+    const {query} = JSON.parse(options.body);
+    const field = ['engineSettings', 'userProfile'].find(name => query.includes(name)) ?? 'thread';
+    return Response.json({data: {[field]: {id: field}}});
   };
   try {
     await graphql.getThread('thread-1');
@@ -107,8 +118,8 @@ test('embedded dashboard uses its serving origin for GraphQL, REST and cookie au
     await api.exchangeAPIKey('test-key');
     assert.deepEqual(calls.map(c => c.url), [
       'https://threadify.example.test/graphql',
-      'https://threadify.example.test/v1/engine/settings',
-      'https://threadify.example.test/v1/user/profile',
+      'https://threadify.example.test/graphql',
+      'https://threadify.example.test/graphql',
       'https://threadify.example.test/auth/api-key/exchange',
       'https://threadify.example.test/auth/session',
     ]);

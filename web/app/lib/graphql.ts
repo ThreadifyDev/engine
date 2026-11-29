@@ -274,7 +274,8 @@ class GraphQLClient {
     if (result.errors) {
       // Check if error is due to authentication
       const errorMessage = sanitizeErrorMessage(result.errors[0]?.message || 'GraphQL request failed');
-      if (errorMessage.toLowerCase().includes('unauthorized') || errorMessage.toLowerCase().includes('invalid token')) {
+      if (result.errors[0]?.extensions?.status === 401
+        || errorMessage.toLowerCase().includes('unauthorized') || errorMessage.toLowerCase().includes('invalid token')) {
         if (typeof window !== 'undefined') {
           localStorage.removeItem('auth_token');
           localStorage.removeItem('user');
@@ -290,6 +291,15 @@ class GraphQLClient {
     }
 
     return result.data;
+  }
+
+  /**
+   * Settings and account reads. Each query answers with the same JSON document
+   * as the REST GET it replaced, so callers keep their types.
+   */
+  async readDocument<T>(query: string, field: string, variables?: Record<string, unknown>): Promise<T> {
+    const data = await this.request<Record<string, T>>(query, variables);
+    return data[field];
   }
 
   async getThread(threadId: string): Promise<Thread> {

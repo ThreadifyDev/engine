@@ -300,6 +300,40 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # ---------- Settings and account reads ----------
+  # The CLI and the dashboard read these only through GraphQL. Each returns the
+  # same JSON document its REST path used to, with the same permission checks;
+  # changes still go through the REST API (PUT, POST and DELETE on those paths).
+
+  # Engine settings: public URL and thread retention.
+  engineSettings: JSON!
+  # AI provider settings. Keys and certificates are never returned.
+  aiSettings: JSON!
+  # OpenTelemetry ingestion rules and their revision.
+  ingestionRules: JSON!
+  # How OTel spans and browser actions map onto rulebook steps.
+  browserActionMappings: JSON!
+  # Span and browser action names seen recently (admins only).
+  observedBrowserActions: JSON!
+  # People with access to this Engine.
+  engineUsers: JSON!
+  # The signed-in person's profile and company.
+  userProfile(minimal: Boolean): JSON!
+  serviceAccounts: JSON!
+  # Roles at one level: app_level, api_level or runtime_level.
+  roles(level: String!): JSON!
+  apiKeys: JSON!
+  # SDK samples for one kind of instrumentation (default basic_instrumentation).
+  codeSamples(codeType: String): JSON!
+  billingPlan: JSON!
+  # The saved layout of one entity profile type's page.
+  entityProfileView(typeId: ID!): JSON!
+  # Entity profile types with their slugs, metrics and archive state.
+  entityProfileTypeDefinitions: JSON!
+  metricsTemplates: JSON!
+  # Whether the Threadify agent is enabled and ready.
+  agentStatus: JSON!
+
   # Rulebooks in the caller's company (limit defaults to 50, at most 200).
   rulebooks(search: String, limit: Int, offset: Int): RulebookList!
 

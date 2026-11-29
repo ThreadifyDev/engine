@@ -201,35 +201,51 @@ type ComplexityRoot struct {
 	}
 
 	Query struct {
-		Can                   func(childComplexity int, threadID string, action *string, goal *string, context scalars.JSON) int
-		CheckCredits          func(childComplexity int, meter *string, amount *int) int
-		ContractGraph         func(childComplexity int, name string, version *int) int
-		ContractViolations    func(childComplexity int, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
-		EntityProfile         func(childComplexity int, id *string, refKey *string, typeArg *string) int
-		EntityProfileHistory  func(childComplexity int, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
-		EntityProfileTypes    func(childComplexity int) int
-		EntityProfilesByType  func(childComplexity int, typeArg string, search *string, limit *int, offset *int) int
-		Next                  func(childComplexity int, threadID string) int
-		ResolveActors         func(childComplexity int, ids []string) int
-		Rulebook              func(childComplexity int, id *string, name *string, version *int, status *string) int
-		RulebookDraft         func(childComplexity int, input RulebookDraftInput) int
-		RulebookPaths         func(childComplexity int, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) int
-		RulebookReach         func(childComplexity int, name string) int
-		RulebookResults       func(childComplexity int, name string, version *int, days *int) int
-		RulebookTest          func(childComplexity int, input RulebookTestInput) int
-		RulebookVersions      func(childComplexity int, id *string, name *string) int
-		Rulebooks             func(childComplexity int, search *string, limit *int, offset *int) int
-		RulesSdk              func(childComplexity int) int
-		Should                func(childComplexity int, threadID string, action *string, goal *string) int
-		StepHistory           func(childComplexity int, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) int
-		Thread                func(childComplexity int, id string) int
-		ThreadChain           func(childComplexity int, rootID string, maxDepth *int) int
-		Threads               func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, limit *int, offset *int) int
-		ThreadsByContract     func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
-		ThreadsByRef          func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
-		ValidationResults     func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
-		VerifyStepIntegrity   func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
-		VerifyThreadIntegrity func(childComplexity int, threadID string) int
+		APIKeys                      func(childComplexity int) int
+		AgentStatus                  func(childComplexity int) int
+		AiSettings                   func(childComplexity int) int
+		BillingPlan                  func(childComplexity int) int
+		BrowserActionMappings        func(childComplexity int) int
+		Can                          func(childComplexity int, threadID string, action *string, goal *string, context scalars.JSON) int
+		CheckCredits                 func(childComplexity int, meter *string, amount *int) int
+		CodeSamples                  func(childComplexity int, codeType *string) int
+		ContractGraph                func(childComplexity int, name string, version *int) int
+		ContractViolations           func(childComplexity int, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		EngineSettings               func(childComplexity int) int
+		EngineUsers                  func(childComplexity int) int
+		EntityProfile                func(childComplexity int, id *string, refKey *string, typeArg *string) int
+		EntityProfileHistory         func(childComplexity int, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		EntityProfileTypeDefinitions func(childComplexity int) int
+		EntityProfileTypes           func(childComplexity int) int
+		EntityProfileView            func(childComplexity int, typeID string) int
+		EntityProfilesByType         func(childComplexity int, typeArg string, search *string, limit *int, offset *int) int
+		IngestionRules               func(childComplexity int) int
+		MetricsTemplates             func(childComplexity int) int
+		Next                         func(childComplexity int, threadID string) int
+		ObservedBrowserActions       func(childComplexity int) int
+		ResolveActors                func(childComplexity int, ids []string) int
+		Roles                        func(childComplexity int, level string) int
+		Rulebook                     func(childComplexity int, id *string, name *string, version *int, status *string) int
+		RulebookDraft                func(childComplexity int, input RulebookDraftInput) int
+		RulebookPaths                func(childComplexity int, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) int
+		RulebookReach                func(childComplexity int, name string) int
+		RulebookResults              func(childComplexity int, name string, version *int, days *int) int
+		RulebookTest                 func(childComplexity int, input RulebookTestInput) int
+		RulebookVersions             func(childComplexity int, id *string, name *string) int
+		Rulebooks                    func(childComplexity int, search *string, limit *int, offset *int) int
+		RulesSdk                     func(childComplexity int) int
+		ServiceAccounts              func(childComplexity int) int
+		Should                       func(childComplexity int, threadID string, action *string, goal *string) int
+		StepHistory                  func(childComplexity int, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) int
+		Thread                       func(childComplexity int, id string) int
+		ThreadChain                  func(childComplexity int, rootID string, maxDepth *int) int
+		Threads                      func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, limit *int, offset *int) int
+		ThreadsByContract            func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		ThreadsByRef                 func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		UserProfile                  func(childComplexity int, minimal *bool) int
+		ValidationResults            func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
+		VerifyStepIntegrity          func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
+		VerifyThreadIntegrity        func(childComplexity int, threadID string) int
 	}
 
 	Rulebook struct {
@@ -664,6 +680,22 @@ type QueryResolver interface {
 	EntityProfile(ctx context.Context, id *string, refKey *string, typeArg *string) (*EntityProfile, error)
 	EntityProfileTypes(ctx context.Context) ([]*EntityProfileType, error)
 	EntityProfilesByType(ctx context.Context, typeArg string, search *string, limit *int, offset *int) (*EntityProfileConnection, error)
+	EngineSettings(ctx context.Context) (scalars.JSON, error)
+	AiSettings(ctx context.Context) (scalars.JSON, error)
+	IngestionRules(ctx context.Context) (scalars.JSON, error)
+	BrowserActionMappings(ctx context.Context) (scalars.JSON, error)
+	ObservedBrowserActions(ctx context.Context) (scalars.JSON, error)
+	EngineUsers(ctx context.Context) (scalars.JSON, error)
+	UserProfile(ctx context.Context, minimal *bool) (scalars.JSON, error)
+	ServiceAccounts(ctx context.Context) (scalars.JSON, error)
+	Roles(ctx context.Context, level string) (scalars.JSON, error)
+	APIKeys(ctx context.Context) (scalars.JSON, error)
+	CodeSamples(ctx context.Context, codeType *string) (scalars.JSON, error)
+	BillingPlan(ctx context.Context) (scalars.JSON, error)
+	EntityProfileView(ctx context.Context, typeID string) (scalars.JSON, error)
+	EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error)
+	MetricsTemplates(ctx context.Context) (scalars.JSON, error)
+	AgentStatus(ctx context.Context) (scalars.JSON, error)
 	Rulebooks(ctx context.Context, search *string, limit *int, offset *int) (*RulebookList, error)
 	Rulebook(ctx context.Context, id *string, name *string, version *int, status *string) (*RulebookWithVersion, error)
 	RulebookVersions(ctx context.Context, id *string, name *string) (*RulebookWithVersions, error)
@@ -1376,6 +1408,36 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.NotificationSummary.WarningCount(childComplexity), true
 
+	case "Query.apiKeys":
+		if e.ComplexityRoot.Query.APIKeys == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.APIKeys(childComplexity), true
+	case "Query.agentStatus":
+		if e.ComplexityRoot.Query.AgentStatus == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.AgentStatus(childComplexity), true
+	case "Query.aiSettings":
+		if e.ComplexityRoot.Query.AiSettings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.AiSettings(childComplexity), true
+	case "Query.billingPlan":
+		if e.ComplexityRoot.Query.BillingPlan == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.BillingPlan(childComplexity), true
+	case "Query.browserActionMappings":
+		if e.ComplexityRoot.Query.BrowserActionMappings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.BrowserActionMappings(childComplexity), true
 	case "Query.can":
 		if e.ComplexityRoot.Query.Can == nil {
 			break
@@ -1398,6 +1460,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.CheckCredits(childComplexity, args["meter"].(*string), args["amount"].(*int)), true
+	case "Query.codeSamples":
+		if e.ComplexityRoot.Query.CodeSamples == nil {
+			break
+		}
+
+		args, err := ec.field_Query_codeSamples_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.CodeSamples(childComplexity, args["codeType"].(*string)), true
 	case "Query.contractGraph":
 		if e.ComplexityRoot.Query.ContractGraph == nil {
 			break
@@ -1420,6 +1493,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ContractViolations(childComplexity, args["contractName"].(*string), args["refKey"].(*string), args["refValue"].(*string), args["severity"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.engineSettings":
+		if e.ComplexityRoot.Query.EngineSettings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.EngineSettings(childComplexity), true
+	case "Query.engineUsers":
+		if e.ComplexityRoot.Query.EngineUsers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.EngineUsers(childComplexity), true
 	case "Query.entityProfile":
 		if e.ComplexityRoot.Query.EntityProfile == nil {
 			break
@@ -1442,12 +1527,29 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.EntityProfileHistory(childComplexity, args["profileID"].(string), args["status"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.entityProfileTypeDefinitions":
+		if e.ComplexityRoot.Query.EntityProfileTypeDefinitions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.EntityProfileTypeDefinitions(childComplexity), true
 	case "Query.entityProfileTypes":
 		if e.ComplexityRoot.Query.EntityProfileTypes == nil {
 			break
 		}
 
 		return e.ComplexityRoot.Query.EntityProfileTypes(childComplexity), true
+	case "Query.entityProfileView":
+		if e.ComplexityRoot.Query.EntityProfileView == nil {
+			break
+		}
+
+		args, err := ec.field_Query_entityProfileView_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.EntityProfileView(childComplexity, args["typeId"].(string)), true
 	case "Query.entityProfilesByType":
 		if e.ComplexityRoot.Query.EntityProfilesByType == nil {
 			break
@@ -1459,7 +1561,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.EntityProfilesByType(childComplexity, args["type"].(string), args["search"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.ingestionRules":
+		if e.ComplexityRoot.Query.IngestionRules == nil {
+			break
+		}
 
+		return e.ComplexityRoot.Query.IngestionRules(childComplexity), true
+
+	case "Query.metricsTemplates":
+		if e.ComplexityRoot.Query.MetricsTemplates == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.MetricsTemplates(childComplexity), true
 	case "Query.next":
 		if e.ComplexityRoot.Query.Next == nil {
 			break
@@ -1471,6 +1585,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Next(childComplexity, args["threadId"].(string)), true
+	case "Query.observedBrowserActions":
+		if e.ComplexityRoot.Query.ObservedBrowserActions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.ObservedBrowserActions(childComplexity), true
 	case "Query.resolveActors":
 		if e.ComplexityRoot.Query.ResolveActors == nil {
 			break
@@ -1482,6 +1602,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ResolveActors(childComplexity, args["ids"].([]string)), true
+	case "Query.roles":
+		if e.ComplexityRoot.Query.Roles == nil {
+			break
+		}
+
+		args, err := ec.field_Query_roles_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Roles(childComplexity, args["level"].(string)), true
 	case "Query.rulebook":
 		if e.ComplexityRoot.Query.Rulebook == nil {
 			break
@@ -1576,6 +1707,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.RulesSdk(childComplexity), true
+	case "Query.serviceAccounts":
+		if e.ComplexityRoot.Query.ServiceAccounts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.ServiceAccounts(childComplexity), true
 	case "Query.should":
 		if e.ComplexityRoot.Query.Should == nil {
 			break
@@ -1653,6 +1790,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ThreadsByRef(childComplexity, args["refKey"].(*string), args["refValue"].(string), args["status"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.userProfile":
+		if e.ComplexityRoot.Query.UserProfile == nil {
+			break
+		}
+
+		args, err := ec.field_Query_userProfile_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.UserProfile(childComplexity, args["minimal"].(*bool)), true
 	case "Query.validationResults":
 		if e.ComplexityRoot.Query.ValidationResults == nil {
 			break
@@ -3800,6 +3948,40 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # ---------- Settings and account reads ----------
+  # The CLI and the dashboard read these only through GraphQL. Each returns the
+  # same JSON document its REST path used to, with the same permission checks;
+  # changes still go through the REST API (PUT, POST and DELETE on those paths).
+
+  # Engine settings: public URL and thread retention.
+  engineSettings: JSON!
+  # AI provider settings. Keys and certificates are never returned.
+  aiSettings: JSON!
+  # OpenTelemetry ingestion rules and their revision.
+  ingestionRules: JSON!
+  # How OTel spans and browser actions map onto rulebook steps.
+  browserActionMappings: JSON!
+  # Span and browser action names seen recently (admins only).
+  observedBrowserActions: JSON!
+  # People with access to this Engine.
+  engineUsers: JSON!
+  # The signed-in person's profile and company.
+  userProfile(minimal: Boolean): JSON!
+  serviceAccounts: JSON!
+  # Roles at one level: app_level, api_level or runtime_level.
+  roles(level: String!): JSON!
+  apiKeys: JSON!
+  # SDK samples for one kind of instrumentation (default basic_instrumentation).
+  codeSamples(codeType: String): JSON!
+  billingPlan: JSON!
+  # The saved layout of one entity profile type's page.
+  entityProfileView(typeId: ID!): JSON!
+  # Entity profile types with their slugs, metrics and archive state.
+  entityProfileTypeDefinitions: JSON!
+  metricsTemplates: JSON!
+  # Whether the Threadify agent is enabled and ready.
+  agentStatus: JSON!
+
   # Rulebooks in the caller's company (limit defaults to 50, at most 200).
   rulebooks(search: String, limit: Int, offset: Int): RulebookList!
 
@@ -4418,6 +4600,17 @@ func (ec *executionContext) field_Query_checkCredits_args(ctx context.Context, r
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_codeSamples_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "codeType", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["codeType"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_contractGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -4516,6 +4709,17 @@ func (ec *executionContext) field_Query_entityProfileHistory_args(ctx context.Co
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_entityProfileView_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "typeId", ec.unmarshalNID2string)
+	if err != nil {
+		return nil, err
+	}
+	args["typeId"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_entityProfile_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -4582,6 +4786,17 @@ func (ec *executionContext) field_Query_resolveActors_args(ctx context.Context, 
 		return nil, err
 	}
 	args["ids"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_roles_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "level", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["level"] = arg0
 	return args, nil
 }
 
@@ -4967,6 +5182,17 @@ func (ec *executionContext) field_Query_threads_args(ctx context.Context, rawArg
 		return nil, err
 	}
 	args["offset"] = arg10
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_userProfile_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "minimal", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["minimal"] = arg0
 	return args, nil
 }
 
@@ -9414,6 +9640,518 @@ func (ec *executionContext) fieldContext_Query_entityProfilesByType(ctx context.
 	if fc.Args, err = ec.field_Query_entityProfilesByType_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_engineSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_engineSettings,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().EngineSettings(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_engineSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_aiSettings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_aiSettings,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().AiSettings(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_aiSettings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_ingestionRules(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_ingestionRules,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().IngestionRules(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_ingestionRules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_browserActionMappings(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_browserActionMappings,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().BrowserActionMappings(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_browserActionMappings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_observedBrowserActions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_observedBrowserActions,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().ObservedBrowserActions(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_observedBrowserActions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_engineUsers(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_engineUsers,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().EngineUsers(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_engineUsers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_userProfile(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_userProfile,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().UserProfile(ctx, fc.Args["minimal"].(*bool))
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_userProfile(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_userProfile_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_serviceAccounts(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_serviceAccounts,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().ServiceAccounts(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_serviceAccounts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_roles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_roles,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Roles(ctx, fc.Args["level"].(string))
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_roles(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_roles_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_apiKeys(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_apiKeys,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().APIKeys(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_apiKeys(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_codeSamples(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_codeSamples,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().CodeSamples(ctx, fc.Args["codeType"].(*string))
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_codeSamples(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_codeSamples_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_billingPlan(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_billingPlan,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().BillingPlan(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_billingPlan(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_entityProfileView(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_entityProfileView,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().EntityProfileView(ctx, fc.Args["typeId"].(string))
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_entityProfileView(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_entityProfileView_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_entityProfileTypeDefinitions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_entityProfileTypeDefinitions,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().EntityProfileTypeDefinitions(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_entityProfileTypeDefinitions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_metricsTemplates(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_metricsTemplates,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().MetricsTemplates(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_metricsTemplates(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_agentStatus(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_agentStatus,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().AgentStatus(ctx)
+		},
+		nil,
+		ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_agentStatus(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
 	}
 	return fc, nil
 }
@@ -22407,6 +23145,358 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "engineSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_engineSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "aiSettings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_aiSettings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "ingestionRules":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_ingestionRules(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "browserActionMappings":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_browserActionMappings(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "observedBrowserActions":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_observedBrowserActions(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "engineUsers":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_engineUsers(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "userProfile":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_userProfile(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "serviceAccounts":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_serviceAccounts(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "roles":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_roles(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "apiKeys":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_apiKeys(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "codeSamples":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_codeSamples(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "billingPlan":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_billingPlan(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "entityProfileView":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_entityProfileView(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "entityProfileTypeDefinitions":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_entityProfileTypeDefinitions(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "metricsTemplates":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_metricsTemplates(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "agentStatus":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_agentStatus(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "rulebooks":
 			field := field
 
@@ -26491,6 +27581,28 @@ func (ec *executionContext) unmarshalNInt2int(ctx context.Context, v any) (int, 
 func (ec *executionContext) marshalNInt2int(ctx context.Context, sel ast.SelectionSet, v int) graphql.Marshaler {
 	_ = sel
 	res := graphql.MarshalInt(v)
+	if res == graphql.Null {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+	}
+	return res
+}
+
+func (ec *executionContext) unmarshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx context.Context, v any) (scalars.JSON, error) {
+	res, err := scalars.UnmarshalJSON(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx context.Context, sel ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	_ = sel
+	res := scalars.MarshalJSON(v)
 	if res == graphql.Null {
 		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
 			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")

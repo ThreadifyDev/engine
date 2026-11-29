@@ -68,16 +68,26 @@ test('status uses Engine origin and cookie authentication; expired sessions hide
   const signal = new AbortController().signal;
   try {
     globalThis.fetch = async (url, options) => {
-      assert.equal(url, 'https://engine.example/v1/agent/status');
+      // Reads are GraphQL, like every other dashboard and CLI read.
+      assert.equal(url, 'https://engine.example/graphql');
+      assert.equal(options.method, 'POST');
+      assert.match(JSON.parse(options.body).query, /\{ agentStatus \}/);
       assert.equal(options.credentials, 'include');
       assert.equal(options.headers.Authorization, undefined);
       assert.equal(options.cache, 'no-store');
       assert.equal(options.signal, signal);
-      return Response.json(configured('ready'));
+      return Response.json({ data: { agentStatus: configured('ready') } });
     };
     assert.deepEqual(await fetchAgentStatus(signal), configured('ready'));
     globalThis.fetch = async () => new Response('', { status: 401 });
     assert.deepEqual(await fetchAgentStatus(signal), disabledAgent);
+    // The Engine refuses the status read itself for a session that lost access.
+    for (const status of [401, 403]) {
+      globalThis.fetch = async () => Response.json({ errors: [{ message: 'Unauthorized', extensions: { status } }], data: null });
+      assert.deepEqual(await fetchAgentStatus(signal), disabledAgent);
+    }
+    globalThis.fetch = async () => Response.json({ errors: [{ message: 'boom', extensions: { status: 500 } }], data: null });
+    await assert.rejects(fetchAgentStatus(signal), /Unable to check/);
     globalThis.fetch = async () => new Response('', { status: 503 });
     await assert.rejects(fetchAgentStatus(signal), /Unable to check/);
   } finally { Object.assign(globalThis, saved); }

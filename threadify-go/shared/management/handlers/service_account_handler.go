@@ -73,26 +73,6 @@ func (h *ServiceAccountHandler) ListServiceAccounts(c *gin.Context) {
 	})
 }
 
-// GetServiceAccount - GET /api/service-accounts/:id
-func (h *ServiceAccountHandler) GetServiceAccount(c *gin.Context) {
-	companyID := c.GetString("companyID")
-	id := c.Param("id")
-
-	sa, err := h.serviceAccountService.GetServiceAccount(c.Request.Context(), id, companyID)
-	if err != nil {
-		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"service_account": mapServiceAccountToDTO(sa),
-	})
-}
-
 // UpdateServiceAccount - PUT /api/service-accounts/:id
 func (h *ServiceAccountHandler) UpdateServiceAccount(c *gin.Context) {
 	companyID := c.GetString("companyID")
@@ -143,28 +123,6 @@ func (h *ServiceAccountHandler) DeleteServiceAccount(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Service account deleted successfully",
-	})
-}
-
-// GetPermissions - GET /api/service-accounts/scopes/:scope/permissions
-// Returns available roles for service accounts from api_level
-func (h *ServiceAccountHandler) GetPermissions(c *gin.Context) {
-	scope := c.Param("scope")
-
-	// Service accounts should use api_level roles
-	if scope != "api_level" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Service accounts must use 'api_level' scope",
-		})
-		return
-	}
-
-	// Get roles from api_level
-	roles := h.rbacLoader.GetRolesByLevel("api_level")
-
-	c.JSON(http.StatusOK, gin.H{
-		"scope": scope,
-		"roles": roles,
 	})
 }
 

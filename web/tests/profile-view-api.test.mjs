@@ -11,11 +11,14 @@ test('shared view API uses authenticated Engine calls and sends only the definit
  globalThis.window={location:{origin:'https://engine.example'}};
  globalThis.document={cookie:'threadify_csrf_dev=csrf'};
  globalThis.localStorage={removeItem:()=>{}};
- globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json({data:{definition:defaultView(),revision:4},can_manage:true})};
+ const view={data:{definition:defaultView(),revision:4},can_manage:true};
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json(url.endsWith('/graphql')?{data:{entityProfileView:view}}:view)};
  try{
-  await api.getProfileView('type/id');
+  // The read is GraphQL; the save stays REST.
+  assert.deepEqual(await api.getProfileView('type/id'),view);
   await api.saveProfileView('type/id',defaultView(),3);
-  assert.deepEqual(calls.map(call=>call.url),['https://engine.example/v1/entity-profile-views/type%2Fid','https://engine.example/v1/entity-profile-views/type%2Fid']);
+  assert.deepEqual(calls.map(call=>call.url),['https://engine.example/graphql','https://engine.example/v1/entity-profile-views/type%2Fid']);
+  assert.deepEqual(JSON.parse(calls[0].options.body).variables,{typeId:'type/id'});
   assert.equal(calls[1].options.method,'PUT');
   assert.deepEqual(JSON.parse(calls[1].options.body),{definition:defaultView(),expected_revision:3});
   for(const {options} of calls){assert.equal(options.credentials,'include');assert.equal(options.headers['X-Threadify-CSRF'],'csrf');assert.equal(options.headers.Authorization,undefined)}

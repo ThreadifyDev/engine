@@ -1076,6 +1076,86 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 	}, nil
 }
 
+// EngineSettings is the resolver for the engineSettings field.
+func (r *queryResolver) EngineSettings(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/engine/settings", nil)
+}
+
+// AiSettings is the resolver for the aiSettings field.
+func (r *queryResolver) AiSettings(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/engine/settings/ai", nil)
+}
+
+// IngestionRules is the resolver for the ingestionRules field.
+func (r *queryResolver) IngestionRules(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/engine/ingestion-rules", nil)
+}
+
+// BrowserActionMappings is the resolver for the browserActionMappings field.
+func (r *queryResolver) BrowserActionMappings(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/engine/browser-action-mappings", nil)
+}
+
+// ObservedBrowserActions is the resolver for the observedBrowserActions field.
+func (r *queryResolver) ObservedBrowserActions(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/engine/browser-action-mappings/observed", nil)
+}
+
+// EngineUsers is the resolver for the engineUsers field.
+func (r *queryResolver) EngineUsers(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/users", nil)
+}
+
+// UserProfile is the resolver for the userProfile field.
+func (r *queryResolver) UserProfile(ctx context.Context, minimal *bool) (scalars.JSON, error) {
+	return r.settingsUserProfile(ctx, minimal)
+}
+
+// ServiceAccounts is the resolver for the serviceAccounts field.
+func (r *queryResolver) ServiceAccounts(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/service-accounts", nil)
+}
+
+// Roles is the resolver for the roles field.
+func (r *queryResolver) Roles(ctx context.Context, level string) (scalars.JSON, error) {
+	return r.settingsRoles(ctx, level)
+}
+
+// APIKeys is the resolver for the apiKeys field.
+func (r *queryResolver) APIKeys(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/api-keys", nil)
+}
+
+// CodeSamples is the resolver for the codeSamples field.
+func (r *queryResolver) CodeSamples(ctx context.Context, codeType *string) (scalars.JSON, error) {
+	return r.settingsCodeSamples(ctx, codeType)
+}
+
+// BillingPlan is the resolver for the billingPlan field.
+func (r *queryResolver) BillingPlan(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/billing/plan", nil)
+}
+
+// EntityProfileView is the resolver for the entityProfileView field.
+func (r *queryResolver) EntityProfileView(ctx context.Context, typeID string) (scalars.JSON, error) {
+	return r.settingsEntityProfileView(ctx, typeID)
+}
+
+// EntityProfileTypeDefinitions is the resolver for the entityProfileTypeDefinitions field.
+func (r *queryResolver) EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/entity-profile-types", nil)
+}
+
+// MetricsTemplates is the resolver for the metricsTemplates field.
+func (r *queryResolver) MetricsTemplates(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/metrics-templates", nil)
+}
+
+// AgentStatus is the resolver for the agentStatus field.
+func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
+	return r.readDocument(ctx, "/v1/agent/status", nil)
+}
+
 // Rulebooks is the resolver for the rulebooks field.
 func (r *queryResolver) Rulebooks(ctx context.Context, search *string, limit *int, offset *int) (*generated.RulebookList, error) {
 	return r.rulebookList(ctx, search, limit, offset)

@@ -17,15 +17,6 @@ func NewRoleHandler(rbacLoader *rbac.Loader) *RoleHandler {
 	}
 }
 
-// GetRoles returns all available roles from roles.json
-func (h *RoleHandler) GetRoles(c *gin.Context) {
-	roles := h.rbacLoader.GetAllRoles()
-
-	c.JSON(http.StatusOK, gin.H{
-		"roles": roles,
-	})
-}
-
 // GetRolesByLevel returns roles for a specific level (app_level, api_level, or runtime_level)
 func (h *RoleHandler) GetRolesByLevel(c *gin.Context) {
 	level := c.Param("level")

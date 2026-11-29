@@ -183,9 +183,11 @@ func TestStandaloneWorkflows(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 1, preview["dropped"])
 		require.EqualValues(t, 1, preview["kept"])
+		// The CLI and the dashboard read the rules with the same GraphQL query.
+		rules := gql(t, `{ ingestionRules }`, nil)["ingestionRules"].(map[string]any)
+		require.Equal(t, saved["revision"], rules["revision"])
 		code, data := request(t, "GET", "/v1/engine/ingestion-rules", "", nil, true)
-		require.Equal(t, 200, code, string(data))
-		require.Contains(t, string(data), saved["revision"].(string))
+		require.Equal(t, 404, code, string(data))
 		before := 0
 		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM threads WHERE company_id=$1", company).Scan(&before))
 		newSpan := func(name string) *tracepb.Span {

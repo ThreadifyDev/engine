@@ -4,6 +4,7 @@ import type { ProfileView } from '~/components/profiles/view/profile-view';
 import { getConfig } from '../config.client';
 
 import { browserHeaders, csrfToken, purgeLegacyToken } from './browser-session';
+import { graphqlClient } from './graphql';
 
 // Patterns that indicate internal error details which should not reach users.
 const INTERNAL_ERROR_PATTERNS = [
@@ -316,7 +317,7 @@ class ApiClient {
   }
 
   getIngestionRules(): Promise<IngestionRules> {
-    return this.request('/engine/ingestion-rules');
+    return graphqlClient.readDocument('query IngestionRules { ingestionRules }', 'ingestionRules');
   }
 
   saveIngestionRules(filters: string[], revision: string, exclude?: string[]): Promise<IngestionRules> {
@@ -328,11 +329,11 @@ class ApiClient {
   }
 
   getBrowserActionMappings(): Promise<BrowserActionMappings> {
-    return this.request('/engine/browser-action-mappings');
+    return graphqlClient.readDocument('query BrowserActionMappings { browserActionMappings }', 'browserActionMappings');
   }
 
   getObservedBrowserActions(): Promise<{ actions: ObservedBrowserAction[] }> {
-    return this.request('/engine/browser-action-mappings/observed');
+    return graphqlClient.readDocument('query ObservedBrowserActions { observedBrowserActions }', 'observedBrowserActions');
   }
 
   saveBrowserActionMappings(rules: BrowserActionMappingRule[], revision: string): Promise<BrowserActionMappings> {
@@ -340,7 +341,7 @@ class ApiClient {
   }
 
   getEngineSettings(): Promise<EngineSettings> {
-    return this.request('/engine/settings');
+    return graphqlClient.readDocument('query EngineSettings { engineSettings }', 'engineSettings');
   }
 
   saveEnginePublicURL(public_url: string): Promise<EngineSettings> {
@@ -356,7 +357,7 @@ class ApiClient {
   }
 
   getAISettings(): Promise<AISettings> {
-    return this.request('/engine/settings/ai');
+    return graphqlClient.readDocument('query AISettings { aiSettings }', 'aiSettings');
   }
 
   saveAISettings(update: AISettingsUpdate): Promise<AISettings> {
@@ -433,14 +434,11 @@ class ApiClient {
   }
 
   async getUserProfile(minimal?: boolean): Promise<{ user: User; company: any }> {
-    const params = minimal ? '?minimal=true' : '';
-    return this.request(`/user/profile${params}`, {
-      method: 'GET',
-    });
+    return graphqlClient.readDocument('query UserProfile($minimal: Boolean) { userProfile(minimal: $minimal) }', 'userProfile', { minimal: !!minimal });
   }
 
   async listEngineUsers(): Promise<{ users: EngineUser[]; can_manage: boolean; login_url: string }> {
-    return this.request('/users');
+    return graphqlClient.readDocument('query EngineUsers { engineUsers }', 'engineUsers');
   }
 
   async inviteEngineUser(data: { email: string; full_name: string; role: string }): Promise<{ user: EngineUser; created: boolean; login_url: string }> {
@@ -485,15 +483,13 @@ class ApiClient {
   }
 
   async listServiceAccounts(): Promise<any> {
-    return this.request('/service-accounts');
-  }
-
-  async getServiceAccount(id: string): Promise<any> {
-    return this.request(`/service-accounts/${id}`);
+    return graphqlClient.readDocument('query ServiceAccounts { serviceAccounts }', 'serviceAccounts');
   }
 
   async updateServiceAccount(id: string, data: { name?: string; description?: string; is_active?: boolean }): Promise<any> {
-    const {service_account: current} = await this.getServiceAccount(id);
+    const {service_accounts: accounts = []} = await this.listServiceAccounts();
+    const current = accounts.find((account: { id: string }) => account.id === id);
+    if (!current) throw new Error('Service account not found');
     const updated = {name: current.name, description: current.description || '', is_active: current.is_active, ...data};
 
     return this.request(`/service-accounts/${id}`, {
@@ -508,20 +504,9 @@ class ApiClient {
     });
   }
 
-  // Deprecated: Use role-based permissions from roles.json instead
-  async getRolePermissions(role: string): Promise<any> {
-    console.warn('getRolePermissions is deprecated - permissions are now managed via roles.json');
-    return this.request(`/service-accounts/scopes/${role}/permissions`);
-  }
-
-  // Fetch all roles from backend
-  async getRoles(): Promise<any> {
-    return this.request('/roles');
-  }
-
-  // Fetch roles by level (app_level or runtime_level)
+  // Fetch roles by level (app_level or api_level)
   async getRolesByLevel(level: string): Promise<any> {
-    return this.request(`/roles/${level}`);
+    return graphqlClient.readDocument('query Roles($level: String!) { roles(level: $level) }', 'roles', { level });
   }
 
   private async post<T>(endpoint: string, data: unknown): Promise<T> {
@@ -569,7 +554,7 @@ class ApiClient {
       created_at: string;
     }>;
   }> {
-    return this.request('/api-keys');
+    return graphqlClient.readDocument('query APIKeys { apiKeys }', 'apiKeys');
   }
 
   async revokeAPIKey(keyId: string): Promise<{ message: string }> {
@@ -578,14 +563,6 @@ class ApiClient {
 
   async chatAsk(message: string, conversationId?: string): Promise<{ answer: string }> {
     return this.post('/chat/ask', { message, conversation_id: conversationId });
-  }
-
-  async getChatConversations(): Promise<{ conversations: any[]; credits_available?: boolean; max_tokens?: number; max_messages?: number }> {
-    return this.request('/chat/conversations');
-  }
-
-  async getChatMessageHistory(conversationId: string) {
-    return this.request<{ messages: any[] }>(`/chat/conversations/${conversationId}`);
   }
 
   async deleteChatConversation(conversationId: string) {
@@ -597,12 +574,13 @@ class ApiClient {
   }
 
   async getCodeSamples(codeType: string): Promise<{ code_type: string; samples: Record<string, string> }> {
-    const result = await this.request<{code_type: string; samples: Record<string,string>}>(`/code-samples?codeType=${encodeURIComponent(codeType)}`);
+    const result = await graphqlClient.readDocument<{code_type: string; samples: Record<string,string>}>(
+      'query CodeSamples($codeType: String) { codeSamples(codeType: $codeType) }', 'codeSamples', { codeType });
     return {...result, samples: Object.fromEntries(Object.entries(result.samples).map(([language, sample]) => [language, sample.replaceAll('YOUR_ENGINE_URL', getConfig().engineUrl)]))};
   }
 
   async getBillingInfo(): Promise<GetCurrentPlanResponse> {
-    return this.request('/billing/plan');
+    return graphqlClient.readDocument('query BillingPlan { billingPlan }', 'billingPlan');
   }
 
   async createCheckoutSession(amountMillicents: number): Promise<{ url: string }> {
@@ -621,7 +599,7 @@ class ApiClient {
   }
 
   getProfileView(typeId: string): Promise<ProfileViewResponse> {
-    return this.request(`/entity-profile-views/${encodeURIComponent(typeId)}`);
+    return graphqlClient.readDocument('query EntityProfileView($typeId: ID!) { entityProfileView(typeId: $typeId) }', 'entityProfileView', { typeId });
   }
 
   saveProfileView(typeId: string, definition: ProfileView, expectedRevision: number): Promise<ProfileViewResponse> {
@@ -632,7 +610,7 @@ class ApiClient {
 
   // --- Entity Profile Management ---
   async listEntityProfileTypes(): Promise<any> {
-    return this.request('/entity-profile-types');
+    return graphqlClient.readDocument('query EntityProfileTypeDefinitions { entityProfileTypeDefinitions }', 'entityProfileTypeDefinitions');
   }
 
   async applyEntityProfileType(slug: string, data: EntityProfileTypeDeclaration, dryRun = false): Promise<ApplyEntityProfileTypeResponse> {
@@ -647,31 +625,11 @@ class ApiClient {
     return this.delete(`/entity-profile-types/${encodeURIComponent(slug)}`);
   }
 
-  async listEntityProfileTypesProxy(): Promise<any> {
-    return this.request('/entity-profiles/types');
-  }
-
   async listMetricsTemplates(): Promise<{ data: MetricsTemplateResponse[] }> {
-    return this.request('/metrics-templates');
+    return graphqlClient.readDocument('query MetricsTemplates { metricsTemplates }', 'metricsTemplates');
   }
 
-  async getPricing(): Promise<{ credit: {
-    ingress_cost_millicents: number;
-    egress_cost_millicents: number;
-    seat_cost_millicents: number;
-    contract_cost_millicents: number;
-    llm_token_cost_millicents: number;
-    rate_limit_tps: number;
-    payload_limit_bytes: number;
-    custom_metric_cost_per_complexity_millicents: number;
-  } }> {
-    return this.request('/pricing');
-  }
 
-  async getEntityProfile(refKey: string, type: string): Promise<any> {
-    // Note: Use encodeURIComponent to safely pass refKey and type
-    return this.request(`/entity-profiles?refKey=${encodeURIComponent(refKey)}&type=${encodeURIComponent(type)}`);
-  }
 
 }
 

@@ -48,7 +48,6 @@ func mountManagementRoutes(v1 *gin.RouterGroup, inf *infra, repos *repositories,
 		}
 		c.JSON(200, gin.H{"code_type": kind, "samples": value})
 	})
-	v1.GET("/roles", role.GetRoles)
 	v1.GET("/roles/:level", role.GetRolesByLevel)
 	v1.GET("/entity-profile-views/:id", profileView.Get)
 	v1.PUT("/entity-profile-views/:id", profileView.Save)
@@ -62,10 +61,8 @@ func mountManagementRoutes(v1 *gin.RouterGroup, inf *infra, repos *repositories,
 	v1.DELETE("/api-keys/:id", guard("apikey.delete"), key.RevokeAPIKey)
 	v1.GET("/service-accounts", guard("serviceaccount.read"), account.ListServiceAccounts)
 	v1.POST("/service-accounts", guard("serviceaccount.create"), account.CreateServiceAccount)
-	v1.GET("/service-accounts/:id", guard("serviceaccount.read"), account.GetServiceAccount)
 	v1.PUT("/service-accounts/:id", guard("serviceaccount.update"), account.UpdateServiceAccount)
 	v1.DELETE("/service-accounts/:id", guard("serviceaccount.delete"), account.DeleteServiceAccount)
-	v1.GET("/service-accounts/scopes/:scope/permissions", guard("serviceaccount.read"), account.GetPermissions)
 	// Only a human principal can edit a personal/company profile.
 	human := func(c *gin.Context) {
 		var exists bool

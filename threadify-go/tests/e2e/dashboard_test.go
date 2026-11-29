@@ -89,7 +89,8 @@ func TestEmbeddedDashboard(t *testing.T) {
 	resp, body = request("GET", "/auth/session", nil, false)
 	require.Equal(t, 200, resp.StatusCode, body)
 	require.Contains(t, body, `"authenticated":true`)
-	resp, body = request("GET", "/v1/billing/plan", nil, false)
+	// Reads are GraphQL; the old GET routes are gone.
+	resp, body = request("POST", "/graphql", []byte(`{"query":"{ billingPlan }"}`), true)
 	require.Equal(t, 200, resp.StatusCode, body)
 	require.Contains(t, body, `"billing_source":"registry"`)
 	require.Contains(t, body, `"input_requests_per_second"`)
@@ -98,9 +99,13 @@ func TestEmbeddedDashboard(t *testing.T) {
 	resp, body = request("POST", "/graphql", []byte(`{"query":"{ __typename }"}`), true)
 	require.Equal(t, 200, resp.StatusCode, body)
 	require.Contains(t, body, `"__typename":"Query"`)
-	resp, body = request("GET", "/v1/engine/settings", nil, false)
+	resp, body = request("POST", "/graphql", []byte(`{"query":"{ engineSettings }"}`), true)
 	require.Equal(t, 200, resp.StatusCode, body)
 	require.Contains(t, body, `"public_url"`)
+	for _, path := range []string{"/v1/billing/plan", "/v1/engine/settings", "/v1/user/profile"} {
+		resp, body = request("GET", path, nil, false)
+		require.Equal(t, 404, resp.StatusCode, body)
+	}
 	t.Run("engine_management", func(t *testing.T) { testEngineManagement(t, base, client) })
 	resp, body = request("POST", "/auth/logout", []byte(`{}`), false)
 	require.Equal(t, 403, resp.StatusCode, body)
