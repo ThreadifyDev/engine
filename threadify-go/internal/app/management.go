@@ -12,7 +12,9 @@ import (
 	mr "threadify-go/shared/management/repository"
 	ms "threadify-go/shared/management/service"
 	"threadify-go/shared/rbac"
+	"threadify-go/shared/registry"
 	sharedrepo "threadify-go/shared/repository"
+	"errors"
 )
 
 //go:embed code_samples.json
@@ -68,6 +70,59 @@ func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *i
 	}
 	v1.POST("/user/profile", human, mgmt.user.UpdateProfile)
 	v1.POST("/user/mark-instrumentation-done", human, mgmt.user.MarkInstrumentationDone)
+	// Proxy prepaid AI credit top-ups, reconciliation, and spending limits through Registry's Unified App billing boundary.
+	v1.POST("/billing/checkout", guard("company.update"), proxyAICreditCheckout)
+	v1.POST("/billing/credits/sync", guard("company.update"), proxyAICreditSync)
+	v1.PUT("/billing/spending-limit", guard("company.update"), proxyAICreditSpendingLimit)
+}
+
+func proxyAICreditCheckout(c *gin.Context) {
+	var body struct {
+		AmountMillicents int64 `json:"amount_millicents"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.AmountMillicents <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "amount_millicents must be greater than zero"})
+		return
+	}
+	url, err := registry.Default().CreateAICreditTopup(c.Request.Context(), body.AmountMillicents, "")
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"url": url})
+}
+
+func proxyAICreditSync(c *gin.Context) {
+	result, err := registry.Default().SyncAICredits(c.Request.Context())
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func proxyAICreditSpendingLimit(c *gin.Context) {
+	var body struct {
+		MaxMonthlyMillicents int64 `json:"max_monthly_millicents"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.MaxMonthlyMillicents < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "max_monthly_millicents must be zero or greater"})
+		return
+	}
+	if err := registry.Default().UpdateAICreditLimit(c.Request.Context(), body.MaxMonthlyMillicents); err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "updated"})
+}
+
+func writeRegistryProxyError(c *gin.Context, err error) {
+	var apiErr *registry.RegistryAPIError
+	if errors.As(err, &apiErr) {
+		c.JSON(apiErr.Status, gin.H{"error": apiErr.Message})
+		return
+	}
+	c.JSON(registry.StatusCode(err), gin.H{"error": err.Error()})
 }
 
 // humanPrincipal checks the caller is a person, who has a profile to read or edit.

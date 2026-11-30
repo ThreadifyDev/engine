@@ -4,14 +4,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	sharedconfig "threadify-go/shared/config"
+	"threadify-go/shared/registry"
 	"time"
 
 	"github.com/spf13/viper"
 )
 
-const defaultMetricsPort = 8082
+const (
+	defaultMetricsPort            = 8082
+	defaultCloudAgentModel        = "threadify-agent"
+	defaultCloudClassifierModel   = "threadify-classifier"
+)
 
 func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if v == nil {
@@ -23,11 +29,18 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
-	applyAIEnvironment(&cfg)
-	cfg.Classifier.BaseURL = expandEnv(cfg.Classifier.BaseURL)
-	cfg.Classifier.Model = expandEnv(cfg.Classifier.Model)
-
+	// Resolve Registry URL before AI and classifier defaults so auth=threadify_license inherits Registry's domain.
 	cfg.Registry.URL = expandEnv(cfg.Registry.URL)
+	// Honor platform-injected $PORT (for example Vercel Containers) unless SERVER_PORT is explicitly set.
+	if strings.TrimSpace(os.Getenv("SERVER_PORT")) == "" {
+		if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
+			if port, err := strconv.Atoi(rawPort); err == nil && port > 0 && port <= 65535 {
+				cfg.Server.Port = port
+			}
+		}
+	}
+	applyAIEnvironment(&cfg)
+	applyClassifierEnvironment(&cfg)
 	publicURL, err := sharedconfig.NormalizePublicURL(expandEnv(cfg.Server.PublicURL))
 	if err != nil {
 		return nil, fmt.Errorf("server.public_url: %w", err)
@@ -161,12 +174,18 @@ func ValidateRuntime(cfg *Config) error {
 		if cfg.Classifier.Auth != "" && cfg.Classifier.Auth != "custom" && cfg.Classifier.Auth != "threadify_license" {
 			return fmt.Errorf("classifier.auth must be custom or threadify_license")
 		}
+		if cfg.Classifier.Auth == "threadify_license" && cfg.Classifier.APIKeyEnv != "" {
+			return fmt.Errorf("classifier.auth=threadify_license cannot be combined with classifier.api_key_env")
+		}
 		if cfg.Classifier.Auth == "threadify_license" && cfg.Registry.LicenseKey == "" {
 			return fmt.Errorf("classifier.auth=threadify_license requires license_key")
 		}
 		if cfg.Classifier.TimeoutMs < 0 || cfg.Classifier.TimeoutMs > 30000 {
 			return fmt.Errorf("classifier.timeout_ms must be between 0 and 30000")
 		}
+	}
+	if cfg.AI != nil && cfg.AI.Gateway.Auth == "threadify_license" && cfg.AI.Gateway.APIKeyEnv != "" {
+		return fmt.Errorf("ai.gateway.auth=threadify_license cannot be combined with ai.gateway.api_key_env")
 	}
 	switch cfg.RuntimeMode {
 	case "", "combined", "engine", "writer":
@@ -234,7 +253,8 @@ func applyLicenseSettings(cfg *Config) error {
 
 // applyAIEnvironment expands $VAR:default placeholders in ai.* settings and
 // fills unset gateway fields from THREADIFY_AI_GATEWAY_* environment variables.
-// Auth defaults to "custom" so custom gateways never receive a Threadify license.
+// When auth=threadify_license omits base_url or model, defaults resolve against
+// Registry's consolidated /api/ai/v1 endpoint.
 func applyAIEnvironment(cfg *Config) {
 	envEnabled, hasEnvEnabled := os.LookupEnv("THREADIFY_AI_ENABLED")
 	envFields := []string{
@@ -278,7 +298,51 @@ func applyAIEnvironment(cfg *Config) {
 		v := strings.EqualFold(strings.TrimSpace(envEnabled), "true") || strings.TrimSpace(envEnabled) == "1"
 		cfg.AI.Enabled = &v
 	}
+	if cfg.AI.Gateway.Auth == "threadify_license" {
+		if cfg.AI.Gateway.BaseURL == "" {
+			cfg.AI.Gateway.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
+		}
+		if cfg.AI.Gateway.Model == "" {
+			cfg.AI.Gateway.Model = defaultCloudAgentModel
+		}
+	}
 	if cfg.AI.Gateway.BaseURL != "" && cfg.AI.Gateway.Auth == "" {
 		cfg.AI.Gateway.Auth = "custom"
+	}
+}
+
+// applyClassifierEnvironment expands classifier.* settings and fills unset fields from
+// THREADIFY_CLASSIFIER_* env vars. When auth=threadify_license omits base_url or model,
+// defaults resolve against Registry's /api/ai/v1/systemone endpoint.
+func applyClassifierEnvironment(cfg *Config) {
+	bindings := []struct {
+		dst *string
+		env string
+	}{
+		{&cfg.Classifier.BaseURL, "THREADIFY_CLASSIFIER_URL"},
+		{&cfg.Classifier.Model, "THREADIFY_CLASSIFIER_MODEL"},
+		{&cfg.Classifier.Auth, "THREADIFY_CLASSIFIER_AUTH"},
+		{&cfg.Classifier.APIKeyEnv, "THREADIFY_CLASSIFIER_API_KEY_ENV"},
+	}
+	for _, b := range bindings {
+		*b.dst = strings.TrimSpace(expandEnv(*b.dst))
+		if *b.dst == "" {
+			*b.dst = strings.TrimSpace(os.Getenv(b.env))
+		}
+	}
+	if cfg.Classifier.TimeoutMs == 0 {
+		if raw := strings.TrimSpace(os.Getenv("THREADIFY_CLASSIFIER_TIMEOUT_MS")); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil {
+				cfg.Classifier.TimeoutMs = parsed
+			}
+		}
+	}
+	if cfg.Classifier.Auth == "threadify_license" {
+		if cfg.Classifier.BaseURL == "" {
+			cfg.Classifier.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
+		}
+		if cfg.Classifier.Model == "" {
+			cfg.Classifier.Model = defaultCloudClassifierModel
+		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"threadify-go/shared/registry"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,7 @@ type AIGatewayDefaults struct {
 	AgentMode      string // "local", "external", "none"
 	ConfigPath     string
 	Auth           string // "custom" or "threadify_license"
+	RegistryURL    string
 	BaseURL        string
 	Model          string
 	APIKeyEnv      string
@@ -441,6 +443,15 @@ func (s *BrowserService) resolveCandidateGateway(existing *aiSettingsRow, defaul
 	model := strings.TrimSpace(update.Model)
 	if model == "" {
 		model = base.Model
+	}
+	// Resolve threadify_license defaults against Registry's consolidated /api/ai/v1 domain.
+	if authMode == "threadify_license" {
+		if baseURL == "" {
+			baseURL = registry.AIGatewayURL(defaults.RegistryURL)
+		}
+		if model == "" {
+			model = "threadify-agent"
+		}
 	}
 
 	apiKey := base.APIKey

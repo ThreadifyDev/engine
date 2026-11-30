@@ -479,6 +479,10 @@ class ApiClient {
     });
   }
 
+  async syncCredits(): Promise<{ status: string; applied_topups: number; balance_millicents: number }> {
+    return this.post('/billing/credits/sync', {});
+  }
+
   async updateMonthlyLimit(maxMonthlyMillicents: number): Promise<{ status: string }> {
     return this.request('/billing/spending-limit', {
       method: 'PUT',

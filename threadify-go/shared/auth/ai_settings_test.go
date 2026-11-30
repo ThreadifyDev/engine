@@ -123,7 +123,7 @@ func TestAISettingsPersistenceMTLSAndReset(t *testing.T) {
 		Enabled:        true,
 		AgentMode:      "local",
 		Auth:           "threadify_license",
-		BaseURL:        "https://ai.threadify.dev/v1",
+		BaseURL:        "https://registry.usefused.com/api/ai/v1",
 		Model:          "threadify-agent",
 		LicenseKey:     "test-license-secret",
 		InstallationID: "inst-1",
@@ -133,7 +133,7 @@ func TestAISettingsPersistenceMTLSAndReset(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "config", view.Source)
 	require.Equal(t, "threadify_license", view.Auth)
-	require.Equal(t, "https://ai.threadify.dev/v1", view.BaseURL)
+	require.Equal(t, "https://registry.usefused.com/api/ai/v1", view.BaseURL)
 	require.Equal(t, "threadify-agent", view.Model)
 	require.True(t, view.ConfigDefault.Configured)
 	require.True(t, view.CanManage)
@@ -197,8 +197,21 @@ func TestAISettingsPersistenceMTLSAndReset(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "config", resetView.Source)
 	require.Equal(t, "threadify_license", resetView.Auth)
-	require.Equal(t, "https://ai.threadify.dev/v1", resetEff.BaseURL)
+	require.Equal(t, "https://registry.usefused.com/api/ai/v1", resetEff.BaseURL)
 	require.False(t, resetView.TLS.MTLSConfigured)
+
+	// Selecting auth=threadify_license without a base URL resolves Registry's /api/ai/v1 domain automatically.
+	cloudEff, cloudSaved, err := restarted.saveAISettings(ctx, owner, AIGatewayDefaults{
+		Enabled:     true,
+		AgentMode:   "local",
+		Auth:        "custom",
+		RegistryURL: "https://registry.usefused.com",
+		LicenseKey:  "test-license-secret",
+	}, AISettingsUpdate{Auth: "threadify_license", ClearAPIKey: true})
+	require.NoError(t, err)
+	require.Equal(t, "threadify_license", cloudSaved.Auth)
+	require.Equal(t, "https://registry.usefused.com/api/ai/v1", cloudEff.BaseURL)
+	require.Equal(t, "threadify-agent", cloudEff.Model)
 }
 
 func TestAISettingsHTTPMTLSProbeAndAuth(t *testing.T) {

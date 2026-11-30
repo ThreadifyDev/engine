@@ -308,6 +308,7 @@ func buildAIGatewayDefaults(cfg *config.Config, installationID, agentMode string
 		AgentMode:      agentMode,
 		ConfigPath:     cfg.ConfigPath,
 		Auth:           "custom",
+		RegistryURL:    cfg.Registry.EffectiveURL(),
 		LicenseKey:     cfg.Registry.LicenseKey,
 		InstallationID: installationID,
 	}

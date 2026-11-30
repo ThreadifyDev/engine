@@ -35,6 +35,24 @@ const (
 	OutputMessages = "threadify.output.messages"
 )
 
+// EffectiveURL resolves the Registry origin using explicit config, env override, then production DefaultURL.
+func (c Config) EffectiveURL() string {
+	urlValue := strings.TrimSpace(c.URL)
+	if urlValue == "" {
+		urlValue = strings.TrimSpace(os.Getenv("THREADIFY_REGISTRY_URL"))
+	}
+	if urlValue == "" {
+		urlValue = DefaultURL
+	}
+	return strings.TrimRight(urlValue, "/")
+}
+
+// AIGatewayURL derives Registry's consolidated model-only AI gateway base URL (/api/ai/v1) from the Registry origin.
+func AIGatewayURL(registryURL string) string {
+	base := Config{URL: registryURL}.EffectiveURL()
+	return base + "/api/ai/v1"
+}
+
 var ErrLimit = errors.New("Registry allowance exceeded")
 var ErrUnverified = errors.New("Threadify license is suspended or has not been verified")
 

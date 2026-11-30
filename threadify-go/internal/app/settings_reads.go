@@ -190,11 +190,22 @@ func (s *settingsReads) BillingPlan(ctx context.Context) (any, error) {
 	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
 	}
-	snapshot, err := registry.Default().Snapshot()
+	rt := registry.Default()
+	snapshot, err := rt.Snapshot()
 	if err != nil {
 		return nil, sharedauth.NewReadError(registry.StatusCode(err), err.Error())
 	}
-	return gin.H{"billing_source": "registry", "account_id": snapshot.AccountID, "entitlements": snapshot.Entitlements}, nil
+	out := gin.H{"billing_source": "registry", "account_id": snapshot.AccountID, "entitlements": snapshot.Entitlements}
+	// Enrich the plan readout with the account's live prepaid AI credit wallet when Registry exposes it.
+	if credits, credErr := rt.GetAICredits(ctx); credErr == nil && credits != nil {
+		out["credit_account"] = gin.H{
+			"available":                    credits.Available,
+			"credit_balance_millicents":    credits.BalanceMillicents,
+			"monthly_charged_millicents":   credits.MonthlySpentMillicents,
+			"max_monthly_charge_millicents": credits.MaxMonthlyChargeMillicents,
+		}
+	}
+	return out, nil
 }
 
 func (s *settingsReads) EntityProfileView(ctx context.Context, typeID string) (any, error) {

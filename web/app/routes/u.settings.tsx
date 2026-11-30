@@ -119,6 +119,9 @@ export default function Settings() {
 
   const loadBillingInfo = async () => {
     try {
+      if (searchParams.get('topup') === 'return') {
+        await api.syncCredits().catch(() => undefined);
+      }
       const response = await api.getBillingInfo();
       setBillingInfo(response);
     } catch (err) {
