@@ -1,0 +1,327 @@
+{
+  "timestamp": "2026-11-27T22:47:05Z",
+  "backend": "postgres-only+nats",
+  "go_version": "go1.27.3",
+  "os_arch": "darwin/arm64",
+  "num_cpu": 10,
+  "single_engine": {
+    "sweeps": [
+      {
+        "concurrency": 1,
+        "workflows": 48,
+        "duration_sec": 1.138,
+        "workflows_per_sec": 42.167,
+        "ops_per_sec": 253,
+        "errors": 0,
+        "start_thread": {
+          "count": 48,
+          "min_ms": 2.884,
+          "p50_ms": 3.92,
+          "p95_ms": 11.791,
+          "p99_ms": 50.465,
+          "max_ms": 50.465,
+          "avg_ms": 5.733
+        },
+        "wait_denied": {
+          "count": 48,
+          "min_ms": 1.043,
+          "p50_ms": 1.145,
+          "p95_ms": 2.369,
+          "p99_ms": 5.781,
+          "max_ms": 5.781,
+          "avg_ms": 1.43
+        },
+        "record_step": {
+          "count": 96,
+          "min_ms": 1.254,
+          "p50_ms": 1.504,
+          "p95_ms": 3.854,
+          "p99_ms": 18.059,
+          "max_ms": 18.059,
+          "avg_ms": 2.125
+        },
+        "wait_allowed": {
+          "count": 48,
+          "min_ms": 8.308,
+          "p50_ms": 9.239,
+          "p95_ms": 14.518,
+          "p99_ms": 36.586,
+          "max_ms": 36.586,
+          "avg_ms": 10.306
+        },
+        "thread_end": {
+          "count": 48,
+          "min_ms": 0.848,
+          "p50_ms": 1.738,
+          "p95_ms": 3.423,
+          "p99_ms": 5.21,
+          "max_ms": 5.21,
+          "avg_ms": 1.991
+        },
+        "full_workflow": {
+          "count": 48,
+          "min_ms": 16.883,
+          "p50_ms": 19.488,
+          "p95_ms": 36.761,
+          "p99_ms": 99.454,
+          "max_ms": 99.454,
+          "avg_ms": 23.714
+        }
+      },
+      {
+        "concurrency": 8,
+        "workflows": 96,
+        "duration_sec": 0.505,
+        "workflows_per_sec": 190.202,
+        "ops_per_sec": 1141.214,
+        "errors": 0,
+        "start_thread": {
+          "count": 96,
+          "min_ms": 6.315,
+          "p50_ms": 9.065,
+          "p95_ms": 19.35,
+          "p99_ms": 33.871,
+          "max_ms": 33.871,
+          "avg_ms": 10.303
+        },
+        "wait_denied": {
+          "count": 96,
+          "min_ms": 1.558,
+          "p50_ms": 2.507,
+          "p95_ms": 4.067,
+          "p99_ms": 4.743,
+          "max_ms": 4.743,
+          "avg_ms": 2.668
+        },
+        "record_step": {
+          "count": 192,
+          "min_ms": 2.547,
+          "p50_ms": 5.14,
+          "p95_ms": 8.354,
+          "p99_ms": 13.408,
+          "max_ms": 15.335,
+          "avg_ms": 5.61
+        },
+        "wait_allowed": {
+          "count": 96,
+          "min_ms": 9.693,
+          "p50_ms": 12.94,
+          "p95_ms": 24.189,
+          "p99_ms": 31.431,
+          "max_ms": 31.431,
+          "avg_ms": 13.776
+        },
+        "thread_end": {
+          "count": 96,
+          "min_ms": 1.136,
+          "p50_ms": 3.075,
+          "p95_ms": 5.336,
+          "p99_ms": 10.584,
+          "max_ms": 10.584,
+          "avg_ms": 3.213
+        },
+        "full_workflow": {
+          "count": 96,
+          "min_ms": 26.874,
+          "p50_ms": 39.145,
+          "p95_ms": 60.655,
+          "p99_ms": 82.323,
+          "max_ms": 82.323,
+          "avg_ms": 41.188
+        }
+      },
+      {
+        "concurrency": 32,
+        "workflows": 192,
+        "duration_sec": 0.724,
+        "workflows_per_sec": 265.184,
+        "ops_per_sec": 1591.102,
+        "errors": 0,
+        "start_thread": {
+          "count": 192,
+          "min_ms": 15.647,
+          "p50_ms": 21.854,
+          "p95_ms": 33.729,
+          "p99_ms": 42.343,
+          "max_ms": 43.108,
+          "avg_ms": 22.924
+        },
+        "wait_denied": {
+          "count": 192,
+          "min_ms": 3.396,
+          "p50_ms": 7.953,
+          "p95_ms": 10.439,
+          "p99_ms": 12.244,
+          "max_ms": 12.585,
+          "avg_ms": 7.922
+        },
+        "record_step": {
+          "count": 384,
+          "min_ms": 5.558,
+          "p50_ms": 16.04,
+          "p95_ms": 22.352,
+          "p99_ms": 40.675,
+          "max_ms": 43.918,
+          "avg_ms": 16.3
+        },
+        "wait_allowed": {
+          "count": 192,
+          "min_ms": 20.012,
+          "p50_ms": 39.987,
+          "p95_ms": 70.797,
+          "p99_ms": 79.107,
+          "max_ms": 86.493,
+          "avg_ms": 42.432
+        },
+        "thread_end": {
+          "count": 192,
+          "min_ms": 7.206,
+          "p50_ms": 11.575,
+          "p95_ms": 14.769,
+          "p99_ms": 18.435,
+          "max_ms": 31.753,
+          "avg_ms": 11.608
+        },
+        "full_workflow": {
+          "count": 192,
+          "min_ms": 85.244,
+          "p50_ms": 112.801,
+          "p95_ms": 152.852,
+          "p99_ms": 169.406,
+          "max_ms": 174.582,
+          "avg_ms": 117.492
+        }
+      }
+    ],
+    "long_thread": {
+      "total_steps": 200,
+      "steps_1_to_50": {
+        "count": 50,
+        "min_ms": 1.34,
+        "p50_ms": 2.463,
+        "p95_ms": 4.173,
+        "p99_ms": 7.134,
+        "max_ms": 7.134,
+        "avg_ms": 2.564
+      },
+      "steps_51_to_150": {
+        "count": 100,
+        "min_ms": 1.284,
+        "p50_ms": 2.825,
+        "p95_ms": 5.282,
+        "p99_ms": 5.899,
+        "max_ms": 6.012,
+        "avg_ms": 3.13
+      },
+      "steps_151_to_200": {
+        "count": 50,
+        "min_ms": 1.61,
+        "p50_ms": 3.157,
+        "p95_ms": 6.035,
+        "p99_ms": 7.055,
+        "max_ms": 7.055,
+        "avg_ms": 3.478
+      }
+    }
+  },
+  "two_engine_multi_instance": {
+    "ping_pong": {
+      "iterations": 50,
+      "cross_instance_step_to_wait_allowed": {
+        "count": 50,
+        "min_ms": 2.915,
+        "p50_ms": 9.377,
+        "p95_ms": 14.734,
+        "p99_ms": 38.849,
+        "max_ms": 38.849,
+        "avg_ms": 10.385
+      },
+      "cross_instance_record_step": {
+        "count": 100,
+        "min_ms": 1.212,
+        "p50_ms": 1.545,
+        "p95_ms": 4.751,
+        "p99_ms": 8.971,
+        "max_ms": 15.06,
+        "avg_ms": 2.184
+      },
+      "full_ping_pong": {
+        "count": 50,
+        "min_ms": 9.444,
+        "p50_ms": 17.921,
+        "p95_ms": 38.994,
+        "p99_ms": 59.637,
+        "max_ms": 59.637,
+        "avg_ms": 20.98
+      },
+      "errors": 0
+    },
+    "concurrent_32": {
+      "concurrency": 32,
+      "workflows": 192,
+      "duration_sec": 0.867,
+      "workflows_per_sec": 221.372,
+      "ops_per_sec": 1328.235,
+      "errors": 0,
+      "start_thread": {
+        "count": 192,
+        "min_ms": 9.892,
+        "p50_ms": 20.368,
+        "p95_ms": 142.178,
+        "p99_ms": 153.308,
+        "max_ms": 156.152,
+        "avg_ms": 29.676
+      },
+      "wait_denied": {
+        "count": 192,
+        "min_ms": 4.467,
+        "p50_ms": 10.406,
+        "p95_ms": 101.999,
+        "p99_ms": 126.832,
+        "max_ms": 134.552,
+        "avg_ms": 18.512
+      },
+      "record_step": {
+        "count": 384,
+        "min_ms": 3.474,
+        "p50_ms": 13.749,
+        "p95_ms": 27.752,
+        "p99_ms": 85.232,
+        "max_ms": 116.845,
+        "avg_ms": 16.753
+      },
+      "wait_allowed": {
+        "count": 192,
+        "min_ms": 4.883,
+        "p50_ms": 36.128,
+        "p95_ms": 60.872,
+        "p99_ms": 71.896,
+        "max_ms": 78.218,
+        "avg_ms": 36.762
+      },
+      "thread_end": {
+        "count": 192,
+        "min_ms": 5.65,
+        "p50_ms": 24.151,
+        "p95_ms": 32.016,
+        "p99_ms": 33.991,
+        "max_ms": 35.636,
+        "avg_ms": 22.409
+      },
+      "full_workflow": {
+        "count": 192,
+        "min_ms": 74.046,
+        "p50_ms": 122.46,
+        "p95_ms": 260.536,
+        "p99_ms": 284.082,
+        "max_ms": 292.188,
+        "avg_ms": 140.869
+      }
+    },
+    "mid_thread_failover": {
+      "passed": true,
+      "engine_a_shutdown_ms": 72.002,
+      "engine_b_resume_ms": 26.727
+    }
+  }
+}

@@ -81,9 +81,10 @@ Service accounts retain their own lifecycle; archiving their creator does not
 revoke service-account keys.
 
 Engine endpoints accept browser sessions with CSRF protection or an API key with
-the required local role:
+the required local role. Reads are GraphQL queries (`POST /graphql`), like every
+read the dashboard and the CLI make:
 
-- `GET /v1/users`: list local users; returns `users`, `can_manage` and `login_url`.
+- `engineUsers` query: list local users; returns `users`, `can_manage` and `login_url`.
 - `POST /v1/users`: create an invitation with `{ "email": "person@example.com", "full_name": "Person", "role": "member" }`.
 - `PATCH /v1/users/:id`: change `full_name`, `role` or `status`.
 

@@ -1,22 +1,43 @@
 package graphql
 
 import (
+	"context"
 	sharedrepo "threadify-go/shared/repository"
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/repository/postgres"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"github.com/threadify/engine/internal/service"
 	"go.uber.org/zap"
 )
 
+type ThreadLiveReader interface {
+	GetThreadWithPermissionCheck(ctx context.Context, threadID, companyID string) (*domain.Thread, error)
+	GetCompletedSteps(ctx context.Context, threadID string, opts ...domain.ThreadReadOptions) ([]string, error)
+	GetPostgresRepo() *postgres.ThreadRepository
+}
+
+type StepStateLiveReader interface {
+	GetStepsWithPermissionCheck(ctx context.Context, threadID, userID, companyID string, permCheck *domain.PermissionCheckResult, stepName, idempotencyKey, status *string) ([]*domain.StepStateInfo, error)
+	GetStepHistoryWithPermissionCheck(ctx context.Context, threadID, userID, stepIdentifier string, limit, offset int, startAt, endAt, activityType, actorFilter *string) ([]domain.StepHistory, error)
+}
+
+type ValidationLiveReader interface {
+	GetValidationResultsWithCache(ctx context.Context, threadID, stepName, idempotencyKey string) ([]*domain.ValidationResultInfo, error)
+	GetValidationResultsWithPermissionCheck(ctx context.Context, threadID, userID string, permCheck *domain.PermissionCheckResult, options *domain.ValidationQueryOptions) ([]*domain.ValidationResultInfo, error)
+	GetPostgresRepo() *postgres.ValidationRepository
+}
+
+type AccessPermissionChecker interface {
+	CheckUserReadPermission(ctx context.Context, threadID, userID string) (*domain.PermissionCheckResult, error)
+}
+
 type Resolver struct {
-	threadRepo            *valkey.ThreadRepository
-	stepStateRepo         *valkey.StepStateRepository
-	validationRepo        *valkey.ValidationRepository
-	accessRepo            *valkey.AccessRepository // For permission checks (hot path)
+	threadRepo            ThreadLiveReader
+	stepStateRepo         StepStateLiveReader
+	validationRepo        ValidationLiveReader
+	accessRepo            AccessPermissionChecker // For permission checks (hot path)
 	threadAccessService   *service.ThreadAccessService
-	contractValidator     domain.ContractGraphValidator
+	codeRulebooks         *service.CodeRulebookService
 	contractRepo          *postgres.ContractRepository
 	refsRepo              *postgres.ThreadRefsRepository         // For batch loading refs
 	stepStatePostgres     *postgres.StepStateRepository          // For batch loading steps
@@ -29,6 +50,9 @@ type Resolver struct {
 	metricsRepo           *postgres.MetricsRepository
 	planService           domain.PlanService
 	classifier            service.DecisionClassifier
+	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
+	settings              SettingsReads               // Settings and account queries
+	rbac                  domain.RBACLoader
 	logger                *zap.Logger
 }
 
@@ -37,12 +61,12 @@ func (r *Resolver) SetDecisionClassifier(classifier service.DecisionClassifier) 
 }
 
 func NewResolver(
-	threadRepo *valkey.ThreadRepository,
-	stepStateRepo *valkey.StepStateRepository,
-	validationRepo *valkey.ValidationRepository,
-	accessRepo *valkey.AccessRepository,
+	threadRepo ThreadLiveReader,
+	stepStateRepo StepStateLiveReader,
+	validationRepo ValidationLiveReader,
+	accessRepo AccessPermissionChecker,
 	threadAccessService *service.ThreadAccessService,
-	contractValidator domain.ContractGraphValidator,
+	codeRulebooks *service.CodeRulebookService,
 	contractRepo *postgres.ContractRepository,
 	refsRepo *postgres.ThreadRefsRepository,
 	stepStatePostgres *postgres.StepStateRepository,
@@ -62,7 +86,7 @@ func NewResolver(
 		validationRepo:        validationRepo,
 		accessRepo:            accessRepo,
 		threadAccessService:   threadAccessService,
-		contractValidator:     contractValidator,
+		codeRulebooks:         codeRulebooks,
 		contractRepo:          contractRepo,
 		refsRepo:              refsRepo,
 		stepStatePostgres:     stepStatePostgres,

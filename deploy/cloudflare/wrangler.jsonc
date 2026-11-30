@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "threadify-engine",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "containers": [
+    {
+      "class_name": "ThreadifyEngineContainer",
+      "image": "./Dockerfile",
+      "instance_type": "standard-1",
+      // Single instance keeps embedded NATS consistent; configure NATS_MODE=external and NATS_URL before scaling above 1.
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "THREADIFY_ENGINE",
+        "class_name": "ThreadifyEngineContainer"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ThreadifyEngineContainer"]
+    }
+  ],
+  "vars": {
+    "POSTGRES_MAX_CONNECTIONS": "10",
+    "POSTGRES_MAX_IDLE_CONNECTIONS": "2"
+  }
+}

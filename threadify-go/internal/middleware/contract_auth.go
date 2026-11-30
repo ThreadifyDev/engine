@@ -3,6 +3,7 @@ package middleware
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	sharedauth "threadify-go/shared/auth"
 
 	"github.com/gin-gonic/gin"
@@ -33,24 +34,27 @@ func ContractRBACMiddleware(rbacLoader domain.RBACLoader, permission string) gin
 		}
 
 		actualPermission := permission
-		if contractID := c.Param("id"); contractID != "" {
-			actualPermission = fmt.Sprintf("contract.%s.%s",
-				getOperationFromPath(c.Request.Method),
-				contractID)
+		if strings.HasPrefix(permission, "contract.") {
+			if contractID := c.Param("id"); contractID != "" {
+				actualPermission = fmt.Sprintf("contract.%s.%s",
+					getOperationFromPath(c.Request.Method),
+					contractID)
+			}
 		}
 
 		hasPermission := false
-		for _, roleName := range roleList {
-			appLevelRoles := rbacLoader.GetRolesByLevel("app_level")
-			if role, exists := appLevelRoles[roleName]; exists {
-				if rbacLoader.CheckPermission(role.Permissions, actualPermission) {
-					hasPermission = true
-					break
+		for _, level := range []string{"app_level", "api_level"} {
+			levelRoles := rbacLoader.GetRolesByLevel(level)
+			for _, roleName := range roleList {
+				if role, exists := levelRoles[roleName]; exists {
+					if rbacLoader.CheckPermission(role.Permissions, actualPermission) {
+						hasPermission = true
+						break
+					}
 				}
-				if rbacLoader.CheckPermission(role.Permissions, permission) {
-					hasPermission = true
-					break
-				}
+			}
+			if hasPermission {
+				break
 			}
 		}
 

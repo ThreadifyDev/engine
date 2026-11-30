@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
@@ -53,44 +54,18 @@ func (h *ServiceAccountHandler) CreateServiceAccount(c *gin.Context) {
 	})
 }
 
-// ListServiceAccounts - GET /api/service-accounts
-func (h *ServiceAccountHandler) ListServiceAccounts(c *gin.Context) {
-	companyID := c.GetString("companyID")
-
-	sas, err := h.serviceAccountService.ListServiceAccounts(c.Request.Context(), companyID)
+// ServiceAccounts is the serviceAccounts GraphQL query.
+func (h *ServiceAccountHandler) ServiceAccounts(ctx context.Context, companyID string) (gin.H, error) {
+	sas, err := h.serviceAccountService.ListServiceAccounts(ctx, companyID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
+		return nil, readError(http.StatusInternalServerError, "An internal error occurred.")
 	}
 
 	dtos := make([]*dto.ServiceAccount, len(sas))
 	for i, sa := range sas {
 		dtos[i] = mapServiceAccountToDTO(sa)
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"service_accounts": dtos,
-	})
-}
-
-// GetServiceAccount - GET /api/service-accounts/:id
-func (h *ServiceAccountHandler) GetServiceAccount(c *gin.Context) {
-	companyID := c.GetString("companyID")
-	id := c.Param("id")
-
-	sa, err := h.serviceAccountService.GetServiceAccount(c.Request.Context(), id, companyID)
-	if err != nil {
-		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"service_account": mapServiceAccountToDTO(sa),
-	})
+	return gin.H{"service_accounts": dtos}, nil
 }
 
 // UpdateServiceAccount - PUT /api/service-accounts/:id
@@ -143,28 +118,6 @@ func (h *ServiceAccountHandler) DeleteServiceAccount(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Service account deleted successfully",
-	})
-}
-
-// GetPermissions - GET /api/service-accounts/scopes/:scope/permissions
-// Returns available roles for service accounts from api_level
-func (h *ServiceAccountHandler) GetPermissions(c *gin.Context) {
-	scope := c.Param("scope")
-
-	// Service accounts should use api_level roles
-	if scope != "api_level" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Service accounts must use 'api_level' scope",
-		})
-		return
-	}
-
-	// Get roles from api_level
-	roles := h.rbacLoader.GetRolesByLevel("api_level")
-
-	c.JSON(http.StatusOK, gin.H{
-		"scope": scope,
-		"roles": roles,
 	})
 }
 

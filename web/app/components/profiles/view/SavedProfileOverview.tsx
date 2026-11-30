@@ -21,7 +21,7 @@ export default function SavedProfileOverview({ profile, type }: { profile: Entit
   const metrics = (profile.profileType?.metricsConfig ?? []).map(metric => ({ id: metric.id, name: metric.name, custom_definition: metric.customDefinition ? { ...metric.customDefinition, group_by: metric.customDefinition.groupBy } : undefined }));
   const definition = state.definition || metrics.length ? withMetricPresentations(state.definition ?? defaultView(), metrics) : null;
   return <>
-    {state.error && <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{state.error}</p>}
+    {state.error && <p role="alert" className="mb-4 rounded-lg border-2 border-ink bg-sun-light p-3 text-sm font-semibold text-ink">{state.error}</p>}
     {definition ? <><p className="mb-4 text-xs text-stone-500">Shared profile view</p><ProfileViewRenderer definition={definition} profile={profile} type={type} /></> : <OverviewTab profile={profile} metrics={profile.metrics ?? {}} />}
   </>;
 }

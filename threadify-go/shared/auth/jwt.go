@@ -305,28 +305,6 @@ func claimStr(m map[string]interface{}, key string) string {
 	return ""
 }
 
-func claimStrSlice(m map[string]interface{}, key string) []string {
-	if v, ok := m[key]; ok {
-		switch arr := v.(type) {
-		case []string:
-			return filterEmpty(arr)
-		case []interface{}:
-			out := []string{}
-			for _, i := range arr {
-				if s, ok := i.(string); ok && strings.TrimSpace(s) != "" {
-					out = append(out, strings.TrimSpace(s))
-				}
-			}
-			return out
-		case string:
-			if s := strings.TrimSpace(arr); s != "" {
-				return []string{s}
-			}
-		}
-	}
-	return nil
-}
-
 func audienceContains(aud interface{}, expected string) bool {
 	expected = strings.TrimSpace(expected)
 	if expected == "" {
@@ -350,16 +328,6 @@ func audienceContains(aud interface{}, expected string) bool {
 		}
 	}
 	return false
-}
-
-func filterEmpty(ss []string) []string {
-	out := []string{}
-	for _, s := range ss {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 func claimBool(m map[string]interface{}, key string) bool {

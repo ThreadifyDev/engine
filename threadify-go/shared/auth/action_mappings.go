@@ -14,7 +14,7 @@ type ActionMappingValidator func(context.Context, string, actionmapping.Rule) er
 func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, validate ActionMappingValidator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if path != "/v1/engine/browser-action-mappings" && path != "/v1/engine/browser-action-mappings/observed" {
+		if path != "/v1/engine/browser-action-mappings" || isReadMethod(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -27,68 +27,10 @@ func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, valida
 			browserError(w, 403, "forbidden")
 			return
 		}
-		if path == "/v1/engine/browser-action-mappings/observed" {
-			if r.Method != http.MethodGet {
-				browserError(w, 405, "method_not_allowed")
-				return
-			}
-			if !userHasRole(actor, "admin") {
-				browserError(w, 403, "forbidden")
-				return
-			}
-			rows, err := s.pool.Query(r.Context(), `WITH recent AS (
-				SELECT a.payload->>'name' AS name, COALESCE(t.contract_name,'') AS contract,
-					COALESCE(t.contract_version,0) AS version, a.recorded_at
-				FROM thread_activities a JOIN threads t ON t.id=a.thread_id
-				WHERE a.activity_type IN ('browser_action', 'trace_input') AND t.company_id=$1
-				ORDER BY a.recorded_at DESC LIMIT 2000
-			)
-			SELECT name,contract,version,COUNT(*) FROM recent WHERE name IS NOT NULL AND name<>''
-			GROUP BY name,contract,version ORDER BY MAX(recorded_at) DESC LIMIT 100`, actor.CompanyID)
-			if err != nil {
-				browserError(w, 503, "observed_actions_unavailable")
-				return
-			}
-			defer rows.Close()
-			actions := make([]struct {
-				Name     string `json:"name"`
-				Contract string `json:"contract"`
-				Version  int    `json:"version"`
-				Count    int64  `json:"count"`
-			}, 0)
-			for rows.Next() {
-				var item struct {
-					Name     string `json:"name"`
-					Contract string `json:"contract"`
-					Version  int    `json:"version"`
-					Count    int64  `json:"count"`
-				}
-				if err := rows.Scan(&item.Name, &item.Contract, &item.Version, &item.Count); err != nil {
-					browserError(w, 503, "observed_actions_unavailable")
-					return
-				}
-				actions = append(actions, item)
-			}
-			if rows.Err() != nil {
-				browserError(w, 503, "observed_actions_unavailable")
-				return
-			}
-			browserJSON(w, 200, map[string]any{"actions": actions})
-			return
-		}
+		// Reads are the browserActionMappings and observedBrowserActions GraphQL queries.
 		switch r.Method {
-		case http.MethodGet:
-			result, err := store.Load(r.Context(), actor.CompanyID)
-			if err != nil {
-				browserError(w, 503, "action_mappings_unavailable")
-				return
-			}
-			browserJSON(w, 200, struct {
-				actionmapping.Settings
-				CanManage bool `json:"can_manage"`
-			}{result, userHasRole(actor, "admin")})
 		case http.MethodPut:
-			if !userHasRole(actor, "admin") {
+			if !actorHasPermission(actor, "action_mappings.update") {
 				browserError(w, 403, "forbidden")
 				return
 			}
@@ -118,7 +60,7 @@ func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, valida
 			}
 			defer tx.Rollback(r.Context())
 			if err = s.lockUsers(r.Context(), tx); err == nil {
-				err = s.authorizeUserMutation(r.Context(), tx, actor)
+				err = s.authorizePermission(r.Context(), tx, actor, "action_mappings.update")
 			}
 			if err != nil {
 				s.userError(w, err)

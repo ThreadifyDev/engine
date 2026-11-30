@@ -31,8 +31,7 @@ func NewActivityRepository(pool *pgxpool.Pool, cfg *config.Config) *ActivityRepo
 	}
 }
 
-// GetActivityLog retrieves activity log from thread_activities table
-// Returns activities as map[string]interface{} to match Valkey format
+// GetActivityLog retrieves activity log from thread_activities table.
 func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string) ([]map[string]interface{}, error) {
 	query := `
 		SELECT 

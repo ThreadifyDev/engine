@@ -6,7 +6,6 @@ import (
 	sharedmocks "threadify-go/shared/mocks"
 
 	"github.com/golang/mock/gomock"
-	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/service"
 	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
 	"go.uber.org/zap"
@@ -23,16 +22,12 @@ type MockedDependencies struct {
 	StepStateRepo *enginemocks.MockStepStateRepository
 	ThreadRepo    *enginemocks.MockThreadRepository
 	ActivityRepo  *enginemocks.MockActivityRepository
-	BillingRepo   *enginemocks.MockBillingRepository
 
-	Valkey       *enginemocks.MockValkeyClient
-	Lua          *enginemocks.MockLuaScriptManager
 	CacheManager *enginemocks.MockCacheManager
 
 	PlanSvc *sharedmocks.MockPlanService
 
-	Validator *enginemocks.MockContractValidator
-	Logger    *zap.Logger
+	Logger *zap.Logger
 }
 
 func NewMockDeps(t *testing.T) *MockedDependencies {
@@ -47,40 +42,19 @@ func NewMockDeps(t *testing.T) *MockedDependencies {
 		StepStateRepo: enginemocks.NewMockStepStateRepository(ctrl),
 		ThreadRepo:    enginemocks.NewMockThreadRepository(ctrl),
 		ActivityRepo:  enginemocks.NewMockActivityRepository(ctrl),
-		BillingRepo:   enginemocks.NewMockBillingRepository(ctrl),
 
-		Valkey:       enginemocks.NewMockValkeyClient(ctrl),
-		Lua:          enginemocks.NewMockLuaScriptManager(ctrl),
 		CacheManager: enginemocks.NewMockCacheManager(ctrl),
 
 		PlanSvc: sharedmocks.NewMockPlanService(ctrl),
 
-		Validator: enginemocks.NewMockContractValidator(ctrl),
-		Logger:    zap.NewNop(),
+		Logger: zap.NewNop(),
 	}
 }
 
-func (d *MockedDependencies) NewPlanService(subCfg *config.SubscriptionConfig) *service.PlanService {
-	return service.NewPlanService(
-		d.PlanRepo,
-		d.ContractRepo,
-		d.ActorRepo,
-		subCfg,
-		d.Valkey,
-		d.Valkey,
-		d.Valkey,
-		d.Valkey,
-		d.Lua,
-		d.Logger,
-		0,
-	)
-}
-
 func (d *MockedDependencies) NewContractService() *service.ContractService {
-	return service.NewContractServiceWithValidator(
+	return service.NewContractService(
 		d.ContractRepo,
 		d.PlanSvc,
-		d.Validator,
 		d.Logger,
 	)
 }

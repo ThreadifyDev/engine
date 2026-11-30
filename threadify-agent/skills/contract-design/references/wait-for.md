@@ -4,10 +4,10 @@ This resource is bundled with the contract-design skill. Load it only when a
 user asks about guarding an action or waiting for validation. The authoritative
 Engine guide is `threadify-go/docs/WAIT_FOR.md` in the Threadify source tree.
 
-An SDK `waitFor(stepName)` claim checks flow eligibility and atomically reserves
-one invocation before an external side effect. A read-only `can` or `next`
-decision is advisory and does not grant permission. A successful claim does not
-record a step; report the action's actual outcome afterwards.
+An SDK `waitFor(stepName)` claim evaluates the rulebook's `before` rules and
+atomically reserves one invocation before an external side effect. A read-only
+`can` or `next` decision is advisory and does not grant permission. A successful
+claim does not record a step; report the action's actual outcome afterwards.
 
 In the JavaScript SDK:
 

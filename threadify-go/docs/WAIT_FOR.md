@@ -69,11 +69,23 @@ await thread.waitForValidation('charge_payment', error.stepId, { timeout: 30000 
 
 ## Fresh prerequisites for repeated calls
 
-```gherkin
-Rule: Charge
-  When step "charge_payment" is submitted
-  Then owner must be "processor"
-  And step "approval" must succeed before each invocation
+```ts
+import { rulebook, buildRule } from "@threadify/rules";
+
+export default rulebook("payments", [
+  buildRule("Fresh approval before each charge", {
+    before: "charge_payment",
+    check({ thread, deny }) {
+      const approval = thread.step("approval");
+      const lastCharge = thread.step("charge_payment");
+      if (!approval || approval.status !== "success") {
+        deny("approval must succeed first");
+      } else if (lastCharge && approval.at <= lastCharge.at) {
+        deny("approval must succeed after the previous charge_payment");
+      }
+    },
+  }),
+]);
 ```
 
 This differs from `step "approval" must have succeeded`, which accepts any prior
@@ -137,10 +149,9 @@ Outstanding claims and unresolved validation barriers have no automatic expiry.
 A crash before reporting requires recovery/cancellation of the claim. A dropped
 worker job, storage failure, or crash during validation cannot turn an
 unvalidated event into permission; it must be reconciled before the thread can
-safely proceed. Completed validation results are retained in Valkey for seven
-days. Missing or incomplete live state fails closed; PostgreSQL's asynchronous
-archive is not used as a potentially stale permission source. Preserve Valkey
-state alongside the Engine's other live workflow state.
+safely proceed. Completed validation results are retained in PostgreSQL live-state
+tables. Missing or incomplete live state fails closed; asynchronous archival
+views are not used as a potentially stale permission source.
 
 ## OpenTelemetry funnel
 
@@ -172,7 +183,7 @@ A report with `waitFor: true` receives its validation in the **original submissi
 response**, with no second validation request.
 
 Pending responses run separately from the connection's reader, so new events can
-arrive on the same socket. The Engine subscribes to Valkey changes before rereading
+arrive on the same socket. The Engine subscribes to live state changes (via PostgreSQL LISTEN/NOTIFY) before rereading
 state, avoiding a lost wake-up if validation completes during registration. It
 rechecks authoritative state on a change and sends one final response when ready.
 There is no SDK polling or periodic server-side state polling. Thread expiry uses
@@ -189,7 +200,7 @@ The JavaScript SDK requires final responses and reports a clear error if an olde
 Engine returns a pending snapshot; it never falls back to polling.
 
 Verification includes a live Node SDK/compiled Engine test with disposable
-PostgreSQL, Valkey and embedded NATS, plus atomic competing-claim, invalid-state,
+PostgreSQL and embedded NATS, plus atomic competing-claim, invalid-state,
 contract round-trip, timeout, cancellation and request-correlation tests.
 
 ### Deadline and accounting behavior

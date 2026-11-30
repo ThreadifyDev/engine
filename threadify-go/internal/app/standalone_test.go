@@ -30,8 +30,8 @@ func TestConfigurationAndAssetsOutsideSourceTree(t *testing.T) {
 	if err != nil || len(loader.GetAllRuntimeLevelRoles()) == 0 {
 		t.Fatalf("embedded RBAC: %v", err)
 	}
-	if _, err := service.NewStepEventService(nil, nil, nil, cfg, zap.NewNop()); err != nil {
-		t.Fatalf("embedded Lua: %v", err)
+	if service.NewStepEventService(nil, nil, nil, cfg, zap.NewNop()) == nil {
+		t.Fatal("step event service nil")
 	}
 }
 

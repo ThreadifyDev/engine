@@ -2,12 +2,93 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Threadify's cartoon look, shared with threadify.dev: ink outlines on cream
+ * paper, Lilita One headings, Nunito text, Space Mono code, hard offset shadows.
+ * Colour, weight, radius and shadow tokens live in tailwind.config.ts.
+ */
 @layer base {
   * {
     @apply border-border;
   }
   body {
     @apply bg-background text-foreground;
+    font-weight: 500;
+  }
+  /* Lilita One has a single weight: show it as drawn, never faux-bold. */
+  h1, h2, .font-display {
+    font-synthesis: none;
+  }
+  h1, h2 {
+    font-family: theme('fontFamily.display');
+    letter-spacing: 0.01em;
+  }
+  code, kbd, pre, samp {
+    font-family: theme('fontFamily.mono');
+  }
+  ::selection {
+    background: theme('colors.sun.DEFAULT');
+    color: theme('colors.ink');
+  }
+  /* Native checkboxes, radios and sliders pick up the pitch green. */
+  input[type="checkbox"], input[type="radio"], input[type="range"], progress {
+    accent-color: theme('colors.pitch.dark');
+  }
+  input::placeholder, textarea::placeholder {
+    color: theme('colors.stone.400');
+    opacity: 1;
+  }
+  /* CodeMirror and other editors pick up the homepage's code font. */
+  .cm-editor .cm-scroller, .cm-editor .cm-gutters {
+    font-family: theme('fontFamily.mono');
+  }
+}
+
+@layer components {
+  /* The homepage's "REAL-TIME PROCESS ASSURANCE" badge, used above page titles. */
+  .eyebrow {
+    display: inline-flex;
+    width: fit-content;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    border: 2.5px solid theme('colors.ink');
+    border-radius: 9999px;
+    background: #fff;
+    padding: 0.3rem 0.85rem;
+    font-size: 11px;
+    font-weight: 900;
+    line-height: 1.4;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: theme('colors.ink');
+    box-shadow: 3px 3px 0 0 theme('colors.ink');
+  }
+  .eyebrow::before {
+    content: '';
+    flex: none;
+    width: 0.6rem;
+    height: 0.6rem;
+    border: 2px solid theme('colors.ink');
+    border-radius: 9999px;
+    background: theme('colors.coral.DEFAULT');
+    animation: bob 1.2s ease-in-out infinite;
+  }
+  /* Buttons that lift on hover and squash when pressed, like the homepage CTAs. */
+  .press {
+    transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+  }
+  .press:hover:not(:disabled):not([aria-disabled="true"]) {
+    transform: translate(-2px, -2px);
+    box-shadow: 4px 4px 0 0 theme('colors.ink');
+  }
+  .press:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: translate(1px, 1px);
+    box-shadow: 1px 1px 0 0 theme('colors.ink');
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .press { transition: none; }
+    .eyebrow::before { animation: none; }
   }
 }
 
@@ -24,20 +105,20 @@
   /* Thin scrollbar */
   .scrollbar-thin {
     scrollbar-width: thin;  /* Firefox */
-    scrollbar-color: #9ca3af #f3f4f6;  /* thumb and track color */
+    scrollbar-color: theme('colors.stone.400') theme('colors.stone.100');  /* thumb and track color */
   }
   .scrollbar-thin::-webkit-scrollbar {
     width: 6px;  /* Chrome, Safari and Opera */
     height: 6px;
   }
   .scrollbar-thin::-webkit-scrollbar-track {
-    background: #f3f4f6;
+    background: theme('colors.stone.100');
   }
   .scrollbar-thin::-webkit-scrollbar-thumb {
-    background: #9ca3af;
+    background: theme('colors.stone.400');
     border-radius: 3px;
   }
   .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-    background: #6b7280;
+    background: theme('colors.stone.500');
   }
 }

@@ -70,7 +70,7 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
         <User className="w-4 h-4" />
         Actor
       </h5>
-      <div className="bg-gray-50 border-2 border-gray-200 p-3 rounded">
+      <div className="bg-cream border-2 border-ink p-3 rounded-lg">
         {isLoading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : actor ? (
@@ -96,7 +96,6 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
 
 export function StepDetailContent({ 
   step, 
-  threadId, 
   showContext, 
   onToggleContext,
   validations,
@@ -180,16 +179,16 @@ export function StepDetailContent({
         
         <div className="flex items-center gap-2">
           <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${
-            step.status === 'success' ? 'bg-green-100 text-green-800' :
-            step.status === 'failed' ? 'bg-red-100 text-red-800' :
-            step.status === 'violated' ? 'bg-orange-100 text-orange-800' :
-            step.status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
+            step.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
+            step.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
+            step.status === 'violated' ? 'bg-orange-200 text-ink ring-2 ring-inset ring-ink' :
+            step.status === 'in_progress' ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' :
             'bg-gray-100 text-gray-800'
           }`}>
             {step.status}
           </span>
 
-          <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-800`}>
+          <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-extrabold rounded-full bg-cream text-gray-800 ring-2 ring-inset ring-ink`}>
             <Clock className="w-3 h-3" />
             {calculateDuration(step.startedAt, step.finishedAt)}
           </span>
@@ -206,10 +205,10 @@ export function StepDetailContent({
 
       {/* Error/Success Message Display */}
       {step.history && step.history.length > 0 && step.history[0].metadata && (
-        <div className={`rounded-lg border ${
-          step.status === 'failed' ? 'bg-red-50/50 border-red-200' : 
-          step.status === 'success' ? 'bg-green-50/50 border-green-200' : 
-          'bg-yellow-50/50 border-yellow-200'
+        <div className={`rounded-xl border-2 border-ink ${
+          step.status === 'failed' ? 'bg-red-50' : 
+          step.status === 'success' ? 'bg-green-50' : 
+          'bg-yellow-50'
         }`}>
           <button
             onClick={() => setShowErrorMessage(!showErrorMessage)}
@@ -367,7 +366,7 @@ export function StepDetailContent({
             <ChevronRight className="w-4 h-4 rotate-180" />
             Previous Step
           </h5>
-          <div className="bg-gray-50 border-2 border-gray-200 p-3 rounded">
+          <div className="bg-cream border-2 border-ink p-3 rounded-lg">
             <div className="font-medium">{step.previousStep}</div>
           </div>
         </div>
@@ -395,12 +394,12 @@ export function StepDetailContent({
 
         {showContext && step.latestContext && (
           <div className="py-3 space-y-3">
-            <div className="border border-gray-200 rounded-md p-3">
+            <div className="border-2 border-ink rounded-md p-3">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-medium text-gray-600">Latest Context</span>
               </div>
               <div className="relative">
-                <pre className="text-xs bg-gray-50 p-2 rounded border border-gray-200 overflow-x-auto font-mono pr-8">
+                <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono pr-8">
                   {(() => {
                     try {
                       const parsed = JSON.parse(step.latestContext);
@@ -534,7 +533,7 @@ export function StepDetailContent({
                 <select
                   value={validationFilter}
                   onChange={(e) => setValidationFilter(e.target.value as any)}
-                  className="text-sm border border-gray-200 rounded-md px-2 py-1 bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                  className="text-sm border-2 border-ink rounded-md px-2 py-1 bg-white text-gray-700 focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
                 >
                   <option value="all">All ({stepValidations.length})</option>
                   <option value="critical">Critical ({stepValidations.filter(v => getSeverity(v) === 'critical').length})</option>
@@ -558,7 +557,7 @@ export function StepDetailContent({
                         {/* Individual Issues - Clean minimal style */}
                         {validation.validations.length > 0 ? (
                           validation.validations.map((issue, idx) => (
-                            <div key={idx} className="border border-gray-200 rounded-md p-3 hover:border-gray-300 transition-colors">
+                            <div key={idx} className="border-2 border-ink rounded-lg p-3 transition-colors hover:bg-sun-light">
                               <div className="flex items-start gap-2">
                                 {severity === 'critical' && <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />}
                                 {severity === 'warning' && <AlertTriangle className="w-4 h-4 text-yellow-600 flex-shrink-0 mt-0.5" />}
@@ -584,7 +583,7 @@ export function StepDetailContent({
                             </div>
                           ))
                         ) : (
-                          <div className="border border-gray-200 rounded-md p-3">
+                          <div className="border-2 border-ink rounded-md p-3">
                             <div className="flex items-start gap-2">
                               <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
                               <div className="flex-1">

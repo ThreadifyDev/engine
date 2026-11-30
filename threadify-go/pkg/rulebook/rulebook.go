@@ -1,0 +1,630 @@
+// Package rulebook runs code rulebooks: TypeScript rules, compiled to
+// JavaScript by the CLI, that judge a thread.
+//
+// Every evaluation gets a fresh QuickJS VM, so nothing carries over between
+// threads, and each rule runs under time and memory limits. The VM only has
+// standard JavaScript built-ins (no file system, environment, network, timers
+// or console), and sdk.js removes the clock and randomness, so a thread always
+// gets the same verdicts.
+package rulebook
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"modernc.org/quickjs"
+)
+
+//go:embed sdk.js
+var sdkSource string
+
+//go:embed rules.d.ts
+var typeDefinitions string
+
+// TypeDefinitions returns the TypeScript types for "@threadify/rules", which
+// the CLI downloads so editors can autocomplete rulebooks.
+func TypeDefinitions() string { return typeDefinitions }
+
+// Limits bound what one evaluation may use.
+type Limits struct {
+	PerRule time.Duration // time allowed for each rule's check
+	Load    time.Duration // time allowed to load the rulebook code
+	Memory  uintptr       // memory for the whole VM, in bytes
+	Stack   uintptr       // maximum stack size, in bytes
+}
+
+// DefaultLimits keeps checks fast enough for the waitFor path.
+var DefaultLimits = Limits{
+	PerRule: 50 * time.Millisecond,
+	Load:    200 * time.Millisecond,
+	Memory:  32 << 20,
+	Stack:   512 << 10,
+}
+
+// Trigger says why a rulebook is being evaluated.
+type Trigger string
+
+const (
+	TriggerStep      Trigger = "step"       // a step landed; runs `on` rules
+	TriggerBefore    Trigger = "before"     // a step asks to run; runs `before` rules
+	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs `atThreadEnd` rules
+	TriggerAfter     Trigger = "after"      // a timer expired; runs `after` rules
+)
+
+// Verdict outcomes.
+const (
+	OutcomePassed   = "passed"
+	OutcomeViolated = "violated"
+	OutcomeDenied   = "denied"
+	OutcomeError    = "error"
+)
+
+// Decisions for TriggerBefore evaluations.
+const (
+	DecisionAllow = "allow"
+	DecisionDeny  = "deny"
+	DecisionError = "error"
+)
+
+// Limits for transitive rulebook imports and related thread lookups.
+const (
+	MaxTransitiveImports = 16
+	MaxImportDepth       = 8
+	MaxRelationLookups   = 16
+)
+
+// RelationResolver lazily loads a thread's direct parent or child threads when
+// a rule calls `thread.parent()`, `thread.children(contract?)`, or
+// `thread.child(contract?)`. Implementations must scope lookups to the owning company.
+type RelationResolver interface {
+	Parent(ctx context.Context, threadID string, refs map[string]string) (*Thread, error)
+	Children(ctx context.Context, threadID string, refs map[string]string, contract string) ([]Thread, error)
+}
+
+// ImportRef names another rulebook imported by this rulebook.
+// Version is nil when the import follows the latest published version.
+type ImportRef struct {
+	Name    string `json:"name"`
+	Version *int   `json:"version,omitempty"`
+}
+
+// AfterSpec describes a time-based rule trigger: either `wait` after thread
+// start (when Steps is empty) or `wait` after any step in Steps lands.
+type AfterSpec struct {
+	Steps      []string `json:"steps,omitempty"`
+	StepStatus string   `json:"stepStatus,omitempty"`
+	Wait       string   `json:"wait"`
+	WaitMs     int64    `json:"waitMs"`
+}
+
+// WaitDuration returns the parsed delay before the rule is evaluated.
+func (a *AfterSpec) WaitDuration() time.Duration {
+	if a == nil || a.WaitMs <= 0 {
+		return 0
+	}
+	return time.Duration(a.WaitMs) * time.Millisecond
+}
+
+// MatchesStep reports whether a recorded step starts this timer.
+func (a *AfterSpec) MatchesStep(stepName, status string) bool {
+	if a == nil || len(a.Steps) == 0 {
+		return false
+	}
+	if a.StepStatus != "" && a.StepStatus != "*" && a.StepStatus != status {
+		return false
+	}
+	for _, s := range a.Steps {
+		if s == stepName {
+			return true
+		}
+	}
+	return false
+}
+
+// Rule describes one rule, as declared in the rulebook.
+type Rule struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	On          []string   `json:"on"`
+	Before      []string   `json:"before"`
+	AtThreadEnd bool       `json:"atThreadEnd"`
+	After       *AfterSpec `json:"after,omitempty"`
+	Severity    string     `json:"severity"`
+}
+
+// Step is a recorded step as rules see it.
+type Step struct {
+	Name    string         `json:"name"`
+	Status  string         `json:"status"`
+	Context map[string]any `json:"context"`
+	Actor   string         `json:"actor"`
+	Service string         `json:"service"`
+	At      string         `json:"at"`
+	Retries int            `json:"retries"`
+}
+
+// Thread is the thread as rules see it. Steps are oldest first.
+type Thread struct {
+	ID        string            `json:"id"`
+	Contract  string            `json:"contract"`
+	Status    string            `json:"status"`
+	StartedAt string            `json:"startedAt,omitempty"`
+	Refs      map[string]string `json:"refs"`
+	Tags      []string          `json:"tags"`
+	Steps     []Step            `json:"steps"`
+}
+
+// Input is one evaluation request.
+type Input struct {
+	Trigger Trigger `json:"trigger"`
+	// Step is the step that landed (TriggerStep), wants to run (TriggerBefore),
+	// or started a step-based timer (TriggerAfter).
+	Step *Step `json:"step,omitempty"`
+	// RuleName restricts TriggerAfter evaluation to a single named rule.
+	RuleName string `json:"ruleName,omitempty"`
+	// SourceRulebook restricts TriggerAfter evaluation in a Bundle to one member rulebook.
+	SourceRulebook string `json:"-"`
+	// DeadlineAt is the deterministic ISO 8601 timestamp when a TriggerAfter timer fired.
+	DeadlineAt string `json:"deadlineAt,omitempty"`
+	Thread     Thread `json:"thread"`
+	// Relations lazily resolves parent/child threads when a rule calls
+	// thread.parent(), thread.children(), or thread.child(). Optional.
+	Relations RelationResolver `json:"-"`
+	// PrivateKeys are context keys whose values checks may read but never report.
+	PrivateKeys []string `json:"-"`
+}
+
+// Verdict is one rule's result.
+type Verdict struct {
+	Rule           string `json:"rule"`
+	Outcome        string `json:"outcome"`
+	Severity       string `json:"severity"`
+	Message        string `json:"message,omitempty"`
+	Evidence       any    `json:"evidence,omitempty"`
+	SourceRulebook string `json:"sourceRulebook,omitempty"`
+	SourceVersion  int    `json:"sourceVersion,omitempty"`
+}
+
+// Result is the outcome of one evaluation.
+type Result struct {
+	Verdicts []Verdict
+	// Decision is set for TriggerBefore: deny if any rule denied, error if a
+	// rule failed to run and none denied, otherwise allow.
+	Decision string
+}
+
+// Rulebook is compiled rulebook code, safe to evaluate from many goroutines.
+type Rulebook struct {
+	Name     string
+	Rules    []Rule
+	Imports  []ImportRef
+	bytecode []byte
+	limits   Limits
+}
+
+// VersionedRulebook pairs a compiled rulebook with its version (0 for local/unsynced).
+type VersionedRulebook struct {
+	Version  int
+	Rulebook *Rulebook
+}
+
+// Bundle is a root rulebook plus its flattened, deduplicated transitive imports.
+// Members holds the root first, followed by each resolved import in deterministic order.
+type Bundle struct {
+	Root    VersionedRulebook
+	Members []VersionedRulebook
+}
+
+// Name returns the root rulebook's name.
+func (b *Bundle) Name() string {
+	if b == nil || b.Root.Rulebook == nil {
+		return ""
+	}
+	return b.Root.Rulebook.Name
+}
+
+// Evaluate runs the root rulebook and every imported rulebook in the bundle,
+// tagging each verdict with the rulebook and version that produced it.
+func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
+	if b == nil || len(b.Members) == 0 {
+		return nil, errors.New("rulebook: empty bundle")
+	}
+	combined := &Result{Verdicts: make([]Verdict, 0)}
+	for _, m := range b.Members {
+		if m.Rulebook == nil {
+			continue
+		}
+		if in.Trigger == TriggerAfter && in.SourceRulebook != "" && m.Rulebook.Name != in.SourceRulebook {
+			continue
+		}
+		res, err := m.Rulebook.Evaluate(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range res.Verdicts {
+			v.SourceRulebook = m.Rulebook.Name
+			v.SourceVersion = m.Version
+			combined.Verdicts = append(combined.Verdicts, v)
+		}
+	}
+	if in.Trigger == TriggerBefore {
+		combined.Decision = decide(combined.Verdicts)
+	}
+	return combined, nil
+}
+
+// ErrInvalidRulebook wraps every problem found while loading rulebook code.
+var ErrInvalidRulebook = errors.New("invalid rulebook")
+
+var (
+	sdkOnce     sync.Once
+	sdkBytecode []byte
+	sdkErr      error
+)
+
+func compiledSDK() ([]byte, error) {
+	sdkOnce.Do(func() {
+		vm, err := quickjs.NewVM()
+		if err != nil {
+			sdkErr = err
+			return
+		}
+		defer vm.Close()
+		sdkBytecode, sdkErr = vm.Compile(sdkSource, quickjs.EvalGlobal)
+	})
+	return sdkBytecode, sdkErr
+}
+
+// wrap turns CommonJS output (what the CLI's compiler produces) into a script
+// whose only import is "@threadify/rules".
+func wrap(code string) string {
+	return "(function (module, exports, require) {\n" + code +
+		"\n})(__threadifyModule, __threadifyModule.exports, __threadifyRequire);"
+}
+
+// newVM returns a sandboxed VM with the SDK loaded.
+func newVM(limits Limits) (*quickjs.VM, error) {
+	sdk, err := compiledSDK()
+	if err != nil {
+		return nil, fmt.Errorf("load rules SDK: %w", err)
+	}
+	vm, err := quickjs.NewVM()
+	if err != nil {
+		return nil, err
+	}
+	vm.SetMemoryLimit(limits.Memory)
+	vm.SetMaxStackSize(limits.Stack)
+	if _, err := vm.EvalBytecode(sdk); err != nil {
+		vm.Close()
+		return nil, fmt.Errorf("load rules SDK: %w", err)
+	}
+	return vm, nil
+}
+
+// Compile checks rulebook code and prepares it for evaluation. The code is
+// the CommonJS JavaScript the CLI produces from a .rulebook.ts file.
+func Compile(code string, limits Limits) (*Rulebook, error) {
+	if strings.TrimSpace(code) == "" {
+		return nil, fmt.Errorf("%w: the file is empty", ErrInvalidRulebook)
+	}
+	vm, err := newVM(limits)
+	if err != nil {
+		return nil, err
+	}
+	defer vm.Close()
+
+	script := wrap(code)
+	bytecode, err := vm.Compile(script, quickjs.EvalGlobal)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
+	}
+	if err := vm.SetEvalTimeout(limits.Load); err != nil {
+		return nil, err
+	}
+	if _, err := vm.EvalBytecode(bytecode); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
+	}
+	raw, err := vm.Call("__threadifyDescribe")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
+	}
+	var described struct {
+		Name    string      `json:"name"`
+		Rules   []Rule      `json:"rules"`
+		Imports []ImportRef `json:"imports"`
+	}
+	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
+	}
+	return &Rulebook{
+		Name:     described.Name,
+		Rules:    described.Rules,
+		Imports:  described.Imports,
+		bytecode: bytecode,
+		limits:   limits,
+	}, nil
+}
+
+// Evaluate judges a thread. It runs every rule that matches the trigger in a
+// fresh VM; a rule that throws, runs too long or uses too much memory gets an
+// error verdict and the other rules still run.
+func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
+	switch in.Trigger {
+	case TriggerStep, TriggerBefore:
+		if in.Step == nil {
+			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
+		}
+	case TriggerThreadEnd, TriggerAfter:
+	default:
+		return nil, fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)
+	}
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return nil, fmt.Errorf("rulebook: encode input: %w", err)
+	}
+
+	vm, err := newVM(rb.limits)
+	if err != nil {
+		return nil, err
+	}
+	defer vm.Close()
+	loadedRelated, err := registerRelationHostFuncs(ctx, vm, in)
+	if err != nil {
+		return nil, fmt.Errorf("rulebook %q: relations: %w", rb.Name, err)
+	}
+	if err := vm.SetEvalTimeout(rb.limits.Load); err != nil {
+		return nil, err
+	}
+	if _, err := vm.EvalBytecode(rb.bytecode); err != nil {
+		return nil, fmt.Errorf("rulebook %q: load: %w", rb.Name, err)
+	}
+	raw, err := vm.Call("__threadifyPrepare", string(payload))
+	if err != nil {
+		return nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
+	}
+	var indexes []int
+	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &indexes); err != nil {
+		return nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
+	}
+
+	result := &Result{Verdicts: make([]Verdict, 0, len(indexes))}
+	for _, i := range indexes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result.Verdicts = append(result.Verdicts, rb.runRule(vm, i))
+	}
+	scrubPrivate(result.Verdicts, in, *loadedRelated)
+	if in.Trigger == TriggerBefore {
+		result.Decision = decide(result.Verdicts)
+	}
+	return result, nil
+}
+
+// registerRelationHostFuncs binds lazy, allowlist-scoped parent/child lookup
+// callbacks on the VM. Only thread IDs reachable from the root thread via
+// parent/child links can be queried, up to MaxRelationLookups per evaluation.
+func registerRelationHostFuncs(ctx context.Context, vm *quickjs.VM, in Input) (*[]Thread, error) {
+	loaded := new([]Thread)
+	if in.Relations == nil {
+		return loaded, nil
+	}
+	allowed := map[string]bool{in.Thread.ID: true}
+	parentCache := map[string]string{}
+	childrenCache := map[string]string{}
+	lookups := 0
+
+	parseRefs := func(raw string) map[string]string {
+		if raw == "" {
+			return nil
+		}
+		var out map[string]string
+		_ = json.Unmarshal([]byte(raw), &out)
+		return out
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyParent", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return "null", nil
+		}
+		threadID := fmt.Sprint(args[0])
+		if !allowed[threadID] {
+			return nil, errors.New("parent lookup is only allowed on the evaluated thread or its linked relatives")
+		}
+		if cached, ok := parentCache[threadID]; ok {
+			return cached, nil
+		}
+		if lookups >= MaxRelationLookups {
+			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
+		}
+		lookups++
+		refsRaw := ""
+		if len(args) >= 2 && args[1] != nil {
+			refsRaw = fmt.Sprint(args[1])
+		}
+		parent, err := in.Relations.Parent(ctx, threadID, parseRefs(refsRaw))
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil {
+			parentCache[threadID] = "null"
+			return "null", nil
+		}
+		allowed[parent.ID] = true
+		*loaded = append(*loaded, *parent)
+		encoded, err := json.Marshal(parent)
+		if err != nil {
+			return nil, err
+		}
+		parentCache[threadID] = string(encoded)
+		return string(encoded), nil
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyChildren", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return "[]", nil
+		}
+		threadID := fmt.Sprint(args[0])
+		if !allowed[threadID] {
+			return nil, errors.New("children lookup is only allowed on the evaluated thread or its linked relatives")
+		}
+		refsRaw, contract := "", ""
+		if len(args) >= 2 && args[1] != nil {
+			refsRaw = fmt.Sprint(args[1])
+		}
+		if len(args) >= 3 && args[2] != nil {
+			contract = strings.TrimSpace(fmt.Sprint(args[2]))
+		}
+		cacheKey := threadID + "\x00" + contract
+		if cached, ok := childrenCache[cacheKey]; ok {
+			return cached, nil
+		}
+		if lookups >= MaxRelationLookups {
+			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
+		}
+		lookups++
+		children, err := in.Relations.Children(ctx, threadID, parseRefs(refsRaw), contract)
+		if err != nil {
+			return nil, err
+		}
+		if children == nil {
+			children = []Thread{}
+		}
+		for _, child := range children {
+			allowed[child.ID] = true
+			*loaded = append(*loaded, child)
+		}
+		encoded, err := json.Marshal(children)
+		if err != nil {
+			return nil, err
+		}
+		childrenCache[cacheKey] = string(encoded)
+		return string(encoded), nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return loaded, nil
+}
+
+func (rb *Rulebook) runRule(vm *quickjs.VM, index int) Verdict {
+	rule := rb.Rules[index]
+	failed := func(msg string) Verdict {
+		return Verdict{Rule: rule.Name, Outcome: OutcomeError, Severity: rule.Severity, Message: msg}
+	}
+	if err := vm.SetEvalTimeout(rb.limits.PerRule); err != nil {
+		return failed(err.Error())
+	}
+	raw, err := vm.Call("__threadifyRunRule", index)
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "interrupted"):
+			msg = fmt.Sprintf("Check took longer than %s", rb.limits.PerRule)
+		case strings.Contains(msg, "out of memory"):
+			msg = "Check used more memory than allowed"
+		}
+		return failed(msg)
+	}
+	var v Verdict
+	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &v); err != nil {
+		return failed("Check returned an unreadable verdict")
+	}
+	return v
+}
+
+func decide(verdicts []Verdict) string {
+	decision := DecisionAllow
+	for _, v := range verdicts {
+		switch v.Outcome {
+		case OutcomeDenied:
+			return DecisionDeny
+		case OutcomeError:
+			decision = DecisionError
+		}
+	}
+	return decision
+}
+
+const hidden = "[private]"
+
+// scrubPrivate hides private context values in what checks report, including
+// any values read from linked parent/child threads.
+func scrubPrivate(verdicts []Verdict, in Input, related []Thread) {
+	if len(in.PrivateKeys) == 0 {
+		return
+	}
+	private := map[string]bool{}
+	for _, k := range in.PrivateKeys {
+		private[k] = true
+	}
+	var values []string
+	collect := func(s *Step) {
+		if s == nil {
+			return
+		}
+		for k, v := range s.Context {
+			if private[k] && v != nil {
+				if text := fmt.Sprint(v); text != "" {
+					values = append(values, text)
+				}
+			}
+		}
+	}
+	collect(in.Step)
+	for i := range in.Thread.Steps {
+		collect(&in.Thread.Steps[i])
+	}
+	for i := range related {
+		for j := range related[i].Steps {
+			collect(&related[i].Steps[j])
+		}
+	}
+	if len(values) == 0 {
+		return
+	}
+	hide := func(s string) string {
+		for _, v := range values {
+			s = strings.ReplaceAll(s, v, hidden)
+		}
+		return s
+	}
+	for i := range verdicts {
+		verdicts[i].Message = hide(verdicts[i].Message)
+		verdicts[i].Evidence = scrubValue(verdicts[i].Evidence, hide)
+	}
+}
+
+func scrubValue(v any, hide func(string) string) any {
+	switch t := v.(type) {
+	case string:
+		return hide(t)
+	case nil:
+		return nil
+	case float64, bool:
+		if text := fmt.Sprint(t); hide(text) != text {
+			return hidden
+		}
+		return t
+	case []any:
+		for i := range t {
+			t[i] = scrubValue(t[i], hide)
+		}
+		return t
+	case map[string]any:
+		for k := range t {
+			t[k] = scrubValue(t[k], hide)
+		}
+		return t
+	default:
+		return v
+	}
+}

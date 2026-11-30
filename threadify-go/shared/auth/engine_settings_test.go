@@ -81,16 +81,23 @@ func TestEnginePublicURLHTTPRequiresAdminAndCSRF(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
-	require.Equal(t, 401, call("GET", "", false, false).Code)
+	// Reads are the engineSettings GraphQL query; the route serves writes only.
+	read := func(a *TokenClaims) (any, error) {
+		return s.EngineSettingsFor(context.Background(), a, "https://config.example.test")
+	}
+	code, _ := readAs(t, s, "", "", read)
+	require.Equal(t, 401, code)
+	require.Equal(t, 404, call("GET", "", false, false).Code)
+	require.Equal(t, 404, call("GET", "", true, false).Code)
 	require.Equal(t, 403, call("PUT", `{"public_url":"https://public.example.test"}`, true, false).Code)
 	w := call("PUT", `{"public_url":"https://public.example.test"}`, true, true)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"source":"ui"`)
 	require.Equal(t, 400, call("PUT", `{"public_url":"https://host.test?token=key"}`, true, true).Code)
 	require.Equal(t, 200, call("DELETE", "", true, true).Code)
-	w = call("GET", "", true, false)
-	require.Equal(t, 200, w.Code)
-	require.Contains(t, w.Body.String(), `"source":"config"`)
+	code, body := readAs(t, s, token, "", read)
+	require.Equal(t, 200, code)
+	require.Contains(t, string(body), `"source":"config"`)
 	retentionCall := func(body string, withCSRF bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPut, "http://127.0.0.1:8083/v1/engine/settings/retention", strings.NewReader(body))
 		r.Header.Set("Origin", s.origin)
@@ -112,6 +119,6 @@ func TestEnginePublicURLHTTPRequiresAdminAndCSRF(t *testing.T) {
 	require.Equal(t, 400, retentionCall(`{"thread_retention_days":-1}`, true).Code)
 	require.Equal(t, 400, retentionCall(`{"thread_retention_days":36501}`, true).Code)
 	require.Equal(t, 400, retentionCall(`{}`, true).Code)
-	w = call("GET", "", true, false)
-	require.Contains(t, w.Body.String(), `"thread_retention_days":30`)
+	_, body = readAs(t, s, token, "", read)
+	require.Contains(t, string(body), `"thread_retention_days":30`)
 }

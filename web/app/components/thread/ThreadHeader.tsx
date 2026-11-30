@@ -63,10 +63,10 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
   };
 
   const statusConfig = {
-    active: { label: 'Active', color: 'bg-blue-50 text-blue-700 border-blue-200' },
-    completed: { label: 'Completed', color: 'bg-green-50 text-green-700 border-green-200' },
-    failed: { label: 'Failed', color: 'bg-red-50 text-red-700 border-red-200' },
-    cancelled: { label: 'Cancelled', color: 'bg-gray-100 text-gray-700 border-gray-300' },
+    active: { label: 'Active', color: 'bg-blue-200 text-ink border-ink' },
+    completed: { label: 'Completed', color: 'bg-green-200 text-ink border-ink' },
+    failed: { label: 'Failed', color: 'bg-red-200 text-ink border-ink' },
+    cancelled: { label: 'Cancelled', color: 'bg-gray-100 text-ink border-ink' },
   };
 
   const config = statusConfig[thread.status as keyof typeof statusConfig] || statusConfig.active;
@@ -75,7 +75,7 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
     <div className="border-b border-gray-200 pb-6">
       {/* Thread Title and Status */}
       <div className="flex flex-wrap items-start gap-2 sm:items-center sm:gap-3 mb-4">
-        <h1 className="min-w-0 basis-full break-words text-xl font-semibold text-gray-900 sm:basis-auto sm:flex-1 sm:text-2xl">
+        <h1 className="min-w-0 basis-full break-words text-2xl leading-tight text-ink sm:basis-auto sm:flex-1 sm:text-3xl">
           {thread.label
             ? `${thread.label} (${thread.id.split('-').pop()})`
             : thread.contractName
@@ -89,7 +89,7 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
         >
           {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4 text-gray-400" />}
         </button>
-        <span className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${config.color}`}>
+        <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border-2 ${config.color}`}>
           {config.label}
         </span>
         {thread.status === 'active' && (
@@ -108,16 +108,16 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
         {steps.length > 0 && thread.status !== 'active' && (
           <div className="flex items-center">
             {isVerifying ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border-2 border-ink">
                 <Loader2 className="w-3.5 h-3.5 text-gray-400 animate-spin" />
                 <span className="text-xs text-gray-600">Verifying...</span>
               </div>
             ) : hashChainStatus ? (
               <div 
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border cursor-help ${
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border-2 border-ink cursor-help ${
                   hashChainStatus.verified 
-                    ? 'bg-green-50 border-green-200' 
-                    : 'bg-red-50 border-red-200'
+                    ? 'bg-mint' 
+                    : 'bg-coral-light'
                 }`}
                 title={hashChainStatus.verified 
                   ? `All ${hashChainStatus.totalEvents} steps verified - No tampering detected. Verified ${formatDistanceToNow(new Date(hashChainStatus.lastVerifiedAt), { addSuffix: true })}.`
@@ -147,7 +147,7 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
             {thread.tags.map((tag) => (
               <span
                 key={tag}
-                className="px-2 py-0.5 rounded-full text-xs font-medium bg-violet-50 text-violet-700 border border-violet-200"
+                className="px-2 py-0.5 rounded-full text-xs font-medium bg-violet-200 text-ink border-2 border-ink"
               >
                 {tag}
               </span>
@@ -241,13 +241,13 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
             <>
               <div className="text-xs font-semibold text-gray-700 mb-2 flex items-center gap-2">
                 <span>External References</span>
-                <span className="text-xs bg-gray-200 text-gray-700 px-1.5 py-0.5 rounded-full">{refEntries.length}</span>
+                <span className="text-xs bg-cream text-ink px-1.5 py-0.5 rounded-full ring-2 ring-inset ring-ink">{refEntries.length}</span>
               </div>
               <div className="flex max-w-full flex-wrap gap-1">
                 {refEntries.map(([key, value]) => (
                   <div
                     key={key}
-                    className="inline-flex min-w-0 max-w-full items-center gap-1 px-1.5 py-0.5 bg-gray-50 border border-gray-200 rounded text-2xs"
+                    className="inline-flex min-w-0 max-w-full items-center gap-1 px-1.5 py-0.5 bg-gray-50 border-2 border-ink rounded text-2xs"
                   >
                     <span className="shrink-0 font-medium text-gray-500 text-2xs">{key}:</span>
                     <span className="min-w-0 max-w-[180px] truncate text-gray-700 font-mono text-2xs sm:max-w-[240px]" title={String(value)}>
@@ -275,7 +275,7 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
       </div>
 
       {thread.error && (
-        <div className="mt-4 flex items-start gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-md p-3">
+        <div className="mt-4 flex items-start gap-2 text-sm text-red-600 bg-red-50 border-2 border-ink rounded-md p-3">
           <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
           <span>{thread.error}</span>
         </div>

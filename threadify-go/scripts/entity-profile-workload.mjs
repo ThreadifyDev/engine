@@ -130,7 +130,7 @@ try {
   assert.deepEqual(result.checks, { blockedWaits: count / 2, contentRejections: count, recordedViolations: count / 4, providerFailures: count / 4 });
   const expectedArchive = { runs: count, completed: count, steps: count * 19 / 4, violations: count / 4, failedRefunds: count / 4 };
   const archiveDeadline = Date.now() + 60000;
-  // GraphQL can serve current step state from Valkey. Independently wait for
+  // GraphQL can serve current step state from live state. Independently wait for
   // the PostgreSQL archive, which is the source used by profile metrics.
   while (true) {
     const sql = `WITH target AS (SELECT t.id, t.status FROM threads t JOIN thread_refs r ON r.thread_id=t.id WHERE r.ref_key='agent_id' AND r.ref_value='${runRef}')

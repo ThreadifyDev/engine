@@ -19,13 +19,21 @@ export function parseAgentStatus(value: unknown): AgentStatus {
 }
 
 export async function fetchAgentStatus(signal: AbortSignal): Promise<AgentStatus> {
-  const response = await fetch(`${getConfig().engineUrl.replace(/\/+$/, '')}/v1/agent/status`, {
-    credentials: 'include', headers: browserHeaders(), cache: 'no-store', signal,
+  // Reads are GraphQL. This one skips the shared client so a signed-out check
+  // quietly hides the agent instead of sending the user to the login page.
+  const response = await fetch(`${getConfig().engineUrl.replace(/\/+$/, '')}/graphql`, {
+    method: 'POST', credentials: 'include', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json', ...browserHeaders() },
+    body: JSON.stringify({ query: 'query AgentStatus { agentStatus }' }),
   });
   // A signed-out session must not retain the previous user's agent controls.
   if (response.status === 401 || response.status === 403) return disabledAgent;
   if (!response.ok) throw new Error('Unable to check agent status');
-  return parseAgentStatus(await response.json());
+  const result = await response.json() as { data?: { agentStatus?: unknown }; errors?: { extensions?: { status?: number } }[] };
+  const status = result.errors?.[0]?.extensions?.status;
+  if (status === 401 || status === 403) return disabledAgent;
+  if (result.errors?.length) throw new Error('Unable to check agent status');
+  return parseAgentStatus(result.data?.agentStatus);
 }
 
 export function unavailableAgent(previous: AgentStatus): AgentStatus {

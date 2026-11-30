@@ -35,7 +35,7 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 		SELECT
 			sa.id as owner_id,
 			sa.company_id,
-			COALESCE(ur.role_name, 'standard_service') as role,
+			COALESCE(ur.role_name, '') as role,
 			ak.is_active,
 			ak.expires_at
 		FROM api_keys ak

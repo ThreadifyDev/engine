@@ -3,15 +3,17 @@ import { Link, useNavigate } from 'react-router';
 import { ArrowUpRight, CheckCircle2, Circle, Code2, FileText, GitBranch, Mail, UserRound } from 'lucide-react';
 import { api, type User } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
+import { useSession } from '~/components/SessionProvider';
 
 const steps = [
-  { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText },
-  { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch },
-  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/developer', icon: Code2 },
+  { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText, permission: 'contract.create' },
+  { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch, permission: 'query.execution.read' },
+  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/settings?tab=api-keys', icon: Code2, permission: 'apikey.create' },
 ];
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { user: sessionUser, loading: sessionLoading, can } = useSession();
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
@@ -19,19 +21,22 @@ export default function Dashboard() {
       navigate('/login');
       return;
     }
-    const storedUser = api.getStoredUser();
+    if (sessionLoading) return;
+    const storedUser = sessionUser ?? api.getStoredUser();
     if (!storedUser) {
       navigate('/login');
       return;
     }
-    if (!storedUser.first_instrumentation_done) {
+    if (!storedUser.first_instrumentation_done && can('apikey.create')) {
       navigate('/u/getting-started');
       return;
     }
     setUser(storedUser);
-  }, [navigate]);
+  }, [navigate, sessionLoading, sessionUser, can]);
 
-  if (!user) return <div className="flex min-h-screen items-center justify-center bg-[#f8f8f6] text-sm text-stone-500">Loading workspace…</div>;
+  const visibleSteps = steps.filter(step => can(step.permission));
+
+  if (!user) return <div className="flex min-h-screen items-center justify-center bg-cream text-sm text-stone-500">Loading workspace…</div>;
 
   const statuses = [
     { label: 'Email', value: user.email_verified ? 'Verified' : 'Not verified', complete: Boolean(user.email_verified), icon: Mail },
@@ -42,17 +47,17 @@ export default function Dashboard() {
   return (
     <WorkspacePage eyebrow="Workspace overview" title="Dashboard"
       description={'Welcome back' + (user.full_name ? ', ' + user.full_name : '') + '. Pick up where you left off.'}>
-      <section aria-labelledby="workspace-status-heading" className="mb-8 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm shadow-stone-200/40">
+      <section aria-labelledby="workspace-status-heading" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-4 sm:px-6">
           <div>
             <h2 id="workspace-status-heading" className="text-sm font-semibold text-stone-900">Workspace status</h2>
             <p className="mt-1 text-xs text-stone-500">{user.email}{user.job_role ? ' · ' + user.job_role : ''}</p>
           </div>
-          <span className="rounded-md bg-stone-100 px-2 py-1 text-[11px] font-medium text-stone-600">Your setup</span>
+          <span className="rounded-full border-2 border-ink bg-mint px-2.5 py-0.5 text-[11px] font-extrabold text-ink">Your setup</span>
         </div>
         <div className="grid gap-px bg-stone-100 sm:grid-cols-3">
           {statuses.map(item => <div key={item.label} className="bg-white px-5 py-5 sm:px-6">
-            <div className="mb-5 flex h-9 w-9 items-center justify-center rounded-lg bg-stone-50 text-stone-600"><item.icon className="h-4 w-4" /></div>
+            <div className="mb-5 flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-ink bg-sun text-ink"><item.icon className="h-4 w-4" strokeWidth={2.5} /></div>
             <p className="text-xs text-stone-500">{item.label}</p>
             <p className="mt-1 flex items-center gap-2 text-sm font-semibold text-stone-900">
               {item.complete ? <CheckCircle2 className="h-4 w-4 text-emerald-700" /> : <Circle className="h-4 w-4 text-amber-600" />}
@@ -62,15 +67,15 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <section aria-labelledby="next-steps-heading" className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm shadow-stone-200/40">
+      <section aria-labelledby="next-steps-heading" className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         <div className="border-b border-stone-200 px-5 py-4 sm:px-6">
           <h2 id="next-steps-heading" className="text-sm font-semibold text-stone-900">Work in Threadify</h2>
           <p className="mt-1 text-xs text-stone-500">Go straight to the parts of the workspace you use most.</p>
         </div>
         <div className="grid gap-px bg-stone-100 md:grid-cols-3">
-          {steps.map(step => <Link key={step.href} to={step.href}
-            className="group flex min-h-44 flex-col bg-white p-5 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-emerald-700 sm:p-6">
-            <span className="mb-6 flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 bg-stone-50 text-stone-700"><step.icon className="h-4 w-4" /></span>
+          {visibleSteps.map(step => <Link key={step.href} to={step.href}
+            className="group flex min-h-44 flex-col bg-white p-5 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-cloud-dark sm:p-6">
+            <span className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl border-[2.5px] border-ink bg-cloud-light text-ink shadow-sm transition-transform group-hover:-rotate-6 motion-reduce:transition-none"><step.icon className="h-5 w-5" strokeWidth={2.2} /></span>
             <span className="flex items-center gap-2 text-sm font-semibold text-stone-900">{step.title}<ArrowUpRight className="h-4 w-4 text-stone-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
             <span className="mt-2 text-xs leading-5 text-stone-500">{step.description}</span>
           </Link>)}

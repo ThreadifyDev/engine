@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"errors"
 
 	"threadify-go/shared/rbac"
@@ -11,15 +10,11 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/repository/postgres"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"github.com/threadify/engine/internal/workerpool"
 	"go.uber.org/zap"
 )
 
 const (
-	accessTTLSeconds    = 259200 // 72 hours
-	stepStateTTLSeconds = 604800 // 7 days
-
 	rbacPermissionsPath = "./shared/rbac/permissions.json"
 	rbacRolesPath       = "./shared/rbac/roles.json"
 )
@@ -28,9 +23,11 @@ const (
 type ThreadServiceBuilder struct {
 	cfg                   *config.Config
 	db                    *database.PostgresDB
-	valkeyService         *database.ValkeyService
+	liveNotifier          *postgres.LiveNotifier
+	threadMirror          *postgres.ThreadMirrorStore
+	ruleStepLog           ruleStepLog
 	stepEventService      *StepEventService
-	threadRepo            *valkey.ThreadRepository
+	threadRepo            domain.ThreadRepository
 	contractTTLSeconds    int
 	natsClient            *natsrepo.Client
 	natsPublisher         domain.NotificationPublisher
@@ -57,8 +54,18 @@ func (b *ThreadServiceBuilder) WithDatabase(db *database.PostgresDB) *ThreadServ
 	return b
 }
 
-func (b *ThreadServiceBuilder) WithValkey(valkeyService *database.ValkeyService) *ThreadServiceBuilder {
-	b.valkeyService = valkeyService
+func (b *ThreadServiceBuilder) WithLiveNotifier(notifier *postgres.LiveNotifier) *ThreadServiceBuilder {
+	b.liveNotifier = notifier
+	return b
+}
+
+func (b *ThreadServiceBuilder) WithThreadMirror(mirror *postgres.ThreadMirrorStore) *ThreadServiceBuilder {
+	b.threadMirror = mirror
+	return b
+}
+
+func (b *ThreadServiceBuilder) WithRuleStepLog(steps ruleStepLog) *ThreadServiceBuilder {
+	b.ruleStepLog = steps
 	return b
 }
 
@@ -67,7 +74,7 @@ func (b *ThreadServiceBuilder) WithStepEventService(ses *StepEventService) *Thre
 	return b
 }
 
-func (b *ThreadServiceBuilder) WithThreadRepository(threadRepo *valkey.ThreadRepository) *ThreadServiceBuilder {
+func (b *ThreadServiceBuilder) WithThreadRepository(threadRepo domain.ThreadRepository) *ThreadServiceBuilder {
 	b.threadRepo = threadRepo
 	return b
 }
@@ -126,27 +133,8 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	// --- Repositories ---
 
 	contractRepo := postgres.NewContractRepository(b.db.Pool)
-	valkeyGraphRepo := valkey.NewContractGraphRepository(b.valkeyService, b.contractTTLSeconds)
-
-	// accessRepo: raw Valkey access (no PostgreSQL fallback), used for direct thread ops.
-	// accessRepoWithPostgres: Valkey + PostgreSQL fallback, used for permission resolution.
-	accessRepo := valkey.NewAccessRepository(b.valkeyService, accessTTLSeconds, b.logger)
 	postgresAccessRepo := postgres.NewAccessRepository(b.db.Pool)
-	accessRepoWithPostgres := valkey.NewAccessRepositoryWithPostgres(b.valkeyService, postgresAccessRepo, accessTTLSeconds, b.logger)
-
-	stepStateRepo := valkey.NewStepStateRepository(b.valkeyService, stepStateTTLSeconds, b.logger)
-	activityRepo := valkey.NewActivityRepository(b.natsArchivalPublisher, b.logger)
-
-	// --- Lua scripts ---
-
-	luaScripts := valkey.NewLuaScriptManager(b.valkeyService)
-	if err := luaScripts.LoadScripts(context.Background()); err != nil {
-		b.logger.Warn("failed to load Lua scripts", zap.Error(err))
-	}
-
-	if err := stepStateRepo.LoadScripts(context.Background()); err != nil {
-		b.logger.Warn("failed to load step state repository scripts", zap.Error(err))
-	}
+	activityRepo := natsrepo.NewActivityRepository(b.natsArchivalPublisher, b.logger)
 
 	// --- RBAC ---
 
@@ -155,7 +143,6 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		b.logger.Warn("failed to load RBAC, permissions will be empty", zap.Error(err))
 		rbacLoader = nil
 	}
-	accessRepoWithPostgres.SetRBACLoader(rbacLoader)
 
 	// --- Worker pools ---
 
@@ -164,7 +151,22 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		validationPool = b.workerPools.Validation
 		notificationPool = b.workerPools.Notification
 		writeBackPool = b.workerPools.WriteBack
-		accessRepoWithPostgres.SetWriteBackPool(writeBackPool)
+	}
+
+	mirror := b.threadMirror
+	if mirror == nil {
+		mirror = postgres.NewThreadMirrorStore()
+	}
+	pgLiveAccess := postgres.NewLiveAccessRepository(b.db.Pool, postgresAccessRepo, mirror, b.logger)
+	pgLiveAccess.SetRBACLoader(rbacLoader)
+
+	stepStateRepo := postgres.NewLiveStepStateRepository(b.db.Pool, postgres.NewStepStateRepository(b.db.Pool), mirror, b.liveNotifier, b.logger)
+	waitRepo := postgres.NewLiveWaitRepository(b.db.Pool, b.liveNotifier)
+	var ruleSteps ruleStepLog
+	if b.ruleStepLog != nil {
+		ruleSteps = b.ruleStepLog
+	} else {
+		ruleSteps = postgres.NewLiveRuleStepRepository(b.db.Pool, mirror)
 	}
 
 	// --- Services ---
@@ -173,7 +175,7 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	if cacheService == nil {
 		cacheService = NewCacheService(b.logger)
 	}
-	accessService := NewThreadAccessService(accessRepoWithPostgres, cacheService, luaScripts, rbacLoader, b.logger)
+	accessService := NewThreadAccessService(pgLiveAccess, cacheService, rbacLoader, b.logger)
 	validationService := NewValidationService(b.threadRepo)
 
 	// Initialize timeout monitor if NATS client is available
@@ -199,23 +201,17 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		b.logger,
 	)
 
-	waitRepo := valkey.NewWaitRepository(b.valkeyService.Client)
 	notificationService.waitRepo = waitRepo
-	contractValidator := NewContractValidationServiceFromParts(valkeyGraphRepo, contractRepo, cacheService, b.logger, valkey.NewSuccessfulContentRepository(b.valkeyService, b.db.Pool))
-	if b.cfg.Classifier.BaseURL != "" {
-		options := ClassifierOptions{BaseURL: b.cfg.Classifier.BaseURL, Model: b.cfg.Classifier.Model, APIKeyEnv: b.cfg.Classifier.APIKeyEnv, TimeoutMs: b.cfg.Classifier.TimeoutMs}
-		if b.cfg.Classifier.Auth == "threadify_license" {
-			options.BearerToken = b.cfg.Registry.LicenseKey
-			options.InstallationID = b.cfg.Registry.InstallationID
-		}
-		classifier, err := NewHTTPClassifier(options)
-		if err != nil {
-			return nil, err
-		}
-		contractValidator.SetSemanticClassifier(classifier)
+	codeRulebooks := NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
+	if b.db != nil && b.db.Pool != nil {
+		codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
+	}
+	notificationService.codeRulebooks = codeRulebooks
+	if timeoutMonitor != nil {
+		timeoutMonitor.SetRuleAfterHandler(notificationService.EvaluateCodeRulebookAfterTimeout)
 	}
 
-	scopeResolver := NewScopeResolver(b.cfg, valkeyGraphRepo, b.threadRepo, b.logger)
+	scopeResolver := NewScopeResolver(b.cfg, b.threadRepo, b.logger)
 	var notificationConsumer *NotificationConsumer
 	if b.natsClient != nil {
 		notificationConsumer = NewNotificationConsumer(b.natsClient, scopeResolver, b.logger)
@@ -223,15 +219,14 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 
 	return &ThreadService{
 		waitRepo:              waitRepo,
+		codeRulebooks:         codeRulebooks,
 		timeoutMonitor:        timeoutMonitor,
 		repo:                  b.threadRepo,
-		accessRepo:            accessRepo,
+		accessRepo:            pgLiveAccess,
 		activityRepo:          activityRepo,
-		graphRepo:             valkeyGraphRepo,
 		stepEventService:      b.stepEventService,
 		cacheManager:          cacheService,
 		connectionMgr:         NewConnectionService(b.logger),
-		contractValidator:     contractValidator,
 		authService:           b.authService,
 		accessService:         accessService,
 		validationService:     validationService,
@@ -240,8 +235,6 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		scopeResolver:         scopeResolver,
 		notificationConsumer:  notificationConsumer,
 		planService:           b.planService,
-		valkeyClient:          b.valkeyService,
-		luaScripts:            luaScripts,
 		natsArchivalPublisher: b.natsArchivalPublisher,
 		rbacLoader:            rbacLoader,
 		writeBackPool:         writeBackPool,
@@ -256,8 +249,6 @@ func (b *ThreadServiceBuilder) validate() error {
 		return errors.New("config is required")
 	case b.db == nil:
 		return errors.New("database is required")
-	case b.valkeyService == nil:
-		return errors.New("valkey service is required")
 	case b.threadRepo == nil:
 		return errors.New("thread repository is required")
 	case b.logger == nil:

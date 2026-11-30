@@ -52,7 +52,7 @@ func (s *BrowserService) OAuthServer(ctx context.Context, loader *rbac.Loader, p
 			if err != nil || claims.PrincipalType != "user" {
 				return oauthprovider.BrowserActor{}, ErrBrowserAuth
 			}
-			return oauthprovider.BrowserActor{UserID: claims.UserID, CredentialHash: browserHash(cookie), Admin: userHasRole(claims, "admin")}, nil
+			return oauthprovider.BrowserActor{UserID: claims.UserID, CredentialHash: browserHash(cookie), Admin: actorHasPermission(claims, "oauth_client.manage")}, nil
 		},
 		SameOrigin: s.sameOrigin,
 		ValidCSRF:  func(r *http.Request) bool { return s.validCSRF(r, oneBrowserCookie(r, s.cookieName(r, "session"))) },

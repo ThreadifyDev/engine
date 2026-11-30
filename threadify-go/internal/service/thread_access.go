@@ -9,40 +9,36 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/perf"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"go.uber.org/zap"
 )
 
-// ThreadAccessService centralises permission and role management with three-tier caching:
-// in-memory (mutex-protected) → Valkey → PostgreSQL.
+// ThreadAccessService centralises permission and role management with two-tier caching:
+// in-memory (mutex-protected) → PostgreSQL.
 // Permissions are resolved from runtime_role via the RBAC loader (no per-user storage needed).
 type ThreadAccessService struct {
-	accessRepo   *valkey.AccessRepository
+	accessRepo   domain.LiveAccessRepository
 	cacheManager domain.CacheManager
-	luaScripts   *valkey.LuaScriptManager
 	rbacLoader   domain.RBACLoader
 	logger       *zap.Logger
 }
 
 // NewThreadAccessService creates a new thread access service.
 func NewThreadAccessService(
-	accessRepo *valkey.AccessRepository,
+	accessRepo domain.LiveAccessRepository,
 	cacheManager domain.CacheManager,
-	luaScripts *valkey.LuaScriptManager,
 	rbacLoader domain.RBACLoader,
 	logger *zap.Logger,
 ) *ThreadAccessService {
 	return &ThreadAccessService{
 		accessRepo:   accessRepo,
 		cacheManager: cacheManager,
-		luaScripts:   luaScripts,
 		rbacLoader:   rbacLoader,
 		logger:       logger,
 	}
 }
 
 // GetUserPermissions resolves permissions for a user in a thread:
-//  1. Get user's runtime_role from Valkey
+//  1. Get user's runtime_role from PostgreSQL
 //  2. Check global runtime_role permission cache
 //  3. On cache miss, resolve from RBAC loader and cache by runtime_role
 func (s *ThreadAccessService) GetUserPermissions(ctx context.Context, threadID, userID string) ([]string, error) {
@@ -99,7 +95,6 @@ func (s *ThreadAccessService) GrantOrUpdateAccess(
 		RuntimeRole: runtimeRole,
 		Permissions: permissions,
 		InvitedBy:   invitedBy,
-		LuaRegistry: s.luaScripts,
 	}); err != nil {
 		return fmt.Errorf("failed to grant/update access: %w", err)
 	}
@@ -118,7 +113,7 @@ func (s *ThreadAccessService) GrantAccessWithThreadCreation(
 ) (*domain.UserAccess, error) {
 	rbacStart := perf.Now()
 	permissions, _ := s.resolveAndCachePermissions(runtimeRole)
-	metrics.OperationDuration.WithLabelValues("redis_thread_create", "rbac_permissions").Observe(perf.Since(rbacStart).Seconds())
+	metrics.OperationDuration.WithLabelValues("thread_create", "rbac_permissions").Observe(perf.Since(rbacStart).Seconds())
 
 	repoStart := perf.Now()
 	access, err := s.accessRepo.GrantOrUpdateAccess(ctx, domain.GrantAccessParams{
@@ -128,24 +123,23 @@ func (s *ThreadAccessService) GrantAccessWithThreadCreation(
 		RuntimeRole: runtimeRole,
 		Permissions: permissions,
 		InvitedBy:   "self", // invitedBy for creator
-		LuaRegistry: s.luaScripts,
 		ThreadData:  threadData,
 		ThreadTTL:   threadTTL,
 	})
-	metrics.OperationDuration.WithLabelValues("redis_thread_create", "lua_script_exec").Observe(perf.Since(repoStart).Seconds())
+	metrics.OperationDuration.WithLabelValues("thread_create", "db_exec").Observe(perf.Since(repoStart).Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("failed to grant access with thread creation: %w", err)
 	}
 
 	cacheStart := perf.Now()
 	s.cacheManager.SetUserRole(threadID, userID, role)
-	metrics.OperationDuration.WithLabelValues("redis_thread_create", "cache_update").Observe(perf.Since(cacheStart).Seconds())
+	metrics.OperationDuration.WithLabelValues("thread_create", "cache_update").Observe(perf.Since(cacheStart).Seconds())
 
 	return access, nil
 }
 
 // GetUserRole retrieves a user's role with two-tier caching:
-// Tier 1: in-memory cache (~0.1ms), Tier 2: Valkey (~2–5ms).
+// Tier 1: in-memory cache (~0.1ms), Tier 2: PostgreSQL live-state store.
 func (s *ThreadAccessService) GetUserRole(ctx context.Context, threadID, userID string) (string, error) {
 	if role, exists := s.cacheManager.GetUserRole(threadID, userID); exists {
 		return role, nil
@@ -236,7 +230,7 @@ func (s *ThreadAccessService) ClearThreadCache(threadID string) {
 }
 
 // GetUserIDsByRuntimeRoles retrieves user IDs for the given runtime_roles,
-// falling back to PostgreSQL on a complete Valkey cache miss.
+// falling back to PostgreSQL on a live-store miss.
 func (s *ThreadAccessService) GetUserIDsByRuntimeRoles(
 	ctx context.Context,
 	threadID string,
@@ -244,7 +238,7 @@ func (s *ThreadAccessService) GetUserIDsByRuntimeRoles(
 ) ([]string, error) {
 	userIDs, err := s.accessRepo.GetUserIDsByRuntimeRoles(ctx, threadID, runtimeRoles)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get users from redis: %w", err)
+		return nil, fmt.Errorf("failed to get users by runtime role: %w", err)
 	}
 	if len(userIDs) == 0 {
 		return s.accessRepo.PopulateRoleSetsFromPostgres(ctx, threadID, runtimeRoles)
@@ -253,7 +247,7 @@ func (s *ThreadAccessService) GetUserIDsByRuntimeRoles(
 }
 
 // GetUsersByPermissions returns users who hold any of the required permissions,
-// queried via PostgreSQL (GIN-indexed). Results are not cached in Valkey since
+// queried via PostgreSQL (GIN-indexed). Results are not cached since
 // the permission→userIDs mapping changes frequently.
 func (s *ThreadAccessService) GetUsersByPermissions(
 	ctx context.Context,

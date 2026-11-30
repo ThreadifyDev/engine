@@ -16,7 +16,6 @@ import (
 	"github.com/threadify/engine/internal/dto"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/internal/service/tests/common"
-	"github.com/threadify/engine/pkg/validator"
 )
 
 func calculateContentHash(content string) string {
@@ -28,17 +27,16 @@ func TestContractService_CreateContract(t *testing.T) {
 	const (
 		ownerID   = "owner-1"
 		companyID = "company-1"
-		source    = `Feature: test_contract
-Version: 1
-Rule: Test
-  When step "step" is submitted
-  Then owner must be "agent"`
+		source    = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("test-contract", [
+  buildRule("Check step", {
+    on: "step",
+    check({ step, violate }) {
+      if (!step.context) violate("missing context");
+    },
+  }),
+]);`
 	)
-	contract := &validator.Contract{
-		ContractName: "test-contract",
-		Version:      1,
-		Description:  "test",
-	}
 
 	t.Run("successful creation with credit check and charge", func(t *testing.T) {
 		deps := common.NewMockDeps(t)
@@ -47,9 +45,7 @@ Rule: Test
 		ctx := context.Background()
 		svc := deps.NewContractService()
 
-		deps.Validator.EXPECT().Validate(source).Return(contract, &validator.ValidationResult{IsValid: true})
 		deps.PlanSvc.EXPECT().CheckCreditAvailable(ctx, companyID, service.MeterContractExecution, int64(1)).Return(nil)
-		deps.Validator.EXPECT().SerializeContract(contract).Return("{}", "{}", nil)
 		deps.ContractRepo.EXPECT().CreateContractWithVersion(ctx, gomock.Any(), gomock.Any()).Return(nil)
 		deps.PlanSvc.EXPECT().ChargeContract(ctx, companyID).Return(nil)
 
@@ -65,7 +61,6 @@ Rule: Test
 		ctx := context.Background()
 		svc := deps.NewContractService()
 
-		deps.Validator.EXPECT().Validate(source).Return(contract, &validator.ValidationResult{IsValid: true})
 		deps.PlanSvc.EXPECT().CheckCreditAvailable(ctx, companyID, service.MeterContractExecution, int64(1)).Return(service.ErrInsufficientCredit)
 
 		status, resp := svc.CreateContract(ctx, ownerID, companyID, ownerID, source)
@@ -73,73 +68,44 @@ Rule: Test
 		require.Equal(t, 402, status)
 		require.Contains(t, resp.(map[string]string)["message"], "insufficient credit balance")
 	})
-}
 
-func TestContractService_PreviewContract_Table(t *testing.T) {
-	tests := []struct {
-		name        string
-		source      string
-		validateOK  bool
-		wantErr     bool
-		wantInvalid bool
-	}{
-		{
-			name:        "invalid contract returns validation result without error",
-			source:      "bad",
-			validateOK:  false,
-			wantErr:     false,
-			wantInvalid: true,
-		},
-		{
-			name:        "graph build failure returns error",
-			source:      "{bad-json",
-			validateOK:  true,
-			wantErr:     true,
-			wantInvalid: false,
-		},
-	}
+	t.Run("fails when source is not valid code rulebook", func(t *testing.T) {
+		deps := common.NewMockDeps(t)
+		defer deps.Ctrl.Finish()
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			deps := common.NewMockDeps(t)
-			defer deps.Ctrl.Finish()
-
-			svc := deps.NewContractService()
-
-			result := &validator.ValidationResult{IsValid: tc.validateOK}
-			deps.Validator.EXPECT().Validate(tc.source).Return(&validator.Contract{ContractName: "c", Version: 1}, result)
-
-			contract, graph, vr, err := svc.PreviewContract(context.Background(), "company", tc.source)
-			if tc.wantErr {
-				require.Error(t, err)
-				require.Nil(t, vr)
-				return
-			}
-			require.Equal(t, result, vr)
-			require.NoError(t, err)
-
-			if tc.wantInvalid {
-				require.Nil(t, contract)
-				require.Nil(t, graph)
-				return
-			}
-			require.NotNil(t, contract)
-			require.Nil(t, vr.Errors)
-		})
-	}
+		svc := deps.NewContractService()
+		status, _ := svc.CreateContract(context.Background(), ownerID, companyID, ownerID, "not valid javascript {{{")
+		require.Equal(t, 400, status)
+	})
 }
 
 func TestContractService_UpdateContract_Table(t *testing.T) {
 	const (
-		contractID = "cid"
-		ownerID    = "o1"
-		createdBy  = "o1"
-		companyID  = "c1"
+		contractID   = "cid"
+		contractName = "test-contract"
+		ownerID      = "o1"
+		createdBy    = "o1"
+		companyID    = "c1"
+		validSource  = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("test-contract", [
+  buildRule("Check step v2", {
+    on: "step",
+    check() {},
+  }),
+]);`
+		wrongNameSource = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("other-contract", [
+  buildRule("Check step", {
+    on: "step",
+    check() {},
+  }),
+]);`
 	)
 
 	baseExisting := func(latest int, contentHash *string) *domain.Contract {
 		return &domain.Contract{
 			ID:            contractID,
+			Name:          contractName,
 			CompanyID:     companyID,
 			OwnerID:       ownerID,
 			LatestVersion: latest,
@@ -155,7 +121,7 @@ func TestContractService_UpdateContract_Table(t *testing.T) {
 	}{
 		{
 			name:   "not found or not owner",
-			source: "source",
+			source: validSource,
 			want:   404,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(nil, errors.New("nope"))
@@ -163,77 +129,45 @@ func TestContractService_UpdateContract_Table(t *testing.T) {
 		},
 		{
 			name:   "invalid contract source",
-			source: "source",
+			source: "not valid javascript {{{",
 			want:   400,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: false, Errors: []validator.ValidationError{{Message: "bad"}}})
 			},
 		},
 		{
-			name:   "version not greater than latest",
-			source: "source",
+			name:   "rulebook name mismatch",
+			source: wrongNameSource,
 			want:   400,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(2, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: true})
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
+				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
 			},
 		},
 		{
 			name:   "insufficient credit when updating",
-			source: "source",
+			source: validSource,
 			want:   402,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: true})
 				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(service.ErrInsufficientCredit)
 			},
 		},
 		{
-			name:   "serialize fails",
-			source: "source",
-			want:   500,
-			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: true})
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("", "", errors.New("boom"))
-			},
-		},
-		{
 			name:   "content unchanged",
-			source: "source",
+			source: validSource,
 			want:   400,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
-				unchanged := calculateContentHash(`{"a":"b"}`)
+				unchanged := calculateContentHash(validSource)
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, &unchanged), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: true})
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("{}", `{"a":"b"}`, nil)
-			},
-		},
-		{
-			name:   "graph build fails",
-			source: "source",
-			want:   500,
-			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2}, &validator.ValidationResult{IsValid: true})
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("{}", "{bad-json", nil)
-				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
 			},
 		},
 		{
 			name:   "charge failure does not undo persisted version",
-			source: "source",
+			source: validSource,
 			want:   200,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2, Description: "d"}, &validator.ValidationResult{IsValid: true})
 				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("{}", "{}", nil)
 				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
 				// Charging happens after persistence; a billing failure is logged.
 				gomock.InOrder(
@@ -244,26 +178,22 @@ func TestContractService_UpdateContract_Table(t *testing.T) {
 		},
 		{
 			name:   "create version fails",
-			source: "source",
+			source: validSource,
 			want:   500,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2, Description: "d"}, &validator.ValidationResult{IsValid: true})
 				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("{}", "{}", nil)
 				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
 				deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(errors.New("db"))
 			},
 		},
 		{
 			name:   "success",
-			source: "source",
+			source: validSource,
 			want:   200,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.Validator.EXPECT().Validate(source).Return(&validator.Contract{Version: 2, Description: "d"}, &validator.ValidationResult{IsValid: true})
 				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.Validator.EXPECT().SerializeContract(gomock.Any()).Return("{}", "{}", nil)
 				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
 				gomock.InOrder(
 					deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(nil),

@@ -11,11 +11,8 @@ def _implementation(tool):
 def test_bundled_contract_resources_exist():
     skills = Path(__file__).resolve().parents[2] / "skills"
     root = skills / "contract-design"
-    assert (root / "references/gherkin.md").is_file()
+    assert (root / "SKILL.md").is_file()
     assert (root / "references/wait-for.md").is_file()
-    gherkin = (root / "references/gherkin.md").read_text()
-    assert "WAIT_FOR.md" not in gherkin
-    assert "payment.feature" not in gherkin
     for name in ("sdk-guidance", "cli-guidance"):
         assert (skills / name / "SKILL.md").is_file()
     for language in ("javascript", "python", "go"):

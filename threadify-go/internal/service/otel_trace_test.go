@@ -417,11 +417,11 @@ func TestOTelTraceServiceReturnsPartialSuccessForInvalidSpan(t *testing.T) {
 
 func TestOTelTraceServiceReturnsRetryableErrorForCorrelationFailure(t *testing.T) {
 	correlations := newFakeOTelCorrelationRepository()
-	correlations.err = errors.New("valkey unavailable")
+	correlations.err = errors.New("live store unavailable")
 	svc := NewOTelTraceService(newFakeOTelThreadWriter(), correlations, zap.NewNop())
 
 	resp, err := svc.Ingest(context.Background(), otelRequest(validOTelSpan(), nil), "owner-1", "company-1")
-	require.ErrorContains(t, err, "valkey unavailable")
+	require.ErrorContains(t, err, "live store unavailable")
 	require.Nil(t, resp)
 }
 

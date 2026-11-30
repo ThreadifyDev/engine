@@ -1,7 +1,7 @@
 # Standalone binary E2E
 
 `make test-e2e` in `threadify-go` builds the engine and runs the tests with
-disposable PostgreSQL/Valkey and embedded NATS. The Registry fixture is local.
+disposable PostgreSQL and embedded NATS. The Registry fixture is local.
 Prepare the static dashboard first using [the dashboard build instructions](../../../web/README.md),
 or set `THREADIFY_E2E_BINARY` to a release binary. CI supplies the dashboard artifact.
 
@@ -79,7 +79,7 @@ admin role is removed afterwards.
 - The parallel contract starts with Orders, runs four operations per system
   concurrently, then finishes with Warehouse: ten total steps, five per system.
   Each operation requires `order_received`; `dispatched` requires all eight
-  operations. Both contracts are published through the Gherkin-only API.
+  operations. Both rulebooks are published through the code rulebooks API.
 - The terminal step completes each thread automatically. The test does not send
   an explicit close command for contract-based threads.
 - Both identities verify the stored contract ID/name/version, participant records,
@@ -150,7 +150,7 @@ THREADIFY_E2E_GO_SDK_BINARY=/tmp/threadify-go-parity \
 
 Run these commands from `threadify-go/tests`. The test uses the Python source
 checkout through `PYTHONPATH`, and skips when either SDK executable setting is
-missing. The same disposable PostgreSQL, Valkey and Registry fixture used by the
+missing. The same disposable PostgreSQL and Registry fixture used by the
 other standalone tests is required. The parent repository must have its SDK
 submodules checked out at revisions containing the parity clients.
 
@@ -160,7 +160,7 @@ From `threadify-go/tests`, using freshly built Engine and CLI binaries:
 
 ```sh
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
-THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify-cli \
+THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
 go test ./e2e -run '^TestStandaloneWorkflows$/^ingestion_filters$' -v -count=1 -timeout=4m
 ```
 

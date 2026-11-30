@@ -69,8 +69,8 @@ Real-time validation results delivered via WebSocket:
 │  └──────────────┘  └──────────────┘  └──────────────┘     │
 │         ↓                                      ↓            │
 │  ┌──────────────┐                    ┌──────────────┐     │
-│  │    Valkey    │                    │     NATS     │     │
-│  │   (Redis)    │                    │  JetStream   │     │
+│  │  PostgreSQL  │                    │     NATS     │     │
+│  │ (Live State) │                    │  JetStream   │     │
 │  └──────────────┘                    └──────────────┘     │
 └─────────────────────────────────────────────────────────────┘
          ↓                                      ↓
@@ -89,18 +89,17 @@ Real-time validation results delivered via WebSocket:
 
 ### Step Recording
 1. Client records step via WebSocket
-2. Server validates and stores in Valkey
-3. Async validation triggered
+2. Server persists live state in PostgreSQL (with in-memory mirror)
+3. Code rulebook checks (`on` / `before` / `atThreadEnd`) evaluate synchronously in the sandbox
 4. Notification published to NATS
 5. WebSocket delivers to subscribed clients
-6. Archiver writes to Postgres
+6. Archiver writes durable history to PostgreSQL
 
 ### Validation Flow
-1. Go validations (timeout, duration, missing fields)
-2. Lua script validations (transitions, retries, terminals)
-3. Combine all violations
-4. Single notification with all results
-5. Publish to NATS with scope routing
+1. Load thread's pinned compiled code rulebook
+2. Evaluate matching `on`, `before`, or `atThreadEnd` rules
+3. Persist step state and verdicts atomically in PostgreSQL
+4. Publish notification to NATS with scope routing
 
 ## Development
 

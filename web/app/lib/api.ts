@@ -4,6 +4,7 @@ import type { ProfileView } from '~/components/profiles/view/profile-view';
 import { getConfig } from '../config.client';
 
 import { browserHeaders, csrfToken, purgeLegacyToken } from './browser-session';
+import { graphqlClient } from './graphql';
 
 // Patterns that indicate internal error details which should not reach users.
 const INTERNAL_ERROR_PATTERNS = [
@@ -46,39 +47,6 @@ export class ValidationError extends Error {
   }
 }
 
-export interface SignupData {
-  company_name?: string;
-  principal_type?: "user" | "service_account";
-  email: string;
-  password: string;
-  full_name: string;
-  job_role: string;
-  industry?: string;
-  company_size?: string;
-  use_case?: string;
-  invitation_token?: string;
-  middle_name?: string;
-}
-
-export interface LoginData {
-  email: string;
-  password: string;
-}
-
-export interface VerifyOTPData {
-  email: string;
-  token: string;
-}
-
-export interface ForgotPasswordData {
-  email: string;
-}
-
-export interface ResetPasswordData {
-  token: string;
-  password: string;
-}
-
 export interface User {
   id: string;
   company_id: string;
@@ -92,23 +60,9 @@ export interface User {
   created_at: string;
   updated_at: string;
   last_login_at?: string;
-}
-
-export interface AuthResponse {
-  token: string;
-  user: User;
-  message?: string;
-}
-
-export interface LoginResponse {
-  user?: User;
-  otp_required?: boolean;
-  email_verification_required?: boolean;
-  message?: string;
-}
-
-export interface ApiError {
-  error: string;
+  roles?: string[];
+  permissions?: string[];
+  principal_type?: 'user' | 'service_account';
 }
 
 export interface CreditAccountDTO {
@@ -252,51 +206,6 @@ class ApiClient {
     return data;
   }
 
-  async signup(data: SignupData): Promise<{ message: string }> {
-    return this.request('/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async login(data: LoginData): Promise<LoginResponse> {
-    return this.request<LoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async verifyOTP(data: VerifyOTPData): Promise<AuthResponse> {
-    const response = await this.request<AuthResponse>('/auth/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-
-
-    return response;
-  }
-
-  async forgotPassword(data: ForgotPasswordData): Promise<{ message: string }> {
-    return this.request('/auth/forgot-password', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async resetPassword(data: ResetPasswordData): Promise<{ message: string }> {
-    return this.request('/auth/reset-password', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async resendVerificationEmail(data: { email: string }): Promise<{ message: string }> {
-    return this.request('/auth/resend-verification', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
   private async browserAuth<T>(path: string, options: RequestInit = {}): Promise<T> {
     purgeLegacyToken();
     const response = await fetch(`${getConfig().engineUrl.replace(/\/+$/, '')}/auth/${path}`, {
@@ -308,15 +217,15 @@ class ApiClient {
     return body;
   }
 
-  async session(): Promise<{ authenticated: boolean; user?: User }> {
-    const session = await this.browserAuth<{ authenticated: boolean; user?: User }>('session');
+  async session(): Promise<{ authenticated: boolean; subject_kind?: string; user?: User }> {
+    const session = await this.browserAuth<{ authenticated: boolean; subject_kind?: string; user?: User }>('session');
     if (session.user) this.setUser(session.user);
     else if (typeof window !== 'undefined') localStorage.removeItem('user');
     return session;
   }
 
   getIngestionRules(): Promise<IngestionRules> {
-    return this.request('/engine/ingestion-rules');
+    return graphqlClient.readDocument('query IngestionRules { ingestionRules }', 'ingestionRules');
   }
 
   saveIngestionRules(filters: string[], revision: string, exclude?: string[]): Promise<IngestionRules> {
@@ -328,11 +237,11 @@ class ApiClient {
   }
 
   getBrowserActionMappings(): Promise<BrowserActionMappings> {
-    return this.request('/engine/browser-action-mappings');
+    return graphqlClient.readDocument('query BrowserActionMappings { browserActionMappings }', 'browserActionMappings');
   }
 
   getObservedBrowserActions(): Promise<{ actions: ObservedBrowserAction[] }> {
-    return this.request('/engine/browser-action-mappings/observed');
+    return graphqlClient.readDocument('query ObservedBrowserActions { observedBrowserActions }', 'observedBrowserActions');
   }
 
   saveBrowserActionMappings(rules: BrowserActionMappingRule[], revision: string): Promise<BrowserActionMappings> {
@@ -340,7 +249,7 @@ class ApiClient {
   }
 
   getEngineSettings(): Promise<EngineSettings> {
-    return this.request('/engine/settings');
+    return graphqlClient.readDocument('query EngineSettings { engineSettings }', 'engineSettings');
   }
 
   saveEnginePublicURL(public_url: string): Promise<EngineSettings> {
@@ -353,6 +262,22 @@ class ApiClient {
 
   saveEngineThreadRetention(thread_retention_days: number): Promise<EngineSettings> {
     return this.request('/engine/settings/retention', { method: 'PUT', body: JSON.stringify({ thread_retention_days }) });
+  }
+
+  getAISettings(): Promise<AISettings> {
+    return graphqlClient.readDocument('query AISettings { aiSettings }', 'aiSettings');
+  }
+
+  saveAISettings(update: AISettingsUpdate): Promise<AISettings> {
+    return this.request('/engine/settings/ai', { method: 'PUT', body: JSON.stringify(update) });
+  }
+
+  resetAISettings(): Promise<AISettings> {
+    return this.request('/engine/settings/ai', { method: 'DELETE' });
+  }
+
+  testAIConnection(candidate?: AISettingsUpdate): Promise<AITestConnectionResult> {
+    return this.request('/engine/settings/ai/test', { method: 'POST', body: JSON.stringify(candidate ?? {}) });
   }
 
   approveCLILogin(transaction_id: string, browser_token: string): Promise<{ status: string }> {
@@ -417,14 +342,11 @@ class ApiClient {
   }
 
   async getUserProfile(minimal?: boolean): Promise<{ user: User; company: any }> {
-    const params = minimal ? '?minimal=true' : '';
-    return this.request(`/user/profile${params}`, {
-      method: 'GET',
-    });
+    return graphqlClient.readDocument('query UserProfile($minimal: Boolean) { userProfile(minimal: $minimal) }', 'userProfile', { minimal: !!minimal });
   }
 
   async listEngineUsers(): Promise<{ users: EngineUser[]; can_manage: boolean; login_url: string }> {
-    return this.request('/users');
+    return graphqlClient.readDocument('query EngineUsers { engineUsers }', 'engineUsers');
   }
 
   async inviteEngineUser(data: { email: string; full_name: string; role: string }): Promise<{ user: EngineUser; created: boolean; login_url: string }> {
@@ -435,66 +357,22 @@ class ApiClient {
     return this.request(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) });
   }
 
-  async getAllContracts(params?: { search?: string; limit?: number; offset?: number }): Promise<any> {
-    const query = new URLSearchParams();
-    if (params?.search) query.append('search', params.search);
-    if (params?.limit) query.append('limit', params.limit.toString());
-    if (params?.offset) query.append('offset', params.offset.toString());
-
-    const queryString = query.toString();
-    const endpoint = `/contracts${queryString ? `?${queryString}` : ''}`;
-    return this.request(endpoint);
-  }
-
-  async createContract(data: { name: string; source: string }): Promise<any> {
-    return this.request('/contracts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: data.source,
-    });
-  }
-
-  async previewContract(data: { source: string }): Promise<any> {
-    return this.request('/contracts/preview', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-      body: data.source,
-    });
-  }
-
-  async getContract(id: string): Promise<any> {
-    return this.request(`/contracts/${id}`);
-  }
-
-  async updateContract(id: string, data: { source: string }): Promise<any> {
-    return this.request(`/contracts/${id}`, {
-      method: 'PUT',
-      body: data.source,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-    });
-  }
-
   async deleteContract(id: string): Promise<any> {
     return this.request(`/contracts/${id}`, {
       method: 'DELETE',
     });
   }
 
-  async getContractVersions(id: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions`);
+  /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
+  async syncRulebook(body: { source: string; compiled: string; origin: string }): Promise<unknown> {
+    return this.request('/rulebooks/sync', { method: 'POST', body: JSON.stringify(body) });
   }
 
-  async getContractVersion(id: string, version: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions/${version}`);
-  }
-
-  async deleteContractVersion(id: string, version: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions/${version}`, {
-      method: 'DELETE',
+  /** Move a version to testing, live or archived. */
+  async setRulebookVersionStatus(name: string, version: number, status: string): Promise<unknown> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/versions/${version}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
     });
   }
 
@@ -507,15 +385,13 @@ class ApiClient {
   }
 
   async listServiceAccounts(): Promise<any> {
-    return this.request('/service-accounts');
-  }
-
-  async getServiceAccount(id: string): Promise<any> {
-    return this.request(`/service-accounts/${id}`);
+    return graphqlClient.readDocument('query ServiceAccounts { serviceAccounts }', 'serviceAccounts');
   }
 
   async updateServiceAccount(id: string, data: { name?: string; description?: string; is_active?: boolean }): Promise<any> {
-    const {service_account: current} = await this.getServiceAccount(id);
+    const {service_accounts: accounts = []} = await this.listServiceAccounts();
+    const current = accounts.find((account: { id: string }) => account.id === id);
+    if (!current) throw new Error('Service account not found');
     const updated = {name: current.name, description: current.description || '', is_active: current.is_active, ...data};
 
     return this.request(`/service-accounts/${id}`, {
@@ -530,20 +406,9 @@ class ApiClient {
     });
   }
 
-  // Deprecated: Use role-based permissions from roles.json instead
-  async getRolePermissions(role: string): Promise<any> {
-    console.warn('getRolePermissions is deprecated - permissions are now managed via roles.json');
-    return this.request(`/service-accounts/scopes/${role}/permissions`);
-  }
-
-  // Fetch all roles from backend
-  async getRoles(): Promise<any> {
-    return this.request('/roles');
-  }
-
-  // Fetch roles by level (app_level or runtime_level)
+  // Fetch roles by level (app_level or api_level)
   async getRolesByLevel(level: string): Promise<any> {
-    return this.request(`/roles/${level}`);
+    return graphqlClient.readDocument('query Roles($level: String!) { roles(level: $level) }', 'roles', { level });
   }
 
   private async post<T>(endpoint: string, data: unknown): Promise<T> {
@@ -591,46 +456,31 @@ class ApiClient {
       created_at: string;
     }>;
   }> {
-    return this.request('/api-keys');
+    return graphqlClient.readDocument('query APIKeys { apiKeys }', 'apiKeys');
   }
 
   async revokeAPIKey(keyId: string): Promise<{ message: string }> {
     return this.delete(`/api-keys/${keyId}`);
   }
 
-  async chatAsk(message: string, conversationId?: string): Promise<{ answer: string }> {
-    return this.post('/chat/ask', { message, conversation_id: conversationId });
-  }
-
-  async getChatConversations(): Promise<{ conversations: any[]; credits_available?: boolean; max_tokens?: number; max_messages?: number }> {
-    return this.request('/chat/conversations');
-  }
-
-  async getChatMessageHistory(conversationId: string) {
-    return this.request<{ messages: any[] }>(`/chat/conversations/${conversationId}`);
-  }
-
-  async deleteChatConversation(conversationId: string) {
-    return this.delete<{ message: string }>(`/chat/conversations/${conversationId}`);
-  }
-
-  async continueConversation(conversationId: string): Promise<{ conversation_id: string; title: string; parent_id: string }> {
-    return this.post(`/chat/conversations/${conversationId}/continue`, {});
-  }
-
   async getCodeSamples(codeType: string): Promise<{ code_type: string; samples: Record<string, string> }> {
-    const result = await this.request<{code_type: string; samples: Record<string,string>}>(`/code-samples?codeType=${encodeURIComponent(codeType)}`);
+    const result = await graphqlClient.readDocument<{code_type: string; samples: Record<string,string>}>(
+      'query CodeSamples($codeType: String) { codeSamples(codeType: $codeType) }', 'codeSamples', { codeType });
     return {...result, samples: Object.fromEntries(Object.entries(result.samples).map(([language, sample]) => [language, sample.replaceAll('YOUR_ENGINE_URL', getConfig().engineUrl)]))};
   }
 
   async getBillingInfo(): Promise<GetCurrentPlanResponse> {
-    return this.request('/billing/plan');
+    return graphqlClient.readDocument('query BillingPlan { billingPlan }', 'billingPlan');
   }
 
   async createCheckoutSession(amountMillicents: number): Promise<{ url: string }> {
     return this.post('/billing/checkout', {
       amount_millicents: amountMillicents,
     });
+  }
+
+  async syncCredits(): Promise<{ status: string; applied_topups: number; balance_millicents: number }> {
+    return this.post('/billing/credits/sync', {});
   }
 
   async updateMonthlyLimit(maxMonthlyMillicents: number): Promise<{ status: string }> {
@@ -643,7 +493,7 @@ class ApiClient {
   }
 
   getProfileView(typeId: string): Promise<ProfileViewResponse> {
-    return this.request(`/entity-profile-views/${encodeURIComponent(typeId)}`);
+    return graphqlClient.readDocument('query EntityProfileView($typeId: ID!) { entityProfileView(typeId: $typeId) }', 'entityProfileView', { typeId });
   }
 
   saveProfileView(typeId: string, definition: ProfileView, expectedRevision: number): Promise<ProfileViewResponse> {
@@ -654,7 +504,7 @@ class ApiClient {
 
   // --- Entity Profile Management ---
   async listEntityProfileTypes(): Promise<any> {
-    return this.request('/entity-profile-types');
+    return graphqlClient.readDocument('query EntityProfileTypeDefinitions { entityProfileTypeDefinitions }', 'entityProfileTypeDefinitions');
   }
 
   async applyEntityProfileType(slug: string, data: EntityProfileTypeDeclaration, dryRun = false): Promise<ApplyEntityProfileTypeResponse> {
@@ -669,31 +519,11 @@ class ApiClient {
     return this.delete(`/entity-profile-types/${encodeURIComponent(slug)}`);
   }
 
-  async listEntityProfileTypesProxy(): Promise<any> {
-    return this.request('/entity-profiles/types');
-  }
-
   async listMetricsTemplates(): Promise<{ data: MetricsTemplateResponse[] }> {
-    return this.request('/metrics-templates');
+    return graphqlClient.readDocument('query MetricsTemplates { metricsTemplates }', 'metricsTemplates');
   }
 
-  async getPricing(): Promise<{ credit: {
-    ingress_cost_millicents: number;
-    egress_cost_millicents: number;
-    seat_cost_millicents: number;
-    contract_cost_millicents: number;
-    llm_token_cost_millicents: number;
-    rate_limit_tps: number;
-    payload_limit_bytes: number;
-    custom_metric_cost_per_complexity_millicents: number;
-  } }> {
-    return this.request('/pricing');
-  }
 
-  async getEntityProfile(refKey: string, type: string): Promise<any> {
-    // Note: Use encodeURIComponent to safely pass refKey and type
-    return this.request(`/entity-profiles?refKey=${encodeURIComponent(refKey)}&type=${encodeURIComponent(type)}`);
-  }
 
 }
 
@@ -803,6 +633,69 @@ export interface EngineSettings {
   can_manage: boolean;
   thread_retention_days: number;
   endpoints: Record<string, string>;
+}
+
+export interface AITLSCertSummary {
+  subject?: string;
+  issuer?: string;
+  not_after?: string;
+  sha256?: string;
+}
+
+export interface AISettings {
+  enabled: boolean;
+  source: 'ui' | 'config' | 'unset';
+  agent_mode: 'local' | 'external' | 'none';
+  auth: 'custom' | 'threadify_license';
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_env?: string;
+  tls: {
+    has_ca_cert: boolean;
+    has_client_cert: boolean;
+    has_client_key: boolean;
+    mtls_configured: boolean;
+    using_files?: boolean;
+    ca_cert?: AITLSCertSummary;
+    client_cert?: AITLSCertSummary;
+  };
+  config_default: {
+    configured: boolean;
+    auth: 'custom' | 'threadify_license';
+    base_url?: string;
+    model?: string;
+    has_api_key: boolean;
+    mtls_configured: boolean;
+  };
+  can_manage: boolean;
+  updated_at?: string;
+}
+
+export interface AISettingsUpdate {
+  enabled?: boolean;
+  auth?: 'custom' | 'threadify_license';
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  ca_cert_pem?: string;
+  clear_ca_cert?: boolean;
+  client_cert_pem?: string;
+  client_key_pem?: string;
+  clear_client_tls?: boolean;
+}
+
+export interface AITestConnectionResult {
+  ok: boolean;
+  code?: string;
+  status_code?: number;
+  latency_ms: number;
+  auth: string;
+  mtls: boolean;
+  model?: string;
+  model_found?: boolean;
+  message: string;
 }
 
 export interface EngineUser {

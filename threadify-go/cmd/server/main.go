@@ -47,14 +47,15 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("threadify", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Threadify Engine. Use the separate threadify-cli client for login, contracts, profiles and threads.")
+		fmt.Fprintln(flags.Output(), "Threadify Engine. Use the separate threadify CLI client for login, contracts, profiles and threads.")
 		flags.PrintDefaults()
 	}
 	configPath := flags.String("config", os.Getenv("CONFIG_PATH"), "Engine configuration file")
 	mode := flags.String("mode", "", "combined (default), engine, or writer; split modes require external NATS")
 	showVersion := flags.Bool("version", false, "print version and commit, then exit")
 	healthcheck := flags.Bool("healthcheck", false, "check the configured server's health and exit")
-	withAgent := flags.Bool("with-agent", false, "install the pinned runtime if needed and start the bundled Threadify agent")
+	withAgentDefault := os.Getenv("THREADIFY_WITH_AGENT") == "true" || os.Getenv("THREADIFY_WITH_AGENT") == "1"
+	withAgent := flags.Bool("with-agent", withAgentDefault, "install the pinned runtime if needed and start the bundled Threadify agent")
 	agentCache := flags.String("agent-cache-dir", os.Getenv("THREADIFY_AGENT_CACHE_DIR"), "persistent agent runtime cache directory")
 	agentArchive := flags.String("agent-runtime-archive", "", "install the matching runtime from a local archive instead of downloading it")
 	if err := flags.Parse(args); err != nil {

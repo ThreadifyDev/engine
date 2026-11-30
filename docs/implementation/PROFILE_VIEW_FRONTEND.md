@@ -43,10 +43,10 @@ Unavailable daily data is never reconstructed from aggregate percentages.
 
 Both the combined Engine and standalone management API expose these routes:
 
-- Engine: `GET` and `PUT /v1/entity-profile-views/:id`
+- Engine: the `entityProfileView(typeId)` GraphQL query and `PUT /v1/entity-profile-views/:id`
 - Management API: `GET` and `PUT /api/entity-profile-views/:id`
 
-`:id` is the stable profile type UUID. GET requires `entity_profile_type.read`;
+`:id` is the stable profile type UUID. Reading requires `entity_profile_type.read`;
 PUT requires `entity_profile_type.update`. Existing authentication, license, and
 browser-session CSRF middleware apply. Tenant identity and the updating principal
 come exclusively from verified request context. Other tenants, nonexistent types,
@@ -117,7 +117,7 @@ Backend:
 (cd threadify-go && go test ./internal/app)
 # Creates and drops a private test schema in the supplied local test database:
 (cd threadify-go/shared && THREADIFY_TEST_DATABASE_URL='<test-dsn>' go test ./repository -run '^TestProfileViewPostgres$' -count=1)
-# Uses disposable PostgreSQL/Valkey and a local Registry fixture:
+# Uses disposable PostgreSQL and a local Registry fixture:
 (cd threadify-go/tests && THREADIFY_E2E_BINARY='<built-engine>' go test ./e2e -run '^TestEmbeddedDashboard$' -count=1 -timeout=5m)
 ```
 

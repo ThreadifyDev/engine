@@ -13,7 +13,7 @@ interface ContractEditorProps {
 export default function ContractEditor({
   value,
   onChange,
-  placeholder = 'Feature: your_workflow',
+  placeholder = 'import { rulebook, buildRule } from "@threadify/rules";',
   height = '400px',
   readOnly = false,
   appearance = 'default',
@@ -29,11 +29,11 @@ export default function ContractEditor({
           ...(appearance === 'soft' ? [EditorView.theme({
             '&': { backgroundColor: '#fff' },
             '&.cm-focused': { outline: 'none' },
-            '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', lineHeight: '1.8' },
+            '.cm-scroller': { fontFamily: '"Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace', lineHeight: '1.8' },
             '.cm-content': { padding: '20px 0' },
             '.cm-line': { padding: '0 16px' },
-            '.cm-gutters': { backgroundColor: '#fafaf9', color: '#a8a29e', border: 'none', padding: '0 4px 0 8px' },
-            '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#f5f7f4' },
+            '.cm-gutters': { backgroundColor: '#FFFBF3', color: '#827E96', border: 'none', padding: '0 4px 0 8px' },
+            '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#FFF6E5' },
           })] : []),
         ]}
         onChange={onChange}
@@ -65,7 +65,7 @@ export default function ContractEditor({
         theme="light"
         style={{
           fontSize: '14px',
-          fontFamily: 'Monaco, Menlo, "Ubuntu Mono", Consolas, monospace',
+          fontFamily: '"Space Mono", Monaco, Menlo, "Ubuntu Mono", Consolas, monospace',
         }}
       />
     </div>

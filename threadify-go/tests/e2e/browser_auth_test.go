@@ -83,6 +83,50 @@ func TestBrowserAuthentication(t *testing.T) {
 		require.NoError(t, err)
 		return response.StatusCode, out
 	}
+	// Reads are GraphQL. read answers with the query's document, and the status
+	// a refused read reports at the HTTP or the query level.
+	read := func(query, field string, header map[string]string) (int, []byte) {
+		t.Helper()
+		data, _ := json.Marshal(map[string]string{"query": query})
+		req, err := http.NewRequest("POST", base+"/graphql", bytes.NewReader(data))
+		require.NoError(t, err)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		active := client
+		if len(header) > 0 {
+			active = &http.Client{Timeout: 15 * time.Second}
+		} else {
+			for _, c := range jar.Cookies(req.URL) {
+				if strings.Contains(c.Name, "csrf") {
+					req.Header.Set("X-Threadify-CSRF", c.Value)
+				}
+			}
+		}
+		for name, value := range header {
+			req.Header.Set(name, value)
+		}
+		response, err := active.Do(req)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		out, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		if response.StatusCode != 200 {
+			return response.StatusCode, out
+		}
+		var result struct {
+			Data   map[string]json.RawMessage `json:"data"`
+			Errors []struct {
+				Extensions struct {
+					Status int `json:"status"`
+				} `json:"extensions"`
+			} `json:"errors"`
+		}
+		require.NoError(t, json.Unmarshal(out, &result), string(out))
+		if len(result.Errors) > 0 {
+			return result.Errors[0].Extensions.Status, out
+		}
+		return 200, result.Data[field]
+	}
 	code, body := request("POST", base+"/auth/api-key/exchange", map[string]string{"api_key": key}, false)
 	require.Equal(t, 200, code, string(body))
 	require.NotContains(t, string(body), "tfs_")
@@ -98,12 +142,12 @@ func TestBrowserAuthentication(t *testing.T) {
 	code, body = request("POST", base+"/graphql", query, true)
 	require.Equal(t, 200, code, string(body))
 	require.Contains(t, string(body), "Query")
-	code, body = request("GET", base+"/v1/contracts", nil, false)
+	code, body = read(`{ rulebooks { totalCount } }`, "rulebooks", nil)
 	require.Equal(t, 200, code, string(body))
 	code, body = request("GET", apiURL+"/api/entity-profile-types", nil, false)
 	require.Equal(t, 200, code, string(body))
 	t.Run("EnginePublicURL", func(t *testing.T) {
-		code, body := request("GET", base+"/v1/engine/settings", nil, false)
+		code, body := read(`{ engineSettings }`, "engineSettings", nil)
 		require.Equal(t, 200, code, string(body))
 		var original struct {
 			PublicURL string `json:"public_url"`
@@ -123,7 +167,7 @@ func TestBrowserAuthentication(t *testing.T) {
 		require.Equal(t, 403, code, string(body))
 		code, body = request("PUT", base+"/v1/engine/settings", value, true)
 		require.Equal(t, 200, code, string(body))
-		code, body = request("GET", base+"/v1/engine/settings", nil, false)
+		code, body = read(`{ engineSettings }`, "engineSettings", nil)
 		require.Equal(t, 200, code, string(body))
 		require.Contains(t, string(body), `"source":"ui"`)
 		require.Contains(t, string(body), "wss://engine.e2e.invalid/threadify/threads")
@@ -159,7 +203,7 @@ func TestBrowserAuthentication(t *testing.T) {
 		code, body = request("POST", base+"/v1/users", invite, true)
 		require.Equal(t, 200, code, string(body))
 		require.Contains(t, string(body), invited)
-		code, body = request("GET", base+"/v1/users", nil, false)
+		code, body = read(`{ engineUsers }`, "engineUsers", nil)
 		require.Equal(t, 200, code, string(body))
 		require.Contains(t, string(body), email)
 		code, body = request("PATCH", base+"/v1/users/"+invited, map[string]string{"status": "active"}, true)
@@ -193,7 +237,9 @@ func TestBrowserAuthentication(t *testing.T) {
 		require.NoError(t, err)
 		checkKey := func(want int) {
 			t.Helper()
-			for _, target := range []string{base + "/v1/users", apiURL + "/api/user/profile"} {
+			code, body := read(`{ engineUsers }`, "engineUsers", map[string]string{"Authorization": "Bearer " + memberKey})
+			require.Equal(t, want, code, string(body))
+			for _, target := range []string{apiURL + "/api/user/profile"} {
 				req, err := http.NewRequest("GET", target, nil)
 				require.NoError(t, err)
 				req.Header.Set("Authorization", "Bearer "+memberKey)

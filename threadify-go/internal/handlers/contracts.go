@@ -12,17 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/mapper"
 	"github.com/threadify/engine/internal/middleware"
 )
-
-type PreviewResponse struct {
-	Valid    bool        `json:"valid"`
-	Errors   []string    `json:"errors,omitempty"`
-	Warnings []string    `json:"warnings,omitempty"`
-	Graph    interface{} `json:"graph,omitempty"`
-	Contract interface{} `json:"contract,omitempty"`
-}
 
 type ContractHandler struct {
 	contractService domain.ContractService
@@ -74,20 +65,6 @@ func recordContractMetrics(statusCode int) {
 	}
 }
 
-func (h *ContractHandler) GetAllContracts(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	search := c.Query("search")
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "0"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-
-	statusCode, response := h.contractService.GetAllContracts(c.Request.Context(), companyID, search, limit, offset)
-	c.JSON(statusCode, response)
-}
-
 func (h *ContractHandler) CreateContract(c *gin.Context) {
 	companyID, ok := claimsCompanyID(c)
 	if !ok {
@@ -105,23 +82,6 @@ func (h *ContractHandler) CreateContract(c *gin.Context) {
 		c.GetString(sharedauth.CtxUserID), string(sourceBytes),
 	)
 	recordContractMetrics(statusCode)
-	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) GetContract(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	var version *int
-	if v := c.Query("version"); v != "" {
-		if ver, err := strconv.Atoi(v); err == nil {
-			version = &ver
-		}
-	}
-
-	statusCode, response := h.contractService.GetContract(c.Request.Context(), c.Param("id"), companyID, version)
 	c.JSON(statusCode, response)
 }
 
@@ -154,35 +114,6 @@ func (h *ContractHandler) DeleteContract(c *gin.Context) {
 	c.JSON(statusCode, response)
 }
 
-func (h *ContractHandler) GetAllContractVersions(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-
-	statusCode, response := h.contractService.GetAllContractVersions(c.Request.Context(), c.Param("id"), companyID, limit, offset)
-	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) GetContractVersion(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-
-	version, err := strconv.Atoi(c.Param("version"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Valid version number is required"})
-		return
-	}
-
-	statusCode, response := h.contractService.GetContractVersion(c.Request.Context(), c.Param("id"), version, companyID)
-	c.JSON(statusCode, response)
-}
-
 func (h *ContractHandler) DeleteContractVersion(c *gin.Context) {
 	companyID, ok := claimsCompanyID(c)
 	if !ok {
@@ -197,39 +128,4 @@ func (h *ContractHandler) DeleteContractVersion(c *gin.Context) {
 
 	statusCode, response := h.contractService.DeleteContractVersion(c.Request.Context(), c.Param("id"), version, companyID)
 	c.JSON(statusCode, response)
-}
-
-func (h *ContractHandler) PreviewContract(c *gin.Context) {
-	companyID, ok := claimsCompanyID(c)
-	if !ok {
-		return
-	}
-	sourceBody, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, PreviewResponse{Valid: false, Errors: []string{"Failed to read request body"}})
-		return
-	}
-
-	contract, graph, validationResult, err := h.contractService.PreviewContract(c.Request.Context(), companyID, string(sourceBody))
-	if err != nil {
-		h.logger.Error("failed to preview contract", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, PreviewResponse{Valid: false, Errors: []string{"Failed to process contract"}})
-		return
-	}
-
-	if !validationResult.IsValid {
-		errs := make([]string, len(validationResult.Errors))
-		for i, e := range validationResult.Errors {
-			errs[i] = fmt.Sprintf("%s: %s", e.Field, e.Message)
-		}
-		c.JSON(http.StatusOK, PreviewResponse{Valid: false, Errors: errs})
-		return
-	}
-
-	c.JSON(http.StatusOK, PreviewResponse{
-		Valid:    true,
-		Warnings: validationResult.Warnings,
-		Graph:    mapper.ToContractGraphDTO(graph),
-		Contract: contract,
-	})
 }

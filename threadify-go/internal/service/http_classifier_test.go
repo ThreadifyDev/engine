@@ -9,8 +9,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/pkg/validator"
 )
 
 type classifierTransport func(*http.Request) (*http.Response, error)
@@ -26,33 +24,6 @@ func TestHTTPClassifierParsesOnlyBoundedLabels(t *testing.T) {
 	})
 	_, err = c.MatchAction(context.Background(), "I want a refund", []string{"issue_refund"})
 	require.ErrorContains(t, err, "unlisted label")
-	graph := &domain.ContractGraph{Graph: domain.Graph{Nodes: map[string]domain.GraphNode{"issue_refund": {Type: "step"}}}}
-	_, _, err = ResolveAction(context.Background(), graph, "", "I want a refund", c)
-	require.ErrorContains(t, err, "unlisted label")
-}
-
-func TestHTTPClassifierCompositionReviewIsAdvisory(t *testing.T) {
-	c, err := NewHTTPClassifier(ClassifierOptions{BaseURL: "https://classifier.example/v1", Model: "jev-latest"})
-	require.NoError(t, err)
-	c.Client.Transport = classifierTransport(func(req *http.Request) (*http.Response, error) {
-		var request struct {
-			State struct {
-				AuthoredSource   string             `json:"authored_source"`
-				ExpandedContract validator.Contract `json:"expanded_contract"`
-			} `json:"state"`
-			Questions map[string]struct {
-				Criteria map[string]string `json:"criteria"`
-			} `json:"questions"`
-		}
-		require.NoError(t, json.NewDecoder(req.Body).Decode(&request))
-		require.Contains(t, request.State.AuthoredSource, "Include:")
-		require.Equal(t, "refund", request.State.ExpandedContract.ContractName)
-		require.Contains(t, request.Questions["decision"].Criteria, "potential_conflict")
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"answers":{"decision":{"type":"choice","choice":"potential_conflict","probabilities":{"potential_conflict":0.85,"consistent":0.05,"uncertain":0.10}}}}`)), Header: make(http.Header)}, nil
-	})
-	flagged, err := c.ReviewComposition(context.Background(), "Feature: refund\nInclude: identity:2", &validator.Contract{ContractName: "refund"})
-	require.NoError(t, err)
-	require.True(t, flagged)
 }
 
 func TestHTTPClassifierUsesJevChoiceAndWithholdsLowConfidenceMatch(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"github.com/threadify/engine/internal/config"
 )
 
-func GenerateTestConfig(pgConn, valkeyURI, natsURL string, jwksURL string) (*config.Config, error) {
+func GenerateTestConfig(pgConn, natsURL string, jwksURL string) (*config.Config, error) {
 	// Create a minimal config for testing
 	cfg := &config.Config{}
 
@@ -15,9 +15,6 @@ func GenerateTestConfig(pgConn, valkeyURI, natsURL string, jwksURL string) (*con
 	// Postgres
 	cfg.Postgres.URL = pgConn
 	cfg.Postgres.MaxConnections = 10
-
-	cfg.Redis.URL = valkeyURI
-	cfg.Redis.Mode = "external"
 
 	// These tests explicitly use their shared external broker and seed persistence themselves.
 	cfg.RuntimeMode = "engine"

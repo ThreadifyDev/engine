@@ -148,7 +148,7 @@ func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
 		if len(claims.Roles) > 0 {
 			role = claims.Roles[0]
 		}
-		return &domain.UserInfo{OwnerID: claims.UserID, CompanyID: claims.CompanyID, Role: role, Roles: claims.Roles}, nil
+		return &domain.UserInfo{OwnerID: claims.UserID, CompanyID: claims.CompanyID, Role: role, Roles: claims.Roles, Claims: claims}, nil
 	}
 
 	if strings.HasPrefix(apiKey, sharedauth.CLICredentialPrefix) {
@@ -162,7 +162,7 @@ func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
 		if len(claims.Roles) > 0 {
 			role = claims.Roles[0]
 		}
-		return &domain.UserInfo{OwnerID: claims.UserID, CompanyID: claims.CompanyID, Role: role, Roles: claims.Roles}, nil
+		return &domain.UserInfo{OwnerID: claims.UserID, CompanyID: claims.CompanyID, Role: role, Roles: claims.Roles, Claims: claims}, nil
 	}
 	if s.authRepo == nil {
 		return nil, ErrDatabaseNotConfigured

@@ -205,19 +205,6 @@ func (r *ThreadRepository) Get(ctx context.Context, threadID string, opts ...dom
 	return &thread, nil
 }
 
-func (r *ThreadRepository) GetWithRefs(ctx context.Context, threadID string) (*domain.Thread, error) {
-	thread, err := r.Get(ctx, threadID)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := r.refsRepo.GetRefs(ctx, threadID)
-	if err != nil {
-		return nil, fmt.Errorf("load refs: %w", err)
-	}
-	thread.Refs = refs
-	return thread, nil
-}
-
 func (r *ThreadRepository) GetThreadsByRef(ctx context.Context, refKey, refValue string) ([]string, error) {
 	return r.refsRepo.GetThreadsByRef(ctx, refKey, refValue)
 }
@@ -368,41 +355,6 @@ func (r *ThreadRepository) QueryThreadsWithAccess(
 	return threads, totalCount, nil
 }
 
-func (r *ThreadRepository) QueryThreadsByContract(
-	ctx context.Context,
-	companyID, contractName string,
-	contractVersion *int,
-	actor, status *string,
-	tags []string,
-	startedAfter, startedBefore *string,
-	limit, offset int,
-) ([]*domain.Thread, error) {
-	from := "threads t"
-	if actor != nil && *actor != "" {
-		from += " LEFT JOIN thread_activities ta ON t.id = ta.thread_id"
-	}
-
-	b := newThreadQueryBuilder("t.company_id = $1 AND t.contract_name = $2", companyID, contractName)
-	b.addOptionalIntFilter("t.contract_version = $%d", contractVersion)
-	if actor != nil && *actor != "" {
-		b.where += fmt.Sprintf(" AND (ta.actor = $%d OR ta.actor_service = $%d)", b.argIdx, b.argIdx)
-		b.args = append(b.args, *actor)
-		b.argIdx++
-	}
-	b.addOptionalFilter("t.status = $%d", status)
-	b.addOptionalTagsFilter(tags)
-	b.addOptionalFilter("t.created_at >= $%d", startedAfter)
-	b.addOptionalFilter("t.created_at <= $%d", startedBefore)
-
-	orderLimit := fmt.Sprintf(" ORDER BY t.created_at DESC LIMIT $%d OFFSET $%d", b.argIdx, b.argIdx+1)
-	rows, err := r.pool.Query(ctx, b.buildSelect("DISTINCT "+threadSelectCols, from, orderLimit), b.paginatedArgs(limit, offset)...)
-	if err != nil {
-		return nil, fmt.Errorf("query threads by contract: %w", err)
-	}
-	defer rows.Close()
-	return scanThreadRows(rows)
-}
-
 func (r *ThreadRepository) GetByOwner(ctx context.Context, ownerID string, limit, offset int) ([]*domain.Thread, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, label, contract_id, contract_version, owner_id, company_id, status, created_at, updated_at, error
@@ -476,10 +428,6 @@ func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, sta
 		return fmt.Errorf("update thread status: %w", err)
 	}
 	return nil
-}
-
-func (r *ThreadRepository) GetThreadRefsRepo() *ThreadRefsRepository {
-	return r.refsRepo
 }
 
 func (r *ThreadRepository) GetStepState(ctx context.Context, threadID, stepName, idempotencyKey string) (*domain.StepStateSnapshot, error) {

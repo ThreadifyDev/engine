@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	natsserver "github.com/nats-io/nats-server/v2/server"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +22,8 @@ import (
 	"threadify-go/shared/testutil/registryfixture"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,27 +31,15 @@ import (
 )
 
 // This test uses only explicitly supplied disposable services, never developer defaults.
-// Build bin/threadify first and set all three THREADIFY_SMOKE_* variables to opt in.
+// Build bin/threadify-engine first and set THREADIFY_SMOKE_BINARY and THREADIFY_SMOKE_POSTGRES_URL to opt in.
 func TestStandaloneBinaryPersistenceAndRestart(t *testing.T) { runStandalone(t, false) }
-func TestTwoEnginesShareManagedValkey(t *testing.T) {
-	if os.Getenv("THREADIFY_SMOKE_MANAGED_VALKEY_BINARY") == "" {
-		t.Skip("requires managed Valkey binary")
-	}
+func TestTwoEnginesSharePostgres(t *testing.T) {
 	runStandalone(t, true)
 }
 func runStandalone(t *testing.T, shared bool) {
-	binary, pgURL, valkeyAddr := os.Getenv("THREADIFY_SMOKE_BINARY"), os.Getenv("THREADIFY_SMOKE_POSTGRES_URL"), os.Getenv("THREADIFY_SMOKE_VALKEY_ADDR")
-	managedBinary := os.Getenv("THREADIFY_SMOKE_MANAGED_VALKEY_BINARY")
-	if managedBinary != "" && valkeyAddr == "" {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		valkeyAddr = l.Addr().String()
-		l.Close()
-	}
-	if binary == "" || pgURL == "" || valkeyAddr == "" {
-		t.Skip("requires a built binary and explicitly supplied disposable PostgreSQL and Valkey")
+	binary, pgURL := os.Getenv("THREADIFY_SMOKE_BINARY"), os.Getenv("THREADIFY_SMOKE_POSTGRES_URL")
+	if binary == "" || pgURL == "" {
+		t.Skip("requires a built binary and explicitly supplied disposable PostgreSQL")
 	}
 	binary, err := filepath.Abs(binary)
 	if err != nil {
@@ -84,25 +73,11 @@ func runStandalone(t *testing.T, shared bool) {
 	for key, value := range map[string]any{
 		"registry.license_key": registryfixture.License, "registry.company_id": company,
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pgURL,
-		"redis.url": "redis://" + valkeyAddr + "/0",
-		"jwks.url":  "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
+		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
 		"security.hash_chain_secrets.v1":                "isolated-test-hash-chain-key-not-a-production-secret",
 		"archiver.streams.step_state_flush_interval_ms": 100,
 	} {
 		v.Set(key, value)
-	}
-	if managedBinary != "" {
-		image, err := os.ReadFile(managedBinary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Join(work, "libexec"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(work, "libexec", "valkey-server"), image, 0700); err != nil {
-			t.Fatal(err)
-		}
-		v.Set("redis.mode", "managed")
 	}
 	if shared {
 		broker, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: filepath.Join(work, "shared-jetstream"), NoLog: true, NoSigs: true})
@@ -143,8 +118,7 @@ func runStandalone(t *testing.T, shared bool) {
 		stopped := false
 		t.Cleanup(func() {
 			if !stopped {
-				// Let the Engine reap its managed child even when an assertion
-				// fails. Killing only the owner can intentionally leave Valkey up.
+				// Let the Engine shut down cleanly even when an assertion fails.
 				_ = cmd.Process.Signal(syscall.SIGTERM)
 				select {
 				case <-done:
@@ -232,7 +206,6 @@ func runStandalone(t *testing.T, shared bool) {
 		joinPort := l.Addr().(*net.TCPAddr).Port
 		l.Close()
 		v.Set("server.port", joinPort)
-		v.Set("redis.mode", "external")
 		joinPath = filepath.Join(work, "join.yaml")
 		joinURL = fmt.Sprintf("http://127.0.0.1:%d", joinPort)
 		if err := v.WriteConfigAs(joinPath); err != nil {
@@ -248,11 +221,6 @@ func runStandalone(t *testing.T, shared bool) {
 		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { targets[requests.Add(1)%2].ServeHTTP(w, r) }))
 		t.Cleanup(proxy.Close)
 		apiURL = proxy.URL
-	}
-	if managedBinary != "" {
-		if _, err := os.Stat(filepath.Join(work, "data", "valkey", ".threadify-managed")); err != nil {
-			t.Fatalf("managed Valkey store missing: %v", err)
-		}
 	}
 	fixtureTimeout := 150 * time.Second
 	if os.Getenv("THREADIFY_HARNEST_TEST_PYTHON") != "" {
@@ -274,7 +242,7 @@ func runStandalone(t *testing.T, shared bool) {
 	}{
 		{"INSERT INTO companies(id,name) VALUES($1,'Standalone test') ON CONFLICT(id) DO NOTHING", []any{company}},
 		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Test service')", []any{account, company}},
-		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix) VALUES($1,$2,$3,$4,'tf_')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
+		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name) VALUES($1,$2,$3,$4,'tf_','Smoke key')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{account}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1)", []any{account}},
 	} {
@@ -312,8 +280,8 @@ func runStandalone(t *testing.T, shared bool) {
 		stop()
 		return
 	}
-	verifyGherkinAfterRestart := prepareGherkinSmoke(t, apiURL, apiKey, pool)
-	verifyOTelAfterRestart := prepareOTelCorrelationSmoke(t, apiURL, apiKey, valkeyAddr, pool)
+	verifyReadsAreGraphQL(t, apiURL, apiKey)
+	verifyOTelAfterRestart := prepareOTelCorrelationSmoke(t, apiURL, apiKey, pool)
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(apiURL, "http")+"/threads", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +355,6 @@ func runStandalone(t *testing.T, shared bool) {
 	if shared {
 		stopJoiner = start(joinPath, joinURL)
 	}
-	verifyGherkinAfterRestart()
 	verifyOTelAfterRestart()
 	deadline := time.Now().Add(15 * time.Second)
 	for {

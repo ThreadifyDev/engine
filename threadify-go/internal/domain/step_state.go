@@ -4,8 +4,7 @@ import (
 	"time"
 )
 
-// StepStateInfo represents the current state of a step in a thread
-// This matches the Redis hash structure from the Lua script
+// StepStateInfo represents the current state of a step in a thread.
 type StepStateInfo struct {
 	ThreadID       string
 	StepName       string

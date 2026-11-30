@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -145,9 +146,13 @@ func (m *Manager) serve(ctx context.Context, root string, entry runtimeEntry, wo
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	endpoint := "https://127.0.0.1:" + strconv.Itoa(port)
+	runtimeConfigPath, extraEnv, err := prepareGatewayConfig(work, m.options)
+	if err != nil {
+		return err
+	}
 	command := exec.Command(filepath.Join(root, filepath.FromSlash(entry.Python)), "-I", filepath.Join(work, "launch.py"), filepath.Join(root, "packages"), work, strconv.Itoa(port), filepath.Join(work, "local.crt"), filepath.Join(work, "local.key"))
 	command.Dir = work
-	command.Env = childEnvironment(m.options)
+	command.Env = childEnvironment(m.options, runtimeConfigPath, extraEnv)
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return err
@@ -227,7 +232,90 @@ func (m *Manager) serve(ctx context.Context, root string, entry runtimeEntry, wo
 		}
 	}
 }
-func childEnvironment(options Options) []string {
+const runtimeGatewayKeyEnv = "THREADIFY_AI_GATEWAY_RUNTIME_KEY"
+
+// prepareGatewayConfig writes an ephemeral 0600 runtime config (and mTLS PEMs
+// when configured via Settings -> AI) inside the agent's private work dir.
+// API keys and licenses are passed only through child env vars, never in YAML.
+func prepareGatewayConfig(work string, options Options) (string, map[string]string, error) {
+	gw := options.Gateway
+	if gw == nil || gw.BaseURL == "" {
+		return options.ConfigPath, nil, nil
+	}
+	authMode := strings.TrimSpace(gw.Auth)
+	if authMode == "" {
+		authMode = "custom"
+	}
+	gatewayMap := map[string]any{
+		"auth":     authMode,
+		"base_url": strings.TrimRight(strings.TrimSpace(gw.BaseURL), "/"),
+		"model":    strings.TrimSpace(gw.Model),
+	}
+	extraEnv := map[string]string{}
+	if authMode == "custom" {
+		if gw.APIKey != "" {
+			gatewayMap["api_key_env"] = runtimeGatewayKeyEnv
+			extraEnv[runtimeGatewayKeyEnv] = gw.APIKey
+		} else if gw.APIKeyEnv != "" {
+			gatewayMap["api_key_env"] = gw.APIKeyEnv
+		}
+	} else if authMode == "threadify_license" {
+		if gw.LicenseKey != "" {
+			extraEnv["THREADIFY_LICENSE_KEY"] = gw.LicenseKey
+		}
+		if gw.InstallationID != "" {
+			extraEnv["THREADIFY_INSTALLATION_ID"] = gw.InstallationID
+		}
+	}
+
+	tlsMap := map[string]string{}
+	if strings.TrimSpace(gw.CACertPEM) != "" {
+		caPath := filepath.Join(work, "gateway-ca.pem")
+		if err := os.WriteFile(caPath, []byte(gw.CACertPEM), 0600); err != nil {
+			return "", nil, err
+		}
+		tlsMap["ca_file"] = caPath
+	} else if gw.CAFile != "" {
+		tlsMap["ca_file"] = gw.CAFile
+	}
+	if strings.TrimSpace(gw.ClientCertPEM) != "" && strings.TrimSpace(gw.ClientKeyPEM) != "" {
+		certPath := filepath.Join(work, "gateway-client.pem")
+		keyPath := filepath.Join(work, "gateway-client-key.pem")
+		if err := os.WriteFile(certPath, []byte(gw.ClientCertPEM), 0600); err != nil {
+			return "", nil, err
+		}
+		if err := os.WriteFile(keyPath, []byte(gw.ClientKeyPEM), 0600); err != nil {
+			return "", nil, err
+		}
+		tlsMap["cert_file"] = certPath
+		tlsMap["key_file"] = keyPath
+	} else if gw.CertFile != "" && gw.KeyFile != "" {
+		tlsMap["cert_file"] = gw.CertFile
+		tlsMap["key_file"] = gw.KeyFile
+	}
+	if len(tlsMap) > 0 {
+		gatewayMap["tls"] = tlsMap
+	}
+
+	// JSON is valid YAML 1.2 and parsed cleanly by yaml.safe_load in ai_gateway.py.
+	doc := map[string]any{
+		"ai": map[string]any{
+			"enabled": gw.Enabled,
+			"gateway": gatewayMap,
+		},
+	}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return "", nil, err
+	}
+	configFile := filepath.Join(work, "runtime-ai-config.yaml")
+	if err := os.WriteFile(configFile, append(encoded, '\n'), 0600); err != nil {
+		return "", nil, err
+	}
+	return configFile, extraEnv, nil
+}
+
+func childEnvironment(options Options, configPath string, extra map[string]string) []string {
 	overrides := map[string]string{
 		"THREADIFY_AUTH_MODE":                                "engine",
 		"THREADIFY_ENGINE_URL":                               strings.TrimRight(options.EngineURL, "/"),
@@ -239,13 +327,16 @@ func childEnvironment(options Options) []string {
 		"NO_PROXY":                                           "127.0.0.1,localhost",
 		"no_proxy":                                           "127.0.0.1,localhost",
 	}
-	if options.ConfigPath != "" {
-		overrides["THREADIFY_CONFIG_PATH"] = options.ConfigPath
+	if configPath != "" {
+		overrides["THREADIFY_CONFIG_PATH"] = configPath
+	}
+	for key, value := range extra {
+		overrides[key] = value
 	}
 	env := make([]string, 0, len(os.Environ())+len(overrides))
 	for _, value := range os.Environ() {
 		key, _, _ := strings.Cut(value, "=")
-		if _, ok := overrides[key]; !ok && key != "HARNEST_DATABASE_URL" && key != "THREADIFY_API_KEY" && key != "PYTHONPATH" && key != "PYTHONHOME" {
+		if _, ok := overrides[key]; !ok && key != "HARNEST_DATABASE_URL" && key != "THREADIFY_API_KEY" && key != "PYTHONPATH" && key != "PYTHONHOME" && key != runtimeGatewayKeyEnv {
 			env = append(env, value)
 		}
 	}

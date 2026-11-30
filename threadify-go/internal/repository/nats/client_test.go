@@ -64,6 +64,32 @@ func TestArchivalStreamsRetainBacklogAndReclaimAcknowledgedSpace(t *testing.T) {
 	require.NoError(t, err, "committed events must free capacity")
 }
 
+func TestNotificationAndDLQStreamLimitsConfigurable(t *testing.T) {
+	r := testBroker(t)
+	c := testClient(t, r, &config.NATSConfig{
+		URL:                        gonats.DefaultURL,
+		StreamName:                 "NOTIFICATIONS",
+		ArchivalMaxBytes:           1024,
+		NotificationsRetentionDays: 2,
+		NotificationsMaxBytes:      64 << 20,
+		DLQRetentionDays:           5,
+		DLQMaxBytes:                32 << 20,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.InitStreams(ctx))
+
+	notif, err := c.js.Stream(ctx, "NOTIFICATIONS")
+	require.NoError(t, err)
+	require.Equal(t, 48*time.Hour, notif.CachedInfo().Config.MaxAge)
+	require.EqualValues(t, 64<<20, notif.CachedInfo().Config.MaxBytes)
+
+	dlq, err := c.js.Stream(ctx, StreamNotificationsDLQ)
+	require.NoError(t, err)
+	require.Equal(t, 120*time.Hour, dlq.CachedInfo().Config.MaxAge)
+	require.EqualValues(t, 32<<20, dlq.CachedInfo().Config.MaxBytes)
+}
+
 func TestArchivalStreamMigrationDoesNotDestroyOldData(t *testing.T) {
 	r := testBroker(t)
 	c := testClient(t, r, &config.NATSConfig{URL: gonats.DefaultURL})

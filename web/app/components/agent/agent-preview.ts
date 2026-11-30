@@ -17,10 +17,10 @@ export type AgentMessage = {
   tools?: { id: string; name: string; status: 'running' | 'completed' | 'failed' | 'stopped' }[];
 };
 
-export const previewTasks: { id: PreviewTask; title: string; description: string; prompt: string }[] = [
-  { id: 'contract', title: 'Create a contract', description: 'Turn a workflow into Gherkin rules', prompt: 'Help me create a Gherkin contract for a refund workflow.' },
-  { id: 'extraction', title: 'Shape your trace data', description: 'Understand trace ingestion filters', prompt: 'Open trace settings and explain how to configure span ingestion filters.' },
-  { id: 'investigation', title: 'Understand a workflow', description: 'Inspect steps, owners, and dependencies', prompt: 'Help me understand the workflow on this page, or help me find a thread to inspect.' },
+export const previewTasks: { id: PreviewTask; title: string; description: string; prompt: string; requiredPermission: string }[] = [
+  { id: 'contract', title: 'Write a rulebook', description: 'Turn a workflow into rules', prompt: 'Help me write a rulebook for a refund workflow.', requiredPermission: 'contract.create' },
+  { id: 'extraction', title: 'Shape your trace data', description: 'Understand trace ingestion filters', prompt: 'Open trace settings and explain how to configure span ingestion filters.', requiredPermission: 'ingestion_rules.read' },
+  { id: 'investigation', title: 'Understand a workflow', description: 'Inspect steps, owners, and dependencies', prompt: 'Help me understand the workflow on this page, or help me find a thread to inspect.', requiredPermission: 'query.execution.read' },
 ];
 
 export function getAgentContext(pathname: string, search: string): AgentContext {
@@ -34,7 +34,8 @@ export function getAgentContext(pathname: string, search: string): AgentContext 
     const tab = new URLSearchParams(search).get('tab');
     const detail = match.params.id
       ? `${match.params.id}${match.params.version ? ` · v${match.params.version}` : ''}`
-      : pathname === '/u/settings' && tab ? ({ traces: 'Trace ingestion', engine: 'Engine', profile: 'Profile', company: 'Company', billing: 'Billing & Credits' }[tab] ?? 'Settings tab') : undefined;
+      : pathname === '/u/settings' && tab ? ({ engine: 'Engine', team: 'Team', 'api-keys': 'API keys', 'service-accounts': 'Service accounts', company: 'Company', billing: 'Billing & Credits' }[tab] ?? 'Settings tab')
+      : pathname === '/u/connectors' && tab ? ({ opentelemetry: 'OpenTelemetry', browser: 'Browser' }[tab] ?? 'Connectors tab') : undefined;
     return { title, detail, path: pathname + search, resource: { ...params, tab: tab ?? undefined } };
   }
   return { title: 'Workspace', path: pathname + search };

@@ -1,0 +1,9 @@
+# syntax=docker/dockerfile:1
+
+# Thin wrapper over the published Threadify Engine OCI image for Vercel Containers.
+# Engine honors Vercel's injected $PORT automatically via internal/config/loader.go.
+ARG THREADIFY_ENGINE_VERSION=latest
+FROM ghcr.io/threadifydev/engine:${THREADIFY_ENGINE_VERSION}
+
+ENV POSTGRES_MAX_CONNECTIONS=10 \
+    POSTGRES_MAX_IDLE_CONNECTIONS=2

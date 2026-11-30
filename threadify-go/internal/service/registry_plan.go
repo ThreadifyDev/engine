@@ -2,9 +2,16 @@ package service
 
 import (
 	"context"
+	"errors"
+
 	"github.com/threadify/engine/internal/domain"
 	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/registry"
+)
+
+var (
+	ErrInsufficientCredit = errors.New("insufficient credit balance")
+	ErrNoAccount          = errors.New("no active credit account")
 )
 
 // RegistryPlanService retains the operation checks used by Engine handlers

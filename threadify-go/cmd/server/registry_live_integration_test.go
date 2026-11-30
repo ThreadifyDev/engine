@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -30,7 +29,7 @@ import (
 // The fixture may accelerate heartbeat/grace to 1s/3s; authentication, product
 // handlers, usage persistence, and all Engine HTTP/WS behavior remain real.
 func TestLiveRegistryFailureScenarios(t *testing.T) {
-	names := []string{"BINARY", "POSTGRES_URL", "VALKEY_ADDR", "REGISTRY_URL", "CONTROL_URL", "CONTROL_TOKEN", "ACCOUNT_ID", "LICENSE_KEY"}
+	names := []string{"BINARY", "POSTGRES_URL", "REGISTRY_URL", "CONTROL_URL", "CONTROL_TOKEN", "ACCOUNT_ID", "LICENSE_KEY"}
 	env := map[string]string{}
 	for _, name := range names {
 		env[name] = os.Getenv("THREADIFY_LIVE_" + name)
@@ -82,13 +81,6 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 	}
 	reset()
 	defer reset()
-	redisDB := 12
-	if configured := os.Getenv("THREADIFY_LIVE_VALKEY_DB"); configured != "" {
-		redisDB, err = strconv.Atoi(configured)
-		if err != nil || redisDB < 0 {
-			t.Fatal("invalid THREADIFY_LIVE_VALKEY_DB")
-		}
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +95,6 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 	for key, value := range map[string]any{
 		"registry.url": env["REGISTRY_URL"], "registry.license_key": env["LICENSE_KEY"], "registry.company_id": env["ACCOUNT_ID"],
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": env["POSTGRES_URL"],
-		"redis.url": fmt.Sprintf("redis://%s/%d", env["VALKEY_ADDR"], redisDB),
 		"nats.mode": "embedded", "nats.store_dir": filepath.Join(work, "jetstream"), "rate_limit.enabled": false, "rate_limit.ip_rate_limit_enabled": false,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
 		"security.hash_chain_secrets.v1":    "isolated-live-test-not-a-production-secret",

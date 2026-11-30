@@ -24,9 +24,8 @@ func NewValidationService(threadRepo domain.ThreadRepository) *ValidationService
 	}
 }
 
-// GetCurrentSteps retrieves current step names from the sorted set
+// GetCurrentSteps retrieves current step names for a thread.
 func (s *ValidationService) GetCurrentSteps(ctx context.Context, threadID string) []string {
-	// Use repository method instead of direct Valkey call
 	steps, err := s.threadRepo.GetCompletedSteps(ctx, threadID, domain.ThreadReadOptions{WriteBack: true})
 	if err != nil {
 		return []string{}
@@ -132,10 +131,8 @@ func (s *ValidationService) CheckMaxDuration(
 	return nil
 }
 
-// CheckRetryLimit - REMOVED
-// Retry limit validation is now handled atomically in the Lua script
-// via StepStateRepository.ValidateAndUpdateStepState()
-// See: /internal/repository/valkey/lua/validate_and_update_step_state.lua
+// Retry limit validation is handled atomically in PostgreSQL via
+// StepStateRepository.ValidateAndUpdateStepState().
 
 // CheckMissingOptionalFields checks for missing optional business context fields
 func (s *ValidationService) CheckMissingOptionalFields(

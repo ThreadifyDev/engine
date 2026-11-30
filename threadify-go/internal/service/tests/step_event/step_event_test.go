@@ -5,22 +5,34 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/service"
-	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
 	"go.uber.org/zap"
 )
 
-func TestStepEventService_RecordStepEventDirect_ValidatesRequiredFields(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+type fakeHashStore struct {
+	hash    string
+	version string
+	calls   int
+}
 
-	valkeyRepo := enginemocks.NewMockValkeyClient(ctrl)
-	ses, err := service.NewStepEventService(
-		valkeyRepo,
+func (f *fakeHashStore) AdvanceHash(_ context.Context, _ string, version string, compute func(oldHash string) (string, error)) (string, string, error) {
+	f.calls++
+	oldHash := f.hash
+	newHash, err := compute(oldHash)
+	if err != nil {
+		return "", "", err
+	}
+	f.hash = newHash
+	f.version = version
+	return oldHash, newHash, nil
+}
+
+func TestStepEventService_RecordStepEventDirect_ValidatesRequiredFields(t *testing.T) {
+	ses := service.NewStepEventService(
+		&fakeHashStore{},
 		nil,
 		nil,
 		&config.Config{Security: config.SecurityConfig{
@@ -29,7 +41,6 @@ func TestStepEventService_RecordStepEventDirect_ValidatesRequiredFields(t *testi
 		}},
 		zap.NewNop(),
 	)
-	require.NoError(t, err)
 
 	tests := []struct {
 		name    string
@@ -92,18 +103,13 @@ func TestStepEventService_RecordStepEventDirect_ConfigErrors(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
-
-			valkeyRepo := enginemocks.NewMockValkeyClient(ctrl)
-			ses, err := service.NewStepEventService(
-				valkeyRepo,
+			ses := service.NewStepEventService(
+				&fakeHashStore{},
 				nil,
 				nil,
 				&config.Config{Security: tc.cfg},
 				zap.NewNop(),
 			)
-			require.NoError(t, err)
 
 			event := domain.StepEvent{
 				ThreadID:    "thread-123",
@@ -114,19 +120,16 @@ func TestStepEventService_RecordStepEventDirect_ConfigErrors(t *testing.T) {
 				Context:     map[string]interface{}{"k": "v"},
 			}
 
-			err = ses.RecordStepEventDirect(context.Background(), event, "o1", "svc1", nil)
+			err := ses.RecordStepEventDirect(context.Background(), event, "o1", "svc1", nil)
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
 }
 
 func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	valkeyRepo := enginemocks.NewMockValkeyClient(ctrl)
-	ses, err := service.NewStepEventService(
-		valkeyRepo,
+	store := &fakeHashStore{hash: "old-hash"}
+	ses := service.NewStepEventService(
+		store,
 		nil,
 		nil,
 		&config.Config{Security: config.SecurityConfig{
@@ -135,7 +138,6 @@ func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
 		}},
 		zap.NewNop(),
 	)
-	require.NoError(t, err)
 
 	event := domain.StepEvent{
 		ThreadID:    "thread-123",
@@ -146,17 +148,9 @@ func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
 		Context:     map[string]interface{}{"k": "v"},
 	}
 
-	threadKey := "thread:" + event.ThreadID
-
-	valkeyRepo.EXPECT().
-		Eval(gomock.Any(), gomock.Any(), []string{threadKey}).
-		Return([]interface{}{"old-hash"}, nil).
-		Times(1)
-
-	valkeyRepo.EXPECT().
-		Eval(gomock.Any(), gomock.Any(), []string{threadKey}, "old-hash", gomock.Any(), "v1").
-		Return([]interface{}{int64(1)}, nil).
-		Times(1)
-
 	require.NoError(t, ses.RecordStepEventDirect(context.Background(), event, "owner-1", "service-1", nil))
+	require.Equal(t, 1, store.calls)
+	require.Equal(t, "v1", store.version)
+	require.NotEqual(t, "old-hash", store.hash)
+	require.NotEmpty(t, store.hash)
 }

@@ -11,8 +11,8 @@ make test-e2e
 ```
 
 This builds `bin/threadify`, launches it from a temporary working directory with
-embedded NATS and persistence enabled, and creates disposable PostgreSQL and
-Valkey containers. Docker is required; startup failures fail the test. The binary
+embedded NATS and persistence enabled, and creates a disposable PostgreSQL
+container. Docker is required; startup failures fail the test. The binary
 initializes the database schema. The process and containers are stopped afterward.
 `make test-all` includes this suite.
 
@@ -98,8 +98,7 @@ internal/
 │   ├── auth_test.go          # Tests for auth service
 │   ├── thread.go
 │   ├── thread_test.go        # Tests for thread service
-│   ├── contract.go
-│   └── valkey.go
+│   └── contract.go
 ├── queue/
 │   ├── client_queue.go
 │   └── client_queue_test.go  # Tests for client queue
@@ -190,14 +189,14 @@ The project uses these testing libraries:
 
 1. **Test Independence**: Each test should be independent and not rely on other tests
 2. **Use Table-Driven Tests**: For testing multiple scenarios with similar logic
-3. **Mock External Dependencies**: Database, Redis, HTTP clients should be mocked
+3. **Mock External Dependencies**: Database and HTTP clients should be mocked
 4. **Test Edge Cases**: Empty strings, nil values, boundary conditions
 5. **Clear Test Names**: Use descriptive names that explain what is being tested
 6. **Arrange-Act-Assert**: Structure tests with clear setup, execution, and verification
 
 ## Integration Tests
 
-For integration tests that require real database/Redis connections:
+For integration tests that require a real PostgreSQL connection:
 
 ```bash
 # Set up test environment

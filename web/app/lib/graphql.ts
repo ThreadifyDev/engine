@@ -1,8 +1,56 @@
 import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
+import type { RulebookResults } from '../components/contracts/results';
+import type { RulebookReach, RulebookVersion, RulebookVersionsInfo } from '../components/contracts/rulebook';
+import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/contracts/generate';
 
 const GRAPHQL_ENDPOINT = '/graphql';
+
+// Rulebook reads, shared with the CLI and the agent. Writes go through the REST API.
+const RULEBOOK_FIELDS = 'id name description latestVersion liveVersion isOwner createdAt updatedAt';
+const RULEBOOK_VERSION_FIELDS = `id version name status origin gitCommit source compiled sourceFormat contentHash
+  createdAt createdBy publishedAt publishedBy imports { name version }
+  rules { name description severity on before atThreadEnd after { steps stepStatus wait waitMs } }`;
+const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion }';
+
+/** A rulebook as the rulebook queries return it. */
+export type RulebookSummary = {
+  id: string;
+  name: string;
+  description?: string;
+  latestVersion: number;
+  liveVersion?: number;
+  isOwner?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+/** Which rulebook: by id (the dashboard's links) or by name (imports, the CLI). */
+export type RulebookRef = { id?: string; name?: string };
+
+type GraphRulebookVersion = Omit<RulebookVersion, 'contractName' | 'content' | 'graph'> & {
+  name?: string;
+  compiled?: string;
+  rules?: NonNullable<RulebookVersion['graph']>['rules'];
+};
+
+/** The views read a version's compiled code as `content` and its rules from `graph`. */
+export function toRulebookVersion(v: GraphRulebookVersion): RulebookVersion {
+  const { name, compiled, rules, ...rest } = v;
+  return { ...rest, contractName: name, content: compiled, graph: { format: v.sourceFormat, rules: rules ?? [] } };
+}
+
+/** GraphQL sends a missing optional field as null; the views treat it as absent. */
+export function withoutNulls<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => withoutNulls(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) if (item !== null) out[key] = withoutNulls(item);
+    return out as T;
+  }
+  return value;
+}
 
 // Patterns that indicate internal error details which should not reach users.
 const INTERNAL_ERROR_PATTERNS = [
@@ -64,40 +112,6 @@ export interface HashChainStatus {
   totalEvents: number;
   brokenAt?: string;
   error?: string;
-}
-
-export interface ContractGraph {
-  graph: {
-    nodes: Record<string, {
-      id: string;
-      owner: string;
-      type: string;
-      mode?: string;
-      required: boolean;
-      next: string[];
-      timeout?: string;
-      maxDuration?: string;
-      businessContext?: any;
-    }>;
-    entryPoints: string[];
-    terminalSteps: string[];
-  };
-  transitions: Array<{
-    From: string;
-    To: string[];
-    CanRetry?: boolean;
-    MaxRetries?: number;
-  }>;
-  parties: string[];
-  validation?: {
-    MaxDuration?: string;
-    AllowMultipleTerminals?: boolean;
-    MultipleTerminalsSeverity?: string;
-  };
-  notificationConfig?: {
-    DefaultScope?: string;
-    RoleDefaults?: any;
-  };
 }
 
 export interface SubStep {
@@ -260,7 +274,8 @@ class GraphQLClient {
     if (result.errors) {
       // Check if error is due to authentication
       const errorMessage = sanitizeErrorMessage(result.errors[0]?.message || 'GraphQL request failed');
-      if (errorMessage.toLowerCase().includes('unauthorized') || errorMessage.toLowerCase().includes('invalid token')) {
+      if (result.errors[0]?.extensions?.status === 401
+        || errorMessage.toLowerCase().includes('unauthorized') || errorMessage.toLowerCase().includes('invalid token')) {
         if (typeof window !== 'undefined') {
           localStorage.removeItem('auth_token');
           localStorage.removeItem('user');
@@ -276,6 +291,15 @@ class GraphQLClient {
     }
 
     return result.data;
+  }
+
+  /**
+   * Settings and account reads. Each query answers with the same JSON document
+   * as the REST GET it replaced, so callers keep their types.
+   */
+  async readDocument<T>(query: string, field: string, variables?: Record<string, unknown>): Promise<T> {
+    const data = await this.request<Record<string, T>>(query, variables);
+    return data[field];
   }
 
   async getThread(threadId: string): Promise<Thread> {
@@ -520,6 +544,147 @@ class GraphQLClient {
     return data.resolveActors;
   }
 
+  /** Rulebooks in the company, a page at a time. */
+  async getRulebooks(params: { search?: string; limit?: number; offset?: number } = {}): Promise<{ items: RulebookSummary[]; totalCount: number }> {
+    const query = `
+      query Rulebooks($search: String, $limit: Int, $offset: Int) {
+        rulebooks(search: $search, limit: $limit, offset: $offset) {
+          totalCount
+          items { ${RULEBOOK_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebooks: { items: RulebookSummary[]; totalCount: number } }>(query, params);
+    return withoutNulls(data.rulebooks);
+  }
+
+  /** A rulebook's id, from its name. */
+  async getRulebookId(name: string): Promise<string> {
+    const query = `
+      query RulebookId($name: String) {
+        rulebook(name: $name) { rulebook { id } }
+      }
+    `;
+    const data = await this.request<{ rulebook: { rulebook: { id: string } } }>(query, { name });
+    return data.rulebook.rulebook.id;
+  }
+
+  /**
+   * Every version of a rulebook, by id or name, with the rulebooks that import it.
+   * `light` asks only for each version's number, status and date.
+   */
+  async getRulebookVersions(ref: RulebookRef, options: { light?: boolean } = {}): Promise<RulebookVersionsInfo> {
+    const versionFields = options.light ? 'version status createdAt' : RULEBOOK_VERSION_FIELDS;
+    const query = `
+      query RulebookVersions($id: ID, $name: String) {
+        rulebookVersions(id: $id, name: $name) {
+          rulebook { ${RULEBOOK_FIELDS} }
+          versions { ${versionFields} }
+          reach { ${RULEBOOK_REACH_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookVersions: { rulebook: RulebookSummary; versions: GraphRulebookVersion[]; reach: RulebookReach } }>(query, ref);
+    const res = withoutNulls(data.rulebookVersions);
+    return { contract: res.rulebook, versions: res.versions.map(toRulebookVersion), reach: res.reach };
+  }
+
+  /** One version of a rulebook, by id or name: `version`, or `status: 'live'`, otherwise the latest. */
+  async getRulebookVersion(ref: RulebookRef & { version?: number; status?: 'live' }): Promise<{ contract: RulebookSummary; version: RulebookVersion; reach: RulebookReach }> {
+    const query = `
+      query Rulebook($id: ID, $name: String, $version: Int, $status: String) {
+        rulebook(id: $id, name: $name, version: $version, status: $status) {
+          rulebook { ${RULEBOOK_FIELDS} }
+          version { ${RULEBOOK_VERSION_FIELDS} }
+          reach { ${RULEBOOK_REACH_FIELDS} }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebook: { rulebook: RulebookSummary; version: GraphRulebookVersion; reach: RulebookReach } }>(query, ref);
+    const res = withoutNulls(data.rulebook);
+    return { contract: res.rulebook, version: toRulebookVersion(res.version), reach: res.reach };
+  }
+
+  /** What one rulebook version caught on real threads over the last `days` days. */
+  async getRulebookResults(name: string, version: number, days: number): Promise<RulebookResults> {
+    const query = `
+      query RulebookResults($name: String!, $version: Int, $days: Int) {
+        rulebookResults(name: $name, version: $version, days: $days) {
+          name
+          version
+          days
+          since
+          threads { total violated clean running failed }
+          rules { rule severity violations threads lastAt }
+          recent { threadId threadLabel stepName rule severity message at }
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookResults: RulebookResults }>(query, { name, version, days });
+    return withoutNulls(data.rulebookResults);
+  }
+
+  /** Map and score the paths a set of finished threads took (nothing is saved). */
+  async getRulebookPaths(selectors: ThreadSelectors): Promise<PathsResult> {
+    const query = `
+      query RulebookPaths($selectors: RulebookThreadSelector!) {
+        rulebookPaths(selectors: $selectors) {
+          threadsMatched
+          threadsFinished
+          threadsActive
+          usualEnd
+          steps { name threads share }
+          paths { id steps threads share clean failing avgRetries endsOnUsualStep breaksLive score reasons examples }
+          rulebooks
+          processes
+          liveVersion
+          warnings
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookPaths: PathsResult }>(query, { selectors });
+    return withoutNulls(data.rulebookPaths);
+  }
+
+  /** Draft a rulebook from the paths that are right, backtested on the same threads (nothing is saved). */
+  async getRulebookDraft(input: {
+    name: string;
+    selectors: ThreadSelectors;
+    decisions: Record<string, Decision>;
+    privateKeys: string[];
+  }): Promise<DraftResult> {
+    const query = `
+      query RulebookDraft($input: RulebookDraftInput!) {
+        rulebookDraft(input: $input) {
+          name
+          source
+          compiled
+          rules { name description kind step trigger evidence }
+          suggestions { text soon }
+          basedOn { threads rightPaths rightThreads wrongPaths }
+          exists
+          backtest {
+            threadsEvaluated
+            wouldPass
+            wouldFail
+            baselineVersion
+            newViolations
+            examples {
+              threadId
+              status
+              wouldPass
+              added { step rule message severity }
+              unchanged { step rule message severity }
+            }
+          }
+        }
+      }
+    `;
+    const decisions = Object.entries(input.decisions).map(([pathId, decision]) => ({ pathId, decision }));
+    const data = await this.request<{ rulebookDraft: DraftResult }>(query, { input: { ...input, decisions } });
+    return withoutNulls(data.rulebookDraft);
+  }
+
   async getThreads(options?: {
     contractName?: string;
     status?: string;
@@ -729,60 +894,6 @@ class GraphQLClient {
 
     const data = await this.request<{ verifyThreadIntegrity: HashChainStatus }>(query, { threadId });
     return data.verifyThreadIntegrity;
-  }
-
-  async getContractGraph(name: string, version?: number): Promise<any> {
-    const query = `
-      query GetContractGraph($name: String!, $version: Int) {
-        contractGraph(name: $name, version: $version) {
-          graph {
-            nodes {
-              id
-              owner
-              type
-              mode
-              required
-              next
-              timeout
-              maxDuration
-              businessContext
-            }
-            entryPoints
-            terminalSteps
-          }
-          transitions {
-            from
-            to
-            canRetry
-            maxRetries
-          }
-          parties
-        }
-      }
-    `;
-
-    const variables: { name: string; version?: number } = { name };
-    if (version !== undefined) {
-      variables.version = version;
-    }
-
-    const response = await this.request<{ contractGraph: any }>(query, variables);
-
-    // Nodes might come as array or object depending on GraphQL schema
-    // If array, convert to map. If already object, leave as is.
-    const contractGraph = response.contractGraph;
-    if (contractGraph?.graph?.nodes) {
-      if (Array.isArray(contractGraph.graph.nodes)) {
-        const nodesMap: Record<string, any> = {};
-        contractGraph.graph.nodes.forEach((node: any) => {
-          nodesMap[node.id] = node;
-        });
-        contractGraph.graph.nodes = nodesMap;
-      }
-      // If it's already an object/map, no conversion needed
-    }
-
-    return contractGraph;
   }
 
   async getEntityProfilesByType(options: {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/threadify/engine/internal/app"
 	"github.com/threadify/engine/internal/config"
-	"github.com/threadify/engine/internal/database"
 
 	"go.uber.org/zap"
 )
@@ -18,8 +17,6 @@ type EngineApp struct {
 	BaseURL string
 	WSURL   string
 	Client  *http.Client
-
-	valkey *database.ValkeyService
 
 	ts  *httptest.Server
 	app *app.App
@@ -40,7 +37,6 @@ func StartApp(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*Eng
 		BaseURL: baseURL,
 		WSURL:   wsURL,
 		Client:  ts.Client(),
-		valkey:  a.Valkey(),
 		ts:      ts,
 		app:     a,
 		cfg:     cfg,
@@ -49,10 +45,6 @@ func StartApp(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*Eng
 
 func (ea *EngineApp) NATSConfig() *config.NATSConfig {
 	return &ea.cfg.NATS
-}
-
-func (ea *EngineApp) Valkey() *database.ValkeyService {
-	return ea.valkey
 }
 
 func (ea *EngineApp) Stop(ctx context.Context) {

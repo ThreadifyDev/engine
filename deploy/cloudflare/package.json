@@ -1,0 +1,37 @@
+{
+  "name": "threadify-engine-cloudflare",
+  "private": true,
+  "type": "module",
+  "cloudflare": {
+    "bindings": {
+      "POSTGRES_URL": {
+        "description": "PostgreSQL 16+ connection string reachable from Cloudflare Containers (for example Neon or Supabase)."
+      },
+      "THREADIFY_LICENSE_KEY": {
+        "description": "Threadify Engine license key from https://threadify.dev/signup (free for self-hosting)."
+      },
+      "HASH_CHAIN_SECRET_V1": {
+        "description": "Persistent hash-chain signing secret generated once with: openssl rand -hex 32"
+      },
+      "THREADIFY_PUBLIC_URL": {
+        "description": "Public HTTPS origin for SDKs and exporters (for example https://threadify-engine.example.workers.dev)."
+      },
+      "THREADIFY_BROWSER_ORIGIN": {
+        "description": "Exact HTTPS origin users open the dashboard from (matches THREADIFY_PUBLIC_URL)."
+      }
+    }
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "^0.0.34"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261101.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.45.0"
+  }
+}

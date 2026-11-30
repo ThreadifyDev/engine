@@ -2,9 +2,9 @@
 
 ## Product direction
 
-Provide a persistent assistant on supported signed-in screens: contracts, threads,
+Provide a persistent assistant on supported signed-in screens: rulebooks, threads,
 entity profiles, and the trace ingestion settings tab. Users can describe a
-workflow, create and revise Gherkin contracts, investigate threads and violations,
+workflow, draft TypeScript code rulebooks, investigate threads and violations,
 and author trace extraction rules while watching changes in the application.
 The conversation survives route changes; its current page context remains visible.
 
@@ -23,7 +23,7 @@ always be required. Unsupported language features must be surfaced explicitly.
   accessible and covers only the content area.
 - Route context, optional context attachment, suggested tasks, conversation,
   new conversation, editable example artifacts, copy and undo.
-- Clearly identified local sample replies for Gherkin, trace extraction, and
+- Clearly identified local sample replies for rulebooks, trace extraction, and
   workflow investigation. No model, tool execution, API calls, publishing, or
   claims of completed validation from the preview.
 - In-memory conversation and drafts survive navigation and closing/reopening the
@@ -46,9 +46,8 @@ and resource-specific draft editors beyond new contract creation.
 
 Original direction:
 
-Reuse the existing agent service where appropriate. Update legacy YAML generation
-to the supported Gherkin vocabulary and return structured artifacts rather than
-scraping source from Markdown. Stream replies and action results into the sidebar.
+Reuse the existing agent service where appropriate. Author TypeScript `@threadify/rules`
+code rulebooks and return structured artifacts rather than scraping source from Markdown. Stream replies and action results into the sidebar.
 
 Introduce a typed action registry with input/output schemas. Separate page actions
 (navigate, select, edit a local draft) from authenticated data actions (read, preview,
@@ -93,7 +92,6 @@ Phase 1: check build/types, open/close and shortcut, focus and dismissal, route
 context, navigation persistence, new conversation, local draft edit/undo/copy,
 desktop/mobile overflow, and absence of assistant network requests.
 
-Connected phases: measure compilation success, unsupported-rule reporting, semantic
-correctness against representative workflows, permissions, stale drafts, cancellation,
-and preview accuracy. Start with: thread → Gherkin draft → visible edits → compiler
-preview → contract creation.
+Connected phases: measure rulebook generation accuracy, unsupported-rule reporting,
+correctness against representative workflows, permissions, stale drafts, and cancellation.
+Start with: thread → TypeScript rulebook draft → visible edits → copy to repo & CLI sync.

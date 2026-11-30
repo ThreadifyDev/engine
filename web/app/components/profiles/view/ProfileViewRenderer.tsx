@@ -13,12 +13,12 @@ export default function ProfileViewRenderer({ definition, profile, type, onRange
         const source = sources[block.source];
         const metric = source.kind === 'metric';
         const value = metric && profile?.metrics ? profile.metrics[block.source as keyof typeof profile.metrics] : null;
-        return <section key={`${block.id}:${profile?.id ?? 'empty'}:${definition.range}`} className={`min-w-0 rounded-2xl border border-stone-200 bg-white ${metric || (block.source === 'configuredMetric' && block.display === 'card') ? 'p-5' : 'p-4 sm:p-5 md:col-span-full'}`}>
+        return <section key={`${block.id}:${profile?.id ?? 'empty'}:${definition.range}`} className={`min-w-0 rounded-2xl border-[3px] border-ink bg-white ${metric || (block.source === 'configuredMetric' && block.display === 'card') ? 'p-5' : 'p-4 sm:p-5 md:col-span-full'}`}>
           <h3 className="break-words text-sm font-medium text-stone-700">{block.title || source.label}</h3>
           {metric ? <>
-            <p className="mt-3 text-3xl font-semibold tabular-nums tracking-tight text-stone-900">{typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}${block.source === 'averageDeliveryTimeMs' ? ' ms' : ''}` : '—'}</p>
+            <p className="font-display mt-3 text-3xl tabular-nums text-ink">{typeof value === 'number' && Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}${block.source === 'averageDeliveryTimeMs' ? ' ms' : ''}` : '—'}</p>
             <p className="mt-3 text-xs leading-relaxed text-stone-500">{profile ? typeof value === 'number' ? source.description : 'No data available for this metric.' : 'Select an entity to preview live data.'}</p>
-          </> : !profile ? <div className="mt-4 rounded-xl border border-dashed border-stone-200 bg-stone-50 p-6 text-center"><p className="text-sm text-stone-500">{source.description}</p><p className="mt-2 text-xs text-stone-400">Live data will appear when an entity is selected.</p></div>
+          </> : !profile ? <div className="mt-4 rounded-xl border-2 border-dashed border-ink/40 bg-stone-50 p-6 text-center"><p className="text-sm text-stone-500">{source.description}</p><p className="mt-2 text-xs text-stone-400">Live data will appear when an entity is selected.</p></div>
             : <div className="mt-4">
               {block.source === 'configuredMetric' && block.metricId && block.display && <ConfiguredMetricView companyId={profile.companyId} metricId={block.metricId} display={block.display} refKey={profile.refKey} type={type} range={definition.range} />}
               {block.source === 'details' && <OverviewTab hideHeading profile={profile} metrics={profile.metrics ?? {}} />}

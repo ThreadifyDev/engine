@@ -2,11 +2,14 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { api, ValidationError } from '~/lib/api';
 import Alert from '~/components/Alert';
+import { usePermissions } from '~/components/SessionProvider';
 
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const user = api.getStoredUser();
+  const { can } = usePermissions();
+  const canUpdateCompany = can('company.update');
+  const canCreateApiKey = can('apikey.create');
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     full_name: '',
@@ -45,17 +48,17 @@ export default function Onboarding() {
         
         // If user has first_instrumentation_done = true, they joined via invitation
         // Skip company step since company details already exist
-        if (response.user?.first_instrumentation_done) {
+        if (response.user?.first_instrumentation_done || !canUpdateCompany) {
           setSkipCompanyStep(true);
         }
       } catch (err) {
-        // If we can't check, default to showing both steps
+        if (!canUpdateCompany) setSkipCompanyStep(true);
         console.error('Failed to check company status:', err);
       }
     };
     
     checkCompanyStatus();
-  }, [navigate]); // Only run on mount and when navigate changes
+  }, [navigate, canUpdateCompany]); // Only run on mount and when navigate/permissions change
 
   const handleNext = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,8 +87,8 @@ export default function Onboarding() {
         job_role: formData.job_role === 'Other' ? formData.job_role_other : formData.job_role,
       };
       
-      // Only include company data if we're not skipping the company step
-      if (!skipCompanyStep) {
+      // Only include company data if permitted and not skipping the company step
+      if (!skipCompanyStep && canUpdateCompany) {
         profileData.industry = formData.industry === 'Other' ? formData.industry_other : formData.industry;
         profileData.company_size = formData.company_size;
         profileData.use_case = formData.use_case === 'Other' ? formData.use_case_other : formData.use_case;
@@ -98,8 +101,8 @@ export default function Onboarding() {
       const updatedUser = { ...response.user, onboarding_completed: true };
       api.setUser(updatedUser);
       
-      // Navigate to getting-started (mandatory, non-skippable)
-      navigate('/u/getting-started');
+      // Navigate to getting-started only if the user can create an API key
+      navigate(canCreateApiKey ? '/u/getting-started' : '/u/dashboard');
     } catch (err) {
       if (err instanceof ValidationError) {
         setError({
@@ -125,22 +128,22 @@ export default function Onboarding() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-[#f8f8f6] px-4 py-12">
+    <div className="relative flex min-h-screen items-center justify-center bg-cream px-4 py-12">
       <div className="w-full max-w-xl">
         <header className="mb-7 text-center">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Welcome / Setup</p>
-          <h1 className="text-3xl font-semibold tracking-tight text-stone-950 sm:text-4xl">Set up your workspace</h1>
-          <p className="mt-3 text-sm text-stone-500">A few details help tailor your Threadify experience.</p>
+          <p className="eyebrow mb-4">Welcome / Setup</p>
+          <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Set up your workspace</h1>
+          <p className="mt-3 text-base font-semibold text-stone-700">A few details help tailor your Threadify experience.</p>
           {!skipCompanyStep && <div className="mt-6 flex items-center justify-center gap-2" aria-label={`Step ${step} of 2`}>
-            <span className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold ${step === 1 ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-700'}`}>1</span>
-            <span className="h-px w-12 bg-stone-200" />
-            <span className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold ${step === 2 ? 'bg-emerald-700 text-white' : 'bg-stone-100 text-stone-500'}`}>2</span>
+            <span className={`flex h-8 w-8 items-center justify-center rounded-full font-display text-sm ${step === 1 ? 'bg-sun text-ink ring-[2.5px] ring-inset ring-ink shadow-sm' : 'bg-mint text-ink ring-2 ring-inset ring-ink'}`}>1</span>
+            <span className="h-0 w-12 border-t-2 border-dashed border-ink/40" />
+            <span className={`flex h-8 w-8 items-center justify-center rounded-full font-display text-sm ${step === 2 ? 'bg-sun text-ink ring-[2.5px] ring-inset ring-ink shadow-sm' : 'bg-white text-stone-500 ring-2 ring-inset ring-ink/30'}`}>2</span>
           </div>}
         </header>
 
         {/* Step 1: Personal Information */}
         {step === 1 && (
-          <form className="space-y-6 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8" onSubmit={handleNext}>
+          <form className="space-y-6 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8" onSubmit={handleNext}>
             <div className="mb-6 border-b border-stone-100 pb-5">
               <h2 className="text-xl font-semibold tracking-tight text-stone-900">Tell us about yourself</h2>
               <p className="mt-1 text-sm text-stone-500">
@@ -164,7 +167,7 @@ export default function Onboarding() {
                   minLength={2}
                   value={formData.full_name}
                   onChange={handleChange}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                   placeholder="John Doe"
                 />
               </div>
@@ -180,7 +183,7 @@ export default function Onboarding() {
                   required
                   value={formData.job_role}
                   onChange={handleChange}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 >
                   <option value="">Select role</option>
                   <option value="Software Engineer">Software Engineer</option>
@@ -207,7 +210,7 @@ export default function Onboarding() {
                     minLength={2}
                     value={formData.job_role_other}
                     onChange={handleChange}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                     placeholder="Enter your job role"
                   />
                 </div>
@@ -219,13 +222,13 @@ export default function Onboarding() {
               <button
                 type="button"
                 onClick={handleSkip}
-                className="flex-1 rounded-lg border border-stone-200 px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
+                className="flex-1 rounded-lg border-2 border-ink px-4 py-2.5 text-sm font-extrabold text-ink transition hover:bg-stone-50 shadow-sm press"
               >
                 Skip for now
               </button>
               <button
                 type="submit"
-                className="flex-1 rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700"
+                className="flex-1 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
               >
                 {skipCompanyStep ? 'Complete Setup' : 'Continue'}
               </button>
@@ -235,7 +238,7 @@ export default function Onboarding() {
 
         {/* Step 2: Company Information */}
         {step === 2 && (
-          <form className="space-y-6 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8" onSubmit={handleSubmit}>
+          <form className="space-y-6 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8" onSubmit={handleSubmit}>
             <div className="mb-6 border-b border-stone-100 pb-5">
               <h2 className="text-xl font-semibold tracking-tight text-stone-900">About your company</h2>
               <p className="mt-1 text-sm text-stone-500">
@@ -257,7 +260,7 @@ export default function Onboarding() {
                   required
                   value={formData.industry}
                   onChange={handleChange}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 >
                   <option value="">Select industry</option>
                   <option value="E-commerce">E-commerce</option>
@@ -285,7 +288,7 @@ export default function Onboarding() {
                     minLength={2}
                     value={formData.industry_other}
                     onChange={handleChange}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                     placeholder="Enter your industry"
                   />
                 </div>
@@ -302,7 +305,7 @@ export default function Onboarding() {
                   required
                   value={formData.company_size}
                   onChange={handleChange}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 >
                   <option value="">Select size</option>
                   <option value="small">Small (1-10 employees)</option>
@@ -323,7 +326,7 @@ export default function Onboarding() {
                   required
                   value={formData.use_case}
                   onChange={handleChange}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                  className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                 >
                   <option value="">Select use case</option>
                   <option value="Order Fulfillment">Order Fulfillment & Tracking</option>
@@ -352,7 +355,7 @@ export default function Onboarding() {
                     minLength={5}
                     value={formData.use_case_other}
                     onChange={handleChange}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
                     placeholder="Describe what you'll monitor with Threadify"
                   />
                 </div>
@@ -364,14 +367,14 @@ export default function Onboarding() {
               <button
                 type="button"
                 onClick={handleBack}
-                className="flex-1 rounded-lg border border-stone-200 px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:bg-stone-50"
+                className="flex-1 rounded-lg border-2 border-ink px-4 py-2.5 text-sm font-extrabold text-ink transition hover:bg-stone-50 shadow-sm press"
               >
                 Back
               </button>
               <button
                 type="submit"
                 disabled={loading}
-                className="flex-1 rounded-lg bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex-1 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
               >
                 {loading ? 'Completing...' : 'Complete Setup'}
               </button>

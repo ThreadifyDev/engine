@@ -28,7 +28,7 @@ export default function OverviewTab({ profile, metrics, hideHeading = false }: {
       </div> */}
 
       {!hideHeading && <h2 className="text-lg font-semibold text-gray-900 mb-4">Profile Details</h2>}
-      <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+      <div className="bg-white border-2 border-ink rounded-lg overflow-hidden">
         <div className="divide-y divide-gray-200">
           <div className="px-4 py-4 hover:bg-gray-50 sm:px-6">
             <dt className="text-sm font-medium text-gray-500 mb-1">Record ID</dt>
@@ -76,7 +76,7 @@ export default function OverviewTab({ profile, metrics, hideHeading = false }: {
                         {mc.parameters && Object.keys(mc.parameters).length > 0 && (
                           <div className="flex flex-wrap gap-1">
                             {Object.entries(mc.parameters).map(([key, val]) => (
-                              <span key={key} className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200 font-mono">
+                              <span key={key} className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border-2 border-ink font-mono">
                                 @{key}: {String(val)}
                               </span>
                             ))}

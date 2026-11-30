@@ -300,6 +300,71 @@ type Query {
     offset: Int
   ): EntityProfileConnection!
   
+  # ---------- Settings and account reads ----------
+  # The CLI and the dashboard read these only through GraphQL. Each returns the
+  # same JSON document its REST path used to, with the same permission checks;
+  # changes still go through the REST API (PUT, POST and DELETE on those paths).
+
+  # Engine settings: public URL and thread retention.
+  engineSettings: JSON!
+  # AI provider settings. Keys and certificates are never returned.
+  aiSettings: JSON!
+  # OpenTelemetry ingestion rules and their revision.
+  ingestionRules: JSON!
+  # How OTel spans and browser actions map onto rulebook steps.
+  browserActionMappings: JSON!
+  # Span and browser action names seen recently (admins only).
+  observedBrowserActions: JSON!
+  # People with access to this Engine.
+  engineUsers: JSON!
+  # The signed-in person's profile and company.
+  userProfile(minimal: Boolean): JSON!
+  serviceAccounts: JSON!
+  # Roles at one level: app_level, api_level or runtime_level.
+  roles(level: String!): JSON!
+  apiKeys: JSON!
+  # SDK samples for one kind of instrumentation (default basic_instrumentation).
+  codeSamples(codeType: String): JSON!
+  billingPlan: JSON!
+  # The saved layout of one entity profile type's page.
+  entityProfileView(typeId: ID!): JSON!
+  # Entity profile types with their slugs, metrics and archive state.
+  entityProfileTypeDefinitions: JSON!
+  metricsTemplates: JSON!
+  # Whether the Threadify agent is enabled and ready.
+  agentStatus: JSON!
+
+  # Rulebooks in the caller's company (limit defaults to 50, at most 200).
+  rulebooks(search: String, limit: Int, offset: Int): RulebookList!
+
+  # One version of a rulebook, by id or name. Without a version: the live one
+  # when status is "live", otherwise the latest.
+  rulebook(id: ID, name: String, version: Int, status: String): RulebookWithVersion!
+
+  # Every version of a rulebook, newest first, with the rulebooks that import it.
+  rulebookVersions(id: ID, name: String): RulebookWithVersions!
+
+  # The rulebooks that import this one, following its live version or pinned.
+  rulebookReach(name: String!): RulebookReach!
+
+  # Backtest unsynced rulebook code on recorded threads. Saves nothing.
+  rulebookTest(input: RulebookTestInput!): RulebookBacktest!
+
+  # TypeScript types for the rules SDK that ships with this Engine.
+  rulesSdk: RulesSdk!
+
+  # What one code rulebook version caught on real threads over the last `days`
+  # (default 30, up to 365). Without a version: the live one, else the latest.
+  rulebookResults(name: String!, version: Int, days: Int): RulebookResults!
+
+  # Map the paths a set of finished threads took and score each one right,
+  # wrong or unsure. Read-only: nothing is saved.
+  rulebookPaths(selectors: RulebookThreadSelector!, thresholds: RulebookPathThresholds): RulebookPaths!
+
+  # Draft a code rulebook from the paths that are right and backtest it on the
+  # same threads. Read-only: save it as a draft version with POST /v1/rulebooks/sync.
+  rulebookDraft(input: RulebookDraftInput!): RulebookDraft!
+
   # Get violations across threads, filterable by contract, entity, and severity.
   contractViolations(
     contractName: String
@@ -472,4 +537,324 @@ type EntityProfileType {
   createdAt: String!
   updatedAt: String!
   metricsConfig: [EntityTypeMetricConfig!]
+}
+
+# ---------- Code rulebooks ----------
+
+# What one rulebook version caught: the threads it checked since `since`.
+type RulebookResults {
+  name: String!
+  version: Int!
+  days: Int!
+  since: String!
+  threads: RulebookResultCounts!
+  # Rules broken most, by how many threads broke each one (up to 50).
+  rules: [RulebookRuleCount!]!
+  # The latest violations, newest first (up to 20).
+  recent: [RulebookRecentViolation!]!
+}
+
+# Threads checked, split into groups that don't overlap, plus how many ended failed.
+type RulebookResultCounts {
+  total: Int!
+  violated: Int!
+  clean: Int!
+  running: Int!
+  failed: Int!
+}
+
+type RulebookRuleCount {
+  rule: String!
+  severity: String
+  violations: Int!
+  threads: Int!
+  lastAt: String!
+}
+
+type RulebookRecentViolation {
+  threadId: String!
+  threadLabel: String
+  stepName: String!
+  rule: String!
+  severity: String
+  message: String!
+  at: String!
+}
+
+# Which threads to map, draft from or backtest on. `since` and `until` are RFC 3339 times.
+input RulebookThreadSelector {
+  contract: String
+  refs: [RulebookRefFilter!]
+  step: String
+  tag: String
+  status: String
+  since: String
+  until: String
+  limit: Int
+}
+
+input RulebookRefFilter {
+  key: String!
+  value: String!
+}
+
+# Path scoring thresholds. Anything left out takes its default.
+input RulebookPathThresholds {
+  minThreads: Int
+  minPathThreads: Int
+  commonShare: Float
+  rareShare: Float
+  cleanRate: Float
+  failingRate: Float
+  heavyRetries: Float
+}
+
+type RulebookPathThresholdsUsed {
+  minThreads: Int!
+  minPathThreads: Int!
+  commonShare: Float!
+  rareShare: Float!
+  cleanRate: Float!
+  failingRate: Float!
+  heavyRetries: Float!
+}
+
+type RulebookCohortStep {
+  name: String!
+  threads: Int!
+  share: Float!
+}
+
+# One distinct route threads took through the process.
+type RulebookPath {
+  id: ID!
+  steps: [String!]!
+  threads: Int!
+  share: Float!
+  clean: Int!
+  failing: Int!
+  avgRetries: Float!
+  endsOnUsualStep: Boolean!
+  # Threads on this path that break the live rulebook, when there is one.
+  breaksLive: Int
+  # right, wrong or unsure
+  score: String!
+  reasons: [String!]!
+  examples: [String!]!
+}
+
+type RulebookPaths {
+  threadsMatched: Int!
+  threadsFinished: Int!
+  threadsActive: Int!
+  usualEnd: String
+  steps: [RulebookCohortStep!]!
+  paths: [RulebookPath!]!
+  rulebooks: [String!]!
+  processes: [[String!]!]!
+  liveVersion: Int
+  warnings: [String!]!
+  thresholds: RulebookPathThresholdsUsed!
+}
+
+# Settles or overrides one path's score.
+input RulebookPathDecision {
+  pathId: ID!
+  # right or wrong
+  decision: String!
+}
+
+input RulebookDraftInput {
+  name: String!
+  selectors: RulebookThreadSelector!
+  thresholds: RulebookPathThresholds
+  decisions: [RulebookPathDecision!]
+  # Context fields whose values must never appear in the draft.
+  privateKeys: [String!]
+}
+
+type RulebookDraftRule {
+  name: String!
+  description: String!
+  kind: String!
+  step: String
+  trigger: String!
+  evidence: String!
+}
+
+type RulebookDraftSuggestion {
+  text: String!
+  soon: Boolean!
+}
+
+type RulebookDraftBasis {
+  threads: Int!
+  rightPaths: Int!
+  rightThreads: Int!
+  wrongPaths: Int!
+}
+
+type RulebookDraft {
+  name: String!
+  # TypeScript source and the CommonJS the Engine runs.
+  source: String!
+  compiled: String!
+  rules: [RulebookDraftRule!]!
+  suggestions: [RulebookDraftSuggestion!]!
+  basedOn: RulebookDraftBasis!
+  # A rulebook with this name already exists; saving adds a version.
+  exists: Boolean!
+  backtest: RulebookBacktest
+}
+
+type RulebookBacktestViolation {
+  step: String!
+  rule: String!
+  sourceRulebook: String!
+  sourceVersion: Int
+  severity: String!
+  outcome: String!
+  message: String!
+  evidence: JSON
+}
+
+type RulebookBacktestExample {
+  threadId: String!
+  status: String!
+  refs: JSON
+  tags: [String!]!
+  added: [RulebookBacktestViolation!]!
+  resolved: [RulebookBacktestViolation!]!
+  unchanged: [RulebookBacktestViolation!]!
+  wouldPass: Boolean!
+}
+
+type RulebookBacktest {
+  rulebook: String!
+  baselineVersion: Int
+  # Local rulebooks used in place of published imports.
+  overridesUsed: [String!]!
+  threadsEvaluated: Int!
+  wouldPass: Int!
+  wouldFail: Int!
+  baselineViolations: Int!
+  candidateViolations: Int!
+  newViolations: Int!
+  resolvedViolations: Int!
+  unchangedViolations: Int!
+  examples: [RulebookBacktestExample!]!
+}
+
+# A rulebook: one process's rules, kept as numbered versions.
+type Rulebook {
+  id: ID!
+  name: String!
+  description: String
+  latestVersion: Int!
+  # The version threads use when they don't name one.
+  liveVersion: Int
+  # False for a public rulebook from another company.
+  isOwner: Boolean!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type RulebookList {
+  items: [Rulebook!]!
+  totalCount: Int!
+}
+
+type RulebookRuleAfter {
+  steps: [String!]!
+  stepStatus: String
+  wait: String!
+  waitMs: Int!
+}
+
+# A rule as the rulebook declares it.
+type RulebookRule {
+  name: String!
+  description: String
+  severity: String!
+  on: [String!]!
+  before: [String!]!
+  atThreadEnd: Boolean!
+  after: RulebookRuleAfter
+}
+
+# A rulebook this version imports: pinned to a version, or following the live one.
+type RulebookImportRef {
+  name: String!
+  version: Int
+}
+
+type RulebookVersion {
+  id: ID!
+  rulebookId: ID!
+  name: String!
+  version: Int!
+  # draft, testing, live, replaced or archived
+  status: String!
+  # cli, dashboard or generated
+  origin: String
+  gitCommit: String
+  # The TypeScript as written, and the CommonJS the Engine runs.
+  source: String!
+  compiled: String!
+  contentHash: String!
+  sourceFormat: String!
+  rules: [RulebookRule!]!
+  imports: [RulebookImportRef!]!
+  createdAt: String!
+  createdBy: String
+  publishedAt: String
+  publishedBy: String
+}
+
+type RulebookWithVersion {
+  rulebook: Rulebook!
+  version: RulebookVersion!
+  reach: RulebookReach!
+}
+
+type RulebookWithVersions {
+  rulebook: Rulebook!
+  versions: [RulebookVersion!]!
+  reach: RulebookReach!
+}
+
+type RulebookImporter {
+  name: String!
+  version: Int!
+  status: String!
+  pinnedVersion: Int
+}
+
+type RulebookReach {
+  followingLatest: [RulebookImporter!]!
+  pinned: [RulebookImporter!]!
+}
+
+# A local rulebook used in place of a published import while testing.
+input RulebookTestOverride {
+  name: String!
+  compiled: String!
+}
+
+input RulebookTestInput {
+  # CommonJS from the CLI's compiler, and optionally its TypeScript source.
+  compiled: String!
+  source: String
+  overrides: [RulebookTestOverride!]
+  # Compare with this published version instead of the live one.
+  againstVersion: Int
+  privateKeys: [String!]
+  selectors: RulebookThreadSelector
+}
+
+type RulesSdk {
+  # Changes whenever the types change.
+  etag: String!
+  # rules.d.ts
+  types: String!
 }

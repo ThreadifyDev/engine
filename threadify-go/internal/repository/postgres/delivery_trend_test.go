@@ -46,7 +46,7 @@ INSERT INTO threads VALUES
 INSERT INTO thread_refs SELECT id, 'customer', 'one' FROM threads WHERE id != 'other-ref';
 INSERT INTO thread_refs VALUES ('complete', 'account', 'one'), ('other-ref', 'customer', 'two');`)
 	require.NoError(t, err)
-	repo := NewMetricsRepository(pool, nil, zap.NewNop())
+	repo := NewMetricsRepository(pool, zap.NewNop())
 	end := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 	for _, days := range []int{7, 30, 90} {
 		rows, err := repo.DeliveryOutcomeTrend(ctx, "a", "one", []string{"customer", "account"}, days, end)

@@ -27,10 +27,17 @@ test('deep links preserve thread, contract version and decoded entity identifier
   for (const [url, expected, params] of [
     ['/u/threads/thread-123?tab=history', '/u/threads/:id', {id: 'thread-123'}],
     ['/u/contracts/order-flow/versions/2', '/u/contracts/:id/versions/:version', {id: 'order-flow', version: '2'}],
+    ['/u/rulebooks/order-flow', '/u/rulebooks/:id', {id: 'order-flow'}],
+    ['/u/rulebooks/order-flow/versions/2', '/u/rulebooks/:id/versions/:version', {id: 'order-flow', version: '2'}],
+    ['/u/rulebooks/by-name/checkout%20flow?version=3', '/u/rulebooks/by-name/:name', {name: 'checkout flow'}],
+    ['/u/rulebooks/generate', '/u/rulebooks/generate', {}],
+    ['/u/rulebooks/order-flow/compare?from=1&to=3', '/u/rulebooks/:id/compare', {id: 'order-flow'}],
+    ['/u/connectors?tab=browser', '/u/connectors', {}],
     ['/u/profiles/E2E%20Customers/customer_123?tab=delivery-health', '/u/profiles/:type/:refKey', {type: 'E2E Customers', refKey: 'customer_123'}],
     ['/u/profile-views/Customer%20Accounts?ref=ACME%2F42', '/u/profile-views/:type', {type: 'Customer Accounts'}],
     ['/u/settings?tab=engine', '/u/settings', {}],
-    ['/u/developer?tab=api-keys', '/u/developer', {}],
+    ['/u/settings?tab=api-keys', '/u/settings', {}],
+    ['/u/account', '/u/account', {}],
     ['/cli-login?request_id=cli-123', '/cli-login', {}],
   ]) {
     const match = matchRoutes(pages, url)?.at(-1);
@@ -39,6 +46,16 @@ test('deep links preserve thread, contract version and decoded entity identifier
   }
   assert.equal(matchRoutes(pages, '/u/unknown'), null);
   assert.equal(matchRoutes(pages, '/u/api-keys'), null);
+});
+
+test('the four primary areas replace contracts, team and developer pages', () => {
+  assert.equal(redirects['/u/contracts'], '/u/rulebooks');
+  assert.equal(redirects['/u/team'], '/u/settings?tab=team');
+  assert.equal(redirects['/u/developer'], '/u/settings?tab=api-keys');
+  assert.equal(redirects['/u/service-accounts'], '/u/settings?tab=service-accounts');
+  for (const path of ['/u/contracts', '/u/team', '/u/developer', '/u/service-accounts']) {
+    assert.equal(matchRoutes(pages, path), null, path + ' should only redirect');
+  }
 });
 
 test('old authentication and assistant bookmarks redirect locally', () => {

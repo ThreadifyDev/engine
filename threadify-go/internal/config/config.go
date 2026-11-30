@@ -20,7 +20,6 @@ type Config struct {
 	RuntimeMode         string                   `yaml:"runtime_mode" mapstructure:"runtime_mode"`
 	Server              ServerConfig             `yaml:"server" mapstructure:"server"`
 	Postgres            PostgresConfig           `yaml:"postgres" mapstructure:"postgres"`
-	Redis               RedisConfig              `yaml:"redis" mapstructure:"redis"`
 	JWT                 JWTConfig                `yaml:"jwt" mapstructure:"jwt"`
 	Auth                AuthConfig               `yaml:"auth" mapstructure:"auth"`
 	Queue               QueueConfig              `yaml:"queue" mapstructure:"queue"`
@@ -39,7 +38,21 @@ type Config struct {
 	JWKS                JWKSSettings             `yaml:"jwks" mapstructure:"jwks"`
 	Supabase            SupabaseSettings         `yaml:"supabase" mapstructure:"supabase"`
 	Batch               BatchConfig              `yaml:"batch" mapstructure:"batch"`
+	Rules               RulesConfig              `yaml:"rules" mapstructure:"rules"`
 }
+
+// Rule engine used by the deployment (code rulebooks only).
+const (
+	RulesEngineCode = "code" // TypeScript rulebooks run in the QuickJS sandbox
+)
+
+// RulesConfig configures the rulebook engine. All deployments run code rulebooks.
+type RulesConfig struct {
+	Engine string `yaml:"engine" mapstructure:"engine"`
+}
+
+// CodeRulebooks always reports true now that code rulebooks are the sole rule engine.
+func (r RulesConfig) CodeRulebooks() bool { return true }
 
 // ClassifierConfig controls optional process-grounded action interpretation.
 // It is separate from the conversational agent's AI gateway settings.
@@ -89,26 +102,6 @@ type PostgresConfig struct {
 	Name               string `yaml:"name" mapstructure:"name"`
 	MaxConnections     int    `yaml:"max_connections" mapstructure:"max_connections"`
 	MaxIdleConnections int    `yaml:"max_idle_connections" mapstructure:"max_idle_connections"`
-}
-
-// RedisConfig holds Redis configuration
-type RedisConfig struct {
-	Mode                  string `mapstructure:"mode" yaml:"mode"`
-	Bind                  string `mapstructure:"bind" yaml:"bind"`
-	StoreDir              string `mapstructure:"store_dir" yaml:"store_dir"`
-	BinaryPath            string `mapstructure:"binary_path" yaml:"binary_path"`
-	StartupTimeoutSeconds int    `mapstructure:"startup_timeout_seconds" yaml:"startup_timeout_seconds"`
-
-	URL               string `yaml:"url" mapstructure:"url"`
-	PoolSize          int    `yaml:"pool_size" mapstructure:"pool_size"`
-	MinIdleConns      int    `yaml:"min_idle_conns" mapstructure:"min_idle_conns"`
-	MaxIdleConns      int    `yaml:"max_idle_conns" mapstructure:"max_idle_conns"`
-	MaxRetries        int    `yaml:"max_retries" mapstructure:"max_retries"`
-	DialTimeoutMs     int    `yaml:"dial_timeout_ms" mapstructure:"dial_timeout_ms"`
-	ReadTimeoutMs     int    `yaml:"read_timeout_ms" mapstructure:"read_timeout_ms"`
-	WriteTimeoutMs    int    `yaml:"write_timeout_ms" mapstructure:"write_timeout_ms"`
-	PoolTimeoutMs     int    `yaml:"pool_timeout_ms" mapstructure:"pool_timeout_ms"`
-	ConnMaxIdleTimeMs int    `yaml:"conn_max_idle_time_ms" mapstructure:"conn_max_idle_time_ms"`
 }
 
 // JWTConfig holds JWT configuration
@@ -162,7 +155,6 @@ type TimeoutsConfig struct {
 	DefaultOperationSeconds  int `yaml:"default_operation_seconds" mapstructure:"default_operation_seconds"`
 	ValidationSeconds        int `yaml:"validation_seconds" mapstructure:"validation_seconds"`
 	DatabaseQuerySeconds     int `yaml:"database_query_seconds" mapstructure:"database_query_seconds"`
-	RedisOperationSeconds    int `yaml:"redis_operation_seconds" mapstructure:"redis_operation_seconds"`
 	NatsPublishSeconds       int `yaml:"nats_publish_seconds" mapstructure:"nats_publish_seconds"`
 	ArchivalOperationSeconds int `yaml:"archival_operation_seconds" mapstructure:"archival_operation_seconds"`
 }
@@ -188,7 +180,9 @@ type NATSConfig struct {
 	ArchiverMaxDeliver         int    `yaml:"archiver_max_deliver" mapstructure:"archiver_max_deliver"`
 	ArchiverAckWaitSeconds     int    `yaml:"archiver_ack_wait_seconds" mapstructure:"archiver_ack_wait_seconds"`
 	NotificationsRetentionDays int    `yaml:"notifications_retention_days" mapstructure:"notifications_retention_days"`
+	NotificationsMaxBytes      int64  `yaml:"notifications_max_bytes" mapstructure:"notifications_max_bytes"`
 	DLQRetentionDays           int    `yaml:"dlq_retention_days" mapstructure:"dlq_retention_days"`
+	DLQMaxBytes                int64  `yaml:"dlq_max_bytes" mapstructure:"dlq_max_bytes"`
 	PoolSize                   int    `yaml:"pool_size" mapstructure:"pool_size"`
 }
 

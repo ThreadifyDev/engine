@@ -13,7 +13,6 @@ import (
 
 	gomock "github.com/golang/mock/gomock"
 	domain "github.com/threadify/engine/internal/domain"
-	validator "github.com/threadify/engine/pkg/validator"
 )
 
 // MockStepEventProcessor is a mock of StepEventProcessor interface.
@@ -382,106 +381,17 @@ func (mr *MockCacheManagerMockRecorder) SetUserRole(threadID, userID, role inter
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetUserRole", reflect.TypeOf((*MockCacheManager)(nil).SetUserRole), threadID, userID, role)
 }
 
-// MockContractGraphValidator is a mock of ContractGraphValidator interface.
-type MockContractGraphValidator struct {
-	ctrl     *gomock.Controller
-	recorder *MockContractGraphValidatorMockRecorder
-}
-
-// MockContractGraphValidatorMockRecorder is the mock recorder for MockContractGraphValidator.
-type MockContractGraphValidatorMockRecorder struct {
-	mock *MockContractGraphValidator
-}
-
-// NewMockContractGraphValidator creates a new mock instance.
-func NewMockContractGraphValidator(ctrl *gomock.Controller) *MockContractGraphValidator {
-	mock := &MockContractGraphValidator{ctrl: ctrl}
-	mock.recorder = &MockContractGraphValidatorMockRecorder{mock}
-	return mock
-}
-
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockContractGraphValidator) EXPECT() *MockContractGraphValidatorMockRecorder {
-	return m.recorder
-}
-
 // GetContractByNameAndCompany mocks base method.
-func (m *MockContractGraphValidator) GetContractByNameAndCompany(ctx context.Context, contractName, companyID string) (*domain.Contract, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetContractByNameAndCompany", ctx, contractName, companyID)
-	ret0, _ := ret[0].(*domain.Contract)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
 // GetContractByNameAndCompany indicates an expected call of GetContractByNameAndCompany.
-func (mr *MockContractGraphValidatorMockRecorder) GetContractByNameAndCompany(ctx, contractName, companyID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractByNameAndCompany", reflect.TypeOf((*MockContractGraphValidator)(nil).GetContractByNameAndCompany), ctx, contractName, companyID)
-}
-
 // GetContractGraph mocks base method.
-func (m *MockContractGraphValidator) GetContractGraph(ctx context.Context, contractName string, version int, companyID string) (*domain.ContractGraph, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetContractGraph", ctx, contractName, version, companyID)
-	ret0, _ := ret[0].(*domain.ContractGraph)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
 // GetContractGraph indicates an expected call of GetContractGraph.
-func (mr *MockContractGraphValidatorMockRecorder) GetContractGraph(ctx, contractName, version, companyID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractGraph", reflect.TypeOf((*MockContractGraphValidator)(nil).GetContractGraph), ctx, contractName, version, companyID)
-}
-
 // LoadContractGraphIntoCache mocks base method.
-func (m *MockContractGraphValidator) LoadContractGraphIntoCache(ctx context.Context, contractName string, version int, companyID string) (int, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "LoadContractGraphIntoCache", ctx, contractName, version, companyID)
-	ret0, _ := ret[0].(int)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
 // LoadContractGraphIntoCache indicates an expected call of LoadContractGraphIntoCache.
-func (mr *MockContractGraphValidatorMockRecorder) LoadContractGraphIntoCache(ctx, contractName, version, companyID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoadContractGraphIntoCache", reflect.TypeOf((*MockContractGraphValidator)(nil).LoadContractGraphIntoCache), ctx, contractName, version, companyID)
-}
-
 // ValidateStepContext mocks base method.
-func (m *MockContractGraphValidator) ValidateStepContext(ctx context.Context, stepNode domain.GraphNode, context map[string]string, threadID ...string) error {
-	m.ctrl.T.Helper()
-	args := []interface{}{ctx, stepNode, context}
-	for _, id := range threadID {
-		args = append(args, id)
-	}
-	ret := m.ctrl.Call(m, "ValidateStepContext", args...)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
 // ValidateStepContext indicates an expected call of ValidateStepContext.
-func (mr *MockContractGraphValidatorMockRecorder) ValidateStepContext(ctx, stepNode, context interface{}, threadID ...interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateStepContext", reflect.TypeOf((*MockContractGraphValidator)(nil).ValidateStepContext), append([]interface{}{ctx, stepNode, context}, threadID...)...)
-}
-
 // ValidateStepInContract mocks base method.
-func (m *MockContractGraphValidator) ValidateStepInContract(ctx context.Context, contractName string, version int, stepName string, context map[string]string, companyID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ValidateStepInContract", ctx, contractName, version, stepName, context, companyID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
 // ValidateStepInContract indicates an expected call of ValidateStepInContract.
-func (mr *MockContractGraphValidatorMockRecorder) ValidateStepInContract(ctx, contractName, version, stepName, context, companyID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateStepInContract", reflect.TypeOf((*MockContractGraphValidator)(nil).ValidateStepInContract), ctx, contractName, version, stepName, context, companyID)
-}
-
 // MockBackgroundService is a mock of BackgroundService interface.
 type MockBackgroundService struct {
 	ctrl     *gomock.Controller
@@ -533,60 +443,11 @@ func (mr *MockBackgroundServiceMockRecorder) Stop() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockBackgroundService)(nil).Stop))
 }
 
-// MockContractValidator is a mock of ContractValidator interface.
-type MockContractValidator struct {
-	ctrl     *gomock.Controller
-	recorder *MockContractValidatorMockRecorder
-}
-
-// MockContractValidatorMockRecorder is the mock recorder for MockContractValidator.
-type MockContractValidatorMockRecorder struct {
-	mock *MockContractValidator
-}
-
-// NewMockContractValidator creates a new mock instance.
-func NewMockContractValidator(ctrl *gomock.Controller) *MockContractValidator {
-	mock := &MockContractValidator{ctrl: ctrl}
-	mock.recorder = &MockContractValidatorMockRecorder{mock}
-	return mock
-}
-
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockContractValidator) EXPECT() *MockContractValidatorMockRecorder {
-	return m.recorder
-}
-
 // SerializeContract mocks base method.
-func (m *MockContractValidator) SerializeContract(contract *validator.Contract) (string, string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SerializeContract", contract)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(string)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
 // SerializeContract indicates an expected call of SerializeContract.
-func (mr *MockContractValidatorMockRecorder) SerializeContract(contract interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SerializeContract", reflect.TypeOf((*MockContractValidator)(nil).SerializeContract), contract)
-}
-
 // Validate mocks base method.
-func (m *MockContractValidator) Validate(source string) (*validator.Contract, *validator.ValidationResult) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Validate", source)
-	ret0, _ := ret[0].(*validator.Contract)
-	ret1, _ := ret[1].(*validator.ValidationResult)
-	return ret0, ret1
-}
-
 // Validate indicates an expected call of Validate.
-func (mr *MockContractValidatorMockRecorder) Validate(source interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Validate", reflect.TypeOf((*MockContractValidator)(nil).Validate), source)
-}
-
 // MockTimeoutMonitor is a mock of TimeoutMonitor interface.
 type MockTimeoutMonitor struct {
 	ctrl     *gomock.Controller
@@ -764,23 +625,6 @@ func (m *MockContractService) GetContractVersion(ctx context.Context, contractID
 func (mr *MockContractServiceMockRecorder) GetContractVersion(ctx, contractID, version, requesterID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractVersion", reflect.TypeOf((*MockContractService)(nil).GetContractVersion), ctx, contractID, version, requesterID)
-}
-
-// PreviewContract mocks base method.
-func (m *MockContractService) PreviewContract(ctx context.Context, companyID, source string) (*validator.Contract, *domain.ContractGraph, *validator.ValidationResult, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PreviewContract", ctx, companyID, source)
-	ret0, _ := ret[0].(*validator.Contract)
-	ret1, _ := ret[1].(*domain.ContractGraph)
-	ret2, _ := ret[2].(*validator.ValidationResult)
-	ret3, _ := ret[3].(error)
-	return ret0, ret1, ret2, ret3
-}
-
-// PreviewContract indicates an expected call of PreviewContract.
-func (mr *MockContractServiceMockRecorder) PreviewContract(ctx, companyID, source interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PreviewContract", reflect.TypeOf((*MockContractService)(nil).PreviewContract), ctx, companyID, source)
 }
 
 // UpdateContract mocks base method.

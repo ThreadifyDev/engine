@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '~/lib/api';
 import { getConfig } from '~/config.client';
+import { Referee } from '~/components/Mascots';
 
 export default function CLILogin() {
   const [transaction, setTransaction] = useState<{ id: string; token: string } | null>(null);
@@ -37,20 +38,25 @@ export default function CLILogin() {
     finally { setBusy(false); }
   }
 
-  return <main className="flex min-h-screen items-center justify-center bg-[#f8f8f6] px-4 py-12 text-sm">
-    <div className="w-full max-w-md space-y-5 rounded-2xl border border-stone-200 bg-white p-7 shadow-sm">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Threadify / CLI access</p>
-      <h1 className="text-2xl font-semibold tracking-tight text-stone-950">{approved ? 'CLI approved' : 'Approve Threadify CLI'}</h1>
+  return <main className="flex min-h-screen items-center justify-center bg-cream px-4 py-12 text-sm">
+    <div className="w-full max-w-md space-y-5 rounded-2xl border-[3px] border-ink bg-white p-7 shadow-md">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 space-y-4">
+          <p className="eyebrow">Threadify / CLI access</p>
+          <h1 className="text-3xl leading-tight text-ink">{approved ? 'CLI approved' : 'Approve Threadify CLI'}</h1>
+        </div>
+        <Referee className="h-24 w-auto shrink-0" />
+      </div>
       {approved ? <p>Return to your terminal. You can close this tab.</p> : <>
         <p>Allow the CLI to access <strong>{getConfig().engineUrl}</strong> as <strong>{identity || '…'}</strong> with your current permissions for up to 30 days.</p>
-        <p className="text-gray-600">Approve only if you just ran <code>threadify login</code>. Your CLI credential stays on that computer. Run <code>threadify logout</code> to revoke it.</p>
+        <p className="text-stone-700">Approve only if you just ran <code>threadify login</code>. Your CLI credential stays on that computer. Run <code>threadify logout</code> to revoke it.</p>
         {transaction && <p className="text-gray-500">Request: <code>{transaction.id.slice(0, 12)}</code></p>}
         <div className="flex gap-3">
-          <button type="button" onClick={approve} disabled={!transaction || busy} className="rounded-lg bg-stone-900 px-4 py-2.5 font-medium text-white hover:bg-stone-700 disabled:opacity-50">{busy ? 'Approving…' : 'Approve CLI login'}</button>
-          <a href="/u/dashboard" className="rounded-lg border border-stone-200 px-4 py-2.5 font-medium text-stone-700 hover:bg-stone-50">Cancel</a>
+          <button type="button" onClick={approve} disabled={!transaction || busy} className="rounded-lg bg-pitch px-4 py-2.5 font-extrabold text-ink disabled:opacity-50 border-[2.5px] border-ink shadow-sm press">{busy ? 'Approving…' : 'Approve CLI login'}</button>
+          <a href="/u/dashboard" className="rounded-lg border-2 border-ink px-4 py-2.5 font-extrabold text-ink hover:bg-stone-50 shadow-sm press">Cancel</a>
         </div>
       </>}
-      {error && <p role="alert" className="text-red-700">{error}</p>}
+      {error && <p role="alert" className="rounded-xl border-2 border-ink bg-[#FFE3E3] px-4 py-3 font-bold text-red-800">{error}</p>}
     </div>
   </main>;
 }

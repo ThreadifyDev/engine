@@ -34,27 +34,27 @@ export default function DeliveryTrendChart({ data }: { data: unknown }) {
   const indices = [...new Set([0, Math.floor((days.length - 1) / 3), Math.floor(2 * (days.length - 1) / 3), days.length - 1])];
   const active = days[Math.min(selected ?? days.length - 1, days.length - 1)];
 
-  return <figure aria-label="Completed and failed deliveries over time" className="rounded-xl border border-stone-100 bg-stone-50/50 p-4 sm:p-6">
+  return <figure aria-label="Completed and failed deliveries over time" className="rounded-xl border-2 border-ink bg-stone-50/50 p-4 sm:p-6">
     <figcaption className="flex flex-wrap items-start justify-between gap-4">
       <div><p className="text-sm font-semibold text-stone-900">Delivery outcomes over time</p><p className="mt-1 text-xs text-stone-500">{labelDate(days[0].date)} – {labelDate(days[days.length - 1].date)} · UTC</p></div>
       <div className="flex flex-wrap gap-4 text-xs">
-        <span className="flex items-center gap-2"><span aria-hidden="true" className="w-5 border-t-[3px] border-emerald-600" />Completed <strong>{completed}</strong></span>
-        <span className="flex items-center gap-2"><span aria-hidden="true" className="w-5 border-t-[3px] border-dashed border-rose-500" />Failed / cancelled <strong>{failed}</strong></span>
+        <span className="flex items-center gap-2"><span aria-hidden="true" className="w-5 border-t-[3px] border-pitch-dark" />Completed <strong>{completed}</strong></span>
+        <span className="flex items-center gap-2"><span aria-hidden="true" className="w-5 border-t-[3px] border-dashed border-[#E04848]" />Failed / cancelled <strong>{failed}</strong></span>
       </div>
     </figcaption>
     <svg viewBox="0 0 710 290" className="mt-4 w-full overflow-visible" role="img" aria-label={`Line graph: ${completed} completed and ${failed} failed or cancelled threads. X axis: UTC creation date. Y axis: thread count.`}>
-      <text x="50" y="20" fontSize="11" fill="#78716c">Threads</text>
-      {ticks.map(tick => <g key={tick}><line x1="50" x2="660" y1={y(tick)} y2={y(tick)} stroke="#e7e5e4" /><text x="36" y={y(tick) + 4} textAnchor="end" fontSize="11" fill="#78716c">{tick}</text></g>)}
-      {indices.map(i => <text key={i} x={x(i)} y="268" textAnchor={i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'} fontSize="11" fill="#78716c">{labelDate(days[i].date)}</text>)}
-      <polyline points={days.map((d, i) => `${x(i)},${y(d.completed)}`).join(' ')} fill="none" stroke="#059669" strokeWidth="3" strokeLinejoin="round" />
-      <polyline points={days.map((d, i) => `${x(i)},${y(d.failed)}`).join(' ')} fill="none" stroke="#f43f5e" strokeWidth="2.5" strokeDasharray="7 5" strokeLinejoin="round" />
+      <text x="50" y="20" fontSize="11" fill="#62607A">Threads</text>
+      {ticks.map(tick => <g key={tick}><line x1="50" x2="660" y1={y(tick)} y2={y(tick)} stroke="#F0E4CC" /><text x="36" y={y(tick) + 4} textAnchor="end" fontSize="11" fill="#62607A">{tick}</text></g>)}
+      {indices.map(i => <text key={i} x={x(i)} y="268" textAnchor={i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'} fontSize="11" fill="#62607A">{labelDate(days[i].date)}</text>)}
+      <polyline points={days.map((d, i) => `${x(i)},${y(d.completed)}`).join(' ')} fill="none" stroke="#2E7D4F" strokeWidth="3" strokeLinejoin="round" />
+      <polyline points={days.map((d, i) => `${x(i)},${y(d.failed)}`).join(' ')} fill="none" stroke="#E04848" strokeWidth="2.5" strokeDasharray="7 5" strokeLinejoin="round" />
       {days.map((d, i) => <g key={d.date} tabIndex={0} role="button" aria-label={`${labelDate(d.date)}: ${d.completed} completed, ${d.failed} failed or cancelled, ${d.total} total`} onFocus={() => setSelected(i)} onMouseEnter={() => setSelected(i)} onClick={() => setSelected(i)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelected(i); } }} className="cursor-crosshair outline-none">
         <rect x={x(i) - 610 / days.length / 2} y="32" width={610 / days.length} height="216" fill="transparent" />
-        <circle cx={x(i)} cy={y(d.completed)} r={d.completed || selected === i ? 4 : 2} fill="#059669" />
-        <circle cx={x(i)} cy={y(d.failed)} r={d.failed || selected === i ? 4 : 2} fill="white" stroke="#f43f5e" strokeWidth="1.5" />
+        <circle cx={x(i)} cy={y(d.completed)} r={d.completed || selected === i ? 4 : 2} fill="#2E7D4F" />
+        <circle cx={x(i)} cy={y(d.failed)} r={d.failed || selected === i ? 4 : 2} fill="white" stroke="#E04848" strokeWidth="1.5" />
       </g>)}
     </svg>
-    <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs tabular-nums" aria-live="polite"><span className="font-medium text-stone-700">{labelDate(active.date)}</span><span className="text-emerald-700">Completed: {active.completed}</span><span className="text-rose-600">Failed / cancelled: {active.failed}</span><span className="text-stone-500">Total: {active.total}</span></div>
+    <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-xs tabular-nums" aria-live="polite"><span className="font-medium text-stone-700">{labelDate(active.date)}</span><span className="text-emerald-700">Completed: {active.completed}</span><span className="text-rose-600">Failed / cancelled: {active.failed}</span><span className="text-stone-500">Total: {active.total}</span></div>
     <p className="mt-4 text-xs leading-5 text-stone-500">Current outcomes of {total} threads, grouped by the day they were created. Today is partial; active threads are included in totals but not in either outcome line.{failed === 0 && ' No failed or cancelled threads in this period; the dashed red line remains at zero.'}</p>
   </figure>;
 }

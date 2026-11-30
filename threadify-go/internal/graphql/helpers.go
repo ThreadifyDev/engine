@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
+	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
 // Context keys for caching
@@ -51,6 +52,31 @@ func getUserInfoFromContext(ctx context.Context) (*domain.AuthContext, error) {
 		CompanyID: companyID,
 		Role:      extractedRole,
 	}, nil
+}
+
+// requirePermission verifies the caller's roles (across app_level and api_level)
+// grant the required permission, returning a structured 403 GraphQL error otherwise.
+func (r *Resolver) requirePermission(ctx context.Context, permission string) error {
+	if r.rbac == nil {
+		return nil
+	}
+	roles, _ := ctx.Value(sharedauth.CtxRoles).([]string)
+	for _, level := range []string{"app_level", "api_level"} {
+		levelRoles := r.rbac.GetRolesByLevel(level)
+		for _, name := range roles {
+			if role, ok := levelRoles[name]; ok && r.rbac.CheckPermission(role.Permissions, permission) {
+				return nil
+			}
+		}
+	}
+	return &gqlerror.Error{
+		Message: "Insufficient permissions",
+		Extensions: map[string]any{
+			"status":   403,
+			"code":     "Insufficient permissions",
+			"required": permission,
+		},
+	}
 }
 
 // cacheAccessCheck stores an access check result in the context

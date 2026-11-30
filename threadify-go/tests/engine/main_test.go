@@ -75,7 +75,6 @@ func TestMain(m *testing.M) {
 
 	cfg, err := enginehelper.GenerateTestConfig(
 		env.Postgres.ConnectionString,
-		env.Valkey.URI,
 		env.Nats.URI,
 		supabase.URL,
 	)

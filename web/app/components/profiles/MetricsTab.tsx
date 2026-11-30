@@ -7,23 +7,23 @@ type MetricsRange = '7d' | '30d' | '90d';
 const METRIC_THEMES = {
   positive: {
     accent: 'border-t-emerald-400',
-    icon: 'bg-emerald-50 text-emerald-600 ring-emerald-100',
+    icon: 'bg-emerald-200 text-ink ring-ink ring-2 ring-inset',
   },
   negative: {
     accent: 'border-t-rose-400',
-    icon: 'bg-rose-50 text-rose-600 ring-rose-100',
+    icon: 'bg-rose-200 text-ink ring-ink ring-2 ring-inset',
   },
   warning: {
     accent: 'border-t-amber-400',
-    icon: 'bg-amber-50 text-amber-700 ring-amber-100',
+    icon: 'bg-amber-200 text-ink ring-ink ring-2 ring-inset',
   },
   activity: {
     accent: 'border-t-sky-400',
-    icon: 'bg-sky-50 text-sky-600 ring-sky-100',
+    icon: 'bg-sky-200 text-ink ring-ink ring-2 ring-inset',
   },
   neutral: {
     accent: 'border-t-violet-400',
-    icon: 'bg-violet-50 text-violet-600 ring-violet-100',
+    icon: 'bg-violet-200 text-ink ring-ink ring-2 ring-inset',
   },
 } as const;
 
@@ -48,11 +48,11 @@ function getMetricIcon(name: string) {
 
 function getStatusStyle(status: string) {
   const normalized = status.replace(/^status:\s*/i, '').toLowerCase();
-  if (/completed|success|passed/.test(normalized)) return 'border-emerald-200 bg-emerald-50 text-emerald-700';
-  if (/failed|error|critical|violated/.test(normalized)) return 'border-rose-200 bg-rose-50 text-rose-700';
-  if (/active|running|progress/.test(normalized)) return 'border-sky-200 bg-sky-50 text-sky-700';
-  if (/warning|pending|retry/.test(normalized)) return 'border-amber-200 bg-amber-50 text-amber-700';
-  return 'border-gray-200 bg-gray-50 text-gray-600';
+  if (/completed|success|passed/.test(normalized)) return 'border-ink bg-emerald-200 text-ink';
+  if (/failed|error|critical|violated/.test(normalized)) return 'border-ink bg-rose-200 text-ink';
+  if (/active|running|progress/.test(normalized)) return 'border-ink bg-sky-200 text-ink';
+  if (/warning|pending|retry/.test(normalized)) return 'border-ink bg-amber-200 text-ink';
+  return 'border-ink bg-stone-100 text-ink';
 }
 
 function humanizeLabel(value: string) {
@@ -175,7 +175,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
   return (
     <div className="min-w-0 space-y-5 sm:space-y-6">
       {/* Range selector & Notice */}
-      <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-gray-50/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+      <div className="flex flex-col gap-3 rounded-xl border-2 border-ink bg-gray-50/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
         <div className="grid grid-cols-3 rounded-lg bg-gray-200/70 p-1 sm:inline-grid">
           {(['7d', '30d', '90d'] as MetricsRange[]).map(r => (
             <button
@@ -183,7 +183,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
               onClick={() => setRange(r)}
               className={`min-w-0 rounded-md px-4 py-1.5 text-sm font-semibold transition-all ${
                 range === r
-                  ? 'bg-white text-gray-950 shadow-sm ring-1 ring-black/5'
+                  ? 'bg-sun text-ink shadow-sm ring-2 ring-ink'
                   : 'text-gray-500 hover:text-gray-900'
               }`}
             >
@@ -198,19 +198,19 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
       </div>
 
       {isLoading && (
-        <div className="bg-white border border-gray-200 rounded-lg p-12 text-center text-gray-500 flex items-center justify-center gap-2">
+        <div className="bg-white border-2 border-ink rounded-lg p-12 text-center text-gray-500 flex items-center justify-center gap-2">
           <Activity className="w-5 h-5 animate-pulse" /> Loading metrics…
         </div>
       )}
 
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-6 text-red-600 text-sm">
+        <div className="bg-red-50 border-2 border-ink rounded-lg p-6 text-red-600 text-sm">
           {error}
         </div>
       )}
 
       {!isLoading && !error && data === null && !hasMetricsConfig && (
-        <div className="bg-white border border-gray-200 rounded-lg p-12 text-center flex flex-col items-center">
+        <div className="bg-white border-2 border-ink rounded-lg p-12 text-center flex flex-col items-center">
           <BarChart2 className="w-12 h-12 text-gray-300 mb-3" />
           <h3 className="text-base font-medium text-gray-900">No metrics configured</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm">
@@ -220,7 +220,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
       )}
 
       {!isLoading && !error && data === null && hasMetricsConfig && (
-        <div className="bg-white border border-gray-200 rounded-lg p-12 text-center flex flex-col items-center">
+        <div className="bg-white border-2 border-ink rounded-lg p-12 text-center flex flex-col items-center">
           <Activity className="w-12 h-12 text-gray-300 mb-3" />
           <h3 className="text-base font-medium text-gray-900">No data available yet</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm">
@@ -244,7 +244,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
             return (
               <article
                 key={tagline}
-                className={`flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200 border-t-[3px] bg-white shadow-sm transition-shadow hover:shadow-md ${theme.accent}`}
+                className={`flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border-[3px] border-ink border-t-[3px] bg-white shadow-md transition-shadow hover:shadow-md ${theme.accent}`}
               >
                 <div className="flex min-h-[64px] items-center gap-3 border-b border-gray-100 bg-gray-50/60 px-4 py-3 sm:px-5">
                   <div className={`flex h-9 w-9 flex-none items-center justify-center rounded-lg ring-1 ${theme.icon}`}>
@@ -273,7 +273,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
                             )}
                             <dl className="grid grid-cols-2 gap-2 sm:[grid-template-columns:repeat(auto-fit,minmax(110px,1fr))]">
                               {scalarItems.map(item => (
-                                <div key={item.metricName} className="min-w-0 rounded-xl border border-gray-100 bg-gray-50/70 p-3">
+                                <div key={item.metricName} className="min-w-0 rounded-xl border-2 border-ink bg-gray-50/70 p-3">
                                   <dt className="break-words text-[10px] font-semibold uppercase leading-4 tracking-wide text-gray-500">
                                     {humanizeLabel(item.header)}
                                   </dt>
@@ -299,7 +299,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
                           const displayData = Array.isArray(item.result) ? (isExpanded ? item.result : item.result.slice(0, 5)) : item.result;
 
                           return (
-                          <section key={tableKey} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white">
+                          <section key={tableKey} className="flex min-w-0 flex-col overflow-hidden rounded-xl border-2 border-ink bg-white">
                             {(item.header.toUpperCase() !== tagline.toUpperCase() || status !== 'General') && (
                               <div className="flex min-w-0 items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/60 px-3 py-2.5">
                                 {item.header.toUpperCase() !== tagline.toUpperCase() && (
@@ -323,7 +323,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
                                   <>
                                     <div className="space-y-2 sm:hidden">
                                       {displayData.map((row: any, rowIndex: number) => (
-                                        <dl key={rowIndex} className="divide-y divide-gray-100 rounded-lg border border-gray-100 bg-gray-50/50 px-3">
+                                        <dl key={rowIndex} className="divide-y divide-gray-100 rounded-lg border-2 border-ink bg-gray-50/50 px-3">
                                           {Object.entries(row).map(([column, value]) => (
                                             <div key={column} className="flex min-w-0 items-start justify-between gap-4 py-2">
                                               <dt className="min-w-0 break-words text-[10px] font-semibold uppercase leading-4 tracking-wide text-gray-500">
@@ -365,7 +365,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
                                       <button
                                         type="button"
                                         onClick={() => toggleTable(tableKey)}
-                                        className="mt-3 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-900"
+                                        className="mt-3 w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-xs font-extrabold text-ink transition-colors hover:bg-gray-50 hover:text-gray-900 shadow-sm press"
                                       >
                                         {isExpanded ? 'Show less' : `Show ${item.result.length - 5} more`}
                                       </button>

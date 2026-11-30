@@ -6,17 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
 )
 
 // maxConcurrentMetricQueries limits the number of metric SQL queries that can
 // execute simultaneously, preventing connection-pool exhaustion under load.
 const maxConcurrentMetricQueries = 10
+
+type cachedMetricEntry struct {
+	data      []byte
+	expiresAt time.Time
+}
 
 type MetricsTemplate struct {
 	ID          string
@@ -28,18 +33,19 @@ type MetricsTemplate struct {
 }
 
 type MetricsRepository struct {
-	db           *pgxpool.Pool
-	valkeyClient domain.ValkeyClient
-	logger       *zap.Logger
-	sem          chan struct{} // concurrency limiter for metric queries
+	db      *pgxpool.Pool
+	logger  *zap.Logger
+	sem     chan struct{} // concurrency limiter for metric queries
+	cacheMu sync.Mutex
+	cache   map[string]map[string]cachedMetricEntry
 }
 
-func NewMetricsRepository(db *pgxpool.Pool, valkeyClient domain.ValkeyClient, logger *zap.Logger) *MetricsRepository {
+func NewMetricsRepository(db *pgxpool.Pool, logger *zap.Logger) *MetricsRepository {
 	return &MetricsRepository{
-		db:           db,
-		valkeyClient: valkeyClient,
-		logger:       logger,
-		sem:          make(chan struct{}, maxConcurrentMetricQueries),
+		db:     db,
+		logger: logger,
+		sem:    make(chan struct{}, maxConcurrentMetricQueries),
+		cache:  make(map[string]map[string]cachedMetricEntry),
 	}
 }
 
@@ -239,21 +245,23 @@ func (r *MetricsRepository) EvaluateEntityMetric(
 	return results, nil
 }
 
-func (r *MetricsRepository) GetCachedEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string) (map[string]any, bool) {
-	if r.valkeyClient == nil {
-		return nil, false
-	}
-
-	hashKey := "entity_metrics:" + profileID
+func (r *MetricsRepository) GetCachedEntityMetrics(_ context.Context, profileID, rangeVal, configVersion string) (map[string]any, bool) {
 	fieldKey := rangeVal + ":" + configVersion
 
-	cachedData, err := r.valkeyClient.HGet(ctx, hashKey, fieldKey)
-	if err != nil || cachedData == "" {
+	r.cacheMu.Lock()
+	profileCache := r.cache[profileID]
+	entry, ok := profileCache[fieldKey]
+	if ok && time.Now().After(entry.expiresAt) {
+		delete(profileCache, fieldKey)
+		ok = false
+	}
+	r.cacheMu.Unlock()
+	if !ok || len(entry.data) == 0 {
 		return nil, false
 	}
 
 	var cachedMap map[string]any
-	if err := json.Unmarshal([]byte(cachedData), &cachedMap); err != nil {
+	if err := json.Unmarshal(entry.data, &cachedMap); err != nil {
 		r.logger.Warn("failed to unmarshal cached entity metrics",
 			zap.String("profileID", profileID),
 			zap.String("range", rangeVal),
@@ -265,11 +273,7 @@ func (r *MetricsRepository) GetCachedEntityMetrics(ctx context.Context, profileI
 	return cachedMap, true
 }
 
-func (r *MetricsRepository) CacheEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string, metrics map[string]any) {
-	if r.valkeyClient == nil {
-		return
-	}
-
+func (r *MetricsRepository) CacheEntityMetrics(_ context.Context, profileID, rangeVal, configVersion string, metrics map[string]any) {
 	resultBytes, err := json.Marshal(metrics)
 	if err != nil {
 		r.logger.Warn("failed to marshal entity metrics for caching",
@@ -280,29 +284,27 @@ func (r *MetricsRepository) CacheEntityMetrics(ctx context.Context, profileID, r
 		return
 	}
 
-	hashKey := "entity_metrics:" + profileID
 	fieldKey := rangeVal + ":" + configVersion
-
-	if err := r.valkeyClient.HSet(ctx, hashKey, fieldKey, string(resultBytes)); err != nil {
-		r.logger.Warn("failed to cache entity metrics",
-			zap.String("profileID", profileID),
-			zap.String("range", rangeVal),
-			zap.Error(err),
-		)
-	} else {
-		// Set an expiration on the whole hash as a fallback TTL
-		_ = r.valkeyClient.Expire(ctx, hashKey, 30*time.Minute)
+	r.cacheMu.Lock()
+	if r.cache == nil {
+		r.cache = make(map[string]map[string]cachedMetricEntry)
 	}
+	if r.cache[profileID] == nil {
+		r.cache[profileID] = make(map[string]cachedMetricEntry)
+	}
+	r.cache[profileID][fieldKey] = cachedMetricEntry{
+		data:      resultBytes,
+		expiresAt: time.Now().Add(30 * time.Minute),
+	}
+	r.cacheMu.Unlock()
 }
 
 // InvalidateEntityMetrics immediately deletes all cached metrics for a profile
-func (r *MetricsRepository) InvalidateEntityMetrics(ctx context.Context, profileID string) error {
-	if r.valkeyClient == nil {
-		return nil
-	}
-
-	hashKey := "entity_metrics:" + profileID
-	return r.valkeyClient.Del(ctx, hashKey)
+func (r *MetricsRepository) InvalidateEntityMetrics(_ context.Context, profileID string) error {
+	r.cacheMu.Lock()
+	delete(r.cache, profileID)
+	r.cacheMu.Unlock()
+	return nil
 }
 
 // ValidateTemplateSQL runs EXPLAIN on the template SQL with dummy parameters

@@ -60,7 +60,7 @@ export function StepHistoryContent({
                 return (
                   <div
                     key={idx}
-                    className="border border-gray-200 rounded-lg overflow-hidden"
+                    className="border-2 border-ink rounded-lg overflow-hidden"
                   >
                     {/* Accordion Header */}
                     <button
@@ -73,8 +73,8 @@ export function StepHistoryContent({
                             Attempt {item.attempt}
                           </span>
                           <span className={`text-xs px-1.5 py-0.5 rounded-full ${
-                            item.status === 'success' ? 'bg-green-100 text-green-700' :
-                            item.status === 'failed' ? 'bg-red-100 text-red-700' :
+                            item.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
+                            item.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
                             'bg-gray-100 text-gray-700'
                           }`}>
                             {item.status}
@@ -82,7 +82,7 @@ export function StepHistoryContent({
                           {(() => {
                             const executionTime = calculateExecutionTime(item.startedAt, item.finishedAt);
                             return executionTime ? (
-                              <span className="text-xs px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700">
+                              <span className="text-xs px-1.5 py-0.5 rounded-full bg-blue-200 text-ink ring-2 ring-inset ring-ink">
                                 {executionTime}
                               </span>
                             ) : null;
@@ -120,7 +120,7 @@ export function StepHistoryContent({
                         {item.context && (
                           <div>
                             <div className="text-xs font-medium text-gray-500 mb-1">Context</div>
-                            <pre className="text-xs bg-gray-50 p-2 rounded border border-gray-200 overflow-x-auto font-mono">
+                            <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono">
                               {(() => {
                                 try {
                                   const parsed = JSON.parse(item.context);
@@ -166,7 +166,7 @@ export function StepHistoryContent({
                                         <div className="space-y-2">
                                           <p>{parsed.message}</p>
                                           {Object.keys(parsed).length > 1 && (
-                                            <pre className="text-xs bg-gray-50 p-2 rounded border border-gray-200 overflow-x-auto font-mono mt-2">
+                                            <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono mt-2">
                                               {JSON.stringify(parsed, null, 2)}
                                             </pre>
                                           )}
@@ -174,7 +174,7 @@ export function StepHistoryContent({
                                       );
                                     } else {
                                       return (
-                                        <pre className="text-xs bg-gray-50 p-2 rounded border border-gray-200 overflow-x-auto font-mono">
+                                        <pre className="text-xs bg-gray-50 p-2 rounded border-2 border-ink overflow-x-auto font-mono">
                                           {JSON.stringify(parsed, null, 2)}
                                         </pre>
                                       );

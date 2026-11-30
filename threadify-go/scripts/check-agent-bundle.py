@@ -6,14 +6,14 @@ from pathlib import Path
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PLATFORMS = {"linux/amd64", "darwin/arm64", "windows/amd64"}
+PLATFORMS = {"linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"}
 
 
 def check(root=ROOT):
     assets = root / "internal/agentbundle/assets"
     manifest = json.loads((assets / "runtimes.json").read_text())
     if set(manifest) != PLATFORMS:
-        raise ValueError("agent release requires pinned runtimes for Linux AMD64, macOS ARM64 and Windows AMD64")
+        raise ValueError("agent release requires pinned runtimes for Linux AMD64, Linux ARM64, macOS ARM64 and Windows AMD64")
     for platform, entry in manifest.items():
         name = f"runtime-{platform.replace('/', '-')}.tar.gz"
         python = "python/python.exe" if platform.startswith("windows/") else "python/bin/python3.12"
@@ -29,7 +29,7 @@ def check(root=ROOT):
         files = {member.name.removeprefix("./") for member in archive.getmembers() if member.isfile()}
         if not {"harnest-manifest.json", "launch.py"}.issubset(files):
             raise ValueError("compiled agent is missing required entry points")
-    print("Agent artifact and all three pinned runtime archives verified")
+    print("Agent artifact and all four pinned runtime archives verified")
 
 
 if __name__ == "__main__":

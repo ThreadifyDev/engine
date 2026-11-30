@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"threadify-go/shared/ingestion"
+	"threadify-go/shared/rbac"
 
 	"github.com/gin-gonic/gin"
 	collecttracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -83,6 +84,16 @@ func (h *OTLPTraceHandler) HandleTraces(c *gin.Context) {
 	if err != nil || userInfo == nil || userInfo.OwnerID == "" || userInfo.CompanyID == "" {
 		h.writeStatus(c, http.StatusUnauthorized, codes.Unauthenticated, "invalid API key")
 		return
+	}
+	roles := userInfo.Roles
+	if len(roles) == 0 && userInfo.Role != "" {
+		roles = []string{userInfo.Role}
+	}
+	if len(roles) > 0 {
+		if loader := rbac.DefaultEmbeddedLoader(); loader != nil && !loader.HasPermission(roles, "thread.write") {
+			h.writeStatus(c, http.StatusForbidden, codes.PermissionDenied, "insufficient permissions: thread.write required")
+			return
+		}
 	}
 	account, err := h.plan.CheckBalancePositive(c.Request.Context(), userInfo.CompanyID)
 	if err != nil {

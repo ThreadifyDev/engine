@@ -3,12 +3,10 @@ package retention
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
 
@@ -18,7 +16,6 @@ const batchSize = 100
 // retention period disables deletion and preserves historical data indefinitely.
 type Cleaner struct {
 	pool      *pgxpool.Pool
-	cache     *redis.Client
 	companyID string
 	logger    *zap.Logger
 	stop      chan struct{}
@@ -29,12 +26,12 @@ type Cleaner struct {
 	stopOnce  sync.Once
 }
 
-func NewCleaner(pool *pgxpool.Pool, cache *redis.Client, companyID string, logger *zap.Logger) *Cleaner {
+func NewCleaner(pool *pgxpool.Pool, companyID string, logger *zap.Logger) *Cleaner {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Cleaner{pool: pool, cache: cache, companyID: companyID, logger: logger, stop: make(chan struct{}), done: make(chan struct{}), ctx: ctx, cancel: cancel}
+	return &Cleaner{pool: pool, companyID: companyID, logger: logger, stop: make(chan struct{}), done: make(chan struct{}), ctx: ctx, cancel: cancel}
 }
 
 func (c *Cleaner) Start() {
@@ -85,10 +82,9 @@ func (c *Cleaner) run() {
 	}
 }
 
-// Sweep removes at most one batch. Valkey keys are removed before PostgreSQL
-// commits; on a failure the database remains available as the source of truth.
+// Sweep removes at most one batch of expired terminal threads and their dependent rows.
 func (c *Cleaner) Sweep(ctx context.Context, now time.Time) (int, error) {
-	if c.pool == nil || c.cache == nil || c.companyID == "" {
+	if c.pool == nil || c.companyID == "" {
 		return 0, fmt.Errorf("invalid thread retention configuration")
 	}
 	var days int
@@ -135,9 +131,6 @@ func (c *Cleaner) Sweep(ctx context.Context, now time.Time) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	if err := c.purgeCache(ctx, ids); err != nil {
-		return 0, fmt.Errorf("purge retained thread cache: %w", err)
-	}
 	_, err = tx.Exec(ctx, `INSERT INTO thread_retention_tombstones(thread_id,company_id)
 		SELECT unnest($1::text[]),$2 ON CONFLICT(thread_id) DO NOTHING`, ids, c.companyID)
 	if err != nil {
@@ -155,46 +148,4 @@ func (c *Cleaner) Sweep(ctx context.Context, now time.Time) (int, error) {
 		return 0, fmt.Errorf("commit thread retention sweep: %w", err)
 	}
 	return len(ids), nil
-}
-
-func (c *Cleaner) purgeCache(ctx context.Context, ids []string) error {
-	wanted := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		wanted[id] = true
-	}
-	var cursor uint64
-	remove := make(map[string]bool)
-	for {
-		keys, next, err := c.cache.Scan(ctx, cursor, "thread:*", 1000).Result()
-		if err != nil {
-			return err
-		}
-		for _, key := range keys {
-			id, _, ok := strings.Cut(strings.TrimPrefix(key, "thread:"), ":")
-			if !ok {
-				id = strings.TrimPrefix(key, "thread:")
-			}
-			if wanted[id] {
-				remove[key] = true
-			}
-		}
-		cursor = next
-		if cursor == 0 {
-			break
-		}
-	}
-	keys := make([]string, 0, len(remove))
-	for key := range remove {
-		keys = append(keys, key)
-		if len(keys) == 500 {
-			if err := c.cache.Unlink(ctx, keys...).Err(); err != nil {
-				return err
-			}
-			keys = keys[:0]
-		}
-	}
-	if len(keys) > 0 {
-		return c.cache.Unlink(ctx, keys...).Err()
-	}
-	return nil
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,84 +199,68 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 			contractIDs[name] = result["contract"].(map[string]any)["id"].(string)
 		}
 		moduleName := prefix + "_first_half"
-		createContract(moduleName, fmt.Sprintf(`Feature: %s
-Version: 1
-
-Background:
-  Given the thread must finish within "1h"
-  And threads lock to this version
-
-Rule: Receive order
-  When step "order_received" is submitted
-  Then owner must be "orders"
-  And this step is an entry point
-
-Rule: Reserve inventory
-  When step "inventory_reserved" is submitted
-  Then owner must be "warehouse"
-  And step "order_received" must have succeeded
-  And this step is terminal
+		createContract(moduleName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Reserve after order", {
+    on: "inventory_reserved",
+    check({ thread, violate }) {
+      if (!thread.succeeded("order_received")) violate("order_received must succeed first");
+    },
+  }),
+]);
 `, moduleName))
-		createContract(sequentialName, fmt.Sprintf(`Feature: %s
-Version: 1
-Include: %s:1
-
-Rule: Request dispatch
-  When step "dispatch_requested" is submitted
-  Then owner must be "orders"
-  And step "inventory_reserved" must have succeeded
-
-Rule: Dispatch order
-  When step "dispatched" is submitted
-  Then owner must be "warehouse"
-  And step "dispatch_requested" must have succeeded
-  And this step is terminal
-`, sequentialName, moduleName))
-		createContract(contextName, fmt.Sprintf(`Feature: %s
-Version: 1
-
-Rule: Record shipment
-  When step "order_shipped" is submitted
-  Then owner must be "carrier"
-  And content "tracking_number" must be present
-  And content "carrier_code" is optional
-  And this step is an entry point
+		createContract(sequentialName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Request dispatch after reserve", {
+    on: "dispatch_requested",
+    check({ thread, violate }) {
+      if (!thread.succeeded("inventory_reserved")) violate("inventory_reserved must succeed first");
+    },
+  }),
+  buildRule("Dispatch after request", {
+    on: "dispatched",
+    check({ thread, violate }) {
+      if (!thread.succeeded("dispatch_requested")) violate("dispatch_requested must succeed first");
+    },
+  }),
+]);
+`, sequentialName))
+		createContract(contextName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Record shipment", {
+    on: "order_shipped",
+    check({ step, violate }) {
+      if (!step.context.tracking_number) violate("tracking_number is required");
+    },
+  }),
+]);
 `, contextName))
 		var parallel strings.Builder
-		fmt.Fprintf(&parallel, `Feature: %s
-Version: 1
-
-Background:
-  Given the thread must finish within "1h"
-  And threads lock to this version
-
-Rule: Receive order
-  When step "order_received" is submitted
-  Then owner must be "orders"
-  And this step is an entry point
+		fmt.Fprintf(&parallel, `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
 `, parallelName)
 		branches := make([]string, 0, 8)
-		for i, role := range []string{"orders", "warehouse"} {
+		for i := 0; i < 2; i++ {
 			for j := 0; j < 4; j++ {
 				step := fmt.Sprintf("system_%d_operation_%d", i, j)
 				branches = append(branches, step)
-				fmt.Fprintf(&parallel, `
-Rule: Complete %s
-  When step "%s" is submitted
-  Then owner must be "%s"
-  And step "order_received" must have succeeded
-`, step, step, role)
+				fmt.Fprintf(&parallel, `  buildRule("Complete %s", {
+    on: %q,
+    check({ thread, violate }) {
+      if (!thread.succeeded("order_received")) violate("order_received must succeed first");
+    },
+  }),
+`, step, step)
 			}
 		}
-		parallel.WriteString(`
-Rule: Dispatch order
-  When step "dispatched" is submitted
-  Then owner must be "warehouse"
+		parallel.WriteString(`  buildRule("Dispatch order", {
+    on: "dispatched",
+    check({ thread, violate }) {
 `)
 		for _, step := range branches {
-			fmt.Fprintf(&parallel, "  And step %q must have succeeded\n", step)
+			fmt.Fprintf(&parallel, "      if (!thread.succeeded(%q)) violate(%q);\n", step, step+" must succeed first")
 		}
-		parallel.WriteString("  And this step is terminal\n")
+		parallel.WriteString("    },\n  }),\n]);\n")
 		createContract(parallelName, parallel.String())
 	}
 	event := func(id, step string) map[string]any {
@@ -460,19 +443,6 @@ Rule: Dispatch order
 			var archivedContext map[string]string
 			require.NoError(t, json.Unmarshal(archived, &archivedContext))
 			require.Equal(t, expected, archivedContext)
-			options, err := redis.ParseURL(v.GetString("redis.url"))
-			require.NoError(t, err)
-			cache := redis.NewClient(options)
-			defer cache.Close()
-			raw, err := cache.HGet(ctx, "thread:"+id+":successful_contexts", "order_shipped").Result()
-			require.NoError(t, err)
-			var snapshot struct {
-				Context string `json:"context"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(raw), &snapshot))
-			var hotContext map[string]string
-			require.NoError(t, json.Unmarshal([]byte(snapshot.Context), &hotContext))
-			require.Equal(t, expected, hotContext)
 			poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", 1, id)
 			var auditContextRaw string
 			var auditMetadata []byte
@@ -503,17 +473,6 @@ Rule: Dispatch order
 			var latestContext []byte
 			require.NoError(t, pool.QueryRow(ctx, "SELECT latest_context FROM thread_step_states WHERE thread_id=$1 AND step_name='order_received'", id).Scan(&latestContext))
 			require.JSONEq(t, `{}`, string(latestContext))
-			options, err := redis.ParseURL(v.GetString("redis.url"))
-			require.NoError(t, err)
-			cache := redis.NewClient(options)
-			defer cache.Close()
-			raw, err := cache.HGet(ctx, "thread:"+id+":successful_contexts", "order_received").Result()
-			require.NoError(t, err)
-			var snapshot struct {
-				Context string `json:"context"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(raw), &snapshot))
-			require.JSONEq(t, `{}`, snapshot.Context)
 			poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", 1, id)
 			var metadata []byte
 			require.NoError(t, pool.QueryRow(ctx, "SELECT metadata FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", id).Scan(&metadata))
@@ -522,24 +481,6 @@ Rule: Dispatch order
 			}
 			require.NoError(t, json.Unmarshal(metadata, &audit))
 			require.Equal(t, provided, audit.UnregisteredContext)
-		})
-		t.Run("missing_live_state_fails_closed", func(t *testing.T) {
-			owner, participant := connect(t, systems[0]), connect(t, systems[1])
-			start := send(t, owner, map[string]any{"action": "startThread", "contractName": sequentialName, "role": "orders"})
-			require.Equal(t, "success", start["status"], start)
-			id := start["threadId"].(string)
-			require.Equal(t, "success", send(t, owner, event(id, "order_received"))["status"])
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='order_received' AND status='success'", 1, id)
-			options, err := redis.ParseURL(v.GetString("redis.url"))
-			require.NoError(t, err)
-			cache := redis.NewClient(options)
-			defer cache.Close()
-			require.NoError(t, cache.Del(ctx, "thread:"+id+":meta").Err())
-			joined := send(t, participant, map[string]any{"action": "joinThread", "threadId": id, "role": "warehouse"})
-			require.Equal(t, "success", joined["status"], joined)
-			decision := send(t, participant, map[string]any{"action": "waitFor", "threadId": id, "stepName": "inventory_reserved", "invocationId": uuid.NewString()})
-			require.Equal(t, "unavailable", decision["decision"], decision)
-			require.Equal(t, "Live thread state is unavailable", decision["message"])
 		})
 	}
 	if !t.Failed() {

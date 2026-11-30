@@ -1,38 +1,16 @@
 import { TabBar } from '~/components/TabBar';
-import { useParams, useNavigate } from 'react-router';
+import { useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { graphqlClient, type Thread, type StepStateInfo, type ValidationResultInfo, type StepHistory, type ThreadNotification, type NotificationSummary } from '~/lib/graphql';
+import { graphqlClient, type Thread, type StepStateInfo, type ThreadNotification } from '~/lib/graphql';
 import { getConfig } from '~/config.client';
 
-import { formatDistanceToNow } from 'date-fns';
 import {
-  CheckCircle2,
-  XCircle,
-  Clock,
   AlertTriangle,
-  Calendar,
-  Hash,
-  Code,
   ChevronRight,
   Users,
-  Filter,
-  ChevronDown,
-  ChevronUp,
-  Building2,
-  User,
-  ExternalLink,
-  Copy,
-  Check,
-  Loader2,
-  Shield,
-  ShieldAlert,
-  Info,
-  X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import AppLayout from '~/components/AppLayout';
-import ThreadGraphView from '~/components/ThreadGraphView';
-import ThreadTimelineView from '~/components/ThreadTimelineView';
 import GanttTimelineView from '~/components/GanttTimelineView';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
@@ -41,30 +19,14 @@ import { ValidationResultsView } from '~/components/thread/ValidationResultsView
 import { ParticipantsView } from '~/components/thread/ParticipantsView';
 import { StepHistoryContent } from '~/components/thread/StepHistoryContent';
 import { SubStateSidebar } from '~/components/thread/SubStateSidebar';
-import { CompactStepTimeline } from '~/components/thread/StepTimeline';
 import { StepValidationResultsView } from '~/components/thread/StepValidationResultsView';
 import { NotificationDetailView } from '~/components/thread/NotificationDetailView';
 
-type TabType = 'timeline' | 'graph' | 'gantt';
+type TabType = 'timeline' | 'gantt';
 type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' | 'step-violations' | null;
-
-// Helper function to calculate execution time from startedAt and finishedAt
-function calculateExecutionTime(startedAt?: string, finishedAt?: string): string | null {
-  if (!startedAt || !finishedAt) return null;
-  
-  const start = new Date(startedAt).getTime();
-  const end = new Date(finishedAt).getTime();
-  const durationMs = end - start;
-  
-  if (durationMs < 0) return null;
-  if (durationMs < 1000) return `${durationMs}ms`;
-  if (durationMs < 60000) return `${(durationMs / 1000).toFixed(2)}s`;
-  return `${(durationMs / 60000).toFixed(2)}m`;
-}
 
 export default function ThreadDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [liveConnected, setLiveConnected] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('timeline');
@@ -271,8 +233,8 @@ export default function ThreadDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+      <div role="status" className="flex items-center justify-center min-h-screen bg-cream">
+        <div className="animate-spin rounded-full h-12 w-12 border-4 border-ink/15 border-t-ink"><span className="sr-only">Loading thread</span></div>
       </div>
     );
   }
@@ -280,7 +242,7 @@ export default function ThreadDetailPage() {
   if (error && !thread) {
     return (
       <div className="flex items-center justify-center min-h-screen">
-        <div className="bg-red-50 border border-red-200 rounded-lg p-6 max-w-md">
+        <div className="bg-red-50 border-2 border-ink rounded-lg p-6 max-w-md">
           <h2 className="text-red-800 font-semibold mb-2">Error loading thread</h2>
           <p className="text-red-600">{(error as Error).message}</p>
         </div>
@@ -304,7 +266,7 @@ export default function ThreadDetailPage() {
           
           {/* Tabs */}
           <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border border-stone-200 bg-white shadow-sm" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border-2 border-ink bg-white shadow-sm" />
             <TabBar label="Thread view" value={activeTab} onChange={setActiveTab} panelId="thread-panel" surface={false} className="relative w-full p-1.5 sm:flex-1"
               items={[{value:'timeline',label:'Timeline'}]} />
 
@@ -333,13 +295,13 @@ export default function ThreadDetailPage() {
                   <AlertTriangle className="w-4 h-4" />
                   Contract Validations
                   {thread.notificationSummary && (thread.notificationSummary.hasCritical || thread.notificationSummary.hasWarnings) && (
-                    <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-100 text-red-700">
+                    <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-200 text-ink ring-2 ring-inset ring-ink">
                       {thread.notificationSummary.criticalCount + thread.notificationSummary.warningCount}
                     </span>
                   )}
                 </button>
                 {!thread.contractName && (
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-gray-900 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-ink text-cream text-xs font-bold rounded-lg border-2 border-ink shadow-[3px_3px_0_0_#FFC83D] opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
                     Thread is not attached to a contract
                     <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-900"></div>
                   </div>
@@ -380,29 +342,6 @@ export default function ThreadDetailPage() {
                   setSidebarView('step');
                 }}
               />
-            )}
-            
-            {activeTab === 'graph' && thread.contractName && (
-              <ThreadGraphView 
-                steps={thread.steps || []}
-                contractName={thread.contractName}
-                contractVersion={thread.contractVersion}
-                onNodeClick={(step: StepStateInfo) => {
-                  setSelectedStep(step);
-                  setSidebarView('step');
-                }}
-              />
-            )}
-            
-            {activeTab === 'graph' && !thread.contractName && (
-              <div className="flex items-center justify-center h-96 text-gray-500 border-2 border-gray-200 rounded-lg bg-gray-50">
-                <div className="text-center max-w-md">
-                  <p className="text-lg font-medium mb-2">Graph view is only available for threads with contracts</p>
-                  <p className="text-sm text-gray-400">
-                    Contracts define the flow structure that powers the graph visualization.
-                  </p>
-                </div>
-              </div>
             )}
           </div>
         </div>

@@ -36,156 +36,55 @@ type testContractResponse struct {
 }
 
 const (
-	initialSource = `Feature: integration_test_engine
-Version: 1
-Description: Integration test contract
-
-Background:
-  Given the thread must finish within "1h"
-  And multiple terminal steps are allowed
-  And multiple terminal severity is "minor"
-  And threads lock to this version
-
-Rule: Place an order
-  When step "order_placed" is submitted
-  Then owner must be "merchant"
-  And step type is "managed"
-  And this step must finish within "5m"
-  And content "order_id" must be present
-  And content "customer_id" must be present
-  And content "notes" is optional
-  And this step is an entry point
-  And next step must be one of "payment_validation"
-  And the next step must start within "2m"
-  And this step may be retried at most 3 times
-
-Rule: Validate payment
-  When step "payment_validation" is submitted
-  Then owner must be "payment_processor"
-  And step type is "external"
-  And this step must finish within "30s"
-  And content "payment_method" must be present
-  And content "amount" must be present
-  And next step must be one of "payment_validated", "order_cancelled"
-  And the next step must start within "30s"
-  And this step may be retried at most 3 times
-
-Rule: Confirm payment
-  When step "payment_validated" is submitted
-  Then owner must be "payment_processor"
-  And step type is "managed"
-  And this step is terminal
-
-Rule: Cancel order
-  When step "order_cancelled" is submitted
-  Then owner must be "merchant"
-  And step type is "managed"
-  And content "cancellation_reason" must be present
-  And this step is terminal
-`
-	updatedSource = `Feature: integration_test_engine
-Version: 2
-Description: Updated integration test contract
-
-Background:
-  Given the thread must finish within "72h"
-  And multiple terminal steps are allowed
-  And multiple terminal severity is "major"
-  And threads lock to this version
-
-Rule: Place an order
-  When step "order_placed" is submitted
-  Then owner must be "merchant"
-  And step type is "managed"
-  And this step must finish within "5m"
-  And content "order_id" must be present
-  And content "customer_id" must be present
-  And content "notes" is optional
-  And this step is an entry point
-  And next step must be one of "payment_validation"
-  And the next step must start within "2m"
-  And this step may be retried at most 3 times
-
-Rule: Validate payment
-  When step "payment_validation" is submitted
-  Then owner must be "payment_processor"
-  And step type is "external"
-  And this step must finish within "30s"
-  And content "payment_method" must be present
-  And content "amount" must be present
-  And next step must be one of "payment_validated", "order_cancelled"
-  And the next step must start within "30s"
-  And this step may be retried at most 3 times
-
-Rule: Confirm payment
-  When step "payment_validated" is submitted
-  Then owner must be "payment_processor"
-  And step type is "managed"
-  And next step must be one of "shipped"
-  And the next step must start within "5m"
-
-Rule: Cancel order
-  When step "order_cancelled" is submitted
-  Then owner must be "merchant"
-  And step type is "managed"
-  And content "cancellation_reason" must be present
-  And this step is terminal
-
-Rule: Ship order
-  When step "shipped" is submitted
-  Then owner must be "logistics_carrier"
-  And step type is "managed"
-  And this step must finish within "24h"
-  And content "tracking_number" must be present
-  And content "carrier_name" must be present
-  And content "estimated_delivery" is optional
-  And next step must be one of "delivered"
-  And the next step must start within "72h"
-
-Rule: Deliver order
-  When step "delivered" is submitted
-  Then owner must be "logistics_carrier"
-  And step type is "managed"
-  And content "delivery_timestamp" must be present
-  And this step is terminal
-`
-	invalidSource = `Feature: broken_contract
-Rule: Missing step declaration
-  Then owner must be "broken"
-`
+	initialSource = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("integration_test_engine", [
+  buildRule("Place an order", {
+    description: "Order must include order_id and customer_id",
+    on: "order_placed",
+    check({ step, violate }) {
+      if (!step.context.order_id) violate("order_id is required");
+      if (!step.context.customer_id) violate("customer_id is required");
+    },
+  }),
+  buildRule("Validate payment", {
+    on: "payment_validation",
+    check({ thread, step, violate }) {
+      if (!thread.succeeded("order_placed")) violate("order_placed must succeed first");
+      if (!step.context.amount) violate("amount is required");
+    },
+  }),
+]);`
+	updatedSource = `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("integration_test_engine", [
+  buildRule("Place an order", {
+    description: "Order must include order_id and customer_id",
+    on: "order_placed",
+    check({ step, violate }) {
+      if (!step.context.order_id) violate("order_id is required");
+      if (!step.context.customer_id) violate("customer_id is required");
+    },
+  }),
+  buildRule("Validate payment", {
+    on: "payment_validation",
+    check({ thread, step, violate }) {
+      if (!thread.succeeded("order_placed")) violate("order_placed must succeed first");
+      if (!step.context.amount) violate("amount is required");
+    },
+  }),
+  buildRule("Ship order", {
+    on: "shipped",
+    check({ thread, step, violate }) {
+      if (!thread.succeeded("payment_validated")) violate("payment_validated must succeed first");
+      if (!step.context.tracking_number) violate("tracking_number is required");
+    },
+  }),
+]);`
+	invalidSource = `not valid javascript {{{`
 )
 
 func TestContracts_Engine_Lifecycle(t *testing.T) {
 	user := setupTestUser(t)
 	t.Logf("test user: ID=%s CompanyID=%s", user.ID, user.CompanyID)
-
-	t.Run("preview_valid", func(t *testing.T) {
-		resp := httpc.DoWithAuth(t, http.MethodPost, "/v1/contracts/preview",
-			[]byte(initialSource), "text/plain", user.Token)
-		require.Equal(t, http.StatusOK, resp.StatusCode,
-			"preview body: %s", resp.Body)
-
-		body := enginetest.DecodeJSONBody(t, resp)
-
-		valid, ok := body["valid"].(bool)
-		require.True(t, ok, "'valid' field must be a bool; body: %s", resp.Body)
-		assert.True(t, valid, "contract should be valid; errors: %v", body["errors"])
-	})
-
-	t.Run("preview_invalid_source", func(t *testing.T) {
-		resp := httpc.DoWithAuth(t, http.MethodPost, "/v1/contracts/preview",
-			[]byte(invalidSource), "text/plain", user.Token)
-
-		if resp.StatusCode == http.StatusOK {
-			body := enginetest.DecodeJSONBody(t, resp)
-			valid, _ := body["valid"].(bool)
-			assert.False(t, valid,
-				"invalid Gherkin should have valid=false; body: %s", resp.Body)
-		} else {
-			assert.Equal(t, http.StatusBadRequest, resp.StatusCode,
-				"invalid Gherkin must be rejected; body: %s", resp.Body)
-		}
-	})
 
 	var contractID string
 
@@ -199,32 +98,10 @@ func TestContracts_Engine_Lifecycle(t *testing.T) {
 		contractID = result.Contract.ID
 
 		assert.Equal(t, "integration_test_engine", result.Contract.Name)
-		assert.Equal(t, "Integration test contract", result.Contract.Description)
 		assert.Equal(t, 1, result.Contract.LatestVersion)
 		assert.Equal(t, 1, result.ContractVersion.Version)
 		assert.Equal(t, contractID, result.ContractVersion.ContractID)
-
-		content := requireParsedContent(t, result.ContractVersion.Content)
-		assert.ElementsMatch(t, []string{"merchant", "payment_processor"}, content.Parties)
-		assert.ElementsMatch(t, []string{"order_placed"}, content.EntryPoints)
-		assert.ElementsMatch(t, []string{"payment_validated", "order_cancelled"}, content.TerminalSteps)
-		assert.Len(t, content.Steps, 4)
-		assert.Len(t, content.Transitions, 2)
-
-		// Spot-check a specific step's business context.
-		orderPlaced := findStep(content.Steps, "order_placed")
-		require.NotNil(t, orderPlaced, "step 'order_placed' must exist")
-		assert.Equal(t, "merchant", orderPlaced.Owner)
-		assert.Equal(t, "managed", orderPlaced.Type)
-		assert.Equal(t, "5m", orderPlaced.Timeout)
-		assert.ElementsMatch(t, []string{"order_id", "customer_id"}, orderPlaced.BusinessContext.Required)
-		assert.ElementsMatch(t, []string{"notes"}, orderPlaced.BusinessContext.Optional)
-
-		// Spot-check a transition.
-		transition := findTransition(content.Transitions, "order_placed")
-		require.NotNil(t, transition, "transition from 'order_placed' must exist")
-		assert.ElementsMatch(t, []string{"payment_validation"}, transition.To)
-		assert.Equal(t, 3, transition.MaxRetries)
+		assert.Contains(t, result.ContractVersion.Source, "Place an order")
 	})
 
 	t.Run("read", func(t *testing.T) {
@@ -236,11 +113,7 @@ func TestContracts_Engine_Lifecycle(t *testing.T) {
 		assert.Equal(t, contractID, result.Contract.ID)
 		assert.Equal(t, "integration_test_engine", result.Contract.Name)
 		assert.Equal(t, 1, result.Contract.LatestVersion)
-
-		content := requireParsedContent(t, result.ContractVersion.Content)
-		assert.Len(t, content.Steps, 4)
-		assert.Len(t, content.Transitions, 2)
-		assert.ElementsMatch(t, []string{"merchant", "payment_processor"}, content.Parties)
+		assert.Contains(t, result.ContractVersion.Source, "Validate payment")
 	})
 
 	t.Run("update", func(t *testing.T) {
@@ -255,25 +128,7 @@ func TestContracts_Engine_Lifecycle(t *testing.T) {
 
 		result := requireContractFromBody(t, resp)
 		assert.Equal(t, 2, result.Contract.LatestVersion)
-		assert.Equal(t, "Updated integration test contract", result.Contract.Description)
-
-		// Version 2 adds logistics_carrier and two new steps.
-		content := requireParsedContent(t, result.ContractVersion.Content)
-		assert.ElementsMatch(t,
-			[]string{"merchant", "payment_processor", "logistics_carrier"},
-			content.Parties,
-			"version 2 should add logistics_carrier party")
-		assert.Len(t, content.Steps, 6,
-			"version 2 should have 6 steps")
-		assert.Len(t, content.Transitions, 4,
-			"version 2 should have 4 transitions")
-		assert.ElementsMatch(t, []string{"delivered", "order_cancelled"}, content.TerminalSteps)
-
-		shipped := findStep(content.Steps, "shipped")
-		require.NotNil(t, shipped, "step 'shipped' must exist in version 2")
-		assert.Equal(t, "logistics_carrier", shipped.Owner)
-		assert.ElementsMatch(t, []string{"tracking_number", "carrier_name"}, shipped.BusinessContext.Required)
-		assert.ElementsMatch(t, []string{"estimated_delivery"}, shipped.BusinessContext.Optional)
+		assert.Contains(t, result.ContractVersion.Source, "Ship order")
 	})
 
 	t.Run("delete", func(t *testing.T) {

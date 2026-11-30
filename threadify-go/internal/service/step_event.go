@@ -10,47 +10,34 @@ import (
 
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"go.uber.org/zap"
 )
 
 type StepEventService struct {
-	valkeyRepo       domain.StepEventValkeyClient
-	threadRepo       domain.ThreadRepository
-	natsPublisher    *natsrepo.ArchivalPublisher
-	config           *config.Config
-	logger           *zap.Logger
-	getHashScript    string
-	updateHashScript string
+	hashStore     domain.ThreadHashStore
+	threadRepo    domain.ThreadRepository
+	natsPublisher *natsrepo.ArchivalPublisher
+	config        *config.Config
+	logger        *zap.Logger
 }
 
+// NewStepEventService creates a StepEventService backed by a transactional
+// ThreadHashStore (PostgreSQL).
 func NewStepEventService(
-	valkeyRepo domain.StepEventValkeyClient,
+	hashStore domain.ThreadHashStore,
 	threadRepo domain.ThreadRepository,
 	natsPublisher *natsrepo.ArchivalPublisher,
 	cfg *config.Config,
 	logger *zap.Logger,
-) (*StepEventService, error) {
-	getScript, err := loadLuaScript("get_thread_hash.lua")
-	if err != nil {
-		return nil, fmt.Errorf("load get_thread_hash.lua: %w", err)
-	}
-	updateScript, err := loadLuaScript("update_thread_hash.lua")
-	if err != nil {
-		return nil, fmt.Errorf("load update_thread_hash.lua: %w", err)
-	}
-
+) *StepEventService {
 	return &StepEventService{
-		valkeyRepo:       valkeyRepo,
-		threadRepo:       threadRepo,
-		natsPublisher:    natsPublisher,
-		config:           cfg,
-		logger:           logger,
-		getHashScript:    getScript,
-		updateHashScript: updateScript,
-	}, nil
+		hashStore:     hashStore,
+		threadRepo:    threadRepo,
+		natsPublisher: natsPublisher,
+		config:        cfg,
+		logger:        logger,
+	}
 }
 
 // Start is a no-op for direct write mode.
@@ -58,9 +45,6 @@ func (ses *StepEventService) Start() error { return nil }
 
 // Stop is a no-op for direct write mode.
 func (ses *StepEventService) Stop() error { return nil }
-
-// loadLuaScript reads the same embedded scripts used by the release binary.
-func loadLuaScript(filename string) (string, error) { return valkey.HashScript(filename) }
 
 func (ses *StepEventService) RecordStepEventDirect(ctx context.Context, event domain.StepEvent, ownerID, serviceName string, subSteps []domain.SubStepCmd) error {
 	if err := ses.validateStepEvent(event); err != nil {
@@ -140,60 +124,22 @@ func (ses *StepEventService) executeAtomicHashScript(ctx context.Context, event 
 		return nil, ErrFailedToProcessStep
 	}
 
-	threadKey := "thread:" + event.ThreadID
-	recordedAt := event.Timestamp.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-
-	const maxRetries = 10
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		result, err := ses.valkeyRepo.Eval(ctx, ses.getHashScript, []string{threadKey})
-		if err != nil {
-			if attempt == maxRetries-1 {
-				ses.logger.Error("get hash eval failed", zap.String("thread_id", event.ThreadID), zap.Error(err))
-				return nil, sanitizeError(err)
-			}
-			continue
-		}
-
-		resultSlice, ok := result.([]interface{})
-		if !ok || len(resultSlice) < 1 {
-			return nil, ErrFailedToProcessStep
-		}
-		oldHash, _ := resultSlice[0].(string)
-
-		h := hmac.New(sha256.New, []byte(secret))
-		h.Write([]byte(oldHash + ":" + event.ThreadID + ":" + event.StepID + ":" + event.StepName + ":" + event.ContentHash + ":" + recordedAt))
-		newHash := fmt.Sprintf("hmac-sha256-%s:%x", version, h.Sum(nil))
-
-		result, err = ses.valkeyRepo.Eval(ctx, ses.updateHashScript, []string{threadKey}, oldHash, newHash, version)
-		if err != nil {
-			if attempt == maxRetries-1 {
-				ses.logger.Error("update hash eval failed", zap.String("thread_id", event.ThreadID), zap.Error(err))
-				return nil, sanitizeError(err)
-			}
-			continue
-		}
-
-		updateResult, ok := result.([]interface{})
-		if !ok || len(updateResult) < 1 {
-			return nil, ErrFailedToProcessStep
-		}
-
-		if success, _ := updateResult[0].(int64); success == 1 {
-			return &HashResult{OldHash: oldHash, NewHash: newHash, ThreadID: event.ThreadID}, nil
-		}
-
-		perf.LogStructured("StepEvent HASH_RACE_DETECTED",
-			zap.String("thread_id", event.ThreadID),
-			zap.Int("attempt", attempt+1),
-		)
-		select {
-		case <-time.After(time.Duration(attempt+1) * time.Millisecond):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	if ses.hashStore == nil {
+		ses.logger.Error("thread hash store not configured")
+		return nil, ErrFailedToProcessStep
 	}
 
-	return nil, fmt.Errorf("failed to update hash after %d attempts (race condition)", maxRetries)
+	recordedAt := event.Timestamp.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	oldHash, newHash, err := ses.hashStore.AdvanceHash(ctx, event.ThreadID, version, func(oldHash string) (string, error) {
+		h := hmac.New(sha256.New, []byte(secret))
+		h.Write([]byte(oldHash + ":" + event.ThreadID + ":" + event.StepID + ":" + event.StepName + ":" + event.ContentHash + ":" + recordedAt))
+		return fmt.Sprintf("hmac-sha256-%s:%x", version, h.Sum(nil)), nil
+	})
+	if err != nil {
+		ses.logger.Error("advance hash failed", zap.String("thread_id", event.ThreadID), zap.Error(err))
+		return nil, sanitizeError(err)
+	}
+	return &HashResult{OldHash: oldHash, NewHash: newHash, ThreadID: event.ThreadID}, nil
 }
 
 func (ses *StepEventService) createActivityEvent(hashResult *HashResult, event domain.StepEvent, ownerID, serviceName string) map[string]interface{} {

@@ -14,6 +14,7 @@ type ConnectResponse struct {
 	Message          string
 	OwnerID          string
 	CompanyID        string
+	Roles            []string
 	SubscribedEvents []string
 }
 

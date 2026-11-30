@@ -7,21 +7,25 @@ import { graphqlClient, type EntityProfileListItem } from '~/lib/graphql';
 import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Settings, Edit2, SlidersHorizontal } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { ProfileTypeModal } from '~/components/profiles/ProfileTypeModal';
+import { usePermissions } from '~/components/SessionProvider';
 
 
 const PAGE_SIZE = 20;
 
 const metricBadgeStyles = [
-  'border-emerald-200 bg-emerald-50 text-emerald-700',
-  'border-rose-200 bg-rose-50 text-rose-700',
-  'border-amber-200 bg-amber-50 text-amber-700',
-  'border-sky-200 bg-sky-50 text-sky-700',
-  'border-violet-200 bg-violet-50 text-violet-700',
+  'border-ink bg-emerald-200 text-ink',
+  'border-ink bg-rose-200 text-ink',
+  'border-ink bg-amber-200 text-ink',
+  'border-ink bg-sky-200 text-ink',
+  'border-ink bg-violet-200 text-ink',
 ];
 
 export default function EntityProfilesByType() {
   const { type } = useParams();
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canUpdateProfileType = can('entity_profile_type.update');
+  const canReadTemplates = can('metrics_template.read');
 
   const [items, setItems] = useState<EntityProfileListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -46,10 +50,11 @@ export default function EntityProfilesByType() {
   }, [navigate]);
 
   useEffect(() => {
+    if (!canReadTemplates) return;
     api.listMetricsTemplates()
       .then(res => setMetricsTemplates(res.data))
       .catch(console.error);
-  }, []);
+  }, [canReadTemplates]);
 
   // Only commit search when user triggers it
   const handleSearch = () => {
@@ -117,7 +122,7 @@ export default function EntityProfilesByType() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen overflow-hidden bg-[#f8f8f6] px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen overflow-hidden bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-6xl">
         {/* Edit Modal */}
         {profileType && (
@@ -143,15 +148,15 @@ export default function EntityProfilesByType() {
         </div>
 
         {/* Header */}
-        <div className="mb-7 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Entity profiles / {type}</p>
+        <div className="mb-7 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+          <p className="eyebrow mb-4">Entity profiles / {type}</p>
           <div className="mb-4 flex min-w-0 flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0 flex-1">
               <div className="mb-3 flex min-w-0 items-start gap-2 sm:items-center sm:gap-3">
-                <h1 className="min-w-0 break-words text-3xl font-semibold leading-tight tracking-tight text-stone-950 sm:text-4xl">
+                <h1 className="min-w-0 break-words text-4xl leading-[1.05] text-ink sm:text-5xl">
                   {profileType?.name || type}
                 </h1>
-                {profileType && (
+                {profileType && canUpdateProfileType && (
                   <button
                     onClick={() => navigate(`/u/profile-views/${encodeURIComponent(type!)}?tab=data`)}
                     className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:mt-0"
@@ -161,10 +166,10 @@ export default function EntityProfilesByType() {
                     <Edit2 className="w-4 h-4" />
                   </button>
                 )}
-                {profileType && (
+                {profileType && canUpdateProfileType && (
                   <Link
                     to={`/u/profile-views/${encodeURIComponent(type!)}`}
-                    className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gray-500 sm:mt-0"
+                    className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark sm:mt-0"
                     title="Customize view"
                     aria-label="Customize view"
                   >
@@ -177,7 +182,7 @@ export default function EntityProfilesByType() {
                 {profileType?.type?.map((key: string) => (
                   <span
                     key={key}
-                    className="max-w-full break-all rounded border border-gray-200/60 bg-gray-100 px-2 py-0.5 font-mono text-[11px] text-gray-600"
+                    className="max-w-full break-all rounded border-2 border-ink bg-gray-100 px-2 py-0.5 font-mono text-[11px] text-gray-600"
                   >
                     {key}
                   </span>
@@ -224,17 +229,17 @@ export default function EntityProfilesByType() {
 
         {/* Content */}
         {isLoading && items.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-stone-200 bg-white shadow-sm p-8 text-center text-gray-500 sm:p-12">
+          <div className="flex items-center justify-center gap-2 rounded-2xl border-[3px] border-ink bg-white shadow-md p-8 text-center text-gray-500 sm:p-12">
             <Activity className="w-5 h-5 animate-pulse" /> Loading profiles…
           </div>
         ) : error ? (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center text-red-600 sm:p-8">
+          <div className="rounded-2xl border-2 border-ink bg-red-50 p-6 text-center text-red-600 sm:p-8">
             {error}
           </div>
         ) : items.length === 0 ? (
-          <div className="flex flex-col items-center rounded-2xl border border-stone-200 bg-white shadow-sm p-8 text-center sm:p-12">
+          <div className="flex flex-col items-center rounded-2xl border-[3px] border-ink bg-white shadow-md p-8 text-center sm:p-12">
             <UserCircle className="w-12 h-12 text-gray-300 mb-3" />
-            <h3 className="text-lg font-medium text-gray-900">
+            <h3 className="font-display text-xl text-ink">
               {committed ? 'No matches' : 'No profiles yet'}
             </h3>
             <p className="text-gray-500 mt-1 max-w-md">
@@ -261,14 +266,14 @@ export default function EntityProfilesByType() {
               <button
                 onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
                 disabled={offset === 0}
-                className="px-3 py-2 border border-gray-300 rounded-md text-sm flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50"
+                className="px-3 py-2 border-2 border-ink rounded-md text-sm flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 shadow-sm press"
               >
                 <ChevronLeft className="w-4 h-4" /> Prev
               </button>
               <button
                 onClick={() => setOffset(offset + PAGE_SIZE)}
                 disabled={offset + PAGE_SIZE >= total}
-                className="px-3 py-2 border border-gray-300 rounded-md text-sm flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50"
+                className="px-3 py-2 border-2 border-ink rounded-md text-sm flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-50 shadow-sm press"
               >
                 Next <ChevronRight className="w-4 h-4" />
               </button>
@@ -323,7 +328,7 @@ function InlineSearch({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full pl-10 pr-9 py-2 text-sm border border-gray-200 rounded-lg bg-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-900 focus:border-transparent"
+          className="w-full pl-10 pr-9 py-2 text-sm border-2 border-ink rounded-lg bg-white placeholder-gray-400 focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
         />
         {value && (
           <button
@@ -341,7 +346,7 @@ function InlineSearch({
       </div>
       <button
         onClick={onSearch}
-        className="w-full whitespace-nowrap rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-800 min-[420px]:w-auto"
+        className="w-full whitespace-nowrap rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink min-[420px]:w-auto border-[2.5px] border-ink shadow-sm press"
       >
         Search
       </button>
@@ -372,19 +377,6 @@ function ProfileCard({ type, profile }: { type: string; profile: EntityProfileLi
   const displayName = p.name || p.refKey;
   const showRefKey = Boolean(p.name) && p.name !== p.refKey;
 
-  const health = p.metrics?.deliveryHealthScore ?? null;
-  const healthPct = health !== null ? Math.round(health) : null;
-  const healthBand =
-    healthPct === null
-      ? 'bg-gray-100 text-gray-500 border-gray-200'
-      : healthPct >= 80
-      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-      : healthPct >= 50
-      ? 'bg-amber-50 text-amber-700 border-amber-200'
-      : 'bg-red-50 text-red-700 border-red-200';
-
-  const totalDeliveries = p.metrics?.totalDeliveries ?? 0;
-
   return (
     <div
       role="button"
@@ -398,7 +390,7 @@ function ProfileCard({ type, profile }: { type: string; profile: EntityProfileLi
           navigate(`/u/profiles/${encodeURIComponent(type)}/${encodeURIComponent(p.refKey)}`);
         }
       }}
-      className="bg-white border border-gray-200 rounded-xl shadow-sm hover:shadow-md hover:border-gray-300 transition-all cursor-pointer overflow-hidden"
+      className="press bg-white border-2 border-ink rounded-xl shadow-sm cursor-pointer overflow-hidden"
     >
       <div className="h-1.5 bg-gradient-to-r from-gray-900 to-gray-700" />
 

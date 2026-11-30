@@ -72,15 +72,6 @@ var (
 		},
 		[]string{"operation"},
 	)
-
-	redisOperationDuration = promauto.NewHistogramVec(
-		prometheus.HistogramOpts{
-			Name:    "redis_operation_duration_seconds",
-			Help:    "Redis operation latency in seconds",
-			Buckets: prometheus.DefBuckets,
-		},
-		[]string{"operation"},
-	)
 )
 
 // PrometheusMiddleware records HTTP metrics
@@ -139,7 +130,3 @@ func RecordDatabaseQuery(operation string, duration time.Duration) {
 	databaseQueryDuration.WithLabelValues(operation).Observe(duration.Seconds())
 }
 
-// RecordRedisOperation records Redis operation duration
-func RecordRedisOperation(operation string, duration time.Duration) {
-	redisOperationDuration.WithLabelValues(operation).Observe(duration.Seconds())
-}

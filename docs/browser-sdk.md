@@ -84,8 +84,9 @@ When a new contract version is published, the Engine copies action links from
 the previous latest version if their target steps still exist. Links to removed
 steps are skipped and the publish response reports the copied and skipped counts.
 
-The management API is `GET` or `PUT /v1/engine/browser-action-mappings` with
-an administrator session or user API key. A save uses the latest `revision`:
+Read the mappings with the `browserActionMappings` GraphQL query and save them
+with `PUT /v1/engine/browser-action-mappings`, using an administrator session or
+user API key. A save uses the latest `revision`:
 
 ```json
 {

@@ -20,7 +20,7 @@ import (
 )
 
 // A live target is explicit. Otherwise launch the supplied release binary with
-// fresh PostgreSQL/Valkey containers and embedded NATS; never use developer DBs.
+// a fresh PostgreSQL container and embedded NATS; never use developer DBs.
 func standaloneDirectory(t *testing.T) string {
 	t.Helper()
 	if dir := os.Getenv("THREADIFY_LIVE_DIR"); dir != "" {
@@ -48,13 +48,6 @@ func standaloneDirectory(t *testing.T) string {
 		defer cancel()
 		require.NoError(t, pg.Terminate(ctx))
 	})
-	vk, err := testenv.StartValkeyContainer(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		require.NoError(t, vk.Terminate(ctx))
-	})
 	dir := t.TempDir()
 	registryServer := registryfixture.New(t, "8bf9099d-2ff9-4d88-a2eb-acb114679909")
 	v := viper.New()
@@ -67,7 +60,6 @@ func standaloneDirectory(t *testing.T) string {
 	for key, value := range map[string]any{
 		"registry.url": registryServer.URL, "registry.license_key": registryfixture.License, "registry.company_id": "8bf9099d-2ff9-4d88-a2eb-acb114679909",
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pg.ConnectionString,
-		"redis.url":    vk.URI,
 		"runtime_mode": "combined", "nats.mode": "embedded", "nats.store_dir": filepath.Join(dir, "jetstream"),
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
 		"security.hash_chain_secrets.v1":   "isolated-e2e-fixture-secret",
@@ -91,7 +83,12 @@ func standaloneDirectory(t *testing.T) string {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case err := <-done:
-			require.NoError(t, err)
+			if err != nil {
+				logFile.Close()
+				data, _ := os.ReadFile(filepath.Join(dir, "engine.log"))
+				t.Logf("engine logs:\n%s", data)
+				require.NoError(t, err)
+			}
 		case <-time.After(30 * time.Second):
 			_ = cmd.Process.Kill()
 			<-done

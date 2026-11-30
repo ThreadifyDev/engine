@@ -50,41 +50,9 @@ func (s *ThreadService) HandleWaitFor(ctx context.Context, req domain.WaitReques
 		return deny("A UUID invocationId is required")
 	}
 	if thread.ContractName == "" {
-		return deny("Permission requires a contract")
+		return deny("Permission requires a rulebook")
 	}
-	version := 0
-	if thread.ContractVersion != nil {
-		version = *thread.ContractVersion
-	}
-	graph, err := s.contractValidator.GetContractGraph(ctx, thread.ContractName, version, thread.CompanyID)
-	if err != nil {
-		reply.Decision = "unavailable"
-		return deny("Contract unavailable")
-	}
-	node, ok := graph.Graph.Nodes[req.StepName]
-	if !ok || node.Type == "parallel_group" {
-		return deny("Step not defined in contract")
-	}
-	if node.Owner != "" {
-		hasRole, err := s.accessService.ValidateUserRoleForStep(ctx, thread.ID, owner, node.Owner)
-		if err != nil || !hasRole {
-			return deny("Step owner role required")
-		}
-	}
-	if !req.Cancel {
-		if thread.Status != domain.ThreadStatusActive {
-			return deny("Thread is not active")
-		}
-		if violation := s.validationService.CheckMaxDuration(thread, graph, time.Now()); violation != nil {
-			return deny(violation.Message)
-		}
-	}
-	result, err := s.waitRepo.Claim(ctx, req, owner, graph)
-	if err != nil {
-		reply.Decision = "unavailable"
-		return deny("Live validation state unavailable")
-	}
-	return result
+	return s.handleCodeWaitFor(ctx, req, owner, thread, reply)
 }
 
 // Network deadlines may fire before the context timer goroutine is scheduled.
@@ -106,7 +74,7 @@ func waitContextResult(ctx context.Context, req domain.WaitRequest) *domain.Wait
 }
 
 // AwaitWaitFor is only called after the initial authenticated check. State stays
-// authoritative in Valkey; notifications merely tell us when to check it again.
+// authoritative in PostgreSQL; NOTIFY wakes us to re-evaluate immediately.
 func (s *ThreadService) AwaitWaitFor(ctx context.Context, req domain.WaitRequest, owner, company string) *domain.WaitResult {
 	if waitContextDone(ctx) {
 		return waitContextResult(ctx, req)
@@ -126,23 +94,6 @@ func (s *ThreadService) AwaitWaitFor(ctx context.Context, req domain.WaitRequest
 		return &domain.WaitResult{Action: "waitFor", Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Validation notification channel unavailable"}
 	}
 	defer closeWatch()
-	// Expiry is a one-shot deadline, not a polling interval.
-	var expiry <-chan time.Time
-	if req.StepID == "" {
-		if thread, err := s.getThread(req.ThreadID); err == nil && thread.ContractName != "" {
-			version := 0
-			if thread.ContractVersion != nil {
-				version = *thread.ContractVersion
-			}
-			if graph, err := s.contractValidator.GetContractGraph(ctx, thread.ContractName, version, thread.CompanyID); err == nil && graph.Validation != nil {
-				if duration, err := time.ParseDuration(graph.Validation.MaxDuration); err == nil {
-					timer := time.NewTimer(time.Until(thread.StartedAt.Add(duration)) + time.Nanosecond)
-					defer timer.Stop()
-					expiry = timer.C
-				}
-			}
-		}
-	}
 	for {
 		if waitContextDone(ctx) {
 			return waitContextResult(ctx, req)
@@ -163,8 +114,6 @@ func (s *ThreadService) AwaitWaitFor(ctx context.Context, req domain.WaitRequest
 				result.Message = "Validation notification channel closed"
 				return result
 			}
-		case <-expiry:
-			expiry = nil
 		}
 	}
 }

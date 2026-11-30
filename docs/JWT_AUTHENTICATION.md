@@ -345,7 +345,7 @@ val userId = authService.getUserIdFromToken(token)
 ## Future Enhancements
 
 1. **Refresh Tokens**: Implement refresh token mechanism for long-lived sessions
-2. **Token Revocation**: Add Redis-based token blacklist
+2. **Token Revocation**: Add PostgreSQL-backed token revocation list
 3. **Role-Based Access Control**: Create route guards based on roles
 4. **Multi-Factor Authentication**: Add MFA support
 5. **OAuth2 Integration**: Support external identity providers

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	sharedauth "threadify-go/shared/auth"
 	serror "threadify-go/shared/errors"
@@ -68,31 +69,24 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 	})
 }
 
-func (h *APIKeyHandler) ListAPIKeys(c *gin.Context) {
-	companyID, exists := ctxString(c, sharedauth.CtxCompanyID)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-		return
+// APIKeys is the apiKeys GraphQL query.
+func (h *APIKeyHandler) APIKeys(ctx context.Context, companyID string) (gin.H, error) {
+	if companyID == "" {
+		return nil, readError(http.StatusUnauthorized, "Unauthorized")
 	}
-
-	keys, err := h.apiKeyService.ListAPIKeys(c.Request.Context(), companyID)
+	keys, err := h.apiKeyService.ListAPIKeys(ctx, companyID)
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
+			return nil, readError(de.Code, de.Message)
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch API keys"})
-		return
+		return nil, readError(http.StatusInternalServerError, "Failed to fetch API keys")
 	}
 
 	dtos := make([]*dto.APIKeyInfo, len(keys))
 	for i, k := range keys {
 		dtos[i] = mapAPIKeyToDTO(k)
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"api_keys": dtos,
-	})
+	return gin.H{"api_keys": dtos}, nil
 }
 
 func mapAPIKeyToDTO(k *domain.APIKey) *dto.APIKeyInfo {

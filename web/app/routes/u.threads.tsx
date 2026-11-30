@@ -1,29 +1,12 @@
 import { useNavigate, useSearchParams } from 'react-router';
 import { useState, useEffect } from 'react';
-import { Search, Filter, ChevronDown, ChevronUp, X, Calendar, Hash, FileText, ChevronLeft, ChevronRight, PlusCircle } from 'lucide-react';
+import { Search, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import WorkspacePage from '~/components/WorkspacePage';
+import ThreadSearchFilters, { type ThreadSearchFilterState } from '~/components/thread/ThreadSearchFilters';
 import { graphqlClient, type Thread } from '~/lib/graphql';
-import { api } from '~/lib/api';
 import { formatDistanceToNow } from 'date-fns';
 
-
-
-interface RefFilter {
-  key: string;
-  value: string;
-}
-
-interface SearchFilters {
-  searchQuery?: string; // Simple search input
-  threadId?: string;
-  contractName?: string;
-  contractVersion?: number;
-  refs: RefFilter[];
-  timeRange: 'all' | '24h' | '7d' | '30d' | 'custom';
-  startedAfter?: string;
-  startedBefore?: string;
-  status?: string;
-}
+type SearchFilters = ThreadSearchFilterState;
 
 type ParsedSearchType = 'thread_id' | 'contract' | 'reference' | 'tag';
 
@@ -32,55 +15,50 @@ interface ParsedSearch {
   value: string;
 }
 
+function filtersFromSearchParams(searchParams: URLSearchParams): SearchFilters {
+  const searchQuery = searchParams.get('q') || '';
+  const contractName = searchParams.get('contract') || undefined;
+  const contractVersion = searchParams.get('version');
+  const threadId = searchParams.get('threadId') || undefined;
+  const status = searchParams.get('status') || undefined;
+  const timeRange = (searchParams.get('timeRange') as SearchFilters['timeRange']) || 'all';
+  const refKey = searchParams.get('refKey');
+  const refValue = searchParams.get('refValue');
+
+  return {
+    searchQuery,
+    refs: refKey && refValue ? [{ key: refKey, value: refValue }] : [{ key: '', value: '' }],
+    timeRange,
+    threadId,
+    contractName,
+    contractVersion: contractVersion ? parseInt(contractVersion, 10) : undefined,
+    status,
+  };
+}
+
 export default function ThreadsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  
-  const [filters, setFilters] = useState<SearchFilters>({
-    searchQuery: '',
-    refs: [{ key: '', value: '' }],
-    timeRange: 'all',
-  });
-  
+  const searchParamsKey = searchParams.toString();
+
+  const [filters, setFilters] = useState<SearchFilters>(() => filtersFromSearchParams(searchParams));
+
   const [searchResults, setSearchResults] = useState<Thread[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(() => parseInt(searchParams.get('page') || '1', 10) || 1);
   const [totalResults, setTotalResults] = useState(0);
   const resultsPerPage = 20;
 
-  // Restore search state from URL params on mount
+  // Execute search once per URL search-param state (handles mount + browser back/forward + submitted filters)
   useEffect(() => {
-    const page = searchParams.get('page');
-    const searchQuery = searchParams.get('q');
-    const contractName = searchParams.get('contract');
-    const contractVersion = searchParams.get('version');
-    const threadId = searchParams.get('threadId');
-    const status = searchParams.get('status');
-    const timeRange = searchParams.get('timeRange');
-    const refKey = searchParams.get('refKey');
-    const refValue = searchParams.get('refValue');
-
-    if (page) setCurrentPage(parseInt(page));
-
-    const restoredFilters: SearchFilters = {
-      searchQuery: searchQuery || '',
-      refs: refKey && refValue ? [{ key: refKey, value: refValue }] : [],
-      timeRange: (timeRange as any) || 'all',
-      threadId: threadId || undefined,
-      contractName: contractName || undefined,
-      contractVersion: contractVersion ? parseInt(contractVersion) : undefined,
-      status: status || undefined,
-    };
-    setFilters(restoredFilters);
-  }, []);
-
-  // Re-execute search when URL params change (after initial mount)
-  useEffect(() => {
-    const page = parseInt(searchParams.get('page') || '1');
-    performAdvancedSearch(page);
-  }, [searchParams]);
+    const params = new URLSearchParams(searchParamsKey);
+    const page = parseInt(params.get('page') || '1', 10) || 1;
+    const restored = filtersFromSearchParams(params);
+    setFilters(restored);
+    void executeSearch(page, restored);
+  }, [searchParamsKey]);
 
   const parseSearchQuery = (query: string): ParsedSearch => {
     const trimmed = query.trim();
@@ -125,10 +103,9 @@ export default function ThreadsPage() {
     return { type: 'reference', value: trimmed };
   };
 
-  const performAdvancedSearch = async (page: number = 1, searchFilters?: SearchFilters) => {
+  const performAdvancedSearch = (page: number = 1, searchFilters?: SearchFilters) => {
     const activeFilters = searchFilters || filters;
-    
-    // Update URL params
+
     const params: Record<string, string> = {
       mode: 'advanced',
       page: page.toString(),
@@ -143,8 +120,18 @@ export default function ThreadsPage() {
       params.refKey = activeFilters.refs[0].key;
       params.refValue = activeFilters.refs[0].value;
     }
-    setSearchParams(params);
 
+    const nextKey = new URLSearchParams(params).toString();
+    if (nextKey !== searchParamsKey) {
+      // Updating URL params triggers the single [searchParamsKey] effect above.
+      setSearchParams(params);
+    } else {
+      // Same filters/page (e.g. clicking Search to refresh or multiple client-side refs changed).
+      void executeSearch(page, activeFilters);
+    }
+  };
+
+  const executeSearch = async (page: number, activeFilters: SearchFilters) => {
     setIsSearching(true);
     setError(null);
     setHasSearched(true);
@@ -264,10 +251,10 @@ export default function ThreadsPage() {
       }
 
       // Client-side filtering for multiple refs (if needed)
-      if (filters.refs.length > 1) {
+      if (activeFilters.refs.length > 1) {
         results = results.filter(thread => {
           if (!thread.refs) return false;
-          return filters.refs.every(refFilter => {
+          return activeFilters.refs.every(refFilter => {
             if (!refFilter.key || !refFilter.value) return true;
             const threadRefs = typeof thread.refs === 'string' 
               ? JSON.parse(thread.refs) 
@@ -311,50 +298,27 @@ export default function ThreadsPage() {
     return { startedAfter, startedBefore };
   };
 
-  const addRefFilter = () => {
-    setFilters({
-      ...filters,
-      refs: [...filters.refs, { key: '', value: '' }],
-    });
-  };
-
-  const removeRefFilter = (index: number) => {
-    setFilters({
-      ...filters,
-      refs: filters.refs.filter((_, i) => i !== index),
-    });
-  };
-
-  const updateRefFilter = (index: number, field: 'key' | 'value', value: string) => {
-    const newRefs = [...filters.refs];
-    newRefs[index][field] = value;
-    setFilters({ ...filters, refs: newRefs });
-  };
-
   return (
     <WorkspacePage eyebrow="Workspace / Activity" title="Threads" description="Find and inspect workflow execution across your workspace.">
       <div className="space-y-5">
         {/* Advanced Search */}
         <div>
-            <AdvancedSearchFilters
+            <ThreadSearchFilters
               filters={filters}
               onChange={setFilters}
-              onSearch={performAdvancedSearch}
-              isSearching={isSearching}
-              addRefFilter={addRefFilter}
-              removeRefFilter={removeRefFilter}
-              updateRefFilter={updateRefFilter}
+              onSubmit={() => performAdvancedSearch(1)}
+              isLoading={isSearching}
             />
 
             <div className="mt-6">
               {isSearching && (
                 <div className="flex items-center justify-center py-12">
-                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-stone-200 border-t-emerald-600"></div>
+                  <div className="h-8 w-8 animate-spin rounded-full border-[3px] border-ink/15 border-t-ink"></div>
                 </div>
               )}
 
               {error && (
-                <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6">
+                <div className="mt-4 rounded-2xl border-2 border-ink bg-red-50 p-6">
                   <h3 className="text-red-800 font-bold mb-2">Search Error</h3>
                   <p className="text-red-600">{error}</p>
                 </div>
@@ -408,7 +372,7 @@ function PaginationControls({
   const endResult = Math.min(currentPage * resultsPerPage, totalResults);
 
   return (
-    <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+    <div className="mt-5 flex flex-col gap-3 rounded-2xl border-[3px] border-ink bg-white px-5 py-4 shadow-md sm:flex-row sm:items-center sm:justify-between">
       <div className="text-sm text-gray-600 text-center sm:text-left">
         Showing {startResult}-{endResult} of {totalResults.toLocaleString()} results
       </div>
@@ -416,7 +380,7 @@ function PaginationControls({
         <button
           onClick={() => onPageChange(currentPage - 1)}
           disabled={!hasPrevPage}
-          className="flex items-center justify-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
         >
           <ChevronLeft className="w-4 h-4" />
           Previous
@@ -424,224 +388,12 @@ function PaginationControls({
         <button
           onClick={() => onPageChange(currentPage + 1)}
           disabled={!hasNextPage}
-          className="flex items-center justify-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex items-center justify-center gap-1 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 shadow-sm press"
         >
           Next
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
-    </div>
-  );
-}
-
-// Advanced Search Filters Component
-function AdvancedSearchFilters({
-  filters,
-  onChange,
-  onSearch,
-  isSearching,
-  addRefFilter,
-  removeRefFilter,
-  updateRefFilter,
-}: {
-  filters: SearchFilters;
-  onChange: (filters: SearchFilters) => void;
-  onSearch: (page?: number) => void;
-  isSearching: boolean;
-  addRefFilter: () => void;
-  removeRefFilter: (index: number) => void;
-  updateRefFilter: (index: number, field: 'key' | 'value', value: string) => void;
-}) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !isSearching) {
-      onSearch(1);
-    }
-  };
-
-  return (
-    <div className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
-      {/* Simple Search Box */}
-      <div>
-        <label className="mb-2 block text-sm font-semibold text-stone-800">
-          <Search className="inline w-4 h-4 mr-1" />
-          Search Threads
-        </label>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            placeholder="Search by thread ID, contract, tag, or reference value..."
-            value={filters.searchQuery || ''}
-            onChange={(e) => onChange({ ...filters, searchQuery: e.target.value })}
-            onKeyPress={handleKeyPress}
-            className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-          />
-          <button
-            onClick={() => onSearch(1)}
-            disabled={isSearching}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-stone-900 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isSearching ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                Searching...
-              </>
-            ) : (
-              <>
-                <Search className="w-4 h-4" />
-                Search
-              </>
-            )}
-          </button>
-        </div>
-        <p className="text-xs text-gray-500 mt-1.5 break-words">
-          <b>Tip</b>: Use <code className="bg-gray-100 px-1 py-0.5 rounded break-all">contract:order_fulfillment</code>,{' '}
-          <code className="bg-gray-100 px-1 py-0.5 rounded break-all">ref:customer@example.com</code> or{' '}
-          <code className="bg-gray-100 px-1 py-0.5 rounded break-all">tag:vip</code> for specific searches
-        </p>
-      </div>
-
-      {/* Advanced Filters Toggle */}
-      <button
-        onClick={() => setShowAdvanced(!showAdvanced)}
-        className="flex items-center gap-1.5 border-t border-stone-100 pt-4 text-sm font-medium text-stone-600 hover:text-emerald-700"
-      >
-        {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-        {showAdvanced ? 'Hide' : 'Show'} Advanced Filters
-      </button>
-
-      {/* Advanced Filters */}
-      {showAdvanced && (
-        <div className="grid gap-5 border-t border-stone-100 pt-5 md:grid-cols-2">
-          {/* Contract Filter (for ref: searches) */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-stone-700">
-              <FileText className="inline w-4 h-4 mr-1" />
-              Filter by Contract
-            </label>
-            <input
-              type="text"
-              placeholder="e.g., order_fulfillment (optional)"
-              value={filters.contractName || ''}
-              onChange={(e) => onChange({ ...filters, contractName: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-            />
-          </div>
-
-          {/* Time Range */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-stone-700">
-              <Calendar className="inline w-4 h-4 mr-1" />
-              Time Range
-            </label>
-            <select
-              value={filters.timeRange}
-              onChange={(e) => onChange({ ...filters, timeRange: e.target.value as any })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-            >
-              <option value="all">All Time</option>
-              <option value="24h">Last 24 Hours</option>
-              <option value="7d">Last 7 Days</option>
-              <option value="30d">Last 30 Days</option>
-              <option value="custom">Custom Range</option>
-            </select>
-          </div>
-
-          {/* Custom Date Range */}
-          {filters.timeRange === 'custom' && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <div className="flex-1">
-                <label className="mb-2 block text-sm font-medium text-stone-700">Start (From)</label>
-                <input
-                  type="datetime-local"
-                  value={filters.startedAfter || ''}
-                  onChange={(e) => onChange({ ...filters, startedAfter: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                />
-              </div>
-              <div className="flex-1">
-                <label className="mb-2 block text-sm font-medium text-stone-700">End (To)</label>
-                <input
-                  type="datetime-local"
-                  value={filters.startedBefore || ''}
-                  onChange={(e) => onChange({ ...filters, startedBefore: e.target.value })}
-                  className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Ref Key/Value Filter */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-stone-700">
-              <Hash className="inline w-4 h-4 mr-1" />
-              Filter by Reference
-            </label>
-            <div className="space-y-2">
-              {filters.refs.map((ref, index) => (
-                <div key={index} className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="text"
-                    placeholder="Ref key (e.g., customer)"
-                    value={ref.key}
-                    onChange={(e) => updateRefFilter(index, 'key', e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Ref value (e.g., customer@example.com)"
-                    value={ref.value}
-                    onChange={(e) => updateRefFilter(index, 'value', e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-                  />
-                  <div className="flex justify-end gap-1 sm:justify-start">
-                    {filters.refs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeRefFilter(index)}
-                        className="p-2 text-red-700 hover:text-red-800 transition-colors"
-                        title="Remove reference"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    {index === filters.refs.length - 1 && (
-                      <button
-                        type="button"
-                        onClick={addRefFilter}
-                        className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
-                        title="Add another reference"
-                      >
-                        <PlusCircle className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-gray-500 mt-1">
-              Search threads by external reference (e.g., payment ID, customer email)
-            </p>
-          </div>
-
-          {/* Status Filter */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-stone-700">Status</label>
-            <select
-              value={filters.status || ''}
-              onChange={(e) => onChange({ ...filters, status: e.target.value || undefined })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
-            >
-              <option value="">All Statuses</option>
-              <option value="active">Active</option>
-              <option value="completed">Completed</option>
-              <option value="failed">Failed</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -658,9 +410,9 @@ function ThreadSearchResults({
 }) {
   if (threads.length === 0) {
     return (
-      <div className="rounded-2xl border border-stone-200 bg-white p-12 text-center shadow-sm">
-        <Search className="mx-auto mb-4 h-12 w-12 rounded-xl bg-emerald-50 p-2.5 text-emerald-700" />
-        <h3 className="text-lg font-semibold text-gray-900 mb-1">No threads found</h3>
+      <div className="rounded-2xl border-[3px] border-ink bg-white p-12 text-center shadow-md">
+        <Search className="mx-auto mb-4 h-12 w-12 rounded-xl border-[2.5px] border-ink bg-mint p-2 text-ink shadow-sm" />
+        <h3 className="font-display text-xl text-ink mb-1">No threads found</h3>
         <p className="text-sm text-gray-600">Try adjusting your search criteria</p>
       </div>
     );
@@ -669,9 +421,9 @@ function ThreadSearchResults({
   const getStatusBadge = (status: string) => {
     const baseClasses = 'rounded-full px-2.5 py-1 text-xs font-medium capitalize';
     const configs = {
-      active: `${baseClasses} bg-amber-50 text-amber-700`,
-      completed: `${baseClasses} bg-emerald-50 text-emerald-700`,
-      failed: `${baseClasses} bg-red-50 text-red-700`,
+      active: `${baseClasses} bg-amber-200 text-ink ring-2 ring-inset ring-ink`,
+      completed: `${baseClasses} bg-emerald-200 text-ink ring-2 ring-inset ring-ink`,
+      failed: `${baseClasses} bg-red-200 text-ink ring-2 ring-inset ring-ink`,
       cancelled: `${baseClasses} bg-gray-100 text-gray-700`,
     };
     return configs[status as keyof typeof configs] || `${baseClasses} bg-gray-100 text-gray-700`;
@@ -708,7 +460,7 @@ function ThreadSearchResults({
                 navigate(`/u/threads/${thread.id}`);
               }
             }}
-            className="cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-white p-5 shadow-sm transition-all hover:border-emerald-200 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            className="press cursor-pointer overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-start">
               <div className="flex-1 min-w-0">
@@ -736,7 +488,7 @@ function ThreadSearchResults({
                                 onTagClick(tag);
                               }
                             }}
-                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-200 text-ink border-2 border-ink ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
                           >
                             {tag}
                           </span>
@@ -761,7 +513,7 @@ function ThreadSearchResults({
                       {Object.entries(refs).slice(0, 2).map(([key, value]) => (
                         <span
                           key={key}
-                          className="inline-flex min-w-0 max-w-full items-center px-1.5 py-0.5 bg-gray-50 border border-gray-200 text-xs rounded"
+                          className="inline-flex min-w-0 max-w-full items-center px-1.5 py-0.5 bg-gray-50 border-2 border-ink text-xs rounded"
                         >
                           <span className="shrink-0 font-medium text-gray-500">{key}:</span>
                           <span className="ml-0.5 min-w-0 truncate font-mono text-gray-700">{String(value)}</span>
@@ -784,7 +536,7 @@ function ThreadSearchResults({
                               onTagClick(tag);
                             }
                           }}
-                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-50 text-violet-700 border border-violet-200 ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-violet-200 text-ink border-2 border-ink ${onTagClick ? 'cursor-pointer hover:bg-violet-100' : ''}`}
                         >
                           {tag}
                         </span>

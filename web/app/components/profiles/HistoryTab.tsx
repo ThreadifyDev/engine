@@ -42,7 +42,7 @@ export default function HistoryTab({
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white p-6 text-center text-gray-500 sm:p-12">
+      <div className="flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white p-6 text-center text-gray-500 sm:p-12">
         <Activity className="w-5 h-5 animate-pulse" /> Loading thread history…
       </div>
     );
@@ -50,7 +50,7 @@ export default function HistoryTab({
 
   if (error) {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-5 text-center text-red-600 sm:p-8">
+      <div className="rounded-lg border-2 border-ink bg-red-50 p-5 text-center text-red-600 sm:p-8">
         {error}
       </div>
     );
@@ -58,9 +58,9 @@ export default function HistoryTab({
 
   if (threads.length === 0) {
     return (
-      <div className="flex flex-col items-center rounded-lg border border-gray-200 bg-white p-6 text-center sm:p-12">
+      <div className="flex flex-col items-center rounded-lg border-2 border-ink bg-white p-6 text-center sm:p-12">
         <Search className="w-12 h-12 text-gray-300 mb-3" />
-        <h3 className="text-lg font-medium text-gray-900">No threads referenced this entity</h3>
+        <h3 className="font-display text-xl text-ink">No threads referenced this entity</h3>
         <p className="text-gray-500 mt-1 max-w-md">
           No threads have been recorded with <code className="font-mono text-xs bg-gray-100 px-1.5 py-0.5 rounded">ID={refValue}</code>.
         </p>
@@ -71,9 +71,9 @@ export default function HistoryTab({
   const getStatusBadge = (status: string) => {
     const base = 'text-xs px-1.5 py-0.5 rounded-md font-medium';
     const map: Record<string, string> = {
-      active: `${base} bg-blue-50 text-blue-700`,
-      completed: `${base} bg-green-50 text-green-700`,
-      failed: `${base} bg-red-50 text-red-700`,
+      active: `${base} bg-blue-200 text-ink ring-2 ring-inset ring-ink`,
+      completed: `${base} bg-green-200 text-ink ring-2 ring-inset ring-ink`,
+      failed: `${base} bg-red-200 text-ink ring-2 ring-inset ring-ink`,
       cancelled: `${base} bg-gray-100 text-gray-700`,
     };
     return map[status] || `${base} bg-gray-100 text-gray-700`;
@@ -104,7 +104,7 @@ export default function HistoryTab({
           <div
             key={thread.id}
             onClick={() => navigate(`/u/threads/${thread.id}`)}
-            className="min-w-0 cursor-pointer rounded-lg border border-gray-200 bg-white p-3 transition-all hover:border-gray-300 hover:shadow-sm sm:p-4"
+            className="min-w-0 cursor-pointer press rounded-lg border-2 border-ink bg-white p-3 shadow-sm sm:p-4"
           >
             <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex-1 min-w-0">
@@ -133,7 +133,7 @@ export default function HistoryTab({
                         .map(([key, value]) => (
                           <span
                             key={key}
-                            className="inline-flex max-w-full min-w-0 flex-wrap items-center rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-xs"
+                            className="inline-flex max-w-full min-w-0 flex-wrap items-center rounded border-2 border-ink bg-gray-100 px-1.5 py-0.5 text-xs"
                           >
                             <span className="break-all font-semibold text-gray-700">{key}:</span>
                             <span className="ml-0.5 break-all font-mono font-medium text-gray-900">{String(value)}</span>

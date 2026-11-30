@@ -20,14 +20,14 @@ func TestThreadAccessService_GetUserRole_CacheHit(t *testing.T) {
 	cache := enginemocks.NewMockCacheManager(ctrl)
 	cache.EXPECT().GetUserRole("t1", "u1").Return("owner", true).Times(1)
 
-	svc := service.NewThreadAccessService(nil, cache, nil, nil, zap.NewNop())
+	svc := service.NewThreadAccessService(nil, cache, nil, zap.NewNop())
 	role, err := svc.GetUserRole(context.Background(), "t1", "u1")
 	require.NoError(t, err)
 	assert.Equal(t, "owner", role)
 }
 
 func TestThreadAccessService_CheckThreadAccess_OwnerShortcut(t *testing.T) {
-	svc := service.NewThreadAccessService(nil, nil, nil, nil, zap.NewNop())
+	svc := service.NewThreadAccessService(nil, nil, nil, zap.NewNop())
 	thread := &domain.Thread{ID: "t1", OwnerID: "u1"}
 
 	got, err := svc.CheckThreadAccess(context.Background(), "t1", "u1", "thread.write.*", thread)
@@ -36,7 +36,7 @@ func TestThreadAccessService_CheckThreadAccess_OwnerShortcut(t *testing.T) {
 }
 
 func TestThreadAccessService_BatchCheckThreadAccess_OwnedThreadsBypassRepo(t *testing.T) {
-	svc := service.NewThreadAccessService(nil, nil, nil, nil, zap.NewNop())
+	svc := service.NewThreadAccessService(nil, nil, nil, zap.NewNop())
 	threads := []*domain.Thread{
 		{ID: "t1", OwnerID: "u1"},
 		{ID: "t2", OwnerID: "u1"},
@@ -68,7 +68,7 @@ func TestThreadAccessService_ValidateUserRoleForStep_Table(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cache.EXPECT().GetUserRole("t1", "u1").Return(tc.cachedRole, true).Times(1)
-			svc := service.NewThreadAccessService(nil, cache, nil, nil, zap.NewNop())
+			svc := service.NewThreadAccessService(nil, cache, nil, zap.NewNop())
 			got, err := svc.ValidateUserRoleForStep(context.Background(), "t1", "u1", tc.requiredRole)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
@@ -83,12 +83,12 @@ func TestThreadAccessService_ClearThreadCache(t *testing.T) {
 	cache := enginemocks.NewMockCacheManager(ctrl)
 	cache.EXPECT().ClearThreadRoles("t1").Times(1)
 
-	svc := service.NewThreadAccessService(nil, cache, nil, nil, zap.NewNop())
+	svc := service.NewThreadAccessService(nil, cache, nil, zap.NewNop())
 	svc.ClearThreadCache("t1")
 }
 
 func TestThreadAccessService_GrantOrUpdateAccess_EmptyRoles(t *testing.T) {
-	svc := service.NewThreadAccessService(nil, nil, nil, nil, zap.NewNop())
+	svc := service.NewThreadAccessService(nil, nil, nil, zap.NewNop())
 	err := svc.GrantOrUpdateAccess(context.Background(), "t1", "u1", nil, "owner", "self")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at least one role is required")

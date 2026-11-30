@@ -26,12 +26,6 @@ func ContextWithDatabaseTimeout(parent context.Context, cfg *config.Config) (con
 	return context.WithTimeout(parent, timeout)
 }
 
-// ContextWithRedisTimeout creates a context with Redis operation timeout.
-func ContextWithRedisTimeout(parent context.Context, cfg *config.Config) (context.Context, context.CancelFunc) {
-	timeout := time.Duration(cfg.Timeouts.RedisOperationSeconds) * time.Second
-	return context.WithTimeout(parent, timeout)
-}
-
 // ContextWithNATSTimeout creates a context with NATS publish timeout.
 func ContextWithNATSTimeout(parent context.Context, cfg *config.Config) (context.Context, context.CancelFunc) {
 	timeout := time.Duration(cfg.Timeouts.NatsPublishSeconds) * time.Second

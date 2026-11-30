@@ -4,25 +4,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 	sharedconfig "threadify-go/shared/config"
+	"threadify-go/shared/registry"
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/threadify/engine/internal/redisurl"
 )
 
-const defaultMetricsPort = 8082
+const (
+	defaultMetricsPort            = 8082
+	defaultCloudAgentModel        = "threadify-agent"
+	defaultCloudClassifierModel   = "threadify-classifier"
+)
 
 func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if v == nil {
 		v = viper.GetViper()
-	}
-	for _, field := range []string{"host", "port", "password", "db", "username"} {
-		if v.IsSet("redis." + field) {
-			return nil, fmt.Errorf("redis.%s is no longer supported; use redis.url", field)
-		}
 	}
 	setRuntimeDefaults(v)
 	var cfg Config
@@ -30,13 +29,18 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
 	}
-	if cfg.AI != nil {
-		cfg.AI.Agent.URL = expandEnv(cfg.AI.Agent.URL)
-	}
-	cfg.Classifier.BaseURL = expandEnv(cfg.Classifier.BaseURL)
-	cfg.Classifier.Model = expandEnv(cfg.Classifier.Model)
-
+	// Resolve Registry URL before AI and classifier defaults so auth=threadify_license inherits Registry's domain.
 	cfg.Registry.URL = expandEnv(cfg.Registry.URL)
+	// Honor platform-injected $PORT (for example Vercel Containers) unless SERVER_PORT is explicitly set.
+	if strings.TrimSpace(os.Getenv("SERVER_PORT")) == "" {
+		if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
+			if port, err := strconv.Atoi(rawPort); err == nil && port > 0 && port <= 65535 {
+				cfg.Server.Port = port
+			}
+		}
+	}
+	applyAIEnvironment(&cfg)
+	applyClassifierEnvironment(&cfg)
 	publicURL, err := sharedconfig.NormalizePublicURL(expandEnv(cfg.Server.PublicURL))
 	if err != nil {
 		return nil, fmt.Errorf("server.public_url: %w", err)
@@ -65,25 +69,6 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 			return nil, fmt.Errorf("resolve installed binary: %w", err)
 		}
 		cfg.NATS.StoreDir = filepath.Join(filepath.Dir(executable), cfg.NATS.StoreDir)
-	}
-	cfg.Redis.URL = expandEnv(cfg.Redis.URL)
-	cfg.Redis.Bind = expandEnv(cfg.Redis.Bind)
-	cfg.Redis.StoreDir = expandEnv(cfg.Redis.StoreDir)
-	cfg.Redis.BinaryPath = expandEnv(cfg.Redis.BinaryPath)
-	if cfg.Redis.Mode == "managed" {
-		executable, err := os.Executable()
-		if err != nil {
-			return nil, fmt.Errorf("locate binary for Valkey: %w", err)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err != nil {
-			return nil, fmt.Errorf("resolve installed binary: %w", err)
-		}
-		for _, path := range []*string{&cfg.Redis.StoreDir, &cfg.Redis.BinaryPath} {
-			if *path != "" && !filepath.IsAbs(*path) {
-				*path = filepath.Join(filepath.Dir(executable), *path)
-			}
-		}
 	}
 	cfg.JWT.Secret = expandEnv(cfg.JWT.Secret)
 
@@ -141,25 +126,9 @@ func expandEnv(value string) string {
 
 // setRuntimeDefaults supplies safe defaults without overriding explicitly configured values.
 func setRuntimeDefaults(v *viper.Viper) {
-	// An explicit URL selects an external server unless managed mode is requested.
-	// An omitted redis section uses the bundled server on supported platforms.
-	mode := "managed"
-	if runtime.GOOS == "windows" || v.IsSet("redis.url") || os.Getenv("REDIS_URL") != "" {
-		mode = "external"
-	}
-	if !v.IsSet("redis.mode") {
-		v.SetDefault("redis.mode", mode)
-	}
-	v.SetDefault("redis.url", "$REDIS_URL:redis://127.0.0.1:6379/0")
-	v.SetDefault("redis.bind", "127.0.0.1")
-	v.SetDefault("redis.store_dir", "data/valkey")
-	v.SetDefault("redis.binary_path", "libexec/valkey-server")
-	v.SetDefault("redis.startup_timeout_seconds", 120)
-	// Preserve the former self-host template's connection capacity when the
-	// complete redis section is omitted.
-	v.SetDefault("redis.pool_size", 200)
 	v.SetDefault("server.public_url", "$THREADIFY_PUBLIC_URL:")
 	v.SetDefault("runtime_mode", "combined")
+	v.SetDefault("rules.engine", RulesEngineCode)
 	v.SetDefault("nats.mode", "embedded")
 	v.SetDefault("nats.store_dir", "data/jetstream")
 	v.SetDefault("nats.max_memory_bytes", int64(64<<20))
@@ -181,7 +150,11 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("nats.consumer_max_deliver", 3)
 	v.SetDefault("nats.consumer_max_ack_pending", 100)
 	v.SetDefault("nats.notifications_retention_days", 3)
+	v.SetDefault("nats.notifications_max_bytes", int64(256<<20))
 	v.SetDefault("nats.dlq_retention_days", 7)
+	v.SetDefault("nats.dlq_max_bytes", int64(100<<20))
+	v.SetDefault("postgres.max_connections", 25)
+	v.SetDefault("postgres.max_idle_connections", 5)
 	v.SetDefault("archiver.enabled", true)
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
@@ -189,12 +162,20 @@ func setRuntimeDefaults(v *viper.Viper) {
 }
 
 func ValidateRuntime(cfg *Config) error {
+	switch cfg.Rules.Engine {
+	case "", RulesEngineCode:
+	default:
+		return fmt.Errorf("rules.engine must be %q (Gherkin has been removed)", RulesEngineCode)
+	}
 	if cfg.Classifier.BaseURL != "" {
 		if cfg.Classifier.Model == "" {
 			return fmt.Errorf("classifier.model is required when classifier.base_url is set")
 		}
 		if cfg.Classifier.Auth != "" && cfg.Classifier.Auth != "custom" && cfg.Classifier.Auth != "threadify_license" {
 			return fmt.Errorf("classifier.auth must be custom or threadify_license")
+		}
+		if cfg.Classifier.Auth == "threadify_license" && cfg.Classifier.APIKeyEnv != "" {
+			return fmt.Errorf("classifier.auth=threadify_license cannot be combined with classifier.api_key_env")
 		}
 		if cfg.Classifier.Auth == "threadify_license" && cfg.Registry.LicenseKey == "" {
 			return fmt.Errorf("classifier.auth=threadify_license requires license_key")
@@ -203,20 +184,8 @@ func ValidateRuntime(cfg *Config) error {
 			return fmt.Errorf("classifier.timeout_ms must be between 0 and 30000")
 		}
 	}
-	switch cfg.Redis.Mode {
-	case "managed", "external":
-	default:
-		return fmt.Errorf("redis.mode must be managed or external")
-	}
-	parse := redisurl.Parse
-	if cfg.Redis.Mode == "managed" {
-		parse = redisurl.Managed
-	}
-	if _, err := parse(cfg.Redis.URL); err != nil {
-		return err
-	}
-	if cfg.Redis.Mode == "managed" && (cfg.Redis.StoreDir == "" || cfg.Redis.BinaryPath == "" || cfg.Redis.StartupTimeoutSeconds < 1) {
-		return fmt.Errorf("managed Valkey requires store_dir, binary_path and a positive startup_timeout_seconds")
+	if cfg.AI != nil && cfg.AI.Gateway.Auth == "threadify_license" && cfg.AI.Gateway.APIKeyEnv != "" {
+		return fmt.Errorf("ai.gateway.auth=threadify_license cannot be combined with ai.gateway.api_key_env")
 	}
 	switch cfg.RuntimeMode {
 	case "", "combined", "engine", "writer":
@@ -243,6 +212,9 @@ func ValidateRuntime(cfg *Config) error {
 	}
 	if cfg.NATS.ArchivalMaxBytes <= 0 || cfg.NATS.ArchivalMaxAgeHours < 0 {
 		return fmt.Errorf("archival_max_bytes must be positive and archival_max_age_hours cannot be negative")
+	}
+	if cfg.NATS.NotificationsMaxBytes < 0 || cfg.NATS.DLQMaxBytes < 0 || cfg.NATS.NotificationsRetentionDays < 0 || cfg.NATS.DLQRetentionDays < 0 {
+		return fmt.Errorf("notification and DLQ retention/size limits cannot be negative")
 	}
 	if cfg.NATS.PoolSize <= 0 {
 		return fmt.Errorf("nats.pool_size must be positive")
@@ -277,4 +249,100 @@ func applyLicenseSettings(cfg *Config) error {
 		*s.legacy = *s.value
 	}
 	return nil
+}
+
+// applyAIEnvironment expands $VAR:default placeholders in ai.* settings and
+// fills unset gateway fields from THREADIFY_AI_GATEWAY_* environment variables.
+// When auth=threadify_license omits base_url or model, defaults resolve against
+// Registry's consolidated /api/ai/v1 endpoint.
+func applyAIEnvironment(cfg *Config) {
+	envEnabled, hasEnvEnabled := os.LookupEnv("THREADIFY_AI_ENABLED")
+	envFields := []string{
+		"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL",
+		"THREADIFY_AI_GATEWAY_AUTH", "THREADIFY_AI_GATEWAY_API_KEY_ENV",
+		"THREADIFY_AI_GATEWAY_CA_FILE", "THREADIFY_AI_GATEWAY_CERT_FILE", "THREADIFY_AI_GATEWAY_KEY_FILE",
+	}
+	if cfg.AI == nil {
+		anyEnv := hasEnvEnabled
+		for _, name := range envFields {
+			if strings.TrimSpace(os.Getenv(name)) != "" {
+				anyEnv = true
+				break
+			}
+		}
+		if !anyEnv {
+			return
+		}
+		cfg.AI = &AIConfig{}
+	}
+	cfg.AI.Agent.URL = strings.TrimSpace(expandEnv(cfg.AI.Agent.URL))
+	bindings := []struct {
+		dst *string
+		env string
+	}{
+		{&cfg.AI.Gateway.BaseURL, "THREADIFY_AI_GATEWAY_URL"},
+		{&cfg.AI.Gateway.Model, "THREADIFY_AI_GATEWAY_MODEL"},
+		{&cfg.AI.Gateway.Auth, "THREADIFY_AI_GATEWAY_AUTH"},
+		{&cfg.AI.Gateway.APIKeyEnv, "THREADIFY_AI_GATEWAY_API_KEY_ENV"},
+		{&cfg.AI.Gateway.TLS.CAFile, "THREADIFY_AI_GATEWAY_CA_FILE"},
+		{&cfg.AI.Gateway.TLS.CertFile, "THREADIFY_AI_GATEWAY_CERT_FILE"},
+		{&cfg.AI.Gateway.TLS.KeyFile, "THREADIFY_AI_GATEWAY_KEY_FILE"},
+	}
+	for _, b := range bindings {
+		*b.dst = strings.TrimSpace(expandEnv(*b.dst))
+		if *b.dst == "" {
+			*b.dst = strings.TrimSpace(os.Getenv(b.env))
+		}
+	}
+	if cfg.AI.Enabled == nil && hasEnvEnabled {
+		v := strings.EqualFold(strings.TrimSpace(envEnabled), "true") || strings.TrimSpace(envEnabled) == "1"
+		cfg.AI.Enabled = &v
+	}
+	if cfg.AI.Gateway.Auth == "threadify_license" {
+		if cfg.AI.Gateway.BaseURL == "" {
+			cfg.AI.Gateway.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
+		}
+		if cfg.AI.Gateway.Model == "" {
+			cfg.AI.Gateway.Model = defaultCloudAgentModel
+		}
+	}
+	if cfg.AI.Gateway.BaseURL != "" && cfg.AI.Gateway.Auth == "" {
+		cfg.AI.Gateway.Auth = "custom"
+	}
+}
+
+// applyClassifierEnvironment expands classifier.* settings and fills unset fields from
+// THREADIFY_CLASSIFIER_* env vars. When auth=threadify_license omits base_url or model,
+// defaults resolve against Registry's /api/ai/v1/systemone endpoint.
+func applyClassifierEnvironment(cfg *Config) {
+	bindings := []struct {
+		dst *string
+		env string
+	}{
+		{&cfg.Classifier.BaseURL, "THREADIFY_CLASSIFIER_URL"},
+		{&cfg.Classifier.Model, "THREADIFY_CLASSIFIER_MODEL"},
+		{&cfg.Classifier.Auth, "THREADIFY_CLASSIFIER_AUTH"},
+		{&cfg.Classifier.APIKeyEnv, "THREADIFY_CLASSIFIER_API_KEY_ENV"},
+	}
+	for _, b := range bindings {
+		*b.dst = strings.TrimSpace(expandEnv(*b.dst))
+		if *b.dst == "" {
+			*b.dst = strings.TrimSpace(os.Getenv(b.env))
+		}
+	}
+	if cfg.Classifier.TimeoutMs == 0 {
+		if raw := strings.TrimSpace(os.Getenv("THREADIFY_CLASSIFIER_TIMEOUT_MS")); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil {
+				cfg.Classifier.TimeoutMs = parsed
+			}
+		}
+	}
+	if cfg.Classifier.Auth == "threadify_license" {
+		if cfg.Classifier.BaseURL == "" {
+			cfg.Classifier.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)
+		}
+		if cfg.Classifier.Model == "" {
+			cfg.Classifier.Model = defaultCloudClassifierModel
+		}
+	}
 }

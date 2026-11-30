@@ -24,7 +24,6 @@ import (
 	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"github.com/threadify/engine/internal/utils"
 	"github.com/threadify/engine/internal/workerpool"
 	"go.uber.org/zap"
@@ -41,15 +40,14 @@ var fallbackValidRoles = map[string]bool{
 // ThreadService orchestrates thread operations across multiple repositories.
 type ThreadService struct {
 	otelTrace             *OTelTraceService
-	waitRepo              *valkey.WaitRepository
+	waitRepo              domain.WaitRepository
 	repo                  domain.ThreadRepository
 	accessRepo            domain.AccessRepository
 	activityRepo          domain.ActivityRepository
-	graphRepo             domain.ContractGraphRepository
 	stepEventService      domain.StepEventProcessor
 	cacheManager          domain.CacheManager
 	connectionMgr         domain.ConnectionManager
-	contractValidator     domain.ContractGraphValidator
+	codeRulebooks         *CodeRulebookService
 	browserClassifier     DecisionClassifier
 	browserActionMappings actionmapping.Store
 	authService           *AuthService
@@ -60,8 +58,6 @@ type ThreadService struct {
 	scopeResolver         *ScopeResolver
 	notificationConsumer  *NotificationConsumer
 	planService           domain.PlanService
-	valkeyClient          domain.ThreadValkeyClient
-	luaScripts            *valkey.LuaScriptManager
 	natsArchivalPublisher *natsrepo.ArchivalPublisher
 	rbacLoader            *rbac.Loader
 	writeBackPool         *workerpool.Pool
@@ -78,7 +74,7 @@ type ThreadService struct {
 
 // Stop prevents new detached work and stops the service's recurring producers.
 // Call after request handlers have drained, then WaitBackground before closing
-// the broker, database, or Valkey connections.
+// the broker or database connections.
 func (s *ThreadService) Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -163,9 +159,8 @@ func (s *ThreadService) runBackground(fn func()) bool {
 func NewThreadService(
 	cfg *config.Config,
 	db *database.PostgresDB,
-	valkeyService *database.ValkeyService,
 	stepEventService *StepEventService,
-	threadRepo *valkey.ThreadRepository,
+	threadRepo domain.ThreadRepository,
 	contractTTLSeconds int,
 	natsClient *natsrepo.Client,
 	natsPublisher domain.NotificationPublisher,
@@ -179,7 +174,6 @@ func NewThreadService(
 	svc, err := NewThreadServiceBuilder().
 		WithConfig(cfg).
 		WithDatabase(db).
-		WithValkey(valkeyService).
 		WithStepEventService(stepEventService).
 		WithThreadRepository(threadRepo).
 		WithContractTTL(contractTTLSeconds).
@@ -211,7 +205,15 @@ func (s *ThreadService) HandleConnect(ctx context.Context, req *domain.ConnectCm
 	if err != nil {
 		return &domain.ConnectResponse{Action: ActionConnect, Status: StepStatusError, Message: "authentication failed"}
 	}
-	return s.connectAuthenticated(ctx, userInfo.OwnerID, userInfo.CompanyID, req.ApiKey, req.ServiceName)
+	resp := s.connectAuthenticated(ctx, userInfo.OwnerID, userInfo.CompanyID, req.ApiKey, req.ServiceName)
+	if resp.Status == StepStatusSuccess {
+		roles := userInfo.Roles
+		if len(roles) == 0 && userInfo.Role != "" {
+			roles = []string{userInfo.Role}
+		}
+		resp.Roles = roles
+	}
+	return resp
 }
 
 // HandleBrowserConnect registers a service principal whose short-lived grant
@@ -324,37 +326,17 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 
 	var contractVersion int
 	var parsedContractName, contractUUID string
-	var contractGraph *domain.ContractGraph
 
 	if req.ContractName != "" {
 		parsedContractName, contractVersion = parseContractIdentifier(req.ContractName)
-
 		t := time.Now()
-		actualVersion, err := s.contractValidator.LoadContractGraphIntoCache(ctx, parsedContractName, contractVersion, companyID)
+		actualVersion, _, err := s.codeRulebooks.Resolve(ctx, parsedContractName, contractVersion, companyID)
 		metrics.OperationDuration.WithLabelValues(ActionStartThread, "contract_load").Observe(time.Since(t).Seconds())
 		if err != nil {
-			return errResp("Failed to load contract")
+			s.logger.Warn("failed to load rulebook", zap.String("contract", parsedContractName), zap.Error(err))
+			return errResp("Failed to load rulebook: " + err.Error())
 		}
 		contractVersion = actualVersion
-
-		// Get contract graph (already cached from LoadContractGraphIntoCache above)
-		contractGraph, err = s.contractValidator.GetContractGraph(ctx, parsedContractName, contractVersion, companyID)
-		if err != nil {
-			return errResp("Failed to load contract graph")
-		}
-
-		// Validate role against contract parties
-		if len(contractGraph.Parties) > 0 && !slices.Contains(contractGraph.Parties, req.Role) {
-			return errResp("Role '" + req.Role + "' is not defined in contract parties")
-		}
-
-		t = time.Now()
-		contract, err := s.contractValidator.GetContractByNameAndCompany(ctx, parsedContractName, companyID)
-		metrics.OperationDuration.WithLabelValues(ActionStartThread, "contract_fetch").Observe(time.Since(t).Seconds())
-		if err != nil {
-			return errResp("Failed to retrieve contract")
-		}
-		contractUUID = contract.ID
 	}
 
 	threadID := req.ThreadID
@@ -426,35 +408,34 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 	access, err := s.accessService.GrantAccessWithThreadCreation(
 		createCtx, threadID, ownerID, creatorRole, runtimeRole, &threadDataStr, &threadTTLSeconds,
 	)
-	metrics.OperationDuration.WithLabelValues(ActionStartThread, "redis_thread_create").Observe(time.Since(t).Seconds())
+	metrics.OperationDuration.WithLabelValues(ActionStartThread, "thread_create").Observe(time.Since(t).Seconds())
 	if err != nil {
 		return errResp("Failed to create thread")
 	}
 
 	s.cacheManager.SetThread(threadID, thread)
 
+	if s.notificationService != nil && s.codeRulebooks != nil && thread.ContractName != "" {
+		startedThread := *thread
+		s.runBackground(func() {
+			timerCtx, timerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer timerCancel()
+			s.notificationService.ScheduleThreadStartAfterRules(timerCtx, &startedThread)
+		})
+	}
+
 	// Consolidate archival publication into a single sequential goroutine to minimize race conditions in the archiver.
 	s.runBackground(func() {
 		s.publishThreadInitialArchivalAsync(threadID, ownerID, companyID, thread, req.Role, req.ServiceName, access, runtimeRole)
 	})
 
-	// Process refs in hot cache (Valkey) if provided
+	// Process refs if provided
 	if len(req.Refs) > 0 {
 		refsCtx, refsCancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := s.repo.AddRefs(refsCtx, threadID, req.Refs); err != nil {
-			s.logger.Warn("failed to store refs in cache", zap.String("thread", threadID), zap.Error(err))
+			s.logger.Warn("failed to store refs", zap.String("thread", threadID), zap.Error(err))
 		}
 		refsCancel()
-	}
-
-	// Schedule thread max duration timeout if contract has max_duration validation
-	if contractGraph != nil && s.notificationService != nil {
-		s.runBackground(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-
-			s.notificationService.scheduleThreadMaxDurationTimeout(ctx, threadID, contractGraph, thread, thread.StartedAt)
-		})
 	}
 
 	perf.LogStructured("HandleStartThread COMPLETE", zap.Duration("duration", perf.Since(start)), zap.Bool("success", true))
@@ -546,41 +527,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		return errResp(err.Error())
 	}
 
-	// Captured trace inputs share authentication, payload limits, authorization,
-	// and terminal-thread checks with direct events before classification.
-	if classifyInput && thread.ContractName != "" {
-		return s.recordTraceInput(ctx, req, thread, ownerID, companyID, len(reqBytes))
-	}
-
-	var graph *domain.ContractGraph
-	var stepNode domain.GraphNode
-	if thread.ContractName != "" {
-		version := 0
-		if thread.ContractVersion != nil {
-			version = *thread.ContractVersion
-		}
-		t = time.Now()
-		graph, err = s.contractValidator.GetContractGraph(ctx, thread.ContractName, version, thread.CompanyID)
-		metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "contract_validate").Observe(time.Since(t).Seconds())
-		if err != nil {
-			return errResp("failed to load contract")
-		}
-		var exists bool
-		stepNode, exists = graph.Graph.Nodes[req.StepName]
-		if !exists {
-			return errResp(fmt.Sprintf("Step '%s' not found in contract '%s'", req.StepName, thread.ContractName))
-		}
-		registered, extra := registeredStepContext(stepNode, req.Context)
-		req.Context = registered
-		if len(extra) > 0 {
-			metadata := make(map[string]interface{}, len(req.ThreadifyMetadata)+1)
-			for key, value := range req.ThreadifyMetadata {
-				metadata[key] = value
-			}
-			metadata["unregistered_context"] = extra
-			req.ThreadifyMetadata = metadata
-		}
-	}
+	_ = classifyInput
 
 	t = time.Now()
 	contentHash := ""
@@ -621,45 +568,6 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 
 	if req.IdempotencyKey == "" && idempotencyKey != "" {
 		req.IdempotencyKey = idempotencyKey
-	}
-
-	if thread.ContractName != "" {
-		if !s.hasSuccessfulSteps(ctx, thread) {
-			if !slices.Contains(graph.Graph.EntryPoints, req.StepName) {
-				return errResp(fmt.Sprintf("Thread must start with one of the entry points: %v. Attempted step: '%s'", graph.Graph.EntryPoints, req.StepName))
-			}
-		}
-
-		if stepNode.Owner != "" {
-			if len(graph.Parties) > 0 && !slices.Contains(graph.Parties, stepNode.Owner) {
-				return errResp(fmt.Sprintf("Access denied: Step '%s' requires owner role '%s' which is not defined in contract parties: %v", req.StepName, stepNode.Owner, graph.Parties))
-			}
-
-			t = time.Now()
-			hasRole, err := s.accessService.ValidateUserRoleForStep(ctx, req.ThreadID, ownerID, stepNode.Owner)
-			metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "role_validate").Observe(time.Since(t).Seconds())
-			if err != nil || !hasRole {
-				userRole, _ := s.accessService.GetUserRole(ctx, req.ThreadID, ownerID)
-				return errResp(fmt.Sprintf("Access denied: Step '%s' requires owner '%s', you have role '%s'", req.StepName, stepNode.Owner, userRole))
-			}
-		}
-
-		t = time.Now()
-		var referenceThread []string
-		if len(stepNode.SemanticRules) > 0 {
-			referenceThread = []string{thread.ID}
-		}
-		for _, rule := range stepNode.ContentRules {
-			if rule.Reference != nil {
-				referenceThread = []string{thread.ID}
-				break
-			}
-		}
-		if err := s.contractValidator.ValidateStepContext(ctx, stepNode, req.Context, referenceThread...); err != nil {
-			metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_context_validate").Observe(time.Since(t).Seconds())
-			return errResp(fmt.Sprintf("Step validation failed: %v", err))
-		}
-		metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_context_validate").Observe(time.Since(t).Seconds())
 	}
 
 	stepID := uuid.New().String()
@@ -708,14 +616,17 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		return errResp("Threadify license unavailable: " + err.Error())
 	}
 
+	// No-contract threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.
+	needsWaitBarrier := s.waitRepo != nil && (thread.ContractName != "" || req.InvocationID != "")
+
 	t = time.Now()
-	if s.waitRepo != nil {
+	if needsWaitBarrier {
 		if err := s.waitRepo.Begin(ctx, req, stepID, ownerID); err != nil {
 			return errResp("Unable to register invocation for validation: " + err.Error())
 		}
 	}
 	if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
-		if s.waitRepo != nil {
+		if needsWaitBarrier {
 			_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Event recording failed"}, true)
 		}
 		return errResp("failed to process step event")
@@ -735,8 +646,8 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	}
 
 	if req.Status == StepStatusSuccess || req.Status == StepStatusFailed || req.Status == StepStatusError {
-		s.notificationService.PerformAsyncValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread, graph, stepNode)
-	} else if s.waitRepo != nil {
+		s.notificationService.PerformCodeRulebookValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread)
+	} else if needsWaitBarrier {
 		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unvalidated", Message: "This status does not trigger contract validation"}, true)
 	}
 
@@ -786,15 +697,6 @@ func (s *ThreadService) HandleInviteParty(ctx context.Context, req *domain.Invit
 		return nil, shderrors.ErrAccessDenied
 	}
 
-	contractGraph, err := s.GetContractGraphForThread(ctx, thread)
-	if err != nil {
-		s.logger.Debug("no contract graph for thread", zap.String("thread", threadID), zap.Error(err))
-	}
-
-	if contractGraph != nil && len(contractGraph.Parties) > 0 && !slices.Contains(contractGraph.Parties, req.Role) {
-		return nil, fmt.Errorf("role '%s' is not defined in contract parties: %v", req.Role, contractGraph.Parties)
-	}
-
 	threadToken, err := s.invitationService.CreateToken(threadID, ownerID, req.Role, accessLevel, expiry)
 	if err != nil {
 		s.logger.Error("failed to create invitation token", zap.Error(err))
@@ -813,6 +715,9 @@ func (s *ThreadService) HandleInviteParty(ctx context.Context, req *domain.Invit
 }
 
 func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinThreadCmd, ownerID, companyID string) (*domain.JoinThreadResponse, error) {
+	if ownerID == "" || companyID == "" {
+		return nil, fmt.Errorf("authentication required")
+	}
 	var threadID, role, accessLevel, invitedBy string
 	var thread *domain.Thread
 
@@ -873,11 +778,6 @@ func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinTh
 			AccessLevel: domain.AccessLevelOwner,
 			Message:     "Already owner of thread",
 		}, nil
-	}
-
-	contractGraph, err := s.GetContractGraphForThread(ctx, thread)
-	if err == nil && len(contractGraph.Parties) > 0 && !slices.Contains(contractGraph.Parties, role) {
-		return nil, fmt.Errorf("role '%s' is not defined in contract parties: %v", role, contractGraph.Parties)
 	}
 
 	var explicitScope *string
@@ -1009,10 +909,14 @@ func (s *ThreadService) EndThread(
 	if err != nil {
 		return ErrFailedToGetThread
 	}
+	if s.accessService != nil && actorID != "" {
+		allowed, err := s.accessService.CheckThreadAccess(ctx, threadID, actorID, "thread.end", thread)
+		if err != nil || !allowed {
+			return fmt.Errorf("insufficient permissions: thread.end required")
+		}
+	}
 
-	// Early exit: if Valkey already shows "completed" or "cancelled", return error.
-	// The NotificationService updates Valkey synchronously on terminal step completion,
-	// so this guard will catch duplicate EndThread calls.
+	// Early exit if the thread is already terminal.
 	if thread.Status == domain.ThreadStatusCompleted || thread.Status == domain.ThreadStatusCancelled {
 		s.logger.Debug("thread already terminal, rejecting EndThread",
 			zap.String("thread_id", threadID),
@@ -1020,12 +924,7 @@ func (s *ThreadService) EndThread(
 		return ErrThreadAlreadyEnded
 	}
 
-	if status == ThreadStatusCompleted && thread.ContractID != nil && *thread.ContractID != "" {
-		return ErrCannotManuallyCompleteThreadLinkedToContract
-	}
-
-	// 1. Update Valkey status SYNCHRONOUSLY using atomic Lua script.
-	// This prevents race conditions with double-ending or concurrent terminal step completion.
+	// 1. Update thread status atomically in PostgreSQL.
 	if err := s.repo.UpdateThreadStatus(ctx, threadID, status, recordedAt); err != nil {
 		return fmt.Errorf("failed to update thread status: %w", err)
 	}
@@ -1093,11 +992,21 @@ func (s *ThreadService) EndThread(
 			NotificationType: notificationType,
 		})
 	}
+	if s.notificationService != nil {
+		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
+		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status)
+		cancelTimer()
+	}
+	if s.codeRulebooks != nil && thread.ContractName != "" {
+		ended := *thread
+		ended.Status = domain.ThreadStatus(status)
+		s.runBackground(func() { s.publishThreadEndVerdicts(&ended, actorID, recordedAt) })
+	}
 
 	return nil
 }
 
-// GetThread retrieves a thread from cache, then Valkey, then PostgreSQL.
+// GetThread retrieves a thread from the live thread repository.
 // Egress is metered by default for caller-visible read paths.
 func (s *ThreadService) GetThread(threadID string) (*domain.Thread, error) {
 	return s.getThread(threadID)
@@ -1121,11 +1030,9 @@ func (s *ThreadService) ValidateThreadForIngestion(ctx context.Context, threadID
 }
 
 // getThread is an internal variant that can skip egress metering for write-only paths.
+// s.repo is backed by ThreadMirrorStore (with cross-instance NOTIFY invalidation),
+// so we read directly through s.repo rather than double-caching in cacheManager.
 func (s *ThreadService) getThread(threadID string) (*domain.Thread, error) {
-	if thread, exists := s.cacheManager.GetThread(threadID); exists {
-		return thread, nil
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -1133,8 +1040,6 @@ func (s *ThreadService) getThread(threadID string) (*domain.Thread, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load thread: %w", err)
 	}
-
-	s.cacheManager.SetThread(threadID, thread)
 	return thread, nil
 }
 
@@ -1197,9 +1102,8 @@ func (s *ThreadService) IsValidRole(role string) bool {
 
 // resolveRoleFromService derives a role from the connected service name.
 // It strips the "-service" suffix (e.g. "merchant-service" -> "merchant") and
-// checks if the derived role is a valid party in the thread's contract.
-// Falls back to "participant" if no match or no contract.
-func (s *ThreadService) resolveRoleFromService(ownerID string, thread *domain.Thread) string {
+// falls back to "participant" if unavailable.
+func (s *ThreadService) resolveRoleFromService(ownerID string, _ *domain.Thread) string {
 	client, connected := s.connectionMgr.GetClient(ownerID)
 	if !connected {
 		return "participant"
@@ -1209,46 +1113,12 @@ func (s *ThreadService) resolveRoleFromService(ownerID string, thread *domain.Th
 	if candidate == "" {
 		return "participant"
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	graph, err := s.GetContractGraphForThread(ctx, thread)
-	if err != nil || len(graph.Parties) == 0 {
-		return candidate
-	}
-
-	if slices.Contains(graph.Parties, candidate) {
-		return candidate
-	}
-	return "participant"
+	return candidate
 }
 
-// GetContractGraphForThread fetches the contract graph for a given thread.
-func (s *ThreadService) GetContractGraphForThread(ctx context.Context, thread *domain.Thread) (*domain.ContractGraph, error) {
-	if thread.ContractName == "" {
-		return nil, errors.New("thread has no contract")
-	}
-	version := 0
-	if thread.ContractVersion != nil {
-		version = *thread.ContractVersion
-	}
-	return s.contractValidator.GetContractGraph(ctx, thread.ContractName, version, thread.CompanyID)
-}
-
-func (s *ThreadService) GetContractValidator() domain.ContractGraphValidator {
-	return s.contractValidator
-}
-
-// hasSuccessfulSteps reports whether the thread has any completed steps.
-func (s *ThreadService) hasSuccessfulSteps(ctx context.Context, thread *domain.Thread) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	count, err := s.repo.GetCompletedStepsCount(ctx, thread.ID, domain.ThreadReadOptions{WriteBack: true})
-	if err != nil {
-		return false
-	}
-	return count > 0
+// GetCodeRulebooks returns the code rulebook evaluation service.
+func (s *ThreadService) GetCodeRulebooks() *CodeRulebookService {
+	return s.codeRulebooks
 }
 
 // publishThreadInitialArchivalAsync orchestrates the initial archival of thread metadata, access, and activity logs.

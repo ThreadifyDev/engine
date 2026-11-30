@@ -18,8 +18,6 @@ const BAR_HEIGHT = 56;
 const MIN_BAR_WIDTH = 40;
 // Max characters in the left gutter label
 const MAX_LABEL_CHARS = 15;
-// Max characters shown inside the bar itself
-const BAR_LABEL_CHARS = 5;
 // Fixed left label gutter width — fits 15-char names at 11px comfortably
 const LABEL_WIDTH = 120;
 // Right-side padding so the last bar isn't flush against the edge
@@ -28,11 +26,12 @@ const CHART_PADDING_RIGHT = 56;
 const CHART_PADDING_LEFT = 5;
 
 const STATUS_COLORS: Record<string, { bar: string; border: string; text: string; label: string }> = {
-  success: { bar: '#dcfce7', border: '#16a34a', text: '#15803d', label: '#166534' },
-  failed: { bar: '#fee2e2', border: '#dc2626', text: '#b91c1c', label: '#991b1b' },
-  violated: { bar: '#ffedd5', border: '#ea580c', text: '#c2410c', label: '#9a3412' },
-  in_progress: { bar: '#dbeafe', border: '#2563eb', text: '#1d4ed8', label: '#1e40af' },
-  default: { bar: '#f3f4f6', border: '#9ca3af', text: '#6b7280', label: '#4b5563' },
+  // Homepage pastels with ink outlines (see tailwind.config.ts).
+  success: { bar: '#B9EDCA', border: '#1B1B2F', text: '#24603D', label: '#1B1B2F' },
+  failed: { bar: '#FFC9C9', border: '#1B1B2F', text: '#B42318', label: '#1B1B2F' },
+  violated: { bar: '#FFD8C2', border: '#1B1B2F', text: '#9A3412', label: '#1B1B2F' },
+  in_progress: { bar: '#DCEBFF', border: '#1B1B2F', text: '#2C5FB3', label: '#1B1B2F' },
+  default: { bar: '#F0E4CC', border: '#1B1B2F', text: '#62607A', label: '#3A3A55' },
 };
 
 function getStatusColors(status: string) {
@@ -112,7 +111,7 @@ function Tooltip({ data }: { data: TooltipData }) {
       style={{ left: data.x + 14, top: data.y - 12 }}
     >
       <div
-        className="bg-gray-900 text-white rounded-lg shadow-xl p-3 text-xs space-y-1.5 w-52"
+        className="bg-ink text-cream rounded-xl border-2 border-ink shadow-[4px_4px_0_0_#FFC83D] p-3 text-xs space-y-1.5 w-52"
         style={{ border: `1px solid ${colors.border}` }}
       >
         <div className="font-semibold text-sm leading-snug break-words">{data.step.stepName}</div>
@@ -141,7 +140,6 @@ function Tooltip({ data }: { data: TooltipData }) {
 export default function GanttTimelineView({
   steps,
   onStepClick,
-  threadStatus,
   selectedService = null,
   onServiceSelect,
 }: GanttTimelineViewProps) {
@@ -213,7 +211,7 @@ export default function GanttTimelineView({
   // Use sortedSteps and totalMs from the memoized calculation above.
   // The early return must be moved below all hook calls to avoid "Rendered more hooks than during previous render".
 
-  const { usableBase, pxPerMs, chartMinWidth, majorTicks, minorTicks, intervalPx, finishedAtMarkers, gridBackground } = useMemo(() => {
+  const { pxPerMs, chartMinWidth, majorTicks, minorTicks, finishedAtMarkers, gridBackground } = useMemo(() => {
     const usableBase = Math.max(200, containerWidth - CHART_PADDING_LEFT - CHART_PADDING_RIGHT);
     const pxPerMs = (usableBase / totalMs) * zoom;
     const chartMinWidth = Math.ceil(totalMs * pxPerMs) + CHART_PADDING_RIGHT;
@@ -244,7 +242,7 @@ export default function GanttTimelineView({
         label: formatAxisTime(new Date(s.finishedAt!).getTime() - timelineStart),
       }));
 
-    const gridBackground = `repeating-linear-gradient(to right, transparent, transparent ${intervalPx - 1}px, #d1d5db ${intervalPx - 1}px, #d1d5db ${intervalPx}px)`;
+    const gridBackground = `repeating-linear-gradient(to right, transparent, transparent ${intervalPx - 1}px, #E6D9BF ${intervalPx - 1}px, #E6D9BF ${intervalPx}px)`;
 
     return { usableBase, pxPerMs, chartMinWidth, majorTicks, minorTicks, intervalPx, finishedAtMarkers, gridBackground };
   }, [containerWidth, totalMs, zoom, sortedSteps, timelineStart]);
@@ -336,7 +334,7 @@ export default function GanttTimelineView({
 
   if (steps.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64 text-gray-500 border-2 border-dashed border-gray-200 rounded-xl bg-gray-50">
+      <div className="flex items-center justify-center h-64 text-gray-500 border-2 border-dashed border-ink/40 rounded-xl bg-white">
         <div className="text-center">
           <Clock className="w-10 h-10 mx-auto mb-3 text-gray-300" />
           <p className="text-sm">No steps to display</p>
@@ -346,7 +344,7 @@ export default function GanttTimelineView({
   }
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+    <div className="bg-white rounded-xl border-2 border-ink shadow-sm overflow-hidden flex flex-col">
       {/* Header */}
       <div className="px-4 py-3 border-b border-gray-100 flex flex-col gap-3 flex-shrink-0 sm:px-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
@@ -358,7 +356,7 @@ export default function GanttTimelineView({
         <div className="flex items-center justify-end gap-2 relative">
           {showSearch ? (
             <div className="relative">
-              <div className="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
+              <div className="flex items-center gap-1 bg-gray-50 border-2 border-ink rounded-lg px-2 py-1">
                 <Search className="w-4 h-4 text-gray-400" />
                 <input
                   type="text"
@@ -378,9 +376,9 @@ export default function GanttTimelineView({
 
               {/* Search Results Dropdown */}
               {searchTerm && (
-                <div className="absolute top-full right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-xl z-[100] max-h-64 overflow-y-auto w-[min(300px,calc(100vw-3rem))]">
+                <div className="absolute top-full right-0 mt-1 bg-white border-2 border-ink rounded-lg shadow-xl z-[100] max-h-64 overflow-y-auto w-[min(300px,calc(100vw-3rem))]">
                   {searchResults.length > 0 ? (
-                    searchResults.map((result, idx) => (
+                    searchResults.map((result) => (
                       <button
                         key={`${result.stepName}:${result.idempotencyKey}`}
                         onClick={() => handleSearchResultClick(result)}
@@ -403,7 +401,7 @@ export default function GanttTimelineView({
           ) : (
             <button
               onClick={() => setShowSearch(true)}
-              className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors text-gray-600"
+              className="p-1.5 rounded-lg border-2 border-ink hover:bg-gray-50 transition-colors text-ink shadow-sm press"
               title="Search steps"
             >
               <Search className="w-4 h-4" />
@@ -412,7 +410,7 @@ export default function GanttTimelineView({
           <span className="text-xs text-gray-400 font-mono">{zoom}×</span>
           <button
             onClick={handleZoomOut}
-            className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors text-gray-600 disabled:opacity-30"
+            className="p-1.5 rounded-lg border-2 border-ink hover:bg-gray-50 transition-colors text-ink disabled:opacity-30 shadow-sm press"
             disabled={zoom <= 1}
             title="Zoom out"
           >
@@ -420,7 +418,7 @@ export default function GanttTimelineView({
           </button>
           <button
             onClick={handleZoomIn}
-            className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors text-gray-600"
+            className="p-1.5 rounded-lg border-2 border-ink hover:bg-gray-50 transition-colors text-ink shadow-sm press"
             title="Zoom in"
           >
             <ZoomIn className="w-4 h-4" />
@@ -441,12 +439,12 @@ export default function GanttTimelineView({
                 type="button"
                 aria-pressed={isSelected}
                 onClick={() => toggleService(service)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-mono transition-all ${isDimmed ? 'opacity-35' : 'opacity-100'}`}
+                className={`shrink-0 rounded-full border-2 px-2.5 py-1 text-[10px] font-mono font-bold transition-all ${isDimmed ? 'opacity-35' : 'opacity-100'}`}
                 style={{
                   borderColor: serviceColor.border,
                   backgroundColor: isSelected ? serviceColor.light : serviceColor.bg,
                   color: serviceColor.text,
-                  boxShadow: isSelected ? `0 0 0 1px ${serviceColor.border}` : undefined,
+                  boxShadow: isSelected ? '2px 2px 0 0 #1B1B2F' : undefined,
                 }}
                 title={isSelected ? `Show all services` : `Show only ${service}`}
               >
@@ -498,17 +496,17 @@ export default function GanttTimelineView({
                 {(step.status === 'violated' || step.status === 'failed' || step.retryCount > 1) && (
                   <div className={`absolute top-1 right-1 flex items-center gap-1 transition-opacity ${isServiceMatch ? 'opacity-100' : 'opacity-0'}`}>
                     {step.status === 'violated' && (
-                      <div className="flex items-center justify-center bg-orange-500 text-white rounded-full p-1 shadow-sm">
+                      <div className="flex items-center justify-center bg-sun text-ink rounded-full p-1 ring-2 ring-ink shadow-sm">
                         <AlertTriangle className="w-3.5 h-3.5" />
                       </div>
                     )}
                     {step.status === 'failed' && (
-                      <div className="flex items-center justify-center bg-red-500 text-white rounded-full p-1 shadow-sm">
+                      <div className="flex items-center justify-center bg-coral text-ink rounded-full p-1 ring-2 ring-ink shadow-sm">
                         <XOctagon className="w-3.5 h-3.5" />
                       </div>
                     )}
                     {step.retryCount > 1 && (
-                      <div className="flex items-center gap-0.5 bg-orange-500 text-white rounded-full px-1.5 py-1 text-[9px] font-bold leading-none shadow-sm">
+                      <div className="flex items-center gap-0.5 bg-sun text-ink rounded-full px-1.5 py-1 text-[9px] font-bold leading-none ring-2 ring-ink shadow-sm">
                         <RefreshCw className="w-3 h-3" />{step.retryCount}
                       </div>
                     )}
@@ -518,7 +516,7 @@ export default function GanttTimelineView({
                 <div className="flex flex-col">
                   <span
                     className={`text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:underline transition-opacity ${isServiceMatch ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-                    style={{ color: step.status === 'failed' ? '#991b1b' : step.status === 'violated' ? '#9a3412' : step.status === 'success' ? '#166534' : '#374151' }}
+                    style={{ color: step.status === 'failed' ? '#991b1b' : step.status === 'violated' ? '#9a3412' : step.status === 'success' ? '#166534' : '#3A3A55' }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onStepClick(step);
@@ -565,22 +563,22 @@ export default function GanttTimelineView({
               <div className="relative h-full">
                 {minorTicks.map(t => (
                   <div key={`minor-${t}`} className="absolute bottom-0"
-                    style={{ left: CHART_PADDING_LEFT + (t * pxPerMs), width: 1, height: 6, backgroundColor: '#d1d5db' }} />
+                    style={{ left: CHART_PADDING_LEFT + (t * pxPerMs), width: 1, height: 6, backgroundColor: '#E6D9BF' }} />
                 ))}
                 {majorTicks.map(t => (
                   <div key={`major-${t}`} className="absolute bottom-0 flex flex-col items-start" style={{ left: CHART_PADDING_LEFT + (t * pxPerMs) }}>
                     <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap" style={{ marginBottom: 12, marginLeft: 2 }}>
                       {formatAxisTime(t)}
                     </span>
-                    <div style={{ width: 1, height: 12, backgroundColor: '#9ca3af' }} />
+                    <div style={{ width: 1, height: 12, backgroundColor: '#827E96' }} />
                   </div>
                 ))}
                 {finishedAtMarkers.map((m, idx) => (
                   <div key={`fin-${idx}`} className="absolute bottom-0 flex flex-col items-start" style={{ left: CHART_PADDING_LEFT + (m.ms * pxPerMs) }}>
-                    <span className="text-[9px] font-mono whitespace-nowrap" style={{ color: '#b45309', marginBottom: 12, marginLeft: 2 }}>
+                    <span className="text-[9px] font-mono whitespace-nowrap" style={{ color: '#8A5A00', marginBottom: 12, marginLeft: 2 }}>
                       {m.label}
                     </span>
-                    <div style={{ width: 1, height: 12, backgroundColor: '#f59e0b' }} />
+                    <div style={{ width: 1, height: 12, backgroundColor: '#FFC83D' }} />
                   </div>
                 ))}
                 <div className="absolute bottom-0 left-0 right-0 h-px bg-gray-200" />
@@ -607,13 +605,13 @@ export default function GanttTimelineView({
                   className="relative border-b border-gray-300 transition-colors"
                   style={{
                     height: ROW_HEIGHT,
-                    backgroundColor: isServiceMatch ? svc.bg : '#f9fafb',
+                    backgroundColor: isServiceMatch ? svc.bg : '#FFFBF3',
                     backgroundImage: gridBackground,
                   }}
                 >
                   {finishedAtMarkers.map((m, idx) => (
                     <div key={`fline-${idx}`} className="absolute top-0 bottom-0"
-                      style={{ left: CHART_PADDING_LEFT + (m.ms * pxPerMs), width: 1, backgroundColor: '#fcd34d', opacity: 0.6 }} />
+                      style={{ left: CHART_PADDING_LEFT + (m.ms * pxPerMs), width: 1, backgroundColor: '#FFC83D', opacity: 0.6 }} />
                   ))}
                   <div
                     ref={el => {
@@ -623,7 +621,7 @@ export default function GanttTimelineView({
                     style={{
                       left: barLeft, top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
                       width: barWidth, height: BAR_HEIGHT,
-                      backgroundColor: colors.bar, border: `1.5px solid ${colors.border}`,
+                      backgroundColor: colors.bar, border: `2px solid ${colors.border}`,
                     }}
                     onClick={() => onStepClick(step)}
                     onMouseEnter={e => setTooltip({
@@ -686,7 +684,7 @@ export default function GanttTimelineView({
                     }
                     setStatusFilters(newFilters);
                   }}
-                  className="w-3.5 h-3.5 rounded border-gray-300 focus:ring-offset-0 focus:ring-1 cursor-pointer"
+                  className="w-3.5 h-3.5 rounded border-gray-300 focus:ring-offset-0 focus:ring-[3px] cursor-pointer"
                   style={{
                     accentColor: c.border,
                   }}

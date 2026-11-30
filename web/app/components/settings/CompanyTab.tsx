@@ -15,8 +15,8 @@ interface CompanyTabProps {
 export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmit }: CompanyTabProps) {
   return (
     <form key="company-tab" onSubmit={onSubmit} className="space-y-5">
-      <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-        <h3 className="mb-6 border-b border-stone-100 pb-5 text-lg font-semibold tracking-tight text-stone-900">Company Information</h3>
+      <div className="rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+        <h3 className="font-display mb-6 border-b border-stone-100 pb-5 text-xl text-ink">Company Information</h3>
 
         <div className="grid gap-5 md:grid-cols-2">
           <div>
@@ -27,7 +27,7 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
               type="text"
               value={user?.company_name || ''}
               disabled
-              className="w-full cursor-not-allowed rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-500"
+              className="w-full cursor-not-allowed rounded-lg border-2 border-ink bg-stone-50 px-4 py-3 text-sm text-stone-500"
             />
             <p className="text-sm text-gray-600 mt-1">
               Company name cannot be changed
@@ -41,7 +41,7 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
             <select
               value={companyForm.industry}
               onChange={(e) => setCompanyForm({ ...companyForm, industry: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             >
               <option value="">Select industry</option>
               <option value="E-commerce">E-commerce</option>
@@ -62,7 +62,7 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
             <select
               value={companyForm.company_size}
               onChange={(e) => setCompanyForm({ ...companyForm, company_size: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             >
               <option value="">Select size</option>
               <option value="small">Small (1-10 employees)</option>
@@ -79,7 +79,7 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
             <select
               value={companyForm.use_case}
               onChange={(e) => setCompanyForm({ ...companyForm, use_case: e.target.value })}
-              className="w-full rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             >
               <option value="">Select use case</option>
               <option value="Order Processing">Order Processing</option>
@@ -96,7 +96,7 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
       <button
         type="submit"
         disabled={loading}
-        className="rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-lg bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink disabled:cursor-not-allowed disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
       >
         {loading ? 'Saving...' : 'Save changes'}
       </button>

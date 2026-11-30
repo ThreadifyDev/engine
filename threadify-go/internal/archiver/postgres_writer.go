@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/registry"
@@ -743,6 +744,14 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 	return nil
 }
 
+func parseIntOrZero(s string) int {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
 func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -751,21 +760,25 @@ func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []St
 	const cols = 14
 	rb := newRowBuilder(cols)
 	for _, e := range events {
+		validationsJSON := strings.TrimSpace(e.Data["validations"])
+		if validationsJSON == "" {
+			validationsJSON = "[]"
+		}
 		rb.add(
 			e.Data["validationID"],
-			e.Data["threadID"],
-			e.Data["stepID"],
+			firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
+			firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
 			e.Data["stepName"],
 			e.Data["idempotencyKey"],
 			nullableStr(e.Data["timestamp"]),
-			e.Data["validations"],
-			e.Data["overallStatus"],
-			e.Data["hasCriticalViolation"],
-			e.Data["criticalCount"],
-			e.Data["warningCount"],
-			e.Data["minorCount"],
-			e.Data["infoCount"],
-			e.Data["totalValidations"],
+			validationsJSON,
+			firstNonEmpty(e.Data["overallStatus"], "passed"),
+			strings.EqualFold(strings.TrimSpace(e.Data["hasCriticalViolation"]), "true"),
+			parseIntOrZero(e.Data["criticalCount"]),
+			parseIntOrZero(e.Data["warningCount"]),
+			parseIntOrZero(e.Data["minorCount"]),
+			parseIntOrZero(e.Data["infoCount"]),
+			parseIntOrZero(e.Data["totalValidations"]),
 		)
 	}
 
@@ -786,6 +799,23 @@ func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []St
 	return nil
 }
 
+func nullableJSON(raw string) interface{} {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	return trimmed
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -794,22 +824,61 @@ func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []
 	const cols = 14
 	rb := newRowBuilder(cols)
 	for _, e := range events {
+		if rawList := strings.TrimSpace(e.Data["notifications"]); rawList != "" {
+			var items []map[string]interface{}
+			if err := json.Unmarshal([]byte(rawList), &items); err == nil {
+				parentThreadID := firstNonEmpty(e.Data["threadId"], e.Data["threadID"])
+				parentStepID := firstNonEmpty(e.Data["stepId"], e.Data["stepID"])
+				parentStepName := e.Data["stepName"]
+				for _, item := range items {
+					m := convertToStringMap(item)
+					notifID := firstNonEmpty(m["notificationId"], m["notificationID"])
+					threadID := firstNonEmpty(m["threadId"], m["threadID"], parentThreadID)
+					if notifID == "" || threadID == "" {
+						continue
+					}
+					rb.add(
+						notifID,
+						threadID,
+						firstNonEmpty(m["stepId"], m["stepID"], parentStepID),
+						firstNonEmpty(m["stepName"], parentStepName),
+						m["idempotencyKey"],
+						firstNonEmpty(m["source"], "rule"),
+						firstNonEmpty(m["notificationType"], "rule.violated"),
+						m["stepStatus"],
+						firstNonEmpty(m["validationStatus"], m["status"]),
+						m["violationType"],
+						m["severity"],
+						m["message"],
+						nullableJSON(m["details"]),
+						nullableStr(m["timestamp"]),
+					)
+				}
+				continue
+			}
+		}
+		if e.Data["notificationID"] == "" && e.Data["notificationId"] == "" {
+			continue
+		}
 		rb.add(
-			e.Data["notificationID"],
-			e.Data["threadID"],
-			e.Data["stepID"],
+			firstNonEmpty(e.Data["notificationID"], e.Data["notificationId"]),
+			firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
+			firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
 			e.Data["stepName"],
 			e.Data["idempotencyKey"],
 			e.Data["source"],
 			e.Data["notificationType"],
 			e.Data["stepStatus"],
-			e.Data["validationStatus"],
+			firstNonEmpty(e.Data["validationStatus"], e.Data["status"]),
 			e.Data["violationType"],
 			e.Data["severity"],
 			e.Data["message"],
-			e.Data["details"],
+			nullableJSON(e.Data["details"]),
 			nullableStr(e.Data["timestamp"]),
 		)
+	}
+	if rb.len() == 0 {
+		return nil
 	}
 
 	query := `INSERT INTO thread_notifications (
@@ -1013,77 +1082,6 @@ func (w *PostgresWriter) WriteSubSteps(ctx context.Context, subSteps []map[strin
 	}
 
 	w.logger.Info("wrote sub-steps", zap.Int("count", rb.len()))
-	return nil
-}
-
-func (w *PostgresWriter) WriteThreadStepState(ctx context.Context, events []StreamEvent) error {
-	// Process successes before state deduplication, which can retain a later failed retry.
-	if err := w.writeSuccessfulContexts(ctx, events); err != nil {
-		return err
-	}
-	if len(events) == 0 {
-		return nil
-	}
-
-	type dedupKey struct {
-		threadID,
-		stepName,
-		idempKey string
-	}
-	seen := make(map[dedupKey]StreamEvent, len(events))
-	for _, e := range events {
-		seen[dedupKey{
-			e.Data["threadId"],
-			e.Data["stepName"],
-			e.Data["idempotencyKey"],
-		}] = e
-	}
-
-	const cols = 14
-	rb := newRowBuilder(cols)
-	for _, e := range seen {
-		rb.add(
-			e.Data["stepId"],
-			e.Data["threadId"],
-			e.Data["stepName"],
-			e.Data["idempotencyKey"],
-			e.Data["status"],
-			e.Data["retryCount"],
-			nullableStr(e.Data["firstSeenAt"]),
-			nullableStr(e.Data["lastUpdatedAt"]),
-			nullableStr(e.Data["startedAt"]),
-			nullableStr(e.Data["finishedAt"]),
-			e.Data["previousStep"],
-			e.Data["actor"],
-			e.Data["actorService"],
-			e.Data["latestContext"],
-		)
-	}
-
-	query := `INSERT INTO thread_step_states (
-		id, thread_id, step_name, idempotency_key, status,
-		retry_count, first_seen_at, last_updated_at, started_at, finished_at,
-		previous_step, actor, actor_service, latest_context
-	) VALUES ` + rb.placeholders() + `
-	ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-		status          = EXCLUDED.status,
-		retry_count     = EXCLUDED.retry_count,
-		last_updated_at = EXCLUDED.last_updated_at,
-		started_at      = EXCLUDED.started_at,
-		finished_at     = EXCLUDED.finished_at,
-		previous_step   = EXCLUDED.previous_step,
-		actor           = EXCLUDED.actor,
-		actor_service   = EXCLUDED.actor_service,
-		latest_context  = EXCLUDED.latest_context`
-
-	if err := w.batchExec(ctx, "write step state", query, rb.Values); err != nil {
-		return err
-	}
-
-	w.logger.Info("wrote step state events",
-		zap.Int("total", len(events)),
-		zap.Int("unique", rb.len()),
-	)
 	return nil
 }
 

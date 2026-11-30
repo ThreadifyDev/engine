@@ -89,14 +89,17 @@ def load_gateway(path: str | Path) -> GatewaySettings:
     tls = gateway.get("tls", {})
     if tls and parsed.scheme != "https":
         raise ValueError("ai.gateway.tls requires an HTTPS gateway")
-    key_name = gateway.get("api_key_env", "")
-    if not isinstance(key_name, str) or (key_name and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_name)):
+    key_name = _text(gateway.get("api_key_env", ""), "ai.gateway.api_key_env")
+    if key_name and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_name):
         raise ValueError("ai.gateway.api_key_env must name an environment variable")
     key = os.environ.get(key_name, "") if key_name else ""
     if key_name and not key.strip():
         raise ValueError("The environment variable named by ai.gateway.api_key_env is empty or unset")
     installation = ""
-    auth = gateway.get("auth", "custom")
+    raw_auth = gateway.get("auth", "custom")
+    auth = _text(raw_auth, "ai.gateway.auth") if raw_auth is not None else "custom"
+    if not auth:
+        auth = "custom"
     if auth not in ("custom", "threadify_license"):
         raise ValueError("ai.gateway.auth must be custom or threadify_license")
     if auth == "threadify_license":

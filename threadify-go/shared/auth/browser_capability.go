@@ -115,11 +115,15 @@ func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *ht
 	if _, err := s.registry.Snapshot(); err != nil {
 		return "", time.Time{}, ErrBrowserAuth
 	}
+	writeRoles := rolesGrantingPermission("thread.write")
+	if len(writeRoles) == 0 {
+		return "", time.Time{}, ErrBrowserAuth
+	}
 	var keyID, ownerID string
 	err := s.pool.QueryRow(ctx, `SELECT k.id,k.service_account_id FROM api_keys k JOIN service_accounts a ON a.id=k.service_account_id AND a.company_id=k.company_id
  WHERE k.key_hash=$1 AND k.company_id=$2 AND k.is_active AND k.revoked_at IS NULL AND a.is_active
  AND (k.expires_at IS NULL OR k.expires_at>$3)
- AND EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=a.id AND r.principal_type='service_account')`, browserHash(key), s.registry.CompanyID(), s.now().UTC()).Scan(&keyID, &ownerID)
+ AND EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=a.id AND r.principal_type='service_account' AND r.role_name = ANY($4))`, browserHash(key), s.registry.CompanyID(), s.now().UTC(), writeRoles).Scan(&keyID, &ownerID)
 	if err != nil {
 		return "", time.Time{}, ErrBrowserAuth
 	}

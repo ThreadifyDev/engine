@@ -69,16 +69,20 @@ func (c *Client) ensureStream(ctx context.Context, cfg jetstream.StreamConfig) e
 }
 
 func (c *Client) initializeNotificationStream(ctx context.Context) error {
+	retentionDays := c.cfg.NotificationsRetentionDays
+	if retentionDays <= 0 {
+		retentionDays = 3
+	}
 	err := c.ensureStream(ctx, jetstream.StreamConfig{
 		Name:       c.cfg.StreamName,
 		Subjects:   []string{SubjectNotificationsUser},
 		Retention:  jetstream.LimitsPolicy,
-		MaxAge:     3 * 24 * time.Hour,
+		MaxAge:     time.Duration(retentionDays) * 24 * time.Hour,
 		Storage:    jetstream.FileStorage,
 		Replicas:   1,
 		Discard:    jetstream.DiscardOld,
 		MaxMsgs:    0,
-		MaxBytes:   0,
+		MaxBytes:   c.cfg.NotificationsMaxBytes,
 		Duplicates: 5 * time.Minute,
 	})
 	if err != nil {
@@ -89,16 +93,24 @@ func (c *Client) initializeNotificationStream(ctx context.Context) error {
 }
 
 func (c *Client) initializeDeadLetterQueue(ctx context.Context) error {
+	retentionDays := c.cfg.DLQRetentionDays
+	if retentionDays <= 0 {
+		retentionDays = 7
+	}
+	maxBytes := c.cfg.DLQMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = 100 * 1024 * 1024
+	}
 	err := c.ensureStream(ctx, jetstream.StreamConfig{
 		Name:      StreamNotificationsDLQ,
 		Subjects:  []string{SubjectNotificationsDLQ},
 		Retention: jetstream.LimitsPolicy,
-		MaxAge:    7 * 24 * time.Hour,
+		MaxAge:    time.Duration(retentionDays) * 24 * time.Hour,
 		Storage:   jetstream.FileStorage,
 		Replicas:  1,
 		Discard:   jetstream.DiscardOld,
 		MaxMsgs:   10000,
-		MaxBytes:  100 * 1024 * 1024,
+		MaxBytes:  maxBytes,
 	})
 	if err != nil {
 		return err

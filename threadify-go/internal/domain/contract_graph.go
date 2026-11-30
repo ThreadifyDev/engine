@@ -1,9 +1,7 @@
 package domain
 
-import "github.com/threadify/engine/pkg/contractcontent"
-
-// ContractGraph represents the DAG structure of a contract
-// Metadata (contract_id, version) is stored in contract_versions table
+// ContractGraph represents the minimal workflow graph structure retained for
+// waitFor claims and GraphQL schema compatibility.
 type ContractGraph struct {
 	SemanticsVersion   int
 	Graph              Graph
@@ -30,7 +28,7 @@ type GraphNode struct {
 	ID              string
 	Description     string
 	Owner           string
-	Role            string // Deprecated alias for Owner (kept for backward compatibility)
+	Role            string
 	Type            string
 	Mode            string
 	Required        bool
@@ -41,8 +39,6 @@ type GraphNode struct {
 	Timeout         string
 	MaxDuration     string
 	BusinessContext *BusinessContext
-	ContentRules    []contractcontent.Rule         `json:"content_rules,omitempty"`
-	SemanticRules   []contractcontent.SemanticRule `json:"semantic_rules,omitempty"`
 	ParentGroup     string
 }
 
@@ -72,8 +68,6 @@ type Step struct {
 	DependsOn       []string
 	Timeout         string
 	BusinessContext *BusinessContext
-	ContentRules    []contractcontent.Rule         `json:"content_rules,omitempty"`
-	SemanticRules   []contractcontent.SemanticRule `json:"semantic_rules,omitempty"`
 }
 
 // Group represents a parallel group of steps

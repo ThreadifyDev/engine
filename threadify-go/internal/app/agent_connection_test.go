@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,10 +84,11 @@ func TestAgentGatewaySettingsAloneDoNotActivateAgent(t *testing.T) {
 	connection := newAgentConnection(cfg, zap.NewNop())
 	connection.start(context.Background(), "http://engine.invalid")
 	require.Nil(t, connection.local)
+	// The agentStatus GraphQL query answers with this snapshot.
+	status, err := json.Marshal(connection.snapshot())
+	require.NoError(t, err)
+	require.JSONEq(t, `{"enabled":false,"status":"disabled","mode":"none"}`, string(status))
 	w := httptest.NewRecorder()
-	connection.statusHandler(w, httptest.NewRequest(http.MethodGet, "/v1/agent/status", nil))
-	require.JSONEq(t, `{"enabled":false,"status":"disabled","mode":"none"}`, w.Body.String())
-	w = httptest.NewRecorder()
 	connection.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/harnest/responses", nil))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	require.Contains(t, w.Body.String(), "disabled")

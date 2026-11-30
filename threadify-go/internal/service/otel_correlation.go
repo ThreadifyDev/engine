@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/repository/valkey"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	shderrors "threadify-go/shared/errors"
@@ -30,7 +29,7 @@ func OTelUseWorkflowRunID(ctx context.Context) bool {
 	return !ok || enabled
 }
 
-// threadKeyCorrelationID keeps arbitrary caller references out of trace-ID and Redis key namespaces.
+// threadKeyCorrelationID keeps arbitrary caller references out of trace-ID and correlation key namespaces.
 func threadKeyCorrelationID(ref string) string {
 	sum := sha256.Sum256([]byte(ref))
 	return "ref:" + hex.EncodeToString(sum[:])
@@ -137,7 +136,7 @@ func validateThreadKeyRefs(thread *domain.Thread, refs map[string]string) error 
 func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner, company string) (*domain.Thread, error) {
 	thread, err := s.repo.Get(ctx, id)
 	if err != nil {
-		if errors.Is(err, valkey.ErrThreadTerminal) {
+		if errors.Is(err, domain.ErrThreadTerminal) {
 			return nil, &permanentOTelError{err: errors.New("Cannot add steps to completed thread")}
 		}
 		return nil, err

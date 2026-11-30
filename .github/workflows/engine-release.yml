@@ -95,11 +95,6 @@ jobs:
           deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
       - uses: actions/download-artifact@v8
         with:
-          pattern: valkey-*
-          path: threadify-go/bundle
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        with:
           name: engine-dashboard
           path: threadify-go/internal/dashboard/dist
       # agent-artifacts/ and the embed targets it's staged into are gitignored
@@ -111,8 +106,6 @@ jobs:
           path: agent-artifacts
       - name: Verify and stage agent release inputs
         run: python3 .github/scripts/stage-engine-agent.py --input agent-artifacts
-      - name: Restore bundled executable permissions
-        run: chmod 755 threadify-go/bundle/*/valkey-server
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:

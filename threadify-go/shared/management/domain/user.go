@@ -22,10 +22,6 @@ type User struct {
 	LastLoginAt              *time.Time
 }
 
-func (u *User) IsOnboarded() bool {
-	return u.OnboardingCompleted
-}
-
 func (u *User) GenerateArchivedEmail() string {
 	return fmt.Sprintf("archived-%s-%s", uuid.New().String(), u.Email)
 }
@@ -74,18 +70,4 @@ type TeamMember struct {
 	JobRole   *string
 	Role      string
 	CreatedAt time.Time
-}
-
-func (c *Company) CanUpdateDetails(newIndustry, newSize, newUseCase *string) error {
-	hasNewDetails := (newIndustry != nil && *newIndustry != "") ||
-		(newSize != nil && *newSize != "") ||
-		(newUseCase != nil && *newUseCase != "")
-
-	if !c.HasDetails() && !hasNewDetails {
-		return fmt.Errorf("Company details are required for first-time setup")
-	}
-	if c.HasDetails() && hasNewDetails {
-		return fmt.Errorf("company details cannot be modified after initial setup")
-	}
-	return nil
 }

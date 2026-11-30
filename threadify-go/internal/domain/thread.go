@@ -44,9 +44,6 @@ type Thread struct {
 	StartedAt       time.Time
 	CompletedAt     *time.Time
 	Error           string
-	// Step data is stored separately in Valkey:
-	// - Current steps: thread:ID:current_steps (sorted set)
-	// - Step state: thread:ID:steps:{stepName}:{idempKey} (hashes)
 }
 
 // ThreadConnection wraps thread results with pagination metadata

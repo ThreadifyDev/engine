@@ -4,7 +4,6 @@ import (
 	"github.com/spf13/viper"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -19,63 +18,12 @@ func runtimeConfig(t *testing.T, source string) (*Config, error) {
 	return LoadFromViper(v)
 }
 
-func TestValkeyModeAndPaths(t *testing.T) {
-	cfg, err := runtimeConfig(t, "{}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantMode := "managed"
-	if runtime.GOOS == "windows" {
-		wantMode = "external"
-	}
-	if cfg.Redis.Mode != wantMode {
-		t.Fatalf("mode=%s", cfg.Redis.Mode)
-	}
-	if wantMode == "managed" {
-		executable, _ := os.Executable()
-		executable, _ = filepath.EvalSymlinks(executable)
-		if cfg.Redis.StoreDir != filepath.Join(filepath.Dir(executable), "data", "valkey") || cfg.Redis.BinaryPath != filepath.Join(filepath.Dir(executable), "libexec", "valkey-server") {
-			t.Fatalf("paths: %+v", cfg.Redis)
-		}
-	}
-	external, err := runtimeConfig(t, "redis:\n  url: redis://remote-valkey:6380/1\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if external.Redis.Mode != "external" || external.Redis.URL != "redis://remote-valkey:6380/1" {
-		t.Fatal("URL did not select external mode")
-	}
-	explicit, err := runtimeConfig(t, "redis:\n  mode: managed\n  url: redis://127.0.0.1:6380/0\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if explicit.Redis.Mode != "managed" || explicit.Redis.URL != "redis://127.0.0.1:6380/0" {
-		t.Fatal("explicit ownership ignored")
+func TestLegacyRedisSectionIgnored(t *testing.T) {
+	if _, err := runtimeConfig(t, "redis:\n  mode: external\n  url: redis://legacy:6379/0\n"); err != nil {
+		t.Fatalf("legacy redis section should be ignored cleanly: %v", err)
 	}
 }
 
-func TestReloadDoesNotChangeValkeyOwnership(t *testing.T) {
-	v := viper.New()
-	first, err := LoadFromViper(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := LoadFromViper(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Redis.Mode != second.Redis.Mode {
-		t.Fatal("loading defaults changed ownership")
-	}
-}
-
-func TestInvalidValkeyConfig(t *testing.T) {
-	for _, source := range []string{"redis:\n  mode: typo", "redis:\n  port: 0", "redis:\n  db: -1", "redis:\n  mode: managed\n  store_dir: ''", "redis:\n  mode: managed\n  startup_timeout_seconds: 0"} {
-		if _, err := runtimeConfig(t, source); err == nil {
-			t.Fatalf("accepted %s", source)
-		}
-	}
-}
 func TestCombinedRuntimeDefaults(t *testing.T) {
 	cfg, err := runtimeConfig(t, "nats:\n  url: nats://old-host:4222\n")
 	if err != nil {
@@ -153,32 +101,32 @@ func TestEmbeddedStorageAbsoluteOverride(t *testing.T) {
 	}
 }
 
-func TestRedisURLOnlyConfiguration(t *testing.T) {
-	t.Setenv("REDIS_URL", "rediss://worker:secret@redis.example.com:6380/2")
-	cfg, err := runtimeConfig(t, "{}")
+func TestNATSAndPostgresLimitsConfigurableViaEnv(t *testing.T) {
+	t.Setenv("NATS_MAX_MEMORY_BYTES", "33554432")
+	t.Setenv("NATS_MAX_STORE_BYTES", "536870912")
+	t.Setenv("NATS_ARCHIVAL_MAX_BYTES", "134217728")
+	t.Setenv("NATS_NOTIFICATIONS_MAX_BYTES", "67108864")
+	t.Setenv("NATS_NOTIFICATIONS_RETENTION_DAYS", "2")
+	t.Setenv("NATS_DLQ_MAX_BYTES", "33554432")
+	t.Setenv("NATS_DLQ_RETENTION_DAYS", "5")
+	t.Setenv("POSTGRES_MAX_CONNECTIONS", "12")
+	t.Setenv("POSTGRES_MAX_IDLE_CONNECTIONS", "3")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	v.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	if err := v.ReadConfig(strings.NewReader("postgres:\n  max_connections: 25\n  max_idle_connections: 5\n")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFromViper(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Redis.Mode != "external" || cfg.Redis.URL != os.Getenv("REDIS_URL") {
-		t.Fatal("REDIS_URL not used")
-	}
-	cfg, err = runtimeConfig(t, "redis:\n  url: redis://localhost:6381/1\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Redis.URL != "redis://localhost:6381/1" {
-		t.Fatal("explicit URL overridden by environment")
-	}
-	for _, field := range []string{"host", "port", "password", "db", "username"} {
-		_, err := runtimeConfig(t, "redis:\n  url: redis://localhost/0\n  "+field+": obsolete\n")
-		if err == nil || !strings.Contains(err.Error(), "no longer supported; use redis.url") {
-			t.Fatalf("obsolete field %s not rejected: %v", field, err)
-		}
-	}
-	t.Setenv("REDIS_URL", "")
-	for _, source := range []string{"redis:\n  url: '$MISSING_REDIS_TEST_URL'", "redis:\n  url: redis://localhost/-1", "redis:\n  mode: managed\n  url: rediss://localhost/0", "redis:\n  mode: managed\n  url: redis://worker:secret@localhost/0"} {
-		if _, err := runtimeConfig(t, source); err == nil {
-			t.Fatal("invalid URL accepted")
-		}
+	if cfg.NATS.MaxMemoryBytes != 33554432 || cfg.NATS.MaxStoreBytes != 536870912 ||
+		cfg.NATS.ArchivalMaxBytes != 134217728 || cfg.NATS.NotificationsMaxBytes != 67108864 ||
+		cfg.NATS.NotificationsRetentionDays != 2 || cfg.NATS.DLQMaxBytes != 33554432 ||
+		cfg.NATS.DLQRetentionDays != 5 || cfg.Postgres.MaxConnections != 12 || cfg.Postgres.MaxIdleConnections != 3 {
+		t.Fatalf("env overrides not applied: nats=%+v postgres=%+v", cfg.NATS, cfg.Postgres)
 	}
 }

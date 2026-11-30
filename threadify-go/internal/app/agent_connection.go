@@ -15,6 +15,7 @@ import (
 	"github.com/threadify/engine/internal/agentbundle"
 	"github.com/threadify/engine/internal/config"
 	"go.uber.org/zap"
+	sharedauth "threadify-go/shared/auth"
 )
 
 // agentStatus is the public capability contract; it contains no connection secrets.
@@ -60,11 +61,16 @@ func ValidateAgentConfiguration(cfg *config.Config) error {
 type agentConnection struct {
 	mu        sync.RWMutex
 	startOnce sync.Once
+	started   bool
+	parentCtx context.Context
+	engineURL string
 	cfg       *config.Config
 	logger    *zap.Logger
 	state     agentStatus
 	url       string
+	gateway   *agentbundle.GatewayConfig
 	local     *agentbundle.Manager
+	localStop context.CancelFunc
 	proxy     http.Handler
 	cancel    context.CancelFunc
 	client    *http.Client
@@ -87,34 +93,102 @@ func newAgentConnection(cfg *config.Config, logger *zap.Logger) *agentConnection
 	return a
 }
 
+func (a *agentConnection) mode() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.state.Mode
+}
+
 func (a *agentConnection) start(ctx context.Context, engineURL string) {
 	a.startOnce.Do(func() {
-		if !a.state.Enabled {
+		a.mu.Lock()
+		a.parentCtx = ctx
+		a.engineURL = engineURL
+		a.started = true
+		mode := a.state.Mode
+		enabled := a.state.Enabled
+		a.mu.Unlock()
+		if !enabled && mode != "local" {
 			return
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		a.mu.Lock()
 		a.cancel = cancel
+		a.parentCtx = ctx
 		a.mu.Unlock()
-		if a.state.Mode == "external" {
+		if mode == "external" {
 			go a.watchExternal(ctx)
 			return
 		}
-		manager, err := agentbundle.New(agentbundle.Options{
-			ConfigPath: a.cfg.ConfigPath, EngineURL: engineURL, Version: a.cfg.AgentVersion,
-			CacheDir: a.cfg.AgentCacheDir, ArchivePath: a.cfg.AgentRuntimeArchive,
-		})
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if err != nil {
-			a.state.Status = "unavailable"
-			a.logger.Warn("local Threadify agent could not initialize", zap.Error(err))
-			return
+		if mode == "local" {
+			a.restartLocalLocked(ctx)
 		}
-		a.local = manager
-		manager.Start(ctx)
-		go a.watchLocal(ctx, manager)
 	})
+}
+
+func (a *agentConnection) ApplyGateway(gw *agentbundle.GatewayConfig) {
+	a.mu.Lock()
+	a.gateway = gw
+	started, ctx, mode := a.started, a.parentCtx, a.state.Mode
+	if !started && mode == "local" && gw != nil && !gw.Enabled {
+		a.state.Enabled = false
+		a.state.Status = "disabled"
+	}
+	a.mu.Unlock()
+	if started && mode == "local" && ctx != nil {
+		a.restartLocalLocked(ctx)
+	}
+}
+
+func (a *agentConnection) restartLocalLocked(parentCtx context.Context) {
+	a.mu.Lock()
+	prevLocal := a.local
+	prevStop := a.localStop
+	gw := a.gateway
+	engineURL := a.engineURL
+	a.local = nil
+	a.localStop = nil
+	if gw != nil && !gw.Enabled {
+		a.state.Enabled = false
+		a.state.Status = "disabled"
+		a.mu.Unlock()
+		if prevStop != nil {
+			prevStop()
+		}
+		if prevLocal != nil {
+			_ = prevLocal.Close()
+		}
+		return
+	}
+	a.state.Enabled = true
+	a.state.Status = "starting"
+	a.mu.Unlock()
+
+	if prevStop != nil {
+		prevStop()
+	}
+	if prevLocal != nil {
+		_ = prevLocal.Close()
+	}
+
+	localCtx, localStop := context.WithCancel(parentCtx)
+	manager, err := agentbundle.New(agentbundle.Options{
+		ConfigPath: a.cfg.ConfigPath, EngineURL: engineURL, Version: a.cfg.AgentVersion,
+		CacheDir: a.cfg.AgentCacheDir, ArchivePath: a.cfg.AgentRuntimeArchive,
+		Gateway: gw,
+	})
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		localStop()
+		a.state.Status = "unavailable"
+		a.logger.Warn("local Threadify agent could not initialize", zap.Error(err))
+		return
+	}
+	a.local = manager
+	a.localStop = localStop
+	manager.Start(localCtx)
+	go a.watchLocal(localCtx, manager)
 }
 
 func (a *agentConnection) watchLocal(ctx context.Context, manager *agentbundle.Manager) {
@@ -178,12 +252,6 @@ func (a *agentConnection) snapshot() agentStatus {
 	return state
 }
 
-func (a *agentConnection) statusHandler(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(a.snapshot())
-}
-
 func (a *agentConnection) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	local, proxy := a.local, a.proxy
@@ -209,8 +277,11 @@ func (a *agentConnection) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *agentConnection) close() error {
 	a.mu.RLock()
-	cancel, local := a.cancel, a.local
+	cancel, localStop, local := a.cancel, a.localStop, a.local
 	a.mu.RUnlock()
+	if localStop != nil {
+		localStop()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -228,5 +299,52 @@ func (a *agentConnection) close() error {
 func (a *App) StartAgent(ctx context.Context, engineURL string) {
 	if a.agent != nil {
 		a.agent.start(ctx, engineURL)
+	}
+}
+
+func buildAIGatewayDefaults(cfg *config.Config, installationID, agentMode string) sharedauth.AIGatewayDefaults {
+	defaults := sharedauth.AIGatewayDefaults{
+		Enabled:        true,
+		AgentMode:      agentMode,
+		ConfigPath:     cfg.ConfigPath,
+		Auth:           "custom",
+		RegistryURL:    cfg.Registry.EffectiveURL(),
+		LicenseKey:     cfg.Registry.LicenseKey,
+		InstallationID: installationID,
+	}
+	if cfg.AI == nil {
+		return defaults
+	}
+	if cfg.AI.Enabled != nil {
+		defaults.Enabled = *cfg.AI.Enabled
+	}
+	if strings.TrimSpace(cfg.AI.Gateway.Auth) != "" {
+		defaults.Auth = strings.TrimSpace(cfg.AI.Gateway.Auth)
+	}
+	defaults.BaseURL = cfg.AI.Gateway.BaseURL
+	defaults.Model = cfg.AI.Gateway.Model
+	defaults.APIKeyEnv = cfg.AI.Gateway.APIKeyEnv
+	defaults.CAFile = cfg.AI.Gateway.TLS.CAFile
+	defaults.CertFile = cfg.AI.Gateway.TLS.CertFile
+	defaults.KeyFile = cfg.AI.Gateway.TLS.KeyFile
+	return defaults
+}
+
+func toBundleGateway(eff sharedauth.EffectiveAIGateway) *agentbundle.GatewayConfig {
+	return &agentbundle.GatewayConfig{
+		Enabled:        eff.Enabled,
+		Auth:           eff.Auth,
+		BaseURL:        eff.BaseURL,
+		Model:          eff.Model,
+		APIKey:         eff.APIKey,
+		APIKeyEnv:      eff.APIKeyEnv,
+		LicenseKey:     eff.LicenseKey,
+		InstallationID: eff.InstallationID,
+		CACertPEM:      eff.CACertPEM,
+		ClientCertPEM:  eff.ClientCertPEM,
+		ClientKeyPEM:   eff.ClientKeyPEM,
+		CAFile:         eff.CAFile,
+		CertFile:       eff.CertFile,
+		KeyFile:        eff.KeyFile,
 	}
 }

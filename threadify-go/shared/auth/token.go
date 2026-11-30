@@ -64,4 +64,5 @@ func SetGinContextFromClaims(c *gin.Context, claims *TokenClaims) {
 	c.Set(CtxEmail, claims.Email)
 	c.Set(CtxRoles, claims.Roles)
 	c.Set(CtxAuthSub, claims.Sub)
+	c.Set(CtxClaims, claims)
 }

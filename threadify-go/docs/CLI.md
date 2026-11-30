@@ -5,12 +5,12 @@ alongside the Engine and SDKs at `threadify-cli/` in the Threadify workspace.
 See [the CLI guide](../../threadify-cli/README.md) in a source checkout, or the
 [standalone repository](https://github.com/ThreadifyDev/cli) once published.
 
-The Engine binary runs the server. The client-only binary is `threadify-cli`:
+The Engine binary runs the server. The client-only binary is `threadify` (with a `threadify-cli` symlink for older scripts):
 
 ```sh
-threadify-cli config set api-url https://threadify.example.com
-threadify-cli login
-threadify-cli contracts create --file contract.feature
+threadify config set api-url https://threadify.example.com
+threadify login
+threadify contracts create --file contract.feature
 ```
 
 The Engine retains `/auth/cli/*`, profile management, contracts, GraphQL and
@@ -22,7 +22,7 @@ Engine-side compatibility checks accept a separately built client:
 ```sh
 # From threadify-go/tests:
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
-THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify-cli \
+THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
   go test ./e2e -run '^TestStandaloneWorkflows$/^management_cli$' -v -count=1
 ```
 

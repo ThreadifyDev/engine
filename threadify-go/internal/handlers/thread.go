@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	sharedauth "threadify-go/shared/auth"
+	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
 	"time"
 
@@ -67,9 +68,7 @@ type WebSocketHandler struct {
 	notificationConsumer domain.NotificationConsumer
 	notificationRouter   domain.NotificationRouter
 	planService          domain.PlanService
-	valkeyClient         domain.ValkeyClient
 	sessions             sync.Map
-	luaScriptManager     domain.LuaScriptManager
 	websocketConfig      *config.WebSocketConfig
 	logger               *zap.Logger
 	lifecycleMu          sync.Mutex
@@ -84,12 +83,37 @@ type WSSession struct {
 	sessionID     string
 	ownerID       string
 	companyID     string
+	roles         []string
 	browserToken  string
 	browserOrigin string
 	threadIDs     []string
 	ctx           context.Context
 	mu            sync.Mutex
 	sendMu        sync.Mutex
+}
+
+func (s *WSSession) isAuthenticated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ownerID != "" && s.companyID != ""
+}
+
+func (s *WSSession) canWrite() bool {
+	s.mu.Lock()
+	roles := s.roles
+	browserToken := s.browserToken
+	s.mu.Unlock()
+	if browserToken != "" {
+		return true
+	}
+	if len(roles) == 0 {
+		return true
+	}
+	loader := rbac.DefaultEmbeddedLoader()
+	if loader == nil {
+		return true
+	}
+	return loader.HasPermission(roles, "thread.write")
 }
 
 type NotificationACKMessage struct {
@@ -196,8 +220,6 @@ func NewWebSocketHandler(
 	notificationConsumer domain.NotificationConsumer,
 	notificationRouter domain.NotificationRouter,
 	planService domain.PlanService,
-	valkeyClient domain.ValkeyClient,
-	luaScriptManager domain.LuaScriptManager,
 	websocketConfig *config.WebSocketConfig,
 	logger *zap.Logger,
 ) *WebSocketHandler {
@@ -216,8 +238,6 @@ func NewWebSocketHandler(
 		notificationConsumer: notificationConsumer,
 		notificationRouter:   notificationRouter,
 		planService:          planService,
-		valkeyClient:         valkeyClient,
-		luaScriptManager:     luaScriptManager,
 		websocketConfig:      websocketConfig,
 		logger:               logger,
 	}
@@ -562,6 +582,7 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			session.mu.Lock()
 			session.ownerID = resp.OwnerID
 			session.companyID = resp.CompanyID
+			session.roles = resp.Roles
 			session.mu.Unlock()
 			if session.browserToken == "" {
 				h.sessions.Store(resp.OwnerID, session)
@@ -588,6 +609,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		return dtoConnectResponseFromDomain(resp)
 
 	case ActionStartThread, "thread":
+		if !session.canWrite() {
+			return h.newErrorResponse(action, "Insufficient permissions: thread.write required", "")
+		}
 		var req dto.StartThreadRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(action, "Invalid request format", err.Error())
@@ -627,6 +651,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 		return waiter.HandleWaitFor(ctx, req, session.ownerID, session.companyID)
 	case ActionRecordThreadEvent:
+		if !session.canWrite() {
+			return h.newErrorResponse(ActionRecordThreadEvent, "Insufficient permissions: thread.write required", "")
+		}
 		var req dto.RecordEventRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(ActionRecordThreadEvent, "Invalid request format", err.Error())
@@ -661,6 +688,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		return dtoRecordEventResponseFromDomain(resp)
 
 	case ActionRecordBrowserAction:
+		if !session.canWrite() {
+			return h.newErrorResponse(action, "Insufficient permissions: thread.write required", "")
+		}
 		var req dto.BrowserActionRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(action, "Invalid request format", "")
@@ -678,6 +708,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		return map[string]any{"action": action, "status": StatusSuccess, "classification": result.Classification, "mappedStep": result.MappedStep, "stepId": result.StepID, "message": result.Message}
 
 	case ActionAddRefs:
+		if !session.canWrite() {
+			return h.newErrorResponse(ActionAddRefs, "Insufficient permissions: thread.write required", "")
+		}
 		var req dto.AddRefsRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(ActionAddRefs, "Invalid request format", err.Error())
@@ -714,6 +747,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		var req dto.JoinThreadRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(ActionJoinThread, "Invalid request format", err.Error())
+		}
+		if req.ThreadID != "" && req.ThreadToken == "" && !session.canWrite() {
+			return h.newErrorResponse(ActionJoinThread, "Insufficient permissions: thread.write required", "")
 		}
 		return h.handleJoinThread(session, &domain.JoinThreadCmd{
 			Action:      req.Action,
@@ -837,6 +873,9 @@ func (h *WebSocketHandler) handleSubscribe(session *WSSession, stepNameRaw strin
 }
 
 func (h *WebSocketHandler) handleNotificationAck(session *WSSession, ackMsg *NotificationACKMessage) interface{} {
+	if !session.isAuthenticated() {
+		return h.newErrorResponse(ActionAckNotification, "Authentication required", "")
+	}
 	if h.notificationRouter == nil {
 		return h.newErrorResponse(ActionAckNotification, "Notification router not available", "")
 	}
@@ -853,6 +892,12 @@ func (h *WebSocketHandler) handleNotificationAck(session *WSSession, ackMsg *Not
 }
 
 func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status, reason string) interface{} {
+	if !session.isAuthenticated() {
+		return h.newErrorResponse(ActionThreadEnd, "Authentication required", "")
+	}
+	if !session.canWrite() {
+		return h.newErrorResponse(ActionThreadEnd, "Insufficient permissions: thread.write required", "")
+	}
 	if threadID == "" {
 		return h.newErrorResponse(ActionThreadEnd, "Thread ID is required", "")
 	}

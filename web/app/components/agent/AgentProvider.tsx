@@ -11,13 +11,16 @@ import { executeFrontendTool, type ContractDraft } from './client-tools';
 import { applyProfileViewProposal, profileViewInstructions, type ProfileViewDesignerBridge } from '../profiles/view/profile-view';
 import { updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
+import { usePermissions } from '~/components/SessionProvider';
 
 export default function AgentProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canUseAgent = can('agent.use');
   const signedInRoute = location.pathname.startsWith('/u/');
-  const { status: agentStatus, checking: checkingAgentStatus, refresh: refreshAgentStatus } = useAgentStatus(signedInRoute);
-  const enabled = signedInRoute && agentStatus.enabled;
+  const { status: agentStatus, checking: checkingAgentStatus, refresh: refreshAgentStatus } = useAgentStatus(signedInRoute && canUseAgent);
+  const enabled = signedInRoute && canUseAgent && agentStatus.enabled;
   const isReady = enabled && agentStatus.status === 'ready';
   const isSupported = supportsAgent(location.pathname);
   const [isOpen, setIsOpen] = useState(false);
@@ -168,6 +171,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
         controller.signal.throwIfAborted();
         toolStatus(`client:${call.id}`, call.name, 'running', true);
         const output = await executeFrontendTool(call, {
+          can,
           getContext: () => {
             const snapshot = current.current;
             return connectedPageContext(
@@ -175,7 +179,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
               snapshot.includeContext,
               draftRef.current,
               profileDesigner.current ? { definition: profileDesigner.current.definition, revision: profileDesigner.current.revision, authoringInstructions: profileViewInstructions(profileDesigner.current) } : undefined,
-              () => api.getEngineSettings(),
+              can('engine_settings.read') ? () => api.getEngineSettings() : undefined,
               () => current.current.includeContext && current.current.context.path === snapshot.context.path,
             );
           },
@@ -191,16 +195,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
               if (Date.now() > deadline) throw new Error('Page navigation did not complete.');
               await new Promise(resolve => setTimeout(resolve, 20));
             }
-          },
-          previewDraft: async draft => {
-            const result = await api.previewContract({ source: draft.source });
-            controller.signal.throwIfAborted();
-            if (draftRef.current.revision === draft.revision) {
-              const next = { ...draftRef.current, preview: result };
-              draftRef.current = next;
-              setContractDraft(next);
-            }
-            return result;
           },
         }, controller.signal);
         toolStatus(`client:${call.id}`, call.name, output && typeof output === 'object' && 'ok' in output && !output.ok ? 'failed' : 'completed');

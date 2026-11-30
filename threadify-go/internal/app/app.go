@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,10 +20,13 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.uber.org/zap"
 
+	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
+	"threadify-go/shared/ingestion"
 	"threadify-go/shared/rbac"
 	sharedrepo "threadify-go/shared/repository"
 
+	gqlgen "github.com/99designs/gqlgen/graphql"
 	"github.com/threadify/engine/internal/archiver"
 	"github.com/threadify/engine/internal/broker"
 	"github.com/threadify/engine/internal/config"
@@ -34,12 +36,10 @@ import (
 	"github.com/threadify/engine/internal/graphql"
 	"github.com/threadify/engine/internal/graphql/generated"
 	"github.com/threadify/engine/internal/handlers"
-	"github.com/threadify/engine/internal/managedvalkey"
 	"github.com/threadify/engine/internal/middleware"
 	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/repository/postgres"
-	"github.com/threadify/engine/internal/repository/valkey"
 	"github.com/threadify/engine/internal/retention"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/internal/workerpool"
@@ -59,17 +59,17 @@ type App struct {
 }
 
 type infra struct {
-	cleanupOnce   sync.Once
-	valkeyRuntime *managedvalkey.Runtime
-	registry      *registry.Runtime
-	broker        *broker.Runtime
-	persistence   *archiver.Runtime
-	retention     *retention.Cleaner
-	db            *database.PostgresDB
-	valkey        *database.ValkeyService
-	natsPool      *natsrepo.Pool
-	workerPools   *workerpool.Pools
-	shuttingDown  atomic.Bool
+	cleanupOnce  sync.Once
+	liveNotifier *postgres.LiveNotifier
+	threadMirror *postgres.ThreadMirrorStore
+	registry     *registry.Runtime
+	broker       *broker.Runtime
+	persistence  *archiver.Runtime
+	retention    *retention.Cleaner
+	db           *database.PostgresDB
+	natsPool     *natsrepo.Pool
+	workerPools  *workerpool.Pools
+	shuttingDown atomic.Bool
 }
 
 func (i *infra) close() {
@@ -96,13 +96,8 @@ func (i *infra) close() {
 			_ = i.broker.Close(ctx)
 			cancel()
 		}
-		if i.valkey != nil {
-			i.valkey.Close()
-		}
-		if i.valkeyRuntime != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = i.valkeyRuntime.Close(ctx)
-			cancel()
+		if i.liveNotifier != nil {
+			i.liveNotifier.Close()
 		}
 		if i.db != nil {
 			i.db.Close()
@@ -111,23 +106,24 @@ func (i *infra) close() {
 }
 
 type services struct {
-	manager          *service.ServiceManager
-	auth             *service.AuthService
-	thread           *service.ThreadService
-	otelTrace        *service.OTelTraceService
-	stepEvent        *service.StepEventService
-	threadAccess     *service.ThreadAccessService
-	plan             domain.PlanService
-	contract         *service.ContractService
-	invitation       *service.InvitationTokenService
-	luaScriptManager *valkey.LuaScriptManager
-	rbacLoader       *rbac.Loader
+	manager      *service.ServiceManager
+	auth         *service.AuthService
+	thread       *service.ThreadService
+	otelTrace    *service.OTelTraceService
+	stepEvent    *service.StepEventService
+	threadAccess *service.ThreadAccessService
+	plan         domain.PlanService
+	contract     *service.ContractService
+	rulebookAPI  *service.RulebookAPIService
+	invitation   *service.InvitationTokenService
+	rbacLoader   *rbac.Loader
 }
 
 type appHandlers struct {
 	wsHandler       *handlers.WebSocketHandler
 	otlpTrace       *handlers.OTLPTraceHandler
 	contractHandler *handlers.ContractHandler
+	rulebookHandler *handlers.RulebookHandler
 	notifRouter     *handlers.NotificationRouter
 	graphqlResolver *graphql.Resolver
 }
@@ -176,7 +172,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	inf.registry = licensed
 	registry.SetDefault(licensed)
 	if cfg.RuntimeMode == "writer" {
-		metricsRepo := postgres.NewMetricsRepository(inf.db.Pool, inf.valkey, logger)
+		metricsRepo := postgres.NewMetricsRepository(inf.db.Pool, logger)
 		if err := startPersistence(ctx, cfg, inf, metricsRepo, logger); err != nil {
 			return nil, err
 		}
@@ -192,12 +188,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		return nil, fmt.Errorf("load rbac: %w", err)
 	}
 
-	luaScriptManager := valkey.NewLuaScriptManager(inf.valkey)
-	if err := luaScriptManager.LoadScripts(ctx); err != nil {
-		return nil, fmt.Errorf("load lua scripts: %w", err)
-	}
-
-	repos, err := initRepositories(cfg, inf, luaScriptManager, rbacLoader, logger)
+	repos, err := initRepositories(cfg, inf, rbacLoader, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +199,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		}
 	}
 
-	svcs, err := initServices(ctx, cfg, inf, repos, luaScriptManager, rbacLoader, logger)
+	svcs, err := initServices(ctx, cfg, inf, repos, rbacLoader, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -228,15 +219,30 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		return nil, fmt.Errorf("initialize browser authentication: %w", err)
 	}
 	sharedauth.SetBrowserService(browser)
-	ingestionRules := valkey.NewIngestionRules(inf.valkey)
+	var ingestionRules ingestion.Store = postgres.NewLiveIngestionRules(inf.db.Pool)
+	var actionMappings actionmapping.Store = postgres.NewLiveBrowserActionMappings(inf.db.Pool)
 	hdlrs.otlpTrace.WithIngestionRules(ingestionRules)
-	actionMappings := valkey.NewBrowserActionMappings(inf.valkey)
 	svcs.thread.SetBrowserActionMappings(actionMappings)
 	svcs.contract.SetActionMappings(actionMappings)
 	agent := newAgentConnection(cfg, logger)
+	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
+	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
+		logger.Warn("failed to load persisted AI settings; using config defaults", zap.Error(err))
+	} else if eff.Source == "ui" || eff.BaseURL != "" {
+		agent.ApplyGateway(toBundleGateway(eff))
+	}
+	mgmt := newManagementHandlers(inf, repos, svcs.rbacLoader, logger)
+	// Every read the CLI and the dashboard make is a GraphQL query; these call
+	// the same functions the management writes use.
+	hdlrs.graphqlResolver.SetSettings(&settingsReads{
+		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
+		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, ingestion: ingestionRules, mappings: actionMappings,
+	})
 	router := browser.ActionMappingsHandler(actionMappings, svcs.thread.ValidateActionMapping,
-		browser.IngestionRulesHandler(ingestionRules, browser.EngineSettingsHandler(cfg.Server.PublicURL,
-			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent)))))
+		browser.IngestionRulesHandler(ingestionRules, browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
+			agent.ApplyGateway(toBundleGateway(eff))
+		}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
+			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser))))))
 	appHandler, err := browser.OAuthServer(ctx, rbacLoader, cfg.Server.PublicURL, dashboard.Wrap(browser.Wrap(licensed.WrapEngine(router))))
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
@@ -265,7 +271,7 @@ func startPersistence(ctx context.Context, cfg *config.Config, inf *infra, metri
 	if companyID == "" {
 		return fmt.Errorf("thread retention requires a bound company")
 	}
-	cleaner := retention.NewCleaner(inf.db.Pool, inf.valkey.Client, companyID, logger)
+	cleaner := retention.NewCleaner(inf.db.Pool, companyID, logger)
 	inf.retention = cleaner
 	cleaner.Start()
 	return nil
@@ -308,19 +314,9 @@ func (a *App) Close(ctx context.Context) error {
 		if a.infra.broker != nil {
 			a.closeErr = errors.Join(a.closeErr, a.infra.broker.Close(ctx))
 		}
-		if a.infra.valkey != nil {
-			_ = a.infra.valkey.Close()
-		}
-		if a.infra.valkeyRuntime != nil {
-			a.closeErr = errors.Join(a.closeErr, a.infra.valkeyRuntime.Close(ctx))
-		}
 		a.infra.close()
 	})
 	return a.closeErr
-}
-
-func (a *App) Valkey() *database.ValkeyService {
-	return a.infra.valkey
 }
 
 func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *infra, retErr error) {
@@ -350,31 +346,9 @@ func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *
 		return nil, fmt.Errorf("init default metrics: %w", err)
 	}
 
-	ownedValkey, err := managedvalkey.Start(ctx, managedvalkey.Options{
-		Mode: cfg.Redis.Mode, URL: cfg.Redis.URL, Bind: cfg.Redis.Bind,
-		StoreDir: cfg.Redis.StoreDir, BinaryPath: cfg.Redis.BinaryPath,
-		StartupTimeout: time.Duration(cfg.Redis.StartupTimeoutSeconds) * time.Second,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("start Valkey: %w", err)
-	}
-	inf.valkeyRuntime = ownedValkey
-	valkeyService, err := database.NewValkeyService(
-		cfg.Redis.URL,
-		cfg.Redis.PoolSize,
-		cfg.Redis.MinIdleConns,
-		cfg.Redis.MaxIdleConns,
-		cfg.Redis.MaxRetries,
-		cfg.Redis.DialTimeoutMs,
-		cfg.Redis.ReadTimeoutMs,
-		cfg.Redis.WriteTimeoutMs,
-		cfg.Redis.PoolTimeoutMs,
-		cfg.Redis.ConnMaxIdleTimeMs,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("connect valkey: %w", err)
-	}
-	inf.valkey = valkeyService
+	inf.threadMirror = postgres.NewThreadMirrorStore()
+	inf.liveNotifier = postgres.NewLiveNotifier(db.Pool, logger)
+	inf.liveNotifier.SetInvalidator(inf.threadMirror.MarkDirty, inf.threadMirror.MarkAllDirty)
 
 	embedded, err := broker.Start(ctx, broker.Options{
 		Mode: cfg.NATS.Mode, StoreDir: cfg.NATS.StoreDir,
@@ -418,22 +392,28 @@ type repositories struct {
 	entityProfileType sharedrepo.EntityProfileTypeRepository
 	metrics           *postgres.MetricsRepository
 
-	// valkey
-	threadCache     *valkey.ThreadRepository
-	stepStateCache  *valkey.StepStateRepository
-	validationCache *valkey.ValidationRepository
-	access          *valkey.AccessRepository
-	otelTrace       *valkey.OTelTraceRepository
+	// live-state repositories (PostgreSQL-direct with local in-memory cache)
+	threadCache     liveThreadRepo
+	stepStateCache  graphql.StepStateLiveReader
+	validationCache graphql.ValidationLiveReader
+	access          domain.LiveAccessRepository
+	otelTrace       domain.OTelTraceCorrelationRepository
+	hashStore       domain.ThreadHashStore
+	ruleSteps       service.RuleStepLog
 
 	// nats
 	natsArchival     *natsrepo.ArchivalPublisher
 	natsNotification *natsrepo.Publisher
 }
 
+type liveThreadRepo interface {
+	domain.ThreadRepository
+	graphql.ThreadLiveReader
+}
+
 func initRepositories(
 	cfg *config.Config,
 	inf *infra,
-	luaScriptManager *valkey.LuaScriptManager,
 	rbacLoader domain.RBACLoader,
 	logger *zap.Logger) (*repositories, error) {
 	r := &repositories{}
@@ -451,30 +431,20 @@ func initRepositories(
 	r.subStep = postgres.NewSubStepRepository(inf.db.Pool)
 	r.entityProfile = sharedrepo.NewEntityProfileRepo(inf.db.Pool)
 	r.entityProfileType = sharedrepo.NewEntityProfileTypeRepository(inf.db.Pool)
-	r.metrics = postgres.NewMetricsRepository(inf.db.Pool, inf.valkey, logger)
+	r.metrics = postgres.NewMetricsRepository(inf.db.Pool, logger)
 
-	// --- valkey ---
-	threadTTL := int(time.Duration(cfg.Cache.ThreadTTLMs) * time.Millisecond / time.Second)
-	stepEventTTL := int(time.Duration(cfg.Cache.StepEventTTLMs) * time.Millisecond / time.Second)
+	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
+	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
+	r.threadCache = liveThread
+	r.hashStore = liveThread
+	r.stepStateCache = postgres.NewLiveStepStateRepository(inf.db.Pool, r.stepState, inf.threadMirror, inf.liveNotifier, logger)
+	r.validationCache = postgres.NewLiveValidationRepository(r.validation)
 
-	cacheManager := service.NewCacheService(logger)
-
-	threadCache := valkey.NewThreadRepository(
-		threadTTL, inf.valkey,
-		r.thread, r.stepState,
-		cacheManager, luaScriptManager, logger,
-	)
-	threadCache.SetWriteBackPool(inf.workerPools.WriteBack)
-	r.threadCache = threadCache
-
-	r.stepStateCache = valkey.NewStepStateRepositoryWithPostgres(stepEventTTL, inf.valkey, r.stepState, logger)
-
-	r.validationCache = valkey.NewValidationRepositoryWithPostgres(inf.valkey, r.validation, logger)
-
-	accessRepo := valkey.NewAccessRepository(inf.valkey, threadTTL, logger)
-	accessRepo.SetRBACLoader(rbacLoader)
-	r.access = accessRepo
-	r.otelTrace = valkey.NewOTelTraceRepository(inf.valkey, 24*time.Hour, 30*time.Second)
+	liveAccess := postgres.NewLiveAccessRepository(inf.db.Pool, postgres.NewAccessRepository(inf.db.Pool), inf.threadMirror, logger)
+	liveAccess.SetRBACLoader(rbacLoader)
+	r.access = liveAccess
+	r.otelTrace = postgres.NewLiveOTelTraceRepository(inf.db.Pool, 24*time.Hour, 30*time.Second)
+	r.ruleSteps = postgres.NewLiveRuleStepRepository(inf.db.Pool, inf.threadMirror)
 
 	// --- nats ---
 	natsClient := inf.natsPool.GetClient()
@@ -489,13 +459,11 @@ func initServices(
 	cfg *config.Config,
 	inf *infra,
 	repos *repositories,
-	luaScriptManager *valkey.LuaScriptManager,
 	rbacLoader *rbac.Loader,
 	logger *zap.Logger,
 ) (_ *services, retErr error) {
 	svcs := &services{
-		luaScriptManager: luaScriptManager,
-		rbacLoader:       rbacLoader,
+		rbacLoader: rbacLoader,
 	}
 	defer func() {
 		if retErr != nil {
@@ -512,39 +480,59 @@ func initServices(
 	svcs.auth = authSvc
 
 	// --- step events ---
-	stepEventSvc, err := service.NewStepEventService(
-		inf.valkey, repos.threadCache, repos.natsArchival, cfg, logger,
+	stepEventSvc := service.NewStepEventService(
+		repos.hashStore, repos.threadCache, repos.natsArchival, cfg, logger,
 	)
-	if err != nil {
-		return nil, fmt.Errorf("create step event service: %w", err)
-	}
 	sm.Register(stepEventSvc)
 	svcs.stepEvent = stepEventSvc
 
 	// --- thread access ---
 	svcs.threadAccess = service.NewThreadAccessService(
 		repos.access, service.NewCacheService(logger),
-		luaScriptManager, rbacLoader, logger,
+		rbacLoader, logger,
 	)
 
 	// Registry supplies all limits; no local credit billing services are started.
 	planSvc := service.NewRegistryPlanService()
 	svcs.plan = planSvc
 
-	// --- contract ---
+	// --- contract & rulebooks ---
 	svcs.contract = service.NewContractService(repos.contract, planSvc, logger)
+	codeRulebooksSvc := service.NewCodeRulebookService(repos.contract, repos.ruleSteps, logger)
+	codeRulebooksSvc.SetRelationProvider(postgres.NewLiveThreadRelationProvider(inf.db.Pool, repos.ruleSteps))
+	svcs.rulebookAPI = service.NewRulebookAPIService(
+		repos.contract,
+		planSvc,
+		codeRulebooksSvc,
+		postgres.NewBacktestRepository(inf.db.Pool),
+		logger,
+	)
 
 	// --- thread ---
 	natsClient := inf.natsPool.GetClient()
 	contractTTL := int(time.Duration(cfg.Cache.ContractTTLMs) * time.Millisecond / time.Second)
-	svcs.thread = service.NewThreadService(cfg,
-		inf.db, inf.valkey, stepEventSvc,
-		repos.threadCache, contractTTL,
-		natsClient,
-		repos.natsNotification, repos.natsArchival,
-		authSvc, planSvc, service.NewCacheService(logger),
-		inf.workerPools, logger,
-	)
+	var err error
+	svcs.thread, err = service.NewThreadServiceBuilder().
+		WithConfig(cfg).
+		WithDatabase(inf.db).
+		WithLiveNotifier(inf.liveNotifier).
+		WithThreadMirror(inf.threadMirror).
+		WithRuleStepLog(repos.ruleSteps).
+		WithStepEventService(stepEventSvc).
+		WithThreadRepository(repos.threadCache).
+		WithContractTTL(contractTTL).
+		WithNATSClient(natsClient).
+		WithNATSPublisher(repos.natsNotification).
+		WithNATSArchivalPublisher(repos.natsArchival).
+		WithAuthService(authSvc).
+		WithPlanService(planSvc).
+		WithCacheManager(service.NewCacheService(logger)).
+		WithWorkerPools(inf.workerPools).
+		WithLogger(logger).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("build thread service: %w", err)
+	}
 	svcs.otelTrace = service.NewOTelTraceService(svcs.thread, repos.otelTrace, logger)
 
 	svcs.invitation = service.NewInvitationTokenService(cfg.JWT.Secret, cfg.JWT.Issuer)
@@ -566,6 +554,7 @@ func initHandlers(
 	h := &appHandlers{}
 
 	h.contractHandler = handlers.NewContractHandler(svcs.contract, logger)
+	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
 
 	natsClient := inf.natsPool.GetClient()
 	notifRouter, err := handlers.NewNotificationRouter(natsClient.Conn(), &cfg.NATS, logger)
@@ -578,19 +567,20 @@ func initHandlers(
 	h.wsHandler = handlers.NewWebSocketHandler(
 		svcs.thread, svcs.stepEvent, svcs.invitation,
 		svcs.thread.GetNotificationConsumer(), notifRouter,
-		svcs.plan, inf.valkey, svcs.luaScriptManager,
+		svcs.plan,
 		&cfg.WebSocket, logger,
 	)
 	h.otlpTrace = handlers.NewOTLPTraceHandler(svcs.otelTrace, svcs.auth, svcs.plan, logger)
 
 	h.graphqlResolver = graphql.NewResolver(
 		repos.threadCache, repos.stepStateCache, repos.validationCache, repos.access,
-		svcs.threadAccess, svcs.thread.GetContractValidator(), repos.contract,
+		svcs.threadAccess, svcs.thread.GetCodeRulebooks(), repos.contract,
 		repos.refs, repos.stepState, repos.activity, repos.actor,
 		repos.notification, repos.subStep,
 		repos.entityProfile, repos.entityProfileType, repos.metrics,
 		svcs.plan, logger,
 	)
+	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
 	if cfg.Classifier.BaseURL != "" {
 		options := service.ClassifierOptions{
 			BaseURL: cfg.Classifier.BaseURL, Model: cfg.Classifier.Model,
@@ -606,7 +596,6 @@ func initHandlers(
 		}
 		h.graphqlResolver.SetDecisionClassifier(classifier)
 		svcs.thread.SetBrowserActionClassifier(classifier)
-		svcs.contract.SetCompositionReviewer(classifier)
 	}
 
 	return h, nil
@@ -616,7 +605,7 @@ func loadRBAC() (*rbac.Loader, error) {
 	return rbac.NewEmbeddedLoader()
 }
 
-func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection) http.Handler {
+func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection, mgmt *managementHandlers, browser *sharedauth.BrowserService) http.Handler {
 	gqlHandler := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: hdlrs.graphqlResolver}))
 	gqlHandler.Use(extension.FixedComplexityLimit(1000))
 	gqlHandler.Use(extension.Introspection{})
@@ -632,9 +621,17 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Infrastructure endpoints.
 	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 	r.GET("/health", healthHandler(inf))
-	r.Any("/api/harnest/*path", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), gin.WrapH(agent))
-	r.GET("/v1/agent/status", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), gin.WrapF(agent.statusHandler))
-	r.GET("/v1/agent/identity", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), agentIdentity)
+	r.Any("/api/harnest/*path",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		middleware.CreditUsageMiddleware(svcs.plan, logger),
+		gin.WrapH(agent),
+	)
+	r.GET("/v1/agent/identity",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		agentIdentity(svcs.rbacLoader),
+	)
 
 	// WebSocket.
 	r.GET("/threads", hdlrs.wsHandler.HandleWebSocket)
@@ -652,7 +649,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthDual),
 		middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.EgressMiddleware(svcs.plan, logger),
-		graphqlMiddleware(gqlHandler),
+		graphqlMiddleware(gqlHandler, browser),
 	)
 	r.GET("/graphql/playground", gin.WrapH(playground.Handler("GraphQL Playground", "/graphql")))
 
@@ -678,7 +675,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	v1.Use(middleware.EgressMiddleware(svcs.plan, logger))
 	mountContractRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
-	mountManagementRoutes(v1, inf, repos, svcs.rbacLoader, logger)
+	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	v1.POST("/entity-profile-types", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.create"),
 		handlers.CreateProfileType(repos.entityProfileType))
@@ -693,19 +690,24 @@ func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 	ch := hdlrs.contractHandler
 
 	contracts := rg.Group("/contracts")
-	readGuard := middleware.ContractRBACMiddleware(rbac, "contract.read.*")
 	writeGuard := middleware.ContractRBACMiddleware(rbac, "contract.update.*")
+	deleteGuard := middleware.ContractRBACMiddleware(rbac, "contract.delete.*")
 	creditGuard := middleware.CreditUsageMiddleware(plan, logger)
 
-	contracts.GET("", readGuard, ch.GetAllContracts)
-	contracts.GET("/:id", readGuard, ch.GetContract)
-	contracts.GET("/:id/versions", readGuard, ch.GetAllContractVersions)
-	contracts.GET("/:id/versions/:version", readGuard, ch.GetContractVersion)
-	contracts.POST("/preview", readGuard, ch.PreviewContract)
-	contracts.DELETE("/:id", writeGuard, ch.DeleteContract)
-	contracts.DELETE("/:id/versions/:version", writeGuard, ch.DeleteContractVersion)
+	// Reads are GraphQL (rulebooks, rulebook, rulebookVersions, ...), shared by
+	// the CLI, the dashboard and the agent. Writes stay here.
+	contracts.DELETE("/:id", deleteGuard, ch.DeleteContract)
+	contracts.DELETE("/:id/versions/:version", deleteGuard, ch.DeleteContractVersion)
 	contracts.POST("", creditGuard, middleware.ContractRBACMiddleware(rbac, "contract.create"), ch.CreateContract)
 	contracts.PUT("/:id", creditGuard, writeGuard, ch.UpdateContract)
+
+	// Code rulebook writes, shared by the `threadify rule` CLI and the Rulebook
+	// page. Reads, backtests and the rules SDK types are GraphQL queries.
+	if rh := hdlrs.rulebookHandler; rh != nil {
+		rb := rg.Group("/rulebooks")
+		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
+		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
+	}
 }
 
 func pricingHandler(cfg *config.Config) gin.HandlerFunc {
@@ -726,15 +728,10 @@ func healthHandler(inf *infra) gin.HandlerFunc {
 		response := gin.H{
 			"status":   "ok",
 			"postgres": "ok",
-			"valkey":   "ok",
 		}
 		if err := inf.db.Pool.Ping(ctx); err != nil {
 			status = http.StatusServiceUnavailable
 			response["postgres"] = "error"
-		}
-		if err := inf.valkey.Ping(ctx); err != nil || !inf.valkeyRuntime.IsHealthy() {
-			status = http.StatusServiceUnavailable
-			response["valkey"] = "error"
 		}
 		if inf.natsPool == nil || !inf.natsPool.IsHealthy() || (inf.broker != nil && !inf.broker.IsHealthy()) {
 			status = http.StatusServiceUnavailable
@@ -789,7 +786,7 @@ func shutdownGuard(shuttingDown *atomic.Bool) gin.HandlerFunc {
 	}
 }
 
-func graphqlMiddleware(h *handler.Server) gin.HandlerFunc {
+func graphqlMiddleware(h *handler.Server, browser *sharedauth.BrowserService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		for _, key := range []any{
@@ -799,10 +796,16 @@ func graphqlMiddleware(h *handler.Server) gin.HandlerFunc {
 			sharedauth.CtxAuthUserID,
 			sharedauth.CtxEmail,
 			sharedauth.CtxAuthSub,
+			sharedauth.CtxClaims,
+			sharedauth.CtxOAuthAccess,
+			sharedauth.CtxSessionAuth,
 		} {
 			if v, ok := c.Get(key.(string)); ok {
 				ctx = context.WithValue(ctx, key, v)
 			}
+		}
+		if browser != nil {
+			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(c.Request))
 		}
 		h.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	}
@@ -826,11 +829,8 @@ func sanitizeGraphQLError(ctx context.Context, err error) *gqlerror.Error {
 			return gqlerror.Errorf("An internal error occurred. Please try again or contact support.")
 		}
 	}
-	return gqlerror.Wrap(err)
-}
-
-func LoadConfig() (*config.Config, error) {
-	return LoadConfigPath(os.Getenv("CONFIG_PATH"))
+	// Keep the error's own message, path and extensions (status, code) for clients.
+	return gqlgen.DefaultErrorPresenter(ctx, err)
 }
 
 // LoadConfigPath loads the selected Engine configuration independently of the

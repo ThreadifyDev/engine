@@ -11,18 +11,6 @@ postgres:
   max_connections: 25
   max_idle_connections: 5
 
-redis:
-  url: "$REDIS_URL:redis://:threadify_secure_queue_password@localhost:6379/0"
-  pool_size: 200  # Increased for archiver with many concurrent streams
-  min_idle_conns: 10              # Minimum idle connections to keep ready
-  max_idle_conns: 100             # Maximum idle connections to maintain
-  max_retries: 1                  # Fail fast on errors
-  dial_timeout_ms: 2000           # Connection establishment timeout (2s)
-  read_timeout_ms: 500            # Read operation timeout (500ms)
-  write_timeout_ms: 500           # Write operation timeout (500ms) - can be increased for high goroutine concurrency
-  pool_timeout_ms: 5000           # Wait time for connection from pool (5s)
-  conn_max_idle_time_ms: 300000   # How long idle connections stay alive (5 minutes)
-
 queue:
   ttl_seconds: 7776000
 
@@ -90,7 +78,6 @@ timeouts:
   default_operation_seconds: 30      # Default timeout for most operations
   validation_seconds: 60             # Timeout for async validations
   database_query_seconds: 10         # Timeout for database queries
-  redis_operation_seconds: 5         # Timeout for Redis operations
   nats_publish_seconds: 5            # Timeout for NATS publishing
   archival_operation_seconds: 30     # Timeout for archival operations
 
@@ -180,7 +167,7 @@ archiver:
     initial_backoff_ms: 1000
     max_backoff_ms: 16000
   
-  # Valkey stream configuration
+  # Stream configuration
   streams:
     consumer_group: "archiver-group"
     block_timeout_ms: 5000

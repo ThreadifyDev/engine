@@ -2,13 +2,23 @@
 # A Threadify license is required. Get one at https://threadify.dev/signup.
 license_key: "$THREADIFY_LICENSE_KEY"
 
-# Optional AI: start with `threadify serve --with-agent` and configure ai.gateway.
+# Optional AI: start with `threadify serve --with-agent` (or THREADIFY_WITH_AGENT=true)
+# and configure ai.gateway (or THREADIFY_AI_GATEWAY_URL / THREADIFY_AI_GATEWAY_MODEL,
+# plus optional THREADIFY_AI_GATEWAY_API_KEY_ENV and mTLS PEM paths, or Settings -> AI).
+# Auth defaults to `custom` so self-hosted gateways never receive your Threadify license.
+# Cloud-hosted instances set THREADIFY_AI_GATEWAY_AUTH=threadify_license to use Threadify Cloud.
 # Alternatively set ai.agent.url to an external agent's HTTP(S) origin.
 # With neither option, all agentic UI features are hidden. See docs/AGENT.md.
 # ai:
 #   gateway:
+#     auth: custom
 #     base_url: http://127.0.0.1:11434/v1
 #     model: your-installed-tool-capable-model
+#     # api_key_env: THREADIFY_AI_GATEWAY_KEY
+#     # tls:
+#     #   ca_file: certs/gateway-ca.pem
+#     #   cert_file: certs/client.pem
+#     #   key_file: certs/client-key.pem
 
 server:
   # Public address for SDKs and exporters; Settings > Engine can override it.
@@ -22,13 +32,6 @@ postgres:
   url: "$POSTGRES_URL"
   max_connections: 25
   max_idle_connections: 5
-
-# Valkey starts automatically on Linux/macOS; its data lives beside the binary.
-# Set REDIS_URL or uncomment redis.url for an external server (rediss:// enables TLS).
-# redis:
-#   url: "$REDIS_URL" # redis://default:ENCODED_PASSWORD@host:6379/0
-# Legacy host/port/password/db fields are not supported.
-# See docs/MANAGED_VALKEY.md for managed ownership and sharing between Engines.
 
 queue:
   ttl_seconds: 7776000
@@ -98,7 +101,6 @@ timeouts:
   default_operation_seconds: 30      # Default timeout for most operations
   validation_seconds: 60             # Timeout for async validations
   database_query_seconds: 10         # Timeout for database queries
-  redis_operation_seconds: 5         # Timeout for Redis operations
   nats_publish_seconds: 5            # Timeout for NATS publishing
   archival_operation_seconds: 30     # Timeout for archival operations
 
@@ -170,7 +172,7 @@ archiver:
     initial_backoff_ms: 1000
     max_backoff_ms: 16000
 
-  # Valkey stream configuration
+  # Stream configuration
   streams:
     consumer_group: "archiver-group"
     block_timeout_ms: 5000

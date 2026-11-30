@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react';
+import { AgentBot } from '~/components/Mascots';
 import { useAgent } from './agent-context';
 
 export default function AgentToggleButton() {
@@ -9,8 +9,8 @@ export default function AgentToggleButton() {
       aria-label="Ask agent"
       aria-controls="threadify-agent" aria-expanded={isOpen}
       title={agentStatus.status === 'ready' ? 'Ask agent (⌘/Ctrl+J)' : agentStatus.status === 'starting' ? 'Agent is starting' : 'Agent is unavailable — check connection'}
-      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-30 flex h-12 w-12 items-center justify-center rounded-full bg-[#172e28] text-white shadow-lg transition-colors hover:bg-[#25463d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 sm:right-6">
-      <Sparkles className="h-5 w-5" strokeWidth={1.6} />
+      className="press fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full border-[3px] border-ink bg-cloud-light shadow-md focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cloud-dark sm:right-6">
+      <AgentBot className="h-10 w-auto" />
     </button>
   );
 }

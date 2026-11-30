@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -25,6 +26,7 @@ type Role struct {
 // PermissionsConfig holds all permissions by scope level
 type PermissionsConfig struct {
 	AppLevel     []Permission `json:"app_level"`
+	APILevel     []Permission `json:"api_level"`
 	RuntimeLevel []Permission `json:"runtime_level"`
 }
 
@@ -159,6 +161,77 @@ func (l *Loader) CheckPermission(userPermissions []string, required string) bool
 		}
 	}
 	return false
+}
+
+// EffectivePermissions returns the sorted, deduplicated permissions granted by
+// roleNames across app_level and api_level roles.
+func (l *Loader) EffectivePermissions(roleNames []string) []string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+
+	seen := make(map[string]struct{})
+	for _, roles := range []map[string]Role{l.roles.AppLevel, l.roles.APILevel} {
+		for _, name := range roleNames {
+			if role, ok := roles[name]; ok {
+				for _, perm := range role.Permissions {
+					seen[perm] = struct{}{}
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for perm := range seen {
+		out = append(out, perm)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// HasPermission reports whether any of roleNames (across app_level and api_level)
+// grants the required permission.
+func (l *Loader) HasPermission(roleNames []string, required string) bool {
+	if required == "" {
+		return false
+	}
+	return l.CheckPermission(l.EffectivePermissions(roleNames), required)
+}
+
+// RolesWithPermission returns all sorted app_level and api_level role names
+// that grant the required permission.
+func (l *Loader) RolesWithPermission(required string) []string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+
+	seen := make(map[string]struct{})
+	for _, roles := range []map[string]Role{l.roles.AppLevel, l.roles.APILevel} {
+		for name, role := range roles {
+			if l.CheckPermission(role.Permissions, required) {
+				seen[name] = struct{}{}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var (
+	defaultEmbeddedOnce   sync.Once
+	defaultEmbeddedLoader *Loader
+)
+
+// DefaultEmbeddedLoader returns a cached Loader backed by the embedded RBAC config.
+func DefaultEmbeddedLoader() *Loader {
+	defaultEmbeddedOnce.Do(func() {
+		loader, err := NewEmbeddedLoader()
+		if err == nil {
+			defaultEmbeddedLoader = loader
+		}
+	})
+	return defaultEmbeddedLoader
 }
 
 // GetAllAppLevelRoles returns all app-level role names

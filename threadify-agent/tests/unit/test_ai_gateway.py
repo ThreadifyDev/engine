@@ -83,9 +83,19 @@ def test_agent_connection_configuration_is_separate_from_gateway(tmp_path):
 
 def test_engine_style_environment_values(tmp_path, monkeypatch):
     monkeypatch.setenv('LOCAL_AI_URL', 'http://localhost:11434/v1')
-    path = write_config(tmp_path, {'base_url': '$LOCAL_AI_URL', 'model': '$UNSET_TEST_MODEL:qwen'})
-    assert load_gateway(path).model == 'qwen'
-    assert load_gateway(path).base_url == 'http://localhost:11434/v1'
+    monkeypatch.setenv('GATEWAY_AUTH_MODE', 'custom')
+    monkeypatch.setenv('GATEWAY_KEY_ENV_NAME', 'ACTUAL_GATEWAY_KEY')
+    monkeypatch.setenv('ACTUAL_GATEWAY_KEY', 'expanded-secret')
+    path = write_config(tmp_path, {
+        'base_url': '$LOCAL_AI_URL',
+        'model': '$UNSET_TEST_MODEL:qwen',
+        'auth': '$GATEWAY_AUTH_MODE:custom',
+        'api_key_env': '$GATEWAY_KEY_ENV_NAME',
+    })
+    settings = load_gateway(path)
+    assert settings.model == 'qwen'
+    assert settings.base_url == 'http://localhost:11434/v1'
+    assert settings.api_key == 'expanded-secret'
 
 
 def certificate(tmp_path, name, issuer=None, usage=None):

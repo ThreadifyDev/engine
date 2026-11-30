@@ -466,43 +466,6 @@ func (r *NotificationRouter) updateConsumerMaxAckPending(ownerID string) error {
 	return err
 }
 
-func (r *NotificationRouter) buildUnionFilterSubjects(ownerID string) []string {
-	filterMap := make(map[string]bool)
-	for _, sessionID := range r.sessionsByOwner[ownerID] {
-		session := r.sessions[sessionID]
-		if session == nil {
-			continue
-		}
-		session.mu.RLock()
-		for _, sub := range session.Subscriptions {
-			base := fmt.Sprintf("%s.%s", natsrepo.PrefixNotificationsUser, ownerID)
-
-			if len(sub.EventTypes) == 0 {
-				filterMap[base+".>"] = true
-				continue
-			}
-
-			for _, et := range sub.EventTypes {
-				et = strings.Trim(et, ".")
-				if et == "" {
-					continue
-				}
-				// Event types are prefixes like "rule.violated". Use a tail wildcard so
-				// it matches subtypes like "rule.violated.timeout" (and still includes
-				// contract + step tokens).
-				filterMap[fmt.Sprintf("%s.%s.>", base, et)] = true
-			}
-		}
-		session.mu.RUnlock()
-	}
-
-	result := make([]string, 0, len(filterMap))
-	for f := range filterMap {
-		result = append(result, f)
-	}
-	return result
-}
-
 func eventTypeMatches(subscribed []string, notificationType string) bool {
 	if len(subscribed) == 0 {
 		return true
@@ -539,6 +502,9 @@ func decodeAckToken(token string) (uint64, string, error) {
 	sequence, err := strconv.ParseUint(parts[0], 10, 64)
 	if err != nil {
 		return 0, "", fmt.Errorf("invalid sequence: %w", err)
+	}
+	if !strings.HasPrefix(parts[1], "$JS.ACK.") {
+		return 0, "", fmt.Errorf("invalid ack reply subject")
 	}
 	return sequence, parts[1], nil
 }

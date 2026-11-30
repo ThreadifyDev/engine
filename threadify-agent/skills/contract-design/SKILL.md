@@ -1,50 +1,115 @@
 ---
 name: contract-design
-description: Create, revise, review, or explain a Threadify Gherkin contract using observed workflow evidence and the connected frontend editor.
+description: Create, revise, review, or explain a Threadify TypeScript code rulebook (@threadify/rules) using observed workflow evidence and the connected frontend editor.
 ---
 
-# Threadify contract design
+# Threadify rulebook design
 
-1. Read `references/gherkin.md` for the exact supported language. Do not emit
-   arbitrary Gherkin, YAML, scenarios, expressions, or content-based branching.
-   Load `references/wait-for.md` only when the user asks about execution waits
-   or permission claims.
-2. For an existing thread/contract, recover its identity with get_page_context
-   or a typed search, then read it with get_thread/get_contract. Use
-   get_contract_graph to explain executable dependencies and transitions.
-   Do not silently choose an unrelated recent thread as the user's workflow.
-3. Propose owners and prerequisites from the user's intent and observed evidence.
-   An observed sequence does not prove a strict transition. A field seen once
-   does not establish that it is mandatory. Ask focused questions about unclear
-   owners, required steps, timing, or failure behavior before encoding those
-   decisions in a draft. Surface important assumptions.
-4. Describe each business step with `Step: "name"`, a declarative
-   `Description: "..."`, and one `Required context: "field"` or
-   `Optional context: "field"` line per registered field. Add `means "..."`
-   when a field's business meaning helps classification. Do not use
-   Given/When/And clauses inside new Step definitions. Give every defined step
-   one matching executable `Rule` with its owner. Required fields need evidence
-   or user intent; observed but nonessential fields should be optional.
-5. Use `Group: "name"` for two or more existing steps that may run in parallel.
-   Give every member its own Step definition and Rule. Include `Given parallel
-   steps are "a", "b"`; add `And all parallel steps must succeed` and a
-   combined duration only when those requirements are intended. Use explicit
-   prerequisites for any downstream step that must wait for group members.
-   An observed ordering alone does not justify a strict transition.
-6. Prefer successful prerequisites when unrelated work can intervene. If any
-   strict next-step clause is used, every permitted immediate edge must be listed.
-   For human approval, ask who may approve and whether one validated approval
-   can cover later invocations. Model the reviewer-owned approval as a Contract
-   step, then choose `must have succeeded` or `must succeed before each
-   invocation` accordingly. A Harnest prompt alone is not a Contract step;
-   the host must record an approved outcome under the authorized reviewer.
-7. Navigate to `contracts`, then call get_page_context to read the current
-   contract draft and revision. Then
-   open_contract_draft with the complete source and expected revision. Preserve
-   user edits; on conflict, read again before proposing a new draft.
-8. Call preview_contract_draft with the returned revision. Repair compiler errors
-   at most twice, without silently dropping requirements. Unsupported requirements
-   remain visible to the user. Only report validation success from the tool result.
-9. Summarize the rules and assumptions. The draft is not published; the user saves
-   it from the editor. If no frontend is connected, provide a fenced `gherkin`
-   draft without claiming to have opened or validated it.
+Rulebooks are TypeScript files in the user's repo, for example
+`threadify/rulebooks/refunds.rulebook.ts`. The Engine compiles and executes them
+deterministically inside an isolated JavaScript sandbox.
+
+## Gathering evidence
+
+1. Call `get_page_context` first to recover the current page and draft revision.
+2. For an existing thread or rulebook, recover its identity with
+   `get_page_context` or a typed search, then read it with `get_thread` or
+   `get_contract`. Do not silently choose an unrelated recent thread as the
+   user's workflow. Load `references/wait-for.md` only when the user asks about
+   execution waits or permission claims.
+3. Propose rules and prerequisites from the user's intent and observed evidence.
+   An observed sequence does not prove a strict ordering requirement. A field
+   seen once does not establish that it is mandatory. Ask focused questions
+   about unclear prerequisites, failure behavior, or approval semantics before
+   encoding those decisions in a draft. Surface important assumptions.
+
+## Authoring code rulebooks (`@threadify/rules`)
+
+```ts
+import { rulebook, buildRule } from "@threadify/rules";
+
+export default rulebook(
+  "refunds",
+  [
+    buildRule("Refund no more than paid", {
+      description: "A refund can't be bigger than the payment",
+      on: "issue_refund",          // string | string[]; or before: "ship_order", or atThreadEnd: true
+      severity: "critical",        // "critical" | "major" (default) | "minor" | "warning" | "info"
+      check({ thread, step, violate }) {
+        const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
+        const refund = Number(step?.context.amount ?? 0);
+        if (refund > paid) {
+          violate(`Refund of ${refund} is more than the ${paid} paid`, {
+            evidence: { refund, paid },
+          });
+        }
+      },
+    }),
+    buildRule("Require fresh approval before refund", {
+      before: "issue_refund",
+      check({ thread, deny }) {
+        const approval = thread.step("approval");
+        const lastRefund = thread.step("issue_refund");
+        if (!approval || approval.status !== "success") {
+          deny("approval must succeed before issue_refund");
+        } else if (lastRefund && approval.at <= lastRefund.at) {
+          deny("A fresh approval is required before each issue_refund");
+        }
+      },
+    }),
+    buildRule("Send receipt before closing", {
+      atThreadEnd: true,
+      severity: "minor",
+      check({ thread, violate }) {
+        if (!thread.succeeded("send_receipt")) violate("No receipt was sent");
+      },
+    }),
+  ],
+  {
+    // Optional: include reusable rulebooks ("name" follows latest live; "name@3" or { name, version } pins)
+    imports: ["identity_checks"],
+  },
+);
+```
+
+- **Triggers**: `on` runs when a step lands (`trigger === "step"`); `before` runs
+  before a step executes to answer `waitFor`/`can` (`trigger === "before"`);
+  `after` runs after a duration (`after: "10m"` from thread start or
+  `after: { step: "approval", wait: "30m" }` after a step lands, `trigger === "after"`,
+  with `deadlineAt`); `atThreadEnd: true` runs when the thread ends (`trigger === "thread_end"`).
+- **`thread`**: `id`, `contract`, `status`, `startedAt`, `refs`, `tags`, `steps` (oldest first),
+  `step(name)` (latest or `null`), `stepsNamed(name)`, `has(name)`, `succeeded(name)`.
+- **`step`** (`Step | null`): `name`, `status`, `context`, `actor`, `service`,
+  `at` (ISO-8601 time), `retries`. `null` on `atThreadEnd` and thread-start `after`.
+  **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
+  service name or human user ID); use `step.service` for the SDK `serviceName`, and
+  read human/business user IDs from `step.context` when enforcing separation of duties.
+- **Verdicts**: `violate(message, { severity, evidence })` records a violation —
+  **only the first call in a check is recorded**, so aggregate multiple issues into
+  one message or split them into separate `buildRule(...)` definitions. `deny(message)`
+  blocks the step and only works in `before` rules. A check that does neither passes.
+- **Composition**: Pass `{ imports: ["payments", "fraud@3"] }` as the third
+  argument to `rulebook(...)` to reuse shared rulebooks without duplicating rules.
+  Unpinned imports follow the latest published `live` version (publish shared rulebooks
+  before live threads depend on them); backtest a shared rulebook against a parent
+  workflow with `threadify rule test <shared>.rulebook.ts --contract <parent>`.
+- **Sandbox**: Checks are synchronous and deterministic with no network,
+  environment, randomness, or clock: `Date.now()` and `new Date()` throw, so use
+  step timestamps (`new Date(step.at)` or ISO string comparison). Only
+  `@threadify/rules` may be imported. Time and memory are bounded.
+- **Types**: Context values are flat primitives and may arrive stringified (for
+  example `false` as `"false"`, which is truthy in JS); coerce explicitly with
+  `Number(...)`, `String(...)`, and `v === true || v === "true"` for booleans.
+- Keep one focused rulebook per process. Check `step.actor` or `step.service`
+  only for actors/services the user names.
+
+## Delivering the draft
+
+Navigate to `contracts` (the Rulebooks page), read the draft revision with
+`get_page_context`, and call `open_contract_draft` with the complete source and
+expected revision. Preserve user edits; on a revision conflict, read again
+before proposing a new draft. Tell the user to copy the file into their repo
+(e.g., `threadify/rulebooks/<name>.rulebook.ts`), backtest with
+`threadify rule test`, and upload with `threadify rule sync`; never say it was
+validated, saved, or published. If no frontend is connected, provide a fenced
+`ts` rulebook instead.

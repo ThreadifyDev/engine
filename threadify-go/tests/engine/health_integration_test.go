@@ -15,5 +15,4 @@ func TestEngine_Health(t *testing.T) {
 	body := enginetest.DecodeJSONBody(t, resp)
 	assert.Equal(t, "ok", body["status"])
 	assert.Equal(t, "ok", body["postgres"])
-	assert.Equal(t, "ok", body["valkey"])
 }

@@ -53,7 +53,7 @@ func NotificationPoolConfig() Config {
 
 // WriteBackPoolConfig returns configuration for async cache write-backs.
 // Characteristics:
-//   - I/O-bound (Redis/Valkey writes)
+//   - I/O-bound (PostgreSQL writes)
 //   - Low priority (cache population, not critical path)
 //   - Can tolerate drops (cache miss will just query again)
 //   - Longer scale-down time (write-backs are bursty)
@@ -95,7 +95,7 @@ func ArchivalPoolConfig() Config {
 
 // ActivityPoolConfig returns configuration for activity logging.
 // Characteristics:
-//   - I/O-bound (Valkey writes, NATS publishing)
+//   - I/O-bound (PostgreSQL writes, NATS publishing)
 //   - Medium priority (activity log for queries)
 //   - Moderate volume (one per thread creation, access grant, etc.)
 func ActivityPoolConfig() Config {
