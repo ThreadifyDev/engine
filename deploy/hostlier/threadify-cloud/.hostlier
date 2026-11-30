@@ -24,12 +24,13 @@ env:
   THREADIFY_AI_GATEWAY_AUTH: threadify_license
   THREADIFY_AI_GATEWAY_URL: https://ai.threadify.dev/v1
   THREADIFY_AI_GATEWAY_MODEL: threadify-agent
-  # Base NATS JetStream & Postgres pool bounds; provision.mjs overrides these per payment package.
-  NATS_MAX_MEMORY_BYTES: "33554432"
-  NATS_MAX_STORE_BYTES: "536870912"
-  NATS_ARCHIVAL_MAX_BYTES: "134217728"
-  NATS_NOTIFICATIONS_MAX_BYTES: "67108864"
-  NATS_DLQ_MAX_BYTES: "33554432"
+  # Lowest hosted tier (starter) NATS JetStream & Postgres pool bounds.
+  # provision.mjs overrides these for the scale tier (512 MiB NATS / 5 GiB Postgres).
+  NATS_MAX_MEMORY_BYTES: "16777216"
+  NATS_MAX_STORE_BYTES: "131072000"
+  NATS_ARCHIVAL_MAX_BYTES: "67108864"
+  NATS_NOTIFICATIONS_MAX_BYTES: "33554432"
+  NATS_DLQ_MAX_BYTES: "16777216"
   POSTGRES_MAX_CONNECTIONS: "10"
   POSTGRES_MAX_IDLE_CONNECTIONS: "2"
 secrets:
@@ -40,6 +41,7 @@ workflow:
     - id: database
       package: postgres
       config:
+        # Storage quota is enforced per tier by the cloud provisioner (256 MiB starter, 5 GiB scale).
         mode: new-database
       secrets:
         # One verified-TLS admin connection for the shared PostgreSQL server.

@@ -2,11 +2,61 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createHostlierCloud } from '@hostlier/cloud-sdk';
 
+const MiB = 1024 * 1024;
+
+// Hosted cloud package defaults. Enterprise customers typically self-host.
+export const CLOUD_TIERS = Object.freeze({
+  starter: Object.freeze({
+    nats: Object.freeze({
+      maxMemoryBytes: 16 * MiB,
+      maxStoreBytes: 125 * MiB,
+      archivalMaxBytes: 64 * MiB,
+      notificationsMaxBytes: 32 * MiB,
+      dlqMaxBytes: 16 * MiB,
+    }),
+    postgres: Object.freeze({
+      storageSize: '256Mi',
+      storageBytes: 256 * MiB,
+      maxConnections: 10,
+      maxIdleConnections: 2,
+    }),
+    resources: Object.freeze({ cpu: '1', memory: '1024Mi' }),
+    volumes: Object.freeze({ data: Object.freeze({ mount: '/data', size: '1Gi' }) }),
+  }),
+  scale: Object.freeze({
+    nats: Object.freeze({
+      maxMemoryBytes: 64 * MiB,
+      maxStoreBytes: 512 * MiB,
+      archivalMaxBytes: 256 * MiB,
+      notificationsMaxBytes: 128 * MiB,
+      dlqMaxBytes: 64 * MiB,
+    }),
+    postgres: Object.freeze({
+      storageSize: '5Gi',
+      storageBytes: 5 * 1024 * MiB,
+      maxConnections: 25,
+      maxIdleConnections: 5,
+    }),
+    resources: Object.freeze({ cpu: '2', memory: '2048Mi' }),
+    volumes: Object.freeze({ data: Object.freeze({ mount: '/data', size: '2Gi' }) }),
+  }),
+});
+
+export function resolveCloudTier(tier = 'starter') {
+  const normalized = String(tier || 'starter').trim().toLowerCase();
+  if (normalized === 'dev' || normalized === 'starter') {
+    return { tier: 'starter', preset: CLOUD_TIERS.starter };
+  }
+  if (normalized === 'scale') {
+    return { tier: 'scale', preset: CLOUD_TIERS.scale };
+  }
+  throw new Error(`Unsupported Threadify Cloud tier "${tier}" (expected "starter" or "scale"; enterprise typically self-hosts)`);
+}
+
 // Registry must persist the workspace, license, origin, and hash-chain key
 // before invoking this function, so a retry presents the same intent.
-// Optional package sizing (`nats`, `postgres`, `resources`, `volumes`) lets the
-// caller scale JetStream limits, Postgres pool/database sizing, and container
-// compute/storage according to the customer's payment package.
+// Pass `tier` ("starter" or "scale") plus optional `nats`, `postgres`,
+// `resources`, or `volumes` overrides to size the instance for the package.
 export async function provisionThreadify({
   workspaceId,
   licenseKey,
@@ -14,6 +64,7 @@ export async function provisionThreadify({
   origin,
   stateDirectory,
   credentialFile,
+  tier = 'starter',
   aiGatewayUrl = process.env.THREADIFY_CLOUD_AI_GATEWAY_URL || 'https://ai.threadify.dev/v1',
   aiGatewayModel = process.env.THREADIFY_CLOUD_AI_GATEWAY_MODEL || 'threadify-agent',
   nats = {},
@@ -29,6 +80,10 @@ export async function provisionThreadify({
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) {
     throw new Error('Threadify requires an exact HTTPS origin');
   }
+
+  const { tier: resolvedTier, preset } = resolveCloudTier(tier);
+  const resolvedNats = { ...preset.nats, ...nats };
+  const resolvedPostgres = { ...preset.postgres, ...postgres };
 
   const id = createHash('sha256').update(workspaceId).digest('hex').slice(0, 24);
   const name = `threadify-${id}`;
@@ -50,13 +105,13 @@ export async function provisionThreadify({
     THREADIFY_AI_GATEWAY_MODEL: aiGatewayModel,
   };
   const optionalEnv = [
-    ['NATS_MAX_MEMORY_BYTES', nats.maxMemoryBytes],
-    ['NATS_MAX_STORE_BYTES', nats.maxStoreBytes],
-    ['NATS_ARCHIVAL_MAX_BYTES', nats.archivalMaxBytes],
-    ['NATS_NOTIFICATIONS_MAX_BYTES', nats.notificationsMaxBytes],
-    ['NATS_DLQ_MAX_BYTES', nats.dlqMaxBytes],
-    ['POSTGRES_MAX_CONNECTIONS', postgres.maxConnections],
-    ['POSTGRES_MAX_IDLE_CONNECTIONS', postgres.maxIdleConnections],
+    ['NATS_MAX_MEMORY_BYTES', resolvedNats.maxMemoryBytes],
+    ['NATS_MAX_STORE_BYTES', resolvedNats.maxStoreBytes],
+    ['NATS_ARCHIVAL_MAX_BYTES', resolvedNats.archivalMaxBytes],
+    ['NATS_NOTIFICATIONS_MAX_BYTES', resolvedNats.notificationsMaxBytes],
+    ['NATS_DLQ_MAX_BYTES', resolvedNats.dlqMaxBytes],
+    ['POSTGRES_MAX_CONNECTIONS', resolvedPostgres.maxConnections],
+    ['POSTGRES_MAX_IDLE_CONNECTIONS', resolvedPostgres.maxIdleConnections],
   ];
   for (const [key, value] of optionalEnv) {
     if (value !== undefined && value !== null && value !== '') {
@@ -78,5 +133,16 @@ export async function provisionThreadify({
     ...(resources ? { resources } : {}),
     ...(volumes ? { volumes } : {}),
   });
-  return { name, databaseName, status };
+  return {
+    name,
+    databaseName,
+    tier: resolvedTier,
+    limits: {
+      nats: resolvedNats,
+      postgres: resolvedPostgres,
+      resources: resources || preset.resources,
+      volumes: volumes || preset.volumes,
+    },
+    status,
+  };
 }

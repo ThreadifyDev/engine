@@ -40,13 +40,18 @@ broker and an optional bundled AI agent:
   `THREADIFY_AGENT_CACHE_DIR=/data/agent`. Archival streams use
   `WorkQueuePolicy` and delete messages as soon as the archiver flushes them to
   PostgreSQL, so JetStream stays small under normal load.
-- **Per-package resource & storage sizing:** `.hostlier` defines starter
-  defaults (`1Gi` volume, `1024Mi` RAM, bounded `NATS_*` caps, and
-  `POSTGRES_MAX_CONNECTIONS=10`). [`provisionThreadify`](./provision.mjs)
-  accepts optional `nats`, `postgres`, `resources`, and `volumes` overrides so
-  the cloud provisioner can size Engine memory/CPU, JetStream limits, volume
-  size, and PostgreSQL connection/database tiers based on the customer's
-  payment package.
+- **Per-package resource & storage sizing:** `.hostlier` carries the lowest
+  hosted tier (`starter`) defaults, and [`provisionThreadify`](./provision.mjs)
+  exposes `CLOUD_TIERS` (`starter` and `scale`, plus optional overrides):
+
+  | Tier | NATS JetStream store | PostgreSQL storage | PG pool (max / idle) | Container RAM / `/data` |
+  | --- | --- | --- | --- | --- |
+  | `starter` (lowest) | `125 MiB` (`64 MiB` archival, `32 MiB` notif, `16 MiB` DLQ) | `256 MiB` | `10` / `2` | `1024Mi` / `1Gi` |
+  | `scale` (scale-up) | `512 MiB` (`256 MiB` archival, `128 MiB` notif, `64 MiB` DLQ) | `5 GiB` | `25` / `5` | `2048Mi` / `2Gi` |
+
+  Enterprise deployments typically self-host using the Engine release binary or
+  Docker image (`ghcr.io/threadifydev/engine:latest`) with operator-managed
+  PostgreSQL and NATS limits.
 - **Managed AI gateway defaults:** `.hostlier` and `provision.mjs` set
   `THREADIFY_WITH_AGENT=true`, `THREADIFY_AI_GATEWAY_AUTH=threadify_license`,
   `THREADIFY_AI_GATEWAY_URL=https://ai.threadify.dev/v1`, and
