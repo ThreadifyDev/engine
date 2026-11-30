@@ -1,0 +1,56 @@
+# documentation: https://docs.threadify.dev/self-hosting
+# slogan: The referee for your business processes — dashboard, SDKs, OpenTelemetry, and MCP in one Engine.
+# category: developer-tools
+# tags: threadify,workflow,rules,opentelemetry,mcp,agents
+# port: 8081
+
+services:
+  threadify:
+    image: ghcr.io/threadifydev/engine:${THREADIFY_ENGINE_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - SERVICE_URL_THREADIFY_8081
+      - THREADIFY_PUBLIC_URL=${SERVICE_URL_THREADIFY_8081}
+      - THREADIFY_BROWSER_ORIGIN=${SERVICE_URL_THREADIFY_8081}
+      - POSTGRES_URL=postgres://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/${POSTGRES_DB:-threadify}?sslmode=disable
+      - THREADIFY_LICENSE_KEY=${THREADIFY_LICENSE_KEY:?Set THREADIFY_LICENSE_KEY in Coolify Environment Variables}
+      - HASH_CHAIN_SECRET_V1=${HASH_CHAIN_SECRET_V1:?Generate once with openssl rand -hex 32 and set in Coolify Environment Variables}
+      - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-10}
+      - POSTGRES_MAX_IDLE_CONNECTIONS=${POSTGRES_MAX_IDLE_CONNECTIONS:-2}
+      - THREADIFY_WITH_AGENT=${THREADIFY_WITH_AGENT:-false}
+      - THREADIFY_AI_GATEWAY_AUTH=${THREADIFY_AI_GATEWAY_AUTH:-}
+      - THREADIFY_AI_GATEWAY_URL=${THREADIFY_AI_GATEWAY_URL:-}
+      - THREADIFY_AI_GATEWAY_MODEL=${THREADIFY_AI_GATEWAY_MODEL:-}
+      - THREADIFY_CLASSIFIER_AUTH=${THREADIFY_CLASSIFIER_AUTH:-}
+      - THREADIFY_CLASSIFIER_URL=${THREADIFY_CLASSIFIER_URL:-}
+      - THREADIFY_CLASSIFIER_MODEL=${THREADIFY_CLASSIFIER_MODEL:-}
+    volumes:
+      - threadify-data:/data
+    healthcheck:
+      test: ["CMD", "/app/threadify-engine", "--healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${SERVICE_USER_POSTGRES}
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
+      - POSTGRES_DB=${POSTGRES_DB:-threadify}
+    volumes:
+      - threadify-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  threadify-data:
+  threadify-postgres-data:

@@ -96,6 +96,17 @@ address, or send OTLP/HTTP traces to `/v1/traces`.
 For Docker, HTTPS, replicas and external NATS, see
 [Run the Engine](https://docs.threadify.dev/self-hosting).
 
+### Deploy to your VPS or cloud
+
+Ready-to-use deployment templates live in [`deploy/`](deploy/):
+
+| Platform | Template | Includes PostgreSQL |
+| --- | --- | --- |
+| **Hostlier** (VPS) | [deploy/hostlier](deploy/hostlier/README.md) (`.hostlier` / `sidecar.hostlier`) | Managed resource or bundled PostgreSQL 16 sidecar |
+| **Coolify** (VPS) | [deploy/coolify](deploy/coolify/README.md) (`docker-compose.yml`) | Bundled PostgreSQL 16 |
+| **Vercel Containers** | [deploy/vercel](deploy/vercel/README.md) (`vercel.json` + `Dockerfile.vercel`) | Bring external PostgreSQL 16+ |
+| **Cloudflare Containers** | [deploy/cloudflare](deploy/cloudflare/README.md) (`wrangler.jsonc` + Worker proxy) | Bring external PostgreSQL 16+ |
+
 ## Next steps
 
 | To | Read |

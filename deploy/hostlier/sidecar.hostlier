@@ -1,0 +1,65 @@
+# Hostlier v2 deployment manifest for Threadify Engine with a bundled PostgreSQL 16 sidecar.
+# Use this variant when the Hostlier controller does not have the postgres resource package installed.
+# Validate offline: hostlier app validate --file sidecar.hostlier
+# Deploy:           hostlier app deploy --file sidecar.hostlier --route https://threadify.apps.example.com --server production
+version: 2
+name: threadify
+workload: service
+source:
+  image: ghcr.io/threadifydev/engine:latest
+primaryEndpoint: http
+endpoints:
+  http:
+    exposure: public
+    port: 8081
+    protocol: http
+    streaming: true
+    websocket: true
+    httpVersions: [h1, h2]
+env:
+  # Set both URLs to match your public --route origin before deploying.
+  THREADIFY_PUBLIC_URL: https://threadify.apps.example.com
+  THREADIFY_BROWSER_ORIGIN: https://threadify.apps.example.com
+  POSTGRES_MAX_CONNECTIONS: "10"
+  POSTGRES_MAX_IDLE_CONNECTIONS: "2"
+  # Optional: enable the bundled AI agent and systemone classifier using your Threadify license
+  # (defaults to https://registry.usefused.com/api/ai/v1).
+  # THREADIFY_WITH_AGENT: "true"
+  # THREADIFY_AI_GATEWAY_AUTH: threadify_license
+  # THREADIFY_CLASSIFIER_AUTH: threadify_license
+secrets:
+  POSTGRES_URL: secret://threadify-postgres-url
+  THREADIFY_LICENSE_KEY: secret://threadify-license-key
+  HASH_CHAIN_SECRET_V1: secret://threadify-hash-chain-v1
+volumes:
+  data:
+    mount: /data
+    size: 2Gi
+resources:
+  cpu: "1"
+  memory: 1Gi
+health:
+  path: /health
+  timeoutSeconds: 120
+sidecars:
+  database:
+    source:
+      image: postgres:16-alpine
+    endpoint:
+      exposure: loopback
+      port: 5432
+    env:
+      POSTGRES_USER: threadify
+      POSTGRES_DB: threadify
+    secrets:
+      POSTGRES_PASSWORD: secret://threadify-postgres-password
+    volumes:
+      data:
+        mount: /var/lib/postgresql/data
+        size: 2Gi
+    resources:
+      cpu: "0.5"
+      memory: 256Mi
+    health:
+      exec: [pg_isready, -U, threadify, -d, threadify]
+      timeoutSeconds: 60
