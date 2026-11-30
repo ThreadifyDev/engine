@@ -1,0 +1,49 @@
+# Vendor bundle for @hostlier/cloud-sdk. create() supplies the instance name,
+# public route, browser/public origin, application secrets, and database name.
+# PostgreSQL can derive a name if the caller omits databaseName.
+version: 2
+name: threadify-template
+source:
+  image: ghcr.io/threadifydev/engine:latest
+endpoint:
+  exposure: public
+  port: 8081
+  route: https://threadify-template.example.invalid
+  protocol: http
+  streaming: true
+  websocket: true
+health:
+  path: /health
+  timeoutSeconds: 120
+env:
+  GO_ENV: production
+  THREADIFY_PUBLIC_URL: https://threadify-template.example.invalid
+  THREADIFY_BROWSER_ORIGIN: https://threadify-template.example.invalid
+  # Cloud-hosted instances point the bundled agent at Threadify's managed AI gateway.
+  # Admins can still switch to a custom BYOM gateway (with optional mTLS) in Settings -> AI.
+  THREADIFY_WITH_AGENT: "true"
+  THREADIFY_AI_GATEWAY_AUTH: threadify_license
+  THREADIFY_AI_GATEWAY_URL: https://ai.threadify.dev/v1
+  THREADIFY_AI_GATEWAY_MODEL: threadify-agent
+secrets:
+  THREADIFY_LICENSE_KEY: secret://threadify-template-license
+  HASH_CHAIN_SECRET_V1: secret://threadify-template-hash
+workflow:
+  steps:
+    - id: database
+      package: postgres
+      config:
+        mode: new-database
+      secrets:
+        # One verified-TLS admin connection for the shared PostgreSQL server.
+        connection: threadify-postgres-admin
+  bindings:
+    POSTGRES_URL: database.url
+volumes:
+  # Stores embedded NATS JetStream (/data/jetstream) and the bundled agent runtime cache (/data/agent).
+  data:
+    mount: /data
+    size: 4Gi
+resources:
+  cpu: "1"
+  memory: 1536Mi
