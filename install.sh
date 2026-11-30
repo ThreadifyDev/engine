@@ -15,7 +15,7 @@ Usage: sh install.sh [--version VERSION] [--bin-dir DIR] [--config-dir DIR]
                     or $HOME/.config/threadify
   --help            Show this help
 
-Supports Apple Silicon macOS, x86-64 Linux and x86-64 Windows (Git Bash).
+Supports Apple Silicon macOS, Linux (x86-64 and arm64) and x86-64 Windows (Git Bash).
 Existing config files are preserved. Does not start services or edit shell profiles.
 EOF
 }
@@ -44,8 +44,9 @@ arch=$(uname -m)
 case "$os:$arch" in
   Darwin:arm64) target=darwin_arm64; extension=tar.gz; binary=threadify-engine ;;
   Linux:x86_64|Linux:amd64) target=linux_amd64; extension=tar.gz; binary=threadify-engine ;;
+  Linux:aarch64|Linux:arm64) target=linux_arm64; extension=tar.gz; binary=threadify-engine ;;
   MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) target=windows_amd64; extension=zip; binary=threadify-engine.exe ;;
-  *) fail "No release binary for $os/$arch. Available: macOS arm64, Linux amd64, Windows amd64." ;;
+  *) fail "No release binary for $os/$arch. Available: macOS arm64, Linux amd64, Linux arm64, Windows amd64." ;;
 esac
 if [ "$extension" = zip ]; then
   command -v unzip >/dev/null 2>&1 || fail 'unzip is required on Windows (Git Bash)'

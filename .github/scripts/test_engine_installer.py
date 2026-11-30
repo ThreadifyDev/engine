@@ -99,6 +99,8 @@ else:
 
     def test_platform_archive_selection(self):
         for system, arch, target, binary in [("Darwin", "arm64", "darwin_arm64", "threadify-engine"),
+                                              ("Linux", "aarch64", "linux_arm64", "threadify-engine"),
+                                              ("Linux", "arm64", "linux_arm64", "threadify-engine"),
                                               ("MINGW64_NT-10.0", "x86_64", "windows_amd64", "threadify-engine.exe")]:
             with self.subTest(target=target):
                 self.env.update(TEST_OS=system, TEST_ARCH=arch)
@@ -107,7 +109,7 @@ else:
                 self.assertEqual((self.bin / binary).read_bytes(), b"verified test binary\n")
 
     def test_unsupported_platform_does_not_install(self):
-        self.env["TEST_ARCH"] = "aarch64"
+        self.env["TEST_ARCH"] = "riscv64"
         result = self.run_installer(success=False)
         self.assertIn("No release binary", result.stderr)
         self.assertFalse(self.bin.exists())

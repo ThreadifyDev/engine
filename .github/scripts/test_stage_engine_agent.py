@@ -49,7 +49,7 @@ class StageTests(unittest.TestCase):
     def test_stages_all_platforms_and_only_linux_agent(self):
         self.stage()
         self.assertEqual(set(json.loads((self.assets / "runtimes.json").read_text())), set(module.PLATFORMS))
-        self.assertEqual(len(list(self.releases.glob("*.tar.gz"))), 3)
+        self.assertEqual(len(list(self.releases.glob("*.tar.gz"))), len(module.PLATFORMS))
         self.assertEqual((self.assets / "agent.tar.gz").read_bytes(), (self.inputs / "agent-runtime-linux-amd64/agent.tar.gz").read_bytes())
 
     def test_release_gate_accepts_complete_stage_and_rejects_missing_archive(self):

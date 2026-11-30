@@ -122,7 +122,7 @@ Validation and publishing share a Go module/build cache through
 `.github/actions/setup-engine-go`. Cache entries refresh per commit and fall back
 to previous compatible entries. Both jobs use `CGO_ENABLED=0` and `-trimpath`, so
 publishing can reuse compiled packages while linking the final release metadata.
-All three archives and the Docker wrapper are still built and checked. Disposable
+All four archives and the multi-arch Docker wrappers are still built and checked. Disposable
 E2E scenarios run up to three at a time, each with its own database, broker,
 and Engine. Runs against an existing instance remain sequential. README-only
 changes do not trigger releases; changes to packaged guides still do.
@@ -135,13 +135,14 @@ engine tags use `vMAJOR.MINOR.PATCH`; SDK tags and SDK release workflows stay
 independent. Pushing an explicit stable engine tag runs the same release gate.
 Re-running a failed release reuses its existing tag and replaces uploaded assets.
 
-Each GitHub release contains `install.sh`, three archives and `checksums.txt`:
+Each GitHub release contains `install.sh`, four archives and `checksums.txt`:
 
 | Host | Architecture | Archive |
 | --- | --- | --- |
-| macOS | ARM64 (Apple Silicon) | `threadify_VERSION_darwin_arm64.tar.gz` |
-| Linux | AMD64 (x86-64) | `threadify_VERSION_linux_amd64.tar.gz` |
-| Windows | AMD64 (x86-64) | `threadify_VERSION_windows_amd64.zip` |
+| macOS | ARM64 (Apple Silicon) | `threadify-engine_VERSION_darwin_arm64.tar.gz` |
+| Linux | AMD64 (x86-64) | `threadify-engine_VERSION_linux_amd64.tar.gz` |
+| Linux | ARM64 (aarch64) | `threadify-engine_VERSION_linux_arm64.tar.gz` |
+| Windows | AMD64 (x86-64) | `threadify-engine_VERSION_windows_amd64.zip` |
 
 Every archive contains `threadify` (`threadify.exe` on Windows), this guide, and
 `config/config.yaml` copied from the self-hosting template. Extract the archive, configure it as described below, then run
@@ -150,7 +151,7 @@ Every archive contains `threadify` (`threadify.exe` on Windows), this guide, and
 and source commit without connecting to services.
 
 The workflow also publishes `ghcr.io/threadifydev/engine:vVERSION`
-and `:latest`. This Linux AMD64 image wraps the exact Linux release executable;
+and `:latest`. This multi-arch Linux AMD64/ARM64 image wraps the exact Linux release executables;
 `Dockerfile.goreleaser` does not compile it again. It runs as UID 65532, exposes
 port 8081, and stores NATS in `/data/jetstream` on a persistent
 `/data` volume. Mount reviewed configuration at `/app/config` and supply the

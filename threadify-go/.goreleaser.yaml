@@ -15,10 +15,9 @@ builds:
       - GOMAXPROCS=2
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
-    # One architecture per OS: Apple Silicon Macs and x86-64 Linux/Windows.
+    # Supported targets: Apple Silicon Macs, Linux amd64/arm64, and Windows amd64.
     ignore:
       - {goos: darwin, goarch: amd64}
-      - {goos: linux, goarch: arm64}
       - {goos: windows, goarch: arm64}
     flags: [-trimpath, -p=2]
     ldflags:
@@ -47,7 +46,7 @@ dockers_v2:
       - "{{ .Tag }}"
       - "{{ if not .IsSnapshot }}latest{{ end }}"
     dockerfile: Dockerfile.goreleaser
-    platforms: [linux/amd64]
+    platforms: [linux/amd64, linux/arm64]
     extra_files:
       - config/config.selfhost.yaml
     labels:

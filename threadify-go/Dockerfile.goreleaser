@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # GoReleaser supplies a binary for each target; no second Go compilation.
-FROM busybox:1.37 AS data
+# Run directory preparation on the builder architecture so multi-arch builds need no QEMU.
+FROM --platform=$BUILDPLATFORM busybox:1.37 AS data
 RUN mkdir -p /data/jetstream /data/agent && chown -R 65532:65532 /data
 
 # The portable Python interpreter and native wheels need C/C++ shared libraries.

@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import tarfile
 
-PLATFORMS = ("linux/amd64", "darwin/arm64", "windows/amd64")
+PLATFORMS = ("linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64")
 
 
 def stage(source: Path, assets: Path, releases: Path):
