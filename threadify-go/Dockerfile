@@ -49,7 +49,7 @@ COPY --from=builder /app/config/config.selfhost.yaml /app/config/config.yaml
 COPY --from=builder --chown=65532:65532 /data /data
 COPY --from=builder /app/bin/threadify /app/threadify
 
-ENV CONFIG_PATH=/app/config/config.yaml NATS_STORE_DIR=/data/jetstream THREADIFY_AGENT_CACHE_DIR=/data/agent
+ENV GO_ENV=production CONFIG_PATH=/app/config/config.yaml NATS_STORE_DIR=/data/jetstream THREADIFY_AGENT_CACHE_DIR=/data/agent
 VOLUME ["/data"]
 
 # Expose port

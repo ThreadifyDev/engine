@@ -35,13 +35,20 @@ broker and an optional bundled AI agent:
   verified-TLS secret. The package creates a dedicated database and restricted
   application role per workspace and binds only that scoped URL to
   `POSTGRES_URL`. The admin connection is never exposed to the application.
-- **Persistent `/data` volume (`4Gi`):** the release image sets
-  `NATS_STORE_DIR=/data/jetstream` (embedded JetStream, default archival limit
-  `1Gi`) and `THREADIFY_AGENT_CACHE_DIR=/data/agent` (cached Python agent
-  runtime, with headroom for two versions side-by-side during upgrades).
+- **Persistent `/data` volume (`1Gi` base):** the release image sets
+  `GO_ENV=production`, `NATS_STORE_DIR=/data/jetstream`, and
+  `THREADIFY_AGENT_CACHE_DIR=/data/agent`. Archival streams use
+  `WorkQueuePolicy` and delete messages as soon as the archiver flushes them to
+  PostgreSQL, so JetStream stays small under normal load.
+- **Per-package resource & storage sizing:** `.hostlier` defines starter
+  defaults (`1Gi` volume, `1024Mi` RAM, bounded `NATS_*` caps, and
+  `POSTGRES_MAX_CONNECTIONS=10`). [`provisionThreadify`](./provision.mjs)
+  accepts optional `nats`, `postgres`, `resources`, and `volumes` overrides so
+  the cloud provisioner can size Engine memory/CPU, JetStream limits, volume
+  size, and PostgreSQL connection/database tiers based on the customer's
+  payment package.
 - **Managed AI gateway defaults:** `.hostlier` and `provision.mjs` set
-  `GO_ENV=production`, `THREADIFY_WITH_AGENT=true`,
-  `THREADIFY_AI_GATEWAY_AUTH=threadify_license`,
+  `THREADIFY_WITH_AGENT=true`, `THREADIFY_AI_GATEWAY_AUTH=threadify_license`,
   `THREADIFY_AI_GATEWAY_URL=https://ai.threadify.dev/v1`, and
   `THREADIFY_AI_GATEWAY_MODEL=threadify-agent`. Workspace admins can override
   the gateway (including BYOM + optional mTLS) in **Settings → AI**.

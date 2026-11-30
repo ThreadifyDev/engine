@@ -10,7 +10,7 @@ WORKDIR /app
 COPY config/config.selfhost.yaml /app/config/config.yaml
 COPY --from=data --chown=65532:65532 /data /data
 COPY ${TARGETPLATFORM}/threadify-engine /app/threadify-engine
-ENV CONFIG_PATH=/app/config/config.yaml NATS_STORE_DIR=/data/jetstream THREADIFY_AGENT_CACHE_DIR=/data/agent
+ENV GO_ENV=production CONFIG_PATH=/app/config/config.yaml NATS_STORE_DIR=/data/jetstream THREADIFY_AGENT_CACHE_DIR=/data/agent
 VOLUME ["/data"]
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["/app/threadify-engine", "--healthcheck"]

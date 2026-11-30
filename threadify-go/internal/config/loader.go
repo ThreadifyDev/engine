@@ -137,7 +137,11 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("nats.consumer_max_deliver", 3)
 	v.SetDefault("nats.consumer_max_ack_pending", 100)
 	v.SetDefault("nats.notifications_retention_days", 3)
+	v.SetDefault("nats.notifications_max_bytes", int64(256<<20))
 	v.SetDefault("nats.dlq_retention_days", 7)
+	v.SetDefault("nats.dlq_max_bytes", int64(100<<20))
+	v.SetDefault("postgres.max_connections", 25)
+	v.SetDefault("postgres.max_idle_connections", 5)
 	v.SetDefault("archiver.enabled", true)
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
@@ -189,6 +193,9 @@ func ValidateRuntime(cfg *Config) error {
 	}
 	if cfg.NATS.ArchivalMaxBytes <= 0 || cfg.NATS.ArchivalMaxAgeHours < 0 {
 		return fmt.Errorf("archival_max_bytes must be positive and archival_max_age_hours cannot be negative")
+	}
+	if cfg.NATS.NotificationsMaxBytes < 0 || cfg.NATS.DLQMaxBytes < 0 || cfg.NATS.NotificationsRetentionDays < 0 || cfg.NATS.DLQRetentionDays < 0 {
+		return fmt.Errorf("notification and DLQ retention/size limits cannot be negative")
 	}
 	if cfg.NATS.PoolSize <= 0 {
 		return fmt.Errorf("nats.pool_size must be positive")

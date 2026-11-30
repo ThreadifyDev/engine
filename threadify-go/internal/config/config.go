@@ -180,7 +180,9 @@ type NATSConfig struct {
 	ArchiverMaxDeliver         int    `yaml:"archiver_max_deliver" mapstructure:"archiver_max_deliver"`
 	ArchiverAckWaitSeconds     int    `yaml:"archiver_ack_wait_seconds" mapstructure:"archiver_ack_wait_seconds"`
 	NotificationsRetentionDays int    `yaml:"notifications_retention_days" mapstructure:"notifications_retention_days"`
+	NotificationsMaxBytes      int64  `yaml:"notifications_max_bytes" mapstructure:"notifications_max_bytes"`
 	DLQRetentionDays           int    `yaml:"dlq_retention_days" mapstructure:"dlq_retention_days"`
+	DLQMaxBytes                int64  `yaml:"dlq_max_bytes" mapstructure:"dlq_max_bytes"`
 	PoolSize                   int    `yaml:"pool_size" mapstructure:"pool_size"`
 }
 

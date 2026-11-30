@@ -16,7 +16,6 @@ health:
   path: /health
   timeoutSeconds: 120
 env:
-  GO_ENV: production
   THREADIFY_PUBLIC_URL: https://threadify-template.example.invalid
   THREADIFY_BROWSER_ORIGIN: https://threadify-template.example.invalid
   # Cloud-hosted instances point the bundled agent at Threadify's managed AI gateway.
@@ -25,6 +24,14 @@ env:
   THREADIFY_AI_GATEWAY_AUTH: threadify_license
   THREADIFY_AI_GATEWAY_URL: https://ai.threadify.dev/v1
   THREADIFY_AI_GATEWAY_MODEL: threadify-agent
+  # Base NATS JetStream & Postgres pool bounds; provision.mjs overrides these per payment package.
+  NATS_MAX_MEMORY_BYTES: "33554432"
+  NATS_MAX_STORE_BYTES: "536870912"
+  NATS_ARCHIVAL_MAX_BYTES: "134217728"
+  NATS_NOTIFICATIONS_MAX_BYTES: "67108864"
+  NATS_DLQ_MAX_BYTES: "33554432"
+  POSTGRES_MAX_CONNECTIONS: "10"
+  POSTGRES_MAX_IDLE_CONNECTIONS: "2"
 secrets:
   THREADIFY_LICENSE_KEY: secret://threadify-template-license
   HASH_CHAIN_SECRET_V1: secret://threadify-template-hash
@@ -40,10 +47,11 @@ workflow:
   bindings:
     POSTGRES_URL: database.url
 volumes:
-  # Stores embedded NATS JetStream (/data/jetstream) and the bundled agent runtime cache (/data/agent).
+  # Stores embedded NATS JetStream (/data/jetstream, work-queue flushed to Postgres)
+  # and the bundled Python agent runtime cache (/data/agent).
   data:
     mount: /data
-    size: 4Gi
+    size: 1Gi
 resources:
   cpu: "1"
-  memory: 1536Mi
+  memory: 1024Mi

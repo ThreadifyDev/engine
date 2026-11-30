@@ -100,3 +100,33 @@ func TestEmbeddedStorageAbsoluteOverride(t *testing.T) {
 		t.Fatalf("storage override changed: %q", cfg.NATS.StoreDir)
 	}
 }
+
+func TestNATSAndPostgresLimitsConfigurableViaEnv(t *testing.T) {
+	t.Setenv("NATS_MAX_MEMORY_BYTES", "33554432")
+	t.Setenv("NATS_MAX_STORE_BYTES", "536870912")
+	t.Setenv("NATS_ARCHIVAL_MAX_BYTES", "134217728")
+	t.Setenv("NATS_NOTIFICATIONS_MAX_BYTES", "67108864")
+	t.Setenv("NATS_NOTIFICATIONS_RETENTION_DAYS", "2")
+	t.Setenv("NATS_DLQ_MAX_BYTES", "33554432")
+	t.Setenv("NATS_DLQ_RETENTION_DAYS", "5")
+	t.Setenv("POSTGRES_MAX_CONNECTIONS", "12")
+	t.Setenv("POSTGRES_MAX_IDLE_CONNECTIONS", "3")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	v.AutomaticEnv()
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	if err := v.ReadConfig(strings.NewReader("postgres:\n  max_connections: 25\n  max_idle_connections: 5\n")); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFromViper(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NATS.MaxMemoryBytes != 33554432 || cfg.NATS.MaxStoreBytes != 536870912 ||
+		cfg.NATS.ArchivalMaxBytes != 134217728 || cfg.NATS.NotificationsMaxBytes != 67108864 ||
+		cfg.NATS.NotificationsRetentionDays != 2 || cfg.NATS.DLQMaxBytes != 33554432 ||
+		cfg.NATS.DLQRetentionDays != 5 || cfg.Postgres.MaxConnections != 12 || cfg.Postgres.MaxIdleConnections != 3 {
+		t.Fatalf("env overrides not applied: nats=%+v postgres=%+v", cfg.NATS, cfg.Postgres)
+	}
+}
