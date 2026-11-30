@@ -18,8 +18,6 @@ const BAR_HEIGHT = 56;
 const MIN_BAR_WIDTH = 40;
 // Max characters in the left gutter label
 const MAX_LABEL_CHARS = 15;
-// Max characters shown inside the bar itself
-const BAR_LABEL_CHARS = 5;
 // Fixed left label gutter width — fits 15-char names at 11px comfortably
 const LABEL_WIDTH = 120;
 // Right-side padding so the last bar isn't flush against the edge
@@ -142,7 +140,6 @@ function Tooltip({ data }: { data: TooltipData }) {
 export default function GanttTimelineView({
   steps,
   onStepClick,
-  threadStatus,
   selectedService = null,
   onServiceSelect,
 }: GanttTimelineViewProps) {
@@ -214,7 +211,7 @@ export default function GanttTimelineView({
   // Use sortedSteps and totalMs from the memoized calculation above.
   // The early return must be moved below all hook calls to avoid "Rendered more hooks than during previous render".
 
-  const { usableBase, pxPerMs, chartMinWidth, majorTicks, minorTicks, intervalPx, finishedAtMarkers, gridBackground } = useMemo(() => {
+  const { pxPerMs, chartMinWidth, majorTicks, minorTicks, finishedAtMarkers, gridBackground } = useMemo(() => {
     const usableBase = Math.max(200, containerWidth - CHART_PADDING_LEFT - CHART_PADDING_RIGHT);
     const pxPerMs = (usableBase / totalMs) * zoom;
     const chartMinWidth = Math.ceil(totalMs * pxPerMs) + CHART_PADDING_RIGHT;
@@ -381,7 +378,7 @@ export default function GanttTimelineView({
               {searchTerm && (
                 <div className="absolute top-full right-0 mt-1 bg-white border-2 border-ink rounded-lg shadow-xl z-[100] max-h-64 overflow-y-auto w-[min(300px,calc(100vw-3rem))]">
                   {searchResults.length > 0 ? (
-                    searchResults.map((result, idx) => (
+                    searchResults.map((result) => (
                       <button
                         key={`${result.stepName}:${result.idempotencyKey}`}
                         onClick={() => handleSearchResultClick(result)}

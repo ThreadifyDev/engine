@@ -15,6 +15,14 @@ const (
 
 	CtxClaims = "claims"
 
+	// CtxOAuthAccess marks a caller using an OAuth access token, which may run
+	// thread queries only.
+	CtxOAuthAccess = "oauthAccess"
+
+	// CtxSessionAuth marks a caller authenticated with a dashboard session or
+	// bearer JWT, as opposed to an integration API key or OAuth token.
+	CtxSessionAuth = "sessionAuth"
+
 	CtxOwnerID = "ownerId"
 
 	CtxCreditAccount = "creditAccount"

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
 )
 
@@ -57,8 +59,9 @@ func (s *BrowserService) Wrap(next http.Handler) http.Handler {
 				browserError(w, 401, "authentication_required")
 				return
 			}
-			// Service principals can inspect their own session without impersonating a human profile.
-			if claims.PrincipalType == "service_account" && (r.URL.Path == "/api/user/profile" || r.URL.Path == "/v1/user/profile") && r.Method == http.MethodGet {
+			// Service principals can inspect their own session without impersonating a
+			// human profile. On the Engine that's the userProfile GraphQL query.
+			if claims.PrincipalType == "service_account" && r.URL.Path == "/api/user/profile" && r.Method == http.MethodGet {
 				browserJSON(w, 200, map[string]any{"user": s.profile(r, claims)})
 				return
 			}
@@ -106,14 +109,24 @@ func (s *BrowserService) allowAuthRequest(r *http.Request) bool {
 	return err == nil && count <= limit
 }
 func (s *BrowserService) profile(r *http.Request, c *TokenClaims) map[string]any {
+	return s.profileFor(r.Context(), c)
+}
+func (s *BrowserService) profileFor(ctx context.Context, c *TokenClaims) map[string]any {
 	name := c.Email
 	onboard, first := true, true
 	if c.PrincipalType == "user" {
-		_ = s.pool.QueryRow(r.Context(), `SELECT COALESCE(full_name,''),COALESCE(onboarding_completed,false),COALESCE(first_instrumentation_done,false) FROM users WHERE id=$1`, c.UserID).Scan(&name, &onboard, &first)
+		_ = s.pool.QueryRow(ctx, `SELECT COALESCE(full_name,''),COALESCE(onboarding_completed,false),COALESCE(first_instrumentation_done,false) FROM users WHERE id=$1`, c.UserID).Scan(&name, &onboard, &first)
 	} else {
-		_ = s.pool.QueryRow(r.Context(), `SELECT name FROM service_accounts WHERE id=$1`, c.UserID).Scan(&name)
+		_ = s.pool.QueryRow(ctx, `SELECT name FROM service_accounts WHERE id=$1`, c.UserID).Scan(&name)
 	}
-	return map[string]any{"id": c.UserID, "company_id": c.CompanyID, "email": c.Email, "full_name": name, "email_verified": c.EmailVerified, "onboarding_completed": onboard, "first_instrumentation_done": first, "roles": c.Roles, "principal_type": c.PrincipalType}
+	var permissions []string
+	if loader := rbac.DefaultEmbeddedLoader(); loader != nil {
+		permissions = loader.EffectivePermissions(c.Roles)
+	}
+	if permissions == nil {
+		permissions = []string{}
+	}
+	return map[string]any{"id": c.UserID, "company_id": c.CompanyID, "email": c.Email, "full_name": name, "email_verified": c.EmailVerified, "onboarding_completed": onboard, "first_instrumentation_done": first, "roles": c.Roles, "permissions": permissions, "principal_type": c.PrincipalType}
 }
 func (s *BrowserService) handleAuth(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/auth/cli/") {

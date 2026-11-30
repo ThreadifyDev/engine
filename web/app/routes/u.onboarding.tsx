@@ -2,11 +2,14 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { api, ValidationError } from '~/lib/api';
 import Alert from '~/components/Alert';
+import { usePermissions } from '~/components/SessionProvider';
 
 
 export default function Onboarding() {
   const navigate = useNavigate();
-  const user = api.getStoredUser();
+  const { can } = usePermissions();
+  const canUpdateCompany = can('company.update');
+  const canCreateApiKey = can('apikey.create');
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     full_name: '',
@@ -45,17 +48,17 @@ export default function Onboarding() {
         
         // If user has first_instrumentation_done = true, they joined via invitation
         // Skip company step since company details already exist
-        if (response.user?.first_instrumentation_done) {
+        if (response.user?.first_instrumentation_done || !canUpdateCompany) {
           setSkipCompanyStep(true);
         }
       } catch (err) {
-        // If we can't check, default to showing both steps
+        if (!canUpdateCompany) setSkipCompanyStep(true);
         console.error('Failed to check company status:', err);
       }
     };
     
     checkCompanyStatus();
-  }, [navigate]); // Only run on mount and when navigate changes
+  }, [navigate, canUpdateCompany]); // Only run on mount and when navigate/permissions change
 
   const handleNext = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,8 +87,8 @@ export default function Onboarding() {
         job_role: formData.job_role === 'Other' ? formData.job_role_other : formData.job_role,
       };
       
-      // Only include company data if we're not skipping the company step
-      if (!skipCompanyStep) {
+      // Only include company data if permitted and not skipping the company step
+      if (!skipCompanyStep && canUpdateCompany) {
         profileData.industry = formData.industry === 'Other' ? formData.industry_other : formData.industry;
         profileData.company_size = formData.company_size;
         profileData.use_case = formData.use_case === 'Other' ? formData.use_case_other : formData.use_case;
@@ -98,8 +101,8 @@ export default function Onboarding() {
       const updatedUser = { ...response.user, onboarding_completed: true };
       api.setUser(updatedUser);
       
-      // Navigate to getting-started (mandatory, non-skippable)
-      navigate('/u/getting-started');
+      // Navigate to getting-started only if the user can create an API key
+      navigate(canCreateApiKey ? '/u/getting-started' : '/u/dashboard');
     } catch (err) {
       if (err instanceof ValidationError) {
         setError({

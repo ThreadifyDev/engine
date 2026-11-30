@@ -19,29 +19,29 @@ func NewActorRepository(db *pgxpool.Pool) *ActorRepository {
 // ResolveActors fetches user and service account information by IDs
 // Uses a single UNION ALL query for optimal performance
 func (r *ActorRepository) ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error) {
+	return r.ResolveActorsInCompany(ctx, "", ids)
+}
+
+// ResolveActorsInCompany fetches user and service account information by IDs,
+// scoped to companyID when non-empty.
+func (r *ActorRepository) ResolveActorsInCompany(ctx context.Context, companyID string, ids []string) ([]*domain.ActorInfo, error) {
 	if len(ids) == 0 {
 		return []*domain.ActorInfo{}, nil
 	}
 
-	// Single optimized query using UNION ALL
-	// Benefits:
-	// - Single round-trip to database
-	// - Uses primary key indexes on both tables
-	// - LEFT JOIN uses foreign key indexes
-	// - ANY($1) is more efficient than IN clause for arrays
 	query := `
 		SELECT u.id, COALESCE(NULLIF(BTRIM(u.full_name), ''), u.email), 'user' as type, c.name as company_name
 		FROM users u
 		LEFT JOIN companies c ON u.company_id = c.id
-		WHERE u.id = ANY($1)
+		WHERE u.id = ANY($1) AND ($2 = '' OR u.company_id = $2)
 		UNION ALL
 		SELECT sa.id, sa.name, 'service_account' as type, c.name as company_name
 		FROM service_accounts sa
 		LEFT JOIN companies c ON sa.company_id = c.id
-		WHERE sa.id = ANY($1)
+		WHERE sa.id = ANY($1) AND ($2 = '' OR sa.company_id = $2)
 	`
 
-	rows, err := r.db.Query(ctx, query, ids)
+	rows, err := r.db.Query(ctx, query, ids, companyID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve actors: %w", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/threadify/engine/internal/config"
 	sharedauth "threadify-go/shared/auth"
+	"threadify-go/shared/rbac"
 )
 
 var agentResourceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,200}$`)
@@ -112,10 +113,19 @@ func agentProxyWithTransport(rawURL string, transport http.RoundTripper) http.Ha
 
 // Harnest introspects opaque, revocable Engine sessions through the same auth
 // middleware as other requests. Only selected identity facts leave this handler.
-func agentIdentity(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{
-		"user_id":    c.GetString(sharedauth.CtxUserID),
-		"company_id": c.GetString(sharedauth.CtxCompanyID),
-	})
+func agentIdentity(loader *rbac.Loader) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		rolesRaw, _ := c.Get(sharedauth.CtxRoles)
+		roles, _ := rolesRaw.([]string)
+		permissions := []string{}
+		if loader != nil {
+			permissions = loader.EffectivePermissions(roles)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"user_id":     c.GetString(sharedauth.CtxUserID),
+			"company_id":  c.GetString(sharedauth.CtxCompanyID),
+			"permissions": permissions,
+		})
+	}
 }

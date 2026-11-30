@@ -21,6 +21,16 @@ test('the filter form becomes the same selectors `rule test` uses', () => {
   assert.deepEqual(g.privateKeysFromForm(form), ['email', 'card']);
   // A ref needs both halves; "Any time" sends no date.
   assert.deepEqual(g.selectorsFromForm({...g.emptyFilters, refKey: 'tier', since: ''}, now), {limit: 500});
+  // Shared ThreadSearchFilters quick search prefixes & multiple refs map cleanly.
+  assert.deepEqual(g.selectorsFromForm({...g.emptyFilters, searchQuery: 'step:issue_refund', since: '24h'}, now), {
+    step: 'issue_refund', since: '2026-11-27T00:00:00.000Z', limit: 500,
+  });
+  assert.deepEqual(g.selectorsFromForm({...g.emptyFilters, searchQuery: 'ref:tier=enterprise', refs: [{key: 'region', value: 'eu'}], since: 'all'}, now), {
+    refs: [{key: 'region', value: 'eu'}, {key: 'tier', value: 'enterprise'}], limit: 500,
+  });
+  assert.deepEqual(g.selectorsFromForm({...g.emptyFilters, searchQuery: 'refunds', since: ''}, now), {
+    contract: 'refunds', limit: 500,
+  });
 });
 
 test('unsure paths wait for a decision and only changed decisions are sent', () => {

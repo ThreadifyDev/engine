@@ -67,41 +67,97 @@ export type DraftResult = {
 };
 
 export type FilterForm = {
+  searchQuery?: string;
   contract: string;
   step: string;
   tag: string;
   refKey: string;
   refValue: string;
+  refs?: { key: string; value: string }[];
   status: string;
   since: string;
+  startedAfter?: string;
   limit: string;
   privateKeys: string;
 };
 
 export const emptyFilters: FilterForm = {
-  contract: '', step: '', tag: '', refKey: '', refValue: '', status: '', since: '30d', limit: '500', privateKeys: '',
+  searchQuery: '', contract: '', step: '', tag: '', refKey: '', refValue: '', refs: [{ key: '', value: '' }], status: '', since: '30d', startedAfter: '', limit: '500', privateKeys: '',
 };
 
 const DAY = 24 * 60 * 60 * 1000;
 export const sinceOptions = [
   { value: '1d', label: 'Last 24 hours', ms: DAY },
+  { value: '24h', label: 'Last 24 hours', ms: DAY },
   { value: '7d', label: 'Last 7 days', ms: 7 * DAY },
   { value: '30d', label: 'Last 30 days', ms: 30 * DAY },
   { value: '90d', label: 'Last 90 days', ms: 90 * DAY },
   { value: '', label: 'Any time', ms: 0 },
+  { value: 'all', label: 'All time', ms: 0 },
 ];
 
-/** The thread selectors the Engine expects, from the filter form. */
+/** The thread selectors the Engine expects, from the filter form (including quick search syntax). */
 export function selectorsFromForm(form: FilterForm, now: number = Date.now()): ThreadSelectors {
   const sel: ThreadSelectors = {};
-  const trim = (v: string) => v.trim();
-  if (trim(form.contract)) sel.contract = trim(form.contract);
-  if (trim(form.step)) sel.step = trim(form.step);
-  if (trim(form.tag)) sel.tag = trim(form.tag);
-  if (trim(form.refKey) && trim(form.refValue)) sel.refs = [{ key: trim(form.refKey), value: trim(form.refValue) }];
+  const trim = (v?: string) => (v ?? '').trim();
+
+  let contract = trim(form.contract);
+  let step = trim(form.step);
+  let tag = trim(form.tag);
+  const refs: { key: string; value: string }[] = [];
+
+  if (Array.isArray(form.refs)) {
+    for (const r of form.refs) {
+      const k = trim(r.key);
+      const v = trim(r.value);
+      if (k && v) refs.push({ key: k, value: v });
+    }
+  }
+  if (trim(form.refKey) && trim(form.refValue)) {
+    const k = trim(form.refKey);
+    const v = trim(form.refValue);
+    if (!refs.some(r => r.key === k && r.value === v)) refs.push({ key: k, value: v });
+  }
+
+  const q = trim(form.searchQuery);
+  if (q) {
+    if (q.startsWith('contract:')) {
+      const v = q.slice('contract:'.length).trim();
+      if (v) contract = v;
+    } else if (q.startsWith('tag:')) {
+      const v = q.slice('tag:'.length).trim();
+      if (v) tag = v;
+    } else if (q.startsWith('step:')) {
+      const v = q.slice('step:'.length).trim();
+      if (v) step = v;
+    } else if (q.startsWith('ref:')) {
+      const rest = q.slice('ref:'.length).trim();
+      const eq = rest.indexOf('=');
+      if (eq > 0) {
+        const k = rest.slice(0, eq).trim();
+        const v = rest.slice(eq + 1).trim();
+        if (k && v && !refs.some(r => r.key === k && r.value === v)) refs.push({ key: k, value: v });
+      }
+    } else if (!contract) {
+      contract = q;
+    }
+  }
+
+  if (contract) sel.contract = contract;
+  if (step) sel.step = step;
+  if (tag) sel.tag = tag;
+  if (refs.length > 0) sel.refs = refs;
   if (form.status) sel.status = form.status;
-  const since = sinceOptions.find(o => o.value === form.since);
-  if (since?.ms) sel.since = new Date(now - since.ms).toISOString();
+  if (form.since === 'custom') {
+    const raw = trim(form.startedAfter);
+    if (raw) {
+      const parsed = Date.parse(raw);
+      if (!Number.isNaN(parsed)) sel.since = new Date(parsed).toISOString();
+    }
+  } else {
+    const since = sinceOptions.find(o => o.value === form.since);
+    if (since?.ms) sel.since = new Date(now - since.ms).toISOString();
+  }
   const limit = Number(form.limit);
   if (Number.isFinite(limit) && limit > 0) sel.limit = Math.min(500, Math.round(limit));
   return sel;

@@ -3,10 +3,13 @@ import { Check, RefreshCw } from 'lucide-react';
 import { api, type BrowserActionMappingRule, type BrowserActionMappings, type ObservedBrowserAction } from '~/lib/api';
 
 import { formatActionMappings as format, parseActionMappings as parse, draftMappingActions as draftActions } from '~/lib/action-mappings';
+import { usePermissions } from '~/components/SessionProvider';
 
 type Props = { contractName: string; version: number; steps: string[] };
 const scoped = (rule: BrowserActionMappingRule, name: string, version: number) => rule.contract === name && rule.version === version;
 export function BrowserActionMappings({ contractName, version, steps }: Props) {
+  const { can } = usePermissions();
+  const canUpdateMappings = can('action_mappings.update');
   const [saved, setSaved] = useState<BrowserActionMappings | null>(null);
   const [value, setValue] = useState('');
   const [observed, setObserved] = useState<ObservedBrowserAction[]>([]);
@@ -15,7 +18,7 @@ export function BrowserActionMappings({ contractName, version, steps }: Props) {
   const [message, setMessage] = useState('');
   const current = saved?.rules.filter(rule => scoped(rule, contractName, version)) ?? [];
   const dirty = saved !== null && value !== format(current);
-  const canEdit = saved?.can_manage ?? false;
+  const canEdit = canUpdateMappings && (saved?.can_manage ?? false);
   const recent = observed.filter(item => item.contract === contractName && item.version === version);
 
   function show(result: BrowserActionMappings) {
@@ -27,16 +30,22 @@ export function BrowserActionMappings({ contractName, version, steps }: Props) {
     setSaved(null); setError('');
     api.getBrowserActionMappings().then(result => { if (active) show(result); })
       .catch(cause => { if (active) setError(cause.message); });
-    api.getObservedBrowserActions().then(result => { if (active) setObserved(result.actions); })
-      .catch(() => { /* Manual entry remains available. */ });
+    if (canUpdateMappings) {
+      api.getObservedBrowserActions().then(result => { if (active) setObserved(result.actions); })
+        .catch(() => { /* Manual entry remains available. */ });
+    } else {
+      setObserved([]);
+    }
     return () => { active = false; };
-  }, [contractName, version]);
+  }, [contractName, version, canUpdateMappings]);
 
   async function reload() {
     setBusy(true); setError(''); setMessage('');
     try {
       show(await api.getBrowserActionMappings());
-      setObserved((await api.getObservedBrowserActions()).actions);
+      if (canUpdateMappings) {
+        setObserved((await api.getObservedBrowserActions()).actions);
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not reload mappings.'); }
     finally { setBusy(false); }
   }

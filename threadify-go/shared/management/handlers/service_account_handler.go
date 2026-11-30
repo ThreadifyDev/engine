@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
@@ -53,24 +54,18 @@ func (h *ServiceAccountHandler) CreateServiceAccount(c *gin.Context) {
 	})
 }
 
-// ListServiceAccounts - GET /api/service-accounts
-func (h *ServiceAccountHandler) ListServiceAccounts(c *gin.Context) {
-	companyID := c.GetString("companyID")
-
-	sas, err := h.serviceAccountService.ListServiceAccounts(c.Request.Context(), companyID)
+// ServiceAccounts is the serviceAccounts GraphQL query.
+func (h *ServiceAccountHandler) ServiceAccounts(ctx context.Context, companyID string) (gin.H, error) {
+	sas, err := h.serviceAccountService.ListServiceAccounts(ctx, companyID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
+		return nil, readError(http.StatusInternalServerError, "An internal error occurred.")
 	}
 
 	dtos := make([]*dto.ServiceAccount, len(sas))
 	for i, sa := range sas {
 		dtos[i] = mapServiceAccountToDTO(sa)
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"service_accounts": dtos,
-	})
+	return gin.H{"service_accounts": dtos}, nil
 }
 
 // UpdateServiceAccount - PUT /api/service-accounts/:id

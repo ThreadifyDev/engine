@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	shareddomain "threadify-go/shared/domain"
 )
 
 // ErrThreadTerminal indicates a thread has already reached a terminal state.
@@ -50,16 +48,6 @@ type AuthRepository interface {
 
 type ActorRepository interface {
 	ResolveActors(ctx context.Context, ids []string) ([]*ActorInfo, error)
-}
-
-type BillingRepository interface {
-	CreateSnapshot(ctx context.Context, snapshot *shareddomain.BillingSnapshot) error
-	FindSnapshotByInvoiceID(ctx context.Context, externalInvoiceID string) (*shareddomain.BillingSnapshot, error)
-	UpdateSnapshotInvoiceID(ctx context.Context, snapshotID string, invoiceID string) error
-	UpdateSnapshotPaymentStatus(ctx context.Context, snapshotID string, status shareddomain.PaymentStatus) error
-	MarkSnapshotPaidByInvoiceID(ctx context.Context, externalInvoiceID string) error
-	MarkSnapshotPaidByID(ctx context.Context, snapshotID string, externalInvoiceID string) error
-	MarkSnapshotFailedByInvoiceID(ctx context.Context, externalInvoiceID string) error
 }
 
 type ThreadRepository interface {

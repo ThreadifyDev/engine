@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import AppLayout from '~/components/AppLayout';
 import { RefCard, Referee } from '~/components/Mascots';
 import { useAgent } from '~/components/agent/agent-context';
+import { usePermissions } from '~/components/SessionProvider';
 import { api, ProfileViewConflictError, type ProfileViewResponse, type EntityProfile, type EntityProfileType, type MetricsTemplateResponse, type EntityTypeMetric } from '~/lib/api';
 import { graphqlClient, type EntityProfileListItem } from '~/lib/graphql';
 import ProfileViewControls from '~/components/profiles/view/ProfileViewControls';
@@ -23,6 +24,9 @@ export default function ProfileViewPage() {
 
 function ProfileViewDesigner({ type }: { type: string }) {
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canUpdateProfile = can('entity_profile_type.update');
+  const canReadTemplates = can('metrics_template.read');
   const [params] = useSearchParams();
   const [configTab, setConfigTab] = useState<'data' | 'presentation'>(params.get('tab') === 'data' ? 'data' : 'presentation');
   const [templates, setTemplates] = useState<MetricsTemplateResponse[]>([]);
@@ -30,7 +34,10 @@ function ProfileViewDesigner({ type }: { type: string }) {
   const [metricDraft, setMetricDraft] = useState<EntityTypeMetric[]>([]);
   const [metricOverride, setMetricOverride] = useState<EntityTypeMetric[] | null>(null);
   const queryClient = useQueryClient();
-  useEffect(() => { api.listMetricsTemplates().then(result => setTemplates(result.data ?? [])).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!canReadTemplates) return;
+    api.listMetricsTemplates().then(result => setTemplates(result.data ?? [])).catch(() => {});
+  }, [canReadTemplates]);
   const dataDraftFingerprint = useRef('');
   const onDataDraft = useCallback((draft: Partial<EntityProfileType>, changed: boolean) => { setDataDirty(changed); setMetricDraft(draft.metrics ?? []); const fingerprint = JSON.stringify(draft); if (dataDraftFingerprint.current !== fingerprint) { dataDraftFingerprint.current = fingerprint; revisionRef.current += 1; setRevision(revisionRef.current); } }, []);
   const { isEnabled: agentEnabled, openAgent, setComposer, setIncludeContext, registerProfileDesigner } = useAgent();
@@ -198,7 +205,7 @@ function ProfileViewDesigner({ type }: { type: string }) {
     <button className="mb-5 inline-flex items-center gap-2 text-sm text-gray-500 hover:text-gray-900" onClick={() => { if ((!dirty && !dataDirty) || window.confirm('Leave without saving your profile view changes?')) navigate(back); }}><ArrowLeft className="h-4 w-4" />Back to {type} profiles</button>
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0"><p className="eyebrow mb-4">Profile configuration</p><h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{type}</h1><p className="mt-2 max-w-xl text-sm leading-relaxed text-gray-500">Define the data once, then choose how each profile presents it.</p></div>
-      <div className="flex flex-wrap gap-2">{agentEnabled && <button className={buttonClass} onClick={startAI}><Sparkles className="h-4 w-4" />Configure with AI</button>}{configTab === 'presentation' && <button className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink disabled:opacity-40 border-[2.5px] border-ink shadow-sm press" disabled={!backendReady || !canManage || saving || reloading || conflict || dataDirty || !definition.blocks.length} onClick={save}><Save className="h-4 w-4" />{saving ? 'Saving…' : 'Save presentation'}</button>}</div>
+      <div className="flex flex-wrap gap-2">{agentEnabled && canUpdateProfile && <button className={buttonClass} onClick={startAI}><Sparkles className="h-4 w-4" />Configure with AI</button>}{configTab === 'presentation' && canUpdateProfile && <button className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink disabled:opacity-40 border-[2.5px] border-ink shadow-sm press" disabled={!backendReady || !canManage || saving || reloading || conflict || dataDirty || !definition.blocks.length} onClick={save}><Save className="h-4 w-4" />{saving ? 'Saving…' : 'Save presentation'}</button>}</div>
     </header>
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-[3px] border-ink bg-white shadow-md px-4 py-3 text-xs leading-relaxed text-gray-500"><span>Applies to all <strong className="font-medium text-gray-800">{type}</strong> profiles in this workspace. {backendReady && !canManage ? 'You can preview changes; saving requires profile-type update permission.' : 'Saving updates the Overview for everyone with access.'}</span><span className="inline-flex items-center gap-1.5 whitespace-nowrap">{dirty ? <><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />Unsaved changes</> : saved ? <><Check className="h-3.5 w-3.5 text-emerald-700" />Shared revision {serverRevision}</> : 'Starter view'}</span></div>
     {storageWarning && <div role="alert" className="mb-4 rounded-lg border-2 border-ink bg-sun-light p-3 text-sm font-semibold text-ink"><p>{storageWarning}</p><button disabled={reloading || saving} className="mt-2 underline disabled:opacity-40" onClick={reloadShared}>{reloading ? 'Loading…' : 'Discard draft and load latest shared view'}</button></div>}
@@ -207,7 +214,7 @@ function ProfileViewDesigner({ type }: { type: string }) {
     <TabBar label="Profile configuration" value={configTab} onChange={setConfigTab} panelId="profile-configuration-panel" className="mb-5" items={[{ value: 'data', label: 'Data & metrics' }, { value: 'presentation', label: 'Presentation' }]} />
     {dataDirty && <p className="mb-4 text-sm text-amber-800">Save your data and metric changes before saving the presentation. The preview uses the last saved metric definitions.</p>}
     <div id="profile-configuration-panel" role="tabpanel" aria-label={configTab === 'data' ? 'Data & metrics' : 'Presentation'}>
-    <div hidden={configTab !== 'data'}><ProfileTypeModal embedded isOpen mode="edit" initialData={profileType} metricsTemplates={templates} persistedTypes={profileType.type} onClose={() => {}} onRefresh={async () => {}} onDraftChange={onDataDraft} metricOverride={metricOverride} onSaved={updated => { metricCatalog.current = updated.metrics ?? []; setProfileType(updated); setSaved(current => withMetricPresentations(current ?? defaultView(), updated.metrics ?? [])); setDataDirty(false); queryClient.invalidateQueries({ queryKey: ['profile-metric-presentations'] }); change(definitionRef.current); setStatus('Data and metrics saved. Each metric now has a default presentation; adjust it in Presentation.'); }} /></div>
+    <div hidden={configTab !== 'data'}><ProfileTypeModal embedded readOnly={!canUpdateProfile} isOpen mode="edit" initialData={profileType} metricsTemplates={templates} persistedTypes={profileType.type} onClose={() => {}} onRefresh={async () => {}} onDraftChange={onDataDraft} metricOverride={metricOverride} onSaved={updated => { metricCatalog.current = updated.metrics ?? []; setProfileType(updated); setSaved(current => withMetricPresentations(current ?? defaultView(), updated.metrics ?? [])); setDataDirty(false); queryClient.invalidateQueries({ queryKey: ['profile-metric-presentations'] }); change(definitionRef.current); setStatus('Data and metrics saved. Each metric now has a default presentation; adjust it in Presentation.'); }} /></div>
     <div hidden={configTab !== 'presentation'}>
     <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
       <ProfileViewControls metrics={profileType.metrics ?? []} onAddMetric={metric => { const id = crypto.randomUUID(); change({ ...definition, blocks: [...definition.blocks, { id, source: 'configuredMetric', metricId: metric.id, display: metric.custom_definition?.group_by && metric.custom_definition.group_by !== 'none' ? 'table' : 'card', title: metric.name || metric.custom_definition?.name || metric.template_id || 'Metric' }] }); setSelected(id); }} definition={definition} selected={selected} dirty={dirty} onChange={change} onSelect={setSelected} onMove={move}

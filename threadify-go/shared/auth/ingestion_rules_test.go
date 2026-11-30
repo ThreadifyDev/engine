@@ -61,9 +61,15 @@ func TestIngestionRulesHTTPAuthorizationAndPreview(t *testing.T) {
 		return w
 	}
 	path := "/v1/engine/ingestion-rules"
-	require.Equal(t, 401, call("GET", path, "", false, false, "").Code)
+	// Reads are the ingestionRules GraphQL query; the route serves writes only.
+	read := func(a *TokenClaims) (any, error) { return s.IngestionRulesFor(context.Background(), a, store) }
+	code, _ := readAs(t, s, "", "", read)
+	require.Equal(t, 401, code)
 	require.Equal(t, 403, call("PUT", path, `{"filters":[],"revision":""}`, true, false, "").Code)
-	require.Equal(t, 200, call("GET", path, "", true, false, "").Code)
+	code, _ = readAs(t, s, token, "", read)
+	require.Equal(t, 200, code)
+	require.Equal(t, 404, call("GET", path, "", false, false, "").Code)
+	require.Equal(t, 404, call("GET", path, "", true, false, "").Code)
 	for _, body := range []string{`{}`, `{"filters":null,"revision":""}`, `{"filters":["a*b"],"revision":""}`, `{"filters":[],"revision":"","unexpected":true}`, `{"filters":["*"],"revision":"","exclude":["bad*pattern"]}`, `{"filters":["regex:["],"revision":""}`, `{"filters":["*"],"revision":"","exclude":["regex:(?=x)"]}`} {
 		require.Equal(t, 400, call("PUT", path, body, true, true, "").Code)
 	}
@@ -90,7 +96,8 @@ func TestIngestionRulesHTTPAuthorizationAndPreview(t *testing.T) {
 	// CLI uses the same administration endpoint with an API key, without browser cookies.
 	_, err := s.pool.Exec(context.Background(), `INSERT INTO api_keys(id,company_id,user_id,key_hash) VALUES('filter-admin',$1,$2,$3)`, owner.CompanyID, owner.UserID, browserHash("filter-admin-key"))
 	require.NoError(t, err)
-	require.Equal(t, 200, call("GET", path, "", false, false, "filter-admin-key").Code)
+	code, _ = readAs(t, s, "", "filter-admin-key", read)
+	require.Equal(t, 200, code)
 	cleared := call("PUT", path, `{"filters":[],"revision":"next"}`, false, false, "filter-admin-key")
 	require.Equal(t, 200, cleared.Code, cleared.Body.String())
 	require.Empty(t, store.settings.Filters)
@@ -99,18 +106,26 @@ func TestIngestionRulesHTTPAuthorizationAndPreview(t *testing.T) {
 	require.Equal(t, 200, cleared.Code)
 	require.Empty(t, store.settings.Exclude)
 	// A role change must take effect even though the credential is still present.
-	_, err = s.pool.Exec(context.Background(), `UPDATE user_roles SET role_name='viewer' WHERE principal_id=$1`, owner.UserID)
+	// Members can read ingestion rules but cannot modify them.
+	_, err = s.pool.Exec(context.Background(), `UPDATE user_roles SET role_name='member' WHERE principal_id=$1`, owner.UserID)
 	require.NoError(t, err)
-	read := call("GET", path, "", false, false, "filter-admin-key")
-	require.Equal(t, 200, read.Code)
+	code, body := readAs(t, s, "", "filter-admin-key", read)
+	require.Equal(t, 200, code)
 	var response struct {
 		CanManage bool `json:"can_manage"`
 	}
-	require.NoError(t, json.Unmarshal(read.Body.Bytes(), &response))
+	require.NoError(t, json.Unmarshal(body, &response))
 	require.False(t, response.CanManage)
 	require.Equal(t, 403, call("PUT", path, `{"filters":[],"revision":"next"}`, false, false, "filter-admin-key").Code)
 	store.err = errors.New("offline")
-	require.Equal(t, 503, call("GET", path, "", false, false, "filter-admin-key").Code)
+	code, _ = readAs(t, s, "", "filter-admin-key", read)
+	require.Equal(t, 503, code)
+	// Viewers lack ingestion_rules.read and are refused both reads and writes.
+	store.err = nil
+	_, err = s.pool.Exec(context.Background(), `UPDATE user_roles SET role_name='viewer' WHERE principal_id=$1`, owner.UserID)
+	require.NoError(t, err)
+	code, _ = readAs(t, s, "", "filter-admin-key", read)
+	require.Equal(t, 403, code)
 	require.Equal(t, 405, call("DELETE", path, "", false, false, "filter-admin-key").Code)
 	require.Equal(t, 404, call("GET", "/different", "", false, false, "filter-admin-key").Code)
 }

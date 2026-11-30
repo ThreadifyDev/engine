@@ -384,7 +384,7 @@ func buildAISettingsView(eff EffectiveAIGateway, defaults AIGatewayDefaults, can
 }
 
 func (s *BrowserService) aiSettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults) (AISettings, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "ai_settings.read") {
 		return AISettings{}, ErrUserDenied
 	}
 	row, err := s.queryAISettingsRow(ctx, s.pool, actor.CompanyID, false)
@@ -402,7 +402,7 @@ func (s *BrowserService) aiSettings(ctx context.Context, actor *TokenClaims, def
 		}
 		updatedAt = &row.UpdatedAt
 	}
-	return buildAISettingsView(eff, defaults, userHasRole(actor, "admin"), updatedAt), nil
+	return buildAISettingsView(eff, defaults, actorHasPermission(actor, "ai_settings.update"), updatedAt), nil
 }
 
 func (s *BrowserService) resolveCandidateGateway(existing *aiSettingsRow, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, error) {
@@ -535,7 +535,7 @@ func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims,
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	if err = s.authorizePermission(ctx, tx, actor, "ai_settings.update"); err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
 
@@ -588,7 +588,7 @@ func (s *BrowserService) resetAISettings(ctx context.Context, actor *TokenClaims
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	if err = s.authorizePermission(ctx, tx, actor, "ai_settings.update"); err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM threadify_ai_settings WHERE company_id=$1 AND installation_id=$2`, actor.CompanyID, s.registry.InstallationID()); err != nil {
@@ -664,7 +664,7 @@ func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, 
 	if err != nil {
 		return AITestConnectionResult{}, err
 	}
-	err = s.authorizeUserMutation(ctx, tx, actor)
+	err = s.authorizePermission(ctx, tx, actor, "ai_settings.update")
 	tx.Rollback(ctx)
 	if err != nil {
 		return AITestConnectionResult{}, err
@@ -880,7 +880,7 @@ func (s *BrowserService) writeAIError(w http.ResponseWriter, err error) {
 // inside browser CSRF and Registry authorization middleware.
 func (s *BrowserService) AISettingsHandler(defaults AIGatewayDefaults, onChange func(EffectiveAIGateway), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/engine/settings/ai" && r.URL.Path != "/v1/engine/settings/ai/test" {
+		if (r.URL.Path != "/v1/engine/settings/ai" && r.URL.Path != "/v1/engine/settings/ai/test") || isReadMethod(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -910,14 +910,8 @@ func (s *BrowserService) AISettingsHandler(defaults AIGatewayDefaults, onChange 
 			return
 		}
 
+		// Reads are the aiSettings GraphQL query.
 		switch r.Method {
-		case http.MethodGet:
-			view, err := s.aiSettings(r.Context(), actor, defaults)
-			if err != nil {
-				s.userError(w, err)
-				return
-			}
-			browserJSON(w, http.StatusOK, view)
 		case http.MethodPut:
 			var body AISettingsUpdate
 			if !decodeAIBody(w, r, &body) {

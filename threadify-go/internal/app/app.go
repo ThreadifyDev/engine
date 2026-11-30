@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -232,19 +231,22 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	} else if eff.Source == "ui" || eff.BaseURL != "" {
 		agent.ApplyGateway(toBundleGateway(eff))
 	}
+	mgmt := newManagementHandlers(inf, repos, svcs.rbacLoader, logger)
+	// Every read the CLI and the dashboard make is a GraphQL query; these call
+	// the same functions the management writes use.
+	hdlrs.graphqlResolver.SetSettings(&settingsReads{
+		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
+		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, ingestion: ingestionRules, mappings: actionMappings,
+	})
 	router := browser.ActionMappingsHandler(actionMappings, svcs.thread.ValidateActionMapping,
 		browser.IngestionRulesHandler(ingestionRules, browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
 			agent.ApplyGateway(toBundleGateway(eff))
 		}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
-			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent))))))
+			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser))))))
 	appHandler, err := browser.OAuthServer(ctx, rbacLoader, cfg.Server.PublicURL, dashboard.Wrap(browser.Wrap(licensed.WrapEngine(router))))
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
 	}
-	// Every read the CLI and the dashboard make is a GraphQL query: the settings
-	// and account queries run these handlers in-process, and their GETs are closed.
-	hdlrs.graphqlResolver.SetReads(&internalReads{handler: browser.Wrap(router)})
-	appHandler = graphQLOnlyReads(appHandler)
 	return &App{
 		Handler: appHandler,
 		infra:   inf,
@@ -603,7 +605,7 @@ func loadRBAC() (*rbac.Loader, error) {
 	return rbac.NewEmbeddedLoader()
 }
 
-func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection) http.Handler {
+func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *repositories, hdlrs *appHandlers, logger *zap.Logger, agent *agentConnection, mgmt *managementHandlers, browser *sharedauth.BrowserService) http.Handler {
 	gqlHandler := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: hdlrs.graphqlResolver}))
 	gqlHandler.Use(extension.FixedComplexityLimit(1000))
 	gqlHandler.Use(extension.Introspection{})
@@ -619,9 +621,17 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Infrastructure endpoints.
 	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 	r.GET("/health", healthHandler(inf))
-	r.Any("/api/harnest/*path", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), gin.WrapH(agent))
-	r.GET("/v1/agent/status", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), gin.WrapF(agent.statusHandler))
-	r.GET("/v1/agent/identity", middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT), agentIdentity)
+	r.Any("/api/harnest/*path",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		middleware.CreditUsageMiddleware(svcs.plan, logger),
+		gin.WrapH(agent),
+	)
+	r.GET("/v1/agent/identity",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		agentIdentity(svcs.rbacLoader),
+	)
 
 	// WebSocket.
 	r.GET("/threads", hdlrs.wsHandler.HandleWebSocket)
@@ -639,7 +649,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthDual),
 		middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.EgressMiddleware(svcs.plan, logger),
-		graphqlMiddleware(gqlHandler),
+		graphqlMiddleware(gqlHandler, browser),
 	)
 	r.GET("/graphql/playground", gin.WrapH(playground.Handler("GraphQL Playground", "/graphql")))
 
@@ -665,7 +675,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	v1.Use(middleware.EgressMiddleware(svcs.plan, logger))
 	mountContractRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
-	mountManagementRoutes(v1, inf, repos, svcs.rbacLoader, logger)
+	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	v1.POST("/entity-profile-types", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.create"),
 		handlers.CreateProfileType(repos.entityProfileType))
@@ -681,12 +691,13 @@ func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 
 	contracts := rg.Group("/contracts")
 	writeGuard := middleware.ContractRBACMiddleware(rbac, "contract.update.*")
+	deleteGuard := middleware.ContractRBACMiddleware(rbac, "contract.delete.*")
 	creditGuard := middleware.CreditUsageMiddleware(plan, logger)
 
 	// Reads are GraphQL (rulebooks, rulebook, rulebookVersions, ...), shared by
 	// the CLI, the dashboard and the agent. Writes stay here.
-	contracts.DELETE("/:id", writeGuard, ch.DeleteContract)
-	contracts.DELETE("/:id/versions/:version", writeGuard, ch.DeleteContractVersion)
+	contracts.DELETE("/:id", deleteGuard, ch.DeleteContract)
+	contracts.DELETE("/:id/versions/:version", deleteGuard, ch.DeleteContractVersion)
 	contracts.POST("", creditGuard, middleware.ContractRBACMiddleware(rbac, "contract.create"), ch.CreateContract)
 	contracts.PUT("/:id", creditGuard, writeGuard, ch.UpdateContract)
 
@@ -775,7 +786,7 @@ func shutdownGuard(shuttingDown *atomic.Bool) gin.HandlerFunc {
 	}
 }
 
-func graphqlMiddleware(h *handler.Server) gin.HandlerFunc {
+func graphqlMiddleware(h *handler.Server, browser *sharedauth.BrowserService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		for _, key := range []any{
@@ -785,13 +796,17 @@ func graphqlMiddleware(h *handler.Server) gin.HandlerFunc {
 			sharedauth.CtxAuthUserID,
 			sharedauth.CtxEmail,
 			sharedauth.CtxAuthSub,
+			sharedauth.CtxClaims,
+			sharedauth.CtxOAuthAccess,
+			sharedauth.CtxSessionAuth,
 		} {
 			if v, ok := c.Get(key.(string)); ok {
 				ctx = context.WithValue(ctx, key, v)
 			}
 		}
-		// Settings and account queries rerun their read handlers with this request's credentials.
-		ctx = graphql.WithHTTPRequest(ctx, c.Request)
+		if browser != nil {
+			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(c.Request))
+		}
 		h.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	}
 }
@@ -816,10 +831,6 @@ func sanitizeGraphQLError(ctx context.Context, err error) *gqlerror.Error {
 	}
 	// Keep the error's own message, path and extensions (status, code) for clients.
 	return gqlgen.DefaultErrorPresenter(ctx, err)
-}
-
-func LoadConfig() (*config.Config, error) {
-	return LoadConfigPath(os.Getenv("CONFIG_PATH"))
 }
 
 // LoadConfigPath loads the selected Engine configuration independently of the

@@ -213,6 +213,11 @@ func validBrowserURL(raw string, originOnly bool) bool {
 	ip := net.ParseIP(u.Hostname())
 	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())))
 }
+// RequestOrigin returns the configured or inferred origin for r.
+func (s *BrowserService) RequestOrigin(r *http.Request) string {
+	return s.requestOrigin(r)
+}
+
 func (s *BrowserService) requestOrigin(r *http.Request) string {
 	if s.origin != "" {
 		return s.origin

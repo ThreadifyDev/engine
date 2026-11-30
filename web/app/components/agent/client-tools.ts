@@ -12,6 +12,7 @@ export type ClientToolHost = {
   navigate: (path: string) => Promise<void>;
   getDraft: () => ContractDraft;
   writeDraft: (source: string) => ContractDraft;
+  can?: (permission: string) => boolean;
 };
 
 /** A code rulebook imports the rules SDK and exports rulebook(...). */
@@ -35,9 +36,21 @@ export function navigationPath(args: Record<string, unknown>): string {
   throw new Error('Unsupported page or missing resource identifier.');
 }
 
+const pagePermissions: Record<string, string> = {
+  threads: 'query.execution.read',
+  thread: 'query.execution.read',
+  contracts: 'contract.read.*',
+  contract: 'contract.read.*',
+  profiles: 'entity_profile_type.read',
+  entity_profile: 'entity_profile_type.read',
+  profile_designer: 'entity_profile_type.update',
+  trace_settings: 'ingestion_rules.read',
+};
+
 export async function executeFrontendTool(call: HarnestClientTool, host: ClientToolHost, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted();
   const args = call.arguments;
+  const permitted = (permission: string) => (host.can ? host.can(permission) : true);
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object.');
     if (call.name === 'get_page_context') {
@@ -46,16 +59,27 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
       return { ok: true, context };
     }
     if (call.name === 'get_engine_settings') {
+      if (!permitted('engine_settings.read')) {
+        return { ok: false, error: 'Insufficient permissions: engine_settings.read required.' };
+      }
       const settings = await host.getEngineSettings();
       signal.throwIfAborted();
       return { ok: true, read_from: 'engine_settings_api', public_url: settings.public_url, config_public_url: settings.config_public_url, source: settings.source, unsaved_form_values_included: false };
     }
     if (call.name === 'navigate_ui') {
+      const page = typeof args.page === 'string' ? args.page : '';
+      const requiredPerm = pagePermissions[page];
+      if (requiredPerm && !permitted(requiredPerm)) {
+        return { ok: false, error: `Insufficient permissions: ${requiredPerm} required.` };
+      }
       const path = navigationPath(args);
       await host.navigate(path);
       return { ok: true, path };
     }
     if (call.name !== 'open_contract_draft') throw new Error('Unknown frontend tool.');
+    if (!permitted('contract.create') && !permitted('contract.update.*')) {
+      return { ok: false, error: 'Insufficient permissions: contract.create or contract.update.* required.' };
+    }
     const draft = host.getDraft();
     if (!Number.isInteger(args.expected_revision) || args.expected_revision !== draft.revision) {
       return { ok: false, error: 'DRAFT_CONFLICT', revision: draft.revision, message: 'Read the current draft before changing it.' };

@@ -132,6 +132,7 @@ type UserInfo struct {
 	OwnerID   string
 	CompanyID string
 	Role      string
+	Claims    *sharedauth.TokenClaims
 }
 
 type AuthService interface {

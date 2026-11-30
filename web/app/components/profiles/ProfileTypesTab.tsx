@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import type { EntityProfileType, MetricsTemplateResponse, EntityTypeMetric } from '~/lib/api';
-import { Database, Plus, Edit2, Trash2, X, ArrowRight, Settings, Copy } from 'lucide-react';
-import Alert, { isCreditError } from '~/components/Alert';
-import { api, ValidationError } from '~/lib/api';
+import type { EntityProfileType, MetricsTemplateResponse } from '~/lib/api';
+import { Database, Plus, Edit2, Trash2, ArrowRight, Settings, Copy } from 'lucide-react';
+import { api } from '~/lib/api';
 import { ProfileTypeModal } from './ProfileTypeModal';
+import { usePermissions } from '~/components/SessionProvider';
 
 interface ProfileTypesTabProps {
   profileTypes: EntityProfileType[];
@@ -15,13 +15,19 @@ interface ProfileTypesTabProps {
 
 export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefresh }: ProfileTypesTabProps) {
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canCreate = can('entity_profile_type.create');
+  const canUpdate = can('entity_profile_type.update');
+  const canDelete = can('entity_profile_type.delete');
+  const canReadTemplates = can('metrics_template.read');
   const [metricsTemplates, setMetricsTemplates] = useState<MetricsTemplateResponse[]>([]);
 
   useEffect(() => {
+    if (!canReadTemplates) return;
     api.listMetricsTemplates()
       .then(res => setMetricsTemplates(res.data))
       .catch(console.error);
-  }, []);
+  }, [canReadTemplates]);
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -79,12 +85,14 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{profileTypes.length}</span></h2>
           <p className="mt-1 text-sm text-stone-500">Define the entities and metrics tracked across your threads.</p>
         </div>
-        <button
-          onClick={() => setIsCreateModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-        >
-          <Plus className="h-4 w-4" /> New profile type
-        </button>
+        {canCreate && (
+          <button
+            onClick={() => setIsCreateModalOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
+          >
+            <Plus className="h-4 w-4" /> New profile type
+          </button>
+        )}
       </div>
 
       {/* Content */}
@@ -107,12 +115,14 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
             <p className="mx-auto mb-6 max-w-md text-sm text-stone-500">
               Create a profile type to start tracking entity metrics (like customers, couriers, or vendors) across your threads.
             </p>
-            <button
-              onClick={() => setIsCreateModalOpen(true)}
-              className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-            >
-              Create Your First Profile Type
-            </button>
+            {canCreate && (
+              <button
+                onClick={() => setIsCreateModalOpen(true)}
+                className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
+              >
+                Create Your First Profile Type
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
@@ -124,27 +134,33 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                 <div className="flex justify-between items-start mb-3">
                   <h3 className="min-w-0 break-words text-base font-semibold text-stone-900">{pt.name}</h3>
                   <div className="flex shrink-0 gap-1">
-                    <button
-                      title="Duplicate"
-                      onClick={() => handleDuplicate(pt)}
-                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      title="Edit"
-                      onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
-                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      title="Archive"
-                      onClick={() => setDeleteData(pt)}
-                      className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canCreate && (
+                      <button
+                        title="Duplicate"
+                        onClick={() => handleDuplicate(pt)}
+                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {canUpdate && (
+                      <button
+                        title="Edit"
+                        onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
+                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        title="Archive"
+                        onClick={() => setDeleteData(pt)}
+                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 

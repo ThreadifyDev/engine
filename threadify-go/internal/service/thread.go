@@ -205,7 +205,15 @@ func (s *ThreadService) HandleConnect(ctx context.Context, req *domain.ConnectCm
 	if err != nil {
 		return &domain.ConnectResponse{Action: ActionConnect, Status: StepStatusError, Message: "authentication failed"}
 	}
-	return s.connectAuthenticated(ctx, userInfo.OwnerID, userInfo.CompanyID, req.ApiKey, req.ServiceName)
+	resp := s.connectAuthenticated(ctx, userInfo.OwnerID, userInfo.CompanyID, req.ApiKey, req.ServiceName)
+	if resp.Status == StepStatusSuccess {
+		roles := userInfo.Roles
+		if len(roles) == 0 && userInfo.Role != "" {
+			roles = []string{userInfo.Role}
+		}
+		resp.Roles = roles
+	}
+	return resp
 }
 
 // HandleBrowserConnect registers a service principal whose short-lived grant
@@ -707,6 +715,9 @@ func (s *ThreadService) HandleInviteParty(ctx context.Context, req *domain.Invit
 }
 
 func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinThreadCmd, ownerID, companyID string) (*domain.JoinThreadResponse, error) {
+	if ownerID == "" || companyID == "" {
+		return nil, fmt.Errorf("authentication required")
+	}
 	var threadID, role, accessLevel, invitedBy string
 	var thread *domain.Thread
 
@@ -897,6 +908,12 @@ func (s *ThreadService) EndThread(
 	thread, err := s.repo.Get(ctx, threadID)
 	if err != nil {
 		return ErrFailedToGetThread
+	}
+	if s.accessService != nil && actorID != "" {
+		allowed, err := s.accessService.CheckThreadAccess(ctx, threadID, actorID, "thread.end", thread)
+		if err != nil || !allowed {
+			return fmt.Errorf("insufficient permissions: thread.end required")
+		}
 	}
 
 	// Early exit if the thread is already terminal.

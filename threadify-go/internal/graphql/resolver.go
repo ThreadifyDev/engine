@@ -51,7 +51,7 @@ type Resolver struct {
 	planService           domain.PlanService
 	classifier            service.DecisionClassifier
 	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
-	reads                 ReadDispatcher              // Settings and account reads, run in-process
+	settings              SettingsReads               // Settings and account queries
 	rbac                  domain.RBACLoader
 	logger                *zap.Logger
 }

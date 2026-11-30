@@ -11,7 +11,6 @@ import type { ThreadNotification, NotificationSummary } from '~/lib/graphql';
 export function ValidationResultsView({ 
   notifications,
   notificationsLoading,
-  notificationSummary,
   severityFilter,
   onSeverityFilterChange,
   onNotificationClick

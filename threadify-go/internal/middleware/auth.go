@@ -70,10 +70,6 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 					path := c.FullPath()
 					permission := ""
 					switch {
-					case c.Request.Method == http.MethodGet && path == "/v1/contracts":
-						permission = "contract.read.*"
-					case c.Request.Method == http.MethodGet && path == "/v1/contracts/:id":
-						permission = "contract.read." + c.Param("id")
 					case path == "/mcp" || path == "/mcp/" || path == "/sse" || path == "/sse/":
 						if hasOAuthScope(claims, "query.execution.read") {
 							permission = "query.execution.read"
@@ -95,6 +91,7 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 						abort(c, "OAuth GraphQL access permits queries only")
 						return
 					}
+					c.Set(sharedauth.CtxOAuthAccess, true)
 				}
 
 				if err := registry.Default().CheckCompany(claims.CompanyID); err != nil {
@@ -102,6 +99,9 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 					return
 				}
 				sharedauth.SetGinContextFromClaims(c, claims)
+				if !claims.OAuthAccess {
+					c.Set(sharedauth.CtxSessionAuth, true)
+				}
 				// Engine thread operations address both human and service principals by owner ID.
 				c.Set(sharedauth.CtxUserID, claims.UserID)
 				c.Next()
@@ -175,4 +175,7 @@ func setAPIKeyContext(c *gin.Context, userInfo *domain.UserInfo) {
 	c.Set(sharedauth.CtxUserID, userInfo.OwnerID)
 	c.Set(sharedauth.CtxCompanyID, userInfo.CompanyID)
 	c.Set(sharedauth.CtxRoles, roles)
+	if userInfo.Claims != nil {
+		c.Set(sharedauth.CtxClaims, userInfo.Claims)
+	}
 }

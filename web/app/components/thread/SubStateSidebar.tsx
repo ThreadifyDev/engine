@@ -4,22 +4,6 @@ import { type SubStep } from '~/lib/graphql';
 import { formatDistanceToNow } from 'date-fns';
 import RightSidebar from '~/components/RightSidebar';
 
-// Format a timestamp string in a human-readable format with milliseconds
-function formatTimestampMs(iso: string): string {
-  const d = new Date(iso);
-  const ms = d.getMilliseconds().toString().padStart(3, '0');
-  const baseFormat = d.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true
-  });
-  return baseFormat.replace(/(\d{2})\s+(AM|PM)/, `$1.${ms} $2`);
-}
-
 function formatPayload(payload: any): string {
   if (!payload) return '';
   if (typeof payload === 'string') {

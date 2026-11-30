@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"threadify-go/shared/rbac"
 )
 
 var ErrUserConflict = errors.New("user_state_conflict")
@@ -29,14 +30,32 @@ type UserChange struct {
 	Status   *string `json:"status,omitempty"`
 }
 
-func userRoleValid(role string) bool { return role == "admin" || role == "member" || role == "viewer" }
-func userHasRole(actor *TokenClaims, role string) bool {
-	for _, r := range actor.Roles {
-		if r == role {
-			return true
-		}
+func userRoleValid(role string) bool {
+	loader := rbac.DefaultEmbeddedLoader()
+	if loader == nil {
+		return role == "admin" || role == "member" || role == "viewer"
 	}
-	return false
+	_, ok := loader.GetRolesByLevel("app_level")[role]
+	return ok
+}
+
+func actorHasPermission(actor *TokenClaims, permission string) bool {
+	if actor == nil {
+		return false
+	}
+	loader := rbac.DefaultEmbeddedLoader()
+	if loader == nil {
+		return false
+	}
+	return loader.HasPermission(actor.Roles, permission)
+}
+
+func rolesGrantingPermission(permission string) []string {
+	loader := rbac.DefaultEmbeddedLoader()
+	if loader == nil {
+		return nil
+	}
+	return loader.RolesWithPermission(permission)
 }
 
 // lockUsers serializes grants and status transitions across Engine replicas, including first sign-in.
@@ -45,14 +64,19 @@ func (s *BrowserService) lockUsers(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// authorizeUserMutation rechecks actor authority after taking the lifecycle lock.
-func (s *BrowserService) authorizeUserMutation(ctx context.Context, tx pgx.Tx, actor *TokenClaims) error {
+// authorizePermission rechecks actor authority after taking the lifecycle lock
+// using live role assignments that grant the requested permission.
+func (s *BrowserService) authorizePermission(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permission string) error {
 	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
 		return ErrUserDenied
 	}
+	permittedRoles := rolesGrantingPermission(permission)
+	if len(permittedRoles) == 0 {
+		return ErrUserDenied
+	}
 	var allowed bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=$1 AND r.principal_type=$2 AND r.role_name='admin'
- AND (($2='user' AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND company_id=$3 AND status='active')) OR ($2='service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id=$1 AND company_id=$3 AND is_active))))`, actor.UserID, actor.PrincipalType, actor.CompanyID).Scan(&allowed)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=$1 AND r.principal_type=$2 AND r.role_name = ANY($4)
+ AND (($2='user' AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND company_id=$3 AND status='active')) OR ($2='service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id=$1 AND company_id=$3 AND is_active))))`, actor.UserID, actor.PrincipalType, actor.CompanyID, permittedRoles).Scan(&allowed)
 	if err != nil {
 		return err
 	}
@@ -64,7 +88,7 @@ func (s *BrowserService) authorizeUserMutation(ctx context.Context, tx pgx.Tx, a
 
 // ListUsers exposes the installation's local principals and their actual lifecycle states.
 func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]EngineUser, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !(userHasRole(actor, "admin") || actor.PrincipalType == "user" && (userHasRole(actor, "member") || userHasRole(actor, "viewer"))) {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "member.view") {
 		return nil, ErrUserDenied
 	}
 	rows, err := s.pool.Query(ctx, `SELECT u.id,u.email,COALESCE(u.full_name,''),u.status,COALESCE(array_agg(r.role_name ORDER BY r.role_name) FILTER(WHERE r.role_name IS NOT NULL),ARRAY[]::varchar[]) FROM users u LEFT JOIN user_roles r ON r.principal_id=u.id AND r.principal_type='user' WHERE u.company_id=$1 GROUP BY u.id ORDER BY lower(u.email),u.id`, actor.CompanyID)
@@ -99,7 +123,7 @@ func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClai
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return EngineUser{}, false, err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	if err = s.authorizePermission(ctx, tx, actor, "member.invite"); err != nil {
 		return EngineUser{}, false, err
 	}
 	var u EngineUser
@@ -160,7 +184,11 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return EngineUser{}, err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	requiredPerm := "member.update"
+	if change.Status != nil && *change.Status == "archived" {
+		requiredPerm = "member.delete"
+	}
+	if err = s.authorizePermission(ctx, tx, actor, requiredPerm); err != nil {
 		return EngineUser{}, err
 	}
 	var u EngineUser

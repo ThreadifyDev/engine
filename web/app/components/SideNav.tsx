@@ -10,9 +10,10 @@ import {
   BookOpen,
   Plug,
   Settings,
-  UserCircle
+  Fingerprint
 } from 'lucide-react';
 import { api } from '~/lib/api';
+import { useSession } from '~/components/SessionProvider';
 
 interface SideNavProps {
   isCollapsed?: boolean;
@@ -20,6 +21,8 @@ interface SideNavProps {
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
+
+const isActiveAccount = (pathname: string) => pathname === '/u/account';
 
 export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, isMobileOpen = false, onCloseMobile }: SideNavProps = {}) {
   const navigate = useNavigate();
@@ -30,6 +33,13 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
   const isCollapsed = controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
   const compact = isCollapsed && !isMobileOpen;
   const handleToggle = onToggle || (() => setInternalCollapsed(!internalCollapsed));
+
+  // Your own profile, opened from your avatar at the bottom of the sidebar.
+  const { user: sessionUser, isServiceAccount, can, canAny } = useSession();
+  const user = sessionUser ?? api.getStoredUser();
+  const displayName = user?.full_name || user?.email || 'Your profile';
+  const initials = (user?.full_name || user?.email || '?').split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join('');
+  const onAccount = isActiveAccount(location.pathname);
 
   const handleLogout = async () => {
     await api.logout();
@@ -42,15 +52,27 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
 
   // The four primary areas, then pages that sit outside them.
   const navItems = [
-    { path: '/u/threads', label: 'Threads', icon: GitBranch },
-    { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'] },
-    { path: '/u/connectors', label: 'Connectors', icon: Plug },
-    { path: '/u/settings', label: 'Settings', icon: Settings },
-  ];
+    { path: '/u/threads', label: 'Threads', icon: GitBranch, allowed: can('query.execution.read') },
+    { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'], allowed: can('contract.read.*') },
+    { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: canAny(['ingestion_rules.read', 'action_mappings.read']) },
+    {
+      path: '/u/settings',
+      label: 'Settings',
+      icon: Settings,
+      allowed: canAny([
+        'engine_settings.read',
+        'ai_settings.read',
+        'member.view',
+        'apikey.read',
+        'serviceaccount.read',
+        'company.update',
+      ]),
+    },
+  ].filter(item => item.allowed);
   const moreItems = [
-    { path: '/u/profiles', label: 'Entity Profiles', icon: UserCircle },
-    { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  ];
+    { path: '/u/profiles', label: 'Entity Profiles', icon: Fingerprint, allowed: can('entity_profile_type.read') },
+    { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard, allowed: true },
+  ].filter(item => item.allowed);
 
   return (
     <div
@@ -113,8 +135,23 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
         ))}
       </nav>
 
-      {/* Logout Button */}
-      <div className="p-3 border-t-[3px] border-ink">
+      {/* Your profile, then Logout */}
+      <div className="p-3 border-t-[3px] border-ink space-y-2">
+        {!isServiceAccount && (
+          <button
+            onClick={() => { navigate('/u/account'); onCloseMobile?.(); }}
+            aria-current={onAccount ? 'page' : undefined}
+            aria-label={compact ? `Your profile: ${displayName}` : undefined}
+            title={compact ? 'Your profile' : undefined}
+            className={`min-h-[44px] rounded-xl border-[2.5px] text-left flex items-center gap-3 transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${compact ? 'mx-auto w-11 justify-center px-0 py-1' : 'w-full px-2 py-1.5'} ${onAccount ? 'bg-sun border-ink shadow' : 'border-transparent hover:bg-white hover:border-ink'}`}
+          >
+            <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-[2.5px] border-ink bg-cloud-light font-display text-sm text-ink">{initials || '?'}</span>
+            {!compact && <span className="min-w-0">
+              <span className="block truncate text-sm font-extrabold text-ink">{displayName}</span>
+              <span className="block truncate text-[11px] font-bold text-stone-500">Your profile</span>
+            </span>}
+          </button>
+        )}
         <button
           onClick={handleLogout}
           className={`w-full min-h-[40px] py-2 text-sm bg-white text-ink border-[2.5px] border-ink shadow-sm press font-extrabold rounded-xl flex items-center gap-2 ${compact ? 'justify-center px-0' : 'justify-start px-4'

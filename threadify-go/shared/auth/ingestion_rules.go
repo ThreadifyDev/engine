@@ -12,7 +12,7 @@ import (
 func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if path != "/v1/engine/ingestion-rules" && path != "/v1/engine/ingestion-rules/preview" {
+		if (path != "/v1/engine/ingestion-rules" && path != "/v1/engine/ingestion-rules/preview") || isReadMethod(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -47,8 +47,8 @@ func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.
 			browserJSON(w, 200, result)
 			return
 		}
+		// Reads are the ingestionRules GraphQL query.
 		switch r.Method {
-		case http.MethodGet:
 		case http.MethodPut:
 			var body struct {
 				Filters  *[]string `json:"filters"`
@@ -79,7 +79,7 @@ func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.
 			}
 			defer tx.Rollback(r.Context())
 			if err = s.lockUsers(r.Context(), tx); err == nil {
-				err = s.authorizeUserMutation(r.Context(), tx, actor)
+				err = s.authorizePermission(r.Context(), tx, actor, "ingestion_rules.update")
 			}
 			if err != nil {
 				s.userError(w, err)
@@ -102,17 +102,7 @@ func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.
 			return
 		default:
 			browserError(w, 405, "method_not_allowed")
-			return
 		}
-		result, err := store.Load(r.Context(), actor.CompanyID)
-		if err != nil {
-			browserError(w, 503, "ingestion_rules_unavailable")
-			return
-		}
-		browserJSON(w, 200, struct {
-			ingestion.Settings
-			CanManage bool `json:"can_manage"`
-		}{result, userHasRole(actor, "admin")})
 	})
 }
 

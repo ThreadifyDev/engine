@@ -17,21 +17,10 @@ func NewRoleHandler(rbacLoader *rbac.Loader) *RoleHandler {
 	}
 }
 
-// GetRolesByLevel returns roles for a specific level (app_level, api_level, or runtime_level)
-func (h *RoleHandler) GetRolesByLevel(c *gin.Context) {
-	level := c.Param("level")
-
+// RolesByLevel is the roles GraphQL query, for app_level, api_level or runtime_level.
+func (h *RoleHandler) RolesByLevel(level string) (gin.H, error) {
 	if level != "app_level" && level != "api_level" && level != "runtime_level" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "Invalid level. Must be 'app_level', 'api_level', or 'runtime_level'",
-		})
-		return
+		return nil, readError(http.StatusBadRequest, "Invalid level. Must be 'app_level', 'api_level', or 'runtime_level'")
 	}
-
-	roles := h.rbacLoader.GetRolesByLevel(level)
-
-	c.JSON(http.StatusOK, gin.H{
-		"level": level,
-		"roles": roles,
-	})
+	return gin.H{"level": level, "roles": h.rbacLoader.GetRolesByLevel(level)}, nil
 }

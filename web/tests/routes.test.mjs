@@ -37,6 +37,7 @@ test('deep links preserve thread, contract version and decoded entity identifier
     ['/u/profile-views/Customer%20Accounts?ref=ACME%2F42', '/u/profile-views/:type', {type: 'Customer Accounts'}],
     ['/u/settings?tab=engine', '/u/settings', {}],
     ['/u/settings?tab=api-keys', '/u/settings', {}],
+    ['/u/account', '/u/account', {}],
     ['/cli-login?request_id=cli-123', '/cli-login', {}],
   ]) {
     const match = matchRoutes(pages, url)?.at(-1);

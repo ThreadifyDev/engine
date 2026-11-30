@@ -96,7 +96,6 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
 
 export function StepDetailContent({ 
   step, 
-  threadId, 
   showContext, 
   onToggleContext,
   validations,

@@ -5,10 +5,16 @@ import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Route, TriangleAlert } fro
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
+import { usePermissions } from '~/components/SessionProvider';
 import CodeDiff from '~/components/contracts/CodeDiff';
+import ThreadSearchFilters, {
+  threadFilterInputClass,
+  type ThreadSearchFilterState,
+  type ThreadTimeRange,
+} from '~/components/thread/ThreadSearchFilters';
 import {
   decisionOverrides, emptyFilters, initialDecisions, privateKeysFromForm, RULEBOOK_NAME, scoreLabel,
-  selectorsFromForm, sharePercent, sinceOptions, suggestedName, undecided,
+  selectorsFromForm, sharePercent, suggestedName, undecided,
   type Decision, type DraftResult, type FilterForm, type GeneratedPath, type PathsResult, type ThreadSelectors,
 } from '~/components/contracts/generate';
 
@@ -103,6 +109,8 @@ function PathCard({ path, decision, onDecide }: { path: GeneratedPath; decision?
 /** Generate a rulebook from threads: pick threads, settle which paths are right, draft, save. */
 export default function GenerateRulebook() {
   const navigate = useNavigate();
+  const { canAny } = usePermissions();
+  const canSaveDraft = canAny(['contract.create', 'contract.update.*']);
   const [form, setForm] = useState<FilterForm>(emptyFilters);
   const [mapping, setMapping] = useState(false);
   const [mapError, setMapError] = useState('');
@@ -139,8 +147,7 @@ export default function GenerateRulebook() {
   const left = useMemo(() => (paths ? undecided(paths.paths, decisions) : []), [paths, decisions]);
   const nameOk = RULEBOOK_NAME.test(name);
 
-  const mapPaths = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const mapPaths = async () => {
     setMapping(true);
     setMapError('');
     setPaths(null);
@@ -153,12 +160,36 @@ export default function GenerateRulebook() {
       setMappedWith(form);
       setMappedSelectors(selectors);
       setDecisions(initialDecisions(result.paths));
-      setName(current => current || suggestedName(form, result));
+      setName(current => current || suggestedName({ ...form, contract: selectors.contract ?? form.contract }, result));
     } catch (cause) {
       setMapError(errorText(cause, 'Could not map these threads.'));
     } finally {
       setMapping(false);
     }
+  };
+
+  const searchFilterState: ThreadSearchFilterState = {
+    searchQuery: form.searchQuery ?? '',
+    contractName: form.contract,
+    refs: form.refs && form.refs.length > 0 ? form.refs : [{ key: form.refKey, value: form.refValue }],
+    timeRange: ((form.since === '1d' ? '24h' : form.since || 'all') as ThreadTimeRange),
+    startedAfter: form.startedAfter ?? '',
+    status: form.status || undefined,
+  };
+
+  const handleSearchFilterChange = (next: ThreadSearchFilterState) => {
+    const firstRef = next.refs[0] ?? { key: '', value: '' };
+    setForm(prev => ({
+      ...prev,
+      searchQuery: next.searchQuery ?? '',
+      contract: next.contractName ?? '',
+      refs: next.refs,
+      refKey: firstRef.key,
+      refValue: firstRef.value,
+      since: next.timeRange === 'all' ? '' : next.timeRange,
+      startedAfter: next.startedAfter ?? '',
+      status: next.status ?? '',
+    }));
   };
 
   const decide = (id: string, d: Decision) => {
@@ -233,52 +264,82 @@ export default function GenerateRulebook() {
           </header>
 
           <StepSection n={1} title="Pick the threads" id="pick-heading">
-            <form onSubmit={mapPaths} className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Field label="Rulebook they follow" hint="Leave empty for any.">
-                  <input className={input} value={form.contract} onChange={set('contract')} placeholder="refunds" />
-                </Field>
-                <Field label="Include step">
-                  <input className={input} value={form.step} onChange={set('step')} placeholder="issue_refund" />
-                </Field>
-                <Field label="Tag">
-                  <input className={input} value={form.tag} onChange={set('tag')} placeholder="checkout" />
-                </Field>
-                <Field label="Ref key">
-                  <input className={input} value={form.refKey} onChange={set('refKey')} placeholder="customer_tier" />
-                </Field>
-                <Field label="Ref value">
-                  <input className={input} value={form.refValue} onChange={set('refValue')} placeholder="enterprise" />
-                </Field>
-                <Field label="Outcome">
-                  <select className={input} value={form.status} onChange={set('status')}>
-                    <option value="">Any</option>
-                    <option value="completed">Completed</option>
-                    <option value="failed">Failed</option>
-                    <option value="cancelled">Cancelled</option>
-                  </select>
-                </Field>
-                <Field label="Started">
-                  <select className={input} value={form.since} onChange={set('since')}>
-                    {sinceOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="Most threads" hint="Up to 500, newest first.">
-                  <input className={input} type="number" min={1} max={500} value={form.limit} onChange={set('limit')} />
-                </Field>
-                <Field label="Private fields" hint="Comma-separated. Their values never go into the draft.">
-                  <input className={input} value={form.privateKeys} onChange={set('privateKeys')} placeholder="customer_email, card_last4" />
-                </Field>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="submit" className={primary} disabled={mapping}>
-                  {mapping ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Route className="h-4 w-4" aria-hidden="true" />}
-                  {paths ? 'Map paths again' : 'Map paths'}
-                </button>
-                {stale && <span className="text-xs text-amber-800">The filters changed since these paths were mapped.</span>}
-              </div>
+            <div className="space-y-4">
+              <ThreadSearchFilters
+                embedded
+                filters={searchFilterState}
+                onChange={handleSearchFilterChange}
+                onSubmit={mapPaths}
+                isLoading={mapping}
+                label="Search Threads"
+                placeholder="Search by rulebook, step, tag, or reference (leave empty for recent threads)..."
+                tip={(
+                  <>
+                    <b>Tip</b>: Use{' '}
+                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">contract:refunds</code>,{' '}
+                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">step:issue_refund</code>,{' '}
+                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">tag:checkout</code> or{' '}
+                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">ref:tier=enterprise</code>
+                  </>
+                )}
+                submitLabel={paths ? 'Map paths again' : 'Map paths'}
+                loadingLabel="Mapping..."
+                submitIcon={<Route className="h-4 w-4" aria-hidden="true" />}
+                contractLabel="Rulebook they follow"
+                contractPlaceholder="e.g., refunds (leave empty for any)"
+                includeActiveStatus={false}
+                include90d
+                extraAdvancedFields={(
+                  <>
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-stone-700">Include step</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., issue_refund"
+                        value={form.step}
+                        onChange={set('step')}
+                        className={threadFilterInputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-stone-700">Tag</label>
+                      <input
+                        type="text"
+                        placeholder="e.g., checkout"
+                        value={form.tag}
+                        onChange={set('tag')}
+                        className={threadFilterInputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-stone-700">Most threads</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        value={form.limit}
+                        onChange={set('limit')}
+                        className={threadFilterInputClass}
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Up to 500, newest first.</p>
+                    </div>
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-stone-700">Private fields</label>
+                      <input
+                        type="text"
+                        placeholder="customer_email, card_last4"
+                        value={form.privateKeys}
+                        onChange={set('privateKeys')}
+                        className={threadFilterInputClass}
+                      />
+                      <p className="mt-1 text-xs text-gray-500">Comma-separated. Their values never go into the draft.</p>
+                    </div>
+                  </>
+                )}
+              />
+              {stale && <p className="text-xs font-medium text-amber-800">The filters changed since these paths were mapped.</p>}
               {mapError && <p role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">{mapError}</p>}
-            </form>
+            </div>
           </StepSection>
 
           {paths && (
@@ -388,13 +449,15 @@ export default function GenerateRulebook() {
                       <p className="mt-1">Pull it into your repo with <code className="rounded bg-white px-1 font-mono text-xs">threadify rule pull {draft.name}</code>, then test and publish it from there.</p>
                       <Link to={`/u/rulebooks/${saved.id}/versions/${saved.version}`} className="mt-3 inline-flex items-center gap-1 font-medium underline underline-offset-2">Open the rulebook <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
                     </div>
-                  ) : (
+                  ) : canSaveDraft ? (
                     <div className="flex flex-wrap items-center gap-3">
                       <button type="button" className={primary} onClick={save} disabled={saving}>
                         {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Save as draft
                       </button>
                       <span className="text-xs text-stone-500">Nothing goes live until someone publishes it.</span>
                     </div>
+                  ) : (
+                    <p className="text-xs text-stone-500">You can copy the generated rulebook above; saving drafts to this workspace requires rulebook edit permission.</p>
                   )}
                   {saveError && <p role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-700">{saveError}</p>}
                 </div>

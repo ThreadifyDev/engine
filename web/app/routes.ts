@@ -28,6 +28,7 @@ export const pages: Page[] = [
   { path: '/u/profiles/:type', title: params => `${params.type} · Entity Profiles`, component: lazy(() => import('./routes/u.profiles_.$type')) },
   { path: '/u/profiles/:type/:refKey', title: params => `Profile ${params.refKey}`, component: lazy(() => import('./routes/u.profiles_.$type_.$refKey')) },
   { path: '/u/settings', title: 'Settings', component: lazy(() => import('./routes/u.settings')) },
+  { path: '/u/account', title: 'Your profile', component: lazy(() => import('./routes/u.account')) },
   { path: '/u/onboarding', title: 'Onboarding', component: lazy(() => import('./routes/u.onboarding')) },
   { path: '/u/getting-started', title: 'Getting Started', component: lazy(() => import('./routes/u.getting-started')) },
 ];

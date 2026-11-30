@@ -45,10 +45,6 @@ func (s *ContractService) SetActionMappings(store actionmapping.Store) {
 	s.actionMappings = store
 }
 
-func (s *ContractService) CountContractsByCompany(ctx context.Context, companyID string) (int, error) {
-	return s.repo.CountByCompany(ctx, companyID)
-}
-
 func (s *ContractService) enforceCredits(ctx context.Context, companyID string) (int, interface{}) {
 	if err := s.planSvc.CheckCreditAvailable(ctx, companyID, MeterContractExecution, 1); err != nil {
 		if errors.Is(err, ErrInsufficientCredit) || errors.Is(err, ErrNoAccount) {

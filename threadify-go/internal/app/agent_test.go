@@ -88,11 +88,11 @@ func TestAgentIdentityReturnsOnlyScopedFacts(t *testing.T) {
 		c.Set(sharedauth.CtxUserID, "user-1")
 		c.Set(sharedauth.CtxCompanyID, "company-1")
 		c.Set(sharedauth.CtxEmail, "not-in-response@example.test")
-		agentIdentity(c)
+		agentIdentity(nil)(c)
 	})
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/identity", nil))
-	require.JSONEq(t, `{"user_id":"user-1","company_id":"company-1"}`, w.Body.String())
+	require.JSONEq(t, `{"user_id":"user-1","company_id":"company-1","permissions":[]}`, w.Body.String())
 }
 
 func TestAgentDisabledByYAMLDoesNotCallHarnest(t *testing.T) {

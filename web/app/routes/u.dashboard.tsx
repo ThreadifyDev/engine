@@ -3,15 +3,17 @@ import { Link, useNavigate } from 'react-router';
 import { ArrowUpRight, CheckCircle2, Circle, Code2, FileText, GitBranch, Mail, UserRound } from 'lucide-react';
 import { api, type User } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
+import { useSession } from '~/components/SessionProvider';
 
 const steps = [
-  { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText },
-  { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch },
-  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/settings?tab=api-keys', icon: Code2 },
+  { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText, permission: 'contract.create' },
+  { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch, permission: 'query.execution.read' },
+  { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/settings?tab=api-keys', icon: Code2, permission: 'apikey.create' },
 ];
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { user: sessionUser, loading: sessionLoading, can } = useSession();
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
@@ -19,17 +21,20 @@ export default function Dashboard() {
       navigate('/login');
       return;
     }
-    const storedUser = api.getStoredUser();
+    if (sessionLoading) return;
+    const storedUser = sessionUser ?? api.getStoredUser();
     if (!storedUser) {
       navigate('/login');
       return;
     }
-    if (!storedUser.first_instrumentation_done) {
+    if (!storedUser.first_instrumentation_done && can('apikey.create')) {
       navigate('/u/getting-started');
       return;
     }
     setUser(storedUser);
-  }, [navigate]);
+  }, [navigate, sessionLoading, sessionUser, can]);
+
+  const visibleSteps = steps.filter(step => can(step.permission));
 
   if (!user) return <div className="flex min-h-screen items-center justify-center bg-cream text-sm text-stone-500">Loading workspace…</div>;
 
@@ -68,7 +73,7 @@ export default function Dashboard() {
           <p className="mt-1 text-xs text-stone-500">Go straight to the parts of the workspace you use most.</p>
         </div>
         <div className="grid gap-px bg-stone-100 md:grid-cols-3">
-          {steps.map(step => <Link key={step.href} to={step.href}
+          {visibleSteps.map(step => <Link key={step.href} to={step.href}
             className="group flex min-h-44 flex-col bg-white p-5 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-cloud-dark sm:p-6">
             <span className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl border-[2.5px] border-ink bg-cloud-light text-ink shadow-sm transition-transform group-hover:-rotate-6 motion-reduce:transition-none"><step.icon className="h-5 w-5" strokeWidth={2.2} /></span>
             <span className="flex items-center gap-2 text-sm font-semibold text-stone-900">{step.title}<ArrowUpRight className="h-4 w-4 text-stone-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>

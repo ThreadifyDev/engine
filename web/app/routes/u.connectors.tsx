@@ -8,8 +8,9 @@ import { TabBar } from '~/components/TabBar';
 import { TraceIngestionTab } from '~/components/settings/TraceIngestionTab';
 import { BrowserActionMappings } from '~/components/contracts/BrowserActionMappings';
 import { rulebookSteps } from '~/components/contracts/rulebook';
+import { usePermissions } from '~/components/SessionProvider';
 
-const tabs = ['opentelemetry', 'browser', 'webhooks', 'databases', 'outputs'] as const;
+const tabs = ['opentelemetry', 'browser'] as const;
 type ConnectorTab = typeof tabs[number];
 
 type RulebookSummary = { id: string; name: string; latestVersion?: number };
@@ -49,24 +50,20 @@ function BrowserConnector() {
   );
 }
 
-function ComingSoon({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="rounded-2xl border-2 border-dashed border-ink/40 bg-white px-6 py-8">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-semibold text-stone-900">{title}</h2>
-        <span className="rounded-md bg-cream px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">Coming soon</span>
-      </div>
-      <div className="mt-2 max-w-2xl text-sm leading-6 text-stone-500">{children}</div>
-    </section>
-  );
-}
-
-/** Connectors: how steps get into Threadify from outside your code, and where threads and verdicts go. */
+/** Connectors: how steps get into Threadify from outside your code. */
 export default function Connectors() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { can, loading: permsLoading } = usePermissions();
+  const canOTel = can('ingestion_rules.read');
+  const canBrowser = can('action_mappings.read');
+  const visibleTabs = [
+    ...(canOTel ? [{ value: 'opentelemetry' as const, label: 'OpenTelemetry' }] : []),
+    ...(canBrowser ? [{ value: 'browser' as const, label: 'Browser' }] : []),
+  ];
   const requested = searchParams.get('tab');
-  const active: ConnectorTab = (tabs as readonly string[]).includes(requested ?? '') ? requested as ConnectorTab : 'opentelemetry';
+  const active: ConnectorTab | null =
+    visibleTabs.find(t => t.value === requested)?.value ?? visibleTabs[0]?.value ?? null;
 
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');
@@ -74,34 +71,23 @@ export default function Connectors() {
 
   return (
     <WorkspacePage eyebrow="Workspace / Connectors" title="Connectors"
-      description="Bring steps in from outside your code, and send threads and verdicts to your own systems.">
-      <TabBar label="Connectors" value={active} onChange={tab => navigate(`?tab=${tab}`, { replace: true })} panelId="connectors-panel" className="mb-6"
-        items={[
-          { value: 'opentelemetry', label: 'OpenTelemetry' },
-          { value: 'browser', label: 'Browser' },
-          { value: 'webhooks', label: 'Webhooks' },
-          { value: 'databases', label: 'Databases' },
-          { value: 'outputs', label: 'Outputs' },
-        ]} />
-      <div id="connectors-panel" role="tabpanel" aria-label="Connectors content">
-        {active === 'opentelemetry' && <TraceIngestionTab />}
-        {active === 'browser' && <BrowserConnector />}
-        {active === 'webhooks' && (
-          <ComingSoon title="Webhooks">
-            Map events from systems you don&apos;t instrument onto new or existing threads, with signature checks and a delivery log. Connectors record and flag steps; stopping a step still needs the SDK&apos;s <code>waitFor</code>.
-          </ComingSoon>
-        )}
-        {active === 'databases' && (
-          <ComingSoon title="Databases">
-            Turn database changes into steps, starting with Postgres.
-          </ComingSoon>
-        )}
-        {active === 'outputs' && (
-          <ComingSoon title="Outputs">
-            Send threads and verdicts to your own database or warehouse, starting with Postgres.
-          </ComingSoon>
-        )}
-      </div>
+      description="Bring steps in from outside your code.">
+      {permsLoading ? (
+        <div role="status" className="h-40 animate-pulse rounded-2xl bg-stone-200"><span className="sr-only">Loading connectors</span></div>
+      ) : visibleTabs.length === 0 ? (
+        <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600">
+          You don&apos;t have permission to view connector settings.
+        </p>
+      ) : (
+        <>
+          <TabBar label="Connectors" value={active!} onChange={tab => navigate(`?tab=${tab}`, { replace: true })} panelId="connectors-panel" className="mb-6"
+            items={visibleTabs} />
+          <div id="connectors-panel" role="tabpanel" aria-label="Connectors content">
+            {active === 'opentelemetry' && <TraceIngestionTab />}
+            {active === 'browser' && <BrowserConnector />}
+          </div>
+        </>
+      )}
     </WorkspacePage>
   );
 }

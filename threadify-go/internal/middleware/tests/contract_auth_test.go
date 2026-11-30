@@ -76,8 +76,8 @@ func TestContractRBACMiddleware(t *testing.T) {
 			CheckPermission([]string{"contract.read"}, "contract.delete").
 			Return(false)
 		mockRBAC.EXPECT().
-			CheckPermission([]string{"contract.read"}, "contract.delete").
-			Return(false) // It checks twice in the loop logic
+			GetRolesByLevel("api_level").
+			Return(map[string]rbac.Role{})
 
 		r := gin.New()
 		r.Use(func(c *gin.Context) {

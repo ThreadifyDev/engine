@@ -4,12 +4,16 @@ import ReactMarkdown from 'react-markdown';
 import { useAgent } from './agent-context';
 import { previewTasks, type PreviewTask } from './agent-preview';
 import { AgentBot } from '~/components/Mascots';
+import { usePermissions } from '~/components/SessionProvider';
 
 const taskIcons = { contract: FileCode2, extraction: ScanLine, investigation: GitBranch };
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
   const { agentStatus, checkingAgentStatus, refreshAgentStatus, applyProfileProposal, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
+  const { can } = usePermissions();
+  const visibleTasks = previewTasks.filter(task => can(task.requiredPermission));
+  const canApplyProfile = can('entity_profile_type.update');
   const isReady = agentStatus.status === 'ready';
   const [proposalStatus, setProposalStatus] = useState<Record<string, { error: boolean; text: string }>>({});
   const panel = useRef<HTMLElement>(null);
@@ -78,7 +82,7 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
               <h3 className="font-display text-[30px] leading-tight text-ink">What are we<br />working on?</h3>
               <p className="mt-3 max-w-[300px] text-[13px] font-semibold leading-[1.7] text-stone-600">From the first rule to the next step.<br />Ask, inspect, and draft right where you work.</p>
               <div className="mt-7 space-y-2.5">
-                {previewTasks.map(task => {
+                {visibleTasks.map(task => {
                   const Icon = taskIcons[task.id];
                   return <button key={task.id} disabled={!isReady} onClick={() => startExample(task.id)} className={`group press disabled:cursor-not-allowed disabled:opacity-50 flex w-full items-center gap-3 rounded-xl border-2 border-ink bg-white p-3.5 text-left shadow-sm hover:bg-sun-light ${focusStyle}`}>
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-sun text-ink"><Icon className="h-4 w-4" strokeWidth={2.2} /></div>
@@ -102,7 +106,7 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
                     {tool.status === 'running' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : tool.status === 'completed' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Wrench className="h-3.5 w-3.5" />}
                     <span className="min-w-0 flex-1 truncate">{tool.name.replaceAll('_', ' ')}</span><span>{tool.status}</span>
                   </div>)}</div> : null}
-                  {message.profileViewTarget && (message.text.includes('```profile-view') || message.text.includes('```profile-metrics')) && <div className="mb-3 rounded-xl border-2 border-ink bg-emerald-50 p-3">
+                  {canApplyProfile && message.profileViewTarget && (message.text.includes('```profile-view') || message.text.includes('```profile-metrics')) && <div className="mb-3 rounded-xl border-2 border-ink bg-emerald-50 p-3">
                     <p className="mb-2 text-xs text-emerald-900">Review these changes in the profile configuration before saving.</p>
                     <button disabled={!isReady || isSending || proposalStatus[message.id]?.error === false} onClick={() => {
                       try { applyProfileProposal(message); setProposalStatus(previous => ({ ...previous, [message.id]: { error: false, text: message.text.includes('```profile-metrics') ? 'Applied to data draft. Review and save Data & metrics when ready.' : 'Applied to preview. Save the presentation when ready.' } })); if (isCompact) closeAgent(); }

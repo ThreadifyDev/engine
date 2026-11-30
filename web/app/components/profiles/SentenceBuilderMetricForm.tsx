@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import { X, Plus, Save, Check } from 'lucide-react';
-import { api, CustomMetricDefinition } from '~/lib/api';
+import type { CustomMetricDefinition } from '~/lib/api';
 
 interface SentenceBuilderMetricFormProps {
   onSubmit: (definition: CustomMetricDefinition) => void;

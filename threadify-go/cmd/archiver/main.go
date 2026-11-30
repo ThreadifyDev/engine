@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -189,16 +188,4 @@ func startNATSConsumers(
 
 	logger.Info("nats consumers started", zap.String("url", natsURL))
 	return runtime, nc, nil
-}
-
-func maskURL(url string) string {
-	idx := strings.Index(url, "@")
-	if idx < 0 {
-		return url
-	}
-	colonIdx := strings.LastIndex(url[:idx], ":")
-	if colonIdx < 0 {
-		return url
-	}
-	return url[:colonIdx+1] + "****" + url[idx:]
 }

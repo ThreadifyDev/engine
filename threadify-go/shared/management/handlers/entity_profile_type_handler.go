@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -114,129 +115,21 @@ func NewEntityProfileTypeHandler(entityProfileTypeService ports.EntityProfileTyp
 	}
 }
 
-func (h *EntityProfileTypeHandler) CreateEntityProfileType(c *gin.Context) {
-	companyID, exists := c.Get(sharedauth.CtxCompanyID)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
+// ProfileTypes is the entityProfileTypeDefinitions GraphQL query.
+func (h *EntityProfileTypeHandler) ProfileTypes(ctx context.Context, companyID string) (gin.H, error) {
+	if companyID == "" {
+		return nil, readError(http.StatusUnauthorized, "unauthorized")
 	}
-	compID := companyID.(string)
-
-	var req dto.CreateEntityProfileTypeRequest
-
-	if !bindJSON(c, &req) {
-		return
-	}
-
-	if err := validation.ValidateCreateEntityProfileTypeRequest(&req); err != nil {
-		respondValidationError(c, err)
-		return
-	}
-
-	metrics := make([]domain.EntityTypeMetric, 0, len(req.Metrics))
-	for _, m := range req.Metrics {
-		metrics = append(metrics, domain.EntityTypeMetric{
-			ID:               m.ID,
-			TemplateID:       m.TemplateID,
-			Name:             m.Name,
-			Parameters:       m.Parameters,
-			CustomDefinition: toDomainMetricDefinition(m.CustomDefinition),
-		})
-	}
-
-	profileType, err := h.entityProfileTypeService.CreateEntityProfileType(c.Request.Context(), compID, &domain.CreateEntityProfileTypeCmd{
-		Name:        req.Name,
-		Type:        req.Type,
-		Description: req.Description,
-		Metrics:     metrics,
-	})
+	entityProfileTypes, err := h.entityProfileTypeService.ListEntityProfileTypes(ctx, companyID)
 	if err != nil {
-		if respondValidationError(c, err) {
-			return
-		}
-		statusCode, message := authErrorResponse(err, http.StatusInternalServerError, "An internal error occurred.")
-		c.JSON(statusCode, gin.H{"error": message})
-		return
-	}
-
-	c.JSON(http.StatusCreated, gin.H{
-		"message": "Entity profile type created successfully.",
-		"data":    toEntityProfileTypeDTO(profileType),
-	})
-}
-
-func (h *EntityProfileTypeHandler) ListEntityProfileTypes(c *gin.Context) {
-	companyID, exists := c.Get(sharedauth.CtxCompanyID)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	compID := companyID.(string)
-
-	entityProfileTypes, err := h.entityProfileTypeService.ListEntityProfileTypes(c.Request.Context(), compID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
+		return nil, readError(http.StatusInternalServerError, "An internal error occurred.")
 	}
 
 	out := make([]*dto.EntityProfileType, 0, len(entityProfileTypes))
 	for _, t := range entityProfileTypes {
 		out = append(out, toEntityProfileTypeDTO(t))
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Entity profile types fetched successfully.",
-		"data":    out,
-	})
-}
-
-func (h *EntityProfileTypeHandler) UpdateEntityProfileType(c *gin.Context) {
-	companyID, exists := c.Get(sharedauth.CtxCompanyID)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	compID := companyID.(string)
-
-	id := c.Param("id")
-
-	var req dto.UpdateEntityProfileTypeRequest
-	if !bindJSON(c, &req) {
-		return
-	}
-
-	if err := validation.ValidateUpdateEntityProfileTypeRequest(&req); err != nil {
-		respondValidationError(c, err)
-		return
-	}
-
-	metrics := make([]domain.EntityTypeMetric, 0, len(req.Metrics))
-	for _, m := range req.Metrics {
-		metrics = append(metrics, domain.EntityTypeMetric{
-			ID:               m.ID,
-			TemplateID:       m.TemplateID,
-			Name:             m.Name,
-			Parameters:       m.Parameters,
-			CustomDefinition: toDomainMetricDefinition(m.CustomDefinition),
-		})
-	}
-
-	profileType, err := h.entityProfileTypeService.UpdateEntityProfileType(c.Request.Context(), compID, id, &domain.UpdateEntityProfileTypeCmd{
-		Name:              req.Name,
-		Type:              req.Type,
-		Description:       req.Description,
-		Metrics:           metrics,
-		MarkedForDeletion: req.MarkedForDeletion,
-		ModifiedMetricIDs: req.ModifiedMetricIDs,
-	})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Entity profile type updated successfully.",
-		"data":    toEntityProfileTypeDTO(profileType),
-	})
+	return gin.H{"message": "Entity profile types fetched successfully.", "data": out}, nil
 }
 
 func (h *EntityProfileTypeHandler) ArchiveEntityProfileType(c *gin.Context) {
@@ -260,21 +153,18 @@ func (h *EntityProfileTypeHandler) ArchiveEntityProfileType(c *gin.Context) {
 	})
 }
 
-func (h *EntityProfileTypeHandler) ListMetricsTemplates(c *gin.Context) {
-	templates, err := h.entityProfileTypeService.ListMetricsTemplates(c.Request.Context())
+// MetricsTemplates is the metricsTemplates GraphQL query.
+func (h *EntityProfileTypeHandler) MetricsTemplates(ctx context.Context) (gin.H, error) {
+	templates, err := h.entityProfileTypeService.ListMetricsTemplates(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
+		return nil, readError(http.StatusInternalServerError, "An internal error occurred.")
 	}
 
 	out := make([]*dto.MetricsTemplateResponse, 0, len(templates))
 	for _, t := range templates {
 		out = append(out, toMetricsTemplateDTO(t))
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Metrics templates fetched successfully.",
-		"data":    out,
-	})
+	return gin.H{"message": "Metrics templates fetched successfully.", "data": out}, nil
 }
 
 func toEntityProfileTypeDTO(t *domain.EntityProfileType) *dto.EntityProfileType {

@@ -11,7 +11,6 @@ interface ParticipantsViewProps {
 }
 
 export function ParticipantsView({
-  threadId,
   steps,
   stepHistory,
   selectedService = null,

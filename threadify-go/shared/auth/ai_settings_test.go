@@ -241,7 +241,9 @@ func TestAISettingsHTTPMTLSProbeAndAuth(t *testing.T) {
 		return w
 	}
 
-	require.Equal(t, 401, call("GET", "/v1/engine/settings/ai", nil, false, false).Code)
+	require.Equal(t, 404, call("GET", "/v1/engine/settings/ai", nil, false, false).Code)
+	require.Equal(t, 404, call("GET", "/v1/engine/settings/ai", nil, true, false).Code)
+	require.Equal(t, 401, call("PUT", "/v1/engine/settings/ai", map[string]any{}, false, false).Code)
 	require.Equal(t, 403, call("POST", "/v1/engine/settings/ai/test", map[string]any{}, true, false).Code)
 
 	// Probe over real mTLS without client cert fails with clear TLS error.

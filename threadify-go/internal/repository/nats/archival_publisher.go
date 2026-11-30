@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/zap"
 )
 
@@ -45,28 +44,6 @@ func (p *ArchivalPublisher) PublishThreadNotifications(ctx context.Context, even
 
 func (p *ArchivalPublisher) PublishStepState(ctx context.Context, event map[string]interface{}) error {
 	return p.publish(ctx, "state.step", event)
-}
-
-func (p *ArchivalPublisher) PublishCreditTopupTrigger(ctx context.Context, event map[string]interface{}) error {
-	return p.publish(ctx, "credit.topup", event)
-}
-
-func (p *ArchivalPublisher) PublishUsageSyncBatch(ctx context.Context, events []map[string]interface{}) error {
-	if len(events) == 0 {
-		return nil
-	}
-
-	jsonData, err := json.Marshal(events)
-	if err != nil {
-		return fmt.Errorf("marshal usage sync batch: %w", err)
-	}
-
-	dedupID, _ := events[0]["event_id"].(string)
-
-	if _, err := p.client.JetStream().Publish(ctx, "usage.sync", jsonData, jetstream.WithMsgID(dedupID)); err != nil {
-		return fmt.Errorf("publish usage sync batch: %w", err)
-	}
-	return nil
 }
 
 func (p *ArchivalPublisher) publish(ctx context.Context, subject string, event map[string]interface{}) error {

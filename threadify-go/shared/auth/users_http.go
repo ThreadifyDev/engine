@@ -27,7 +27,7 @@ func (s *BrowserService) managementActor(r *http.Request) (*TokenClaims, error) 
 // UserManagement is mounted only by the Engine; browser cookies and integration keys share local authority.
 func (s *BrowserService) UserManagement(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/users" && !strings.HasPrefix(r.URL.Path, "/v1/users/") {
+		if (r.URL.Path != "/v1/users" && !strings.HasPrefix(r.URL.Path, "/v1/users/")) || isReadMethod(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -38,13 +38,7 @@ func (s *BrowserService) UserManagement(next http.Handler) http.Handler {
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/v1/users")
 		switch {
-		case id == "" && r.Method == http.MethodGet:
-			users, e := s.ListUsers(r.Context(), actor)
-			if e != nil {
-				s.userError(w, e)
-				return
-			}
-			browserJSON(w, 200, map[string]any{"users": users, "can_manage": userHasRole(actor, "admin"), "login_url": s.requestOrigin(r) + "/login"})
+		// Reads are the engineUsers GraphQL query.
 		case id == "" && r.Method == http.MethodPost:
 			var body struct {
 				Email    string `json:"email"`

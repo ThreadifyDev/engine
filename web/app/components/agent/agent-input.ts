@@ -20,11 +20,11 @@ export async function connectedPageContext(
   enabled: boolean,
   contractDraft: ContractDraft,
   profileViewDraft: unknown,
-  readEngineSettings: () => Promise<PublicEngineSettings>,
+  readEngineSettings: (() => Promise<PublicEngineSettings>) | undefined,
   isCurrent: () => boolean,
 ) {
   const base = pageContextForAgent(context, enabled, contractDraft, profileViewDraft);
-  if (!enabled || context.path.split('?')[0] !== '/u/settings' || context.resource?.tab !== 'engine') return base;
+  if (!enabled || !readEngineSettings || context.path.split('?')[0] !== '/u/settings' || context.resource?.tab !== 'engine') return base;
   let settings: PublicEngineSettings;
   try {
     settings = await readEngineSettings();

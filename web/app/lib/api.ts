@@ -47,39 +47,6 @@ export class ValidationError extends Error {
   }
 }
 
-export interface SignupData {
-  company_name?: string;
-  principal_type?: "user" | "service_account";
-  email: string;
-  password: string;
-  full_name: string;
-  job_role: string;
-  industry?: string;
-  company_size?: string;
-  use_case?: string;
-  invitation_token?: string;
-  middle_name?: string;
-}
-
-export interface LoginData {
-  email: string;
-  password: string;
-}
-
-export interface VerifyOTPData {
-  email: string;
-  token: string;
-}
-
-export interface ForgotPasswordData {
-  email: string;
-}
-
-export interface ResetPasswordData {
-  token: string;
-  password: string;
-}
-
 export interface User {
   id: string;
   company_id: string;
@@ -93,23 +60,9 @@ export interface User {
   created_at: string;
   updated_at: string;
   last_login_at?: string;
-}
-
-export interface AuthResponse {
-  token: string;
-  user: User;
-  message?: string;
-}
-
-export interface LoginResponse {
-  user?: User;
-  otp_required?: boolean;
-  email_verification_required?: boolean;
-  message?: string;
-}
-
-export interface ApiError {
-  error: string;
+  roles?: string[];
+  permissions?: string[];
+  principal_type?: 'user' | 'service_account';
 }
 
 export interface CreditAccountDTO {
@@ -253,51 +206,6 @@ class ApiClient {
     return data;
   }
 
-  async signup(data: SignupData): Promise<{ message: string }> {
-    return this.request('/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async login(data: LoginData): Promise<LoginResponse> {
-    return this.request<LoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async verifyOTP(data: VerifyOTPData): Promise<AuthResponse> {
-    const response = await this.request<AuthResponse>('/auth/verify-otp', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-
-
-    return response;
-  }
-
-  async forgotPassword(data: ForgotPasswordData): Promise<{ message: string }> {
-    return this.request('/auth/forgot-password', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async resetPassword(data: ResetPasswordData): Promise<{ message: string }> {
-    return this.request('/auth/reset-password', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async resendVerificationEmail(data: { email: string }): Promise<{ message: string }> {
-    return this.request('/auth/resend-verification', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
   private async browserAuth<T>(path: string, options: RequestInit = {}): Promise<T> {
     purgeLegacyToken();
     const response = await fetch(`${getConfig().engineUrl.replace(/\/+$/, '')}/auth/${path}`, {
@@ -309,8 +217,8 @@ class ApiClient {
     return body;
   }
 
-  async session(): Promise<{ authenticated: boolean; user?: User }> {
-    const session = await this.browserAuth<{ authenticated: boolean; user?: User }>('session');
+  async session(): Promise<{ authenticated: boolean; subject_kind?: string; user?: User }> {
+    const session = await this.browserAuth<{ authenticated: boolean; subject_kind?: string; user?: User }>('session');
     if (session.user) this.setUser(session.user);
     else if (typeof window !== 'undefined') localStorage.removeItem('user');
     return session;
@@ -468,12 +376,6 @@ class ApiClient {
     });
   }
 
-  async deleteContractVersion(id: string, version: string): Promise<any> {
-    return this.request(`/contracts/${id}/versions/${version}`, {
-      method: 'DELETE',
-    });
-  }
-
   // Service Account Management
   async createServiceAccount(data: { name: string; description?: string; role: string }): Promise<any> {
     return this.request('/service-accounts', {
@@ -559,18 +461,6 @@ class ApiClient {
 
   async revokeAPIKey(keyId: string): Promise<{ message: string }> {
     return this.delete(`/api-keys/${keyId}`);
-  }
-
-  async chatAsk(message: string, conversationId?: string): Promise<{ answer: string }> {
-    return this.post('/chat/ask', { message, conversation_id: conversationId });
-  }
-
-  async deleteChatConversation(conversationId: string) {
-    return this.delete<{ message: string }>(`/chat/conversations/${conversationId}`);
-  }
-
-  async continueConversation(conversationId: string): Promise<{ conversation_id: string; title: string; parent_id: string }> {
-    return this.post(`/chat/conversations/${conversationId}/continue`, {});
   }
 
   async getCodeSamples(codeType: string): Promise<{ code_type: string; samples: Record<string, string> }> {

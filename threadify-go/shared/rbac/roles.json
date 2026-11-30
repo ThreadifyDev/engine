@@ -19,8 +19,22 @@
         "entity_profile_type.delete",
         "metrics_template.read",
         "member.invite",
+        "member.update",
         "member.delete",
-        "member.view"
+        "member.view",
+        "engine_settings.read",
+        "engine_settings.update",
+        "ai_settings.read",
+        "ai_settings.update",
+        "ingestion_rules.read",
+        "ingestion_rules.update",
+        "action_mappings.read",
+        "action_mappings.update",
+        "company.update",
+        "oauth_client.manage",
+        "agent.use",
+        "thread.read",
+        "thread.write"
       ]
     },
     "member": {
@@ -40,7 +54,13 @@
         "entity_profile_type.update",
         "entity_profile_type.delete",
         "metrics_template.read",
-        "member.view"
+        "member.view",
+        "engine_settings.read",
+        "ingestion_rules.read",
+        "action_mappings.read",
+        "agent.use",
+        "thread.read",
+        "thread.write"
       ]
     },
     "viewer": {
@@ -51,7 +71,9 @@
         "member.view",
         "entity_profile_type.read",
         "metrics_template.read",
-        "query.execution.read"
+        "query.execution.read",
+        "agent.use",
+        "thread.read"
       ]
     }
   },
@@ -66,7 +88,10 @@
         "entity_profile_type.create",
         "entity_profile_type.read",
         "entity_profile_type.update",
-        "entity_profile_type.delete"
+        "entity_profile_type.delete",
+        "engine_settings.read",
+        "ingestion_rules.read",
+        "action_mappings.read"
       ]
     },
     "reader": {
@@ -74,7 +99,7 @@
       "description": "Read-only access",
       "permissions": [
         "thread.read",
-        "query.execution.*",
+        "query.execution.read",
         "entity_profile_type.read"
       ]
     }

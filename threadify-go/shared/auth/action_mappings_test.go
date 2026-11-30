@@ -58,8 +58,15 @@ func TestActionMappingsHTTPAuthorizationAndValidation(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
-	require.Equal(t, 401, call("GET", "", false, false).Code)
-	require.Equal(t, 200, call("GET", "", true, false).Code)
+	// Reads are the browserActionMappings GraphQL query; the route serves writes only.
+	read := func(a *TokenClaims) (any, error) { return s.BrowserActionMappingsFor(context.Background(), a, store) }
+	code, _ := readAs(t, s, "", "", read)
+	require.Equal(t, 401, code)
+	code, body := readAs(t, s, token, "", read)
+	require.Equal(t, 200, code, string(body))
+	require.Contains(t, string(body), `"can_manage":true`)
+	require.Equal(t, 404, call("GET", "", false, false).Code)
+	require.Equal(t, 404, call("GET", "", true, false).Code)
 	require.Equal(t, 403, call("PUT", `{"rules":[],"revision":""}`, true, false).Code)
 	require.Equal(t, 400, call("PUT", `{"rules":[{"action":"a","contract":"order","step":"checkout"}],"revision":""}`, true, true).Code)
 	require.Equal(t, 400, call("PUT", `{"rules":[{"action":"a","contract":"order","version":1,"step":"unknown"}],"revision":""}`, true, true).Code)

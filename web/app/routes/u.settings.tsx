@@ -4,7 +4,6 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { api, type User, type GetCurrentPlanResponse, ValidationError } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
 import Alert, { isCreditError } from '~/components/Alert';
-import { ProfileTab } from '~/components/settings/ProfileTab';
 import { BillingTab } from '~/components/settings/BillingTab';
 import { CompanyTab } from '~/components/settings/CompanyTab';
 import { EngineTab } from '~/components/settings/EngineTab';
@@ -13,39 +12,35 @@ import { TeamTab } from '~/components/settings/TeamTab';
 import { APIKeysTab } from '~/components/developer/APIKeysTab';
 import { ServiceAccountsTab } from '~/components/developer/ServiceAccountsTab';
 import { Plus } from 'lucide-react';
+import { usePermissions } from '~/components/SessionProvider';
 
-const settingsTabs = ['engine', 'ai', 'team', 'api-keys', 'service-accounts', 'profile', 'company', 'billing'] as const;
+// Your own profile lives at /u/account, opened from your avatar in the sidebar.
+const settingsTabs = ['engine', 'ai', 'team', 'api-keys', 'service-accounts', 'company', 'billing'] as const;
 type SettingsTab = typeof settingsTabs[number];
-
-function formatBillingDate(dateString: string): string {
-  const date = new Date(dateString);
-  const day = date.getDate();
-  const month = date.toLocaleDateString('en-US', { month: 'short' });
-  const year = date.getFullYear();
-  
-  // Add ordinal suffix (st, nd, rd, th)
-  const suffix = (day: number) => {
-    if (day > 3 && day < 21) return 'th';
-    switch (day % 10) {
-      case 1: return 'st';
-      case 2: return 'nd';
-      case 3: return 'rd';
-      default: return 'th';
-    }
-  };
-  
-  return `${day}${suffix(day)} ${month} ${year}`;
-}
 
 export default function Settings() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { can, canAny, isServiceAccount, loading: permsLoading } = usePermissions();
   const [user, setUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('engine');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; details?: Array<{ field: string; message: string }> } | null>(null);
   const [success, setSuccess] = useState('');
   const [billingInfo, setBillingInfo] = useState<GetCurrentPlanResponse | null>(null);
+
+  const visibleTabs: Array<{ value: SettingsTab; label: string }> = [
+    ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
+    ...(can('ai_settings.read') ? [{ value: 'ai' as const, label: 'AI' }] : []),
+    ...(can('member.view') ? [{ value: 'team' as const, label: 'Team' }] : []),
+    ...(can('apikey.read') ? [{ value: 'api-keys' as const, label: 'API keys' }] : []),
+    ...(can('serviceaccount.read') ? [{ value: 'service-accounts' as const, label: 'Service accounts' }] : []),
+    ...(!isServiceAccount && can('company.update') ? [{ value: 'company' as const, label: 'Company' }] : []),
+    ...(canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Billing & Credits' }] : []),
+  ];
+  const visibleTabValues = visibleTabs.map(t => t.value);
+  const effectiveTab: SettingsTab | null =
+    visibleTabValues.includes(activeTab) ? activeTab : (visibleTabValues[0] ?? null);
 
   // Profile form
   const [profileForm, setProfileForm] = useState({
@@ -63,6 +58,10 @@ export default function Settings() {
   useEffect(() => {
     // Check for tab in query params
     const tabParam = searchParams.get('tab');
+    if (tabParam === 'profile') {
+      navigate('/u/account', { replace: true });
+      return;
+    }
     if (tabParam === 'traces') {
       // Trace ingestion rules moved to Connectors → OpenTelemetry.
       navigate('/u/connectors?tab=opentelemetry', { replace: true });
@@ -90,10 +89,13 @@ export default function Settings() {
       });
     }
 
-    // Load company info
-    loadCompanyInfo();
-    loadBillingInfo();
-  }, [navigate]);
+    if (!isServiceAccount && can('company.update')) {
+      loadCompanyInfo();
+    }
+    if (canAny(['engine_settings.read', 'company.update'])) {
+      loadBillingInfo();
+    }
+  }, [navigate, isServiceAccount, can, canAny]);
 
   const loadCompanyInfo = async () => {
     try {
@@ -220,10 +222,18 @@ export default function Settings() {
   };
 
   return (
-    <WorkspacePage eyebrow="Workspace / Preferences" title="Settings" description="Manage the Engine, who can use it, the keys your integrations use, your account and billing.">
+    <WorkspacePage eyebrow="Workspace / Preferences" title="Settings" description="Manage the Engine, who can use it, the keys your integrations use, your company and billing.">
       <div className="min-w-0">
-        <TabBar label="Settings" value={activeTab} onChange={tab => navigate(`?tab=${tab}`)} panelId="settings-panel" className="mb-6"
-          items={[{value:'engine',label:'Engine'},{value:'ai',label:'AI'},{value:'team',label:'Team'},{value:'api-keys',label:'API keys'},{value:'service-accounts',label:'Service accounts'},{value:'profile',label:'Profile'},{value:'company',label:'Company'},{value:'billing',label:'Billing & Credits'}]} />
+        {permsLoading ? (
+          <div role="status" className="h-40 animate-pulse rounded-2xl bg-stone-200"><span className="sr-only">Loading settings</span></div>
+        ) : visibleTabs.length === 0 || !effectiveTab ? (
+          <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600">
+            You don&apos;t have permission to view workspace settings.
+          </p>
+        ) : (
+        <>
+        <TabBar label="Settings" value={effectiveTab} onChange={tab => navigate(`?tab=${tab}`)} panelId="settings-panel" className="mb-6"
+          items={visibleTabs} />
         <div id="settings-panel" role="tabpanel" aria-label="Settings content">
 
         {/* Messages */}
@@ -234,7 +244,7 @@ export default function Settings() {
             details={error.details}
             className="mb-6"
             action={
-              isCreditError(error.message)
+              isCreditError(error.message) && visibleTabValues.includes('billing')
                 ? { label: 'Go to Billing', onClick: () => navigate('?tab=billing'), variant: 'primary' }
                 : undefined
             }
@@ -246,31 +256,24 @@ export default function Settings() {
           </div>
         )}
 
-        {activeTab === 'engine' && <EngineTab />}
-        {activeTab === 'ai' && <AITab />}
-        {activeTab === 'team' && <TeamTab />}
-        {(activeTab === 'api-keys' || activeTab === 'service-accounts') && (
+        {effectiveTab === 'engine' && <EngineTab />}
+        {effectiveTab === 'ai' && <AITab />}
+        {effectiveTab === 'team' && <TeamTab />}
+        {(effectiveTab === 'api-keys' || effectiveTab === 'service-accounts') && (
           <>
-            <div className="mb-4 flex justify-end">
-              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(activeTab === 'api-keys' ? 'create-api-key' : 'create-service-account'))}
-                className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
-                <Plus className="h-4 w-4" /> {activeTab === 'api-keys' ? 'New API key' : 'New service account'}
-              </button>
-            </div>
-            {activeTab === 'api-keys' ? <APIKeysTab /> : <ServiceAccountsTab />}
+            {((effectiveTab === 'api-keys' && can('apikey.create')) ||
+              (effectiveTab === 'service-accounts' && can('serviceaccount.create'))) && (
+              <div className="mb-4 flex justify-end">
+                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent(effectiveTab === 'api-keys' ? 'create-api-key' : 'create-service-account'))}
+                  className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
+                  <Plus className="h-4 w-4" /> {effectiveTab === 'api-keys' ? 'New API key' : 'New service account'}
+                </button>
+              </div>
+            )}
+            {effectiveTab === 'api-keys' ? <APIKeysTab /> : <ServiceAccountsTab />}
           </>
         )}
-        {activeTab === 'profile' && (
-          <ProfileTab
-            user={user}
-            profileForm={profileForm}
-            setProfileForm={setProfileForm}
-            loading={loading}
-            onSubmit={handleProfileUpdate}
-          />
-        )}
-
-        {activeTab === 'billing' && (
+        {effectiveTab === 'billing' && (
           <BillingTab
             billingInfo={billingInfo}
             loading={loading}
@@ -279,7 +282,7 @@ export default function Settings() {
           />
         )}
 
-        {activeTab === 'company' && (
+        {effectiveTab === 'company' && (
           <CompanyTab
             user={user}
             companyForm={companyForm}
@@ -289,6 +292,8 @@ export default function Settings() {
           />
         )}
         </div>
+        </>
+        )}
       </div>
     </WorkspacePage>
   );

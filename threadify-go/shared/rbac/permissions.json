@@ -49,6 +49,11 @@
       "is_wildcard": true
     },
     {
+      "name": "query.execution.read",
+      "description": "Execute read-only GraphQL queries",
+      "is_wildcard": false
+    },
+    {
       "name": "query.execution.<contract_id>",
       "description": "Execute GraphQL queries for specific contract (dynamic)",
       "is_wildcard": false,
@@ -87,6 +92,11 @@
     {
       "name": "member.invite",
       "description": "Invite members to the organization",
+      "is_wildcard": false
+    },
+    {
+      "name": "member.update",
+      "description": "Update member roles and status in the organization",
       "is_wildcard": false
     },
     {
@@ -142,6 +152,73 @@
     {
       "name": "metrics_template.read",
       "description": "Read metrics templates",
+      "is_wildcard": false
+    },
+    {
+      "name": "engine_settings.read",
+      "description": "View Engine settings and endpoints",
+      "is_wildcard": false
+    },
+    {
+      "name": "engine_settings.update",
+      "description": "Update Engine settings and thread retention",
+      "is_wildcard": false
+    },
+    {
+      "name": "ai_settings.read",
+      "description": "View AI provider configuration",
+      "is_wildcard": false
+    },
+    {
+      "name": "ai_settings.update",
+      "description": "Update and test AI provider configuration",
+      "is_wildcard": false
+    },
+    {
+      "name": "ingestion_rules.read",
+      "description": "View OpenTelemetry trace ingestion rules",
+      "is_wildcard": false
+    },
+    {
+      "name": "ingestion_rules.update",
+      "description": "Update OpenTelemetry trace ingestion rules",
+      "is_wildcard": false
+    },
+    {
+      "name": "action_mappings.read",
+      "description": "View browser and span action mappings",
+      "is_wildcard": false
+    },
+    {
+      "name": "action_mappings.update",
+      "description": "Update browser and span action mappings and view observed actions",
+      "is_wildcard": false
+    },
+    {
+      "name": "company.update",
+      "description": "Update organization profile settings",
+      "is_wildcard": false
+    },
+    {
+      "name": "oauth_client.manage",
+      "description": "Create, list, and delete OAuth clients",
+      "is_wildcard": false
+    },
+    {
+      "name": "agent.use",
+      "description": "Use the Threadify AI assistant",
+      "is_wildcard": false
+    }
+  ],
+  "api_level": [
+    {
+      "name": "thread.read",
+      "description": "Read thread execution data",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.write",
+      "description": "Create and write thread execution events and traces",
       "is_wildcard": false
     }
   ],

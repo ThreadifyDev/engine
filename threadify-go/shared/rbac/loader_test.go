@@ -36,3 +36,40 @@ func TestEmbeddedObserverIsReadOnly(t *testing.T) {
 	participant := loader.GetPermissionsForRoles([]string{"participant"}, "runtime_level")
 	assert.True(t, loader.CheckPermission(participant, "thread.write.*"))
 }
+
+func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
+	loader, err := NewEmbeddedLoader()
+	require.NoError(t, err)
+
+	// Viewer can use AI and read threads/contracts/profiles/members,
+	// but has no settings, connectors, API keys, service accounts, or write permissions.
+	assert.True(t, loader.HasPermission([]string{"viewer"}, "agent.use"))
+	assert.True(t, loader.HasPermission([]string{"viewer"}, "contract.read.any-id"))
+	assert.True(t, loader.HasPermission([]string{"viewer"}, "entity_profile_type.read"))
+	assert.True(t, loader.HasPermission([]string{"viewer"}, "member.view"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "engine_settings.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "ai_settings.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "ingestion_rules.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "action_mappings.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "apikey.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "serviceaccount.read"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "thread.write"))
+
+	// Member cannot delete contracts, edit company/admin settings, or read AI config.
+	assert.True(t, loader.HasPermission([]string{"member"}, "contract.update.any-id"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "contract.delete.any-id"))
+	assert.True(t, loader.HasPermission([]string{"member"}, "engine_settings.read"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "engine_settings.update"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "ai_settings.read"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "company.update"))
+
+	// Reader service account is strictly read-only.
+	assert.True(t, loader.HasPermission([]string{"reader"}, "thread.read"))
+	assert.False(t, loader.HasPermission([]string{"reader"}, "thread.write"))
+	assert.True(t, loader.HasPermission([]string{"standard_service"}, "thread.write"))
+	assert.True(t, loader.HasPermission([]string{"standard_service"}, "entity_profile_type.create"))
+
+	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("ai_settings.update"))
+	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("company.update"))
+	assert.Contains(t, loader.EffectivePermissions([]string{"viewer"}), "agent.use")
+}

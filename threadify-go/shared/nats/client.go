@@ -1,7 +1,6 @@
 package nats
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -49,26 +48,6 @@ func NewClient(cfg *config.NATSConfig, logger *zap.Logger) (*Client, error) {
 	}
 
 	return client, nil
-}
-
-func (c *Client) InitializeOutboxStream(ctx context.Context) error {
-	streamConfig := jetstream.StreamConfig{
-		Name:      StreamOutboxTriggers,
-		Subjects:  []string{SubjectOutboxTrigger},
-		Retention: jetstream.WorkQueuePolicy,
-		MaxAge:    24 * time.Hour,
-		Storage:   jetstream.FileStorage,
-		Replicas:  1,
-		Discard:   jetstream.DiscardOld,
-	}
-
-	_, err := c.js.CreateOrUpdateStream(ctx, streamConfig)
-	if err != nil {
-		return fmt.Errorf("failed to create/update outbox stream: %w", err)
-	}
-
-	c.logger.Info("initialized OUTBOX_TRIGGERS stream")
-	return nil
 }
 
 func (c *Client) JetStream() jetstream.JetStream {

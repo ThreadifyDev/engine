@@ -412,6 +412,9 @@ func (r *mutationResolver) RecordLLMUsage(ctx context.Context, tokens int) (bool
 	if err != nil {
 		return false, fmt.Errorf("authentication required: %w", err)
 	}
+	if err := r.requirePermission(ctx, "thread.write"); err != nil {
+		return false, err
+	}
 
 	if err := r.planService.DecrementLLMUsage(ctx, companyID, int64(tokens)); err != nil {
 		return false, fmt.Errorf("failed to record LLM usage: %w", err)
@@ -635,6 +638,9 @@ func (r *queryResolver) EntityProfileHistory(ctx context.Context, profileID stri
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
+	if err := r.requirePermission(ctx, "entity_profile_type.read"); err != nil {
+		return nil, err
+	}
 
 	// 2. Fetch Entity Profile
 	profile, err := r.entityProfileRepo.GetProfileByID(ctx, companyID, profileID)
@@ -815,17 +821,35 @@ func (r *queryResolver) StepHistory(ctx context.Context, threadID string, stepNa
 
 // ValidationResults is the resolver for the validationResults field.
 func (r *queryResolver) ValidationResults(ctx context.Context, threadID string, stepName string, idempotencyKey string) ([]*domain.ValidationResultInfo, error) {
+	authCtx, err := getUserInfoFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	if _, err := r.threadRepo.GetThreadWithPermissionCheck(ctx, threadID, authCtx.CompanyID); err != nil {
+		return nil, fmt.Errorf("thread not found or access denied")
+	}
 	return r.validationRepo.GetValidationResultsWithCache(ctx, threadID, stepName, idempotencyKey)
 }
 
 // ResolveActors is the resolver for the resolveActors field.
 func (r *queryResolver) ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error) {
-	return r.actorRepo.ResolveActors(ctx, ids)
+	authCtx, err := getUserInfoFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	return r.actorRepo.ResolveActorsInCompany(ctx, authCtx.CompanyID, ids)
 }
 
 // VerifyThreadIntegrity is the resolver for the verifyThreadIntegrity query
 // Verifies the hash chain integrity of a thread (separate from thread query for performance)
 func (r *queryResolver) VerifyThreadIntegrity(ctx context.Context, threadID string) (*domain.HashChainStatus, error) {
+	authCtx, err := getUserInfoFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	if _, err := r.threadRepo.GetThreadWithPermissionCheck(ctx, threadID, authCtx.CompanyID); err != nil {
+		return nil, fmt.Errorf("thread not found or access denied")
+	}
 	// Call the activity repository to verify the chain
 	status, err := r.activityRepo.VerifyActivityChain(ctx, threadID)
 	if err != nil {
@@ -840,6 +864,13 @@ func (r *queryResolver) VerifyThreadIntegrity(ctx context.Context, threadID stri
 
 // Verifies the hash integrity of a single step
 func (r *queryResolver) VerifyStepIntegrity(ctx context.Context, threadID string, stepName string, idempotencyKey string) (*domain.StepIntegrityStatus, error) {
+	authCtx, err := getUserInfoFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	if _, err := r.threadRepo.GetThreadWithPermissionCheck(ctx, threadID, authCtx.CompanyID); err != nil {
+		return nil, fmt.Errorf("thread not found or access denied")
+	}
 	// Get the step hashes
 	hash, prevHash, err := r.activityRepo.GetStepHashes(ctx, threadID, stepName, idempotencyKey)
 	if err != nil {
@@ -916,6 +947,9 @@ func (r *queryResolver) EntityProfile(ctx context.Context, id *string, refKey *s
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
+	if err := r.requirePermission(ctx, "entity_profile_type.read"); err != nil {
+		return nil, err
+	}
 
 	if id != nil && *id != "" {
 		profile, err := r.entityProfileRepo.GetProfileByID(ctx, companyID, *id)
@@ -990,6 +1024,9 @@ func (r *queryResolver) EntityProfileTypes(ctx context.Context) ([]*generated.En
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
+	if err := r.requirePermission(ctx, "entity_profile_type.read"); err != nil {
+		return nil, err
+	}
 
 	types, err := r.entityProfileTypeRepo.GetProfileTypesByCompanyID(ctx, companyID)
 	if err != nil {
@@ -1012,6 +1049,9 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 	}
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	if err := r.requirePermission(ctx, "entity_profile_type.read"); err != nil {
+		return nil, err
 	}
 
 	limitVal := 20
@@ -1078,82 +1118,82 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 
 // EngineSettings is the resolver for the engineSettings field.
 func (r *queryResolver) EngineSettings(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/engine/settings", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EngineSettings(ctx) })
 }
 
 // AiSettings is the resolver for the aiSettings field.
 func (r *queryResolver) AiSettings(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/engine/settings/ai", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AISettings(ctx) })
 }
 
 // IngestionRules is the resolver for the ingestionRules field.
 func (r *queryResolver) IngestionRules(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/engine/ingestion-rules", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.IngestionRules(ctx) })
 }
 
 // BrowserActionMappings is the resolver for the browserActionMappings field.
 func (r *queryResolver) BrowserActionMappings(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/engine/browser-action-mappings", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.BrowserActionMappings(ctx) })
 }
 
 // ObservedBrowserActions is the resolver for the observedBrowserActions field.
 func (r *queryResolver) ObservedBrowserActions(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/engine/browser-action-mappings/observed", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.ObservedBrowserActions(ctx) })
 }
 
 // EngineUsers is the resolver for the engineUsers field.
 func (r *queryResolver) EngineUsers(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/users", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EngineUsers(ctx) })
 }
 
 // UserProfile is the resolver for the userProfile field.
 func (r *queryResolver) UserProfile(ctx context.Context, minimal *bool) (scalars.JSON, error) {
-	return r.settingsUserProfile(ctx, minimal)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.UserProfile(ctx, minimal != nil && *minimal) })
 }
 
 // ServiceAccounts is the resolver for the serviceAccounts field.
 func (r *queryResolver) ServiceAccounts(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/service-accounts", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.ServiceAccounts(ctx) })
 }
 
 // Roles is the resolver for the roles field.
 func (r *queryResolver) Roles(ctx context.Context, level string) (scalars.JSON, error) {
-	return r.settingsRoles(ctx, level)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.Roles(ctx, strings.TrimSpace(level)) })
 }
 
 // APIKeys is the resolver for the apiKeys field.
 func (r *queryResolver) APIKeys(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/api-keys", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.APIKeys(ctx) })
 }
 
 // CodeSamples is the resolver for the codeSamples field.
 func (r *queryResolver) CodeSamples(ctx context.Context, codeType *string) (scalars.JSON, error) {
-	return r.settingsCodeSamples(ctx, codeType)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.CodeSamples(ctx, optionalString(codeType)) })
 }
 
 // BillingPlan is the resolver for the billingPlan field.
 func (r *queryResolver) BillingPlan(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/billing/plan", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.BillingPlan(ctx) })
 }
 
 // EntityProfileView is the resolver for the entityProfileView field.
 func (r *queryResolver) EntityProfileView(ctx context.Context, typeID string) (scalars.JSON, error) {
-	return r.settingsEntityProfileView(ctx, typeID)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EntityProfileView(ctx, strings.TrimSpace(typeID)) })
 }
 
 // EntityProfileTypeDefinitions is the resolver for the entityProfileTypeDefinitions field.
 func (r *queryResolver) EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/entity-profile-types", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EntityProfileTypes(ctx) })
 }
 
 // MetricsTemplates is the resolver for the metricsTemplates field.
 func (r *queryResolver) MetricsTemplates(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/metrics-templates", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.MetricsTemplates(ctx) })
 }
 
 // AgentStatus is the resolver for the agentStatus field.
 func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
-	return r.readDocument(ctx, "/v1/agent/status", nil)
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
 }
 
 // Rulebooks is the resolver for the rulebooks field.
@@ -1541,6 +1581,9 @@ func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName
 	// Hot path: Try live step state store first with permission check
 	if r.accessRepo != nil {
 		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
+		if err == nil && permCheck != nil && permCheck.RuntimeRole != "" && !permCheck.HasAccess {
+			return []*domain.StepStateInfo{}, nil
+		}
 		if err == nil && permCheck != nil && permCheck.HasAccess {
 			steps, err := r.stepStateRepo.GetStepsWithPermissionCheck(ctx, obj.ID, ownerID, companyID, permCheck, stepName, idempotencyKey, status)
 			if err == nil {
@@ -1586,6 +1629,9 @@ func (r *threadResolver) ValidationResults(ctx context.Context, obj *domain.Thre
 	// Hot path: Try live validation store first with permission check
 	if r.accessRepo != nil {
 		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
+		if err == nil && permCheck != nil && permCheck.RuntimeRole != "" && !permCheck.HasAccess {
+			return []*domain.ValidationResultInfo{}, nil
+		}
 		if err == nil && permCheck != nil && permCheck.HasAccess {
 			results, err := r.validationRepo.GetValidationResultsWithPermissionCheck(ctx, obj.ID, ownerID, permCheck, options)
 			if err == nil {

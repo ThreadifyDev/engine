@@ -3,6 +3,7 @@ import { Check } from 'lucide-react';
 import { api } from '~/lib/api';
 import { useServiceAccountRoles } from '~/hooks/useRoles';
 import { useServiceAccounts, useCreateServiceAccount, useToggleServiceAccount, useDeleteServiceAccount } from '~/hooks/useServiceAccounts';
+import { usePermissions } from '~/components/SessionProvider';
 
 const ROLE_COLORS: Record<string, string> = {
   standard_service: 'bg-blue-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
@@ -11,6 +12,10 @@ const ROLE_COLORS: Record<string, string> = {
 };
 
 export function ServiceAccountsTab() {
+  const { can } = usePermissions();
+  const canCreate = can('serviceaccount.create');
+  const canUpdate = can('serviceaccount.update');
+  const canDelete = can('serviceaccount.delete');
   // TanStack Query hooks
   const { roles, isLoading: rolesLoading } = useServiceAccountRoles();
   const { data: serviceAccounts = [], isLoading: accountsLoading, error: accountsError } = useServiceAccounts();
@@ -170,12 +175,14 @@ export function ServiceAccountsTab() {
           <p className="mb-6 text-sm text-stone-500">
             Create a service account to manage API access with specific roles
           </p>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-          >
-            Create Your First Service Account
-          </button>
+          {canCreate && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
+            >
+              Create Your First Service Account
+            </button>
+          )}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
@@ -207,15 +214,15 @@ export function ServiceAccountsTab() {
                     </div>
                   </td>
                   <td className="px-4 sm:px-6 py-4">
-                    <span className={`px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full border-2 ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
+                    <span className={`inline-flex items-center whitespace-nowrap px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full border-2 ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
                       {getRoleDisplayName(sa.role || 'standard_service')}
                     </span>
                   </td>
                   <td className="px-4 sm:px-6 py-4">
-                    <span className={`px-2 sm:px-3 py-1 text-xs font-medium rounded-full ${
+                    <span className={`inline-flex items-center whitespace-nowrap px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full ${
                       sa.is_active 
                         ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' 
-                        : 'bg-gray-100 text-gray-800'
+                        : 'bg-stone-100 text-ink ring-2 ring-inset ring-ink/30'
                     }`}>
                       {sa.is_active ? 'Active' : 'Inactive'}
                     </span>
@@ -234,18 +241,22 @@ export function ServiceAccountsTab() {
                       >
                         Permissions
                       </button>
-                      <button
-                        onClick={() => handleToggleActive(sa.id, sa.is_active)}
-                        className="rounded-lg border-2 border-ink px-3 py-1.5 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 shadow-sm press"
-                      >
-                        {sa.is_active ? 'Deactivate' : 'Activate'}
-                      </button>
-                      <button
-                        onClick={() => handleDelete(sa.id)}
-                        className="text-red-700 hover:text-red-800 font-medium transition-colors text-sm"
-                      >
-                        Delete
-                      </button>
+                      {canUpdate && (
+                        <button
+                          onClick={() => handleToggleActive(sa.id, sa.is_active)}
+                          className="rounded-lg border-2 border-ink px-3 py-1.5 text-sm font-extrabold text-ink transition-colors hover:bg-stone-50 shadow-sm press"
+                        >
+                          {sa.is_active ? 'Deactivate' : 'Activate'}
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          onClick={() => handleDelete(sa.id)}
+                          className="text-red-700 hover:text-red-800 font-medium transition-colors text-sm"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -256,7 +267,7 @@ export function ServiceAccountsTab() {
       )}
 
       {/* Create Modal */}
-      {showCreateModal && (
+      {showCreateModal && canCreate && (
         <div role="dialog" aria-modal="true" aria-label="Create service account" className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4">
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8">
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">Create Service Account</h2>

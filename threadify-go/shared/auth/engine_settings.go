@@ -21,10 +21,10 @@ type EngineSettings struct {
 
 // engineSettings reads the installation override on each request so changes apply across replicas.
 func (s *BrowserService) engineSettings(ctx context.Context, actor *TokenClaims, configured string) (EngineSettings, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "engine_settings.read") {
 		return EngineSettings{}, ErrUserDenied
 	}
-	result := EngineSettings{PublicURL: configured, ConfigPublicURL: configured, Source: "config", CanManage: userHasRole(actor, "admin"), Endpoints: map[string]string{}}
+	result := EngineSettings{PublicURL: configured, ConfigPublicURL: configured, Source: "config", CanManage: actorHasPermission(actor, "engine_settings.update"), Endpoints: map[string]string{}}
 	if configured == "" {
 		result.Source = "unset"
 	}
@@ -59,7 +59,7 @@ func (s *BrowserService) changeThreadRetention(ctx context.Context, actor *Token
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	if err = s.authorizePermission(ctx, tx, actor, "engine_settings.update"); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE companies SET thread_retention_days=$1,updated_at=NOW() WHERE id=$2`, days, actor.CompanyID)
@@ -86,7 +86,7 @@ func (s *BrowserService) changeEngineURL(ctx context.Context, actor *TokenClaims
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return err
 	}
-	if err = s.authorizeUserMutation(ctx, tx, actor); err != nil {
+	if err = s.authorizePermission(ctx, tx, actor, "engine_settings.update"); err != nil {
 		return err
 	}
 	if reset {
@@ -103,7 +103,7 @@ func (s *BrowserService) changeEngineURL(ctx context.Context, actor *TokenClaims
 // EngineSettingsHandler is mounted by the Engine inside browser CSRF and Registry authorization middleware.
 func (s *BrowserService) EngineSettingsHandler(configured string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/engine/settings" && r.URL.Path != "/v1/engine/settings/retention" {
+		if (r.URL.Path != "/v1/engine/settings" && r.URL.Path != "/v1/engine/settings/retention") || isReadMethod(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -141,8 +141,8 @@ func (s *BrowserService) EngineSettingsHandler(configured string, next http.Hand
 			browserJSON(w, 200, result)
 			return
 		}
+		// Reads are the engineSettings GraphQL query.
 		switch r.Method {
-		case http.MethodGet:
 		case http.MethodPut:
 			var body struct {
 				PublicURL string `json:"public_url"`

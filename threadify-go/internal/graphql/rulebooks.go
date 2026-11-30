@@ -35,13 +35,25 @@ func (r *Resolver) rulebookReader(ctx context.Context) (string, error) {
 	if r.rulebooks == nil {
 		return "", gqlerror.Errorf("Rulebooks aren't available on this engine")
 	}
+	if granted, _ := ctx.Value(sharedauth.CtxOAuthAccess).(bool); granted {
+		claims, _ := ctx.Value(sharedauth.CtxClaims).(*sharedauth.TokenClaims)
+		if claims == nil || !sharedauth.OAuthCanUse(ctx, claims, rulebookReadPermission) {
+			return "", gqlerror.Errorf("OAuth scope does not permit reading rulebooks")
+		}
+		return auth.CompanyID, nil
+	}
 	if r.rbac != nil {
 		roles, _ := ctx.Value(sharedauth.CtxRoles).([]string)
-		appRoles := r.rbac.GetRolesByLevel("app_level")
 		allowed := false
-		for _, name := range roles {
-			if role, ok := appRoles[name]; ok && r.rbac.CheckPermission(role.Permissions, rulebookReadPermission) {
-				allowed = true
+		for _, level := range []string{"app_level", "api_level"} {
+			levelRoles := r.rbac.GetRolesByLevel(level)
+			for _, name := range roles {
+				if role, ok := levelRoles[name]; ok && r.rbac.CheckPermission(role.Permissions, rulebookReadPermission) {
+					allowed = true
+					break
+				}
+			}
+			if allowed {
 				break
 			}
 		}

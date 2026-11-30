@@ -13,6 +13,7 @@ import {
   type CodeRule, type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
 } from '~/components/contracts/rulebook';
 import { actorIds, actorName, importedVersion, versionTab, type VersionTab } from '~/components/contracts/results';
+import { usePermissions } from '~/components/SessionProvider';
 
 /** What the version view needs to show a rulebook's status, imports and reach. */
 export type LifecycleProps = { name: string; info?: RulebookVersionsInfo; onChanged: () => Promise<void> };
@@ -185,6 +186,8 @@ function VersionTabs({ current }: { current: VersionTab }) {
 
 /** One version of a code rulebook: its rules, code, and lifecycle controls. */
 export default function RulebookVersionView({ id, version, lifecycle }: { id: string; version: number; lifecycle?: LifecycleProps }) {
+  const { can } = usePermissions();
+  const canReadMappings = can('action_mappings.read');
   const [actionLinksOpen, setActionLinksOpen] = useState(false);
   const { data: versionData, isLoading, error } = useQuery({
     queryKey: ['contract', id, 'version', version],
@@ -222,7 +225,7 @@ export default function RulebookVersionView({ id, version, lifecycle }: { id: st
       <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-stone-600">
         <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5"><CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Uploaded {displayDate(versionData?.createdAt)}{uploadedBy && <> by <span className="font-medium text-stone-800">{uploadedBy}</span></>}</span>
         <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5">Code rulebook</span>
-        {versionData?.contractName && (
+        {canReadMappings && versionData?.contractName && (
           <button type="button" onClick={() => setActionLinksOpen(true)} className="ml-auto inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark press">
             <MousePointerClick className="h-4 w-4" /> Input config
           </button>

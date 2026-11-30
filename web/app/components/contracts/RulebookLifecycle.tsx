@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowDownToLine, ArrowUpFromLine, CircleDot, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { api } from '~/lib/api';
+import { usePermissions } from '~/components/SessionProvider';
 import {
   defaultVersion, displayDate, displayStatus, nextStatuses, originLabel, reachSummary, rulebookLink, statusLabel,
   type DisplayStatus, type RulebookVersion, type RulebookVersionsInfo, type VersionStatus,
@@ -37,12 +38,14 @@ function StatusCard({ id, name, version, versionData, info, onChanged, published
   id: string; name: string; version: number; versionData: RulebookVersion; info?: RulebookVersionsInfo; onChanged: () => Promise<void>;
   publishedBy?: string | null;
 }) {
+  const { can } = usePermissions();
+  const canTransition = can('contract.update.*');
   const [confirming, setConfirming] = useState<VersionStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const status = displayStatus(version, versionData.status, info);
   const current = defaultVersion(info);
-  const actions = info ? nextStatuses(status) : [];
+  const actions = info && canTransition ? nextStatuses(status) : [];
 
   const apply = async (target: VersionStatus) => {
     setBusy(true);

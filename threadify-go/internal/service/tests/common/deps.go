@@ -22,7 +22,6 @@ type MockedDependencies struct {
 	StepStateRepo *enginemocks.MockStepStateRepository
 	ThreadRepo    *enginemocks.MockThreadRepository
 	ActivityRepo  *enginemocks.MockActivityRepository
-	BillingRepo   *enginemocks.MockBillingRepository
 
 	CacheManager *enginemocks.MockCacheManager
 
@@ -43,7 +42,6 @@ func NewMockDeps(t *testing.T) *MockedDependencies {
 		StepStateRepo: enginemocks.NewMockStepStateRepository(ctrl),
 		ThreadRepo:    enginemocks.NewMockThreadRepository(ctrl),
 		ActivityRepo:  enginemocks.NewMockActivityRepository(ctrl),
-		BillingRepo:   enginemocks.NewMockBillingRepository(ctrl),
 
 		CacheManager: enginemocks.NewMockCacheManager(ctrl),
 

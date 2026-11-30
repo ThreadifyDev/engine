@@ -53,11 +53,6 @@ export function displayDate(value?: string) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-/** Code rulebook versions store `{ format: "code", rules }` as their graph. */
-export function isCodeRulebook(version: VersionData): boolean {
-  return version?.sourceFormat === 'code' || version?.graph?.format === 'code';
-}
-
 export function codeRules(version: VersionData): CodeRule[] {
   return Array.isArray(version?.graph?.rules) ? version!.graph!.rules! : [];
 }

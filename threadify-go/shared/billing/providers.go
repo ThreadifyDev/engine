@@ -86,8 +86,6 @@ func (p *NoOpBillingProvider) CreateCheckoutSession(_ domain.CheckoutSessionPara
 	return "", ErrCheckoutUnavailable
 }
 
-func (p *NoOpBillingProvider) CancelSubscription(_ string) error { return nil }
-
 const (
 	stripeSignatureHeader           = "Stripe-Signature"
 	stripeEventInvoicePaid          = "invoice.paid"

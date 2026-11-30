@@ -21,6 +21,7 @@ interface ProfileTypeModalProps {
   onSaved?: (type: EntityProfileType) => void;
   onDraftChange?: (draft: Partial<EntityProfileType>, dirty: boolean) => void;
   metricOverride?: EntityTypeMetric[] | null;
+  readOnly?: boolean;
 }
 
 export function ProfileTypeModal({
@@ -31,7 +32,7 @@ export function ProfileTypeModal({
   metricsTemplates,
   onRefresh,
   persistedTypes = [],
-  embedded = false, onSaved, onDraftChange, metricOverride,
+  embedded = false, onSaved, onDraftChange, metricOverride, readOnly = false,
 }: ProfileTypeModalProps) {
   const navigate = useNavigate();
   const { isEnabled: agentEnabled } = useAgent();
@@ -417,6 +418,7 @@ export function ProfileTypeModal({
             <p className="mt-2 text-xs text-stone-500">Optional. Customize the overview now or later from the profile type definition.</p>
           </div>}
           </div>
+          {!readOnly && (
           <div className="flex shrink-0 justify-end gap-3 border-t border-stone-100 bg-stone-50/70 px-6 py-4">
             <button
               type="button"
@@ -442,6 +444,7 @@ export function ProfileTypeModal({
               ) : embedded ? 'Save data & metrics' : mode === 'edit' ? 'Save Changes' : 'Create Profile Type'}
             </button>
           </div>
+          )}
         </form>
       </div>
   );

@@ -5,9 +5,15 @@ import { apiKeyExpiryParams, availableServiceAccounts, defaultServiceAccountSele
 import { useServiceAccountRoles } from '~/hooks/useRoles';
 import Alert, { isCreditError } from '~/components/Alert';
 import { useNavigate } from 'react-router';
+import { usePermissions } from '~/components/SessionProvider';
 
 export function APIKeysTab() {
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canCreateKey = can('apikey.create');
+  const canDeleteKey = can('apikey.delete');
+  const canReadServiceAccounts = can('serviceaccount.read');
+  const canCreateServiceAccount = can('serviceaccount.create');
   const { roles, isLoading: rolesLoading } = useServiceAccountRoles();
   const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,13 +43,19 @@ export function APIKeysTab() {
 
   useEffect(() => {
     fetchAPIKeys();
-    fetchServiceAccounts();
+    if (canReadServiceAccounts) {
+      fetchServiceAccounts();
+    } else {
+      setServiceAccountsLoading(false);
+    }
 
     // Listen for create button click from parent
-    const handleCreate = () => openCreateModal();
+    const handleCreate = () => {
+      if (canCreateKey) openCreateModal();
+    };
     window.addEventListener('create-api-key', handleCreate);
     return () => window.removeEventListener('create-api-key', handleCreate);
-  }, []);
+  }, [canCreateKey, canReadServiceAccounts]);
 
   const fetchServiceAccounts = async () => {
     setServiceAccountsLoading(true);
@@ -53,7 +65,7 @@ export function APIKeysTab() {
       const accounts = response.service_accounts || [];
       const defaultSelection = defaultServiceAccountSelection(accounts);
       setServiceAccounts(accounts);
-      setCreateServiceAccount(defaultSelection.createNew);
+      setCreateServiceAccount(canCreateServiceAccount && defaultSelection.createNew);
       setSelectedServiceAccountId(defaultSelection.selectedId);
     } catch (err) {
       console.error('Failed to load service accounts:', err);
@@ -182,12 +194,14 @@ export function APIKeysTab() {
           <p className="mb-6 text-sm text-stone-500">
             Create your first API key to start using the Threadify API
           </p>
-          <button
-            onClick={openCreateModal}
-            className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-          >
-            Create Your First API Key
-          </button>
+          {canCreateKey && (
+            <button
+              onClick={openCreateModal}
+              className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
+            >
+              Create Your First API Key
+            </button>
+          )}
         </div>
       ) : (
         <div className="max-w-full overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
@@ -200,7 +214,7 @@ export function APIKeysTab() {
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Last Used</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Expires</th>
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Created</th>
-                <th className="px-6 py-3 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Actions</th>
+                {canDeleteKey && <th className="px-6 py-3 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -229,14 +243,16 @@ export function APIKeysTab() {
                   <td className="px-6 py-4 text-sm text-gray-600">
                     {formatDate(key.created_at)}
                   </td>
-                  <td className="px-6 py-4 text-right">
-                    <button
-                      onClick={() => handleRevokeKey(key.id, key.name)}
-                      className="text-red-700 hover:text-red-800 font-medium transition-colors text-sm"
-                    >
-                      Revoke
-                    </button>
-                  </td>
+                  {canDeleteKey && (
+                    <td className="px-6 py-4 text-right">
+                      <button
+                        onClick={() => handleRevokeKey(key.id, key.name)}
+                        className="text-red-700 hover:text-red-800 font-medium transition-colors text-sm"
+                      >
+                        Revoke
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -245,7 +261,7 @@ export function APIKeysTab() {
       )}
 
       {/* Create Modal */}
-      {showCreateModal && (
+      {showCreateModal && canCreateKey && (
         <div role="dialog" aria-modal="true" aria-label="Create API key" className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4">
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8">
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">
@@ -333,19 +349,21 @@ export function APIKeysTab() {
                 <div className="mb-4 p-4 border-2 border-ink rounded bg-gray-50">
                   {serviceAccountsLoading && <p className="mb-3 text-sm text-gray-600">Loading service accounts...</p>}
                   {serviceAccountsError && <div className="mb-3 text-sm text-red-700">{serviceAccountsError} <button type="button" className="underline" onClick={fetchServiceAccounts}>Retry</button></div>}
-                  <div className="flex items-center mb-3">
-                    <input
-                      type="checkbox"
-                      id="createServiceAccount"
-                      checked={createServiceAccount}
-                      onChange={(e) => setCreateServiceAccount(e.target.checked)}
-                      disabled={serviceAccountsLoading || !!serviceAccountsError || activeServiceAccounts.length === 0}
-                      className="w-4 h-4 text-black border-gray-300 rounded focus:ring-cloud-dark"
-                    />
-                    <label htmlFor="createServiceAccount" className="ml-2 text-sm font-medium text-gray-700">
-                      Create new service account
-                    </label>
-                  </div>
+                  {canCreateServiceAccount && (
+                    <div className="flex items-center mb-3">
+                      <input
+                        type="checkbox"
+                        id="createServiceAccount"
+                        checked={createServiceAccount}
+                        onChange={(e) => setCreateServiceAccount(e.target.checked)}
+                        disabled={serviceAccountsLoading || !!serviceAccountsError || activeServiceAccounts.length === 0}
+                        className="w-4 h-4 text-black border-gray-300 rounded focus:ring-cloud-dark"
+                      />
+                      <label htmlFor="createServiceAccount" className="ml-2 text-sm font-medium text-gray-700">
+                        Create new service account
+                      </label>
+                    </div>
+                  )}
                   <p className="text-xs text-gray-600 mb-3">
                     Service accounts provide role-based access control for your API keys
                   </p>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type EngineUser } from '~/lib/api';
 import { Copy, Mail, Users } from 'lucide-react';
+import { usePermissions } from '~/components/SessionProvider';
 
 const roles = ['admin', 'member', 'viewer'];
 const errorMessages: Record<string, string> = {
@@ -12,6 +13,11 @@ const errorMessages: Record<string, string> = {
 
 /** Settings → Team. The Engine owns invitations and user states; verified Registry sign-in activates an invitation. */
 export function TeamTab() {
+  const { can } = usePermissions();
+  const canInvite = can('member.invite');
+  const canUpdate = can('member.update');
+  const canDelete = can('member.delete');
+  const hasRowActions = canUpdate || canDelete;
   const [users, setUsers] = useState<EngineUser[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [loginUrl, setLoginUrl] = useState('');
@@ -62,7 +68,7 @@ export function TeamTab() {
     active: 'bg-emerald-200 text-ink ring-ink ring-2 ring-inset',
     invited: 'bg-amber-200 text-ink ring-ink ring-2 ring-inset',
     suspended: 'bg-red-200 text-ink ring-ink ring-2 ring-inset',
-    archived: 'bg-stone-100 text-stone-600 ring-stone-200',
+    archived: 'bg-stone-100 text-stone-600 ring-2 ring-inset ring-ink/30',
   };
 
   return (
@@ -71,7 +77,7 @@ export function TeamTab() {
         {error && <p role="alert" className="rounded-xl border-2 border-ink bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
         {notice && <p role="status" className="rounded-xl border-2 border-ink bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-        {canManage && (
+        {canInvite && canManage && (
           <section className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
             <div className="border-b border-stone-100 px-6 py-5">
               <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-emerald-700" /><h2 className="text-lg font-semibold tracking-tight text-stone-900">Invite a teammate</h2></div>
@@ -101,11 +107,11 @@ export function TeamTab() {
             <label className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-stone-500">Status<select aria-label="User status filter" value={filter} onChange={e => setFilter(e.target.value)} className="rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-normal capitalize text-stone-700 outline-none focus:border-ink">{['all', 'invited', 'active', 'suspended', 'archived'].map(status => <option key={status} value={status}>{status === 'all' ? 'All statuses' : status}</option>)}</select></label>
           </div>
           {loading ? <p role="status" className="px-6 py-12 text-center text-sm text-stone-500">Loading members…</p> : error ? <p className="px-6 py-10 text-center text-sm text-stone-500">Members could not be loaded.</p> : shown.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm"><Users className="h-6 w-6 text-emerald-700" /></div><p className="font-medium text-stone-900">No members in this view</p><p className="mt-1 text-sm text-stone-500">Try another status or invite a teammate.</p></div> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{['Member', 'Role', 'Status', 'Actions'].map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => <tr key={user.id} className="hover:bg-stone-50/70">
+            <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{(hasRowActions && canManage ? ['Member', 'Role', 'Status', 'Actions'] : ['Member', 'Role', 'Status']).map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => <tr key={user.id} className="hover:bg-stone-50/70">
               <td className="px-6 py-4"><div className="font-medium text-stone-900">{user.full_name || user.email}</div><div className="mt-0.5 text-xs text-stone-500">{user.email}</div></td>
-              <td className="px-6 py-4">{canManage && user.status !== 'archived' ? <select aria-label={`Role for ${user.email}`} disabled={busy} value={user.roles[0] || ''} onChange={e => change(user, { role: e.target.value })} className="rounded-lg border-2 border-ink bg-white px-2.5 py-2 text-sm capitalize text-stone-700 outline-none focus:border-ink disabled:opacity-50">{roles.map(role => <option key={role}>{role}</option>)}</select> : <span className="capitalize text-stone-600">{user.roles.join(', ')}</span>}</td>
-              <td className="px-6 py-4"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ring-1 ring-inset ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
-              <td className="px-6 py-4">{canManage && user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}<button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button></div>}</td>
+              <td className="px-6 py-4">{canUpdate && canManage && user.status !== 'archived' ? <select aria-label={`Role for ${user.email}`} disabled={busy} value={user.roles[0] || ''} onChange={e => change(user, { role: e.target.value })} className="rounded-lg border-2 border-ink bg-white px-2.5 py-2 text-sm capitalize text-stone-700 outline-none focus:border-ink disabled:opacity-50">{roles.map(role => <option key={role}>{role}</option>)}</select> : <span className="capitalize text-stone-600">{user.roles.join(', ')}</span>}</td>
+              <td className="px-6 py-4"><span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold capitalize ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
+              {hasRowActions && canManage && <td className="px-6 py-4">{user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{canUpdate && user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{canUpdate && user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}{canDelete && <button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button>}</div>}</td>}
             </tr>)}</tbody></table></div>
           )}
         </section>

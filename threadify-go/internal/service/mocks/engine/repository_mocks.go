@@ -7,7 +7,6 @@ package enginemocks
 import (
 	context "context"
 	reflect "reflect"
-	domain0 "threadify-go/shared/domain"
 	time "time"
 
 	gomock "github.com/golang/mock/gomock"
@@ -361,128 +360,6 @@ func (m *MockActorRepository) ResolveActors(ctx context.Context, ids []string) (
 func (mr *MockActorRepositoryMockRecorder) ResolveActors(ctx, ids interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResolveActors", reflect.TypeOf((*MockActorRepository)(nil).ResolveActors), ctx, ids)
-}
-
-// MockBillingRepository is a mock of BillingRepository interface.
-type MockBillingRepository struct {
-	ctrl     *gomock.Controller
-	recorder *MockBillingRepositoryMockRecorder
-}
-
-// MockBillingRepositoryMockRecorder is the mock recorder for MockBillingRepository.
-type MockBillingRepositoryMockRecorder struct {
-	mock *MockBillingRepository
-}
-
-// NewMockBillingRepository creates a new mock instance.
-func NewMockBillingRepository(ctrl *gomock.Controller) *MockBillingRepository {
-	mock := &MockBillingRepository{ctrl: ctrl}
-	mock.recorder = &MockBillingRepositoryMockRecorder{mock}
-	return mock
-}
-
-// EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockBillingRepository) EXPECT() *MockBillingRepositoryMockRecorder {
-	return m.recorder
-}
-
-// CreateSnapshot mocks base method.
-func (m *MockBillingRepository) CreateSnapshot(ctx context.Context, snapshot *domain0.BillingSnapshot) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateSnapshot", ctx, snapshot)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateSnapshot indicates an expected call of CreateSnapshot.
-func (mr *MockBillingRepositoryMockRecorder) CreateSnapshot(ctx, snapshot interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSnapshot", reflect.TypeOf((*MockBillingRepository)(nil).CreateSnapshot), ctx, snapshot)
-}
-
-// FindSnapshotByInvoiceID mocks base method.
-func (m *MockBillingRepository) FindSnapshotByInvoiceID(ctx context.Context, externalInvoiceID string) (*domain0.BillingSnapshot, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindSnapshotByInvoiceID", ctx, externalInvoiceID)
-	ret0, _ := ret[0].(*domain0.BillingSnapshot)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FindSnapshotByInvoiceID indicates an expected call of FindSnapshotByInvoiceID.
-func (mr *MockBillingRepositoryMockRecorder) FindSnapshotByInvoiceID(ctx, externalInvoiceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindSnapshotByInvoiceID", reflect.TypeOf((*MockBillingRepository)(nil).FindSnapshotByInvoiceID), ctx, externalInvoiceID)
-}
-
-// MarkSnapshotFailedByInvoiceID mocks base method.
-func (m *MockBillingRepository) MarkSnapshotFailedByInvoiceID(ctx context.Context, externalInvoiceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarkSnapshotFailedByInvoiceID", ctx, externalInvoiceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// MarkSnapshotFailedByInvoiceID indicates an expected call of MarkSnapshotFailedByInvoiceID.
-func (mr *MockBillingRepositoryMockRecorder) MarkSnapshotFailedByInvoiceID(ctx, externalInvoiceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkSnapshotFailedByInvoiceID", reflect.TypeOf((*MockBillingRepository)(nil).MarkSnapshotFailedByInvoiceID), ctx, externalInvoiceID)
-}
-
-// MarkSnapshotPaidByID mocks base method.
-func (m *MockBillingRepository) MarkSnapshotPaidByID(ctx context.Context, snapshotID, externalInvoiceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarkSnapshotPaidByID", ctx, snapshotID, externalInvoiceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// MarkSnapshotPaidByID indicates an expected call of MarkSnapshotPaidByID.
-func (mr *MockBillingRepositoryMockRecorder) MarkSnapshotPaidByID(ctx, snapshotID, externalInvoiceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkSnapshotPaidByID", reflect.TypeOf((*MockBillingRepository)(nil).MarkSnapshotPaidByID), ctx, snapshotID, externalInvoiceID)
-}
-
-// MarkSnapshotPaidByInvoiceID mocks base method.
-func (m *MockBillingRepository) MarkSnapshotPaidByInvoiceID(ctx context.Context, externalInvoiceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarkSnapshotPaidByInvoiceID", ctx, externalInvoiceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// MarkSnapshotPaidByInvoiceID indicates an expected call of MarkSnapshotPaidByInvoiceID.
-func (mr *MockBillingRepositoryMockRecorder) MarkSnapshotPaidByInvoiceID(ctx, externalInvoiceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkSnapshotPaidByInvoiceID", reflect.TypeOf((*MockBillingRepository)(nil).MarkSnapshotPaidByInvoiceID), ctx, externalInvoiceID)
-}
-
-// UpdateSnapshotInvoiceID mocks base method.
-func (m *MockBillingRepository) UpdateSnapshotInvoiceID(ctx context.Context, snapshotID, invoiceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateSnapshotInvoiceID", ctx, snapshotID, invoiceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateSnapshotInvoiceID indicates an expected call of UpdateSnapshotInvoiceID.
-func (mr *MockBillingRepositoryMockRecorder) UpdateSnapshotInvoiceID(ctx, snapshotID, invoiceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSnapshotInvoiceID", reflect.TypeOf((*MockBillingRepository)(nil).UpdateSnapshotInvoiceID), ctx, snapshotID, invoiceID)
-}
-
-// UpdateSnapshotPaymentStatus mocks base method.
-func (m *MockBillingRepository) UpdateSnapshotPaymentStatus(ctx context.Context, snapshotID string, status domain0.PaymentStatus) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateSnapshotPaymentStatus", ctx, snapshotID, status)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateSnapshotPaymentStatus indicates an expected call of UpdateSnapshotPaymentStatus.
-func (mr *MockBillingRepositoryMockRecorder) UpdateSnapshotPaymentStatus(ctx, snapshotID, status interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSnapshotPaymentStatus", reflect.TypeOf((*MockBillingRepository)(nil).UpdateSnapshotPaymentStatus), ctx, snapshotID, status)
 }
 
 // MockThreadRepository is a mock of ThreadRepository interface.

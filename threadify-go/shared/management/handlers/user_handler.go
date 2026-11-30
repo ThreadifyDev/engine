@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	sharedauth "threadify-go/shared/auth"
@@ -9,6 +10,7 @@ import (
 	"threadify-go/shared/management/dto"
 	"threadify-go/shared/management/ports"
 	"threadify-go/shared/management/validation"
+	"threadify-go/shared/rbac"
 
 	"errors"
 
@@ -25,24 +27,19 @@ func NewUserHandler(userService ports.UserService) *UserHandler {
 	}
 }
 
-func (h *UserHandler) GetProfile(c *gin.Context) {
-	userCtx := getUserAndCompanyID(c)
-	if userCtx == nil {
-		return
+// Profile is the userProfile GraphQL query for a person.
+func (h *UserHandler) Profile(ctx context.Context, userID, companyID string, minimal bool) (any, error) {
+	if userID == "" || companyID == "" {
+		return nil, readError(http.StatusUnauthorized, "Unauthorized")
 	}
-
-	result, err := h.userService.GetProfile(c.Request.Context(), userCtx.UserID, userCtx.CompanyID)
+	result, err := h.userService.GetProfile(ctx, userID, companyID)
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
+			return nil, readError(de.Code, de.Message)
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
+		return nil, readError(http.StatusInternalServerError, "An internal error occurred.")
 	}
-
-	minimal := c.Query("minimal") == "true"
-	c.JSON(http.StatusOK, mapUserProfileToDTO(result, minimal))
+	return mapUserProfileToDTO(result, minimal), nil
 }
 
 func (h *UserHandler) UpdateProfile(c *gin.Context) {
@@ -73,14 +70,9 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	if req.Industry != "" || req.CompanySize != "" || req.UseCase != "" || req.ThreadRetentionDays != nil {
 		raw, _ := c.Get(sharedauth.CtxRoles)
 		roles, _ := raw.([]string)
-		admin := false
-		for _, role := range roles {
-			if role == "admin" {
-				admin = true
-			}
-		}
-		if !admin {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Company settings require an administrator"})
+		loader := rbac.DefaultEmbeddedLoader()
+		if loader == nil || !loader.HasPermission(roles, "company.update") {
+			c.JSON(http.StatusForbidden, gin.H{"error": "Insufficient permissions", "required": "company.update"})
 			return
 		}
 	}
@@ -129,37 +121,6 @@ func (h *UserHandler) MarkInstrumentationDone(c *gin.Context) {
 	})
 }
 
-func (h *UserHandler) ListTeamMembers(c *gin.Context) {
-	userCtx := getUserAndCompanyID(c)
-	if userCtx == nil {
-		return
-	}
-
-	members, err := h.userService.ListTeamMembers(c.Request.Context(), userCtx.CompanyID)
-	if err != nil {
-		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to retrieve team members"})
-		return
-	}
-
-	dtos := make([]*dto.TeamMember, len(members))
-	for i, m := range members {
-		dtos[i] = &dto.TeamMember{
-			ID:        m.ID,
-			Email:     m.Email,
-			FullName:  stringPtrToString(m.FullName),
-			JobRole:   stringPtrToString(m.JobRole),
-			Role:      m.Role,
-			CreatedAt: m.CreatedAt,
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"members": dtos})
-}
-
 func mapUserProfileToDTO(result *domain.UserProfile, minimal bool) gin.H {
 	user := mapUserToDTO(result.User)
 	company := result.Company
@@ -202,30 +163,6 @@ func mapUserToDTO(user *domain.User) *dto.User {
 		FirstInstrumentationDone: user.FirstInstrumentationDone,
 		LastLoginAt:              user.LastLoginAt,
 	}
-}
-
-func (h *UserHandler) RemoveTeamMember(c *gin.Context) {
-	userCtx := getUserAndCompanyID(c)
-	if userCtx == nil {
-		return
-	}
-
-	targetUserID := c.Param("id")
-	if targetUserID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "User ID is required"})
-		return
-	}
-
-	if err := h.userService.RemoveTeamMember(c.Request.Context(), userCtx.UserID, userCtx.CompanyID, targetUserID); err != nil {
-		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Member removed successfully"})
 }
 
 func stringPtrToString(s *string) string {

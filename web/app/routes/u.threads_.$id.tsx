@@ -1,37 +1,16 @@
 import { TabBar } from '~/components/TabBar';
-import { useParams, useNavigate } from 'react-router';
+import { useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { graphqlClient, type Thread, type StepStateInfo, type ValidationResultInfo, type StepHistory, type ThreadNotification, type NotificationSummary } from '~/lib/graphql';
+import { graphqlClient, type Thread, type StepStateInfo, type ThreadNotification } from '~/lib/graphql';
 import { getConfig } from '~/config.client';
 
-import { formatDistanceToNow } from 'date-fns';
 import {
-  CheckCircle2,
-  XCircle,
-  Clock,
   AlertTriangle,
-  Calendar,
-  Hash,
-  Code,
   ChevronRight,
   Users,
-  Filter,
-  ChevronDown,
-  ChevronUp,
-  Building2,
-  User,
-  ExternalLink,
-  Copy,
-  Check,
-  Loader2,
-  Shield,
-  ShieldAlert,
-  Info,
-  X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import AppLayout from '~/components/AppLayout';
-import ThreadTimelineView from '~/components/ThreadTimelineView';
 import GanttTimelineView from '~/components/GanttTimelineView';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
@@ -40,30 +19,14 @@ import { ValidationResultsView } from '~/components/thread/ValidationResultsView
 import { ParticipantsView } from '~/components/thread/ParticipantsView';
 import { StepHistoryContent } from '~/components/thread/StepHistoryContent';
 import { SubStateSidebar } from '~/components/thread/SubStateSidebar';
-import { CompactStepTimeline } from '~/components/thread/StepTimeline';
 import { StepValidationResultsView } from '~/components/thread/StepValidationResultsView';
 import { NotificationDetailView } from '~/components/thread/NotificationDetailView';
 
 type TabType = 'timeline' | 'gantt';
 type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' | 'step-violations' | null;
 
-// Helper function to calculate execution time from startedAt and finishedAt
-function calculateExecutionTime(startedAt?: string, finishedAt?: string): string | null {
-  if (!startedAt || !finishedAt) return null;
-  
-  const start = new Date(startedAt).getTime();
-  const end = new Date(finishedAt).getTime();
-  const durationMs = end - start;
-  
-  if (durationMs < 0) return null;
-  if (durationMs < 1000) return `${durationMs}ms`;
-  if (durationMs < 60000) return `${(durationMs / 1000).toFixed(2)}s`;
-  return `${(durationMs / 60000).toFixed(2)}m`;
-}
-
 export default function ThreadDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [liveConnected, setLiveConnected] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('timeline');
