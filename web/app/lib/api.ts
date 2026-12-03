@@ -66,16 +66,19 @@ export interface User {
 }
 
 export interface CreditAccountDTO {
-  id: string;
-  company_id: string;
-  billing_cycle_start: string;
-  balance_millicents: number;
-  min_balance_millicents: number;
+  id?: string;
+  company_id?: string;
+  billing_cycle_start?: string;
+  balance_millicents?: number;
+  // Registry wallets expose availability and the prepaid AI balance.
+  available?: boolean;
+  credit_balance_millicents?: number;
+  min_balance_millicents?: number;
   max_monthly_charge_millicents: number;
-  auto_topup_millicents: number;
+  auto_topup_millicents?: number;
   monthly_charged_millicents: number;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface PlanDTO {

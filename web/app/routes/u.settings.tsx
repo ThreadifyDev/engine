@@ -119,7 +119,7 @@ export default function Settings() {
 
   const loadBillingInfo = async () => {
     try {
-      if (searchParams.get('topup') === 'return') {
+      if (searchParams.get('topup') === 'return' && can('company.update')) {
         await api.syncCredits().catch(() => undefined);
       }
       const response = await api.getBillingInfo();
@@ -279,6 +279,7 @@ export default function Settings() {
         {effectiveTab === 'billing' && (
           <BillingTab
             billingInfo={billingInfo}
+            canManage={can('company.update')}
             loading={loading}
             onTopUp={handleTopUp}
             onUpdateMonthlyLimit={handleUpdateMonthlyLimit}

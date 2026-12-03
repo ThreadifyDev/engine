@@ -9,11 +9,21 @@ const output = await build({
   stdin: {
     contents: `import React from 'react';
       import { renderToStaticMarkup } from 'react-dom/server';
+      import { MemoryRouter } from 'react-router';
+      import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+      import { SessionProvider } from './app/components/SessionProvider';
       import { AgentStateContext } from './app/components/agent/agent-context';
       import AgentToggleButton from './app/components/agent/AgentToggleButton';
       import AgentSidebar from './app/components/agent/AgentSidebar';
       export * from './app/components/agent/agent-status';
-      export const render = (state, sidebar = false) => renderToStaticMarkup(React.createElement(AgentStateContext.Provider, { value: state }, React.createElement(sidebar ? AgentSidebar : AgentToggleButton, { isCompact: false })));`,
+      export * from './app/components/agent/agent-error';
+      export const render = (state, sidebar = false, permissions = []) => {
+        const client = new QueryClient();
+        client.setQueryData(['auth-session'], { authenticated: true, user: { permissions } });
+        return renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/rulebooks'] },
+          React.createElement(QueryClientProvider, { client }, React.createElement(SessionProvider, null,
+            React.createElement(AgentStateContext.Provider, { value: state }, React.createElement(sidebar ? AgentSidebar : AgentToggleButton, { isCompact: false }))))));
+      };`,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   bundle: true, write: false, format: 'cjs', packages: 'external', platform: 'node', jsx: 'automatic',
@@ -21,12 +31,39 @@ const output = await build({
 const compiled = { exports: {} };
 const require = createRequire(import.meta.url);
 new Function('require', 'module', 'exports', output.outputFiles[0].text)(name => name === 'react-markdown' ? { __esModule: true, default: ReactMarkdown } : require(name), compiled, compiled.exports);
-const { render, disabledAgent, parseAgentStatus, fetchAgentStatus, unavailableAgent, agentPollInterval } = compiled.exports;
+const { render, disabledAgent, parseAgentStatus, fetchAgentStatus, unavailableAgent, agentPollInterval, agentError } = compiled.exports;
 const state = status => ({
   isEnabled: status.enabled, agentStatus: status, isSupported: true, isOpen: false,
   context: { title: 'Contracts' }, messages: [], composer: 'Help me write a contract', includeContext: true,
 });
 const configured = status => ({ enabled: true, status, mode: 'local' });
+
+const creditFailure = 'litellm.APIError: APIError: OpenAIException - Insufficient Fused AI credits. Top up your credit balance to continue.';
+
+test('credit failures explain the required recovery without recommending an immediate retry', () => {
+  const failure = agentError(new Error(creditFailure));
+  assert.match(failure.message, /Not enough Fused AI credits/);
+  assert.doesNotMatch(failure.message, /litellm|APIError|OpenAIException/);
+  assert.match(failure.reply, /conversation and draft are still here/);
+  assert.doesNotMatch(failure.reply, /try again/i);
+  assert.equal(agentError(new Error('Network unavailable')).message, 'Network unavailable');
+});
+
+test('the credit alert offers Billing only to callers who can view it', () => {
+  for (const error of [creditFailure, agentError(new Error(creditFailure)).message]) {
+    const current = { ...state(configured('ready')), error, messages: [{ id: 'one', role: 'user', text: 'Keep this request' }] };
+    const reader = render(current, true);
+    assert.match(reader, /Ask a workspace administrator to add credits/);
+    assert.doesNotMatch(reader, /Go to Billing|litellm|OpenAIException/);
+    for (const permission of ['engine_settings.read', 'company.update']) {
+      const admin = render(current, true, [permission]);
+      assert.match(admin, /Go to Billing/);
+      assert.match(admin, /Keep this request/);
+      assert.match(admin, /role="alert"/);
+      assert.doesNotMatch(admin, /litellm|OpenAIException/);
+    }
+  }
+});
 
 test('agent launcher stays hidden until explicitly enabled, including supported pages', () => {
   assert.equal(render(state(disabledAgent)), '');

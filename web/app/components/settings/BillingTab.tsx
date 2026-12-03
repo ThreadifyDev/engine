@@ -1,20 +1,37 @@
 import { useState, useEffect } from 'react';
 import { GetCurrentPlanResponse } from '~/lib/api';
+import Alert from '~/components/Alert';
 
 interface BillingTabProps {
   billingInfo: GetCurrentPlanResponse | null;
+  canManage: boolean;
   loading: boolean;
   onTopUp: (amount: number) => void;
   onUpdateMonthlyLimit: (limit: string) => void;
 }
 
-export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit }: BillingTabProps) {
+export function BillingTab(props: BillingTabProps) {
+  const { billingInfo } = props;
+  if (!billingInfo) return <p role="status" className="text-sm text-stone-500">Billing information is not available yet.</p>;
+  if (billingInfo.billing_source !== 'registry') return <CreditControls {...props} />;
+
+  const wallet = billingInfo.credit_account;
+  return <div className="space-y-6">
+    {wallet?.available && Number.isFinite(wallet.credit_balance_millicents)
+      ? <CreditControls {...props} />
+      : <Alert type="info" message="AI credit balance is unavailable. Check your account in Fused Registry." />}
+    <RegistryAllowances billingInfo={billingInfo} />
+  </div>;
+}
+
+function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMonthlyLimit }: BillingTabProps) {
   const [topUpAmount, setTopUpAmount] = useState(10);
   const [customAmount, setCustomAmount] = useState('');
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [maxMonthlyLimit, setMaxMonthlyLimit] = useState('');
 
   const creditAccount = billingInfo?.credit_account;
+  const isRegistry = billingInfo?.billing_source === 'registry';
 
   // Initialize maxMonthlyLimit with current value when billingInfo loads
   useEffect(() => {
@@ -34,6 +51,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
   };
 
   const handleTopUp = () => {
+    if (!canManage || loading) return;
     const amount = showCustomInput ? parseFloat(customAmount) : topUpAmount;
     if (!isNaN(amount) && amount > 0) {
       onTopUp(amount);
@@ -41,6 +59,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
   };
 
   const handleUpdateLimit = () => {
+    if (!canManage || loading) return;
     onUpdateMonthlyLimit(maxMonthlyLimit);
     setMaxMonthlyLimit('');
   };
@@ -71,11 +90,6 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
     ? 'bg-yellow-500'
     : 'bg-emerald-500';
 
-  // Licensed deployments show the live allowance instead of obsolete credit controls.
-  if (billingInfo?.billing_source === 'registry') {
-    return <RegistryAllowances billingInfo={billingInfo} />;
-  }
-
   return (
     <div key="billing-tab" className="max-w-6xl">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -85,9 +99,9 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
           <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-8">
             <div className="flex items-center justify-between mb-6">
               <div>
-                <h3 className="text-sm font-medium text-gray-500 mb-1">Current Balance</h3>
+                <h3 className="text-sm font-medium text-gray-500 mb-1">{isRegistry ? 'Fused AI credits' : 'Current Balance'}</h3>
                 <div className="font-display text-4xl text-ink">
-                  ${formatMicroCurrency(creditAccount?.balance_millicents)}
+                  ${formatMicroCurrency(isRegistry ? creditAccount?.credit_balance_millicents : creditAccount?.balance_millicents)}
                 </div>
               </div>
               <div className="text-right">
@@ -96,7 +110,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                   ${formatMicroCurrency(creditAccount?.monthly_charged_millicents)}
                 </div>
                 <div className="text-xs text-gray-500">
-                  of ${formatMicroCurrency(creditAccount?.max_monthly_charge_millicents)} limit
+                  {monthlyLimit > 0 ? `of $${formatMicroCurrency(monthlyLimit)} limit` : 'No monthly limit'}
                 </div>
               </div>
             </div>
@@ -112,11 +126,11 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
             </div>
 
             {/* Add Credits Section */}
-            <div className="border-t border-gray-100 pt-6">
+            {canManage ? <div className="border-t border-gray-100 pt-6">
               <h4 className="text-sm font-medium text-gray-900 mb-4">Add Credits</h4>
               
               {/* Preset amounts */}
-              <div className="flex items-center gap-3 mb-4">
+              <div className="flex flex-wrap items-center gap-3 mb-4">
                 {[10, 25, 50, 100].map((amt) => (
                   <button
                     key={amt}
@@ -173,24 +187,24 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
               >
                 {loading ? 'Processing...' : `Add $${customAmount || topUpAmount}`}
               </button>
-            </div>
+            </div> : <p className="border-t border-gray-100 pt-6 text-sm text-gray-600">Ask a workspace administrator to add credits or change the spending limit.</p>}
           </div>
         </div>
 
         {/* Right Column - Billing Details */}
         <div className="space-y-6">
           {/* Billing Cycle */}
-          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
+          {!isRegistry && <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <div className="text-sm text-gray-500 mb-1">Billing Cycle</div>
             <div className="text-lg font-semibold text-gray-900">
               {creditAccount?.billing_cycle_start
                 ? `Started ${formatBillingDate(creditAccount.billing_cycle_start)}`
                 : 'No active cycle'}
             </div>
-          </div>
+          </div>}
 
           {/* Auto-Topup Status */}
-          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
+          {!isRegistry && <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <h4 className="text-sm font-medium text-gray-900 mb-4">Auto-Topup Status</h4>
             <div className="space-y-3">
               {creditAccount?.auto_topup_millicents && creditAccount.auto_topup_millicents > 0 ? (
@@ -214,10 +228,10 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                 </div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Monthly Spending Limit */}
-          <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
+          {canManage && <div className="bg-white border-[3px] border-ink rounded-2xl shadow-md p-6">
             <h4 className="text-sm font-medium text-gray-900 mb-4">Monthly Spending Limit</h4>
             <div className="space-y-3">
               <div className="relative">
@@ -231,7 +245,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                 />
               </div>
               <p className="text-xs text-gray-500">
-                Set a maximum monthly budget for Threadify usage
+                {isRegistry ? 'Set a maximum monthly budget for Fused AI usage' : 'Set a maximum monthly budget for Threadify usage'}
               </p>
               <button
                 onClick={handleUpdateLimit}
@@ -241,7 +255,7 @@ export function BillingTab({ billingInfo, loading, onTopUp, onUpdateMonthlyLimit
                 {loading ? 'Saving...' : 'Save Limit'}
               </button>
             </div>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

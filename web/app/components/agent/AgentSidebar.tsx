@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUp, Check, ChevronRight, FileCode2, GitBranch, Loader2, MapPin, Plus, ScanLine, Square, Wrench, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import { useNavigate } from 'react-router';
 import { useAgent } from './agent-context';
 import { previewTasks, type PreviewTask } from './agent-preview';
 import { AgentBot } from '~/components/Mascots';
 import { usePermissions } from '~/components/SessionProvider';
+import Alert from '~/components/Alert';
+import { agentError, isFusedAICreditError } from './agent-error';
 
 const taskIcons = { contract: FileCode2, extraction: ScanLine, investigation: GitBranch };
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
   const { agentStatus, checkingAgentStatus, refreshAgentStatus, applyProfileProposal, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
-  const { can } = usePermissions();
+  const { can, canAny } = usePermissions();
+  const navigate = useNavigate();
+  const creditError = isFusedAICreditError(error);
+  const canViewBilling = canAny(['engine_settings.read', 'company.update']);
   const visibleTasks = previewTasks.filter(task => can(task.requiredPermission));
   const canApplyProfile = can('entity_profile_type.update');
   const isReady = agentStatus.status === 'ready';
@@ -123,7 +129,16 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
         </div>
 
         <footer className="shrink-0 border-t-2 border-ink/15 bg-cream px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
-          {error && <p role="alert" className="mb-3 rounded-lg border-2 border-ink bg-[#FFE3E3] px-3 py-2 text-xs font-bold leading-relaxed text-red-800">{error}</p>}
+          {error && <div role="alert" className="mb-3">
+            <Alert type="error" message={creditError
+              ? `${agentError(new Error(error)).message} ${canViewBilling ? 'Open Billing & Credits to check your balance.' : 'Ask a workspace administrator to add credits.'}`
+              : error}
+              action={creditError && canViewBilling ? {
+                label: 'Go to Billing',
+                onClick: () => { navigate('/u/settings?tab=billing'); if (isCompact) closeAgent(); },
+              } : undefined}
+            />
+          </div>}
           <form onSubmit={send} className="rounded-2xl border-[3px] border-ink bg-white p-3 shadow-md focus-within:border-ink focus-within:ring-[3px] focus-within:ring-cloud-dark">
             <button type="button" aria-pressed={includeContext} onClick={() => setIncludeContext(!includeContext)} title="Allow the agent to read this page’s route, supported drafts, and connected page data" className={`mb-2 flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[10px] ${includeContext ? 'bg-mint font-bold text-ink' : 'bg-stone-100 text-stone-500'} ${focusStyle}`}>
               <MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{includeContext ? context.title : 'Page context off'}</span>{includeContext && <Check className="h-3 w-3 shrink-0" />}

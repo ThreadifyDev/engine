@@ -11,6 +11,7 @@ import { executeFrontendTool, type ContractDraft } from './client-tools';
 import { applyProfileViewProposal, profileViewInstructions, type ProfileViewDesignerBridge } from '../profiles/view/profile-view';
 import { updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
+import { agentError } from './agent-error';
 import { usePermissions } from '~/components/SessionProvider';
 
 export default function AgentProvider({ children }: { children: ReactNode }) {
@@ -203,8 +204,9 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     } catch (cause) {
       if (!controller.signal.aborted) {
         sessionRef.current = null;
-        setError(cause instanceof Error ? cause.message : 'The agent could not complete this request.');
-        update(message => ({ ...message, text: message.text || 'I couldn’t complete that request. You can try again.', tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'failed' } : tool) }));
+        const failure = agentError(cause);
+        setError(failure.message);
+        update(message => ({ ...message, text: message.text || failure.reply, tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'failed' } : tool) }));
       }
     } finally {
       if (runRef.current === controller) { runRef.current = null; setIsSending(false); }
