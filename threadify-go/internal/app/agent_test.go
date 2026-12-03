@@ -14,8 +14,8 @@ import (
 	sharedauth "threadify-go/shared/auth"
 )
 
+// TestAgentServiceURLConfig verifies THREADIFY_AGENT_URL controls proxy routing without legacy env fallbacks.
 func TestAgentServiceURLMigration(t *testing.T) {
-	t.Setenv("THREADIFY_HARNEST_URL", "http://legacy-agent:8090")
 	t.Setenv("THREADIFY_AGENT_URL", "http://threadify-agent:8090")
 	require.Equal(t, "http://threadify-agent:8090", agentServiceURL())
 	t.Setenv("THREADIFY_AGENT_URL", "")
@@ -26,7 +26,7 @@ func TestAgentServiceURLMigration(t *testing.T) {
 	require.Contains(t, w.Body.String(), "THREADIFY_AGENT_URL")
 	require.NotContains(t, w.Body.String(), "HARNEST")
 	require.NoError(t, os.Unsetenv("THREADIFY_AGENT_URL"))
-	require.Equal(t, "http://legacy-agent:8090", agentServiceURL())
+	require.Empty(t, agentServiceURL())
 }
 
 func TestAgentProxyScopesTransportAndCredentials(t *testing.T) {

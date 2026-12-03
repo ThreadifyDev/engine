@@ -3,7 +3,7 @@ package auth
 const (
 	CtxUserID = "userID" // Internal Threadify user ID
 
-	CtxAuthUserID = "authUserID" // Supabase auth_user_id (for RBAC)
+	CtxAuthUserID = "authUserID" // External auth subject ID (for RBAC)
 
 	CtxCompanyID = "companyID"
 
@@ -24,6 +24,4 @@ const (
 	CtxSessionAuth = "sessionAuth"
 
 	CtxOwnerID = "ownerId"
-
-	CtxCreditAccount = "creditAccount"
 )

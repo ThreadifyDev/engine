@@ -21,33 +21,17 @@ func TestLicenseSettingsUseNewKeys(t *testing.T) {
 	}
 }
 
-func TestLicenseSettingsAcceptLegacyKeys(t *testing.T) {
-	cfg, err := runtimeConfig(t, "registry:\n  license_key: lic_legacy\n  browser_origin: http://localhost:8081\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.LicenseKey != "lic_legacy" || cfg.Registry.LicenseKey != "lic_legacy" {
-		t.Fatalf("legacy license not resolved: %q / %q", cfg.LicenseKey, cfg.Registry.LicenseKey)
-	}
-	if cfg.Server.BrowserOrigin != "http://localhost:8081" || cfg.Registry.BrowserOrigin != "http://localhost:8081" {
-		t.Fatalf("legacy browser origin not resolved: %q / %q", cfg.Server.BrowserOrigin, cfg.Registry.BrowserOrigin)
-	}
-}
-
-func TestLicenseSettingsMatchingDuplicatesAllowed(t *testing.T) {
-	if _, err := runtimeConfig(t, "license_key: lic_a\nregistry:\n  license_key: lic_a\n"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestLicenseSettingsRejectConflicts(t *testing.T) {
+// TestLicenseSettingsRejectRemovedRegistryKeys ensures removed registry.license_key and registry.browser_origin fail fast.
+func TestLicenseSettingsRejectRemovedRegistryKeys(t *testing.T) {
 	for _, source := range []string{
+		"registry:\n  license_key: lic_old\n",
+		"registry:\n  browser_origin: http://localhost:8081\n",
 		"license_key: lic_a\nregistry:\n  license_key: lic_b\n",
 		"server:\n  browser_origin: https://a.example.test\nregistry:\n  browser_origin: https://b.example.test\n",
 	} {
 		_, err := runtimeConfig(t, source)
-		if err == nil || !strings.Contains(err.Error(), "both set to different values") {
-			t.Fatalf("expected conflict error for %q, got %v", source, err)
+		if err == nil || !strings.Contains(err.Error(), "is removed") {
+			t.Fatalf("expected removed-key error for %q, got %v", source, err)
 		}
 	}
 }

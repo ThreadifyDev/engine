@@ -5,7 +5,6 @@ import (
 	"time"
 
 	sharedauth "threadify-go/shared/auth"
-	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/management/domain"
 )
 
@@ -16,7 +15,6 @@ import (
 //go:generate mockgen -package=svcmocks -destination=../service/mocks/service/team_invitation/team_invitation_mocks.go threadify-go/shared/management/ports TeamInvitationService
 //go:generate mockgen -package=svcmocks -destination=../service/mocks/service/entity_profile_type/entity_profile_type_mocks.go threadify-go/shared/management/ports EntityProfileTypeService
 //go:generate mockgen -package=svcmocks -destination=../service/mocks/service/user/user_mocks.go threadify-go/shared/management/ports UserService
-//go:generate mockgen -package=svcmocks -destination=../service/mocks/service/billing/billing_mocks.go threadify-go/shared/management/ports BillingService
 //go:generate mockgen -package=svcmocks -destination=../service/mocks/service/permission/permission_mocks.go threadify-go/shared/management/ports PermissionLoader
 //go:generate mockgen -package=svcmocks -destination=../service/mocks/service/rbac/rbac_mocks.go threadify-go/shared/management/ports RBACRoleLoader
 
@@ -86,13 +84,6 @@ type UserService interface {
 	MarkInstrumentationDone(ctx context.Context, userID string) (*domain.User, error)
 	ListTeamMembers(ctx context.Context, companyID string) ([]*domain.TeamMember, error)
 	RemoveTeamMember(ctx context.Context, requesterID, companyID, targetUserID string) error
-}
-
-type BillingService interface {
-	GetCreditAccount(ctx context.Context, companyID string) (*shareddomain.CreditAccount, error)
-	CreateCheckoutSession(ctx context.Context, companyID string, amountMillicents int64) (string, error)
-	UpdateMaxMonthlyCharge(ctx context.Context, companyID string, maxMonthlyMillicents int64) error
-	ProvisionSignupCredits(ctx context.Context, companyID string) error
 }
 
 type PermissionLoader interface {

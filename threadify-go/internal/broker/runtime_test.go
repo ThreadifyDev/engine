@@ -101,3 +101,85 @@ func TestRuntimeLocksStoreUntilShutdown(t *testing.T) {
 	require.NoError(t, err, "shutdown must release the storage lock")
 	require.NoError(t, restarted.Close(context.Background()))
 }
+
+// TestReconcileOvercommittedStoreSkipsWithinCeilingAndShrinksOvercommitted verifies fast-path skipping and over-committed store shrinking.
+func TestReconcileOvercommittedStoreSkipsWithinCeilingAndShrinksOvercommitted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// External mode must always be a no-op without invoking the shrink callback.
+	ext, err := Start(ctx, Options{Mode: "external"})
+	require.NoError(t, err)
+	called := false
+	require.NoError(t, ext.ReconcileOvercommittedStore(ctx, func(context.Context, []nats.Option) error {
+		called = true
+		return nil
+	}))
+	require.False(t, called)
+
+	storeDir := t.TempDir()
+	// Seed a stream that fits inside a 256 MiB store so a later restart at 64 MiB starts over-committed.
+	large, err := Start(ctx, Options{Mode: "embedded", StoreDir: storeDir, MaxMemoryBytes: 16 << 20, MaxStoreBytes: 256 << 20})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, large.Close(context.Background())) })
+	// Within-ceiling startup must take the fast path and skip the shrink callback.
+	require.NoError(t, large.ReconcileOvercommittedStore(ctx, func(context.Context, []nats.Option) error {
+		called = true
+		return nil
+	}))
+	require.False(t, called)
+
+	nc, err := nats.Connect(nats.DefaultURL, large.ClientOptions()...)
+	require.NoError(t, err)
+	js, err := jetstream.New(nc)
+	require.NoError(t, err)
+	_, err = js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: "BIG", Subjects: []string{"big.*"}, Storage: jetstream.FileStorage, MaxBytes: 100 << 20,
+	})
+	require.NoError(t, err)
+	_, err = js.Publish(ctx, "big.one", []byte("keep me"))
+	require.NoError(t, err)
+	nc.Close()
+	require.NoError(t, large.Close(ctx))
+
+	// Restart under a 64 MiB ceiling so the retained 100 MiB stream exceeds MaxStore.
+	small, err := Start(ctx, Options{Mode: "embedded", StoreDir: storeDir, MaxMemoryBytes: 16 << 20, MaxStoreBytes: 64 << 20})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, small.Close(context.Background())) })
+
+	require.NoError(t, small.ReconcileOvercommittedStore(ctx, func(reconcileCtx context.Context, opts []nats.Option) error {
+		called = true
+		c, err := nats.Connect(nats.DefaultURL, opts...)
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		j, err := jetstream.New(c)
+		if err != nil {
+			return err
+		}
+		_, err = j.UpdateStream(reconcileCtx, jetstream.StreamConfig{
+			Name: "BIG", Subjects: []string{"big.*"}, Storage: jetstream.FileStorage, MaxBytes: 16 << 20,
+		})
+		return err
+	}))
+	require.True(t, called)
+	require.True(t, small.IsHealthy())
+
+	// Confirm the message survived, the reservation shrunk, and the strict 64 MiB ceiling is enforced again.
+	nc, err = nats.Connect(nats.DefaultURL, small.ClientOptions()...)
+	require.NoError(t, err)
+	defer nc.Close()
+	js, err = jetstream.New(nc)
+	require.NoError(t, err)
+	stream, err := js.Stream(ctx, "BIG")
+	require.NoError(t, err)
+	require.Equal(t, int64(16<<20), stream.CachedInfo().Config.MaxBytes)
+	msg, err := stream.GetMsg(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, []byte("keep me"), msg.Data)
+	_, err = js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: "TOO_BIG", Subjects: []string{"too.big"}, Storage: jetstream.FileStorage, MaxBytes: 64 << 20,
+	})
+	require.ErrorContains(t, err, "insufficient storage resources available")
+}

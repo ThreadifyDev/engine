@@ -40,11 +40,9 @@ type AuthService struct {
 	cache              sync.Map // key: apiKeyHash   → *cachedUserInfo
 	rolesCache         sync.Map // key: userID:type   → *cachedRoles
 	cacheTTL           time.Duration
-	writeBackPool      *workerpool.Pool
-	jwksVerifier       *sharedauth.JWKSVerifier
-	sessionVerifier    sharedauth.AccessTokenVerifier
-	resolveSessionUser func(context.Context, string) (*sharedauth.TokenClaims, error)
-	stopCleanup        chan struct{}
+	writeBackPool *workerpool.Pool
+	jwksVerifier  *sharedauth.JWKSVerifier
+	stopCleanup   chan struct{}
 	sfApiKey           singleflight.Group // Prevents cache stampedes on API key validation
 	sfRoles            singleflight.Group // Prevents cache stampedes on role lookup
 }
@@ -69,13 +67,6 @@ func (s *AuthService) Stop() {
 
 func (s *AuthService) SetJWKSVerifier(v *sharedauth.JWKSVerifier) {
 	s.jwksVerifier = v
-}
-
-// SetSessionVerifier enables provider-backed verification and authoritative
-// local tenant lookup. A verified provider subject must map to a local user.
-func (s *AuthService) SetSessionVerifier(v sharedauth.AccessTokenVerifier, resolve func(context.Context, string) (*sharedauth.TokenClaims, error)) {
-	s.sessionVerifier = v
-	s.resolveSessionUser = resolve
 }
 
 // SetWriteBackPool sets the worker pool for async last_used_at updates.
@@ -248,50 +239,14 @@ func (s *AuthService) VerifyToken(ctx context.Context, tokenString string) (*sha
 	if strings.HasPrefix(tokenString, "toat_") {
 		return sharedauth.VerifyOAuthAccess(ctx, tokenString)
 	}
-	// Production browser sessions are local, opaque, and revocable; no provider JWT fallback.
+	// Production browser sessions are local, opaque, and revocable; no external provider fallback.
 	if sharedauth.BrowserSessionsEnabled() {
 		return sharedauth.VerifyBrowserSession(ctx, tokenString)
 	}
-	var claims *sharedauth.TokenClaims
-	err := ErrJwtVerificationNotConfigured
-	if s.jwksVerifier != nil {
-		claims, err = s.jwksVerifier.Verify(ctx, tokenString)
+	if s.jwksVerifier == nil {
+		return nil, ErrJwtVerificationNotConfigured
 	}
-	if err != nil {
-		if s.sessionVerifier == nil {
-			return nil, err
-		}
-		// Never transmit API keys or other non-session credentials to Supabase.
-		if strings.Count(strings.TrimSpace(tokenString), ".") != 2 {
-			return nil, ErrInvalidToken
-		}
-		info, verifyErr := s.sessionVerifier.VerifyAccessToken(ctx, tokenString)
-		if verifyErr != nil {
-			return nil, verifyErr
-		}
-		if info == nil || strings.TrimSpace(info.Sub) == "" {
-			return nil, ErrInvalidToken
-		}
-		claims = &sharedauth.TokenClaims{Sub: info.Sub, AuthUserID: info.Sub}
-	}
-	if s.sessionVerifier != nil && s.resolveSessionUser == nil {
-		return nil, ErrDatabaseNotConfigured
-	}
-	if s.resolveSessionUser != nil {
-		if claims == nil || strings.TrimSpace(claims.Sub) == "" {
-			return nil, ErrInvalidToken
-		}
-		user, lookupErr := s.resolveSessionUser(ctx, claims.Sub)
-		if lookupErr != nil || user == nil || user.UserID == "" || user.CompanyID == "" {
-			return nil, ErrInvalidToken
-		}
-		user.Sub = claims.Sub
-		user.AuthUserID = claims.Sub
-		user.ExpiresAt = claims.ExpiresAt
-		user.Roles = nil // Middleware loads current roles from the local database.
-		return user, nil
-	}
-	return claims, nil
+	return s.jwksVerifier.Verify(ctx, tokenString)
 }
 
 func (s *AuthService) GetUserRoles(ctx context.Context, principalID string, principalType string, jwtExpiry time.Time) ([]string, error) {

@@ -29,9 +29,10 @@ env:
   THREADIFY_CLASSIFIER_MODEL: threadify-classifier
   # Lowest hosted tier (starter) NATS JetStream & Postgres pool bounds.
   # provision.mjs overrides these for the scale tier (512 MiB NATS / 5 GiB Postgres).
+  # Archival is per stream: 7*8 + 32 + 16 = 104 MiB, leaving 21 MiB for outbox traffic.
   NATS_MAX_MEMORY_BYTES: "16777216"
   NATS_MAX_STORE_BYTES: "131072000"
-  NATS_ARCHIVAL_MAX_BYTES: "67108864"
+  NATS_ARCHIVAL_MAX_BYTES: "8388608"
   NATS_NOTIFICATIONS_MAX_BYTES: "33554432"
   NATS_DLQ_MAX_BYTES: "16777216"
   POSTGRES_MAX_CONNECTIONS: "10"

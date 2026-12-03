@@ -8,6 +8,9 @@
  * Colour, weight, radius and shadow tokens live in tailwind.config.ts.
  */
 @layer base {
+  html {
+    @apply bg-background;
+  }
   * {
     @apply border-border;
   }

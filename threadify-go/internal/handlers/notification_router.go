@@ -39,9 +39,6 @@ type Session struct {
 	sendMu        domain.WSMutex
 }
 
-// WebSocketClient is an alias for Session for backward compatibility.
-type WebSocketClient = Session
-
 type NotificationRouter struct {
 	nc                 *nats.Conn
 	js                 jetstream.JetStream
@@ -358,7 +355,7 @@ func (s *Session) SendMessage(message interface{}) error {
 	return s.Conn.WriteJSON(message)
 }
 
-func (c *WebSocketClient) sendNotificationWithAckToken(notification *domain.ValidationNotification, ackToken string) error {
+func (c *Session) sendNotificationWithAckToken(notification *domain.ValidationNotification, ackToken string) error {
 	wire := dto.ValidationNotification{
 		NotificationID:   notification.NotificationID,
 		ThreadID:         notification.ThreadID,

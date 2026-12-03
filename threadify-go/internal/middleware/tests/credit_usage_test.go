@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,14 +10,13 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/threadify/engine/internal/middleware"
-	"github.com/threadify/engine/internal/service"
 	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
 	"go.uber.org/zap"
 
 	sharedauth "threadify-go/shared/auth"
-	shareddomain "threadify-go/shared/domain"
 )
 
+// TestCreditUsageMiddleware verifies Registry license access checks on protected routes.
 func TestCreditUsageMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logger := zap.NewNop()
@@ -40,15 +40,15 @@ func TestCreditUsageMiddleware(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "Unauthorized")
 	})
 
-	t.Run("InsufficientBalance", func(t *testing.T) {
+	t.Run("LicenseVerificationFailed", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		defer ctrl.Finish()
 		mockPlanSvc := enginemocks.NewMockPlanService(ctrl)
 
 		companyID := "comp-123"
 		mockPlanSvc.EXPECT().
-			CheckBalancePositive(gomock.Any(), companyID).
-			Return(nil, service.ErrInsufficientCredit)
+			CheckCompany(gomock.Any(), companyID).
+			Return(errors.New("license unverified"))
 
 		r := gin.New()
 		r.Use(func(c *gin.Context) {
@@ -64,8 +64,8 @@ func TestCreditUsageMiddleware(t *testing.T) {
 		req, _ := http.NewRequest("GET", "/test", nil)
 		r.ServeHTTP(w, req)
 
-		assert.Equal(t, http.StatusPaymentRequired, w.Code)
-		assert.Contains(t, w.Body.String(), "CREDIT_BALANCE_EXHAUSTED")
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Contains(t, w.Body.String(), "LICENSE_VERIFICATION_FAILED")
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -74,57 +74,18 @@ func TestCreditUsageMiddleware(t *testing.T) {
 		mockPlanSvc := enginemocks.NewMockPlanService(ctrl)
 
 		companyID := "comp-123"
-		account := &shareddomain.CreditAccount{CompanyID: companyID}
-
 		mockPlanSvc.EXPECT().
-			CheckBalancePositive(gomock.Any(), companyID).
-			Return(account, nil)
-
-		r := gin.New()
-		r.Use(func(c *gin.Context) {
-			c.Set(sharedauth.CtxCompanyID, companyID)
-			c.Next()
-		})
-		r.Use(middleware.CreditUsageMiddleware(mockPlanSvc, logger))
-		r.GET("/test", func(c *gin.Context) {
-			val, _ := c.Get(sharedauth.CtxCreditAccount)
-			assert.Equal(t, account, val)
-			c.Status(http.StatusOK)
-		})
-
-		w := httptest.NewRecorder()
-		req, _ := http.NewRequest("GET", "/test", nil)
-		r.ServeHTTP(w, req)
-
-		assert.Equal(t, http.StatusOK, w.Code)
-	})
-
-}
-
-func TestEgressMiddleware(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	logger := zap.NewNop()
-
-	t.Run("Success", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		defer ctrl.Finish()
-		mockPlanSvc := enginemocks.NewMockPlanService(ctrl)
-
-		companyID := "comp-123"
-		account := &shareddomain.CreditAccount{CompanyID: companyID}
-
-		mockPlanSvc.EXPECT().
-			DecrementEgress(gomock.Any(), companyID, gomock.Any()).
+			CheckCompany(gomock.Any(), companyID).
 			Return(nil)
 
 		r := gin.New()
 		r.Use(func(c *gin.Context) {
-			c.Set(sharedauth.CtxCreditAccount, account)
+			c.Set(sharedauth.CtxCompanyID, companyID)
 			c.Next()
 		})
-		r.Use(middleware.EgressMiddleware(mockPlanSvc, logger))
+		r.Use(middleware.CreditUsageMiddleware(mockPlanSvc, logger))
 		r.GET("/test", func(c *gin.Context) {
-			c.String(http.StatusOK, "hello world") // 11 bytes
+			c.Status(http.StatusOK)
 		})
 
 		w := httptest.NewRecorder()

@@ -258,8 +258,7 @@ export default function GenerateRulebook() {
             <p className="eyebrow mb-4">Rulebooks</p>
             <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Generate a rulebook from threads</h1>
             <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">
-              Pick threads that ran one process. Threadify maps the paths they took and scores each one; you say which are right,
-              and it drafts rules that every right path obeys. Nothing goes live: the draft is saved as a new version you pull into your repo.
+              Choose threads from one process, review their paths, and generate a rulebook draft.
             </p>
           </header>
 

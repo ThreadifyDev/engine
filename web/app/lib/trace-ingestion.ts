@@ -33,11 +33,11 @@ export function parseTraceFilters(text: string): TraceFilters {
   return result;
 }
 
-export function formatTraceFilters(rules: Pick<IngestionRules, 'filters' | 'exclude' | 'mode'>): string {
-  const legacy = rules.mode === 'exclude_legacy';
+// formatTraceFilters formats active include/drop trace ingestion rules into editor sections.
+export function formatTraceFilters(rules: Pick<IngestionRules, 'filters' | 'exclude'>): string {
   const values = {
-    'keep spans': legacy ? ['*'] : rules.filters,
-    'drop spans': [...(legacy ? rules.filters : []), ...(rules.exclude ?? [])],
+    'keep spans': rules.filters,
+    'drop spans': rules.exclude ?? [],
   };
   return sections.map(section => `[${section}]\n${values[section].join('\n')}`).join('\n\n');
 }

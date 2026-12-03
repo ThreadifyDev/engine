@@ -8,9 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"threadify-go/shared/domain"
-	"threadify-go/shared/repository"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -32,8 +29,8 @@ func New(pool *pgxpool.Pool) *Helpers {
 
 func (db *Helpers) CreateTestCompany(t *testing.T, companyID, name string) {
 	_, err := db.pool.Exec(context.Background(),
-		"INSERT INTO companies (id, name, external_customer_id) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
-		companyID, name, "cus_"+uuid.NewString()[:8])
+		"INSERT INTO companies (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
+		companyID, name)
 	require.NoError(t, err)
 }
 
@@ -113,66 +110,6 @@ func (db *Helpers) AssignRole(t *testing.T, principalID, principalType, roleName
 		"INSERT INTO user_roles (principal_id, principal_type, role_name, assigned_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
 		principalID, principalType, roleName, "system")
 	require.NoError(t, err)
-}
-
-func (db *Helpers) FundCreditAccount(t *testing.T, companyID string, amountMillicents int64) {
-	err := repository.NewPlanRepo(db.pool).CreateCreditAccount(context.Background(), &domain.CreditAccount{
-		ID:                      uuid.NewString(),
-		CompanyID:               companyID,
-		CreditBalanceMillicents: amountMillicents,
-		BillingCycleStart:       time.Now().UTC().Truncate(24 * time.Hour),
-		RateLimitTPS:            100,
-		PayloadLimitBytes:       1024 * 1024,
-	})
-	if err != nil {
-		fmt.Printf("Note: credit account creation error (ignoring if exists): %v\n", err)
-	}
-}
-
-func (db *Helpers) GetExternalCustomerID(t *testing.T, companyID string) string {
-	t.Helper()
-	planRepo := repository.NewPlanRepo(db.pool)
-	externalID, err := planRepo.GetExternalCustomerID(context.Background(), companyID)
-	require.NoError(t, err)
-	require.NotEmpty(t, externalID, "company %s must have an external_customer_id", companyID)
-	return externalID
-}
-
-func (db *Helpers) GetCreditBalance(t *testing.T, companyID string) int64 {
-	t.Helper()
-	account, err := repository.NewPlanRepo(db.pool).GetCreditAccount(context.Background(), companyID)
-	require.NoError(t, err)
-	require.NotNil(t, account, "credit account must exist for company %s", companyID)
-	return account.CreditBalanceMillicents
-}
-
-func (db *Helpers) CreateTestInvoice(t *testing.T, companyID, externalInvoiceID string, totalCents int64) {
-	t.Helper()
-	now := time.Now()
-	_, err := db.pool.Exec(context.Background(),
-		`INSERT INTO billing_snapshots
-			(id, company_id, external_invoice_id, total_cents, payment_status, reason, period_start, period_end)
-		 VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)`,
-		uuid.NewString(),
-		companyID,
-		externalInvoiceID,
-		totalCents,
-		string(domain.SnapshotReasonCreditTopup),
-		now,
-		now.Add(30*24*time.Hour),
-	)
-	require.NoError(t, err, "must be able to insert test invoice")
-}
-
-func (db *Helpers) GetInvoiceStatus(t *testing.T, externalInvoiceID string) string {
-	t.Helper()
-	var status string
-	err := db.pool.QueryRow(context.Background(),
-		"SELECT payment_status FROM billing_snapshots WHERE external_invoice_id = $1",
-		externalInvoiceID,
-	).Scan(&status)
-	require.NoError(t, err, "invoice %s must exist", externalInvoiceID)
-	return status
 }
 
 func (db *Helpers) CreateTestThreadWithRefs(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, refs map[string]interface{}) {

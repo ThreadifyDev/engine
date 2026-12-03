@@ -314,14 +314,8 @@ func runStandalone(t *testing.T, shared bool) {
 		response := send("startThread", map[string]any{"label": "standalone smoke", "role": "owner"})
 		ids = append(ids, response["threadId"].(string))
 	}
-	// No credit account is needed, and bandwidth counters must survive restart.
-	var creditRows, usageBefore int64
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM credit_accounts WHERE company_id=$1", company).Scan(&creditRows); err != nil {
-		t.Fatal(err)
-	}
-	if creditRows != 0 {
-		t.Fatal("licensed runtime created a credit account")
-	}
+	// Bandwidth counters must survive restart without legacy credit tables.
+	var usageBefore int64
 	if err := pool.QueryRow(ctx, "SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'").Scan(&usageBefore); err != nil {
 		t.Fatal(err)
 	}

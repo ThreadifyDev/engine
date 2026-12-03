@@ -13,7 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/threadify/engine/internal/config"
-	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql"
 	"go.uber.org/zap"
 )
@@ -132,7 +131,7 @@ func graphQLQuery(ctx context.Context, apiPort int, query string, variables map[
 	}, nil, nil
 }
 
-func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, planSvc domain.PlanService, logger *zap.Logger) {
+func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) {
 	mcpSrv := mcp.NewServer(
 		&mcp.Implementation{Name: "threadify", Version: "1.0.0"},
 		nil,

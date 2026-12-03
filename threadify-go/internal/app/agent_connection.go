@@ -25,6 +25,7 @@ type agentStatus struct {
 	Mode    string `json:"mode"`
 }
 
+// externalAgentURL returns the external agent origin from THREADIFY_AGENT_URL or ai.agent.url.
 func externalAgentURL(cfg *config.Config) string {
 	if value, exists := os.LookupEnv("THREADIFY_AGENT_URL"); exists {
 		return strings.TrimSpace(value)
@@ -32,7 +33,7 @@ func externalAgentURL(cfg *config.Config) string {
 	if cfg.AI != nil && strings.TrimSpace(cfg.AI.Agent.URL) != "" {
 		return strings.TrimSpace(cfg.AI.Agent.URL)
 	}
-	return strings.TrimSpace(os.Getenv("THREADIFY_HARNEST_URL"))
+	return ""
 }
 
 // ValidateAgentConfiguration fails before opening databases or downloading files.

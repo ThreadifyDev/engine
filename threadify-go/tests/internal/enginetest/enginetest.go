@@ -14,8 +14,6 @@ import (
 	"github.com/threadify/engine/tests/internal/testenv"
 )
 
-const defaultTestCredits int64 = 10_000_000
-
 type TestUser struct {
 	ID               string
 	Email            string
@@ -61,7 +59,6 @@ func setupTestCompany(t *testing.T, db *dbhelpers.Helpers, companyID, ownerUserI
 	t.Helper()
 	db.CreateTestCompany(t, companyID, "Integration Test Company")
 	db.AssignRole(t, ownerUserID, "user", "admin")
-	db.FundCreditAccount(t, companyID, defaultTestCredits)
 }
 
 func CreateThread(t *testing.T, pool *pgxpool.Pool, user *TestUser, contractName string, contractVersion int, opts ...dbhelpers.ThreadOption) string {

@@ -343,12 +343,10 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	}
 
 	if existing == nil {
+		// Verify Registry license access before creating a new rulebook.
 		if s.planSvc != nil {
-			if err := s.planSvc.CheckCreditAvailable(ctx, companyID, MeterContractExecution, 1); err != nil {
-				if errors.Is(err, ErrInsufficientCredit) || errors.Is(err, ErrNoAccount) {
-					return 402, map[string]string{"message": err.Error()}
-				}
-				return 500, map[string]string{"message": "Failed to verify credit balance"}
+			if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
+				return 500, map[string]string{"message": "Failed to verify Threadify license"}
 			}
 		}
 		var liveVer *int
@@ -391,11 +389,6 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			}
 			s.logger.Error("create rulebook failed", zap.Error(err))
 			return 500, map[string]string{"message": "Failed to create rulebook"}
-		}
-		if s.planSvc != nil {
-			if err := s.planSvc.ChargeContract(ctx, companyID); err != nil {
-				s.logger.Error("charge contract failed", zap.String("company_id", companyID), zap.Error(err))
-			}
 		}
 		verDTO, err := mapper.ToContractVersionDTO(versionModel, contractModel.Name)
 		if err != nil {
@@ -466,12 +459,10 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		}
 	}
 
+	// Verify Registry license access before publishing a new rulebook version.
 	if s.planSvc != nil {
-		if err := s.planSvc.CheckCreditAvailable(ctx, companyID, MeterContractExecution, 1); err != nil {
-			if errors.Is(err, ErrInsufficientCredit) || errors.Is(err, ErrNoAccount) {
-				return 402, map[string]string{"message": err.Error()}
-			}
-			return 500, map[string]string{"message": "Failed to verify credit balance"}
+		if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
+			return 500, map[string]string{"message": "Failed to verify Threadify license"}
 		}
 	}
 
@@ -518,11 +509,6 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	}
 	if req.Publish {
 		s.markReplaced(ctx, existing.ID, existing.LiveVersion, next)
-	}
-	if s.planSvc != nil {
-		if err := s.planSvc.ChargeContractVersion(ctx, companyID); err != nil {
-			s.logger.Error("charge contract version failed", zap.String("company_id", companyID), zap.Error(err))
-		}
 	}
 	verDTO, err := mapper.ToContractVersionDTO(versionModel, updated.Name)
 	if err != nil {

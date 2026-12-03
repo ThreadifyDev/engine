@@ -6,8 +6,6 @@ import (
 	"errors"
 	"testing"
 
-	shareddomain "threadify-go/shared/domain"
-
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/threadify/engine/internal/config"
@@ -40,10 +38,6 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 				d.ThreadSvc.EXPECT().
 					HandleConnect(gomock.Any(), gomock.Any()).
 					Return(resp)
-
-				d.PlanSvc.EXPECT().
-					GetCurrentLimits(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
 
 				d.NotificationRouter.EXPECT().
 					HandleSubscribe(gomock.Any(), "global", "", nil).
@@ -84,8 +78,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": ActionStartThread, "contractName": "Test"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 
 				resp := &domain.StartThreadResponse{
 					Action:   ActionStartThread,
@@ -108,8 +102,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": ActionRecordThreadEvent, "threadId": testThreadID, "stepName": "Step1"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 
 				resp := &domain.RecordEventResponse{
 					Action: ActionRecordThreadEvent,
@@ -130,8 +124,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": ActionInviteParty, "role": "member"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 
 				resp := &domain.InvitePartyResponse{
 					Action: ActionInviteParty,
@@ -152,8 +146,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": ActionJoinThread, "threadToken": "token123"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 
 				resp := &domain.JoinThreadResponse{
 					Action:   ActionJoinThread,
@@ -171,19 +165,19 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			},
 		},
 		{
-			name:   "enforceCredits_insufficient",
+			name:   "enforceCredits_license_error",
 			action: ActionStartThread,
 			msg:    map[string]interface{}{"action": ActionStartThread},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(nil, service.ErrInsufficientCredit)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(errors.New("license unverified"))
 			},
 			wantResp: dto.ErrorResponse{
 				Action:  ActionStartThread,
 				Status:  StatusError,
-				Message: "Insufficient credits",
-				Details: "insufficient credit balance",
+				Message: "failed to verify Threadify license",
+				Details: "license unverified",
 			},
 		},
 		{
@@ -192,8 +186,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": ActionSubscribe, "stepName": "Step1"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 			},
 			wantResp: dto.ErrorResponse{
 				Action:  ActionSubscribe,
@@ -207,8 +201,8 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 			msg:    map[string]interface{}{"action": "unknown"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
-					CheckBalancePositive(gomock.Any(), testCompanyID).
-					Return(&shareddomain.CreditAccount{}, nil)
+					CheckCompany(gomock.Any(), testCompanyID).
+					Return(nil)
 			},
 			wantResp: dto.ErrorResponse{
 				Action:  "unknown",
@@ -332,7 +326,7 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 
 func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 	d := NewMockedEngineHandlers(t)
-	d.PlanSvc.EXPECT().CheckBalancePositive(gomock.Any(), testCompanyID).Return(&shareddomain.CreditAccount{}, nil)
+	d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil)
 	version := 3
 	d.ThreadSvc.EXPECT().HandleStartThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
 		DoAndReturn(func(_ context.Context, cmd *domain.StartThreadCmd, _, _ string) *domain.StartThreadResponse {

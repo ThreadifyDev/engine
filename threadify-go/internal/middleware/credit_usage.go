@@ -1,27 +1,20 @@
 package middleware
 
 import (
-	"context"
-	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/service"
 	"go.uber.org/zap"
 
 	sharedauth "threadify-go/shared/auth"
-	shareddomain "threadify-go/shared/domain"
 )
 
-const (
-	egressTimeout = 5 * time.Second
-)
-
+// CreditUsageMiddleware verifies that the authenticated company is authorized by the active Registry license.
 func CreditUsageMiddleware(planSvc domain.PlanService, logger *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
+		// Health and metrics probes bypass license enforcement so orchestrators can monitor liveness.
 		if path == "/health" || path == "/metrics" {
 			c.Next()
 			return
@@ -47,33 +40,9 @@ func CreditUsageMiddleware(planSvc domain.PlanService, logger *zap.Logger) gin.H
 			return
 		}
 
-		account, err := planSvc.CheckBalancePositive(c.Request.Context(), companyID)
-		if err != nil {
-			switch {
-			case errors.Is(err, service.ErrNoAccount):
-				c.JSON(http.StatusPaymentRequired, gin.H{
-					"error":   "NO_BILLING_ACCOUNT",
-					"message": "No billing account found. Please set up billing to continue.",
-				})
-			case errors.Is(err, service.ErrInsufficientCredit):
-				c.JSON(http.StatusPaymentRequired, gin.H{
-					"error":   "CREDIT_BALANCE_EXHAUSTED",
-					"message": "Credit balance exhausted. Please purchase credits to continue.",
-				})
-			default:
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error":   "LICENSE_VERIFICATION_FAILED",
-					"message": "Unable to verify Threadify license. Please try again.",
-				})
-			}
-			c.Abort()
-			return
-		}
-
-		if account == nil {
-			logger.Error("credit usage middleware: CheckBalancePositive returned nil account with no error",
-				zap.String("company_id", companyID),
-			)
+		// Reject requests when the Registry license is unverified, suspended, or scoped to another company.
+		if err := planSvc.CheckCompany(c.Request.Context(), companyID); err != nil {
+			logger.Warn("license check rejected request", zap.String("company_id", companyID), zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"error":   "LICENSE_VERIFICATION_FAILED",
 				"message": "Unable to verify Threadify license. Please try again.",
@@ -82,56 +51,6 @@ func CreditUsageMiddleware(planSvc domain.PlanService, logger *zap.Logger) gin.H
 			return
 		}
 
-		c.Set(sharedauth.CtxCreditAccount, account)
-
 		c.Next()
-	}
-}
-
-func EgressMiddleware(planSvc domain.PlanService, logger *zap.Logger) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Next()
-
-		size := int64(c.Writer.Size())
-		if size <= 0 {
-			return
-		}
-
-		var companyID string
-		if accountRaw, exists := c.Get(sharedauth.CtxCreditAccount); exists {
-			if account, ok := accountRaw.(*shareddomain.CreditAccount); ok && account != nil {
-				companyID = account.CompanyID
-			}
-		}
-
-		if companyID == "" {
-			if idRaw, exists := c.Get(sharedauth.CtxCompanyID); exists {
-				if id, ok := idRaw.(string); ok {
-					companyID = id
-				}
-			}
-		}
-
-		if companyID == "" {
-			logger.Warn("egress middleware: company_id not found in context, skipping egress decrement")
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), egressTimeout)
-		defer cancel()
-
-		if err := planSvc.DecrementEgress(ctx, companyID, size); err != nil {
-			fields := []zap.Field{
-				zap.String("company_id", companyID),
-				zap.Int64("size", size),
-			}
-			switch {
-			case errors.Is(err, service.ErrNoAccount):
-			case errors.Is(err, service.ErrInsufficientCredit):
-				logger.Warn("egress middleware: insufficient credits", fields...)
-			default:
-				logger.Error("egress middleware: egress decrement failed", append(fields, zap.Error(err))...)
-			}
-		}
 	}
 }

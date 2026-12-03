@@ -46,8 +46,12 @@ broker and an optional bundled AI agent:
 
   | Tier | NATS JetStream store | PostgreSQL storage | PG pool (max / idle) | Container RAM / `/data` |
   | --- | --- | --- | --- | --- |
-  | `starter` (lowest) | `125 MiB` (`64 MiB` archival, `32 MiB` notif, `16 MiB` DLQ) | `256 MiB` | `10` / `2` | `1024Mi` / `1Gi` |
-  | `scale` (scale-up) | `512 MiB` (`256 MiB` archival, `128 MiB` notif, `64 MiB` DLQ) | `5 GiB` | `25` / `5` | `2048Mi` / `2Gi` |
+  | `starter` (lowest) | `125 MiB` (`8 MiB` per archival stream, `32 MiB` notif, `16 MiB` DLQ) | `256 MiB` | `10` / `2` | `1024Mi` / `1Gi` |
+  | `scale` (scale-up) | `512 MiB` (`32 MiB` per archival stream, `128 MiB` notif, `64 MiB` DLQ) | `5 GiB` | `25` / `5` | `2048Mi` / `2Gi` |
+
+  There are seven archival streams. Starter reserves 104 MiB in total and scale
+  reserves 416 MiB, leaving 21 MiB and 96 MiB respectively for outbox traffic.
+  `NATS_ARCHIVAL_MAX_BYTES` is a per-stream limit, not an aggregate budget.
 
   Enterprise deployments typically self-host using the Engine release binary or
   Docker image (`ghcr.io/threadifydev/engine:latest`) with operator-managed
@@ -59,6 +63,21 @@ broker and an optional bundled AI agent:
   the gateway (including BYOM + optional mTLS) in **Settings → AI**.
 
 ## Secrets and provisioning
+
+The shared Engine/archiver configuration loader explicitly reads these variables
+without requiring callers to enable Viper environment handling:
+
+- `NATS_MODE`, `NATS_URL`, `NATS_STORE_DIR`
+- `NATS_MAX_MEMORY_BYTES`, `NATS_MAX_STORE_BYTES`, `NATS_ARCHIVAL_MAX_BYTES`
+- `NATS_NOTIFICATIONS_MAX_BYTES`, `NATS_DLQ_MAX_BYTES`
+- `NATS_ARCHIVAL_MAX_AGE_HOURS`, `NATS_NOTIFICATIONS_RETENTION_DAYS`, `NATS_DLQ_RETENTION_DAYS`
+- `POSTGRES_URL`, `POSTGRES_MAX_CONNECTIONS`, `POSTGRES_MAX_IDLE_CONNECTIONS`
+
+Environment values override YAML and defaults; malformed numeric values fail
+configuration loading. Viper's explicit programmatic/flag overrides retain their
+normal precedence. Use a release built from code containing these bindings and
+the configurable notification/DLQ stream limits: v0.2.7 hard-codes a 100 MiB DLQ
+and cannot honor the hosted limits. Pin the tested image digest when rolling out.
 
 The provisioner registers a per-instance Threadify license and a cryptographically
 random hash-chain secret using `setInstanceSecret`. Store or deterministically

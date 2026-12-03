@@ -240,8 +240,7 @@ func TestCodeRulebookUploads(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := enginemocks.NewMockContractRepository(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
-	plan.EXPECT().CheckCreditAvailable(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	plan.EXPECT().ChargeContract(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	plan.EXPECT().CheckCompany(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	svc := NewContractService(repo, plan, zap.NewNop())
 
 	status, resp := svc.CreateContract(context.Background(), "owner", "co", "me", "Feature: not code")

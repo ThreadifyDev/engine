@@ -19,7 +19,6 @@ type DBExecer interface {
 type ConsumerWriter interface {
 	WriteActivityLog(ctx context.Context, events []StreamEvent) error
 	WriteSubSteps(ctx context.Context, subSteps []map[string]interface{}) error
-	SyncUsageMeters(ctx context.Context, events []UsageSyncEvent) error
 	WriteThreadMetadata(ctx context.Context, events []StreamEvent) ([]string, error)
 	WriteThreadAccess(ctx context.Context, events []StreamEvent) error
 	WriteThreadValidations(ctx context.Context, events []StreamEvent) error

@@ -7,11 +7,8 @@ func TestRulesEngineDefaultsToCodeRulebooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Rules.Engine != RulesEngineCode || !cfg.Rules.CodeRulebooks() {
+	if cfg.Rules.Engine != RulesEngineCode {
 		t.Fatalf("loaded configs should use code rulebooks, got %q", cfg.Rules.Engine)
-	}
-	if !(RulesConfig{}).CodeRulebooks() {
-		t.Fatal("empty RulesConfig should use code rulebooks")
 	}
 }
 

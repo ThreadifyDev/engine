@@ -1098,48 +1098,6 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS reference_id TEXT;
 	CREATE INDEX IF NOT EXISTS idx_outbox_reference_id ON outbox_events(reference_id);
 
-	ALTER TABLE companies ADD COLUMN IF NOT EXISTS external_customer_id VARCHAR(255);
-
-	CREATE TABLE IF NOT EXISTS credit_accounts (
-		id                       VARCHAR(255) PRIMARY KEY,
-		company_id               VARCHAR(255) NOT NULL,
-		billing_cycle_start      TIMESTAMP    NOT NULL,
-		credit_balance_millicents BIGINT      NOT NULL DEFAULT 0,
-		credit_min_balance_millicents BIGINT  NOT NULL DEFAULT 0,
-		credit_max_monthly_charge_millicents BIGINT NOT NULL DEFAULT 0,
-		credit_auto_topup_millicents BIGINT   NOT NULL DEFAULT 0,
-		credit_monthly_charged_millicents BIGINT NOT NULL DEFAULT 0,
-		last_sync_event_id       VARCHAR(255),
-		rate_limit_tps           BIGINT,
-		payload_limit_bytes      BIGINT,
-		created_at               TIMESTAMP    NOT NULL DEFAULT NOW(),
-		updated_at               TIMESTAMP    NOT NULL DEFAULT NOW(),
-		CONSTRAINT credit_accounts_billing_cycle_start_key UNIQUE(billing_cycle_start),
-		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
-	);
-
-	
-	CREATE TABLE IF NOT EXISTS billing_snapshots (
-		id                       VARCHAR(255) PRIMARY KEY,
-		company_id               VARCHAR(255) NOT NULL,
-		reason                   TEXT,
-		period_start             TIMESTAMPTZ  NOT NULL,
-		period_end               TIMESTAMPTZ  NOT NULL,
-		total_cents              BIGINT       NOT NULL DEFAULT 0,
-		provider_name            VARCHAR(50)  NOT NULL DEFAULT '',
-		external_invoice_id      VARCHAR(255) NOT NULL DEFAULT '',
-		external_customer_id     VARCHAR(255) NOT NULL DEFAULT '',
-		payment_status           VARCHAR(50)  NOT NULL DEFAULT 'no_charge',
-		created_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
-	);
-
-	CREATE INDEX IF NOT EXISTS idx_billing_snapshots_period_end
-		ON billing_snapshots(period_end DESC);
-
-	CREATE INDEX IF NOT EXISTS idx_billing_snapshots_external_invoice_id
-		ON billing_snapshots(external_invoice_id);
-
 	CREATE TABLE IF NOT EXISTS entity_profile_type (
 		id VARCHAR(255) PRIMARY KEY,
 		company_id VARCHAR(255) NOT NULL,
@@ -1250,7 +1208,6 @@ END $$;
 	// Add replacement uniqueness before removing the old company-scoped
 	// constraints. CONCURRENTLY keeps archival writes available during upgrades.
 	for _, statement := range []string{
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS credit_accounts_billing_cycle_start_key ON credit_accounts(billing_cycle_start)`,
 		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_type_key ON entity_profile_type(type)`,
 		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_slug_key ON entity_profile_type(slug)`,
 		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_ref_key_key ON entity_profile(entity_profile_type_id,ref_key)`,
@@ -1260,7 +1217,6 @@ END $$;
 		}
 	}
 	for _, statement := range []string{
-		`ALTER TABLE credit_accounts DROP CONSTRAINT IF EXISTS credit_accounts_company_id_billing_cycle_start_key`,
 		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_company_id_type_key`,
 		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS uq_entity_profile_type_company_slug`,
 		`ALTER TABLE entity_profile DROP CONSTRAINT IF EXISTS entity_profile_company_id_entity_profile_type_id_ref_key_key`,
@@ -1280,7 +1236,6 @@ END $$;
 		"idx_threads_company_id", "idx_thread_tags_company_tag",
 		"idx_service_accounts_company", "idx_service_accounts_company_id",
 		"idx_api_keys_company", "idx_team_invitations_company_email",
-		"idx_credit_accounts_company", "idx_billing_snapshots_company",
 		"idx_entity_profile_type_company", "idx_entity_profile_type_slug",
 	} {
 		if _, err = conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+index); err != nil {

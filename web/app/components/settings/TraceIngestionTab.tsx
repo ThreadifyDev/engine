@@ -16,7 +16,7 @@ export function TraceIngestionTab() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
-  const dirty = saved !== null && (saved.mode === 'exclude_legacy' || rulesText !== formatTraceFilters(saved));
+  const dirty = saved !== null && rulesText !== formatTraceFilters(saved);
   const keptSpans = saved ? Math.max(0, saved.evaluated_spans - saved.dropped_spans) : 0;
 
   function show(result: IngestionRules) { setSaved(result); setRulesText(formatTraceFilters(result)); setPreview(null); }
@@ -59,11 +59,10 @@ export function TraceIngestionTab() {
     {error && <div role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
     {!saved && !error && <p role="status" className="py-8 text-sm text-gray-500">Loading rules…</p>}
     {saved && <>
-      {saved.mode === 'exclude_legacy' && <div role="status" className="rounded-lg border-2 border-ink bg-amber-50 px-4 py-3 text-sm text-amber-900">Your saved exclusion rules still apply. The editor carries them into [drop spans]; saving preserves their behavior.</div>}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-500">
         <span><strong className="mr-1 font-semibold tabular-nums text-gray-900">{saved.evaluated_spans.toLocaleString()}</strong> evaluated</span>
         <span><strong className="mr-1 font-semibold tabular-nums text-gray-900">{keptSpans.toLocaleString()}</strong> kept</span>
-        <span className="inline-flex items-center gap-1.5 text-xs"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${saved.mode === 'exclude_legacy' || (saved.exclude?.length ?? 0) > 0 || saved.filters.join('\n') !== '*' ? 'bg-emerald-500' : 'bg-gray-300'}`} />{saved.mode === 'exclude_legacy' ? 'Legacy exclusions active' : (saved.exclude?.length ?? 0) > 0 ? 'Drop rules active' : saved.filters.join('\n') === '*' ? 'All spans allowed' : saved.filters.length ? 'Keep list active' : 'No spans allowed'}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${(saved.exclude?.length ?? 0) > 0 || saved.filters.join('\n') !== '*' ? 'bg-emerald-500' : 'bg-gray-300'}`} />{(saved.exclude?.length ?? 0) > 0 ? 'Drop rules active' : saved.filters.join('\n') === '*' ? 'All spans allowed' : saved.filters.length ? 'Keep list active' : 'No spans allowed'}</span>
       </div>
       <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         <div className="p-5 sm:p-6">
@@ -91,9 +90,9 @@ export function TraceIngestionTab() {
           </div>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 bg-gray-50/60 px-5 py-4 sm:px-6">
-          <p role="status" className="flex items-center gap-1.5 text-xs text-gray-500">{message ? <><Check size={14} className="text-emerald-600" aria-hidden="true" />{message}</> : !saved.can_manage ? 'Only administrators can edit rules.' : saved.mode === 'exclude_legacy' ? 'Save sectioned rules' : dirty ? 'Unsaved changes' : 'Up to date'}</p>
+          <p role="status" className="flex items-center gap-1.5 text-xs text-gray-500">{message ? <><Check size={14} className="text-emerald-600" aria-hidden="true" />{message}</> : !saved.can_manage ? 'Only administrators can edit rules.' : dirty ? 'Unsaved changes' : 'Up to date'}</p>
           {saved.can_manage && <div className="flex items-center gap-3">
-            {dirty && saved.mode !== 'exclude_legacy' && <button type="button" disabled={busy} onClick={() => { show(saved); setError(''); setMessage(''); }} className="rounded px-2 py-2 text-sm text-gray-500 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40">Discard</button>}
+            {dirty && <button type="button" disabled={busy} onClick={() => { show(saved); setError(''); setMessage(''); }} className="rounded px-2 py-2 text-sm text-gray-500 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40">Discard</button>}
             <button type="button" disabled={busy || !dirty} onClick={save} className="rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-2 disabled:opacity-40 border-[2.5px] border-ink shadow-sm press">Save changes</button>
           </div>}
         </footer>

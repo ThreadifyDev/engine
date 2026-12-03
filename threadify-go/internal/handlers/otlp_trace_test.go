@@ -9,8 +9,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	shareddomain "threadify-go/shared/domain"
-
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
@@ -43,7 +41,7 @@ func TestOTLPTraceHandlerAcceptsProtobufAndGzip(t *testing.T) {
 			auth := enginemocks.NewMockAuthService(ctrl)
 			plan := enginemocks.NewMockPlanService(ctrl)
 			auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
-			plan.EXPECT().CheckBalancePositive(gomock.Any(), "company-1").Return(&shareddomain.CreditAccount{}, nil)
+			plan.EXPECT().CheckCompany(gomock.Any(), "company-1").Return(nil)
 
 			ingester := &fakeOTelTraceIngester{fn: func(
 				_ context.Context,
@@ -111,7 +109,7 @@ func TestOTLPTraceHandlerRejectsMalformedPayload(t *testing.T) {
 	auth := enginemocks.NewMockAuthService(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
 	auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
-	plan.EXPECT().CheckBalancePositive(gomock.Any(), "company-1").Return(&shareddomain.CreditAccount{}, nil)
+	plan.EXPECT().CheckCompany(gomock.Any(), "company-1").Return(nil)
 	handler := NewOTLPTraceHandler(&fakeOTelTraceIngester{}, auth, plan, zap.NewNop())
 	router := gin.New()
 	router.POST("/v1/traces", handler.HandleTraces)
@@ -133,7 +131,7 @@ func TestOTLPTraceHandlerRejectsUnsupportedContentEncoding(t *testing.T) {
 	auth := enginemocks.NewMockAuthService(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
 	auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
-	plan.EXPECT().CheckBalancePositive(gomock.Any(), "company-1").Return(&shareddomain.CreditAccount{}, nil)
+	plan.EXPECT().CheckCompany(gomock.Any(), "company-1").Return(nil)
 	handler := NewOTLPTraceHandler(&fakeOTelTraceIngester{}, auth, plan, zap.NewNop())
 	router := gin.New()
 	router.POST("/v1/traces", handler.HandleTraces)
@@ -156,7 +154,7 @@ func TestOTLPTraceHandlerReturnsRetryableServiceError(t *testing.T) {
 	auth := enginemocks.NewMockAuthService(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
 	auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
-	plan.EXPECT().CheckBalancePositive(gomock.Any(), "company-1").Return(&shareddomain.CreditAccount{}, nil)
+	plan.EXPECT().CheckCompany(gomock.Any(), "company-1").Return(nil)
 	ingester := &fakeOTelTraceIngester{fn: func(context.Context, *collecttracepb.ExportTraceServiceRequest, string, string) (*collecttracepb.ExportTraceServiceResponse, error) {
 		return nil, errors.New("live store unavailable")
 	}}
@@ -186,7 +184,7 @@ func TestOTLPTraceHandlerWorkflowOption(t *testing.T) {
 			valid := query == "" || query == "?use_workflow_run_id=true" || query == "?use_workflow_run_id=false"
 			if valid {
 				auth.EXPECT().ValidateApiKey("key").Return(&domain.UserInfo{OwnerID: "owner", CompanyID: "company"}, nil)
-				plan.EXPECT().CheckBalancePositive(gomock.Any(), "company").Return(&shareddomain.CreditAccount{}, nil)
+				plan.EXPECT().CheckCompany(gomock.Any(), "company").Return(nil)
 			}
 			ingester := &fakeOTelTraceIngester{fn: func(ctx context.Context, _ *collecttracepb.ExportTraceServiceRequest, _, _ string) (*collecttracepb.ExportTraceServiceResponse, error) {
 				require.Equal(t, query != "?use_workflow_run_id=false", service.OTelUseWorkflowRunID(ctx))

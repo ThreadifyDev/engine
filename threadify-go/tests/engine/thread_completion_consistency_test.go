@@ -24,7 +24,6 @@ func setupSingleCompanyTestUser(t *testing.T) *enginetest.TestUser {
 	apiKey := db.CreateTestAPIKey(t, serviceAccountID, companyID, "tf_")
 	db.AssignRole(t, serviceAccountID, "service_account", "owner")
 	db.AssignRole(t, userID, "user", "admin")
-	db.FundCreditAccount(t, companyID, 10_000_000)
 	token, err := supabase.MintToken(userID, companyID, email)
 	require.NoError(t, err)
 	return &enginetest.TestUser{ID: userID, Email: email, Token: token, ApiKey: apiKey, CompanyID: companyID, ServiceAccountID: serviceAccountID}

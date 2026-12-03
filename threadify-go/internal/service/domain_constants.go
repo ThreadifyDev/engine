@@ -1,10 +1,6 @@
 package service
 
-import (
-	shareddomain "threadify-go/shared/domain"
-
-	"github.com/threadify/engine/internal/domain"
-)
+import "github.com/threadify/engine/internal/domain"
 
 const (
 	ActionConnect           = "connect"
@@ -41,28 +37,4 @@ const (
 const (
 	ActivityTypeValidationResult = "validation_result"
 	ActorServiceRuleEngine       = "rule_engine"
-)
-
-const (
-	MeterIngress           = shareddomain.MeterIngress
-	MeterEgress            = shareddomain.MeterEgress
-	MeterContractExecution = shareddomain.MeterContractExecution
-	MeterContractVersion   = shareddomain.MeterContractVersion
-	MeterSeatCreate        = shareddomain.MeterSeatCreate
-	MeterLLMTokenUsage     = shareddomain.MeterLLMTokenUsage
-)
-
-var (
-	MeterCreditSpend        = shareddomain.MeterCreditSpend
-	MeterCreditTopup        = shareddomain.MeterCreditTopup
-	MeterCreditTopupRequest = shareddomain.MeterCreditTopupRequest
-)
-
-const (
-	fieldEventID           = shareddomain.FieldEventID
-	fieldCompanyID         = shareddomain.FieldCompanyID
-	fieldMeter             = shareddomain.FieldMeter
-	fieldAmount            = shareddomain.FieldAmount
-	fieldBillingCycleStart = shareddomain.FieldBillingCycleStart
-	fieldTimestamp         = shareddomain.FieldTimestamp
 )

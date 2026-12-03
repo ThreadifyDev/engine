@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 
 	"go.uber.org/zap"
 
@@ -45,12 +44,10 @@ func (s *ContractService) SetActionMappings(store actionmapping.Store) {
 	s.actionMappings = store
 }
 
+// enforceCredits verifies that the deployment's Registry license permits mutations for companyID.
 func (s *ContractService) enforceCredits(ctx context.Context, companyID string) (int, interface{}) {
-	if err := s.planSvc.CheckCreditAvailable(ctx, companyID, MeterContractExecution, 1); err != nil {
-		if errors.Is(err, ErrInsufficientCredit) || errors.Is(err, ErrNoAccount) {
-			return 402, map[string]string{"message": err.Error()}
-		}
-		return 500, map[string]string{"message": "Failed to verify credit balance"}
+	if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
+		return 500, map[string]string{"message": "Failed to verify Threadify license"}
 	}
 	return 0, nil
 }

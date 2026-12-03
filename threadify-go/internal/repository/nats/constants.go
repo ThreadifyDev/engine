@@ -8,7 +8,6 @@ const (
 	StreamThreadValidations   = "thread_validations"
 	StreamThreadNotifications = "thread_notifications"
 	StreamStepState           = "step_state"
-	StreamUsageSync           = "usage_sync"
 	StreamOutboxTriggers      = "OUTBOX_TRIGGERS"
 
 	// Subject patterns and prefixes
@@ -20,8 +19,6 @@ const (
 	SubjectThreadValidations   = "validations.thread"
 	SubjectThreadNotifications = "notifications.thread"
 	SubjectStepState           = "state.step"
-	SubjectUsageSync           = "usage.sync"
-	SubjectCreditTopup         = "credit.topup"
 	SubjectOutboxTrigger       = "outbox.trigger"
 
 	PrefixNotificationsUser = "notifications.user"

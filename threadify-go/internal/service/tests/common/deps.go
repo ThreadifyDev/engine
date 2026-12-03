@@ -3,8 +3,6 @@ package common
 import (
 	"testing"
 
-	sharedmocks "threadify-go/shared/mocks"
-
 	"github.com/golang/mock/gomock"
 	"github.com/threadify/engine/internal/service"
 	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
@@ -15,7 +13,6 @@ import (
 type MockedDependencies struct {
 	Ctrl *gomock.Controller
 
-	PlanRepo      *sharedmocks.MockPlanRepository
 	ContractRepo  *enginemocks.MockContractRepository
 	ActorRepo     *enginemocks.MockActorRepository
 	AuthRepo      *enginemocks.MockAuthRepository
@@ -25,17 +22,17 @@ type MockedDependencies struct {
 
 	CacheManager *enginemocks.MockCacheManager
 
-	PlanSvc *sharedmocks.MockPlanService
+	PlanSvc *enginemocks.MockPlanService
 
 	Logger *zap.Logger
 }
 
+// NewMockDeps constructs fresh GoMock dependencies for service unit tests.
 func NewMockDeps(t *testing.T) *MockedDependencies {
 	ctrl := gomock.NewController(t)
 	return &MockedDependencies{
 		Ctrl: ctrl,
 
-		PlanRepo:      sharedmocks.NewMockPlanRepository(ctrl),
 		ContractRepo:  enginemocks.NewMockContractRepository(ctrl),
 		ActorRepo:     enginemocks.NewMockActorRepository(ctrl),
 		AuthRepo:      enginemocks.NewMockAuthRepository(ctrl),
@@ -45,7 +42,7 @@ func NewMockDeps(t *testing.T) *MockedDependencies {
 
 		CacheManager: enginemocks.NewMockCacheManager(ctrl),
 
-		PlanSvc: sharedmocks.NewMockPlanService(ctrl),
+		PlanSvc: enginemocks.NewMockPlanService(ctrl),
 
 		Logger: zap.NewNop(),
 	}

@@ -243,31 +243,17 @@ func NewWebSocketHandler(
 	}
 }
 
+// enforceCredits verifies Registry license access for authenticated WebSocket actions.
 func (s *WSSession) enforceCredits(planSvc domain.PlanService, action string) *dto.ErrorResponse {
 	if action == ActionConnect || action == ActionCloseThread || action == ActionThreadEnd || action == ActionCloseConnection || s.companyID == "" {
 		return nil
 	}
 
 	checkCtx, cancel := context.WithTimeout(s.ctx, 2*time.Second)
-	_, err := planSvc.CheckBalancePositive(checkCtx, s.companyID)
+	err := planSvc.CheckCompany(checkCtx, s.companyID)
 	cancel()
 
 	if err != nil {
-		if errors.Is(err, service.ErrNoAccount) {
-			return &dto.ErrorResponse{
-				Action:  action,
-				Status:  StatusError,
-				Message: "Payment required: Set up a billing account to continue using the service.",
-			}
-		}
-		if errors.Is(err, service.ErrInsufficientCredit) {
-			return &dto.ErrorResponse{
-				Action:  action,
-				Status:  StatusError,
-				Message: "Insufficient credits",
-				Details: err.Error(),
-			}
-		}
 		return &dto.ErrorResponse{
 			Action:  action,
 			Status:  StatusError,
@@ -586,13 +572,6 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			session.mu.Unlock()
 			if session.browserToken == "" {
 				h.sessions.Store(resp.OwnerID, session)
-			}
-
-			checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_, meterErr := h.planService.GetCurrentLimits(checkCtx, resp.CompanyID)
-			cancel()
-			if meterErr != nil {
-				h.logger.Error("connect: failed to verify credit account", zap.Error(meterErr))
 			}
 
 			if h.notificationRouter != nil && session.browserToken == "" {

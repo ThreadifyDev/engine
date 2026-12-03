@@ -14,9 +14,14 @@ import (
 )
 
 const (
-	defaultMetricsPort            = 8082
-	defaultCloudAgentModel        = "threadify-agent"
-	defaultCloudClassifierModel   = "threadify-classifier"
+	defaultMetricsPort          = 8082
+	defaultCloudAgentModel      = "threadify-agent"
+	defaultCloudClassifierModel = "threadify-classifier"
+
+	// Starter-safe JetStream per-stream ceilings: 7*8 + 32 + 16 = 104 MiB, leaving 21 MiB within a 125 MiB store.
+	DefaultArchivalMaxBytes      int64 = 8 << 20
+	DefaultNotificationsMaxBytes int64 = 32 << 20
+	DefaultDLQMaxBytes           int64 = 16 << 20
 )
 
 func LoadFromViper(v *viper.Viper) (*Config, error) {
@@ -83,15 +88,11 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	cfg.JWKS.URL = expandEnv(cfg.JWKS.URL)
 	cfg.JWKS.Audience = expandEnv(cfg.JWKS.Audience)
 	cfg.JWKS.Issuer = expandEnv(cfg.JWKS.Issuer)
-	cfg.Supabase.URL = expandEnv(cfg.Supabase.URL)
-	cfg.Supabase.PublishableKey = expandEnv(cfg.Supabase.PublishableKey)
 
 	// Expand environment variables for hash chain secrets
 	for key, secret := range cfg.Security.HashChainSecrets {
 		cfg.Security.HashChainSecrets[key] = expandEnv(secret)
 	}
-
-	// Expand environment variables for billing configuration
 
 	cfg.Archiver.Retry.InitialBackoff = time.Duration(cfg.Archiver.Retry.InitialBackoffMs) * time.Millisecond
 	cfg.Archiver.Retry.MaxBackoff = time.Duration(cfg.Archiver.Retry.MaxBackoffMs) * time.Millisecond
@@ -124,8 +125,28 @@ func expandEnv(value string) string {
 	return defaultVal
 }
 
-// setRuntimeDefaults supplies safe defaults without overriding explicitly configured values.
+// setRuntimeDefaults supplies defaults and binds hosted limits for every config-loading entry point.
 func setRuntimeDefaults(v *viper.Viper) {
+	// Explicit names make environment-only limits work even when a caller omits AutomaticEnv or a key replacer.
+	// Each binding has a static key/name pair, so MustBindEnv cannot receive its invalid zero-argument form.
+	for _, binding := range [][2]string{
+		{"nats.mode", "NATS_MODE"},
+		{"nats.url", "NATS_URL"},
+		{"nats.store_dir", "NATS_STORE_DIR"},
+		{"nats.max_memory_bytes", "NATS_MAX_MEMORY_BYTES"},
+		{"nats.max_store_bytes", "NATS_MAX_STORE_BYTES"},
+		{"nats.archival_max_bytes", "NATS_ARCHIVAL_MAX_BYTES"},
+		{"nats.archival_max_age_hours", "NATS_ARCHIVAL_MAX_AGE_HOURS"},
+		{"nats.notifications_max_bytes", "NATS_NOTIFICATIONS_MAX_BYTES"},
+		{"nats.notifications_retention_days", "NATS_NOTIFICATIONS_RETENTION_DAYS"},
+		{"nats.dlq_max_bytes", "NATS_DLQ_MAX_BYTES"},
+		{"nats.dlq_retention_days", "NATS_DLQ_RETENTION_DAYS"},
+		{"postgres.url", "POSTGRES_URL"},
+		{"postgres.max_connections", "POSTGRES_MAX_CONNECTIONS"},
+		{"postgres.max_idle_connections", "POSTGRES_MAX_IDLE_CONNECTIONS"},
+	} {
+		v.MustBindEnv(binding[0], binding[1])
+	}
 	v.SetDefault("server.public_url", "$THREADIFY_PUBLIC_URL:")
 	v.SetDefault("runtime_mode", "combined")
 	v.SetDefault("rules.engine", RulesEngineCode)
@@ -133,26 +154,23 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("nats.store_dir", "data/jetstream")
 	v.SetDefault("nats.max_memory_bytes", int64(64<<20))
 	v.SetDefault("nats.max_store_bytes", int64(8<<30))
-	v.SetDefault("nats.archival_max_bytes", int64(1<<30))
+	v.SetDefault("nats.archival_max_bytes", DefaultArchivalMaxBytes)
 	v.SetDefault("nats.archival_max_age_hours", 0)
 	v.SetDefault("nats.pool_size", 2)
 	v.SetDefault("nats.archiver_max_deliver", -1)
 	v.SetDefault("nats.archiver_ack_wait_seconds", 30)
 	// These defaults make the complete NATS section optional, including the
 	// notification stream required by all normal Engine startup paths.
-	v.SetDefault("nats.cluster_id", "threadify-cluster")
 	v.SetDefault("nats.client_id", "threadify-server")
 	v.SetDefault("nats.stream_name", "NOTIFICATIONS")
-	v.SetDefault("nats.retention_hours", 48)
-	v.SetDefault("nats.max_age_hours", 168)
 	v.SetDefault("nats.ack_wait_seconds", 30)
 	v.SetDefault("nats.consumer_ack_wait_seconds", 30)
 	v.SetDefault("nats.consumer_max_deliver", 3)
 	v.SetDefault("nats.consumer_max_ack_pending", 100)
 	v.SetDefault("nats.notifications_retention_days", 3)
-	v.SetDefault("nats.notifications_max_bytes", int64(256<<20))
+	v.SetDefault("nats.notifications_max_bytes", DefaultNotificationsMaxBytes)
 	v.SetDefault("nats.dlq_retention_days", 7)
-	v.SetDefault("nats.dlq_max_bytes", int64(100<<20))
+	v.SetDefault("nats.dlq_max_bytes", DefaultDLQMaxBytes)
 	v.SetDefault("postgres.max_connections", 25)
 	v.SetDefault("postgres.max_idle_connections", 5)
 	v.SetDefault("archiver.enabled", true)
@@ -228,26 +246,17 @@ func ValidateRuntime(cfg *Config) error {
 	return nil
 }
 
-// applyLicenseSettings resolves license_key and server.browser_origin, falling
-// back to the legacy registry.* keys so existing configurations keep working.
-// Both spellings are kept in sync after loading.
+// applyLicenseSettings wires top-level license_key and server.browser_origin onto Registry and rejects removed registry.* keys.
 func applyLicenseSettings(cfg *Config) error {
-	settings := []struct {
-		key, legacyKey string
-		value, legacy  *string
-	}{
-		{"license_key", "registry.license_key", &cfg.LicenseKey, &cfg.Registry.LicenseKey},
-		{"server.browser_origin", "registry.browser_origin", &cfg.Server.BrowserOrigin, &cfg.Registry.BrowserOrigin},
+	// Reject removed legacy registry.* spellings so operators migrate cleanly to license_key and server.browser_origin.
+	if cfg.Registry.LicenseKey != "" {
+		return fmt.Errorf("registry.license_key is removed; set top-level license_key instead")
 	}
-	for _, s := range settings {
-		if *s.value != "" && *s.legacy != "" && *s.value != *s.legacy {
-			return fmt.Errorf("%s and %s are both set to different values; keep only %s", s.key, s.legacyKey, s.key)
-		}
-		if *s.value == "" {
-			*s.value = *s.legacy
-		}
-		*s.legacy = *s.value
+	if cfg.Registry.BrowserOrigin != "" {
+		return fmt.Errorf("registry.browser_origin is removed; set server.browser_origin instead")
 	}
+	cfg.Registry.LicenseKey = cfg.LicenseKey
+	cfg.Registry.BrowserOrigin = cfg.Server.BrowserOrigin
 	return nil
 }
 

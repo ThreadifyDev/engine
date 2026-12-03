@@ -455,9 +455,6 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 	wait("restart lost accepted outage threads", 10*time.Second, func() bool { return count("SELECT COUNT(*) FROM threads WHERE id=ANY($1)", outageIDs) == 2 })
 	control(map[string]any{"usage_unavailable": false})
 	wait("restored Registry did not acknowledge outbox", 10*time.Second, func() bool { return count("SELECT COUNT(*) FROM threadify_registry_outbox") == 0 })
-	if n := count("SELECT COUNT(*) FROM credit_accounts WHERE company_id=$1", env["ACCOUNT_ID"]); n != 0 {
-		t.Fatal("live licensed runtime created legacy credit accounts")
-	}
 	// The intervening orderly restart drained persistence; this also detects
 	// an incorrectly accepted rejection which reached the archiver late.
 	if count("SELECT COUNT(*) FROM threads WHERE company_id=$1 AND label=ANY($2)", env["ACCOUNT_ID"], []string{"must-not-persist-input", "must-not-persist-suspended"}) != 0 {

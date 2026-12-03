@@ -117,13 +117,14 @@ def _license_credentials(document: dict, endpoint) -> tuple[str, str]:
         loopback = endpoint.hostname == "localhost"
     if endpoint.scheme != "https" and not loopback:
         raise ValueError("threadify_license auth requires HTTPS except on loopback")
-    # license_key is current; registry.license_key is accepted from older configs.
+    # Resolve the license key from top-level license_key or THREADIFY_LICENSE_KEY.
     registry = document.get("registry") or {}
     if not isinstance(registry, dict):
         raise ValueError("registry must be a mapping for threadify_license auth")
+    if registry.get("license_key"):
+        raise ValueError("registry.license_key is removed; set top-level license_key instead")
     key = (
         _text(document.get("license_key", ""), "license_key")
-        or _text(registry.get("license_key", ""), "registry.license_key")
         or os.environ.get("THREADIFY_LICENSE_KEY", "").strip()
     )
     if not key:
@@ -161,10 +162,8 @@ class GatewayLifecycle(LiteLLMLifecycle):
 
 
 def configured_model() -> LiteLLMModel:
-    """An explicit YAML path takes precedence over legacy Ollama environment setup."""
-    path = os.environ.get("THREADIFY_CONFIG_PATH")
-    if path is None:
-        return LiteLLMModel(model=os.getenv("LITELLM_MODEL", "ollama_chat/qwen3.5:cloud"))
+    """Load the configured gateway model strictly from THREADIFY_CONFIG_PATH."""
+    path = os.environ.get("THREADIFY_CONFIG_PATH", "")
     if not path.strip():
         raise ValueError("THREADIFY_CONFIG_PATH must name the Engine configuration YAML")
     settings = load_gateway(path)

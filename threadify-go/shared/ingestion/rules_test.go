@@ -21,8 +21,6 @@ func TestNameFiltersAndPreview(t *testing.T) {
 	require.Equal(t, "*", Match([]string{"*"}, "anything"))
 	require.False(t, ShouldDrop(ModeInclude, []string{"*"}, "anything"))
 	require.True(t, ShouldDrop(ModeInclude, nil, "anything"))
-	require.True(t, ShouldDrop(ModeExcludeLegacy, []string{"healthcheck"}, "healthcheck"))
-	require.False(t, ShouldDrop(ModeExcludeLegacy, []string{"healthcheck"}, "refund"))
 	empty, err := Normalize(nil)
 	require.NoError(t, err)
 	require.NotNil(t, empty)
@@ -61,11 +59,6 @@ func TestKeepAndDropSpanPatterns(t *testing.T) {
 	settings.Filters = []string{"*"}
 	settings.Exclude = []string{"*"}
 	require.True(t, Evaluate(settings, "anything").Drop)
-	settings.Mode = ModeExcludeLegacy
-	settings.Filters = []string{"health*"}
-	settings.Exclude = nil
-	require.True(t, Evaluate(settings, "healthcheck").Drop)
-	require.False(t, Evaluate(settings, "checkout").Drop)
 }
 
 func TestDropPreviewUsesSameRules(t *testing.T) {
@@ -102,10 +95,6 @@ func TestRegexKeepAndDrop(t *testing.T) {
 	require.Equal(t, "health.[0-9]", Match([]string{"health.[0-9]"}, "health.[0-9]"))
 	require.Empty(t, Match([]string{"health.[0-9]"}, "health.2"))
 	require.Empty(t, Match([]string{"health*"}, "HEALTH"))
-	legacy, err := Compile(Settings{Mode: ModeExcludeLegacy, Filters: []string{`regex:(?i)health`}})
-	require.NoError(t, err)
-	require.True(t, legacy.Evaluate("HEALTH").Drop)
-	require.False(t, legacy.Evaluate("checkout").Drop)
 }
 
 func TestInvalidRegexRejectedInBothSections(t *testing.T) {

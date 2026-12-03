@@ -17,7 +17,6 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
-	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/ingestion"
 )
 
@@ -54,7 +53,7 @@ func TestOTLPFilteringDelegatesToIngester(t *testing.T) {
 	auth := enginemocks.NewMockAuthService(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
 	auth.EXPECT().ValidateApiKey("key").Return(&domain.UserInfo{OwnerID: "owner", CompanyID: "company"}, nil)
-	plan.EXPECT().CheckBalancePositive(gomock.Any(), "company").Return(&shareddomain.CreditAccount{}, nil)
+	plan.EXPECT().CheckCompany(gomock.Any(), "company").Return(nil)
 	calls := 0
 	ingester := &fakeOTelTraceIngester{fn: func(ctx context.Context, batch *collecttracepb.ExportTraceServiceRequest, owner, company string) (*collecttracepb.ExportTraceServiceResponse, error) {
 		calls++

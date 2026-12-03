@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
-	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/internal/service/tests/common"
 )
 
@@ -38,35 +37,34 @@ module.exports = rulebook("test-contract", [
 ]);`
 	)
 
-	t.Run("successful creation with credit check and charge", func(t *testing.T) {
+	t.Run("successful creation with license check", func(t *testing.T) {
 		deps := common.NewMockDeps(t)
 		defer deps.Ctrl.Finish()
 
 		ctx := context.Background()
 		svc := deps.NewContractService()
 
-		deps.PlanSvc.EXPECT().CheckCreditAvailable(ctx, companyID, service.MeterContractExecution, int64(1)).Return(nil)
+		deps.PlanSvc.EXPECT().CheckCompany(ctx, companyID).Return(nil)
 		deps.ContractRepo.EXPECT().CreateContractWithVersion(ctx, gomock.Any(), gomock.Any()).Return(nil)
-		deps.PlanSvc.EXPECT().ChargeContract(ctx, companyID).Return(nil)
 
 		status, _ := svc.CreateContract(ctx, ownerID, companyID, ownerID, source)
 
 		require.Equal(t, 200, status)
 	})
 
-	t.Run("fails when insufficient credit", func(t *testing.T) {
+	t.Run("fails when license verification fails", func(t *testing.T) {
 		deps := common.NewMockDeps(t)
 		defer deps.Ctrl.Finish()
 
 		ctx := context.Background()
 		svc := deps.NewContractService()
 
-		deps.PlanSvc.EXPECT().CheckCreditAvailable(ctx, companyID, service.MeterContractExecution, int64(1)).Return(service.ErrInsufficientCredit)
+		deps.PlanSvc.EXPECT().CheckCompany(ctx, companyID).Return(errors.New("license unverified"))
 
 		status, resp := svc.CreateContract(ctx, ownerID, companyID, ownerID, source)
 
-		require.Equal(t, 402, status)
-		require.Contains(t, resp.(map[string]string)["message"], "insufficient credit balance")
+		require.Equal(t, 500, status)
+		require.Contains(t, resp.(map[string]string)["message"], "Failed to verify Threadify license")
 	})
 
 	t.Run("fails when source is not valid code rulebook", func(t *testing.T) {
@@ -144,12 +142,12 @@ module.exports = rulebook("other-contract", [
 			},
 		},
 		{
-			name:   "insufficient credit when updating",
+			name:   "license check fails when updating",
 			source: validSource,
-			want:   402,
+			want:   500,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(service.ErrInsufficientCredit)
+				deps.PlanSvc.EXPECT().CheckCompany(gomock.Any(), companyID).Return(errors.New("license unverified"))
 			},
 		},
 		{
@@ -162,27 +160,12 @@ module.exports = rulebook("other-contract", [
 			},
 		},
 		{
-			name:   "charge failure does not undo persisted version",
-			source: validSource,
-			want:   200,
-			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
-				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
-				// Charging happens after persistence; a billing failure is logged.
-				gomock.InOrder(
-					deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(nil),
-					deps.PlanSvc.EXPECT().ChargeContractVersion(gomock.Any(), companyID).Return(errors.New("nope")),
-				)
-			},
-		},
-		{
 			name:   "create version fails",
 			source: validSource,
 			want:   500,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
+				deps.PlanSvc.EXPECT().CheckCompany(gomock.Any(), companyID).Return(nil)
 				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
 				deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(errors.New("db"))
 			},
@@ -193,12 +176,9 @@ module.exports = rulebook("other-contract", [
 			want:   200,
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
-				deps.PlanSvc.EXPECT().CheckCreditAvailable(gomock.Any(), companyID, service.MeterContractExecution, int64(1)).Return(nil)
+				deps.PlanSvc.EXPECT().CheckCompany(gomock.Any(), companyID).Return(nil)
 				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
-				gomock.InOrder(
-					deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(nil),
-					deps.PlanSvc.EXPECT().ChargeContractVersion(gomock.Any(), companyID).Return(nil),
-				)
+				deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(nil)
 			},
 		},
 	}

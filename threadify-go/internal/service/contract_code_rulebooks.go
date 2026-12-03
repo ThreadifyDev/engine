@@ -80,10 +80,6 @@ func (s *ContractService) createCodeRulebook(ctx context.Context, ownerID, compa
 		s.logger.Error("failed to create rulebook", zap.Error(err))
 		return 500, map[string]string{"message": "Failed to create rulebook"}
 	}
-	if err := s.planSvc.ChargeContract(ctx, companyID); err != nil {
-		s.logger.Error("charge contract failed", zap.String("company_id", companyID), zap.Error(err))
-		return 402, map[string]string{"message": err.Error()}
-	}
 	versionDTO, err := mapper.ToContractVersionDTO(versionModel, contractModel.Name)
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to serialize version"}
@@ -151,9 +147,6 @@ func (s *ContractService) updateCodeRulebook(ctx context.Context, contractID, co
 	}
 	if err := s.repo.CreateVersion(ctx, version); err != nil {
 		return 500, map[string]string{"message": "Failed to create new version"}
-	}
-	if err := s.planSvc.ChargeContractVersion(ctx, existing.CompanyID); err != nil {
-		s.logger.Error("charge contract version failed after creation", zap.String("company_id", existing.CompanyID), zap.Error(err))
 	}
 	versionDTO, err := mapper.ToContractVersionDTO(version, updated.Name)
 	if err != nil {

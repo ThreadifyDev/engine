@@ -17,7 +17,6 @@ var ErrConflict = errors.New("ingestion rules changed; reload before saving")
 const MaxFilters = 100
 const MaxPatternBytes = 256
 const ModeInclude = "include"
-const ModeExcludeLegacy = "exclude_legacy"
 
 type Settings struct {
 	Exclude        []string   `json:"exclude"`
@@ -131,11 +130,9 @@ func Compile(settings Settings) (*Matcher, error) {
 	return &Matcher{mode: settings.Mode, filters: filters, exclude: exclude}, nil
 }
 
-// ShouldDrop keeps saved exclusion policies working until an administrator
-// explicitly replaces them with an inclusion policy.
-func ShouldDrop(mode string, filters []string, name string) bool {
-	matched := Match(filters, name) != ""
-	return mode == ModeExcludeLegacy && matched || mode != ModeExcludeLegacy && !matched
+// ShouldDrop reports whether a span name fails to match the inclusion filter list.
+func ShouldDrop(_ string, filters []string, name string) bool {
+	return Match(filters, name) == ""
 }
 
 type PreviewSpan struct {
@@ -160,9 +157,10 @@ func Evaluate(settings Settings, name string) PreviewSpan {
 	return matcher.Evaluate(name)
 }
 
+// Evaluate checks inclusion filters first and then drop rules, where drop rules take precedence.
 func (m *Matcher) Evaluate(name string) PreviewSpan {
 	result := PreviewSpan{Name: name, Pattern: match(m.filters, name)}
-	result.Drop = m.mode == ModeExcludeLegacy && result.Pattern != "" || m.mode != ModeExcludeLegacy && result.Pattern == ""
+	result.Drop = result.Pattern == ""
 	if result.Drop {
 		return result
 	}

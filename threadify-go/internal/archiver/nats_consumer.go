@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,7 +77,6 @@ func (c *NATSConsumer) Start(ctx context.Context) error {
 		{"thread_access", "access.thread", c.processThreadAccess},
 		{"thread_validations", "validations.thread", c.processThreadValidations},
 		{"thread_notifications", "notifications.thread", c.processThreadNotifications},
-		{"usage_sync", "usage.sync", c.processUsageSync},
 	}
 
 	for _, consumer := range consumers {
@@ -413,161 +411,6 @@ func (c *NATSConsumer) processThreadNotifications(ctx context.Context, msgs []je
 	err = c.writer.WriteThreadNotifications(ctx, events)
 	c.logPerf("notifications.thread", len(msgs), start)
 	return err
-}
-
-func (c *NATSConsumer) processUsageSync(ctx context.Context, msgs []jetstream.Msg) error {
-	if len(msgs) == 0 {
-		return nil
-	}
-	start := time.Now()
-	c.logger.Debug("received usage sync messages", zap.Int("count", len(msgs)))
-	events := make([]UsageSyncEvent, 0, len(msgs)*4)
-
-	for _, msg := range msgs {
-		var dataArray []map[string]interface{}
-		if err := json.Unmarshal(msg.Data(), &dataArray); err != nil {
-			c.logger.Error("failed to unmarshal usage sync message", zap.Error(err))
-			_ = msg.Term()
-			continue
-		}
-
-		if len(dataArray) == 0 {
-			c.logger.Warn("usage sync message contains empty array")
-			_ = msg.Term()
-			continue
-		}
-
-		msgEvents := c.parseBatchEvents(msg, dataArray)
-		if len(msgEvents) == 0 {
-			_ = msg.Term()
-			continue
-		}
-
-		events = append(events, msgEvents...)
-	}
-
-	if len(events) == 0 {
-		c.logPerf("usage.sync", len(msgs), start)
-		return nil
-	}
-
-	if err := c.writer.SyncUsageMeters(ctx, events); err != nil {
-		return err
-	}
-
-	c.logPerf("usage.sync", len(msgs), start)
-	return nil
-}
-
-func (c *NATSConsumer) parseBatchEvents(msg jetstream.Msg, dataArray []map[string]interface{}) []UsageSyncEvent {
-	events := make([]UsageSyncEvent, 0, len(dataArray))
-	seqFallback := ""
-
-	for i, data := range dataArray {
-		companyID, _ := data["company_id"].(string)
-		meter, _ := data["meter"].(string)
-
-		if companyID == "" || meter == "" {
-			c.logger.Error("usage sync event missing required fields",
-				zap.Int("index", i),
-				zap.String("company_id", companyID),
-				zap.String("meter", meter),
-			)
-			continue
-		}
-
-		amount, err := parseUsageAmount(data["amount"])
-		if err != nil {
-			c.logger.Error("invalid usage amount in event",
-				zap.Int("index", i),
-				zap.Any("amount", data["amount"]),
-				zap.Error(err),
-			)
-			continue
-		}
-
-		billingCycleStart, err := parseUsageTimestamp(data["billing_cycle_start"])
-		if err != nil || billingCycleStart.IsZero() {
-			c.logger.Error("missing or invalid billing_cycle_start in event",
-				zap.Int("index", i),
-				zap.Any("billing_cycle_start", data["billing_cycle_start"]),
-				zap.Error(err),
-			)
-			continue
-		}
-
-		occurredAt, err := parseUsageTimestamp(data["timestamp"])
-		if err != nil || occurredAt.IsZero() {
-			c.logger.Error("missing or invalid timestamp in event",
-				zap.Int("index", i),
-				zap.Any("timestamp", data["timestamp"]),
-				zap.Error(err),
-			)
-			continue
-		}
-
-		eventID, _ := data["event_id"].(string)
-		if eventID == "" {
-			if seqFallback == "" {
-				if metadata, metaErr := msg.Metadata(); metaErr == nil && metadata != nil {
-					seqFallback = fmt.Sprintf("nats:usage.sync:%d", metadata.Sequence.Stream)
-				}
-			}
-			if seqFallback != "" {
-				eventID = fmt.Sprintf("%s:%d", seqFallback, i)
-			}
-		}
-		if eventID == "" {
-			c.logger.Error("usage sync event has no resolvable event_id", zap.Int("index", i))
-			continue
-		}
-
-		events = append(events, UsageSyncEvent{
-			EventID:           eventID,
-			CompanyID:         companyID,
-			Meter:             meter,
-			Amount:            amount,
-			BillingCycleStart: billingCycleStart,
-			OccurredAt:        occurredAt,
-		})
-	}
-
-	return events
-}
-
-func parseUsageAmount(v interface{}) (int64, error) {
-	switch value := v.(type) {
-	case float64:
-		return int64(value), nil
-	case int64:
-		return value, nil
-	case int:
-		return int64(value), nil
-	case json.Number:
-		return value.Int64()
-	case string:
-		return strconv.ParseInt(value, 10, 64)
-	default:
-		return 0, fmt.Errorf("unsupported amount type %T", v)
-	}
-}
-
-func parseUsageTimestamp(v interface{}) (time.Time, error) {
-	switch value := v.(type) {
-	case nil:
-		return time.Time{}, nil
-	case string:
-		if strings.TrimSpace(value) == "" {
-			return time.Time{}, nil
-		}
-		t, err := time.Parse(time.RFC3339Nano, value)
-		if err != nil {
-			return time.Time{}, err
-		}
-		return t.UTC(), nil
-	default:
-		return time.Time{}, fmt.Errorf("unsupported timestamp type %T", v)
-	}
 }
 
 func convertToStringMap(data map[string]interface{}) map[string]string {

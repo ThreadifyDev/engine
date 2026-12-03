@@ -95,19 +95,9 @@ func (h *OTLPTraceHandler) HandleTraces(c *gin.Context) {
 			return
 		}
 	}
-	account, err := h.plan.CheckBalancePositive(c.Request.Context(), userInfo.CompanyID)
-	if err != nil {
-		status := http.StatusServiceUnavailable
-		code := codes.Unavailable
-		if errors.Is(err, service.ErrNoAccount) || errors.Is(err, service.ErrInsufficientCredit) {
-			status = http.StatusPaymentRequired
-			code = codes.ResourceExhausted
-		}
-		h.writeStatus(c, status, code, "trace ingestion is unavailable: "+err.Error())
-		return
-	}
-	if account == nil {
-		h.writeStatus(c, http.StatusServiceUnavailable, codes.Unavailable, "trace ingestion is unavailable: license details are unavailable")
+	// Verify Registry license access before reading or ingesting OTLP traces.
+	if err := h.plan.CheckCompany(c.Request.Context(), userInfo.CompanyID); err != nil {
+		h.writeStatus(c, http.StatusServiceUnavailable, codes.Unavailable, "trace ingestion is unavailable: "+err.Error())
 		return
 	}
 

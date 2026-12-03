@@ -2,6 +2,7 @@ import { useState, useEffect, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { api } from '~/lib/api';
+import CopyableCommand from '~/components/CopyableCommand';
 
 const SKILL_INSTALL_COMMAND = 'threadify skills install --agent all';
 const CLI_DOWNLOAD_URL = 'https://docs.threadify.dev/cli#install';
@@ -33,7 +34,6 @@ export default function GettingStarted() {
   const [creatingKey, setCreatingKey] = useState(false);
   const [copiedApiKey, setCopiedApiKey] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [copiedAISkill, setCopiedAISkill] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
   const [codeSamples, setCodeSamples] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -104,16 +104,6 @@ export default function GettingStarted() {
     navigator.clipboard.writeText(codeWithKey);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
-  };
-
-  const copyAISkill = async () => {
-    try {
-      await navigator.clipboard.writeText(SKILL_INSTALL_COMMAND);
-      setCopiedAISkill(true);
-      setTimeout(() => setCopiedAISkill(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy skill install command:', err);
-    }
   };
 
   const handleCheckInstrumentation = async () => {
@@ -242,26 +232,7 @@ export default function GettingStarted() {
                 <p className="mt-1.5 text-sm text-stone-500">
                   Load the Threadify skill into Claude Code, Codex, Cursor, or Copilot:
                 </p>
-                <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-stretch">
-                  <code className="flex min-w-0 flex-1 items-center break-all rounded-lg border-2 border-ink bg-ink px-4 py-2.5 font-mono text-sm text-stone-100">
-                    {SKILL_INSTALL_COMMAND}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={copyAISkill}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm transition hover:bg-stone-50 hover:text-stone-950 press"
-                  >
-                    {copiedAISkill ? (
-                      <>
-                        <Check className="h-4 w-4 text-emerald-600" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4 text-stone-500" /> Copy
-                      </>
-                    )}
-                  </button>
-                </div>
+                <CopyableCommand command={SKILL_INSTALL_COMMAND} />
               </div>
             </>
           )}

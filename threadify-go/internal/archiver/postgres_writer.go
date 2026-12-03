@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/registry"
 	"time"
 
@@ -19,25 +18,6 @@ import (
 )
 
 var ErrThreadNotFound = errors.New("wait for thread metadata")
-
-const creditUpsertQuery = `
-    INSERT INTO credit_accounts (
-        id, company_id, billing_cycle_start,
-        credit_balance_millicents,
-        credit_monthly_charged_millicents,
-        last_sync_event_id, created_at, updated_at
-    ) VALUES (
-        $6, $2, $3,
-        $1,
-        $5,
-        $4, NOW(), NOW()
-    )
-    ON CONFLICT (billing_cycle_start) DO UPDATE SET
-        credit_balance_millicents         = credit_accounts.credit_balance_millicents + EXCLUDED.credit_balance_millicents,
-        credit_monthly_charged_millicents = credit_accounts.credit_monthly_charged_millicents + EXCLUDED.credit_monthly_charged_millicents,
-        last_sync_event_id                = EXCLUDED.last_sync_event_id,
-        updated_at                        = NOW()
-    WHERE credit_accounts.last_sync_event_id IS DISTINCT FROM EXCLUDED.last_sync_event_id`
 
 func isForeignKeyViolation(err error) bool {
 	var pgErr *pgconn.PgError
@@ -1082,76 +1062,5 @@ func (w *PostgresWriter) WriteSubSteps(ctx context.Context, subSteps []map[strin
 	}
 
 	w.logger.Info("wrote sub-steps", zap.Int("count", rb.len()))
-	return nil
-}
-
-func (w *PostgresWriter) SyncUsageMeters(ctx context.Context, events []UsageSyncEvent) error {
-	if len(events) == 0 {
-		return nil
-	}
-
-	var processed, duplicates, skipped int
-
-	for _, event := range events {
-		var expectedSign int
-		var chargedDelta int64
-
-		switch event.Meter {
-		case shareddomain.MeterCreditSpend:
-			expectedSign = -1
-			chargedDelta = -event.Amount
-		case shareddomain.MeterCreditTopup:
-			expectedSign = 1
-			chargedDelta = 0
-		default:
-			w.logger.Warn("SyncUsageMeters: unrecognised meter, skipping",
-				zap.String("meter", event.Meter),
-				zap.String("company_id", event.CompanyID),
-				zap.String("event_id", event.EventID),
-			)
-			skipped++
-			continue
-		}
-
-		if (expectedSign > 0 && event.Amount <= 0) || (expectedSign < 0 && event.Amount >= 0) {
-			w.logger.Warn("SyncUsageMeters: invalid amount sign for meter, skipping",
-				zap.String("meter", event.Meter),
-				zap.Int64("amount", event.Amount),
-				zap.String("company_id", event.CompanyID),
-				zap.String("event_id", event.EventID),
-			)
-			skipped++
-			continue
-		}
-
-		id := deterministicID(event.CompanyID, event.BillingCycleStart.Format(time.RFC3339Nano), event.EventID)
-
-		tag, err := w.db.Exec(ctx, creditUpsertQuery,
-			event.Amount,
-			event.CompanyID,
-			event.BillingCycleStart,
-			event.EventID,
-			chargedDelta,
-			id,
-		)
-		if err != nil {
-			return fmt.Errorf("sync usage event %s: %w", event.EventID, err)
-		}
-
-		if tag.RowsAffected() == 0 {
-			duplicates++
-			continue
-		}
-		processed++
-	}
-
-	if processed > 0 || duplicates > 0 || skipped > 0 {
-		w.logger.Info("synced usage meters to postgres",
-			zap.Int("processed", processed),
-			zap.Int("duplicates", duplicates),
-			zap.Int("skipped", skipped),
-		)
-	}
-
 	return nil
 }

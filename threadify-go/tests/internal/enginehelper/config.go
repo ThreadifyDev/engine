@@ -24,18 +24,11 @@ func GenerateTestConfig(pgConn, natsURL string, jwksURL string) (*config.Config,
 	cfg.NATS.ConsumerAckWaitSeconds = 1
 	cfg.NATS.ConsumerMaxDeliver = 3
 	cfg.NATS.PoolSize = 1
-	cfg.NATS.RetentionHours = 24
-	cfg.NATS.MaxAgeHours = 24
 	cfg.NATS.AckWaitSeconds = 30
 
 	// Security
 	cfg.Security.HashChainSecrets = map[string]string{"1.0": "test-secret"}
 	cfg.Security.HashChainCurrentVersion = "1.0"
-
-	// Invitations
-	cfg.Invitations.DefaultPermissions = "read,write"
-	cfg.Invitations.DefaultExpiry = "24h"
-	cfg.Invitations.MaxExpiry = "168h"
 
 	// JWT
 	cfg.JWT.Secret = "test-jwt-secret"
@@ -62,15 +55,7 @@ func GenerateTestConfig(pgConn, natsURL string, jwksURL string) (*config.Config,
 		},
 	}
 
-	// Worker Pools
-	cfg.WorkerPools.Validation = config.PoolConfig{MinWorkers: 1, MaxWorkers: 2, QueueSize: 10}
-	cfg.WorkerPools.Notification = config.PoolConfig{MinWorkers: 1, MaxWorkers: 2, QueueSize: 10}
-	cfg.WorkerPools.WriteBack = config.PoolConfig{MinWorkers: 1, MaxWorkers: 2, QueueSize: 10}
-	cfg.WorkerPools.Activity = config.PoolConfig{MinWorkers: 1, MaxWorkers: 2, QueueSize: 10}
-
 	// Cache
-	cfg.Cache.PlanTTLMs = 100
-	cfg.Cache.ThreadTTLMs = 1000
 	cfg.Cache.ContractTTLMs = 1000
 
 	return cfg, nil

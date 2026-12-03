@@ -72,7 +72,8 @@ def test_disabled_missing_and_invalid_yaml_fail_closed(tmp_path, monkeypatch):
         configured_model()
     monkeypatch.delenv('THREADIFY_CONFIG_PATH')
     monkeypatch.setenv('LITELLM_MODEL', 'ollama_chat/local-model')
-    assert configured_model().model == 'ollama_chat/local-model'
+    with pytest.raises(ValueError, match='THREADIFY_CONFIG_PATH'):
+        configured_model()
 
 
 def test_agent_connection_configuration_is_separate_from_gateway(tmp_path):
@@ -216,18 +217,20 @@ def test_hosted_license_is_opt_in_and_reuses_engine_config(tmp_path, monkeypatch
     assert load_gateway(path).api_key == ''  # A custom gateway never receives the license.
     document = yaml.safe_load(path.read_text())
     document['ai']['gateway']['auth'] = 'threadify_license'
-    document['registry'] = {'license_key': 'configured-license', 'installation_id': 'configured-installation'}
+    document['license_key'] = 'configured-license'
+    document['registry'] = {'installation_id': 'configured-installation'}
     path.write_text(yaml.safe_dump(document))
     settings = load_gateway(path)
     assert settings.api_key == 'configured-license'
     assert settings.installation_id == 'configured-installation'
     assert 'configured-license' not in repr(settings)
+    del document['license_key']
     del document['registry']
     path.write_text(yaml.safe_dump(document))
     assert load_gateway(path).api_key == 'environment-license'
 
 
-def test_hosted_license_reads_top_level_license_key(tmp_path, monkeypatch):
+def test_hosted_license_rejects_removed_registry_license_key(tmp_path, monkeypatch):
     monkeypatch.setenv('THREADIFY_LICENSE_KEY', 'environment-license')
     path = write_config(tmp_path, {'base_url': 'https://ai.example.test/v1',
                                   'model': 'threadify-agent', 'auth': 'threadify_license'})
@@ -235,7 +238,8 @@ def test_hosted_license_reads_top_level_license_key(tmp_path, monkeypatch):
     document['license_key'] = 'top-level-license'
     document['registry'] = {'license_key': 'legacy-license'}
     path.write_text(yaml.safe_dump(document))
-    assert load_gateway(path).api_key == 'top-level-license'
+    with pytest.raises(ValueError, match='registry.license_key is removed'):
+        load_gateway(path)
 
 
 @pytest.mark.parametrize('gateway', [

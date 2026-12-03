@@ -25,7 +25,7 @@ type TokenVerifier interface {
 type TokenClaims struct {
 	PrincipalType string
 	Sub           string
-	AuthUserID    string // Supabase auth_user_id (same as Sub)
+	AuthUserID    string // External auth subject ID (same as Sub)
 	UserID        string // Internal Threadify user ID from user_metadata.threadify_user_id
 	CompanyID     string
 	Email         string
@@ -266,7 +266,7 @@ func extractClaims(c jwt.MapClaims) *TokenClaims {
 		}
 	}
 
-	// Set AuthUserID to sub (Supabase auth_user_id)
+	// Set AuthUserID to sub (external auth subject ID)
 	tc.AuthUserID = tc.Sub
 
 	if meta := firstMeta(c); meta != nil {

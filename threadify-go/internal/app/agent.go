@@ -18,16 +18,12 @@ import (
 
 var agentResourceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,200}$`)
 
-// agentServiceURL prefers the product setting while preserving existing deployments.
-// An explicitly empty new setting disables routing rather than using the old value.
+// agentServiceURL returns the configured external Threadify agent URL.
 func agentServiceURL() string {
-	if value, configured := os.LookupEnv("THREADIFY_AGENT_URL"); configured {
-		return value
-	}
-	return os.Getenv("THREADIFY_HARNEST_URL")
+	return os.Getenv("THREADIFY_AGENT_URL")
 }
 
-// configuredAgentProxy lets the Engine disable AI without changing legacy setups.
+// configuredAgentProxy lets the Engine disable AI by configuration without removing routes.
 func configuredAgentProxy(rawURL string, ai *config.AIConfig) http.Handler {
 	if ai != nil && ai.Enabled != nil && !*ai.Enabled {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

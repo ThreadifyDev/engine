@@ -416,7 +416,7 @@ func (r *mutationResolver) RecordLLMUsage(ctx context.Context, tokens int) (bool
 		return false, err
 	}
 
-	if err := r.planService.DecrementLLMUsage(ctx, companyID, int64(tokens)); err != nil {
+	if err := r.planService.CheckCompany(ctx, companyID); err != nil {
 		return false, fmt.Errorf("failed to record LLM usage: %w", err)
 	}
 
@@ -917,21 +917,8 @@ func (r *queryResolver) CheckCredits(ctx context.Context, meter *string, amount 
 		return false, fmt.Errorf("authentication required: %w", err)
 	}
 
-	meterVal := ""
-	if meter != nil {
-		meterVal = *meter
-	}
-
-	amountVal := int64(0)
-	if amount != nil {
-		amountVal = int64(*amount)
-	}
-
-	if err := r.planService.CheckCreditAvailable(ctx, companyID, meterVal, amountVal); err != nil {
-		if errors.Is(err, service.ErrInsufficientCredit) || errors.Is(err, service.ErrNoAccount) {
-			return false, nil
-		}
-		return false, fmt.Errorf("failed to check credits: %w", err)
+	if err := r.planService.CheckCompany(ctx, companyID); err != nil {
+		return false, fmt.Errorf("failed to check license: %w", err)
 	}
 
 	return true, nil

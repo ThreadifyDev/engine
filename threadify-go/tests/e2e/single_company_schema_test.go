@@ -44,7 +44,6 @@ func TestSingleCompanySchemaHasNoCompanyIDIndexes(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, `CREATE INDEX idx_threads_company_created ON threads(company_id,created_at DESC);
 		CREATE INDEX idx_service_accounts_company ON service_accounts(company_id);
 		CREATE UNIQUE INDEX idx_contracts_name_company_active ON contracts(name,company_id) WHERE is_deleted=false;
-		ALTER TABLE credit_accounts ADD CONSTRAINT credit_accounts_company_id_billing_cycle_start_key UNIQUE(company_id,billing_cycle_start);
 		ALTER TABLE entity_profile_type ADD CONSTRAINT entity_profile_type_company_id_type_key UNIQUE(company_id,type);
 		ALTER TABLE entity_profile_type ADD CONSTRAINT uq_entity_profile_type_company_slug UNIQUE(company_id,slug);
 		ALTER TABLE entity_profile ADD CONSTRAINT entity_profile_company_id_entity_profile_type_id_ref_key_key UNIQUE(company_id,entity_profile_type_id,ref_key);`)

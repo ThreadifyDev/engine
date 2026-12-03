@@ -25,14 +25,84 @@ type Options struct {
 // Runtime owns the broker, but not the client connections or consumers. Close
 // those after draining their work and before closing this runtime.
 type Runtime struct {
-	server    *server.Server
-	storeLock *os.File
-	started   chan struct{}
-	closeOnce sync.Once
-	closed    atomic.Bool
-	done      chan struct{}
+	server         *server.Server
+	storeLock      *os.File
+	storeDir       string
+	maxMemoryBytes int64
+	maxStoreBytes  int64
+	started        chan struct{}
+	closeOnce      sync.Once
+	closed         atomic.Bool
+	done           chan struct{}
 }
 
+// newServerOptions returns a fresh in-process JetStream server configuration for each start or reload call.
+func newServerOptions(storeDir string, maxMemoryBytes, maxStoreBytes int64) *server.Options {
+	return &server.Options{
+		ServerName:         "threadify",
+		DontListen:         true,
+		NoSigs:             true,
+		NoLog:              true,
+		JetStream:          true,
+		StoreDir:           storeDir,
+		JetStreamMaxMemory: maxMemoryBytes,
+		JetStreamMaxStore:  maxStoreBytes,
+	}
+}
+
+// serverIsHealthy reports whether a running embedded server has JetStream active and healthy.
+func serverIsHealthy(srv *server.Server) bool {
+	return srv != nil && srv.Running() && srv.JetStreamEnabled() &&
+		srv.Healthz(&server.HealthzOptions{JSEnabled: true}).Status == "ok"
+}
+
+// startServer starts an embedded JetStream server with the given limits and waits until it reports healthy.
+func (r *Runtime) startServer(ctx context.Context, maxMemoryBytes, maxStoreBytes int64) error {
+	srv, err := server.NewServer(newServerOptions(r.storeDir, maxMemoryBytes, maxStoreBytes))
+	// Reject invalid server configuration before launching a startup goroutine.
+	if err != nil {
+		return fmt.Errorf("configure embedded NATS: %w", err)
+	}
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		srv.Start()
+	}()
+	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		// Clean up the partially started server on timeout or cancellation before returning.
+		if err := startupCtx.Err(); err != nil {
+			<-started
+			srv.Shutdown()
+			srv.WaitForShutdown()
+			return fmt.Errorf("start embedded NATS: %w", err)
+		}
+		// Only expose the server on Runtime once JetStream passes health checks.
+		if srv.ReadyForConnections(100*time.Millisecond) && serverIsHealthy(srv) {
+			r.server = srv
+			r.started = started
+			return nil
+		}
+	}
+}
+
+// stopServer shuts down the embedded server while keeping r.storeLock held so in-place restarts stay exclusive.
+func (r *Runtime) stopServer() {
+	// Skip shutdown in external mode or if a previous stop already cleared the server handle.
+	if r.server == nil {
+		return
+	}
+	// DontListen makes Start return after initialization. Let it
+	// finish before shutdown, even when startup was canceled.
+	<-r.started
+	r.server.Shutdown()
+	r.server.WaitForShutdown()
+	r.server = nil
+	r.started = nil
+}
+
+// Start validates storage configuration and launches the embedded broker when cfg.Mode is "embedded".
 func Start(ctx context.Context, cfg Options) (*Runtime, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -77,38 +147,52 @@ func Start(ctx context.Context, cfg Options) (*Runtime, error) {
 		r.storeLock.Close()
 		return nil, fmt.Errorf("lock embedded NATS storage (another Threadify process may be using store_dir): %w", err)
 	}
-	r.server, err = server.NewServer(&server.Options{
-		ServerName:         "threadify",
-		DontListen:         true,
-		NoSigs:             true,
-		NoLog:              true,
-		JetStream:          true,
-		StoreDir:           storeDir,
-		JetStreamMaxMemory: cfg.MaxMemoryBytes,
-		JetStreamMaxStore:  cfg.MaxStoreBytes,
-	})
-	if err != nil {
+	r.storeDir = storeDir
+	r.maxMemoryBytes = cfg.MaxMemoryBytes
+	r.maxStoreBytes = cfg.MaxStoreBytes
+	if err := r.startServer(ctx, r.maxMemoryBytes, r.maxStoreBytes); err != nil {
 		r.storeLock.Close()
-		return nil, fmt.Errorf("configure embedded NATS: %w", err)
+		return nil, err
 	}
-	r.started = make(chan struct{})
-	go func() {
-		defer close(r.started)
-		r.server.Start()
-	}()
-	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	for {
-		if err := startupCtx.Err(); err != nil {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cleanupCancel()
-			_ = r.Close(cleanupCtx)
-			return nil, fmt.Errorf("start embedded NATS: %w", err)
-		}
-		if r.server.ReadyForConnections(100*time.Millisecond) && r.IsHealthy() {
-			return r, nil
-		}
+	return r, nil
+}
+
+// ReconcileOvercommittedStore shrinks retained streams when their combined JetStream reservations exceed the configured embedded ceiling.
+// nats-server rejects stream updates (including shrinks) while reserved bytes exceed MaxStore or MaxMemory, so this temporarily raises
+// the embedded ceiling via ReloadOptions, invokes shrink, and restarts the server under the strict configured limits.
+func (r *Runtime) ReconcileOvercommittedStore(ctx context.Context, shrink func(context.Context, []nats.Option) error) error {
+	// External mode, nil receivers, or nil shrink callbacks have no embedded server to reconcile.
+	if r == nil || r.server == nil || shrink == nil {
+		return nil
 	}
+	// Refuse to reload or restart a runtime that has already started closing.
+	if r.closed.Load() {
+		return fmt.Errorf("reconcile embedded NATS: runtime is closed")
+	}
+	memReserved, storeReserved, err := r.server.JetStreamReservedResources()
+	if err != nil {
+		return fmt.Errorf("inspect embedded NATS reservations: %w", err)
+	}
+	// Fast path: skip the ceiling lift and restart when existing reservations already fit within configured limits.
+	if memReserved <= r.maxMemoryBytes && storeReserved <= r.maxStoreBytes {
+		return nil
+	}
+	relaxedMemory := max(r.maxMemoryBytes, memReserved)
+	relaxedStore := max(r.maxStoreBytes, storeReserved)
+	// Raise embedded limits just enough for nats-server to allow shrinking stream updates on over-committed retained stores.
+	if err := r.server.ReloadOptions(newServerOptions(r.storeDir, relaxedMemory, relaxedStore)); err != nil {
+		return fmt.Errorf("relax embedded NATS limits for stream shrink: %w", err)
+	}
+	// Invoke only shrink operations while limits are relaxed so no stream can allocate above the configured ceiling.
+	if err := shrink(ctx, r.ClientOptions()); err != nil {
+		return err
+	}
+	// nats-server cannot decrease JetStream limits via ReloadOptions, so restart in place under the strict ceiling while keeping storeLock held.
+	r.stopServer()
+	if err := r.startServer(ctx, r.maxMemoryBytes, r.maxStoreBytes); err != nil {
+		return fmt.Errorf("restart embedded NATS with configured limits: %w", err)
+	}
+	return nil
 }
 
 // ClientOptions routes clients through in-process connections. No TCP listener
@@ -129,8 +213,7 @@ func (r *Runtime) IsHealthy() bool {
 	if r.server == nil {
 		return true
 	}
-	return r.server.Running() && r.server.JetStreamEnabled() &&
-		r.server.Healthz(&server.HealthzOptions{JSEnabled: true}).Status == "ok"
+	return serverIsHealthy(r.server)
 }
 
 func (r *Runtime) Close(ctx context.Context) error {
@@ -141,13 +224,7 @@ func (r *Runtime) Close(ctx context.Context) error {
 		r.closed.Store(true)
 		go func() {
 			defer close(r.done)
-			if r.server != nil {
-				// DontListen makes Start return after initialization. Let it
-				// finish before shutdown, even when startup was canceled.
-				<-r.started
-				r.server.Shutdown()
-				r.server.WaitForShutdown()
-			}
+			r.stopServer()
 			if r.storeLock != nil {
 				r.storeLock.Close()
 			}

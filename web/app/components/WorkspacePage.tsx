@@ -21,7 +21,7 @@ export default function WorkspacePage({ eyebrow, title, description, actions, ch
               <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{title}</h1>
               <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">{description}</p>
             </div>
-            {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+            {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
           </header>
           {children}
         </div>

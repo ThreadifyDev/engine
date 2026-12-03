@@ -3,20 +3,11 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"threadify-go/shared/registry"
 
 	"gopkg.in/yaml.v3"
 )
-
-// SupabaseSettings holds Supabase project credentials.
-type SupabaseSettings struct {
-	URL                   string `yaml:"url"`
-	PublishableKey        string `yaml:"publishable_key"`
-	SecretKey             string `yaml:"secret_key"`
-	RequestTimeoutSeconds int    `yaml:"request_timeout_seconds"`
-}
 
 // JWKSSettings holds the JWKS endpoint configuration used by the engine to
 // validate bearer tokens issued by any OIDC-compliant auth provider.
@@ -26,36 +17,7 @@ type JWKSSettings struct {
 	Issuer   string `yaml:"issuer"`
 }
 
-type NATSConfig struct {
-	URL            string `yaml:"url"`
-	ClusterID      string `yaml:"cluster_id"`
-	ClientID       string `yaml:"client_id"`
-	StreamName     string `yaml:"stream_name"`
-	AckWaitSeconds int    `yaml:"ack_wait_seconds"`
-}
-
-type CreditConfig struct {
-	IngressCostMillicents                   int64 `yaml:"ingress_cost_millicents" mapstructure:"ingress_cost_millicents" json:"ingress_cost_millicents"`
-	EgressCostMillicents                    int64 `yaml:"egress_cost_millicents" mapstructure:"egress_cost_millicents" json:"egress_cost_millicents"`
-	SeatCostMillicents                      int64 `yaml:"seat_cost_millicents" mapstructure:"seat_cost_millicents" json:"seat_cost_millicents"`
-	ContractCostMillicents                  int64 `yaml:"contract_cost_millicents" mapstructure:"contract_cost_millicents" json:"contract_cost_millicents"`
-	LLMTokenCostMillicents                  int64 `yaml:"llm_token_cost_millicents" mapstructure:"llm_token_cost_millicents" json:"llm_token_cost_millicents"`
-	RateLimitTPS                            int64 `yaml:"rate_limit_tps" mapstructure:"rate_limit_tps" json:"rate_limit_tps"`
-	PayloadLimitBytes                       int64 `yaml:"payload_limit_bytes" mapstructure:"payload_limit_bytes" json:"payload_limit_bytes"`
-	CustomMetricCostPerComplexityMillicents int64 `yaml:"custom_metric_cost_per_complexity_millicents" mapstructure:"custom_metric_cost_per_complexity_millicents" json:"custom_metric_cost_per_complexity_millicents"`
-}
-
-type SubscriptionConfig struct {
-	SignupCreditsMillicents int64        `yaml:"signup_credits_millicents" mapstructure:"signup_credits_millicents" json:"signup_credits_millicents"`
-	Credit                  CreditConfig `yaml:"credit" mapstructure:"credit"`
-}
-
-type BillingConfig struct {
-	Provider   string `yaml:"provider" mapstructure:"provider"`
-	SuccessURL string `yaml:"success_url" mapstructure:"success_url"`
-	CancelURL  string `yaml:"cancel_url" mapstructure:"cancel_url"`
-}
-
+// Config holds shared YAML configuration loaded by auxiliary utilities.
 type Config struct {
 	LicenseKey string          `yaml:"license_key"`
 	Registry   registry.Config `yaml:"registry"`
@@ -76,25 +38,15 @@ type Config struct {
 		BrowserOrigin string `yaml:"browser_origin"`
 	} `yaml:"server"`
 
-	AuthProvider string             `yaml:"auth_provider"`
-	Supabase     SupabaseSettings   `yaml:"supabase"`
-	JWKS         JWKSSettings       `yaml:"jwks"`
-	NATS         NATSConfig         `yaml:"nats"`
-	Billing      BillingConfig      `yaml:"billing"`
-	Subscription SubscriptionConfig `yaml:"subscription"`
+	AuthProvider string       `yaml:"auth_provider"`
+	JWKS         JWKSSettings `yaml:"jwks"`
 }
 
+// Load parses a YAML config file, expands $VAR:default placeholders, and wires license fields onto Registry.
 func Load(path string) (*Config, error) {
 	cfg, err := parseYAML[Config](path)
 	if err != nil {
 		return nil, err
-	}
-
-	subPath := filepath.Join(filepath.Dir(path), "subscription.yaml")
-	if _, err := os.Stat(subPath); err == nil {
-		if err := mergeYAML(subPath, cfg); err != nil {
-			return nil, fmt.Errorf("failed to parse subscription config: %w", err)
-		}
 	}
 
 	cfg.expandEnvVars()
@@ -104,33 +56,20 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// expandEnvVars expands $VAR:default syntax across supported shared config fields.
 func (c *Config) expandEnvVars() {
 	expand := expandEnv
 
 	c.Postgres.URL = expand(c.Postgres.URL)
 	c.Registry.URL = expand(c.Registry.URL)
-	c.Registry.LicenseKey = expand(c.Registry.LicenseKey)
 	c.Registry.InstallationID = expand(c.Registry.InstallationID)
 	c.Registry.CompanyID = expand(c.Registry.CompanyID)
-	c.Registry.BrowserOrigin = expand(c.Registry.BrowserOrigin)
 	c.LicenseKey = expand(c.LicenseKey)
 	c.Server.BrowserOrigin = expand(c.Server.BrowserOrigin)
-
-	c.NATS.URL = expand(c.NATS.URL)
-	c.NATS.ClusterID = expand(c.NATS.ClusterID)
-	c.NATS.ClientID = expand(c.NATS.ClientID)
-	c.NATS.StreamName = expand(c.NATS.StreamName)
-
-	c.Supabase.URL = expand(c.Supabase.URL)
-	c.Supabase.PublishableKey = expand(c.Supabase.PublishableKey)
-	c.Supabase.SecretKey = expand(c.Supabase.SecretKey)
 
 	c.JWKS.URL = expand(c.JWKS.URL)
 	c.JWKS.Audience = expand(c.JWKS.Audience)
 	c.JWKS.Issuer = expand(c.JWKS.Issuer)
-
-	c.Billing.Provider = expand(c.Billing.Provider)
-
 }
 
 func parseYAML[T any](path string) (*T, error) {
@@ -145,14 +84,6 @@ func parseYAML[T any](path string) (*T, error) {
 	return &v, nil
 }
 
-func mergeYAML(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("failed to read %q: %w", path, err)
-	}
-	return yaml.Unmarshal(data, v)
-}
-
 func expandEnv(value string) string {
 	if !strings.HasPrefix(value, "$") {
 		return value
@@ -164,24 +95,16 @@ func expandEnv(value string) string {
 	return def
 }
 
-// applyLicenseSettings resolves license_key and server.browser_origin, falling
-// back to the legacy registry.* keys.
+// applyLicenseSettings populates Registry runtime fields from top-level license_key and server.browser_origin.
 func (c *Config) applyLicenseSettings() error {
-	settings := []struct {
-		key, legacyKey string
-		value, legacy  *string
-	}{
-		{"license_key", "registry.license_key", &c.LicenseKey, &c.Registry.LicenseKey},
-		{"server.browser_origin", "registry.browser_origin", &c.Server.BrowserOrigin, &c.Registry.BrowserOrigin},
+	// Reject deprecated registry.license_key and registry.browser_origin fields rather than silently merging them.
+	if c.Registry.LicenseKey != "" {
+		return fmt.Errorf("registry.license_key is removed; set top-level license_key instead")
 	}
-	for _, s := range settings {
-		if *s.value != "" && *s.legacy != "" && *s.value != *s.legacy {
-			return fmt.Errorf("%s and %s are both set to different values; keep only %s", s.key, s.legacyKey, s.key)
-		}
-		if *s.value == "" {
-			*s.value = *s.legacy
-		}
-		*s.legacy = *s.value
+	if c.Registry.BrowserOrigin != "" {
+		return fmt.Errorf("registry.browser_origin is removed; set server.browser_origin instead")
 	}
+	c.Registry.LicenseKey = c.LicenseKey
+	c.Registry.BrowserOrigin = c.Server.BrowserOrigin
 	return nil
 }

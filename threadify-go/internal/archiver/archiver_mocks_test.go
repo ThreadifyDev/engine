@@ -115,20 +115,6 @@ func (m *MockConsumerWriter) EXPECT() *MockConsumerWriterMockRecorder {
 	return m.recorder
 }
 
-// SyncUsageMeters mocks base method.
-func (m *MockConsumerWriter) SyncUsageMeters(ctx context.Context, events []UsageSyncEvent) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SyncUsageMeters", ctx, events)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SyncUsageMeters indicates an expected call of SyncUsageMeters.
-func (mr *MockConsumerWriterMockRecorder) SyncUsageMeters(ctx, events interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SyncUsageMeters", reflect.TypeOf((*MockConsumerWriter)(nil).SyncUsageMeters), ctx, events)
-}
-
 // WriteActivityLog mocks base method.
 func (m *MockConsumerWriter) WriteActivityLog(ctx context.Context, events []StreamEvent) error {
 	m.ctrl.T.Helper()

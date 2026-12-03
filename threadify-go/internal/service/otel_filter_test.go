@@ -43,7 +43,6 @@ func TestOTelGeneralThreadFilters(t *testing.T) {
 		{"partial", ingestion.ModeInclude, []string{"healthcheck", "internal.*"}, 2, nil},
 		{"all", ingestion.ModeInclude, []string{"*"}, 3, nil},
 		{"empty", ingestion.ModeInclude, nil, 0, nil},
-		{"legacy", ingestion.ModeExcludeLegacy, []string{"healthcheck", "internal.*"}, 1, nil},
 		{"offline", ingestion.ModeInclude, nil, 0, errors.New("offline")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

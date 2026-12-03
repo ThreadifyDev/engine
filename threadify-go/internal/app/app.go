@@ -358,6 +358,10 @@ func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *
 		return nil, fmt.Errorf("start broker: %w", err)
 	}
 	inf.broker = embedded
+	// Shrink retained streams that already exceed the embedded JetStream ceiling before opening the client pool.
+	if err := embedded.ReconcileOvercommittedStore(ctx, natsrepo.NewShrinkReconciler(&cfg.NATS, logger)); err != nil {
+		return nil, fmt.Errorf("reconcile embedded nats store: %w", err)
+	}
 	natsPool, err := natsrepo.NewPool(&cfg.NATS, cfg.NATS.PoolSize, logger, embedded.ClientOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("connect nats: %w", err)
@@ -648,23 +652,20 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	r.POST("/graphql",
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthDual),
 		middleware.CreditUsageMiddleware(svcs.plan, logger),
-		middleware.EgressMiddleware(svcs.plan, logger),
 		graphqlMiddleware(gqlHandler, browser),
 	)
 	r.GET("/graphql/playground", gin.WrapH(playground.Handler("GraphQL Playground", "/graphql")))
 
-	// Streamable HTTP MCP. Keep /sse as an alias for existing clients.
-	for _, path := range []string{"/mcp", "/sse"} {
-		group := r.Group(path)
-		metadataURL := strings.TrimRight(cfg.Server.PublicURL, "/") + "/.well-known/oauth-protected-resource" + path
-		group.Use(func(c *gin.Context) {
-			c.Set("oauth_resource_metadata", metadataURL)
-			c.Next()
-		})
-		group.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
-		group.Use(middleware.CreditUsageMiddleware(svcs.plan, logger))
-		mountMCPServer(group, cfg, svcs.plan, logger)
-	}
+	// Streamable HTTP MCP endpoint.
+	mcpGroup := r.Group("/mcp")
+	metadataURL := strings.TrimRight(cfg.Server.PublicURL, "/") + "/.well-known/oauth-protected-resource/mcp"
+	mcpGroup.Use(func(c *gin.Context) {
+		c.Set("oauth_resource_metadata", metadataURL)
+		c.Next()
+	})
+	mcpGroup.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
+	mcpGroup.Use(middleware.CreditUsageMiddleware(svcs.plan, logger))
+	mountMCPServer(mcpGroup, cfg, logger)
 
 	// Public v1.
 	v1Public := r.Group("/v1")
@@ -673,7 +674,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Authenticated v1.
 	v1 := r.Group("/v1")
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
-	v1.Use(middleware.EgressMiddleware(svcs.plan, logger))
 	mountContractRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	v1.POST("/entity-profile-types", middleware.CreditUsageMiddleware(svcs.plan, logger),
@@ -816,7 +816,6 @@ var internalErrorPatterns = []string{
 	"violates foreign key",
 	"connection refused",
 	"threadify-go/",
-	"supabase.co",
 	"plunk.so",
 	"api.plunk",
 	"useplunk",

@@ -709,7 +709,7 @@ export interface EngineUser {
 export interface IngestionRules {
   exclude?: string[];
   filters: string[];
-  mode: 'include' | 'exclude_legacy';
+  mode: 'include';
   revision: string;
   updated_at?: string;
   evaluated_spans: number;

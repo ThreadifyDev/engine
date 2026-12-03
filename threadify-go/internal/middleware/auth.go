@@ -70,7 +70,7 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 					path := c.FullPath()
 					permission := ""
 					switch {
-					case path == "/mcp" || path == "/mcp/" || path == "/sse" || path == "/sse/":
+					case path == "/mcp" || path == "/mcp/":
 						if hasOAuthScope(claims, "query.execution.read") {
 							permission = "query.execution.read"
 						}

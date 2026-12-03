@@ -226,37 +226,13 @@ func (s *ThreadService) HandleBrowserConnect(ctx context.Context, ownerID, compa
 }
 
 func (s *ThreadService) connectAuthenticated(ctx context.Context, ownerID, companyID, apiKey, serviceName string) *domain.ConnectResponse {
-
-	meter, err := s.planService.CheckBalancePositive(ctx, companyID)
-	if err != nil {
-		switch {
-		case errors.Is(err, ErrNoAccount):
-			return &domain.ConnectResponse{
-				Action:  ActionConnect,
-				Status:  StepStatusError,
-				Message: "No billing account found. Please set up a credit account in the dashboard.",
-			}
-		case errors.Is(err, ErrInsufficientCredit):
-			return &domain.ConnectResponse{
-				Action:  ActionConnect,
-				Status:  StepStatusError,
-				Message: "Insufficient credits. Please top up your account to continue.",
-			}
-		default:
-			s.logger.Error("failed to verify limits during connect", zap.Error(err), zap.String("company_id", companyID))
-			return &domain.ConnectResponse{
-				Action:  ActionConnect,
-				Status:  StepStatusError,
-				Message: "Threadify license verification is unavailable. Please try again later.",
-			}
-		}
-	}
-
-	if meter == nil {
+	// Verify Registry license access before establishing a thread session.
+	if err := s.planService.CheckCompany(ctx, companyID); err != nil {
+		s.logger.Error("failed to verify license during connect", zap.Error(err), zap.String("company_id", companyID))
 		return &domain.ConnectResponse{
 			Action:  ActionConnect,
 			Status:  StepStatusError,
-			Message: "Threadify license details are currently unavailable.",
+			Message: "Threadify license verification is unavailable. Please try again later.",
 		}
 	}
 
@@ -320,7 +296,8 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 		}
 	}
 
-	if err := s.planService.DecrementIngress(ctx, companyID, 1); err != nil {
+	// Verify Registry license access before starting a new thread.
+	if err := s.planService.CheckCompany(ctx, companyID); err != nil {
 		return errResp("Cannot start thread: " + err.Error())
 	}
 
@@ -496,14 +473,9 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		return errResp(err.Error())
 	}
 
-	account, err := s.planService.GetCurrentLimits(ctx, companyID)
-	if err != nil {
-		return errResp("Failed to verify subscription: " + err.Error())
-	}
-
-	reqBytes, _ := json.Marshal(req)
-	if err := s.planService.CheckPayloadSize(ctx, account, int64(len(reqBytes))); err != nil {
-		return errResp("PAYLOAD_TOO_LARGE: " + err.Error())
+	// Verify Registry license access before recording step events.
+	if err := s.planService.CheckCompany(ctx, companyID); err != nil {
+		return errResp("Threadify license unavailable: " + err.Error())
 	}
 
 	t := time.Now()
@@ -610,10 +582,6 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		IdempotencyKey: req.IdempotencyKey,
 		ContentHash:    contentHash,
 		Metadata:       req.ThreadifyMetadata,
-	}
-
-	if err := s.planService.DecrementIngress(ctx, companyID, int64(len(reqBytes))); err != nil {
-		return errResp("Threadify license unavailable: " + err.Error())
 	}
 
 	// No-contract threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.

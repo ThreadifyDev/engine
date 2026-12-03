@@ -59,7 +59,7 @@ func SetGinContextFromClaims(c *gin.Context, claims *TokenClaims) {
 	} else {
 		c.Set(CtxUserID, claims.UserID)
 	}
-	c.Set(CtxAuthUserID, claims.AuthUserID) // Supabase auth_user_id (for RBAC)
+	c.Set(CtxAuthUserID, claims.AuthUserID) // Auth subject ID (for RBAC)
 	c.Set(CtxCompanyID, claims.CompanyID)
 	c.Set(CtxEmail, claims.Email)
 	c.Set(CtxRoles, claims.Roles)

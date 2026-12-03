@@ -10,7 +10,8 @@ export const CLOUD_TIERS = Object.freeze({
     nats: Object.freeze({
       maxMemoryBytes: 16 * MiB,
       maxStoreBytes: 125 * MiB,
-      archivalMaxBytes: 64 * MiB,
+      // Seven archival streams share the store with notifications, DLQ, and outbox traffic.
+      archivalMaxBytes: 8 * MiB,
       notificationsMaxBytes: 32 * MiB,
       dlqMaxBytes: 16 * MiB,
     }),
@@ -27,7 +28,8 @@ export const CLOUD_TIERS = Object.freeze({
     nats: Object.freeze({
       maxMemoryBytes: 64 * MiB,
       maxStoreBytes: 512 * MiB,
-      archivalMaxBytes: 256 * MiB,
+      // 7*32 + 128 + 64 reserves 416 MiB, leaving 96 MiB for outbox traffic.
+      archivalMaxBytes: 32 * MiB,
       notificationsMaxBytes: 128 * MiB,
       dlqMaxBytes: 64 * MiB,
     }),

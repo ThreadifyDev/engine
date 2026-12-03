@@ -67,7 +67,6 @@ func TestAgentExternalSettingPrecedence(t *testing.T) {
 	clearAgentEnvironment(t)
 	cfg := &config.Config{AI: &config.AIConfig{}}
 	cfg.AI.Agent.URL = "https://yaml.test"
-	t.Setenv("THREADIFY_HARNEST_URL", "https://legacy.test")
 	require.Equal(t, "https://yaml.test", externalAgentURL(cfg))
 	t.Setenv("THREADIFY_AGENT_URL", "https://env.test")
 	require.Equal(t, "https://env.test", externalAgentURL(cfg))

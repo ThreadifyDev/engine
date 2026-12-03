@@ -88,7 +88,6 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 		{"thread_access", "access.thread", general.processThreadAccess},
 		{"thread_validations", "validations.thread", general.processThreadValidations},
 		{"thread_notifications", "notifications.thread", general.processThreadNotifications},
-		{"usage_sync", "usage.sync", general.processUsageSync},
 	} {
 		r.streams = append(r.streams, &runtimeStream{name: s.name, subject: s.subject, durable: "archiver-" + s.name, interval: interval, processor: s.process})
 	}
@@ -213,7 +212,7 @@ func (r *Runtime) processingContext(normal context.Context) (context.Context, bo
 // that create their threads. This does not claim to drain unread broker backlog;
 // unacknowledged deliveries remain durable for replay.
 func (r *Runtime) waitForShutdownMetadata(ctx context.Context, s *runtimeStream) error {
-	if s.name == "thread_metadata" || s.name == "usage_sync" {
+	if s.name == "thread_metadata" {
 		return ctx.Err()
 	}
 	select {
