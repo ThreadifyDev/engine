@@ -48,7 +48,7 @@ func TestBrowserCapabilityLifecycle(t *testing.T) {
 	t.Setenv("THREADIFY_BROWSER_ORIGINS", "http://localhost:5173")
 	ctx := context.Background()
 	_, err := s.pool.Exec(ctx, `INSERT INTO service_accounts(id,company_id,name) VALUES('processor','company','Processor');
- INSERT INTO user_roles VALUES('processor','service_account','processor','processor')`)
+ INSERT INTO user_roles VALUES('processor','service_account','standard_service','processor')`)
 	require.NoError(t, err)
 	_, err = s.pool.Exec(ctx, `INSERT INTO api_keys(id,company_id,service_account_id,key_hash) VALUES('key','company','processor',$1)`, browserHash("service-key"))
 	require.NoError(t, err)

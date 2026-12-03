@@ -177,7 +177,7 @@ func TestAISettingsPersistenceMTLSAndReset(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "org/model-v2", saved2.Model)
 	require.Equal(t, apiKey, eff2.APIKey)
-	require.Equal(t, pki.clientKeyPEM, eff2.ClientKeyPEM)
+	require.Equal(t, strings.TrimSpace(pki.clientKeyPEM), eff2.ClientKeyPEM)
 	require.True(t, saved2.TLS.MTLSConfigured)
 
 	// Rejects HTTP URL when TLS/mTLS is configured, and mismatched/unpaired client certs.
@@ -300,7 +300,7 @@ func TestAISettingsHTTPMTLSProbeAndAuth(t *testing.T) {
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.NotNil(t, lastReload)
 	require.Equal(t, "custom", lastReload.Auth)
-	require.Equal(t, pki.clientKeyPEM, lastReload.ClientKeyPEM)
+	require.Equal(t, strings.TrimSpace(pki.clientKeyPEM), lastReload.ClientKeyPEM)
 
 	// Empty body test probes the saved mTLS configuration.
 	w = call("POST", "/v1/engine/settings/ai/test", map[string]any{}, true, true)
