@@ -37,9 +37,17 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 		case "/v1/agent/identity":
 			identities.Add(1)
 			io.WriteString(w, `{"user_id":"integration-user","company_id":"integration-company"}`)
-		case "/v1/contracts/" + contractID:
+		case "/graphql":
+			var query struct {
+				Query     string            `json:"query"`
+				Variables map[string]string `json:"variables"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil || !strings.Contains(query.Query, "rulebook(id: $id") || query.Variables["id"] != contractID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			contractReads.Add(1)
-			io.WriteString(w, `{"id":"`+contractID+`","name":"Integration contract","content":"Feature: Checkout"}`)
+			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+contractID+`","name":"Integration contract"},"version":{"source":"Feature: Checkout"}}}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
