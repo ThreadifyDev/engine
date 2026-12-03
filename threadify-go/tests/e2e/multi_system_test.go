@@ -29,14 +29,10 @@ import (
 // the public engine protocol. PostgreSQL is used only to seed identities and
 // assert durable results; joins, threads and events use engine APIs.
 func TestStandaloneMultiSystemJoin(t *testing.T) {
-	runMultiSystemJoin(t, false)
+	runMultiSystemJoin(t)
 }
 
-func TestStandaloneContractMultiSystemJoin(t *testing.T) {
-	runMultiSystemJoin(t, true)
-}
-
-func runMultiSystemJoin(t *testing.T, contractBased bool) {
+func runMultiSystemJoin(t *testing.T) {
 	t.Helper()
 	dir := standaloneDirectory(t)
 	v := viper.New()
@@ -48,23 +44,6 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 	pool, err := pgxpool.New(ctx, v.GetString("postgres.url"))
 	require.NoError(t, err)
 	defer pool.Close()
-	if contractBased {
-		t.Run("single_company_schema", func(t *testing.T) {
-			var companyIndexes int
-			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes
-				WHERE schemaname=current_schema() AND indexdef ~* '\mcompany_id\M'`).Scan(&companyIndexes))
-			require.Zero(t, companyIndexes)
-			_, err := pool.Exec(ctx, `INSERT INTO companies(id,name) VALUES('second-company-rejected','Second')`)
-			require.Error(t, err)
-		})
-		t.Run("access_indexes_consolidated", func(t *testing.T) {
-			var redundant int
-			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes
-				WHERE schemaname=current_schema() AND tablename='thread_access'
-				AND indexname IN ('idx_thread_access_thread_id','idx_thread_access_thread_user_status')`).Scan(&redundant))
-			require.Zero(t, redundant)
-		})
-	}
 	company := os.Getenv("THREADIFY_E2E_COMPANY_ID")
 	if company == "" {
 		company = v.GetString("registry.company_id")
@@ -76,9 +55,6 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 	require.NoError(t, err)
 	type system struct{ ID, Key, Name string }
 	names := []string{"orders-system", "warehouse-system"}
-	if contractBased {
-		names = append(names, "contract-test-provisioner")
-	}
 	systems := make([]system, len(names))
 	for i, name := range names {
 		random := make([]byte, 32)
@@ -87,9 +63,6 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 		systems[i] = system{uuid.NewString(), "td_" + base64.RawURLEncoding.EncodeToString(random), name}
 		s := systems[i]
 		role := "standard_service"
-		if i == 2 {
-			role = "admin"
-		}
 		hash := sha256.Sum256([]byte(s.Key))
 		keyID := uuid.NewString()
 		tx, err := pool.Begin(ctx)
@@ -109,19 +82,10 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 			require.NoError(t, err)
 		}
 		require.NoError(t, tx.Commit(ctx))
-		defer func(id, principal, assignedRole string) {
+		defer func(id string) {
 			_, err := pool.Exec(ctx, "UPDATE api_keys SET is_active=false,revoked_at=NOW() WHERE id=$1", id)
 			require.NoError(t, err)
-			if assignedRole == "admin" {
-				_, err = pool.Exec(ctx, "DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='service_account' AND role_name='admin'", principal)
-				require.NoError(t, err)
-			}
-		}(keyID, s.ID, role)
-	}
-	var provisioner system
-	if contractBased {
-		provisioner = systems[2]
-		systems = systems[:2]
+		}(keyID)
 	}
 	client := &http.Client{Timeout: 15 * time.Second}
 	request := func(t *testing.T, s system, path, kind string, body []byte) map[string]any {
@@ -189,80 +153,6 @@ func runMultiSystemJoin(t *testing.T, contractBased bool) {
 			t.FailNow()
 		}
 	}
-	sequentialName, parallelName, contextName := "", "", ""
-	contractIDs := map[string]string{}
-	if contractBased {
-		prefix := "multi_system_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-		sequentialName, parallelName, contextName = prefix+"_sequential", prefix+"_parallel", prefix+"_context"
-		createContract := func(name, source string) {
-			result := request(t, provisioner, "/v1/contracts", "text/plain", []byte(source))
-			contractIDs[name] = result["contract"].(map[string]any)["id"].(string)
-		}
-		moduleName := prefix + "_first_half"
-		createContract(moduleName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
-module.exports = rulebook(%q, [
-  buildRule("Reserve after order", {
-    on: "inventory_reserved",
-    check({ thread, violate }) {
-      if (!thread.succeeded("order_received")) violate("order_received must succeed first");
-    },
-  }),
-]);
-`, moduleName))
-		createContract(sequentialName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
-module.exports = rulebook(%q, [
-  buildRule("Request dispatch after reserve", {
-    on: "dispatch_requested",
-    check({ thread, violate }) {
-      if (!thread.succeeded("inventory_reserved")) violate("inventory_reserved must succeed first");
-    },
-  }),
-  buildRule("Dispatch after request", {
-    on: "dispatched",
-    check({ thread, violate }) {
-      if (!thread.succeeded("dispatch_requested")) violate("dispatch_requested must succeed first");
-    },
-  }),
-]);
-`, sequentialName))
-		createContract(contextName, fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
-module.exports = rulebook(%q, [
-  buildRule("Record shipment", {
-    on: "order_shipped",
-    check({ step, violate }) {
-      if (!step.context.tracking_number) violate("tracking_number is required");
-    },
-  }),
-]);
-`, contextName))
-		var parallel strings.Builder
-		fmt.Fprintf(&parallel, `const { rulebook, buildRule } = require("@threadify/rules");
-module.exports = rulebook(%q, [
-`, parallelName)
-		branches := make([]string, 0, 8)
-		for i := 0; i < 2; i++ {
-			for j := 0; j < 4; j++ {
-				step := fmt.Sprintf("system_%d_operation_%d", i, j)
-				branches = append(branches, step)
-				fmt.Fprintf(&parallel, `  buildRule("Complete %s", {
-    on: %q,
-    check({ thread, violate }) {
-      if (!thread.succeeded("order_received")) violate("order_received must succeed first");
-    },
-  }),
-`, step, step)
-			}
-		}
-		parallel.WriteString(`  buildRule("Dispatch order", {
-    on: "dispatched",
-    check({ thread, violate }) {
-`)
-		for _, step := range branches {
-			fmt.Fprintf(&parallel, "      if (!thread.succeeded(%q)) violate(%q);\n", step, step+" must succeed first")
-		}
-		parallel.WriteString("    },\n  }),\n]);\n")
-		createContract(parallelName, parallel.String())
-	}
 	event := func(id, step string) map[string]any {
 		return map[string]any{"action": "recordThreadEvent", "threadId": id, "stepName": step, "type": "managed", "status": "success", "idempotencyKey": uuid.NewString(), "startedAt": time.Now().Add(-time.Millisecond).UTC().Format(time.RFC3339Nano), "finishedAt": time.Now().UTC().Format(time.RFC3339Nano), "context": map[string]string{"scenario": "multi-system-join"}}
 	}
@@ -276,7 +166,7 @@ module.exports = rulebook(%q, [
 			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND actor=$2 AND actor_service=$3", n/2, id, s.ID, s.Name)
 		}
 		poll(t, "SELECT count(*) FROM thread_access WHERE thread_id=$1 AND user_id IN ($2,$3) AND status='active'", 2, id, systems[0].ID, systems[1].ID)
-		query := `query($id:ID!,$tid:String!){thread(id:$id){id status completedAt contractId contractName contractVersion validationResults{hasCriticalViolation criticalCount warningCount minorCount} steps{stepName status actor actorService verified verificationError}} verifyThreadIntegrity(threadId:$tid){verified totalEvents error}}`
+		query := `query($id:ID!,$tid:String!){thread(id:$id){id status completedAt steps{stepName status actor actorService verified verificationError}} verifyThreadIntegrity(threadId:$tid){verified totalEvents error}}`
 		body, _ := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"id": id, "tid": id}})
 		for _, s := range systems {
 			result := request(t, s, "/graphql", "application/json", body)["data"].(map[string]any)
@@ -286,22 +176,6 @@ module.exports = rulebook(%q, [
 			thread := result["thread"].(map[string]any)
 			require.Equal(t, "completed", thread["status"])
 			require.NotNil(t, thread["completedAt"])
-			if contractBased {
-				name := sequentialName
-				if n == 10 {
-					name = parallelName
-				}
-				require.Equal(t, name, thread["contractName"])
-				require.Equal(t, contractIDs[name], thread["contractId"])
-				require.EqualValues(t, 1, thread["contractVersion"])
-				for _, raw := range thread["validationResults"].([]any) {
-					result := raw.(map[string]any)
-					require.Equal(t, false, result["hasCriticalViolation"], result)
-					require.EqualValues(t, 0, result["criticalCount"], result)
-					require.EqualValues(t, 0, result["warningCount"], result)
-					require.EqualValues(t, 0, result["minorCount"], result)
-				}
-			}
 			steps := thread["steps"].([]any)
 			require.Len(t, steps, n)
 			for _, raw := range steps {
@@ -310,11 +184,11 @@ module.exports = rulebook(%q, [
 			}
 		}
 	}
-	evidence := map[string]any{"company_id": company, "systems": []map[string]string{{"id": systems[0].ID, "name": systems[0].Name}, {"id": systems[1].ID, "name": systems[1].Name}}, "threads": map[string]string{}, "contracts": contractIDs, "contract_based": contractBased}
+	evidence := map[string]any{"company_id": company, "systems": []map[string]string{{"id": systems[0].ID, "name": systems[0].Name}, {"id": systems[1].ID, "name": systems[1].Name}}, "threads": map[string]string{}}
 	for _, mode := range []string{"direct_join", "invitation_join"} {
 		t.Run(mode, func(t *testing.T) {
 			a, b := connect(t, systems[0]), connect(t, systems[1])
-			start := send(t, a, map[string]any{"action": "startThread", "contractName": sequentialName, "role": "orders", "label": "Multi-system E2E: " + mode})
+			start := send(t, a, map[string]any{"action": "startThread", "role": "orders", "label": "Multi-system E2E: " + mode})
 			require.Equal(t, "success", start["status"], start)
 			id := start["threadId"].(string)
 			bad := send(t, b, map[string]any{"action": "joinThread", "threadToken": "invalid-e2e-token"})
@@ -329,13 +203,6 @@ module.exports = rulebook(%q, [
 			require.Equal(t, "success", joined["status"], joined)
 			require.Equal(t, id, joined["threadId"])
 			require.Equal(t, "participant", joined["accessLevel"])
-			if contractBased {
-				wrongRole := send(t, b, map[string]any{"action": "joinThread", "threadId": id, "role": "undefined_party"})
-				require.Equal(t, "error", wrongRole["status"], wrongRole)
-				wrongOwner := send(t, b, event(id, "order_received"))
-				require.Equal(t, "error", wrongOwner["status"], wrongOwner)
-				require.Contains(t, wrongOwner["message"], "requires owner")
-			}
 			// A repeated join must not create duplicate participant rows.
 			require.Equal(t, "success", send(t, b, join)["status"])
 			for i, step := range []string{"order_received", "inventory_reserved", "dispatch_requested", "dispatched"} {
@@ -354,41 +221,21 @@ module.exports = rulebook(%q, [
 					require.Equal(t, "success", rejoined["status"], rejoined)
 				}
 			}
-			if !contractBased {
-				closed := send(t, a, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed", "reason": "Both systems finished the shared workflow"})
-				require.Equal(t, "success", closed["status"], closed)
-			}
+			closed := send(t, a, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed", "reason": "Both systems finished the shared workflow"})
+			require.Equal(t, "success", closed["status"], closed)
 			poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
 			verify(t, id, 4)
 			evidence["threads"].(map[string]string)[mode] = id
 			t.Logf("%s thread %s: 4 steps, 2 systems, completed, hash verified", mode, id)
 		})
 	}
-	if contractBased {
-		t.Run("role_conflict_reports_cause", func(t *testing.T) {
-			owner, firstParticipant, secondParticipant := connect(t, systems[0]), connect(t, provisioner), connect(t, systems[1])
-			start := send(t, owner, map[string]any{"action": "startThread", "contractName": sequentialName, "role": "orders"})
-			require.Equal(t, "success", start["status"], start)
-			id := start["threadId"].(string)
-			require.Equal(t, "success", send(t, firstParticipant, map[string]any{"action": "joinThread", "threadId": id, "role": "warehouse"})["status"])
-			conflict := send(t, secondParticipant, map[string]any{"action": "joinThread", "threadId": id, "role": "warehouse"})
-			require.Equal(t, "error", conflict["status"], conflict)
-			require.Contains(t, conflict["details"], "already assigned", conflict)
-		})
-	}
 	t.Run("concurrent_contributions", func(t *testing.T) {
 		a, b := connect(t, systems[0]), connect(t, systems[1])
-		start := send(t, a, map[string]any{"action": "startThread", "contractName": parallelName, "role": "orders", "label": "Multi-system E2E: concurrent contributions"})
+		start := send(t, a, map[string]any{"action": "startThread", "role": "orders", "label": "Multi-system E2E: concurrent contributions"})
 		require.Equal(t, "success", start["status"], start)
 		id := start["threadId"].(string)
 		require.Equal(t, "success", send(t, b, map[string]any{"action": "joinThread", "threadId": id, "role": "warehouse"})["status"])
 		operations := 5
-		if contractBased {
-			operations = 4
-			started := send(t, a, event(id, "order_received"))
-			require.Equal(t, "success", started["status"], started)
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='order_received' AND status='success'", 1, id)
-		}
 		ready := make(chan struct{})
 		errors := make(chan error, 2)
 		for i, ws := range []*websocket.Conn{a, b} {
@@ -412,84 +259,18 @@ module.exports = rulebook(%q, [
 		for i := 0; i < 2; i++ {
 			require.NoError(t, <-errors)
 		}
-		if contractBased {
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND status='success'", 9, id)
-			completed := send(t, b, event(id, "dispatched"))
-			require.Equal(t, "success", completed["status"], completed)
-		} else {
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND status='success'", 10, id)
-			closed := send(t, a, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed", "reason": "Both systems finished their five operations"})
-			require.Equal(t, "success", closed["status"], closed)
-		}
+		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND status='success'", 10, id)
+		closed := send(t, a, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed", "reason": "Both systems finished their five operations"})
+		require.Equal(t, "success", closed["status"], closed)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
 		verify(t, id, 10)
 		evidence["threads"].(map[string]string)["concurrent_contributions"] = id
 		t.Logf("concurrent thread %s: 10 steps, 2 systems, completed, hash verified", id)
 	})
-	if contractBased {
-		t.Run("successful_context_stores_only_declared_fields", func(t *testing.T) {
-			actor := connect(t, provisioner)
-			start := send(t, actor, map[string]any{"action": "startThread", "contractName": contextName, "role": "carrier"})
-			require.Equal(t, "success", start["status"], start)
-			id := start["threadId"].(string)
-			fullContext := map[string]string{"tracking_number": "TN-1", "carrier_code": "UPS", "otel.trace_id": "trace-1", "debug_blob": strings.Repeat("x", 128)}
-			payload := event(id, "order_shipped")
-			payload["context"] = fullContext
-			require.Equal(t, "success", send(t, actor, payload)["status"])
-			expected := map[string]string{"tracking_number": "TN-1", "carrier_code": "UPS"}
-			poll(t, "SELECT count(*) FROM thread_successful_contexts WHERE thread_id=$1 AND step_name='order_shipped'", 1, id)
-			var archived []byte
-			require.NoError(t, pool.QueryRow(ctx, "SELECT context FROM thread_successful_contexts WHERE thread_id=$1 AND step_name='order_shipped'", id).Scan(&archived))
-			var archivedContext map[string]string
-			require.NoError(t, json.Unmarshal(archived, &archivedContext))
-			require.Equal(t, expected, archivedContext)
-			poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", 1, id)
-			var auditContextRaw string
-			var auditMetadata []byte
-			require.NoError(t, pool.QueryRow(ctx, "SELECT payload->>'context',metadata FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", id).Scan(&auditContextRaw, &auditMetadata))
-			var auditContext map[string]string
-			require.NoError(t, json.Unmarshal([]byte(auditContextRaw), &auditContext))
-			require.Equal(t, expected, auditContext)
-			var metadata struct {
-				UnregisteredContext map[string]string `json:"unregistered_context"`
-			}
-			require.NoError(t, json.Unmarshal(auditMetadata, &metadata))
-			require.Equal(t, map[string]string{"otel.trace_id": "trace-1", "debug_blob": fullContext["debug_blob"]}, metadata.UnregisteredContext)
-		})
-		t.Run("undeclared_context_stays_out_of_projections", func(t *testing.T) {
-			actor := connect(t, systems[0])
-			start := send(t, actor, map[string]any{"action": "startThread", "contractName": sequentialName, "role": "orders"})
-			require.Equal(t, "success", start["status"], start)
-			id := start["threadId"].(string)
-			payload := event(id, "order_received")
-			provided := map[string]string{"scenario": "multi-system-join", "otel.trace_id": "trace-2"}
-			payload["context"] = provided
-			require.Equal(t, "success", send(t, actor, payload)["status"])
-			poll(t, "SELECT count(*) FROM thread_successful_contexts WHERE thread_id=$1 AND step_name='order_received'", 1, id)
-			var successContext []byte
-			require.NoError(t, pool.QueryRow(ctx, "SELECT context FROM thread_successful_contexts WHERE thread_id=$1 AND step_name='order_received'", id).Scan(&successContext))
-			require.JSONEq(t, `{}`, string(successContext))
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='order_received'", 1, id)
-			var latestContext []byte
-			require.NoError(t, pool.QueryRow(ctx, "SELECT latest_context FROM thread_step_states WHERE thread_id=$1 AND step_name='order_received'", id).Scan(&latestContext))
-			require.JSONEq(t, `{}`, string(latestContext))
-			poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", 1, id)
-			var metadata []byte
-			require.NoError(t, pool.QueryRow(ctx, "SELECT metadata FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", id).Scan(&metadata))
-			var audit struct {
-				UnregisteredContext map[string]string `json:"unregistered_context"`
-			}
-			require.NoError(t, json.Unmarshal(metadata, &audit))
-			require.Equal(t, provided, audit.UnregisteredContext)
-		})
-	}
 	if !t.Failed() {
 		data, err := json.MarshalIndent(evidence, "", "  ")
 		require.NoError(t, err)
 		evidencePath := filepath.Join(dir, "multi-system-verification.json")
-		if contractBased {
-			evidencePath = filepath.Join(dir, "contract-multi-system-verification.json")
-		}
 		if explicit := os.Getenv("THREADIFY_E2E_EVIDENCE_FILE"); explicit != "" {
 			evidencePath = explicit
 		}

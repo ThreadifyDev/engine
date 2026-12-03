@@ -35,7 +35,7 @@ separate expiring API keys and independent WebSocket connections. It covers:
 - Explicit completion, Postgres persistence of both participants, service-account
   and service-name attribution, and integrity verification from both identities.
 
-The original `TestStandaloneMultiSystemJoin` uses contract-free threads. It does
+`TestStandaloneMultiSystemJoin` uses contract-free threads. It does
 not simulate separate OS processes, cross-company access, or distributed OTEL
 context propagation. Contract and OTEL coverage lives in `TestStandaloneWorkflows`.
 
@@ -55,40 +55,6 @@ go test ./internal/archiver -run '^TestWriteThreadAccess_RepeatedJoins$' -v
 
 That regression creates and drops a private schema. It checks duplicate updates,
 multiple threads/participants, latest-state preservation and batch retries.
-
-## Contract-based multi-system joins
-
-```sh
-# From threadify-go/tests, using the compiled binary containing the join fixes:
-THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
-go test ./e2e -run '^TestStandaloneContractMultiSystemJoin$' -v -count=1 -timeout=5m
-```
-
-This companion test uses an additional temporary admin setup identity solely to
-create two contracts through the engine API. Orders and Warehouse retain separate
-standard service accounts. All temporary keys are revoked, and the setup identity's
-admin role is removed afterwards.
-
-- The sequential contract assigns `order_received` and `dispatch_requested` to
-  Orders, and `inventory_reserved` and `dispatched` to Warehouse. It is tested
-  with both direct and invitation-token joins, repeated joining and reconnects.
-  Its first two steps are published as a separate contract version and included
-  by the parent contract, exercising versioned composition through the API.
-- Invalid contract-party roles and Warehouse writing an Orders-owned step must
-  be rejected before they create recorded events.
-- The parallel contract starts with Orders, runs four operations per system
-  concurrently, then finishes with Warehouse: ten total steps, five per system.
-  Each operation requires `order_received`; `dispatched` requires all eight
-  operations. Both rulebooks are published through the code rulebooks API.
-- The terminal step completes each thread automatically. The test does not send
-  an explicit close command for contract-based threads.
-- Both identities verify the stored contract ID/name/version, participant records,
-  attribution, step hashes and whole-thread integrity. Returned validation results
-  must contain no critical, warning or minor violations.
-
-A passing run writes `contract-multi-system-verification.json`. Set
-`THREADIFY_E2E_EVIDENCE_FILE` to an explicit path outside the disposable directory
-when you want to retain its non-secret contract/thread IDs after cleanup.
 
 ## Browser sessions across Engine and Web API
 

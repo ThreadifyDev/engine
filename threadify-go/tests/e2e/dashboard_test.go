@@ -79,7 +79,7 @@ func TestEmbeddedDashboard(t *testing.T) {
 	require.Equal(t, 401, resp.StatusCode, body)
 	require.NotContains(t, resp.Header.Get("Content-Type"), "text/html")
 	// Only disposable fixtures may bootstrap with their integration license.
-	if v.GetString("registry.license_key") != registryfixture.License {
+	if v.GetString("license_key") != registryfixture.License {
 		return
 	}
 	keyBody, err := json.Marshal(map[string]string{"api_key": registryfixture.License})
@@ -132,13 +132,30 @@ func testCompanyContractBrowserAccess(t *testing.T, base, license, contractID st
 	require.NoError(t, err)
 	resp.Body.Close()
 	require.Equal(t, 200, resp.StatusCode)
-	for _, path := range []string{"/v1/contracts", "/v1/contracts/" + contractID, "/v1/contracts/" + contractID + "/versions", "/v1/contracts/" + contractID + "/versions/1"} {
-		resp, err := client.Get(base + path)
+	for _, query := range []string{
+		`query { rulebooks { items { id name } } }`,
+		`query($id: ID!) { rulebook(id: $id) { rulebook { id name } } }`,
+		`query($id: ID!) { rulebookVersions(id: $id) { rulebook { id } versions { version } } }`,
+		`query($id: ID!, $version: Int!) { rulebook(id: $id, version: $version) { rulebook { id } version { version } } }`,
+	} {
+		payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"id": contractID, "version": 1}})
+		require.NoError(t, err)
+		req, err := http.NewRequest("POST", base+"/graphql", bytes.NewReader(payload))
+		require.NoError(t, err)
+		req.Header.Set("Origin", base)
+		req.Header.Set("Content-Type", "application/json")
+		for _, cookie := range jar.Cookies(req.URL) {
+			if strings.Contains(cookie.Name, "csrf") {
+				req.Header.Set("X-Threadify-CSRF", cookie.Value)
+			}
+		}
+		resp, err := client.Do(req)
 		require.NoError(t, err)
 		data, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		require.NoError(t, err)
-		require.Equal(t, 200, resp.StatusCode, "%s: %s", path, data)
+		require.Equal(t, 200, resp.StatusCode, "%s: %s", query, data)
+		require.NotContains(t, string(data), `"errors"`, query)
 		require.Contains(t, string(data), contractID)
 	}
 }

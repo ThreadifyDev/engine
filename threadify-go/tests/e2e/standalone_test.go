@@ -58,7 +58,7 @@ func standaloneDirectory(t *testing.T) string {
 	httpPort := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	for key, value := range map[string]any{
-		"registry.url": registryServer.URL, "registry.license_key": registryfixture.License, "registry.company_id": "8bf9099d-2ff9-4d88-a2eb-acb114679909",
+		"registry.url": registryServer.URL, "license_key": registryfixture.License, "registry.company_id": "8bf9099d-2ff9-4d88-a2eb-acb114679909",
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pg.ConnectionString,
 		"runtime_mode": "combined", "nats.mode": "embedded", "nats.store_dir": filepath.Join(dir, "jetstream"),
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",

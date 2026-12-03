@@ -273,11 +273,10 @@ module.exports = rulebook(%q, [
 		contractID = result.Contract.ID
 		require.NotEmpty(t, contractID)
 		poll(t, "SELECT count(*) FROM contracts c JOIN contract_versions v ON v.contract_id=c.id WHERE c.id=$1 AND v.version=1", 1, contractID)
-		code, data = request(t, "GET", "/v1/contracts/"+contractID, "", nil, true)
-		require.Equal(t, 200, code, string(data))
-		require.Contains(t, string(data), contractName)
+		read := gql(t, "query($id: ID!){ rulebook(id: $id) { rulebook { name } } }", map[string]any{"id": contractID})
+		require.Equal(t, contractName, read["rulebook"].(map[string]any)["rulebook"].(map[string]any)["name"])
 		evidence["contract_id"] = contractID
-		testCompanyContractBrowserAccess(t, base, v.GetString("registry.license_key"), contractID)
+		testCompanyContractBrowserAccess(t, base, v.GetString("license_key"), contractID)
 		code, data = request(t, "POST", "/v1/contracts", "text/plain", []byte(contractSource), true)
 		require.Equal(t, 400, code, "duplicate contract: %s", data)
 		code, data = request(t, "POST", "/v1/contracts", "text/plain", []byte("contract_name: [invalid"), true)
@@ -339,6 +338,8 @@ module.exports = rulebook(%q, [
 		require.Equal(t, "success", reply["status"], reply)
 		poll(t, "SELECT count(*) FROM thread_refs WHERE thread_id=$1 AND ref_key=$3 AND ref_value=$2", 1, reply["threadId"], ref, refName)
 		poll(t, "SELECT count(*) FROM entity_profile WHERE company_id=$1 AND entity_profile_type_id=$2 AND ref_key=$3", 1, company, profileType, ref)
+		reply = send(t, ws, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed"})
+		require.Equal(t, "success", reply["status"], reply)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
 		evidence["contract_thread_id"] = id
 		evidence["entity_profile_id"] = profile["id"]

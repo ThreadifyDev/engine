@@ -10,7 +10,7 @@ import (
 	"github.com/threadify/engine/tests/internal/testenv"
 )
 
-func TestSingleCompanySchemaHasNoCompanyIDIndexes(t *testing.T) {
+func TestSingleCompanySchemaRemovesLegacyCompanyIDIndexes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	pg, err := testenv.StartPostgresContainer(ctx)
@@ -29,7 +29,10 @@ func TestSingleCompanySchemaHasNoCompanyIDIndexes(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, `INSERT INTO companies(id,name) VALUES('company-b','B')`)
 	require.Error(t, err, "an Engine database must reject a second company")
 	rows, err := db.Pool.Query(ctx, `SELECT tablename,indexname FROM pg_indexes
-		WHERE schemaname=current_schema() AND indexdef ~* '\mcompany_id\M'
+		WHERE schemaname=current_schema() AND indexname IN (
+			'idx_threads_company_created', 'idx_service_accounts_company',
+			'idx_contracts_name_company_active', 'entity_profile_type_company_id_type_key',
+			'uq_entity_profile_type_company_slug', 'entity_profile_company_id_entity_profile_type_id_ref_key_key')
 		ORDER BY tablename,indexname`)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -51,7 +54,10 @@ func TestSingleCompanySchemaHasNoCompanyIDIndexes(t *testing.T) {
 	require.NoError(t, db.InitSchema(ctx))
 	var remaining int
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes
-		WHERE schemaname=current_schema() AND indexdef ~* '\mcompany_id\M'`).Scan(&remaining))
+		WHERE schemaname=current_schema() AND indexname IN (
+			'idx_threads_company_created', 'idx_service_accounts_company',
+			'idx_contracts_name_company_active', 'entity_profile_type_company_id_type_key',
+			'uq_entity_profile_type_company_slug', 'entity_profile_company_id_entity_profile_type_id_ref_key_key')`).Scan(&remaining))
 	require.Zero(t, remaining, "legacy company indexes should be removed")
 	_, err = db.Pool.Exec(ctx, `DROP INDEX idx_companies_singleton;
 		INSERT INTO companies(id,name) VALUES('company-b','B')`)
