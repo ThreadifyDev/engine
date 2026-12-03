@@ -83,6 +83,8 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
 
   const monthlyCharged = creditAccount?.monthly_charged_millicents || 0;
   const monthlyLimit = creditAccount?.max_monthly_charge_millicents || 0;
+  const limitReached = monthlyLimit > 0 && monthlyCharged >= monthlyLimit;
+  const noAICredits = isRegistry && (creditAccount?.credit_balance_millicents ?? 0) <= 0;
   const progressPercent = monthlyLimit > 0 ? Math.min(100, (monthlyCharged / monthlyLimit) * 100) : 0;
   const progressColor = monthlyLimit > 0 && monthlyCharged >= monthlyLimit
     ? 'bg-red-500'
@@ -91,7 +93,11 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
     : 'bg-emerald-500';
 
   return (
-    <div key="billing-tab" className="max-w-6xl">
+    <div key="billing-tab" className="max-w-6xl space-y-4">
+      {noAICredits && <Alert type="warning" message="No AI credits remaining. Top up to use the Threadify Cloud AI gateway." />}
+      {isRegistry && limitReached && <Alert type="warning" message={canManage
+        ? 'Monthly AI spending limit reached. Increase the limit to continue; adding credits alone won’t raise it.'
+        : 'Monthly AI spending limit reached. Ask a workspace administrator to review the limit.'} />}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left Column - Balance & Credits */}
         <div className="space-y-6">
@@ -127,7 +133,7 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
 
             {/* Add Credits Section */}
             {canManage ? <div className="border-t border-gray-100 pt-6">
-              <h4 className="text-sm font-medium text-gray-900 mb-4">Add Credits</h4>
+              <h4 className="text-sm font-medium text-gray-900 mb-4">{isRegistry ? 'Top up AI credits' : 'Add Credits'}</h4>
               
               {/* Preset amounts */}
               <div className="flex flex-wrap items-center gap-3 mb-4">
@@ -185,8 +191,9 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
                 disabled={loading}
                 className="w-full px-6 py-2.5 bg-pitch text-ink rounded-md text-sm font-extrabold disabled:opacity-50 disabled:cursor-not-allowed border-[2.5px] border-ink shadow-sm press"
               >
-                {loading ? 'Processing...' : `Add $${customAmount || topUpAmount}`}
+                {loading ? 'Processing...' : `${isRegistry ? 'Top up' : 'Add'} $${customAmount || topUpAmount}`}
               </button>
+              {isRegistry && <p className="mt-2 text-xs text-gray-500">Continue to checkout to pay for your AI credits.</p>}
             </div> : <p className="border-t border-gray-100 pt-6 text-sm text-gray-600">Ask a workspace administrator to add credits or change the spending limit.</p>}
           </div>
         </div>

@@ -242,14 +242,14 @@ export default function GettingStarted() {
         {/* Code Sample with Integrated Language Selector */}
         <section aria-label="SDK quickstart code" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-stone-50/80 px-4 py-3 sm:px-5">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
               {loading ? (
                 <div className="h-9 w-56 animate-pulse rounded-lg bg-stone-200/80" />
               ) : (
                 <div
                   role="tablist"
                   aria-label="SDK language"
-                  className="inline-flex items-center gap-1 rounded-lg border-2 border-ink bg-stone-100 p-1"
+                  className="scrollbar-hide inline-flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border-2 border-ink bg-stone-100 p-1"
                 >
                   {languages.map((lang, index) => {
                     const selected = activeLanguage === lang;
@@ -263,7 +263,7 @@ export default function GettingStarted() {
                         tabIndex={selected ? 0 : -1}
                         onClick={() => setSelectedLanguage(lang)}
                         onKeyDown={event => handleLanguageKeyDown(event, index)}
-                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-1 ${
+                        className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-1 ${
                           selected
                             ? 'bg-sun text-ink shadow-sm ring-2 ring-ink'
                             : 'text-stone-600 hover:text-stone-950'

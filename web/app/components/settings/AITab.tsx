@@ -1,6 +1,9 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ShieldCheck, CheckCircle2, AlertTriangle, Upload, RotateCcw } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { api, type AISettings, type AISettingsUpdate, type AITestConnectionResult } from '~/lib/api';
+import Alert from '~/components/Alert';
+import { usePermissions } from '~/components/SessionProvider';
 
 function formatCertExpiry(iso?: string): string {
   if (!iso) return '';
@@ -88,6 +91,8 @@ function PEMField({
 }
 
 export function AITab() {
+  const navigate = useNavigate();
+  const { can, canAny } = usePermissions();
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [baseURL, setBaseURL] = useState('');
@@ -301,12 +306,16 @@ export function AITab() {
             )}
 
             {isCloudDefaultActive && (
-              <div className="rounded-xl border-2 border-ink bg-emerald-50/70 p-4 text-xs text-emerald-900">
-                <p className="font-semibold">Using Threadify Cloud gateway (deployment default)</p>
-                <p className="mt-1">
-                  Authenticated automatically with this workspace&apos;s Threadify license. Enter a custom gateway URL and model below if you want to bring your own self-hosted or private model gateway instead.
-                </p>
-              </div>
+              <Alert type="info" message={
+                <>
+                  <p className="font-semibold">Using Threadify Cloud gateway</p>
+                  <p className="mt-1">AI uses prepaid credits linked to your Threadify license.</p>
+                  {!canAny(['engine_settings.read', 'company.update']) && <p className="mt-1">Ask a workspace administrator to manage AI credits.</p>}
+                </>
+              } action={canAny(['engine_settings.read', 'company.update']) ? {
+                label: can('company.update') ? 'Top up AI credits' : 'View AI credits',
+                onClick: () => navigate('/u/settings?tab=billing'),
+              } : undefined} />
             )}
 
             <form onSubmit={handleSave} className="space-y-5">

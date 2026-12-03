@@ -42,27 +42,35 @@ const creditFailure = 'litellm.APIError: APIError: OpenAIException - Insufficien
 
 test('credit failures explain the required recovery without recommending an immediate retry', () => {
   const failure = agentError(new Error(creditFailure));
-  assert.match(failure.message, /Not enough Fused AI credits/);
+  assert.match(failure.message, /Check your balance or monthly limit/);
   assert.doesNotMatch(failure.message, /litellm|APIError|OpenAIException/);
   assert.match(failure.reply, /conversation and draft are still here/);
   assert.doesNotMatch(failure.reply, /try again/i);
   assert.equal(agentError(new Error('Network unavailable')).message, 'Network unavailable');
 });
 
-test('the credit alert offers Billing only to callers who can view it', () => {
+test('the credit alert offers top-up to billing managers and balance viewing to readers', () => {
   for (const error of [creditFailure, agentError(new Error(creditFailure)).message]) {
     const current = { ...state(configured('ready')), error, messages: [{ id: 'one', role: 'user', text: 'Keep this request' }] };
     const reader = render(current, true);
-    assert.match(reader, /Ask a workspace administrator to add credits/);
-    assert.doesNotMatch(reader, /Go to Billing|litellm|OpenAIException/);
+    assert.match(reader, /Ask a workspace administrator to review AI credits/);
+    assert.doesNotMatch(reader, /Top up AI credits|View AI credits|litellm|OpenAIException/);
     for (const permission of ['engine_settings.read', 'company.update']) {
       const admin = render(current, true, [permission]);
-      assert.match(admin, /Go to Billing/);
+      assert.match(admin, permission === 'company.update' ? /Top up AI credits/ : /View AI credits/);
+      if (permission === 'engine_settings.read') assert.doesNotMatch(admin, /Top up AI credits/);
       assert.match(admin, /Keep this request/);
       assert.match(admin, /role="alert"/);
       assert.doesNotMatch(admin, /litellm|OpenAIException/);
     }
   }
+});
+
+test('custom provider quota errors do not direct users to buy Threadify AI credits', () => {
+  const error = 'OpenAI API error: insufficient_quota';
+  const html = render({ ...state(configured('ready')), error }, true, ['company.update']);
+  assert.match(html, /insufficient_quota/);
+  assert.doesNotMatch(html, /Top up AI credits|View AI credits/);
 });
 
 test('agent launcher stays hidden until explicitly enabled, including supported pages', () => {

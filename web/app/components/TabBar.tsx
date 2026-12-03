@@ -24,7 +24,7 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
     const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     tabs?.[next]?.focus();
   }
-  return <div role="tablist" aria-label={label} className={`flex min-w-0 items-center gap-1 ${surface ? 'w-full overflow-x-auto rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md' : ''} ${className}`}>
+  return <div role="tablist" aria-label={label} className={`scrollbar-hide flex min-w-0 max-w-full items-center gap-1 overflow-x-auto ${surface ? 'w-full rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md' : ''} ${className}`}>
     {items.map((item, index) => <button
       key={item.value}
       type="button"

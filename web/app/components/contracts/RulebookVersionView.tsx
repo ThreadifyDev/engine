@@ -173,10 +173,10 @@ function VersionTabs({ current }: { current: VersionTab }) {
     return query ? `?${query}` : '?';
   };
   return (
-    <nav aria-label="Version views" className="mb-5 flex w-fit gap-1 rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md">
+    <nav aria-label="Version views" className="scrollbar-hide mb-5 flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md">
       {tabs.map(tab => (
         <Link key={tab.key} to={hrefFor(tab.key)} replace aria-current={current === tab.key ? 'page' : undefined}
-          className={`rounded-xl border-[2.5px] px-4 py-1.5 text-sm font-extrabold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${current === tab.key ? 'border-ink bg-sun text-ink shadow-sm' : 'border-transparent text-stone-600 hover:border-ink hover:bg-cream hover:text-ink'}`}>
+          className={`shrink-0 whitespace-nowrap rounded-xl border-[2.5px] px-4 py-1.5 text-sm font-extrabold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${current === tab.key ? 'border-ink bg-sun text-ink shadow-sm' : 'border-transparent text-stone-600 hover:border-ink hover:bg-cream hover:text-ink'}`}>
           {tab.label}
         </Link>
       ))}

@@ -131,10 +131,10 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
         <footer className="shrink-0 border-t-2 border-ink/15 bg-cream px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
           {error && <div role="alert" className="mb-3">
             <Alert type="error" message={creditError
-              ? `${agentError(new Error(error)).message} ${canViewBilling ? 'Open Billing & Credits to check your balance.' : 'Ask a workspace administrator to add credits.'}`
+              ? `${agentError(new Error(error)).message}${canViewBilling ? '' : ' Ask a workspace administrator to review AI credits.'}`
               : error}
               action={creditError && canViewBilling ? {
-                label: 'Go to Billing',
+                label: can('company.update') ? 'Top up AI credits' : 'View AI credits',
                 onClick: () => { navigate('/u/settings?tab=billing'); if (isCompact) closeAgent(); },
               } : undefined}
             />
