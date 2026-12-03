@@ -60,6 +60,7 @@ def test_bad_configuration_fails_without_fallback(tmp_path, monkeypatch, change)
 
 
 def test_disabled_missing_and_invalid_yaml_fail_closed(tmp_path, monkeypatch):
+    """Ensure invalid or blank gateway configs fail immediately and unset configs fail closed on call."""
     path = write_config(tmp_path, {}, enabled=False)
     monkeypatch.setenv('THREADIFY_CONFIG_PATH', str(path))
     with pytest.raises(ValueError, match='disabled'):
@@ -70,10 +71,18 @@ def test_disabled_missing_and_invalid_yaml_fail_closed(tmp_path, monkeypatch):
     path.write_text('ai: [invalid: yaml')
     with pytest.raises(ValueError, match='configuration YAML'):
         configured_model()
-    monkeypatch.delenv('THREADIFY_CONFIG_PATH')
-    monkeypatch.setenv('LITELLM_MODEL', 'ollama_chat/local-model')
+    # Explicit blank config path must fail eagerly instead of being treated as unset.
+    monkeypatch.setenv('THREADIFY_CONFIG_PATH', '   ')
     with pytest.raises(ValueError, match='THREADIFY_CONFIG_PATH'):
         configured_model()
+    # Unset THREADIFY_CONFIG_PATH must allow offline compile/smoke startup without falling back to Ollama,
+    # while rejecting any inference call with ValueError.
+    monkeypatch.delenv('THREADIFY_CONFIG_PATH')
+    monkeypatch.setenv('LITELLM_MODEL', 'ollama_chat/local-model')
+    unconfigured = configured_model()
+    assert unconfigured.model == 'openai/unconfigured'
+    with pytest.raises(ValueError, match='THREADIFY_CONFIG_PATH'):
+        asyncio.run(stream_model(unconfigured))
 
 
 def test_agent_connection_configuration_is_separate_from_gateway(tmp_path):
