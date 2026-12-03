@@ -19,6 +19,12 @@ env:
   # Set both URLs to match your public --route origin before deploying.
   THREADIFY_PUBLIC_URL: https://threadify.apps.example.com
   THREADIFY_BROWSER_ORIGIN: https://threadify.apps.example.com
+  # Bound embedded NATS JetStream storage and memory for a small VPS.
+  NATS_MAX_MEMORY_BYTES: "33554432"
+  NATS_MAX_STORE_BYTES: "536870912"
+  NATS_ARCHIVAL_MAX_BYTES: "134217728"
+  NATS_NOTIFICATIONS_MAX_BYTES: "67108864"
+  NATS_DLQ_MAX_BYTES: "33554432"
   POSTGRES_MAX_CONNECTIONS: "10"
   POSTGRES_MAX_IDLE_CONNECTIONS: "2"
   # Optional: enable the bundled AI agent and systemone classifier using your Threadify license
@@ -35,7 +41,7 @@ volumes:
     size: 2Gi
 resources:
   cpu: "1"
-  memory: 1Gi
+  memory: 1536Mi
 health:
   path: /health
   timeoutSeconds: 120
