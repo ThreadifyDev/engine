@@ -92,7 +92,7 @@ function PEMField({
 
 export function AITab() {
   const navigate = useNavigate();
-  const { can, canAny } = usePermissions();
+  const { can, canAny, isServiceAccount } = usePermissions();
   const [settings, setSettings] = useState<AISettings | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [baseURL, setBaseURL] = useState('');
@@ -310,9 +310,9 @@ export function AITab() {
                 <>
                   <p className="font-semibold">Using Threadify Cloud gateway</p>
                   <p className="mt-1">AI uses prepaid credits linked to your Threadify license.</p>
-                  {!canAny(['engine_settings.read', 'company.update']) && <p className="mt-1">Ask a workspace administrator to manage AI credits.</p>}
+                  {!can('company.update') && <p className="mt-1">Ask a workspace administrator to add AI credits.</p>}
                 </>
-              } action={canAny(['engine_settings.read', 'company.update']) ? {
+              } action={!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? {
                 label: can('company.update') ? 'Top up AI credits' : 'View AI credits',
                 onClick: () => navigate('/u/settings?tab=billing'),
               } : undefined} />

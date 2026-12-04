@@ -105,6 +105,42 @@ export interface UsageMeterDTO {
 export interface GetCurrentPlanResponse {
   billing_source?: 'registry';
   account_id?: string;
+  subscription_plan?: string;
+  pending_plan?: string | null;
+  pending_change?: string | null;
+  status?: string;
+  access_until?: string | null;
+  change_at?: string | null;
+  hosted_threadify?: boolean;
+  contact_url?: string;
+  plans?: Array<{
+    id: string;
+    name: string;
+    monthly_price_cents: number | null;
+    currency: string;
+    contact_sales: boolean;
+    entitlements: {
+      revision: string;
+      input_bandwidth_bytes: number;
+      output_bandwidth_bytes: number;
+      input_requests_per_second: number;
+      entity_profile_limit: number;
+    };
+  }>;
+  upgrade?: {
+    available: boolean;
+    target_plan?: string;
+    requires_reprovision?: boolean;
+    no_self_service_downgrade?: boolean;
+    reason?: string;
+  };
+  provisioning?: {
+    status: 'not_hosted' | 'unsupported' | 'failed' | 'blocked' | 'reprovisioning' | 'pending' | 'ready';
+    capacity_class?: string;
+    target_capacity_class?: string;
+    desired_generation?: number;
+    observed_generation?: number;
+  };
   entitlements?: {
     revision: string;
     input_bandwidth_bytes: number;
@@ -112,9 +148,9 @@ export interface GetCurrentPlanResponse {
     input_requests_per_second: number;
     entity_profile_limit: number;
   };
-  plan: PlanDTO | null;
-  usage_meter: UsageMeterDTO | null;
-  credit_account: CreditAccountDTO | null;
+  plan?: PlanDTO | string | null;
+  usage_meter?: UsageMeterDTO | null;
+  credit_account?: CreditAccountDTO | null;
 }
 
 class ApiClient {
@@ -480,6 +516,18 @@ class ApiClient {
     return this.post('/billing/checkout', {
       amount_millicents: amountMillicents,
     });
+  }
+
+  async createPlanUpgrade(): Promise<{ url: string }> {
+    return this.post('/billing/plan/upgrade', {
+      plan: 'scale-up',
+      acknowledge_reprovision: true,
+      acknowledge_no_downgrade: true,
+    });
+  }
+
+  async syncPlan(): Promise<{ status: string }> {
+    return this.post('/billing/plan/sync', {});
   }
 
   async syncCredits(): Promise<{ status: string; applied_topups: number; balance_millicents: number }> {

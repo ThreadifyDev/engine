@@ -6,8 +6,10 @@ interface BillingTabProps {
   billingInfo: GetCurrentPlanResponse | null;
   canManage: boolean;
   loading: boolean;
+  upgrading: boolean;
   onTopUp: (amount: number) => void;
   onUpdateMonthlyLimit: (limit: string) => void;
+  onUpgrade: () => void;
 }
 
 export function BillingTab(props: BillingTabProps) {
@@ -17,17 +19,154 @@ export function BillingTab(props: BillingTabProps) {
 
   const wallet = billingInfo.credit_account;
   return <div className="space-y-6">
+    <PlanPricing {...props} />
+    <RegistryAllowances billingInfo={billingInfo} />
     {wallet?.available && Number.isFinite(wallet.credit_balance_millicents)
       ? <CreditControls {...props} />
-      : <Alert type="info" message="AI credit balance is unavailable. Check your account in Fused Registry." />}
-    <RegistryAllowances billingInfo={billingInfo} />
+      : <section className="rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md">
+          <h3 className="font-display text-2xl text-ink">AI credits</h3>
+          <Alert type="info" message="Your AI credit balance is unavailable right now. Checkout will verify whether this account can buy credits." className="mt-4" />
+          {props.canManage
+            ? <TopUpForm loading={props.loading} onTopUp={props.onTopUp} />
+            : <p className="mt-4 text-sm text-gray-600">Ask a workspace administrator to buy AI credits.</p>}
+        </section>}
+  </div>;
+}
+
+function safeContactURL(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    return (url.protocol === 'https:' && !url.username && !url.password) || url.protocol === 'mailto:' ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function planChangeMessage(reason?: string): string {
+  switch (reason) {
+    case 'payment_pending': return 'Your plan payment is being confirmed.';
+    case 'provisioning_busy': return 'A hosted Engine change is already in progress.';
+    case 'provisioning_unsupported': return 'This hosted Engine cannot be upgraded online yet. Contact us for help.';
+    case 'not_hosted': return 'Self-hosted plan changes are handled with our team.';
+    case 'account_suspended': return 'Your account needs attention before it can change plans.';
+    case 'subscription_inactive': return 'An active subscription is required before upgrading.';
+    case 'billing_unavailable': return 'Plan changes are temporarily unavailable.';
+    case 'contact_required': return 'Contact us to change this plan.';
+    default: return 'Online upgrades are unavailable for this account.';
+  }
+}
+
+function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTabProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [reprovisionAcknowledged, setReprovisionAcknowledged] = useState(false);
+  const [downgradeAcknowledged, setDowngradeAcknowledged] = useState(false);
+  const current = billingInfo?.subscription_plan;
+  const offers = billingInfo?.plans ?? [];
+  const currentOffer = offers.find(offer => offer.id === current);
+  const contactURL = safeContactURL(billingInfo?.contact_url);
+  const canUpgrade = canManage && billingInfo?.upgrade?.available === true && billingInfo.upgrade.target_plan === 'scale-up';
+  const provisioning = billingInfo?.provisioning;
+  const changing = provisioning?.status === 'pending' || provisioning?.status === 'reprovisioning';
+  const awaitingPayment = billingInfo?.pending_change === 'awaiting_payment' && !changing;
+  const scheduledChange = billingInfo?.pending_change === 'scheduled' && !changing;
+
+  return <section className="rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-8" aria-labelledby="subscription-heading">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 id="subscription-heading" className="font-display text-2xl text-ink">Your subscription</h2>
+        <p className="mt-2 text-sm text-gray-600">{currentOffer ? `${currentOffer.name} plan` : current ? `${current} plan` : 'Plan details are not available yet.'}</p>
+        <p className="mt-1 text-xs text-gray-500">This account plan also affects Fused entitlements if you use both products.</p>
+      </div>
+      {billingInfo?.status && <span className="rounded-full border-2 border-ink bg-cream px-3 py-1 text-xs font-bold capitalize text-ink">{billingInfo.status.replaceAll('_', ' ')}</span>}
+    </div>
+    {awaitingPayment && <Alert type="info" className="mt-5" message="Your plan checkout is pending. Your current plan stays in effect until payment is confirmed." />}
+    {scheduledChange && <Alert type="info" className="mt-5" message="A plan change is scheduled. Your current plan stays in effect until that change takes effect." />}
+    {changing && <Alert type="info" className="mt-5" message={provisioning?.status === 'pending'
+      ? 'Your upgraded subscription is active. The hosted Engine is waiting to be reprovisioned.'
+      : 'Your upgraded plan is being applied to the hosted Engine. This page refreshes until the new capacity is ready.'} />}
+    {(provisioning?.status === 'blocked' || provisioning?.status === 'failed') &&
+      <Alert type="warning" className="mt-5" message="Your plan changed, but the hosted Engine needs attention before its new capacity is ready. Contact us for help." />}
+    {offers.length > 0 && <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {offers.map(offer => {
+        const isCurrent = offer.id === current;
+        const price = typeof offer.monthly_price_cents === 'number'
+          ? new Intl.NumberFormat('en-US', { style: 'currency', currency: offer.currency || 'USD' }).format(offer.monthly_price_cents / 100)
+          : null;
+        return <div key={offer.id} className={`flex min-w-0 flex-col rounded-xl border-[2.5px] p-5 ${isCurrent ? 'border-ink bg-sun-light' : 'border-ink/20 bg-white'}`}>
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="font-display text-xl text-ink">{offer.name}</h3>
+            {isCurrent && <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-white">Current</span>}
+          </div>
+          <p className="mt-2 text-lg font-extrabold text-ink">{offer.contact_sales ? 'Contact us' : price ? `${price} / month` : 'Price on request'}</p>
+          <dl className="mt-4 space-y-2 text-xs text-gray-700">
+            <div className="flex justify-between gap-3"><dt>Input bandwidth</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.input_bandwidth_bytes, true)}</dd></div>
+            <div className="flex justify-between gap-3"><dt>Output bandwidth</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.output_bandwidth_bytes, true)}</dd></div>
+            <div className="flex justify-between gap-3"><dt>Requests / second</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.input_requests_per_second)}</dd></div>
+            <div className="flex justify-between gap-3"><dt>Entity profiles</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.entity_profile_limit)}</dd></div>
+          </dl>
+          {offer.id === 'scale-up' && !isCurrent && canUpgrade &&
+            <button type="button" onClick={() => setConfirming(true)} className="mt-5 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press">Upgrade to Scale-Up</button>}
+        </div>;
+      })}
+    </div>}
+    {offers.length === 0 && <p className="mt-5 text-sm text-gray-600">Your current allowances are shown below. Plan pricing is temporarily unavailable.</p>}
+    {!canUpgrade && current === 'dev' && <p className="mt-5 text-sm text-gray-600">{canManage ? planChangeMessage(billingInfo?.upgrade?.reason) : 'Ask a workspace administrator to upgrade this plan.'}</p>}
+    {current === 'scale-up' && <p className="mt-5 text-sm text-gray-600">For higher limits or to scale down, contact our team. Self-service downgrades are unavailable.</p>}
+    {contactURL &&
+      <a href={contactURL} className="mt-4 inline-flex rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-cream">Contact us about your plan</a>}
+    {confirming && canUpgrade && <div className="mt-6 rounded-xl border-[2.5px] border-ink bg-amber-50 p-5" role="group" aria-label="Confirm Scale-Up upgrade">
+      <h3 className="font-display text-xl text-ink">Before you upgrade</h3>
+      <p className="mt-2 text-sm text-amber-950">After checkout, your hosted Engine will be reprovisioned for Scale-Up. It may briefly restart while its capacity changes.</p>
+      <p className="mt-2 text-sm text-amber-950">You cannot downgrade yourself. Contact our team if you need to scale down later.</p>
+      <p className="mt-2 text-sm text-amber-950">The account plan is shared with Fused. If you have a hosted Fused Engine, its limits and capacity may also change.</p>
+      <label className="mt-4 flex items-start gap-2 text-sm text-ink"><input type="checkbox" checked={reprovisionAcknowledged} onChange={event => setReprovisionAcknowledged(event.target.checked)} className="mt-1" />I understand my Engine will be reprovisioned.</label>
+      <label className="mt-2 flex items-start gap-2 text-sm text-ink"><input type="checkbox" checked={downgradeAcknowledged} onChange={event => setDowngradeAcknowledged(event.target.checked)} className="mt-1" />I understand there is no self-service downgrade.</label>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <button type="button" onClick={onUpgrade} disabled={upgrading || !reprovisionAcknowledged || !downgradeAcknowledged}
+          className="rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press disabled:cursor-not-allowed disabled:opacity-50">
+          {upgrading ? 'Opening checkout…' : 'Continue to checkout'}
+        </button>
+        <button type="button" onClick={() => setConfirming(false)} disabled={upgrading} className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-bold text-ink">Cancel</button>
+      </div>
+    </div>}
+  </section>;
+}
+
+function TopUpForm({ loading, onTopUp }: Pick<BillingTabProps, 'loading' | 'onTopUp'>) {
+  const [topUpAmount, setTopUpAmount] = useState(10);
+  const [customAmount, setCustomAmount] = useState('');
+  const [showCustomInput, setShowCustomInput] = useState(false);
+  const amount = showCustomInput ? Number(customAmount) : topUpAmount;
+  const validAmount = Number.isFinite(amount) && amount >= 0.01 && (!showCustomInput || /^\d+(\.\d{1,2})?$/.test(customAmount));
+  const amountLabel = Number.isFinite(amount) ? amount.toLocaleString('en-US', { minimumFractionDigits: showCustomInput ? 2 : 0, maximumFractionDigits: 2 }) : '0';
+
+  return <div className="border-t border-gray-100 pt-6">
+    <h4 className="mb-2 text-sm font-bold text-gray-900">Buy AI credits</h4>
+    <p className="mb-4 text-xs text-gray-500">Choose an amount, then review the payment in checkout.</p>
+    <div className="mb-4 flex flex-wrap items-center gap-3">
+      {[10, 25, 50, 100].map(amt => <button key={amt} type="button" onClick={() => { setTopUpAmount(amt); setCustomAmount(''); setShowCustomInput(false); }}
+        className={`rounded-lg border-2 px-4 py-2 text-sm font-extrabold transition-colors ${!showCustomInput && topUpAmount === amt ? 'border-ink bg-sun text-ink shadow-sm' : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'}`}>
+        ${amt}
+      </button>)}
+      <button type="button" onClick={() => { setShowCustomInput(true); setCustomAmount(''); }}
+        className={`rounded-lg border-2 px-4 py-2 text-sm font-extrabold transition-colors ${showCustomInput ? 'border-ink bg-sun text-ink shadow-sm' : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'}`}>
+        Custom
+      </button>
+    </div>
+    {showCustomInput && <label className="mb-4 block text-sm font-medium text-gray-900">
+      Amount in USD
+      <input type="number" min="0.01" step="0.01" value={customAmount} onChange={event => setCustomAmount(event.target.value)}
+        className="mt-1 w-full rounded-md border-2 border-ink px-3 py-2 text-sm focus:outline-none focus:ring-[3px] focus:ring-cloud-dark" autoFocus />
+    </label>}
+    <button type="button" onClick={() => onTopUp(amount)} disabled={loading || !validAmount}
+      className="w-full rounded-md border-[2.5px] border-ink bg-pitch px-6 py-2.5 text-sm font-extrabold text-ink shadow-sm press disabled:cursor-not-allowed disabled:opacity-50">
+      {loading ? 'Opening checkout…' : `Buy $${amountLabel} in AI credits`}
+    </button>
   </div>;
 }
 
 function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMonthlyLimit }: BillingTabProps) {
-  const [topUpAmount, setTopUpAmount] = useState(10);
-  const [customAmount, setCustomAmount] = useState('');
-  const [showCustomInput, setShowCustomInput] = useState(false);
   const [maxMonthlyLimit, setMaxMonthlyLimit] = useState('');
 
   const creditAccount = billingInfo?.credit_account;
@@ -35,7 +174,7 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
 
   // Initialize maxMonthlyLimit with current value when billingInfo loads
   useEffect(() => {
-    if (creditAccount?.max_monthly_charge_millicents) {
+    if (creditAccount?.max_monthly_charge_millicents !== undefined) {
       const currentLimit = (creditAccount.max_monthly_charge_millicents / 100000).toFixed(2);
       setMaxMonthlyLimit(currentLimit);
     }
@@ -48,14 +187,6 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
       return dollars.toFixed(2);
     }
     return dollars.toFixed(5).replace(/0+$/, '');
-  };
-
-  const handleTopUp = () => {
-    if (!canManage || loading) return;
-    const amount = showCustomInput ? parseFloat(customAmount) : topUpAmount;
-    if (!isNaN(amount) && amount > 0) {
-      onTopUp(amount);
-    }
   };
 
   const handleUpdateLimit = () => {
@@ -132,69 +263,7 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
             </div>
 
             {/* Add Credits Section */}
-            {canManage ? <div className="border-t border-gray-100 pt-6">
-              <h4 className="text-sm font-medium text-gray-900 mb-4">{isRegistry ? 'Top up AI credits' : 'Add Credits'}</h4>
-              
-              {/* Preset amounts */}
-              <div className="flex flex-wrap items-center gap-3 mb-4">
-                {[10, 25, 50, 100].map((amt) => (
-                  <button
-                    key={amt}
-                    onClick={() => {
-                      setTopUpAmount(amt);
-                      setCustomAmount('');
-                      setShowCustomInput(false);
-                    }}
-                    className={`px-4 py-2 text-sm font-extrabold rounded-lg border-2 transition-colors ${
-                      !showCustomInput && topUpAmount === amt
-                        ? 'border-ink bg-sun text-ink shadow-sm'
-                        : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'
-                    }`}
-                  >
-                    ${amt}
-                  </button>
-                ))}
-                <button
-                  onClick={() => {
-                    setShowCustomInput(true);
-                    setCustomAmount('');
-                  }}
-                  className={`px-4 py-2 text-sm font-extrabold rounded-lg border-2 transition-colors ${
-                    showCustomInput
-                      ? 'border-ink bg-sun text-ink shadow-sm'
-                      : 'border-ink/30 bg-white text-gray-700 hover:border-ink hover:bg-sun-light'
-                  }`}
-                >
-                  Custom
-                </button>
-              </div>
-
-              {/* Custom amount input */}
-              {showCustomInput && (
-                <div className="mb-4">
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">$</span>
-                    <input
-                      type="number"
-                      placeholder="Enter amount"
-                      value={customAmount}
-                      onChange={(e) => setCustomAmount(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 border-2 border-ink rounded-md text-sm focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
-                      autoFocus
-                    />
-                  </div>
-                </div>
-              )}
-
-              <button 
-                onClick={handleTopUp}
-                disabled={loading}
-                className="w-full px-6 py-2.5 bg-pitch text-ink rounded-md text-sm font-extrabold disabled:opacity-50 disabled:cursor-not-allowed border-[2.5px] border-ink shadow-sm press"
-              >
-                {loading ? 'Processing...' : `${isRegistry ? 'Top up' : 'Add'} $${customAmount || topUpAmount}`}
-              </button>
-              {isRegistry && <p className="mt-2 text-xs text-gray-500">Continue to checkout to pay for your AI credits.</p>}
-            </div> : <p className="border-t border-gray-100 pt-6 text-sm text-gray-600">Ask a workspace administrator to add credits or change the spending limit.</p>}
+            {canManage ? <TopUpForm loading={loading} onTopUp={onTopUp} /> : <p className="border-t border-gray-100 pt-6 text-sm text-gray-600">Ask a workspace administrator to add credits or change the spending limit.</p>}
           </div>
         </div>
 
@@ -269,22 +338,23 @@ function CreditControls({ billingInfo, canManage, loading, onTopUp, onUpdateMont
   );
 }
 
+function formatPlanLimit(value: number | undefined, bytes = false): string {
+  if (value === undefined) return 'Unavailable';
+  if (value === -1) return 'Unlimited';
+  if (!bytes) return value.toLocaleString();
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })} GiB`;
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
+  return `${value.toLocaleString()} bytes`;
+}
+
 // Registry values are display-only; plan changes are applied at the billing source.
 function RegistryAllowances({ billingInfo }: { billingInfo: GetCurrentPlanResponse }) {
   const limits = billingInfo.entitlements;
-  const formatLimit = (value: number | undefined, bytes = false) => {
-    if (value === undefined) return 'Unavailable';
-    if (value === -1) return 'Unlimited';
-    if (!bytes) return value.toLocaleString();
-    if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 })} GiB`;
-    if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 2 })} MiB`;
-    return `${value.toLocaleString()} bytes`;
-  };
   const rows = [
-    ['Monthly input bandwidth', formatLimit(limits?.input_bandwidth_bytes, true)],
-    ['Monthly output bandwidth', formatLimit(limits?.output_bandwidth_bytes, true)],
-    ['Incoming requests per second', formatLimit(limits?.input_requests_per_second)],
-    ['Entity profiles', formatLimit(limits?.entity_profile_limit)],
+    ['Monthly input bandwidth', formatPlanLimit(limits?.input_bandwidth_bytes, true)],
+    ['Monthly output bandwidth', formatPlanLimit(limits?.output_bandwidth_bytes, true)],
+    ['Incoming requests per second', formatPlanLimit(limits?.input_requests_per_second)],
+    ['Entity profiles', formatPlanLimit(limits?.entity_profile_limit)],
   ];
   return (
     <section className="w-full rounded-2xl border-[3px] border-ink bg-white p-8 shadow-md">

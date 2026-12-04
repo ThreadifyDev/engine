@@ -34,7 +34,7 @@ export function getAgentContext(pathname: string, search: string): AgentContext 
     const tab = new URLSearchParams(search).get('tab');
     const detail = match.params.id
       ? `${match.params.id}${match.params.version ? ` · v${match.params.version}` : ''}`
-      : pathname === '/u/settings' && tab ? ({ engine: 'Engine', team: 'Team', 'api-keys': 'API keys', 'service-accounts': 'Service accounts', company: 'Company', billing: 'Billing & Credits' }[tab] ?? 'Settings tab')
+      : pathname === '/u/settings' && tab ? ({ engine: 'Engine', team: 'Team', 'api-keys': 'API keys', 'service-accounts': 'Service accounts', company: 'Company', billing: 'Plan & AI credits' }[tab] ?? 'Settings tab')
       : pathname === '/u/connectors' && tab ? ({ opentelemetry: 'OpenTelemetry', browser: 'Browser' }[tab] ?? 'Connectors tab') : undefined;
     return { title, detail, path: pathname + search, resource: { ...params, tab: tab ?? undefined } };
   }

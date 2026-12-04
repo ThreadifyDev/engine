@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -14,7 +15,6 @@ import (
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
 	sharedrepo "threadify-go/shared/repository"
-	"errors"
 )
 
 //go:embed code_samples.json
@@ -74,6 +74,34 @@ func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *i
 	v1.POST("/billing/checkout", guard("company.update"), proxyAICreditCheckout)
 	v1.POST("/billing/credits/sync", guard("company.update"), proxyAICreditSync)
 	v1.PUT("/billing/spending-limit", guard("company.update"), proxyAICreditSpendingLimit)
+	v1.POST("/billing/plan/upgrade", human, guard("company.update"), proxyThreadifyUpgrade)
+	v1.POST("/billing/plan/sync", human, guard("company.update"), proxyThreadifyBillingSync)
+}
+
+func proxyThreadifyUpgrade(c *gin.Context) {
+	var body struct {
+		Plan                   string `json:"plan"`
+		AcknowledgeReprovision bool   `json:"acknowledge_reprovision"`
+		AcknowledgeNoDowngrade bool   `json:"acknowledge_no_downgrade"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Plan != "scale-up" || !body.AcknowledgeReprovision || !body.AcknowledgeNoDowngrade {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Scale-Up requires acknowledgement of reprovisioning and no self-service downgrade"})
+		return
+	}
+	url, err := registry.Default().CreateThreadifyUpgrade(c.Request.Context())
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"url": url})
+}
+
+func proxyThreadifyBillingSync(c *gin.Context) {
+	if err := registry.Default().SyncThreadifyBilling(c.Request.Context()); err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "synchronized"})
 }
 
 func proxyAICreditCheckout(c *gin.Context) {

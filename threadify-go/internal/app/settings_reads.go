@@ -196,12 +196,22 @@ func (s *settingsReads) BillingPlan(ctx context.Context) (any, error) {
 		return nil, sharedauth.NewReadError(registry.StatusCode(err), err.Error())
 	}
 	out := gin.H{"billing_source": "registry", "account_id": snapshot.AccountID, "entitlements": snapshot.Entitlements}
+	// A newer Registry supplies plan choices and hosted rollout progress. Keep
+	// current allowances available while an older Registry is being upgraded.
+	if billing, billingErr := rt.ThreadifyBilling(ctx); billingErr == nil {
+		for key, value := range billing {
+			if key == "billing_source" || key == "account_id" || key == "entitlements" || key == "credit_account" {
+				continue
+			}
+			out[key] = value
+		}
+	}
 	// Enrich the plan readout with the account's live prepaid AI credit wallet when Registry exposes it.
 	if credits, credErr := rt.GetAICredits(ctx); credErr == nil && credits != nil {
 		out["credit_account"] = gin.H{
-			"available":                    credits.Available,
-			"credit_balance_millicents":    credits.BalanceMillicents,
-			"monthly_charged_millicents":   credits.MonthlySpentMillicents,
+			"available":                     credits.Available,
+			"credit_balance_millicents":     credits.BalanceMillicents,
+			"monthly_charged_millicents":    credits.MonthlySpentMillicents,
 			"max_monthly_charge_millicents": credits.MaxMonthlyChargeMillicents,
 		}
 	}

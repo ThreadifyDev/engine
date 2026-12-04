@@ -28,6 +28,8 @@ export default function Settings() {
   const [error, setError] = useState<{ message: string; details?: Array<{ field: string; message: string }> } | null>(null);
   const [success, setSuccess] = useState('');
   const [billingInfo, setBillingInfo] = useState<GetCurrentPlanResponse | null>(null);
+  const [billingError, setBillingError] = useState('');
+  const [upgrading, setUpgrading] = useState(false);
 
   const visibleTabs: Array<{ value: SettingsTab; label: string }> = [
     ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
@@ -36,7 +38,7 @@ export default function Settings() {
     ...(can('apikey.read') ? [{ value: 'api-keys' as const, label: 'API keys' }] : []),
     ...(can('serviceaccount.read') ? [{ value: 'service-accounts' as const, label: 'Service accounts' }] : []),
     ...(!isServiceAccount && can('company.update') ? [{ value: 'company' as const, label: 'Company' }] : []),
-    ...(canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Billing & Credits' }] : []),
+    ...(!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Plan & AI credits' }] : []),
   ];
   const visibleTabValues = visibleTabs.map(t => t.value);
   const effectiveTab: SettingsTab | null =
@@ -92,7 +94,7 @@ export default function Settings() {
     if (!isServiceAccount && can('company.update')) {
       loadCompanyInfo();
     }
-    if (canAny(['engine_settings.read', 'company.update'])) {
+    if (!isServiceAccount || canAny(['engine_settings.read', 'company.update'])) {
       loadBillingInfo();
     }
   }, [navigate, isServiceAccount, can, canAny]);
@@ -118,14 +120,40 @@ export default function Settings() {
   };
 
   const loadBillingInfo = async () => {
+    setBillingError('');
     try {
       if (searchParams.get('topup') === 'return' && can('company.update')) {
         await api.syncCredits().catch(() => undefined);
       }
+      if (searchParams.get('subscription') === 'return' && can('company.update')) {
+        await api.syncPlan();
+        navigate('/u/settings?tab=billing', { replace: true });
+      }
       const response = await api.getBillingInfo();
       setBillingInfo(response);
     } catch (err) {
-      console.error('Failed to load billing info:', err);
+      setBillingError(err instanceof Error ? err.message : 'Could not load plan and AI credit information.');
+    }
+  };
+
+  useEffect(() => {
+    if (!billingInfo?.pending_plan && billingInfo?.provisioning?.status !== 'pending' && billingInfo?.provisioning?.status !== 'reprovisioning') return;
+    const timer = window.setInterval(() => {
+      api.getBillingInfo().then(setBillingInfo).catch(() => undefined);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [billingInfo?.pending_plan, billingInfo?.provisioning?.status]);
+
+  const handlePlanUpgrade = async () => {
+    setUpgrading(true);
+    setError(null);
+    try {
+      const response = await api.createPlanUpgrade();
+      if (!response.url) throw new Error('No upgrade checkout URL returned from the server');
+      window.location.href = response.url;
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : 'Could not start plan upgrade.' });
+      setUpgrading(false);
     }
   };
 
@@ -167,8 +195,8 @@ export default function Settings() {
     try {
       const limit = parseFloat(limitStr);
 
-      if (isNaN(limit) || limit <= 0) {
-        throw new Error('Please enter a valid monthly spending limit');
+      if (isNaN(limit) || limit < 0) {
+        throw new Error('Enter zero for no monthly spending limit, or a positive amount');
       }
       
       // Convert USD to millicents (1 USD = 100,000 millicents)
@@ -277,13 +305,18 @@ export default function Settings() {
           </>
         )}
         {effectiveTab === 'billing' && (
+          <>
+          {billingError && <Alert type="error" message={billingError} className="mb-4" action={{ label: 'Retry', onClick: loadBillingInfo }} />}
           <BillingTab
             billingInfo={billingInfo}
             canManage={can('company.update')}
             loading={loading}
             onTopUp={handleTopUp}
             onUpdateMonthlyLimit={handleUpdateMonthlyLimit}
+            onUpgrade={handlePlanUpgrade}
+            upgrading={upgrading}
           />
+          </>
         )}
 
         {effectiveTab === 'company' && (
