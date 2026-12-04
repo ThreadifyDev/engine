@@ -776,9 +776,9 @@ type RulebookRule {
   name: String!
   description: String
   severity: String!
+  # Step names, and thread events: "$thread.completed", "$thread.cancelled" or "$thread.*".
   on: [String!]!
   before: [String!]!
-  atThreadEnd: Boolean!
   after: RulebookRuleAfter
 }
 

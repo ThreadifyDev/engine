@@ -40,6 +40,10 @@
   var MAX_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
   var UNIT_MS = { ms: 1, s: 1000, m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 };
   var MARK = typeof Symbol === "function" ? Symbol("threadify.rulebook") : "__threadifyRulebook";
+  // Events a rule can run on. They're the SDK's thread.completed / thread.cancelled
+  // with a "$", so they can't be mistaken for step names: names starting with "$"
+  // in `on` are always events, never steps.
+  var THREAD_EVENTS = ["$thread.completed", "$thread.cancelled", "$thread.*"];
 
   function parseDuration(raw, ruleName) {
     if (typeof raw !== "string" || !raw.trim()) {
@@ -113,11 +117,23 @@
       throw new TypeError('Rule "' + name + '" needs a check function');
     }
     var on = list(options.on, "on", name);
+    // Versions synced before thread events existed still say atThreadEnd: true,
+    // which ran on any end. Read it as on: "$thread.*" so they keep working.
+    if (options.atThreadEnd === true && on.indexOf("$thread.*") < 0) on.push("$thread.*");
+    on.forEach(function (event) {
+      if (event.charAt(0) === "$" && THREAD_EVENTS.indexOf(event) < 0) {
+        throw new TypeError('Rule "' + name + '": unknown event "' + event + '" (use ' + THREAD_EVENTS.join(", ") + ')');
+      }
+    });
     var before = list(options.before, "before", name);
-    var atThreadEnd = options.atThreadEnd === true;
+    before.forEach(function (stepName) {
+      if (stepName.charAt(0) === "$") {
+        throw new TypeError('Rule "' + name + '": before takes step names, not events ("' + stepName + '")');
+      }
+    });
     var after = parseAfter(options.after, name);
-    if (!on.length && !before.length && !atThreadEnd && !after) {
-      throw new TypeError('Rule "' + name + '" needs on, before, atThreadEnd or after to say when it runs');
+    if (!on.length && !before.length && !after) {
+      throw new TypeError('Rule "' + name + '" needs on, before or after to say when it runs');
     }
     return Object.freeze({
       kind: "rule",
@@ -125,7 +141,6 @@
       description: typeof options.description === "string" ? options.description : "",
       on: Object.freeze(on),
       before: Object.freeze(before),
-      atThreadEnd: atThreadEnd,
       after: after,
       severity: checkSeverity(options.severity || "major", name),
       check: options.check
@@ -304,9 +319,15 @@
   }
 
   function matches(rule, trigger) {
-    if (trigger.kind === "step") return rule.on.indexOf(trigger.step) >= 0;
+    if (trigger.kind === "step") {
+      // A step whose name starts with "$" can't be targeted: `on` reads that as an event.
+      return trigger.step.charAt(0) !== "$" && rule.on.indexOf(trigger.step) >= 0;
+    }
     if (trigger.kind === "before") return rule.before.indexOf(trigger.step) >= 0;
-    if (trigger.kind === "thread_end") return rule.atThreadEnd;
+    if (trigger.kind === "thread_end") {
+      return rule.on.indexOf("$thread.*") >= 0 ||
+        (trigger.status !== "" && rule.on.indexOf("$thread." + trigger.status) >= 0);
+    }
     if (trigger.kind === "after") {
       if (!rule.after) return false;
       if (trigger.ruleName && rule.name !== trigger.ruleName) return false;
@@ -326,7 +347,6 @@
           description: rule.description,
           on: rule.on,
           before: rule.before,
-          atThreadEnd: rule.atThreadEnd,
           severity: rule.severity
         };
         if (rule.after) out.after = rule.after;
@@ -341,6 +361,7 @@
     var trigger = {
       kind: input.trigger,
       step: input.step ? input.step.name : "",
+      status: input.thread && input.thread.status ? String(input.thread.status) : "",
       ruleName: input.ruleName || ""
     };
     current = {

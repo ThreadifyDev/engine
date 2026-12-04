@@ -170,7 +170,7 @@ export default rulebook(
       },
     }),
     buildRule("receipt sent", {
-      atThreadEnd: true,
+      on: "$thread.*",
       severity: "minor",
       check({ thread, violate }) {
         if (!thread.has("send_receipt")) violate("No receipt was sent");

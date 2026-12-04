@@ -388,7 +388,7 @@ module.exports = rulebook("refunds", [
     },
   }),
   buildRule("receipt checked", {
-    atThreadEnd: true,
+    on: "$thread.*",
     severity: "minor",
     check({ thread, violate }) {
       if (!thread.has("take_payment")) violate("No payment");

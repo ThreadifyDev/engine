@@ -411,7 +411,8 @@ func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.B
 	})
 }
 
-// EvaluateThreadEnd runs `atThreadEnd` rules.
+// EvaluateThreadEnd runs rules `on` "$thread.completed", "$thread.cancelled" or
+// "$thread.*", matched against the thread's status.
 func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread) (*rulebook.Result, error) {
 	history, err := s.steps.List(ctx, thread.ID)
 	if err != nil {

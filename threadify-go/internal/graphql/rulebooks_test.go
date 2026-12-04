@@ -2,8 +2,10 @@ package graphql
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,4 +311,20 @@ func TestRulebookReadsByID(t *testing.T) {
 	require.ErrorContains(t, err, "Give the rulebook's id or name")
 	err = c.Post(`{ rulebook(id: "c1", status: "draft") { version { version } } }`, &resp)
 	require.ErrorContains(t, err, `status can only be \"live\"`)
+}
+
+func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
+	rules := versionRules(json.RawMessage(`{"rules":[
+		{"name":"legacy","on":[],"before":[],"atThreadEnd":true,"severity":"minor"},
+		{"name":"current","on":["pay","$thread.cancelled"],"before":[],"severity":"major"}
+	]}`))
+	if len(rules) != 2 {
+		t.Fatalf("got %d rules", len(rules))
+	}
+	if got := strings.Join(rules[0].On, ","); got != "$thread.*" {
+		t.Fatalf("legacy rule on = %q", got)
+	}
+	if got := strings.Join(rules[1].On, ","); got != "pay,$thread.cancelled" {
+		t.Fatalf("current rule on = %q", got)
+	}
 }

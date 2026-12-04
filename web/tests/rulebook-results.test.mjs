@@ -96,7 +96,7 @@ test('a GraphQL rulebook version reads the way the views expect', async () => {
     bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
   });
   const {toRulebookVersion} = await import(`data:text/javascript;base64,${Buffer.from(gql.outputFiles[0].text).toString('base64')}`);
-  const rules = [{name: 'cap', severity: 'critical', on: ['refund'], before: [], atThreadEnd: false}];
+  const rules = [{name: 'cap', severity: 'critical', on: ['refund'], before: []}];
   const v = toRulebookVersion({version: 2, name: 'refunds', compiled: 'module.exports = 1', source: 'ts', sourceFormat: 'code', status: 'live', rules});
   assert.equal(v.contractName, 'refunds');
   assert.equal(v.content, 'module.exports = 1');

@@ -32,7 +32,7 @@ module.exports = rulebook("refunds", [
     check({ thread, deny }) { if (!thread.succeeded("take_payment")) deny("Payment not taken yet"); },
   }),
   buildRule("Receipt sent", {
-    atThreadEnd: true,
+    on: "$thread.completed",
     severity: "minor",
     check({ thread, violate }) { if (!thread.has("send_receipt")) violate("No receipt was sent"); },
   }),
@@ -177,11 +177,18 @@ func TestEvaluateBeforeDecides(t *testing.T) {
 func TestEvaluateThreadEnd(t *testing.T) {
 	svc, _, _ := newCodeRulebooks(t)
 	thread := codeThread()
+	thread.Status = domain.ThreadStatusCompleted
 	rb, _ := svc.ForThread(context.Background(), thread)
 	res, err := svc.EvaluateThreadEnd(context.Background(), rb, thread)
 	require.NoError(t, err)
 	require.Len(t, res.Verdicts, 1)
 	require.Equal(t, rulebook.OutcomeViolated, res.Verdicts[0].Outcome)
+
+	// `on: "$thread.completed"` rules don't judge a cancelled thread.
+	thread.Status = domain.ThreadStatusCancelled
+	res, err = svc.EvaluateThreadEnd(context.Background(), rb, thread)
+	require.NoError(t, err)
+	require.Empty(t, res.Verdicts)
 }
 
 func TestRuleViolationsKeepOnlyFailures(t *testing.T) {

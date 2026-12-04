@@ -9,9 +9,9 @@ export type CodeRuleAfter = {
 export type CodeRule = {
   name: string;
   description?: string;
+  /** Step names, and thread events such as "$thread.completed". */
   on?: string[];
   before?: string[];
-  atThreadEnd?: boolean;
   after?: CodeRuleAfter;
   severity: string;
 };
@@ -57,11 +57,25 @@ export function codeRules(version: VersionData): CodeRule[] {
   return Array.isArray(version?.graph?.rules) ? version!.graph!.rules! : [];
 }
 
+/** Thread events a rule can run `on`: the SDK's thread events, with a "$". */
+const threadEventLabels: Record<string, string> = {
+  '$thread.completed': 'When the thread completes',
+  '$thread.cancelled': 'When the thread is cancelled',
+  '$thread.*': 'When the thread ends',
+};
+
+/** True for "$…" names in `on`, which are events rather than steps. */
+export function isThreadEvent(name: string): boolean {
+  return name.startsWith('$');
+}
+
 /** Step names a version refers to, for mapping inputs onto steps. */
 export function rulebookSteps(version: VersionData): string[] {
   const names = new Set<string>();
   for (const rule of codeRules(version)) {
-    [...(rule.on ?? []), ...(rule.before ?? []), ...(rule.after?.steps ?? [])].forEach(name => names.add(name));
+    [...(rule.on ?? []), ...(rule.before ?? []), ...(rule.after?.steps ?? [])]
+      .filter(name => !isThreadEvent(name))
+      .forEach(name => names.add(name));
   }
   return [...names].sort();
 }
@@ -69,7 +83,9 @@ export function rulebookSteps(version: VersionData): string[] {
 /** Plain description of when a rule runs. */
 export function ruleTiming(rule: CodeRule): string {
   const parts: string[] = [];
-  if (rule.on?.length) parts.push('When ' + rule.on.join(' or ') + ' lands');
+  const steps = (rule.on ?? []).filter(name => !isThreadEvent(name));
+  const events = (rule.on ?? []).filter(isThreadEvent);
+  if (steps.length) parts.push('When ' + steps.join(' or ') + ' lands');
   if (rule.before?.length) parts.push('Before ' + rule.before.join(' or ') + ' runs');
   if (rule.after?.wait) {
     if (rule.after.steps?.length) {
@@ -78,7 +94,7 @@ export function ruleTiming(rule: CodeRule): string {
       parts.push(`${rule.after.wait} after thread starts`);
     }
   }
-  if (rule.atThreadEnd) parts.push('When the thread ends');
+  for (const event of events) parts.push(threadEventLabels[event] ?? 'On ' + event);
   return parts.join(' · ');
 }
 

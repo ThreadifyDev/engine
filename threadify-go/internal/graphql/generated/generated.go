@@ -425,7 +425,6 @@ type ComplexityRoot struct {
 
 	RulebookRule struct {
 		After       func(childComplexity int) int
-		AtThreadEnd func(childComplexity int) int
 		Before      func(childComplexity int) int
 		Description func(childComplexity int) int
 		Name        func(childComplexity int) int
@@ -2568,12 +2567,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.RulebookRule.After(childComplexity), true
-	case "RulebookRule.atThreadEnd":
-		if e.ComplexityRoot.RulebookRule.AtThreadEnd == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookRule.AtThreadEnd(childComplexity), true
 	case "RulebookRule.before":
 		if e.ComplexityRoot.RulebookRule.Before == nil {
 			break
@@ -4424,9 +4417,9 @@ type RulebookRule {
   name: String!
   description: String
   severity: String!
+  # Step names, and thread events: "$thread.completed", "$thread.cancelled" or "$thread.*".
   on: [String!]!
   before: [String!]!
-  atThreadEnd: Boolean!
   after: RulebookRuleAfter
 }
 
@@ -14633,35 +14626,6 @@ func (ec *executionContext) fieldContext_RulebookRule_before(_ context.Context, 
 	return fc, nil
 }
 
-func (ec *executionContext) _RulebookRule_atThreadEnd(ctx context.Context, field graphql.CollectedField, obj *RulebookRule) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_RulebookRule_atThreadEnd,
-		func(ctx context.Context) (any, error) {
-			return obj.AtThreadEnd, nil
-		},
-		nil,
-		ec.marshalNBoolean2bool,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_RulebookRule_atThreadEnd(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RulebookRule",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _RulebookRule_after(ctx context.Context, field graphql.CollectedField, obj *RulebookRule) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -15315,8 +15279,6 @@ func (ec *executionContext) fieldContext_RulebookVersion_rules(_ context.Context
 				return ec.fieldContext_RulebookRule_on(ctx, field)
 			case "before":
 				return ec.fieldContext_RulebookRule_before(ctx, field)
-			case "atThreadEnd":
-				return ec.fieldContext_RulebookRule_atThreadEnd(ctx, field)
 			case "after":
 				return ec.fieldContext_RulebookRule_after(ctx, field)
 			}
@@ -24969,11 +24931,6 @@ func (ec *executionContext) _RulebookRule(ctx context.Context, sel ast.Selection
 			}
 		case "before":
 			out.Values[i] = ec._RulebookRule_before(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "atThreadEnd":
-			out.Values[i] = ec._RulebookRule_atThreadEnd(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}

@@ -53,7 +53,7 @@ type Trigger string
 const (
 	TriggerStep      Trigger = "step"       // a step landed; runs `on` rules
 	TriggerBefore    Trigger = "before"     // a step asks to run; runs `before` rules
-	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs `atThreadEnd` rules
+	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs rules `on` "$thread.completed", "$thread.cancelled" or "$thread.*" (Thread.Status says which)
 	TriggerAfter     Trigger = "after"      // a timer expired; runs `after` rules
 )
 
@@ -131,9 +131,8 @@ func (a *AfterSpec) MatchesStep(stepName, status string) bool {
 type Rule struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
-	On          []string   `json:"on"`
+	On          []string   `json:"on"` // step names and thread events ("$thread.completed", "$thread.cancelled", "$thread.*")
 	Before      []string   `json:"before"`
-	AtThreadEnd bool       `json:"atThreadEnd"`
 	After       *AfterSpec `json:"after,omitempty"`
 	Severity    string     `json:"severity"`
 }

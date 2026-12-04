@@ -90,14 +90,14 @@ Real-time validation results delivered via WebSocket:
 ### Step Recording
 1. Client records step via WebSocket
 2. Server persists live state in PostgreSQL (with in-memory mirror)
-3. Code rulebook checks (`on` / `before` / `atThreadEnd`) evaluate synchronously in the sandbox
+3. Code rulebook checks (`on` / `before`; `on` also covers thread events such as `$thread.completed`) evaluate synchronously in the sandbox
 4. Notification published to NATS
 5. WebSocket delivers to subscribed clients
 6. Archiver writes durable history to PostgreSQL
 
 ### Validation Flow
 1. Load thread's pinned compiled code rulebook
-2. Evaluate matching `on`, `before`, or `atThreadEnd` rules
+2. Evaluate matching `on` (steps or thread events) or `before` rules
 3. Persist step state and verdicts atomically in PostgreSQL
 4. Publish notification to NATS with scope routing
 

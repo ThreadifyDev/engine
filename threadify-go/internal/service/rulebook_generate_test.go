@@ -179,6 +179,9 @@ func TestGenerateDraftWritesRulesEveryRightPathObeys(t *testing.T) {
 	require.NotContains(t, draft.Source, "a@example.com")
 	require.True(t, strings.HasPrefix(draft.Source, `import { rulebook, buildRule } from "@threadify/rules";`))
 	require.Contains(t, draft.Compiled, `module.exports = rulebook("refunds", [`)
+	require.Contains(t, draft.Source, `on: "$thread.completed"`)
+	require.NotContains(t, draft.Source, "atThreadEnd")
+	require.NotContains(t, draft.Source, `thread.status !== "completed"`)
 
 	// Timing shows up as a SOON suggestion, not as code.
 	require.NotEmpty(t, draft.Suggestions)

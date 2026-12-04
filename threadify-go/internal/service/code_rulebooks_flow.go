@@ -296,7 +296,7 @@ func (s *ThreadService) handleCodeWaitFor(ctx context.Context, req domain.WaitRe
 	return result
 }
 
-// publishThreadEndVerdicts runs `atThreadEnd` rules and publishes a
+// publishThreadEndVerdicts runs thread-event rules (`on: "$thread.*"` etc.) and publishes a
 // rule.violated notification for each rule that didn't pass, or one
 // rule.passed when every rule passed.
 func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID string, at time.Time) {

@@ -33,7 +33,7 @@ module.exports = rulebook("refunds", [
     },
   }),
   buildRule("Thread ends with a receipt", {
-    atThreadEnd: true,
+    on: "$thread.completed",
     severity: "minor",
     check({ thread, violate }) {
       if (!thread.has("send_receipt")) violate("No receipt was sent");
@@ -92,7 +92,7 @@ func TestCompileDescribesRules(t *testing.T) {
 	if rb.Rules[1].Before[0] != "ship_order" || rb.Rules[1].Severity != "major" {
 		t.Fatalf("rule 1 = %+v", rb.Rules[1])
 	}
-	if !rb.Rules[2].AtThreadEnd {
+	if len(rb.Rules[2].On) != 1 || rb.Rules[2].On[0] != "$thread.completed" {
 		t.Fatalf("rule 2 = %+v", rb.Rules[2])
 	}
 }
@@ -179,9 +179,92 @@ func TestBeforeTriggerDecides(t *testing.T) {
 
 func TestThreadEndTrigger(t *testing.T) {
 	rb := compile(t, refunds)
-	v := one(t, eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: thread(step("create_order", "success", nil))}))
+	th := thread(step("create_order", "success", nil))
+	th.Status = "completed"
+	v := one(t, eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: th}))
 	if v.Outcome != OutcomeViolated || v.Severity != "minor" {
 		t.Fatalf("verdict = %+v", v)
+	}
+}
+
+func TestThreadEventsMatchHowTheThreadEnded(t *testing.T) {
+	rb := compile(t, `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("events", [
+  buildRule("on completed", { on: "$thread.completed", check() {} }),
+  buildRule("on cancelled", { on: ["$thread.cancelled"], check() {} }),
+  buildRule("on any end", { on: "$thread.*", check({ step, trigger }) { if (step !== null || trigger !== "thread_end") throw new Error("bad ctx"); } }),
+  buildRule("on step and completed", { on: ["pay", "$thread.completed"], check() {} }),
+  buildRule("on step", { on: "pay", check() {} }),
+]);`)
+	names := func(status string) []string {
+		th := thread(step("pay", "success", nil))
+		th.Status = status
+		var out []string
+		for _, v := range eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: th}).Verdicts {
+			if v.Outcome != OutcomePassed {
+				t.Fatalf("%s: %+v", status, v)
+			}
+			out = append(out, v.Rule)
+		}
+		return out
+	}
+	if got := strings.Join(names("completed"), ","); got != "on completed,on any end,on step and completed" {
+		t.Fatalf("completed ran %s", got)
+	}
+	if got := strings.Join(names("cancelled"), ","); got != "on cancelled,on any end" {
+		t.Fatalf("cancelled ran %s", got)
+	}
+	s := step("pay", "success", nil)
+	res := eval(t, rb, Input{Trigger: TriggerStep, Step: s, Thread: thread(s)})
+	if len(res.Verdicts) != 2 || res.Verdicts[0].Rule != "on step and completed" || res.Verdicts[1].Rule != "on step" {
+		t.Fatalf("step ran %+v", res.Verdicts)
+	}
+	// A step whose name starts with "$" never triggers event rules.
+	odd := step("$thread.completed", "success", nil)
+	if res := eval(t, rb, Input{Trigger: TriggerStep, Step: odd, Thread: thread(odd)}); len(res.Verdicts) != 0 {
+		t.Fatalf("step named $thread.completed ran %+v", res.Verdicts)
+	}
+}
+
+func TestStoredAtThreadEndRulesRunOnAnyEnd(t *testing.T) {
+	rb := compile(t, `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("old", [buildRule("legacy", { atThreadEnd: true, check({ violate }) { violate("ran"); } })]);`)
+	if on := rb.Rules[0].On; len(on) != 1 || on[0] != "$thread.*" {
+		t.Fatalf("legacy rule described as %+v", rb.Rules[0])
+	}
+	for _, status := range []string{"completed", "cancelled"} {
+		th := thread()
+		th.Status = status
+		if v := one(t, eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: th})); v.Outcome != OutcomeViolated {
+			t.Fatalf("%s: %+v", status, v)
+		}
+	}
+}
+
+func TestStepNamesWithoutDollarAreOrdinarySteps(t *testing.T) {
+	rb := compile(t, `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("plain", [buildRule("step", { on: "thread.completed", check({ violate }) { violate("ran"); } })]);`)
+	s := step("thread.completed", "success", nil)
+	if v := one(t, eval(t, rb, Input{Trigger: TriggerStep, Step: s, Thread: thread(s)})); v.Outcome != OutcomeViolated {
+		t.Fatalf("step rule didn't run: %+v", v)
+	}
+	th := thread(s)
+	th.Status = "completed"
+	if res := eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: th}); len(res.Verdicts) != 0 {
+		t.Fatalf("a step name ran at thread end: %+v", res.Verdicts)
+	}
+}
+
+func TestThreadEventMistakesAreRejectedAtCompile(t *testing.T) {
+	for want, rule := range map[string]string{
+		`unknown event "$thread.complete"`: `buildRule("typo", { on: "$thread.complete", check() {} })`,
+		"before takes step names":          `buildRule("bad", { before: "$thread.completed", check() {} })`,
+	} {
+		_, err := Compile(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("bad", [`+rule+`]);`, DefaultLimits)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want error containing %q, got %v", want, err)
+		}
 	}
 }
 
@@ -681,7 +764,7 @@ module.exports = rulebook("child_rb", [
 const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("order", [
   buildRule("all children must complete", {
-    atThreadEnd: true,
+    on: "$thread.*",
     check({ thread, violate }) {
       const customs = thread.child("customs");
       if (!customs || !customs.succeeded("cleared")) {

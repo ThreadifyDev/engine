@@ -273,7 +273,6 @@ type RulebookRule struct {
 	Severity    string             `json:"severity"`
 	On          []string           `json:"on"`
 	Before      []string           `json:"before"`
-	AtThreadEnd bool               `json:"atThreadEnd"`
 	After       *RulebookRuleAfter `json:"after,omitempty"`
 }
 

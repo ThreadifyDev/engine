@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,7 +45,11 @@ func toGraphRulebook(c *domain.Contract, companyID string) *generated.Rulebook {
 // versionRules reads the rules a code rulebook version declares from its stored graph.
 func versionRules(graph json.RawMessage) []*generated.RulebookRule {
 	var stored struct {
-		Rules []rulebook.Rule `json:"rules"`
+		Rules []struct {
+			rulebook.Rule
+			// Versions synced before thread events existed; it ran on any end.
+			LegacyAtThreadEnd bool `json:"atThreadEnd"`
+		} `json:"rules"`
 	}
 	out := []*generated.RulebookRule{}
 	if len(graph) == 0 || json.Unmarshal(graph, &stored) != nil {
@@ -57,7 +62,9 @@ func versionRules(graph json.RawMessage) []*generated.RulebookRule {
 			Severity:    rule.Severity,
 			On:          append([]string{}, rule.On...),
 			Before:      append([]string{}, rule.Before...),
-			AtThreadEnd: rule.AtThreadEnd,
+		}
+		if rule.LegacyAtThreadEnd && !slices.Contains(gr.On, "$thread.*") {
+			gr.On = append(gr.On, "$thread.*")
 		}
 		if a := rule.After; a != nil {
 			gr.After = &generated.RulebookRuleAfter{

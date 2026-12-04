@@ -1,6 +1,6 @@
 # Workflow Rulebooks (Contracts)
 
-Rulebooks define runtime checks, pre-action gates (`before`), step validations (`on`), and end-of-thread invariants (`atThreadEnd`) using TypeScript (`@threadify/rules`).
+Rulebooks define runtime checks, pre-action gates (`before`), step validations (`on`), and end-of-thread invariants (`on: "$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"`) using TypeScript (`@threadify/rules`).
 
 ## Example
 

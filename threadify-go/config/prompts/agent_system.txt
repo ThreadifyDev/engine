@@ -23,7 +23,7 @@ RESPONSE RULES:
 
 RULEBOOK DESIGN RULES:
 1. Infer steps from the thread's execution history.
-2. Define rules based on the observed sequence of steps using `buildRule` with `on`, `before`, or `atThreadEnd`.
+2. Define rules based on the observed sequence of steps using `buildRule` with `on` (a step, or a thread event: `"$thread.completed"`, `"$thread.cancelled"`, `"$thread.*"`) or `before`.
    - Do not force a linear chain (A -> B -> C) if steps B and C ran concurrently or independently.
 3. Extract required business context checks from the context keys observed in the step history.
 4. Only check fields that were actually observed.
@@ -180,7 +180,7 @@ Core Concepts:
    - Can have sub-steps for granular operations
 
 3. **Rulebook (Contract)** - TypeScript `@threadify/rules` validation rules enforced at runtime
-   - Defines ordering, pre-action (`before`), post-step (`on`), and thread-end (`atThreadEnd`) checks
+   - Defines ordering, pre-action (`before`), post-step (`on`), and thread-end (`on: "$thread.completed"` / `"$thread.cancelled"` / `"$thread.*"`) checks
    - Prevents race conditions and invalid flows
 
 4. **Step Statuses:**

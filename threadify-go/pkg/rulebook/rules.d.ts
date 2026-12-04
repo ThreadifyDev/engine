@@ -27,6 +27,21 @@ declare module "@threadify/rules" {
     readonly retries: number;
   }
 
+  /**
+   * Thread events. They match the SDK's `thread.completed` / `thread.cancelled`
+   * events, with a `$` so they can't be mistaken for step names:
+   * - `"$thread.completed"`: the thread was completed.
+   * - `"$thread.cancelled"`: the thread was cancelled.
+   * - `"$thread.*"`: the thread ended either way.
+   *
+   * Any name in `on` that starts with `"$"` is read as an event, never as a
+   * step name.
+   */
+  export type ThreadEvent = "$thread.completed" | "$thread.cancelled" | "$thread.*";
+
+  /** A step name, or a thread event. */
+  export type OnTrigger = ThreadEvent | (string & {});
+
   /** Duration string using ms, s, m, h or d (100ms–7d), e.g. "30s", "15m", "1h30m", "2d". */
   export type Duration = string;
 
@@ -96,9 +111,10 @@ declare module "@threadify/rules" {
     /**
      * For `on` rules, the step that just landed. For `before` rules, the step
      * asking to run. For step-based `after` rules, the step that started the
-     * timer. Null when the thread ends or for thread-start `after` rules.
+     * timer. Null for thread events (`$thread.*`) and thread-start `after` rules.
      */
     readonly step: Step | null;
+    /** `"thread_end"` for thread events; check `thread.status` to see how it ended. */
     readonly trigger: "step" | "before" | "thread_end" | "after";
     /** For `after` rules, the ISO 8601 timestamp when the timer expired. Null otherwise. */
     readonly deadlineAt: string | null;
@@ -115,12 +131,13 @@ declare module "@threadify/rules" {
   export interface RuleOptions {
     /** Plain-English summary, shown with the rule. */
     description?: string;
-    /** Run when one of these steps lands. */
-    on?: string | string[];
+    /**
+     * Run when one of these steps lands, or on a thread event:
+     * `"$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (ended either way).
+     */
+    on?: OnTrigger | OnTrigger[];
     /** Run before one of these steps runs, to answer `waitFor`. */
     before?: string | string[];
-    /** Run when the thread ends. */
-    atThreadEnd?: boolean;
     /** Run after a period of time from thread start or from a step landing. */
     after?: AfterTrigger;
     /** Defaults to "major". */

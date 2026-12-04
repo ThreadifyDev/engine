@@ -910,7 +910,7 @@ func replayThreadWithRelations(
 				continue
 			}
 			violations = append(violations, BacktestViolation{
-				Step:           "thread_end",
+				Step:           "$thread." + string(item.Thread.Status),
 				Rule:           v.Rule,
 				SourceRulebook: v.SourceRulebook,
 				SourceVersion:  v.SourceVersion,

@@ -32,7 +32,11 @@ export default rulebook("refunds", [
 ]);
 ```
 
-A rule runs `on` a step landing, `before` a step runs, or `atThreadEnd`.
+A rule runs `on` a step landing or a thread event (`"$thread.completed"`,
+`"$thread.cancelled"`, or `"$thread.*"` for either), `before` a step runs, or
+`after` a delay. Names in `on` starting with `$` are always events, never
+steps (the `$` keeps them apart from step names); an unknown one fails at compile. Versions stored before thread events existed
+still say `atThreadEnd: true`; the SDK reads that as `on: "$thread.*"`.
 A check can `violate(message, { severity, evidence })`; a `before` rule can
 also `deny(message)`. A check that does neither passes.
 
@@ -115,7 +119,7 @@ Gherkin checks, so existing tests still cover the old path.
 | Thread start | The contract name resolves to a code rulebook and the version is pinned. A Gherkin-only version is rejected with a clear message | `ThreadService.startThread` |
 | Step lands | The Gherkin checks (entry points, owner role, step context) are skipped. `on` rules run, and their failures become the step's violations. The existing step-state script still records the step, with an open contract (no transitions, prerequisites, terminal steps or retry limits), so history, snapshots, `waitFor` results and notifications work as before | `NotificationService.PerformCodeRulebookValidation` |
 | `waitFor` | `before` rules run. `deny` makes the decision `denied` with the rule's message; a rule that can't run makes it `unavailable`; otherwise the invocation is claimed with no Gherkin flow checks | `ThreadService.handleCodeWaitFor` |
-| Thread ends | `atThreadEnd` rules run and publish `rule.violated` per failing rule, or one `rule.passed`. Threads linked to a rulebook can be completed manually, since rulebooks have no terminal steps | `ThreadService.publishThreadEndVerdicts`, `EndThread` |
+| Thread ends | Rules `on` `"$thread." + status` or `"$thread.*"` run and publish `rule.violated` per failing rule, or one `rule.passed`. Threads linked to a rulebook can be completed manually, since rulebooks have no terminal steps | `ThreadService.publishThreadEndVerdicts`, `EndThread` |
 | Editor types | `GET /rules/sdk` (under the API group, contract read permission) returns `rules.d.ts`; the ETag changes when the SDK does | `handlers.RulesSDKTypes` |
 
 Verdicts use the same notification shapes as before: violation type

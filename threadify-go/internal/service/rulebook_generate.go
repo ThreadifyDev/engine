@@ -707,10 +707,10 @@ func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, priv
 		r := DraftRule{
 			Name:        "Starts with " + orList(starts),
 			Description: "Threads start with " + orList(starts) + ".",
-			Kind:        "start", Trigger: "thread_end",
+			Kind:        "start", Trigger: "$thread.*",
 			Evidence: evidence(len(runs), ""),
 		}
-		g.rule(r.Name, r.Description, "atThreadEnd: true", "{ thread, violate }", []string{
+		g.rule(r.Name, r.Description, `on: "$thread.*"`, "{ thread, violate }", []string{
 			"const first = thread.steps[0]?.name;",
 			fmt.Sprintf("if (first !== undefined && !%s.includes(first)) {", jsArray(starts)),
 			fmt.Sprintf("  violate(%s + first);", jsString("Threads start with "+orList(starts)+", not ")),
@@ -809,11 +809,10 @@ func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, priv
 			r := DraftRule{
 				Name:        "Completed threads include " + andList(required),
 				Description: "A completed thread has " + andList(required) + ".",
-				Kind:        "required", Trigger: "thread_end",
+				Kind:        "required", Trigger: "$thread.completed",
 				Evidence: evidence(len(completed), "that completed"),
 			}
-			g.rule(r.Name, r.Description, "atThreadEnd: true", "{ thread, violate }", []string{
-				`if (thread.status !== "completed") return;`,
+			g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
 				fmt.Sprintf("const missing = %s.filter((name) => !thread.has(name));", jsArray(required)),
 				"if (missing.length > 0) {",
 				fmt.Sprintf(`  violate(%s + missing.join(", "));`, jsString("Completed without ")),
@@ -825,11 +824,10 @@ func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, priv
 		r := DraftRule{
 			Name:        "Completed threads end on " + orList(ends),
 			Description: "A completed thread's last step is " + orList(ends) + ".",
-			Kind:        "end", Trigger: "thread_end",
+			Kind:        "end", Trigger: "$thread.completed",
 			Evidence: evidence(len(completed), "that completed"),
 		}
-		g.rule(r.Name, r.Description, "atThreadEnd: true", "{ thread, violate }", []string{
-			`if (thread.status !== "completed") return;`,
+		g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
 			"const last = thread.steps[thread.steps.length - 1]?.name;",
 			fmt.Sprintf("if (last !== undefined && !%s.includes(last)) {", jsArray(ends)),
 			fmt.Sprintf("  violate(%s + last);", jsString("Completed threads end on "+orList(ends)+", not ")),

@@ -22,7 +22,7 @@ query GetRulebook($id: ID!, $version: Int) {
       publishedAt
       publishedBy
       imports { name version }
-      rules { name description severity on before atThreadEnd after { steps stepStatus wait waitMs } }
+      rules { name description severity on before after { steps stepStatus wait waitMs } }
     }
     reach {
       followingLatest { name version status pinnedVersion }

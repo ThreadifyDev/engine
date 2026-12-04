@@ -11,7 +11,7 @@ const GRAPHQL_ENDPOINT = '/graphql';
 const RULEBOOK_FIELDS = 'id name description latestVersion liveVersion isOwner createdAt updatedAt';
 const RULEBOOK_VERSION_FIELDS = `id version name status origin gitCommit source compiled sourceFormat contentHash
   createdAt createdBy publishedAt publishedBy imports { name version }
-  rules { name description severity on before atThreadEnd after { steps stepStatus wait waitMs } }`;
+  rules { name description severity on before after { steps stepStatus wait waitMs } }`;
 const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion }';
 
 /** A rulebook as the rulebook queries return it. */

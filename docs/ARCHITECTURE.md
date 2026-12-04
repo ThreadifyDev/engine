@@ -43,7 +43,7 @@ Threadify Engine is a real-time workflow observability and validation engine bui
 ## Code Rulebooks
 
 - Rulebooks are authored in TypeScript using `@threadify/rules`, compiled to CommonJS by `threadify rule sync`, and stored as immutable `contract_versions`.
-- The Engine compiles and caches each version in memory and evaluates `before`, `on`, and `atThreadEnd` rules deterministically inside a sandboxed JavaScript runtime (`pkg/rulebook`).
+- The Engine compiles and caches each version in memory and evaluates `before`, `on` (steps and thread events), and `after` rules deterministically inside a sandboxed JavaScript runtime (`pkg/rulebook`).
 
 ## Configuration
 

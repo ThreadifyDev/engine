@@ -33,7 +33,7 @@ export default rulebook(
   [
     buildRule("Refund no more than paid", {
       description: "A refund can't be bigger than the payment",
-      on: "issue_refund",          // string | string[]; or before: "ship_order", or atThreadEnd: true
+      on: "issue_refund",          // string | string[] (steps or thread events); or before: "ship_order"
       severity: "critical",        // "critical" | "major" (default) | "minor" | "warning" | "info"
       check({ thread, step, violate }) {
         const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
@@ -58,7 +58,7 @@ export default rulebook(
       },
     }),
     buildRule("Send receipt before closing", {
-      atThreadEnd: true,
+      on: "$thread.completed",
       severity: "minor",
       check({ thread, violate }) {
         if (!thread.succeeded("send_receipt")) violate("No receipt was sent");
@@ -76,11 +76,14 @@ export default rulebook(
   before a step executes to answer `waitFor`/`can` (`trigger === "before"`);
   `after` runs after a duration (`after: "10m"` from thread start or
   `after: { step: "approval", wait: "30m" }` after a step lands, `trigger === "after"`,
-  with `deadlineAt`); `atThreadEnd: true` runs when the thread ends (`trigger === "thread_end"`).
+  with `deadlineAt`); `on: "$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (either)
+  runs when the thread ends (`trigger === "thread_end"`). Use `$thread.completed` for "did it do
+  the right things" and `$thread.cancelled` for "did it clean up" (e.g. payment taken, no refund).
+  Names in `on` starting with `$` are always events, never steps.
 - **`thread`**: `id`, `contract`, `status`, `startedAt`, `refs`, `tags`, `steps` (oldest first),
   `step(name)` (latest or `null`), `stepsNamed(name)`, `has(name)`, `succeeded(name)`.
 - **`step`** (`Step | null`): `name`, `status`, `context`, `actor`, `service`,
-  `at` (ISO-8601 time), `retries`. `null` on `atThreadEnd` and thread-start `after`.
+  `at` (ISO-8601 time), `retries`. `null` on thread events and thread-start `after`.
   **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
   service name or human user ID); use `step.service` for the SDK `serviceName`, and
   read human/business user IDs from `step.context` when enforcing separation of duties.
