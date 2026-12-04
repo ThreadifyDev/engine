@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	sharedauth "threadify-go/shared/auth"
 	mh "threadify-go/shared/management/handlers"
@@ -76,6 +77,35 @@ func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *i
 	v1.PUT("/billing/spending-limit", guard("company.update"), proxyAICreditSpendingLimit)
 	v1.POST("/billing/plan/upgrade", human, guard("company.update"), proxyThreadifyUpgrade)
 	v1.POST("/billing/plan/sync", human, guard("company.update"), proxyThreadifyBillingSync)
+	v1.GET("/engine/software-update", human, guard("engine_settings.read"), proxyThreadifySoftwareState)
+	v1.POST("/engine/software-update", human, guard("engine_settings.update"), proxyThreadifySoftwareUpgrade)
+}
+
+func proxyThreadifySoftwareState(c *gin.Context) {
+	state, err := registry.Default().ThreadifySoftware(c.Request.Context())
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, state)
+}
+
+func proxyThreadifySoftwareUpgrade(c *gin.Context) {
+	var body struct {
+		ExpectedGeneration int64  `json:"expected_generation"`
+		TargetImage        string `json:"target_image"`
+	}
+	key := c.GetHeader("Idempotency-Key")
+	if err := c.ShouldBindJSON(&body); err != nil || body.ExpectedGeneration < 1 || body.TargetImage == "" || uuid.Validate(key) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "expected_generation, target_image, and UUID Idempotency-Key are required"})
+		return
+	}
+	state, err := registry.Default().UpgradeThreadifySoftware(c.Request.Context(), body.ExpectedGeneration, body.TargetImage, key)
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, state)
 }
 
 func proxyThreadifyUpgrade(c *gin.Context) {

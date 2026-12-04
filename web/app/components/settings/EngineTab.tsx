@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type EngineSettings } from '~/lib/api';
+import { SoftwareUpdateSection } from './SoftwareUpdateSection';
 
 /** The public address belongs to this installation, with a config default and a durable admin override. */
 export function EngineTab() {
@@ -48,6 +49,7 @@ export function EngineTab() {
     }
   }
   return <div className="w-full space-y-5">
+  <SoftwareUpdateSection />
   <section className="space-y-5 rounded-2xl border-[3px] border-ink bg-white p-6 text-sm leading-6 shadow-md sm:p-8">
     <h3 className="font-display border-b border-stone-100 pb-4 text-xl text-ink">Engine URL</h3>
     <p className="text-gray-600">Use one address to connect your SDK. Threadify handles writing and querying threads automatically, including any reverse-proxy path.</p>

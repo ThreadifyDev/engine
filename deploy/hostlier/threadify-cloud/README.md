@@ -103,5 +103,14 @@ provisioner now has an opt-in Node Cloud SDK worker for Registry's Threadify
 create and status requests. Its local tests cover the Registry-shaped request,
 retry, dynamic route, and database name. The worker has not been packaged into
 the provisioner deployment or exercised against a live Hostlier controller.
-Updates after the first generation and suspend, resume, retain, and purge are
-not supported on this Hostlier path yet.
+That legacy worker does not provide online software updates.
+
+Registry-managed Hostlier placements use the separate Hostlier backend. Once
+the Registry software-update API is deployed, **Settings → Engine** can roll an
+existing placement to the operator-approved image while retaining its route,
+database, secrets, volumes, and capacity. This updates only the Engine image;
+full bundle or configuration changes remain operator-managed. The update action
+requires an immutable `image@sha256:<digest>` in the Registry's Threadify image
+configuration and deployed bundle. The checked-in `:latest` bundle cannot
+enable that action until an operator pins a release digest. Legacy
+`fused-provisioner` placements still need an operator-assisted update.

@@ -291,6 +291,18 @@ class ApiClient {
     return graphqlClient.readDocument('query EngineSettings { engineSettings }', 'engineSettings');
   }
 
+  getThreadifySoftware(): Promise<ThreadifySoftwareState> {
+    return this.request('/engine/software-update');
+  }
+
+  upgradeThreadifySoftware(expectedGeneration: number, targetImage: string, idempotencyKey: string): Promise<ThreadifySoftwareState> {
+    return this.request('/engine/software-update', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ expected_generation: expectedGeneration, target_image: targetImage }),
+    });
+  }
+
   saveEnginePublicURL(public_url: string): Promise<EngineSettings> {
     return this.request('/engine/settings', { method: 'PUT', body: JSON.stringify({ public_url }) });
   }
@@ -684,6 +696,20 @@ export interface EngineSettings {
   can_manage: boolean;
   thread_retention_days: number;
   endpoints: Record<string, string>;
+}
+
+export interface ThreadifySoftwareState {
+  available: boolean;
+  hosted: boolean;
+  current_image?: string;
+  desired_image?: string;
+  target_image?: string;
+  desired_generation?: number;
+  observed_generation?: number;
+  status?: string;
+  message?: string;
+  update_available: boolean;
+  reason: string;
 }
 
 export interface AITLSCertSummary {
