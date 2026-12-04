@@ -49,25 +49,20 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
     // Exact match or starts with the path (for nested routes)
     return location.pathname === path || location.pathname.startsWith(path + '/');
   };
+  const settingsAllowed = canAny([
+    'engine_settings.read',
+    'ai_settings.read',
+    'member.view',
+    'apikey.read',
+    'serviceaccount.read',
+    'company.update',
+  ]);
 
-  // The four primary areas, then pages that sit outside them.
+  // Main navigation areas, then pages that sit outside them.
   const navItems = [
     { path: '/u/threads', label: 'Threads', icon: GitBranch, allowed: can('query.execution.read') },
     { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'], allowed: can('contract.read.*') },
     { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: canAny(['ingestion_rules.read', 'action_mappings.read']) },
-    {
-      path: '/u/settings',
-      label: 'Settings',
-      icon: Settings,
-      allowed: canAny([
-        'engine_settings.read',
-        'ai_settings.read',
-        'member.view',
-        'apikey.read',
-        'serviceaccount.read',
-        'company.update',
-      ]),
-    },
   ].filter(item => item.allowed);
   const moreItems = [
     { path: '/u/profiles', label: 'Entity Profiles', icon: Fingerprint, allowed: can('entity_profile_type.read') },
@@ -110,7 +105,7 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
       </div>
 
       {/* Navigation Items */}
-      <nav className={`flex-1 py-4 space-y-1 ${compact ? 'px-2' : 'px-3'}`} aria-label="Main">
+      <nav className={`min-h-0 flex-1 overflow-y-auto py-4 space-y-1 ${compact ? 'px-2' : 'px-3'}`} aria-label="Main">
         {[navItems, moreItems].map((group, groupIndex) => (
           <div key={groupIndex} className={`space-y-1 ${groupIndex ? 'mt-3 border-t-2 border-dashed border-ink/25 pt-3' : ''}`}>
             {group.map((item) => {
@@ -135,8 +130,20 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
         ))}
       </nav>
 
-      {/* Your profile, then Logout */}
+      {/* Settings and your profile, then Logout */}
       <div className="p-3 border-t-[3px] border-ink space-y-2">
+        {settingsAllowed && (
+          <button
+            onClick={() => { navigate('/u/settings'); onCloseMobile?.(); }}
+            aria-current={isActive('/u/settings') ? 'page' : undefined}
+            title={compact ? 'Settings' : undefined}
+            aria-label={compact ? 'Settings' : undefined}
+            className={`min-h-[44px] rounded-xl border-[2.5px] text-left flex items-center gap-3 transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${compact ? 'mx-auto w-11 justify-center px-0 py-1' : 'w-full px-3 py-2'} ${isActive('/u/settings') ? 'bg-sun border-ink shadow' : 'border-transparent hover:bg-white hover:border-ink'}`}
+          >
+            <Settings className="h-5 w-5 shrink-0" />
+            {!compact && <span className="truncate text-sm font-extrabold text-ink">Settings</span>}
+          </button>
+        )}
         {!isServiceAccount && (
           <button
             onClick={() => { navigate('/u/account'); onCloseMobile?.(); }}

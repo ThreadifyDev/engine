@@ -2,8 +2,8 @@
 
 The CLI is maintained in its own repository, `ThreadifyDev/cli`, checked out
 alongside the Engine and SDKs at `threadify-cli/` in the Threadify workspace.
-See [the CLI guide](../../threadify-cli/README.md) in a source checkout, or the
-[standalone repository](https://github.com/ThreadifyDev/cli) once published.
+See [the CLI guide](../../threadify-cli/README.md) in a source checkout, or
+download [Threadify CLI v0.1.0](https://github.com/ThreadifyDev/cli/releases/tag/v0.1.0).
 
 The Engine binary runs the server. The client-only binary is `threadify` (with a `threadify-cli` symlink for older scripts):
 
@@ -26,9 +26,9 @@ THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
   go test ./e2e -run '^TestStandaloneWorkflows$/^management_cli$' -v -count=1
 ```
 
-The CLI workflow performs this compatibility test by checking out an explicit
-Engine repository/ref. Interactive login also requires the updated external UI
-and the Engine's configured `server.browser_origin`.
+The CLI workflow can perform this compatibility test when Engine integration is
+enabled with its private module deploy key. Interactive login also requires the
+updated external UI and the Engine's configured `server.browser_origin`.
 
 ## Optional agent commands
 

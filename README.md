@@ -124,7 +124,7 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 SDKs: [JavaScript](https://github.com/ThreadifyDev/node-sdk) ·
 [Python](https://github.com/ThreadifyDev/python-sdk) ·
 [Go](https://github.com/ThreadifyDev/go-sdk) ·
-[CLI](https://github.com/ThreadifyDev/cli)
+[CLI download](https://github.com/ThreadifyDev/cli/releases/tag/v0.1.0)
 
 ## Developing the Engine
 
