@@ -190,7 +190,7 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
 - `threadify rule pull [name] [--version N]` — downloads `.rulebook.ts` files and updates `.threadify/rulebooks.lock.json`
 - `threadify rule diff [file | name@v1 name@v2] [--against N]` — git-style unified diff plus rule/import summary
 - `threadify rule test <file> [selectors...] [--fail-on new-violations>0]` — backtests unsynced code (auto-detecting local sibling import overrides)
-- `threadify rule sync <file> [--publish] [--yes] [--force]` — syncs as draft by default, warns on shared reach before publishing, catches remote conflicts
+- `threadify rule sync [file | folder] [--publish] [--y] [--force]` — syncs as draft by default, warns on shared reach before publish; a folder (default `threadify/rulebooks`) previews every changed rulebook and its new version, then asks onceing, catches remote conflicts
 
 ## Not done yet
 

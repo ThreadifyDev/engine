@@ -22,6 +22,7 @@ threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on
 threadify rule diff threadify/rulebooks/refunds.rulebook.ts
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts            # Uploads Draft
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --publish  # Promotes Live
+threadify rule sync threadify/rulebooks --y                              # Syncs every changed rulebook in the folder
 ```
 
 ## Resources
