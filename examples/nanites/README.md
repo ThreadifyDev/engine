@@ -47,7 +47,6 @@ key for subscriptions:
 # Run from examples/nanites; use the workspace SDK containing thread(key, options).
 export PYTHONPATH="$PWD/../../threadify-sdk-python${PYTHONPATH:+:$PYTHONPATH}"
 export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
-export THREADIFY_GRAPHQL_URL=http://127.0.0.1:8081/graphql
 export HARNEST_NANITES_POSTGRES_URL='<postgres-dsn>'
 export LITELLM_MODEL=openai/gpt-4.1-mini
 export OPENAI_API_KEY=...
