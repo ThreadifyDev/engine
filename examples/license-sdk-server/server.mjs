@@ -11,9 +11,8 @@ export function createDemoServer(config) {
   // Recovery creates a connection for the next explicit operation; mutations are never replayed.
   async function connected() {
     if (connection?.isConnected) return connection;
-    if (!connecting) connecting = Threadify.connect(config.apiKey, config.serviceName || 'license-sdk-demo', {
-      wsUrl: config.wsUrl, graphqlUrl: config.graphqlUrl,
-    }).then(value => (connection = value)).finally(() => { connecting = undefined; });
+    if (!connecting) connecting = Threadify.connect(config.engineUrl, config.apiKey, config.serviceName || 'license-sdk-demo')
+      .then(value => (connection = value)).finally(() => { connecting = undefined; });
     return connecting;
   }
   async function body(req) {
@@ -77,10 +76,10 @@ export function createDemoServer(config) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for (const name of ['THREADIFY_API_KEY', 'THREADIFY_WS_URL', 'THREADIFY_GRAPHQL_URL']) {
+  for (const name of ['THREADIFY_ENGINE_URL', 'THREADIFY_API_KEY']) {
     if (!process.env[name]) throw new Error(`${name} is required`);
   }
-  const demo = createDemoServer({apiKey: process.env.THREADIFY_API_KEY, wsUrl: process.env.THREADIFY_WS_URL, graphqlUrl: process.env.THREADIFY_GRAPHQL_URL});
+  const demo = createDemoServer({engineUrl: process.env.THREADIFY_ENGINE_URL, apiKey: process.env.THREADIFY_API_KEY});
   demo.server.listen(Number(process.env.PORT || 3107), '127.0.0.1', () => console.log(`Node SDK server listening at http://127.0.0.1:${demo.server.address().port}`));
   process.once('SIGTERM', () => demo.close().then(() => process.exit(0)));
   process.once('SIGINT', () => demo.close().then(() => process.exit(0)));

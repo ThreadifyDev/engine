@@ -70,7 +70,7 @@ export function EngineTab() {
       {settings.public_url && <>
         <div className="space-y-3 rounded-xl border-2 border-ink bg-stone-50 p-4">
           <h4 className="font-semibold">Connect with the JavaScript SDK</h4>
-          <pre className="overflow-x-auto rounded bg-gray-50 p-3 text-xs"><code>{`const connection = await Threadify.connect(\n  process.env.THREADIFY_API_KEY,\n  "my-service",\n  { engineUrl: ${JSON.stringify(settings.public_url)} }\n);`}</code></pre>
+          <pre className="overflow-x-auto rounded bg-gray-50 p-3 text-xs"><code>{`const connection = await Threadify.connect(\n  ${JSON.stringify(settings.public_url)},\n  process.env.THREADIFY_API_KEY,\n  "my-service"\n);`}</code></pre>
         </div>
         <details className="rounded-xl border-2 border-ink p-4">
           <summary className="cursor-pointer font-semibold">OpenTelemetry setup</summary>

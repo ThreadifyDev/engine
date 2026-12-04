@@ -181,7 +181,6 @@ export OLLAMA_API_BASE=http://127.0.0.1:11434
 export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
 export THREADIFY_AUTH_MODE=engine
 export THREADIFY_GRAPHQL_URL=http://127.0.0.1:8081/graphql
-export THREADIFY_WS_URL=ws://127.0.0.1:8081/threads
 export THREADIFY_API_KEY=... # Existing SDK extension's service credential.
 export THREADIFY_OTLP_ENDPOINT=http://127.0.0.1:8081/v1/traces
 export THREADIFY_OTLP_API_KEY=... # Optional separate telemetry credential.

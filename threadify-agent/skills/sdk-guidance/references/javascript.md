@@ -10,10 +10,11 @@ npm install @threadify/sdk
 ```js
 import { Threadify } from '@threadify/sdk';
 
+// The Engine URL is required (Threadify is self-hosted; there is no default).
 const connection = await Threadify.connect(
+  'https://threadify.example.com',
   process.env.THREADIFY_API_KEY,
-  'orders-service',
-  { engineUrl: 'https://threadify.example.com' }
+  'orders-service'
 );
 try {
   const thread = await connection.thread('order:ORD-123', {

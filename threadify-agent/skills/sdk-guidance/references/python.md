@@ -11,10 +11,11 @@ pip install threadify-sdk
 import os
 from threadify import Threadify
 
+# The Engine URL is required (Threadify is self-hosted; there is no default).
 connection = await Threadify.connect(
+    "https://threadify.example.com",
     os.environ["THREADIFY_API_KEY"],
     service_name="orders-service",
-    engine_url="https://threadify.example.com",
 )
 try:
     thread = await connection.thread("order:ORD-123", {

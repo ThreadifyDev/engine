@@ -38,7 +38,7 @@ notifications and direct GraphQL reads are outside browser grant scope.
 For a local smoke test, start the Engine with
 `THREADIFY_BROWSER_ORIGINS=http://localhost:5173`, create a grant using a
 service key from your backend, then connect a page at that origin with
-`ThreadifyBrowser.connect({ engineUrl, getAccessToken })`. Use
+`ThreadifyBrowser.connect(engineUrl, { getAccessToken })`. Use
 `connection.thread('order:123')` and record a step. Test a different thread
 key and an unlisted action; both should receive a grant denial. The service
 key must stay in your backend's environment.

@@ -14,9 +14,8 @@ repository root before installing this example.
 cd examples/license-sdk-server
 npm install --prefix ../../threadify-sdk
 npm install
+THREADIFY_ENGINE_URL='http://127.0.0.1:8081' \
 THREADIFY_API_KEY='your-engine-service-api-key' \
-THREADIFY_WS_URL='ws://127.0.0.1:8081/threads' \
-THREADIFY_GRAPHQL_URL='http://127.0.0.1:8081/graphql' \
 PORT=3107 npm start
 ```
 
@@ -49,7 +48,7 @@ The SDK rejects pending operations when their WebSocket closes. Recognized Engin
 
 `npm run test:live` starts a real Node HTTP server and drives it through the SDK against an isolated compiled Engine and the retained Registry handler fixture. Supply:
 
-- `THREADIFY_API_KEY`, `THREADIFY_WS_URL`, `THREADIFY_GRAPHQL_URL`
+- `THREADIFY_ENGINE_URL`, `THREADIFY_API_KEY`
 - `REGISTRY_CONTROL_URL`, `REGISTRY_CONTROL_TOKEN`, `REGISTRY_ACCOUNT_ID`
 - `THREADIFY_TEST_DATABASE_URL` — explicitly disposable Engine PostgreSQL database; `psql` is used only for assertions.
 

@@ -19,9 +19,9 @@ import (
 
 func main() {
     ctx := context.Background()
-    conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_API_KEY"),
-        threadify.WithServiceName("orders-service"),
-        threadify.WithEngineURL("https://threadify.example.com"))
+    // The Engine URL is required (Threadify is self-hosted; there is no default).
+    conn, err := threadify.Connect(ctx, "https://threadify.example.com", os.Getenv("THREADIFY_API_KEY"),
+        threadify.WithServiceName("orders-service"))
     if err != nil { panic(err) }
     defer conn.Close()
 

@@ -4,10 +4,10 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {createDemoServer} from './server.mjs';
 
-const required = ['THREADIFY_API_KEY', 'THREADIFY_WS_URL', 'THREADIFY_GRAPHQL_URL', 'REGISTRY_CONTROL_URL', 'REGISTRY_CONTROL_TOKEN', 'REGISTRY_ACCOUNT_ID','THREADIFY_TEST_DATABASE_URL'];
+const required = ['THREADIFY_ENGINE_URL', 'THREADIFY_API_KEY', 'REGISTRY_CONTROL_URL', 'REGISTRY_CONTROL_TOKEN', 'REGISTRY_ACCOUNT_ID','THREADIFY_TEST_DATABASE_URL'];
 for (const key of required) assert.ok(process.env[key], `${key} is required; use isolated test infrastructure`);
 const all = () => Object.fromEntries(['input_bandwidth_bytes','output_bandwidth_bytes','input_requests_per_second','entity_profile_limit'].map(key => [key,-1]));
-const demo = createDemoServer({apiKey: process.env.THREADIFY_API_KEY, wsUrl: process.env.THREADIFY_WS_URL, graphqlUrl: process.env.THREADIFY_GRAPHQL_URL});
+const demo = createDemoServer({engineUrl: process.env.THREADIFY_ENGINE_URL, apiKey: process.env.THREADIFY_API_KEY});
 await new Promise(resolve => demo.server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${demo.server.address().port}`;
 const pricing = new URL('/v1/pricing', process.env.THREADIFY_GRAPHQL_URL);

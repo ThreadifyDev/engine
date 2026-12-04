@@ -38,11 +38,10 @@ _LOGGER = get_logger("threadify.extension")
 class ThreadifySettings:
     """Validated application connection settings with a redacted API key."""
 
+    engine_url: str
     api_key: str = field(repr=False)
     service_name: str
     subscription_api_key: str | None = field(default=None, repr=False)
-    ws_url: str | None = None
-    graphql_url: str | None = None
     max_in_flight: int = 10
     connect_timeout: float = 10.0
     debug: bool = False
@@ -51,18 +50,18 @@ class ThreadifySettings:
     def from_environment(cls, default_service_name: str) -> ThreadifySettings:
         """Read process-owned credentials only when the extension starts."""
 
+        engine_url = _required_text(os.getenv("THREADIFY_ENGINE_URL"), "THREADIFY_ENGINE_URL")
         api_key = _required_text(os.getenv("THREADIFY_API_KEY"), "THREADIFY_API_KEY")
         service_name = _optional_text(
             os.getenv("THREADIFY_SERVICE_NAME")
         ) or _required_text(default_service_name, "root agent name")
         return cls(
+            engine_url=engine_url,
             api_key=api_key,
             service_name=service_name,
             subscription_api_key=_optional_text(
                 os.getenv("THREADIFY_SUBSCRIPTION_API_KEY")
             ),
-            ws_url=_optional_text(os.getenv("THREADIFY_WS_URL")),
-            graphql_url=_optional_text(os.getenv("THREADIFY_GRAPHQL_URL")),
             max_in_flight=_positive_int("THREADIFY_MAX_IN_FLIGHT", 10),
             connect_timeout=_positive_float("THREADIFY_CONNECT_TIMEOUT", 10.0),
             debug=_boolean("THREADIFY_DEBUG", False),
@@ -250,10 +249,9 @@ class ThreadifyExtension(Extension[ThreadifyContext]):
 
         settings = ThreadifySettings.from_environment(start_context.root_agent_name)
         connection = await Threadify.connect(
+            settings.engine_url,
             settings.api_key,
             service_name=settings.service_name,
-            ws_url=settings.ws_url,
-            graphql_url=settings.graphql_url,
             debug=settings.debug,
             max_in_flight=settings.max_in_flight,
             connect_timeout=settings.connect_timeout,
@@ -265,10 +263,9 @@ class ThreadifyExtension(Extension[ThreadifyContext]):
             and settings.subscription_api_key != settings.api_key
         ):
             subscription_connection = await Threadify.connect(
+                settings.engine_url,
                 settings.subscription_api_key,
                 service_name=f"{settings.service_name}-events",
-                ws_url=settings.ws_url,
-                graphql_url=settings.graphql_url,
                 debug=settings.debug,
                 max_in_flight=settings.max_in_flight,
                 connect_timeout=settings.connect_timeout,

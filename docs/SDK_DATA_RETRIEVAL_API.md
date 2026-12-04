@@ -21,10 +21,7 @@ This document defines the SDK API for retrieving thread, step, and validation da
 ### Connection Level
 
 ```javascript
-const connection = await Threadify.connect({ 
-  apiKey: 'your-api-key',
-  serverUrl: 'ws://localhost:8081/threads'
-});
+const connection = await Threadify.connect('http://localhost:8081', 'your-api-key');
 
 const thread = await connection.getThread(threadId);
 ```

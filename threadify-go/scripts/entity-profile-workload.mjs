@@ -74,7 +74,7 @@ try {
   const profileType = await request('/v1/entity-profile-types/refund_assistant_workload', definition, 'PUT');
   result.profileDefinition = definition;
   result.contractSource = source;
-  for (let n = 0; n < concurrency; n++) connections.push(await Threadify.connect(key, 'processor', { wsUrl: url.replace('http', 'ws') + '/threads' }));
+  for (let n = 0; n < concurrency; n++) connections.push(await Threadify.connect(url, key, 'processor'));
   const report = (thread, step, status = 'success', context = { amount: 25, currency: 'GBP', reference: 'PAY-12345678' }) => timed('validation', () =>
     thread.step(step).idempotencyKey(randomUUID()).addContext(context)[status]('', { waitFor: true }));
   const passed = async (...args) => assert.equal((await report(...args)).validation.decision, 'passed');
