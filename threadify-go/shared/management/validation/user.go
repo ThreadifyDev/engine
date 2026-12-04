@@ -47,6 +47,11 @@ func ValidateUpdateProfileRequest(req *dto.UpdateProfileRequest) error {
 			// already added error
 		}
 	}
+	// Same limit as the account or team name given at signup.
+	req.CompanyName = strings.TrimSpace(req.CompanyName)
+	if req.CompanyName != "" {
+		validateOptional("company_name", req.CompanyName, maxCompanyNameLen, labelPattern, b)
+	}
 	if req.ThreadRetentionDays != nil && (*req.ThreadRetentionDays < 0 || *req.ThreadRetentionDays > 36500) {
 		b.add("thread_retention_days", "Retention days must be between 0 and 36500")
 	}

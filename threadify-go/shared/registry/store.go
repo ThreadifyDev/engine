@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (r *Runtime) initializeStore(ctx context.Context) error {
@@ -44,10 +46,52 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 	if account != r.accountID || company != r.cfg.CompanyID {
 		return errors.New("database is already bound to another Registry account or company")
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, "Threadify "+r.snapshot.Email); err != nil {
+	name, placeholder := companyNames(r.snapshot)
+	if _, err = tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, name); err != nil {
 		return fmt.Errorf("reconcile Registry company: %w", err)
 	}
+	if err = renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
+		return fmt.Errorf("reconcile Registry company name: %w", err)
+	}
 	return tx.Commit(ctx)
+}
+
+// companyNames returns the company name for an account, from the name given at
+// signup, and the placeholder older Engines used before they read that name.
+// Registry sends the signup name as "<name> Workspace".
+func companyNames(s Snapshot) (name, placeholder string) {
+	placeholder = "Threadify " + s.Email
+	name = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s.WorkspaceName), " Workspace"))
+	if name == "" {
+		return placeholder, placeholder
+	}
+	return name, placeholder
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// renamePlaceholderCompany replaces only the generated placeholder, so a name an
+// administrator has set is never overwritten.
+func renamePlaceholderCompany(ctx context.Context, db execer, companyID, name, placeholder string) error {
+	if name == placeholder {
+		return nil
+	}
+	_, err := db.Exec(ctx, `UPDATE companies SET name=$2, updated_at=NOW() WHERE id=$1 AND name=$3`, companyID, name, placeholder)
+	return err
+}
+
+// reconcileCompanyName applies a signup name that arrives after startup.
+func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
+	if r == nil || r.pool == nil {
+		return nil
+	}
+	r.mu.RLock()
+	snapshot := r.snapshot
+	r.mu.RUnlock()
+	name, placeholder := companyNames(snapshot)
+	return renamePlaceholderCompany(ctx, r.pool, r.cfg.CompanyID, name, placeholder)
 }
 
 type usageReservation struct {

@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	maxFullNameLen = 120
-	maxJobRoleLen  = 120
-	maxIndustryLen = 120
-	maxUseCaseLen  = 500
+	maxFullNameLen    = 120
+	maxJobRoleLen     = 120
+	maxIndustryLen    = 120
+	maxCompanyNameLen = 100
+	maxUseCaseLen     = 500
 )
 
 var (

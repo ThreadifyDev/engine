@@ -73,6 +73,7 @@ type Entitlements struct {
 type Snapshot struct {
 	AccountID                string       `json:"account_id"`
 	WorkspaceID              string       `json:"workspace_id"`
+	WorkspaceName            string       `json:"workspace_name,omitempty"`
 	Email                    string       `json:"email"`
 	Entitlements             Entitlements `json:"entitlements"`
 	HeartbeatIntervalSeconds int          `json:"heartbeat_interval_seconds"`
@@ -388,6 +389,7 @@ func (r *Runtime) run(ctx context.Context) {
 		}
 		_ = r.refresh(ctx, true)
 		_ = r.FlushUsage(ctx)
+		_ = r.reconcileCompanyName(ctx)
 	}
 }
 

@@ -75,6 +75,15 @@ func (r *companyRepository) UpdateDetails(ctx context.Context, id string, indust
 	}
 	return nil
 }
+
+// UpdateName renames the company. The Engine also uses this name in the dashboard.
+func (r *companyRepository) UpdateName(ctx context.Context, id, name string) error {
+	if _, err := r.pool.Exec(ctx, `UPDATE companies SET name = $1, updated_at = NOW() WHERE id = $2`, name, id); err != nil {
+		return fmt.Errorf("update company name: %w", err)
+	}
+	return nil
+}
+
 func (r *companyRepository) Delete(ctx context.Context, id string) error {
 	return r.DeleteTx(ctx, r.pool, id)
 }

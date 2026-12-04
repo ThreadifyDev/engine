@@ -35,6 +35,7 @@ type UpdateProfileRequest struct {
 	Industry            string `json:"industry"`
 	CompanySize         string `json:"company_size"`
 	UseCase             string `json:"use_case"`
+	CompanyName         string `json:"company_name"`
 	ThreadRetentionDays *int   `json:"thread_retention_days"`
 }
 

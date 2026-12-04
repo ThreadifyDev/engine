@@ -106,6 +106,12 @@ func (s *UserService) UpdateProfile(ctx context.Context, userID, companyID strin
 			return nil, fmt.Errorf("update company details: %w", err)
 		}
 	}
+	// An empty name means "unchanged": the profile form always sends this field.
+	if req.CompanyName != nil && *req.CompanyName != "" {
+		if err := s.companyRepo.UpdateName(ctx, companyID, *req.CompanyName); err != nil {
+			return nil, fmt.Errorf("update company name: %w", err)
+		}
+	}
 	if req.ThreadRetentionDays != nil {
 		if err := s.companyRepo.UpdateRetention(ctx, companyID, *req.ThreadRetentionDays); err != nil {
 			return nil, fmt.Errorf("update company retention: %w", err)

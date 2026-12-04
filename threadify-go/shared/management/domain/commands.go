@@ -134,6 +134,7 @@ type UpdateProfileCmd struct {
 	Industry            *string
 	CompanySize         *string
 	UseCase             *string
+	CompanyName         *string
 	ThreadRetentionDays *int
 }
 

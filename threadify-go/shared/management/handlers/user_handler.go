@@ -67,7 +67,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	if req.Industry != "" || req.CompanySize != "" || req.UseCase != "" || req.ThreadRetentionDays != nil {
+	if req.Industry != "" || req.CompanySize != "" || req.UseCase != "" || req.CompanyName != "" || req.ThreadRetentionDays != nil {
 		raw, _ := c.Get(sharedauth.CtxRoles)
 		roles, _ := raw.([]string)
 		loader := rbac.DefaultEmbeddedLoader()
@@ -82,6 +82,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		Industry:            &req.Industry,
 		CompanySize:         &req.CompanySize,
 		UseCase:             &req.UseCase,
+		CompanyName:         &req.CompanyName,
 		ThreadRetentionDays: req.ThreadRetentionDays,
 	})
 	if err != nil {
