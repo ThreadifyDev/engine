@@ -10,7 +10,6 @@ import {
   BookOpen,
   Plug,
   Settings,
-  CreditCard,
   Fingerprint
 } from 'lucide-react';
 import { api } from '~/lib/api';
@@ -50,8 +49,8 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
     // Exact match or starts with the path (for nested routes)
     return location.pathname === path || location.pathname.startsWith(path + '/');
   };
-  const onBilling = isActive('/u/settings') && new URLSearchParams(location.search).get('tab') === 'billing';
-  const onSettings = isActive('/u/settings') && !onBilling;
+  // Plan & AI credits is a Settings tab, so Settings stays highlighted there too.
+  const onSettings = isActive('/u/settings');
   const settingsAllowed = !isServiceAccount || canAny([
     'engine_settings.read',
     'ai_settings.read',
@@ -145,18 +144,6 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
           >
             <Settings className="h-5 w-5 shrink-0" />
             {!compact && <span className="truncate text-sm font-extrabold text-ink">Settings</span>}
-          </button>
-        )}
-        {!isServiceAccount && (
-          <button
-            onClick={() => { navigate('/u/settings?tab=billing'); onCloseMobile?.(); }}
-            aria-current={onBilling ? 'page' : undefined}
-            title={compact ? 'Plan & AI credits' : undefined}
-            aria-label={compact ? 'Plan & AI credits' : undefined}
-            className={`min-h-[44px] rounded-xl border-[2.5px] text-left flex items-center gap-3 transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${compact ? 'mx-auto w-11 justify-center px-0 py-1' : 'w-full px-3 py-2'} ${onBilling ? 'bg-sun border-ink shadow' : 'border-transparent hover:bg-white hover:border-ink'}`}
-          >
-            <CreditCard className="h-5 w-5 shrink-0" />
-            {!compact && <span className="truncate text-sm font-extrabold text-ink">Plan & AI credits</span>}
           </button>
         )}
         {!isServiceAccount && (

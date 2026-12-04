@@ -15,7 +15,7 @@ import { Plus } from 'lucide-react';
 import { usePermissions } from '~/components/SessionProvider';
 
 // Your own profile lives at /u/account, opened from your avatar in the sidebar.
-const settingsTabs = ['engine', 'ai', 'team', 'api-keys', 'service-accounts', 'company', 'billing'] as const;
+const settingsTabs = ['billing', 'ai', 'team', 'api-keys', 'service-accounts', 'company', 'engine'] as const;
 type SettingsTab = typeof settingsTabs[number];
 
 export default function Settings() {
@@ -23,8 +23,11 @@ export default function Settings() {
   const [searchParams] = useSearchParams();
   const { can, canAny, isServiceAccount, loading: permsLoading } = usePermissions();
   const [user, setUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>('engine');
-  const [loading, setLoading] = useState(false);
+  // Opens on the first tab this user can see: Plan & AI credits for most people.
+  const [activeTab, setActiveTab] = useState<SettingsTab>('billing');
+  // Separate flags so one action's progress never shows on another tab's button.
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [companySaving, setCompanySaving] = useState(false);
   const [error, setError] = useState<{ message: string; details?: Array<{ field: string; message: string }> } | null>(null);
   const [success, setSuccess] = useState('');
   const [billingInfo, setBillingInfo] = useState<GetCurrentPlanResponse | null>(null);
@@ -32,13 +35,13 @@ export default function Settings() {
   const [upgrading, setUpgrading] = useState(false);
 
   const visibleTabs: Array<{ value: SettingsTab; label: string }> = [
-    ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
+    ...(!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Plan & AI credits' }] : []),
     ...(can('ai_settings.read') ? [{ value: 'ai' as const, label: 'AI' }] : []),
     ...(can('member.view') ? [{ value: 'team' as const, label: 'Team' }] : []),
     ...(can('apikey.read') ? [{ value: 'api-keys' as const, label: 'API keys' }] : []),
     ...(can('serviceaccount.read') ? [{ value: 'service-accounts' as const, label: 'Service accounts' }] : []),
     ...(!isServiceAccount && can('company.update') ? [{ value: 'company' as const, label: 'Company' }] : []),
-    ...(!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Plan & AI credits' }] : []),
+    ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
   ];
   const visibleTabValues = visibleTabs.map(t => t.value);
   const effectiveTab: SettingsTab | null =
@@ -52,6 +55,7 @@ export default function Settings() {
 
   // Company form
   const [companyForm, setCompanyForm] = useState({
+    company_name: '',
     industry: '',
     company_size: '',
     use_case: '',
@@ -109,6 +113,7 @@ export default function Settings() {
       if (response.company) {
         setUser((current: User | null) => current ? {...current, company_name: response.company.name} : current);
         setCompanyForm({
+          company_name: response.company.name || '',
           industry: response.company.industry || '',
           company_size: response.company.company_size || '',
           use_case: response.company.use_case || '',
@@ -137,6 +142,16 @@ export default function Settings() {
   };
 
   useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setBillingBusy(false);
+      setUpgrading(false);
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
+
+  useEffect(() => {
     if (!billingInfo?.pending_plan && billingInfo?.provisioning?.status !== 'pending' && billingInfo?.provisioning?.status !== 'reprovisioning') return;
     const timer = window.setInterval(() => {
       api.getBillingInfo().then(setBillingInfo).catch(() => undefined);
@@ -158,7 +173,7 @@ export default function Settings() {
   };
 
   const handleTopUp = async (amount: number) => {
-    setLoading(true);
+    setBillingBusy(true);
     setError(null);
     try {
       if (isNaN(amount) || amount <= 0) {
@@ -184,12 +199,12 @@ export default function Settings() {
           message: err.message || 'Failed to initiate checkout',
         });
       }
-      setLoading(false);
+      setBillingBusy(false);
     }
   };
 
   const handleUpdateMonthlyLimit = async (limitStr: string) => {
-    setLoading(true);
+    setBillingBusy(true);
     setError(null);
     setSuccess('');
     try {
@@ -217,13 +232,13 @@ export default function Settings() {
         });
       }
     } finally {
-      setLoading(false);
+      setBillingBusy(false);
     }
   };
 
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    setCompanySaving(true);
     setError(null);
     setSuccess('');
 
@@ -233,6 +248,7 @@ export default function Settings() {
         ...(activeTab === "company" ? companyForm : {industry:"",company_size:"",use_case:""}),
       });
       const updated = {...user, ...response.user};
+      if (activeTab === 'company' && companyForm.company_name.trim()) updated.company_name = companyForm.company_name.trim();
       api.setUser(updated);
       setUser(updated);
       setSuccess('Profile updated successfully!');
@@ -248,7 +264,7 @@ export default function Settings() {
         });
       }
     } finally {
-      setLoading(false);
+      setCompanySaving(false);
     }
   };
 
@@ -310,7 +326,7 @@ export default function Settings() {
           <BillingTab
             billingInfo={billingInfo}
             canManage={can('company.update')}
-            loading={loading}
+            loading={billingBusy}
             onTopUp={handleTopUp}
             onUpdateMonthlyLimit={handleUpdateMonthlyLimit}
             onUpgrade={handlePlanUpgrade}
@@ -324,7 +340,7 @@ export default function Settings() {
             user={user}
             companyForm={companyForm}
             setCompanyForm={setCompanyForm}
-            loading={loading}
+            loading={companySaving}
             onSubmit={handleProfileUpdate}
           />
         )}

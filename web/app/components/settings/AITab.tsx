@@ -229,6 +229,8 @@ export function AITab() {
   }
 
   const isCloudDefaultActive = settings?.source === 'config' && settings.auth === 'threadify_license';
+  // Credentials only apply to a custom gateway, including when the URL is being changed to one.
+  const usesThreadifyGateway = isCloudDefaultActive && baseURL.trim() === (settings?.base_url ?? '').trim();
   const hasCloudDefault = settings?.config_default.configured && settings.config_default.auth === 'threadify_license';
   const sourceBadge = isCloudDefaultActive
     ? { label: 'Threadify Cloud gateway', cls: 'bg-emerald-200 text-ink ring-2 ring-ink' }
@@ -370,6 +372,8 @@ export function AITab() {
                 </div>
               </div>
 
+              {/* The Threadify Cloud gateway authenticates with your license: no key or certificates to set. */}
+              {!usesThreadifyGateway && (<>
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <label htmlFor="ai-gateway-key" className="text-sm font-medium text-stone-800">
@@ -482,6 +486,7 @@ export function AITab() {
                   </div>
                 )}
               </div>
+              </>)}
 
               {settings.can_manage && (
                 <div className="flex flex-wrap items-center gap-3 pt-1">

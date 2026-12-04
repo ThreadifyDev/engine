@@ -20,7 +20,6 @@ export function BillingTab(props: BillingTabProps) {
   const wallet = billingInfo.credit_account;
   return <div className="space-y-6">
     <PlanPricing {...props} />
-    <RegistryAllowances billingInfo={billingInfo} />
     {wallet?.available && Number.isFinite(wallet.credit_balance_millicents)
       ? <CreditControls {...props} />
       : <section className="rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md">
@@ -99,18 +98,18 @@ function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTa
             {isCurrent && <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-white">Current</span>}
           </div>
           <p className="mt-2 text-lg font-extrabold text-ink">{offer.contact_sales ? 'Contact us' : price ? `${price} / month` : 'Price on request'}</p>
-          <dl className="mt-4 space-y-2 text-xs text-gray-700">
-            <div className="flex justify-between gap-3"><dt>Input bandwidth</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.input_bandwidth_bytes, true)}</dd></div>
-            <div className="flex justify-between gap-3"><dt>Output bandwidth</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.output_bandwidth_bytes, true)}</dd></div>
-            <div className="flex justify-between gap-3"><dt>Requests / second</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.input_requests_per_second)}</dd></div>
-            <div className="flex justify-between gap-3"><dt>Entity profiles</dt><dd className="font-bold">{formatPlanLimit(offer.entitlements.entity_profile_limit)}</dd></div>
-          </dl>
+          {/* The current plan shows this account's own limits, which can differ from the catalogue. */}
+          <PlanLimits limits={isCurrent ? billingInfo?.entitlements ?? offer.entitlements : offer.entitlements} />
           {offer.id === 'scale-up' && !isCurrent && canUpgrade &&
             <button type="button" onClick={() => setConfirming(true)} className="mt-5 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press">Upgrade to Scale-Up</button>}
         </div>;
       })}
     </div>}
-    {offers.length === 0 && <p className="mt-5 text-sm text-gray-600">Your current allowances are shown below. Plan pricing is temporarily unavailable.</p>}
+    {offers.length === 0 && <div className="mt-5 max-w-sm">
+      <p className="text-sm text-gray-600">Plan pricing is temporarily unavailable. Your current allowances:</p>
+      <PlanLimits limits={billingInfo?.entitlements} />
+    </div>}
+    <p className="mt-5 text-xs text-gray-500">Bandwidth allowances reset at the start of each UTC calendar month. Threads have no count or size quota; stored data is limited by your database capacity.</p>
     {!canUpgrade && current === 'dev' && <p className="mt-5 text-sm text-gray-600">{canManage ? planChangeMessage(billingInfo?.upgrade?.reason) : 'Ask a workspace administrator to upgrade this plan.'}</p>}
     {current === 'scale-up' && <p className="mt-5 text-sm text-gray-600">For higher limits or to scale down, contact our team. Self-service downgrades are unavailable.</p>}
     {contactURL &&
@@ -347,23 +346,13 @@ function formatPlanLimit(value: number | undefined, bytes = false): string {
   return `${value.toLocaleString()} bytes`;
 }
 
-// Registry values are display-only; plan changes are applied at the billing source.
-function RegistryAllowances({ billingInfo }: { billingInfo: GetCurrentPlanResponse }) {
-  const limits = billingInfo.entitlements;
-  const rows = [
-    ['Monthly input bandwidth', formatPlanLimit(limits?.input_bandwidth_bytes, true)],
-    ['Monthly output bandwidth', formatPlanLimit(limits?.output_bandwidth_bytes, true)],
-    ['Incoming requests per second', formatPlanLimit(limits?.input_requests_per_second)],
-    ['Entity profiles', formatPlanLimit(limits?.entity_profile_limit)],
-  ];
-  return (
-    <section className="w-full rounded-2xl border-[3px] border-ink bg-white p-8 shadow-md">
-      <h3 className="font-display text-2xl text-ink">Threadify plan</h3>
-      <p className="mt-2 text-sm text-gray-600">Your plan is managed in Fused Registry. These are your current allowances.</p>
-      <dl className="mt-6 divide-y divide-gray-100">
-        {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-6 py-3"><dt className="text-sm text-gray-600">{label}</dt><dd className="text-sm font-medium text-gray-900">{value}</dd></div>)}
-      </dl>
-      <p className="mt-6 text-sm text-gray-500">Threads have no count or individual size quota. Stored data is limited by your database capacity. Monthly bandwidth allowances reset at the start of each UTC calendar month.</p>
-    </section>
-  );
+type Limits = NonNullable<GetCurrentPlanResponse['entitlements']>;
+
+function PlanLimits({ limits }: { limits?: Limits }) {
+  return <dl className="mt-4 space-y-2 text-xs text-gray-700">
+    <div className="flex justify-between gap-3"><dt>Input bandwidth</dt><dd className="font-bold">{formatPlanLimit(limits?.input_bandwidth_bytes, true)}</dd></div>
+    <div className="flex justify-between gap-3"><dt>Output bandwidth</dt><dd className="font-bold">{formatPlanLimit(limits?.output_bandwidth_bytes, true)}</dd></div>
+    <div className="flex justify-between gap-3"><dt>Requests / second</dt><dd className="font-bold">{formatPlanLimit(limits?.input_requests_per_second)}</dd></div>
+    <div className="flex justify-between gap-3"><dt>Entity profiles</dt><dd className="font-bold">{formatPlanLimit(limits?.entity_profile_limit)}</dd></div>
+  </dl>;
 }

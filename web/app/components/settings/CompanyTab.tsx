@@ -3,16 +3,17 @@ import { User } from '~/lib/api';
 interface CompanyTabProps {
   user: User | null;
   companyForm: {
+    company_name: string;
     industry: string;
     company_size: string;
     use_case: string;
   };
-  setCompanyForm: (form: { industry: string; company_size: string; use_case: string }) => void;
+  setCompanyForm: (form: { company_name: string; industry: string; company_size: string; use_case: string }) => void;
   loading: boolean;
   onSubmit: (e: React.FormEvent) => void;
 }
 
-export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmit }: CompanyTabProps) {
+export function CompanyTab({ companyForm, setCompanyForm, loading, onSubmit }: CompanyTabProps) {
   return (
     <form key="company-tab" onSubmit={onSubmit} className="space-y-5">
       <div className="rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
@@ -20,18 +21,18 @@ export function CompanyTab({ user, companyForm, setCompanyForm, loading, onSubmi
 
         <div className="grid gap-5 md:grid-cols-2">
           <div>
-            <label className="mb-2 block text-sm font-medium text-stone-700">
+            <label htmlFor="company_name" className="mb-2 block text-sm font-medium text-stone-700">
               Company Name
             </label>
             <input
+              id="company_name"
               type="text"
-              value={user?.company_name || ''}
-              disabled
-              className="w-full cursor-not-allowed rounded-lg border-2 border-ink bg-stone-50 px-4 py-3 text-sm text-stone-500"
+              required
+              maxLength={100}
+              value={companyForm.company_name}
+              onChange={(e) => setCompanyForm({ ...companyForm, company_name: e.target.value })}
+              className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
             />
-            <p className="text-sm text-gray-600 mt-1">
-              Company name cannot be changed
-            </p>
           </div>
 
           <div>

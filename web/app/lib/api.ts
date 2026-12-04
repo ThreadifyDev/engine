@@ -378,6 +378,7 @@ class ApiClient {
     industry: string;
     company_size: string;
     use_case: string;
+    company_name?: string;
     thread_retention_days?: number;
   }): Promise<{ message: string; user: User }> {
     return this.request('/user/profile', {

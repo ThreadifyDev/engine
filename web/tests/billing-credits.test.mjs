@@ -33,8 +33,10 @@ test('Registry AI wallets display the actual balance and reuse credit controls a
   assert.match(html, /review the payment in checkout/);
   assert.doesNotMatch(html, /No AI credits remaining|Monthly AI spending limit reached/);
   assert.match(html, /Save Limit/);
-  assert.match(html, /Threadify plan/);
-  assert.match(html, /Monthly input bandwidth/);
+  // Allowances appear once, in the subscription card; there is no separate plan card.
+  assert.match(html, /Your subscription/);
+  assert.match(html, /Input bandwidth/);
+  assert.doesNotMatch(html, /Threadify plan|Fused Registry/);
   assert.doesNotMatch(html, /Auto-Topup Status|Billing Cycle/);
 });
 
@@ -64,7 +66,7 @@ test('missing or unavailable wallets do not fabricate a zero balance and still o
   for (const creditAccount of [undefined, null, { ...wallet, available: false }, { available: true }]) {
     const html = render({ ...props, billingInfo: plan(creditAccount) });
     assert.match(html, /AI credit balance is unavailable/);
-    assert.match(html, /Threadify plan/);
+    assert.match(html, /Your subscription/);
     assert.match(html, /Buy \$10 in AI credits/);
     assert.doesNotMatch(html, /Save Limit|\$0\.00|No AI credits remaining/);
   }
@@ -75,6 +77,22 @@ test('billing readers see their balance without actions that require company.upd
   assert.match(html, /\$12\.34567/);
   assert.match(html, /Ask a workspace administrator/);
   assert.doesNotMatch(html, /Buy \$|Save Limit/);
+});
+
+test('the current plan card shows the account limits, other plans the catalogue', () => {
+  const html = render({ ...props, billingInfo: { ...plan(wallet), subscription_plan: 'dev', plans: offers } });
+  const dev = html.slice(html.indexOf('>Dev<'), html.indexOf('>Scale-Up<'));
+  assert.match(dev, /1 GiB/); // the account's own input bandwidth, not the Dev catalogue's 10 GiB
+  assert.doesNotMatch(dev, /10 GiB/);
+  assert.match(html.slice(html.indexOf('>Scale-Up<')), /100 GiB/);
+  assert.match(html, /reset at the start of each UTC calendar month/);
+});
+
+test('without plan pricing the subscription card still lists current allowances', () => {
+  const html = render({ ...props, billingInfo: plan(wallet) });
+  assert.match(html, /Plan pricing is temporarily unavailable/);
+  assert.match(html, /Input bandwidth/);
+  assert.match(html, /Unlimited/); // entity profiles -1
 });
 
 test('legacy billing still reads its balance field', () => {
