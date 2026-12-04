@@ -17,7 +17,7 @@ environment["THREADIFY_OTLP_API_KEY"] = credentials["api_key"]
 environment["THREADIFY_OTLP_ENDPOINT"] = credentials["engine_url"] + "/v1/traces"
 environment["SUPPORT_DATABASE_PATH"] = str(state / "support.sqlite3")
 # No Threadify tool credential or execution endpoint is used by this agent.
-for name in ("THREADIFY_API_KEY", "THREADIFY_GRAPHQL_URL", "THREADIFY_WS_URL"):
+for name in ("THREADIFY_API_KEY", "THREADIFY_GRAPHQL_URL", "THREADIFY_ENGINE_URL"):
     environment.pop(name, None)
 # OllamaModel uses the native /api/chat route, not the OpenAI-compatible /v1 API.
 if environment.get("OLLAMA_BASE_URL"):
