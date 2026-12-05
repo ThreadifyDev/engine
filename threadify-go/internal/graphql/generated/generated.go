@@ -162,11 +162,16 @@ type ComplexityRoot struct {
 	}
 
 	HashChainStatus struct {
-		BrokenAt       func(childComplexity int) int
-		Error          func(childComplexity int) int
-		LastVerifiedAt func(childComplexity int) int
-		TotalEvents    func(childComplexity int) int
-		Verified       func(childComplexity int) int
+		Algorithm         func(childComplexity int) int
+		BrokenAt          func(childComplexity int) int
+		Error             func(childComplexity int) int
+		KeyID             func(childComplexity int) int
+		LastVerifiedAt    func(childComplexity int) int
+		Seal              func(childComplexity int) int
+		SealedAt          func(childComplexity int) int
+		SignatureVerified func(childComplexity int) int
+		TotalEvents       func(childComplexity int) int
+		Verified          func(childComplexity int) int
 	}
 
 	Mutation struct {
@@ -803,6 +808,9 @@ type HashChainStatusResolver interface {
 	LastVerifiedAt(ctx context.Context, obj *domain.HashChainStatus) (string, error)
 
 	BrokenAt(ctx context.Context, obj *domain.HashChainStatus) (*string, error)
+
+	SealedAt(ctx context.Context, obj *domain.HashChainStatus) (*string, error)
+	Seal(ctx context.Context, obj *domain.HashChainStatus) (scalars.JSON, error)
 }
 type MutationResolver interface {
 	RecordLLMUsage(ctx context.Context, tokens int) (bool, error)
@@ -1430,6 +1438,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.GraphNode.Type(childComplexity), true
 
+	case "HashChainStatus.algorithm":
+		if e.ComplexityRoot.HashChainStatus.Algorithm == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HashChainStatus.Algorithm(childComplexity), true
 	case "HashChainStatus.brokenAt":
 		if e.ComplexityRoot.HashChainStatus.BrokenAt == nil {
 			break
@@ -1442,12 +1456,36 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.HashChainStatus.Error(childComplexity), true
+	case "HashChainStatus.keyId":
+		if e.ComplexityRoot.HashChainStatus.KeyID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HashChainStatus.KeyID(childComplexity), true
 	case "HashChainStatus.lastVerifiedAt":
 		if e.ComplexityRoot.HashChainStatus.LastVerifiedAt == nil {
 			break
 		}
 
 		return e.ComplexityRoot.HashChainStatus.LastVerifiedAt(childComplexity), true
+	case "HashChainStatus.seal":
+		if e.ComplexityRoot.HashChainStatus.Seal == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HashChainStatus.Seal(childComplexity), true
+	case "HashChainStatus.sealedAt":
+		if e.ComplexityRoot.HashChainStatus.SealedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HashChainStatus.SealedAt(childComplexity), true
+	case "HashChainStatus.signatureVerified":
+		if e.ComplexityRoot.HashChainStatus.SignatureVerified == nil {
+			break
+		}
+
+		return e.ComplexityRoot.HashChainStatus.SignatureVerified(childComplexity), true
 	case "HashChainStatus.totalEvents":
 		if e.ComplexityRoot.HashChainStatus.TotalEvents == nil {
 			break
@@ -4558,7 +4596,7 @@ type Thread {
   companyId: String!
   status: String!
   createdBy: String
-  # HMAC hash of the last activity event in the thread's hash chain (for cryptographic integrity verification)
+  # SHA3-256 hash of the last activity event in the thread's hash chain (for cryptographic integrity verification)
   lastHash: String
   refs: JSON
   startedAt: String
@@ -4601,6 +4639,11 @@ type HashChainStatus {
   totalEvents: Int!
   brokenAt: String
   error: String
+  algorithm: String
+  keyId: String
+  signatureVerified: Boolean!
+  sealedAt: String
+  seal: JSON
 }
 
 type ContractGraph {
@@ -9232,6 +9275,151 @@ func (ec *executionContext) fieldContext_HashChainStatus_error(_ context.Context
 	return fc, nil
 }
 
+func (ec *executionContext) _HashChainStatus_algorithm(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_HashChainStatus_algorithm,
+		func(ctx context.Context) (any, error) {
+			return obj.Algorithm, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_HashChainStatus_algorithm(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "HashChainStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _HashChainStatus_keyId(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_HashChainStatus_keyId,
+		func(ctx context.Context) (any, error) {
+			return obj.KeyID, nil
+		},
+		nil,
+		ec.marshalOString2string,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_HashChainStatus_keyId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "HashChainStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _HashChainStatus_signatureVerified(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_HashChainStatus_signatureVerified,
+		func(ctx context.Context) (any, error) {
+			return obj.SignatureVerified, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_HashChainStatus_signatureVerified(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "HashChainStatus",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _HashChainStatus_sealedAt(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_HashChainStatus_sealedAt,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.HashChainStatus().SealedAt(ctx, obj)
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_HashChainStatus_sealedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "HashChainStatus",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _HashChainStatus_seal(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_HashChainStatus_seal,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.HashChainStatus().Seal(ctx, obj)
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_HashChainStatus_seal(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "HashChainStatus",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Mutation_recordLLMUsage(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -12047,7 +12235,6 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		ec.fieldContext_Query_threads,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			// JSON is an interface-backed scalar: omitted optional values are nil.
 			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"], fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
@@ -12380,7 +12567,6 @@ func (ec *executionContext) _Query_can(ctx context.Context, field graphql.Collec
 		ec.fieldContext_Query_can,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			// JSON is an interface-backed scalar: omitted optional values are nil.
 			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"])
 		},
 		nil,
@@ -12766,6 +12952,16 @@ func (ec *executionContext) fieldContext_Query_verifyThreadIntegrity(ctx context
 				return ec.fieldContext_HashChainStatus_brokenAt(ctx, field)
 			case "error":
 				return ec.fieldContext_HashChainStatus_error(ctx, field)
+			case "algorithm":
+				return ec.fieldContext_HashChainStatus_algorithm(ctx, field)
+			case "keyId":
+				return ec.fieldContext_HashChainStatus_keyId(ctx, field)
+			case "signatureVerified":
+				return ec.fieldContext_HashChainStatus_signatureVerified(ctx, field)
+			case "sealedAt":
+				return ec.fieldContext_HashChainStatus_sealedAt(ctx, field)
+			case "seal":
+				return ec.fieldContext_HashChainStatus_seal(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type HashChainStatus", field.Name)
 		},
@@ -22940,6 +23136,16 @@ func (ec *executionContext) fieldContext_Thread_hashChainStatus(_ context.Contex
 				return ec.fieldContext_HashChainStatus_brokenAt(ctx, field)
 			case "error":
 				return ec.fieldContext_HashChainStatus_error(ctx, field)
+			case "algorithm":
+				return ec.fieldContext_HashChainStatus_algorithm(ctx, field)
+			case "keyId":
+				return ec.fieldContext_HashChainStatus_keyId(ctx, field)
+			case "signatureVerified":
+				return ec.fieldContext_HashChainStatus_signatureVerified(ctx, field)
+			case "sealedAt":
+				return ec.fieldContext_HashChainStatus_sealedAt(ctx, field)
+			case "seal":
+				return ec.fieldContext_HashChainStatus_seal(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type HashChainStatus", field.Name)
 		},
@@ -27146,6 +27352,81 @@ func (ec *executionContext) _HashChainStatus(ctx context.Context, sel ast.Select
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "error":
 			out.Values[i] = ec._HashChainStatus_error(ctx, field, obj)
+		case "algorithm":
+			out.Values[i] = ec._HashChainStatus_algorithm(ctx, field, obj)
+		case "keyId":
+			out.Values[i] = ec._HashChainStatus_keyId(ctx, field, obj)
+		case "signatureVerified":
+			out.Values[i] = ec._HashChainStatus_signatureVerified(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "sealedAt":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HashChainStatus_sealedAt(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "seal":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._HashChainStatus_seal(ctx, field, obj)
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}

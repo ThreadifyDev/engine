@@ -66,6 +66,7 @@ export default function Settings() {
   const [billingInfo, setBillingInfo] = useState<GetCurrentPlanResponse | null>(null);
   const [billingError, setBillingError] = useState('');
   const [upgrading, setUpgrading] = useState(false);
+  const [cancelingPlan, setCancelingPlan] = useState(false);
 
   const effectiveTab: SettingsTab | null =
     visibleTabValues.includes(activeTab) ? activeTab : (visibleTabValues[0] ?? null);
@@ -187,6 +188,7 @@ export default function Settings() {
       if (!event.persisted) return;
       setBillingBusy(false);
       setUpgrading(false);
+      setCancelingPlan(false);
     };
     window.addEventListener('pageshow', restored);
     return () => window.removeEventListener('pageshow', restored);
@@ -210,6 +212,35 @@ export default function Settings() {
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : 'Could not start plan upgrade.' });
       setUpgrading(false);
+    }
+  };
+
+  const handlePlanCancel = async () => {
+    setCancelingPlan(true);
+    setError(null);
+    setSuccess('');
+    try {
+      const result = await api.cancelPlan();
+      await loadBillingInfo();
+      setBillingInfo(current => {
+        if (!current || current.cancellation || current.pending_change === 'canceling' || current.status === 'canceled') {
+          return current;
+        }
+        return {
+          ...current,
+          cancellation: {
+            status: (result.status as 'scheduled' | 'canceling' | 'canceled') || 'scheduled',
+            effective_at: result.effective_at ?? current.access_until ?? null,
+            instance_deletion_at: result.instance_deletion_at ?? null,
+            deletion_grace_days: result.deletion_grace_days ?? 1,
+          },
+        };
+      });
+      setSuccess('Your plan cancellation is scheduled. You keep access until the end of your current billing period, after which your hosted instance will be deleted.');
+    } catch (err) {
+      setError({ message: err instanceof Error ? err.message : 'Could not cancel plan.' });
+    } finally {
+      setCancelingPlan(false);
     }
   };
 
@@ -372,7 +403,9 @@ export default function Settings() {
             onTopUp={handleTopUp}
             onUpdateMonthlyLimit={handleUpdateMonthlyLimit}
             onUpgrade={handlePlanUpgrade}
+            onCancelPlan={handlePlanCancel}
             upgrading={upgrading}
+            canceling={cancelingPlan}
           />
           </>
         )}

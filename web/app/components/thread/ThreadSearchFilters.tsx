@@ -348,6 +348,7 @@ export default function ThreadSearchFilters({
               <option value="">All Statuses</option>
               {includeActiveStatus && <option value="active">Active</option>}
               <option value="completed">Completed</option>
+              <option value="closed">Closed</option>
               <option value="failed">Failed</option>
               <option value="cancelled">Cancelled</option>
             </select>

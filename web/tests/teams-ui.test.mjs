@@ -139,7 +139,8 @@ test('TeamSelect filters deleted and excluded teams and supports all-option and 
     onChange: () => {},
   });
   assert.ok(slugHtml.includes('value="payments"'));
-  assert.ok(slugHtml.includes('Default (Default)'));
+  assert.ok(slugHtml.includes('>Default</option>'));
+  assert.ok(!slugHtml.includes('(Default)'));
 });
 
 test('MoveToTeamModal excludes currentTeamId, explains moving past threads in plain words, and disables submit without valid destination', () => {

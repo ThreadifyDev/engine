@@ -27,10 +27,13 @@ func (r nullableOwnerThreadRow) Scan(dest ...any) error {
 	*(dest[6].(*string)) = "company-1"
 	*(dest[7].(**string)) = nil
 	*(dest[8].(**string)) = nil
-	*(dest[9].(*time.Time)) = time.Unix(1, 0)
-	*(dest[10].(*time.Time)) = time.Unix(2, 0)
-	*(dest[11].(**time.Time)) = nil
-	*(dest[12].(*[]string)) = []string{}
+	*(dest[9].(*string)) = ""
+	*(dest[10].(*int)) = 0
+	*(dest[11].(*[]byte)) = nil
+	*(dest[12].(*time.Time)) = time.Unix(1, 0)
+	*(dest[13].(*time.Time)) = time.Unix(2, 0)
+	*(dest[14].(**time.Time)) = nil
+	*(dest[15].(*[]string)) = []string{}
 	return nil
 }
 

@@ -84,7 +84,7 @@ func TestGraphQL_VerifyThreadIntegrity_ResponseStructure(t *testing.T) {
 	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($threadId: String!) { verifyThreadIntegrity(threadId: $threadId) { verified lastVerifiedAt totalEvents brokenAt error } }",
+		Query: "query($threadId: String!) { verifyThreadIntegrity(threadId: $threadId) { verified lastVerifiedAt totalEvents brokenAt error algorithm keyId signatureVerified sealedAt seal } }",
 		Variables: map[string]interface{}{
 			"threadId": threadID,
 		},
@@ -95,7 +95,7 @@ func TestGraphQL_VerifyThreadIntegrity_ResponseStructure(t *testing.T) {
 	require.True(t, ok)
 
 	// Check all expected fields are present
-	expectedFields := []string{"verified", "lastVerifiedAt", "totalEvents", "brokenAt", "error"}
+	expectedFields := []string{"verified", "lastVerifiedAt", "totalEvents", "brokenAt", "error", "algorithm", "keyId", "signatureVerified", "sealedAt", "seal"}
 	for _, field := range expectedFields {
 		require.Contains(t, result, field)
 	}

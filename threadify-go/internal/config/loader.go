@@ -89,9 +89,10 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	cfg.JWKS.Audience = expandEnv(cfg.JWKS.Audience)
 	cfg.JWKS.Issuer = expandEnv(cfg.JWKS.Issuer)
 
-	// Expand environment variables for hash chain secrets
-	for key, secret := range cfg.Security.HashChainSecrets {
-		cfg.Security.HashChainSecrets[key] = expandEnv(secret)
+	// Expand environment variable for optional signing master key
+	cfg.Security.SigningMasterKey = strings.TrimSpace(expandEnv(cfg.Security.SigningMasterKey))
+	if cfg.Security.SigningMasterKey == "" {
+		cfg.Security.SigningMasterKey = strings.TrimSpace(os.Getenv("THREADIFY_SIGNING_MASTER_KEY"))
 	}
 
 	cfg.Archiver.Retry.InitialBackoff = time.Duration(cfg.Archiver.Retry.InitialBackoffMs) * time.Millisecond
@@ -144,6 +145,7 @@ func setRuntimeDefaults(v *viper.Viper) {
 		{"postgres.url", "POSTGRES_URL"},
 		{"postgres.max_connections", "POSTGRES_MAX_CONNECTIONS"},
 		{"postgres.max_idle_connections", "POSTGRES_MAX_IDLE_CONNECTIONS"},
+		{"security.signing_master_key", "THREADIFY_SIGNING_MASTER_KEY"},
 	} {
 		v.MustBindEnv(binding[0], binding[1])
 	}

@@ -98,7 +98,6 @@ func TestPostgresMultiEngineParity(t *testing.T) {
 			"nats.url":                                      broker.ClientURL(),
 			"jwks.url":                                      "http://127.0.0.1:1/unused-jwks",
 			"supabase.url":                                  "",
-			"security.hash_chain_secrets.v1":                "parity-hash-chain-secret",
 			"jwt.secret":                                    "parity-jwt-secret-key-32-bytes-min",
 			"jwt.issuer":                                    "threadify-parity",
 			"rate_limit.ip_rate_limit_enabled":              false,

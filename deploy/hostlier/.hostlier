@@ -34,7 +34,8 @@ env:
   # THREADIFY_CLASSIFIER_AUTH: threadify_license
 secrets:
   THREADIFY_LICENSE_KEY: secret://threadify-license-key
-  HASH_CHAIN_SECRET_V1: secret://threadify-hash-chain-v1
+  # Optional: encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in Postgres.
+  # THREADIFY_SIGNING_MASTER_KEY: secret://threadify-signing-master-key
 volumes:
   data:
     mount: /data

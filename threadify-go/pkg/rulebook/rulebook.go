@@ -179,15 +179,25 @@ type Input struct {
 	PrivateKeys []string `json:"-"`
 }
 
-// Verdict is one rule's result.
-type Verdict struct {
-	Rule           string `json:"rule"`
-	Outcome        string `json:"outcome"`
-	Severity       string `json:"severity"`
-	Message        string `json:"message,omitempty"`
-	Evidence       any    `json:"evidence,omitempty"`
+// CloseThreadAction requests closing the thread when a rule check finishes.
+type CloseThreadAction struct {
+	Status         string `json:"status"`
+	Reason         string `json:"reason,omitempty"`
+	Rule           string `json:"rule,omitempty"`
 	SourceRulebook string `json:"sourceRulebook,omitempty"`
 	SourceVersion  int    `json:"sourceVersion,omitempty"`
+}
+
+// Verdict is one rule's result.
+type Verdict struct {
+	Rule           string             `json:"rule"`
+	Outcome        string             `json:"outcome"`
+	Severity       string             `json:"severity"`
+	Message        string             `json:"message,omitempty"`
+	Evidence       any                `json:"evidence,omitempty"`
+	CloseThread    *CloseThreadAction `json:"closeThread,omitempty"`
+	SourceRulebook string             `json:"sourceRulebook,omitempty"`
+	SourceVersion  int                `json:"sourceVersion,omitempty"`
 }
 
 // Result is the outcome of one evaluation.
@@ -196,15 +206,28 @@ type Result struct {
 	// Decision is set for TriggerBefore: deny if any rule denied, error if a
 	// rule failed to run and none denied, otherwise allow.
 	Decision string
+	// CloseThread is set when any rule called ctx.closeThread(...) during
+	// TriggerStep or TriggerAfter evaluation (first rule wins).
+	CloseThread *CloseThreadAction
 }
 
 // Rulebook is compiled rulebook code, safe to evaluate from many goroutines.
 type Rulebook struct {
-	Name     string
-	Rules    []Rule
-	Imports  []ImportRef
-	bytecode []byte
-	limits   Limits
+	Name          string
+	Rules         []Rule
+	Imports       []ImportRef
+	MaxDuration   string
+	MaxDurationMs int64
+	bytecode      []byte
+	limits        Limits
+}
+
+// MaxDurationValue returns the parsed rulebook thread maxDuration, or 0 if unset.
+func (rb *Rulebook) MaxDurationValue() time.Duration {
+	if rb == nil || rb.MaxDurationMs <= 0 {
+		return 0
+	}
+	return time.Duration(rb.MaxDurationMs) * time.Millisecond
 }
 
 // VersionedRulebook pairs a compiled rulebook with its version (0 for local/unsynced).
@@ -249,6 +272,15 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		for _, v := range res.Verdicts {
 			v.SourceRulebook = m.Rulebook.Name
 			v.SourceVersion = m.Version
+			if v.CloseThread != nil {
+				v.CloseThread.Rule = v.Rule
+				v.CloseThread.SourceRulebook = m.Rulebook.Name
+				v.CloseThread.SourceVersion = m.Version
+				if combined.CloseThread == nil {
+					cp := *v.CloseThread
+					combined.CloseThread = &cp
+				}
+			}
 			combined.Verdicts = append(combined.Verdicts, v)
 		}
 	}
@@ -334,19 +366,23 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 	}
 	var described struct {
-		Name    string      `json:"name"`
-		Rules   []Rule      `json:"rules"`
-		Imports []ImportRef `json:"imports"`
+		Name          string      `json:"name"`
+		Rules         []Rule      `json:"rules"`
+		Imports       []ImportRef `json:"imports"`
+		MaxDuration   string      `json:"maxDuration"`
+		MaxDurationMs int64       `json:"maxDurationMs"`
 	}
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 	}
 	return &Rulebook{
-		Name:     described.Name,
-		Rules:    described.Rules,
-		Imports:  described.Imports,
-		bytecode: bytecode,
-		limits:   limits,
+		Name:          described.Name,
+		Rules:         described.Rules,
+		Imports:       described.Imports,
+		MaxDuration:   described.MaxDuration,
+		MaxDurationMs: described.MaxDurationMs,
+		bytecode:      bytecode,
+		limits:        limits,
 	}, nil
 }
 
@@ -397,7 +433,16 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		result.Verdicts = append(result.Verdicts, rb.runRule(vm, i))
+		v := rb.runRule(vm, i)
+		if v.CloseThread != nil {
+			v.CloseThread.Rule = v.Rule
+			v.CloseThread.SourceRulebook = rb.Name
+			if result.CloseThread == nil {
+				cp := *v.CloseThread
+				result.CloseThread = &cp
+			}
+		}
+		result.Verdicts = append(result.Verdicts, v)
 	}
 	scrubPrivate(result.Verdicts, in, *loadedRelated)
 	if in.Trigger == TriggerBefore {

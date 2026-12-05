@@ -62,7 +62,6 @@ func standaloneDirectory(t *testing.T) string {
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pg.ConnectionString,
 		"runtime_mode": "combined", "nats.mode": "embedded", "nats.store_dir": filepath.Join(dir, "jetstream"),
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
-		"security.hash_chain_secrets.v1":   "isolated-e2e-fixture-secret",
 		"rate_limit.ip_rate_limit_enabled": false,
 	} {
 		v.Set(key, value)

@@ -75,6 +75,7 @@ func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := testSnapshot()
+	s.WorkspaceName = "Acme Logistics Workspace"
 	r := &Runtime{cfg: Config{CompanyID: "company", InstallationID: newID()}, accountID: s.AccountID, pool: pool, snapshot: s, verified: time.Now()}
 	if err := r.initializeStore(ctx); err != nil {
 		t.Fatalf("first initializeStore failed: %v", err)
@@ -82,6 +83,10 @@ func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
 	firstID, err := teams.DefaultID(ctx, pool, "company")
 	if err != nil || firstID == "" {
 		t.Fatalf("expected default team after initializeStore: id=%q err=%v", firstID, err)
+	}
+	defaultTeam, err := teams.Get(ctx, pool, "company", firstID, false)
+	if err != nil || defaultTeam.Name != "Acme Logistics" || defaultTeam.Slug != "default" {
+		t.Fatalf("expected default team named after company: got %+v err=%v", defaultTeam, err)
 	}
 	if err := r.initializeStore(ctx); err != nil {
 		t.Fatalf("second initializeStore failed: %v", err)

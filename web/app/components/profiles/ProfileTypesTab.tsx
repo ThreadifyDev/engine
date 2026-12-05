@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { EntityProfileType } from '~/lib/api';
-import { Database, Trash2, ArrowRight, ArrowRightLeft, Settings, Terminal } from 'lucide-react';
+import { Trash2, ArrowRight, ArrowRightLeft, Settings } from 'lucide-react';
 import { api } from '~/lib/api';
 import { formatTeamError } from '~/lib/team-errors';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { useSession } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
 import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
+import { GuideDisclosure } from '~/components/GettingStartedGuide';
+import ProfileCliGuide from './ProfileCliGuide';
+import ProfileGettingStarted from './ProfileGettingStarted';
 
 interface ProfileTypesTabProps {
   profileTypes: EntityProfileType[];
@@ -60,15 +63,6 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{profileTypes.length}</span></h2>
           <p className="mt-1 text-sm text-stone-500">Define the entities and metrics tracked across your threads.</p>
         </div>
-        <div className="flex items-start gap-2.5 rounded-xl border-2 border-ink bg-cream px-4 py-2.5 text-xs text-stone-700">
-          <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
-          <p className="leading-5">
-            Profile types are managed as code in your repo. Scaffold with{' '}
-            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">threadify profile init</code>{' '}
-            and upload changes with{' '}
-            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">threadify profile sync</code>.
-          </p>
-        </div>
       </div>
 
       {/* Content */}
@@ -83,18 +77,7 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
             {error}
           </div>
         ) : profileTypes.length === 0 ? (
-          <div className="flex flex-col items-center p-12 text-center">
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm">
-              <Database className="h-7 w-7 text-ink" strokeWidth={2.2} />
-            </div>
-            <h3 className="font-display mb-2 text-xl text-ink">No profile types yet</h3>
-            <p className="mx-auto mb-4 max-w-md text-sm text-stone-500">
-              Define a profile type in your repo to start tracking entity metrics (like customers, couriers, or vendors) across your threads.
-            </p>
-            <p className="rounded-lg border-2 border-ink bg-cream px-4 py-2 font-mono text-xs text-ink">
-              threadify profile init &lt;name&gt; &amp;&amp; threadify profile sync
-            </p>
-          </div>
+          <ProfileGettingStarted />
         ) : (
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
             {profileTypes.map((pt) => {
@@ -184,6 +167,12 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           </div>
         )}
       </div>
+
+      {!isLoading && !error && profileTypes.length > 0 && (
+        <GuideDisclosure openLabel="Create a profile type with the CLI" closeLabel="Hide CLI guide">
+          <ProfileCliGuide />
+        </GuideDisclosure>
+      )}
 
       {/* Move to Team Modal */}
       <MoveToTeamModal

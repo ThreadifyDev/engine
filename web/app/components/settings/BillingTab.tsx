@@ -7,9 +7,11 @@ interface BillingTabProps {
   canManage: boolean;
   loading: boolean;
   upgrading: boolean;
+  canceling?: boolean;
   onTopUp: (amount: number) => void;
   onUpdateMonthlyLimit: (limit: string) => void;
   onUpgrade: () => void;
+  onCancelPlan?: () => void;
 }
 
 export function BillingTab(props: BillingTabProps) {
@@ -56,19 +58,56 @@ function planChangeMessage(reason?: string): string {
   }
 }
 
-function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTabProps) {
+function cancelReasonMessage(reason?: string): string {
+  switch (reason) {
+    case 'already_canceling': return 'Your plan cancellation is already scheduled.';
+    case 'provisioning_busy': return 'Wait for the current hosted Engine change to finish before canceling your plan.';
+    case 'not_hosted': return 'Self-hosted plan changes are handled with our team.';
+    case 'subscription_inactive': return 'There is no active subscription to cancel.';
+    case 'billing_unavailable': return 'Online plan cancellation is temporarily unavailable.';
+    case 'contact_required': return 'Contact us to cancel this plan.';
+    default: return 'Online cancellation is unavailable for this account. Contact us for help.';
+  }
+}
+
+function formatUtcDate(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+function PlanPricing({ billingInfo, canManage, upgrading, canceling = false, onUpgrade, onCancelPlan }: BillingTabProps) {
   const [confirming, setConfirming] = useState(false);
   const [reprovisionAcknowledged, setReprovisionAcknowledged] = useState(false);
   const [downgradeAcknowledged, setDowngradeAcknowledged] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [deletionAcknowledged, setDeletionAcknowledged] = useState(false);
   const current = billingInfo?.subscription_plan;
   const offers = billingInfo?.plans ?? [];
   const currentOffer = offers.find(offer => offer.id === current);
   const contactURL = safeContactURL(billingInfo?.contact_url);
-  const canUpgrade = canManage && billingInfo?.upgrade?.available === true && billingInfo.upgrade.target_plan === 'scale-up';
   const provisioning = billingInfo?.provisioning;
   const changing = provisioning?.status === 'pending' || provisioning?.status === 'reprovisioning';
   const awaitingPayment = billingInfo?.pending_change === 'awaiting_payment' && !changing;
   const scheduledChange = billingInfo?.pending_change === 'scheduled' && !changing;
+  const cancellation = billingInfo?.cancellation;
+  const isCanceling = Boolean(cancellation && ['scheduled', 'canceling', 'canceled'].includes(cancellation.status ?? ''))
+    || billingInfo?.pending_change === 'canceling'
+    || billingInfo?.status === 'canceled';
+  const canUpgrade = canManage && !isCanceling && billingInfo?.upgrade?.available === true && billingInfo.upgrade.target_plan === 'scale-up';
+  const canCancel = Boolean(onCancelPlan) && canManage && !isCanceling && (
+    billingInfo?.cancel?.available === true
+    || (billingInfo?.cancel === undefined && billingInfo?.hosted_threadify === true && !changing && !awaitingPayment && ['active', 'past_due', 'trialing'].includes(billingInfo?.status ?? ''))
+  );
+  const periodEndDate = formatUtcDate(cancellation?.effective_at ?? billingInfo?.change_at ?? billingInfo?.access_until);
+  const currentPeriodEndDate = formatUtcDate(billingInfo?.access_until);
+  const deletionDate = formatUtcDate(cancellation?.instance_deletion_at);
+  const cancellationMessage = periodEndDate
+    ? `Your subscription is scheduled to end on ${periodEndDate}. You keep access until then, and your hosted instance and its data will be permanently deleted ${deletionDate ? `by ${deletionDate}` : 'within 1 day after your billing period ends'}.`
+    : deletionDate
+      ? `Your subscription has been canceled. Your hosted instance and its data will be permanently deleted by ${deletionDate}.`
+      : 'Your subscription is scheduled for cancellation. You keep access until the end of your current billing period, after which your hosted instance and its data will be permanently deleted within 1 day.';
 
   return <section className="rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-8" aria-labelledby="subscription-heading">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -79,8 +118,9 @@ function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTa
       </div>
       {billingInfo?.status && <span className="rounded-full border-2 border-ink bg-cream px-3 py-1 text-xs font-bold capitalize text-ink">{billingInfo.status.replaceAll('_', ' ')}</span>}
     </div>
+    {isCanceling && <Alert type="warning" className="mt-5" message={cancellationMessage} />}
     {awaitingPayment && <Alert type="info" className="mt-5" message="Your plan checkout is pending. Your current plan stays in effect until payment is confirmed." />}
-    {scheduledChange && <Alert type="info" className="mt-5" message="A plan change is scheduled. Your current plan stays in effect until that change takes effect." />}
+    {scheduledChange && !isCanceling && <Alert type="info" className="mt-5" message="A plan change is scheduled. Your current plan stays in effect until that change takes effect." />}
     {changing && <Alert type="info" className="mt-5" message={provisioning?.status === 'pending'
       ? 'Your upgraded subscription is active. The hosted Engine is waiting to be reprovisioned.'
       : 'Your upgraded plan is being applied to the hosted Engine. This page refreshes until the new capacity is ready.'} />}
@@ -101,7 +141,7 @@ function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTa
           {/* The current plan shows this account's own limits, which can differ from the catalogue. */}
           <PlanLimits limits={isCurrent ? billingInfo?.entitlements ?? offer.entitlements : offer.entitlements} />
           {offer.id === 'scale-up' && !isCurrent && canUpgrade &&
-            <button type="button" onClick={() => setConfirming(true)} className="mt-5 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press">Upgrade to Scale-Up</button>}
+            <button type="button" onClick={() => { setConfirming(true); setConfirmingCancel(false); }} className="mt-5 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press">Upgrade to Scale-Up</button>}
         </div>;
       })}
     </div>}
@@ -110,10 +150,21 @@ function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTa
       <PlanLimits limits={billingInfo?.entitlements} />
     </div>}
     <p className="mt-5 text-xs text-gray-500">Bandwidth allowances reset at the start of each UTC calendar month. Threads have no count or size quota; stored data is limited by your database capacity.</p>
-    {!canUpgrade && current === 'dev' && <p className="mt-5 text-sm text-gray-600">{canManage ? planChangeMessage(billingInfo?.upgrade?.reason) : 'Ask a workspace administrator to upgrade this plan.'}</p>}
-    {current === 'scale-up' && <p className="mt-5 text-sm text-gray-600">For higher limits or to scale down, contact our team. Self-service downgrades are unavailable.</p>}
-    {contactURL &&
-      <a href={contactURL} className="mt-4 inline-flex rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-cream">Contact us about your plan</a>}
+    {!canUpgrade && !isCanceling && current === 'dev' && <p className="mt-5 text-sm text-gray-600">{canManage ? planChangeMessage(billingInfo?.upgrade?.reason) : 'Ask a workspace administrator to upgrade this plan.'}</p>}
+    {current === 'scale-up' && !isCanceling && <p className="mt-5 text-sm text-gray-600">For higher limits or to scale down, contact our team. Self-service downgrades are unavailable.</p>}
+    {!isCanceling && canManage && billingInfo?.cancel?.available === false && billingInfo.cancel.reason && billingInfo.cancel.reason !== 'not_hosted' &&
+      <p className="mt-3 text-sm text-gray-600">{cancelReasonMessage(billingInfo.cancel.reason)}</p>}
+    {(contactURL || (canCancel && !confirmingCancel)) && (
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        {contactURL &&
+          <a href={contactURL} className="inline-flex rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-cream">Contact us about your plan</a>}
+        {canCancel && !confirmingCancel &&
+          <button type="button" onClick={() => { setConfirmingCancel(true); setConfirming(false); setDeletionAcknowledged(false); }}
+            className="inline-flex rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-red-700 hover:bg-red-50">
+            Cancel plan
+          </button>}
+      </div>
+    )}
     {confirming && canUpgrade && <div className="mt-6 rounded-xl border-[2.5px] border-ink bg-amber-50 p-5" role="group" aria-label="Confirm Scale-Up upgrade">
       <h3 className="font-display text-xl text-ink">Before you upgrade</h3>
       <p className="mt-2 text-sm text-amber-950">After checkout, your hosted Engine will be reprovisioned for Scale-Up. It may briefly restart while its capacity changes.</p>
@@ -127,6 +178,32 @@ function PlanPricing({ billingInfo, canManage, upgrading, onUpgrade }: BillingTa
           {upgrading ? 'Opening checkout…' : 'Continue to checkout'}
         </button>
         <button type="button" onClick={() => setConfirming(false)} disabled={upgrading} className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-bold text-ink">Cancel</button>
+      </div>
+    </div>}
+    {confirmingCancel && canCancel && <div className="mt-6 rounded-xl border-[2.5px] border-ink bg-red-50 p-5" role="group" aria-label="Confirm plan cancellation">
+      <h3 className="font-display text-xl text-ink">Cancel your plan</h3>
+      <p className="mt-2 text-sm text-red-950">
+        {currentPeriodEndDate
+          ? `Your subscription will not renew, and you will keep access until the end of your current billing period (${currentPeriodEndDate}).`
+          : 'Your subscription will not renew, and you will keep access until the end of your current billing period.'}
+      </p>
+      <p className="mt-2 text-sm font-semibold text-red-950">
+        After your billing period ends, your hosted Threadify instance and all its data will be permanently deleted within 1 day. Export anything you need before the end of your period.
+      </p>
+      <p className="mt-2 text-sm text-red-950">The account plan is shared with Fused. Canceling also affects Fused entitlements on this account.</p>
+      <label className="mt-4 flex items-start gap-2 text-sm text-ink">
+        <input type="checkbox" checked={deletionAcknowledged} onChange={event => setDeletionAcknowledged(event.target.checked)} className="mt-1" />
+        I understand I have until the end of my current billing period, after which my hosted instance and its data will be permanently deleted.
+      </label>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <button type="button" onClick={() => onCancelPlan?.()} disabled={canceling || !deletionAcknowledged}
+          className="rounded-lg border-[2.5px] border-ink bg-coral px-4 py-2 text-sm font-extrabold text-ink shadow-sm press disabled:cursor-not-allowed disabled:opacity-50">
+          {canceling ? 'Canceling plan…' : 'Confirm cancellation'}
+        </button>
+        <button type="button" onClick={() => { setConfirmingCancel(false); setDeletionAcknowledged(false); }} disabled={canceling}
+          className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-bold text-ink">
+          Keep my plan
+        </button>
       </div>
     </div>}
   </section>;

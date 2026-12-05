@@ -243,10 +243,24 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS has_entity_refs BOOLEAN;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_hash VARCHAR(255) NOT NULL DEFAULT '';
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS hash_version VARCHAR(64) NOT NULL DEFAULT '';
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS hash_event_count INT NOT NULL DEFAULT 0;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS integrity_seal JSONB;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS success_order BIGINT NOT NULL DEFAULT 0;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_validated_success BIGINT NOT NULL DEFAULT 0;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_step_key VARCHAR(512) NOT NULL DEFAULT '';
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0;
+
+	CREATE TABLE IF NOT EXISTS signing_keys (
+		key_id VARCHAR(64) PRIMARY KEY,
+		algorithm VARCHAR(64) NOT NULL,
+		public_key JSONB NOT NULL,
+		private_seed BYTEA,
+		encrypted BOOLEAN NOT NULL DEFAULT false,
+		status VARCHAR(32) NOT NULL DEFAULT 'active',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		retired_at TIMESTAMPTZ
+	);
+	CREATE INDEX IF NOT EXISTS idx_signing_keys_status ON signing_keys(status, created_at DESC);
 
 	-- threads.owner_id is polymorphic (either service_accounts.id or users.id,
 	-- matching thread_access.user_id), so drop legacy single-table FK constraints.
@@ -1300,17 +1314,22 @@ END $$;
 	DO $$
 	DECLARE
 		v_company_id VARCHAR(255);
+		v_company_name VARCHAR(255);
 		v_default_team_id VARCHAR(255);
 		v_inserted INTEGER;
 	BEGIN
-		SELECT id INTO v_company_id FROM companies LIMIT 1;
+		SELECT id, COALESCE(NULLIF(BTRIM(name), ''), 'Default') INTO v_company_id, v_company_name FROM companies LIMIT 1;
 		SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
 
 		IF v_company_id IS NOT NULL AND v_default_team_id IS NULL THEN
 			INSERT INTO teams (id, company_id, name, slug, is_default)
-			VALUES (gen_random_uuid()::text, v_company_id, 'Default', 'default', true)
+			VALUES (gen_random_uuid()::text, v_company_id, v_company_name, 'default', true)
 			ON CONFLICT DO NOTHING;
 			SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
+		ELSIF v_default_team_id IS NOT NULL AND v_company_name IS NOT NULL AND v_company_name <> 'Default' THEN
+			UPDATE teams
+			SET name = v_company_name, updated_at = NOW()
+			WHERE id = v_default_team_id AND name = 'Default';
 		END IF;
 
 		IF v_default_team_id IS NOT NULL THEN

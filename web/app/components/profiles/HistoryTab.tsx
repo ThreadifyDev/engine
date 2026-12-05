@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { graphqlClient, type Thread } from '~/lib/graphql';
 import { Activity, Search, Calendar } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { ThreadIntegrityIcon } from '~/components/thread/ThreadIntegrityIcon';
 
 export default function HistoryTab({
   profileId,
@@ -73,6 +74,7 @@ export default function HistoryTab({
     const map: Record<string, string> = {
       active: `${base} bg-blue-200 text-ink ring-2 ring-inset ring-ink`,
       completed: `${base} bg-green-200 text-ink ring-2 ring-inset ring-ink`,
+      closed: `${base} bg-stone-200 text-ink ring-2 ring-inset ring-ink`,
       failed: `${base} bg-red-200 text-ink ring-2 ring-inset ring-ink`,
       cancelled: `${base} bg-gray-100 text-gray-700`,
     };
@@ -113,6 +115,7 @@ export default function HistoryTab({
                     {threadTitle}
                   </h3>
                   <span className={getStatusBadge(thread.status)}>{thread.status}</span>
+                  <ThreadIntegrityIcon verified={thread.hashChainVerified} hasSteps={Boolean(thread.lastHash)} />
                 </div>
                 <p className="mb-2 break-all font-mono text-xs text-gray-600 sm:truncate">
                   {thread.contractName && thread.contractVersion

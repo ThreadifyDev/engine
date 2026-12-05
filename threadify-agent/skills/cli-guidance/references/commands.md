@@ -26,6 +26,21 @@ threadify rule sync threadify/rulebooks/refunds.rulebook.ts --publish  # Promote
 threadify rule sync threadify/rulebooks --y                              # Syncs every changed rulebook in the folder
 ```
 
+## Code entity profiles (`@threadify/profiles`)
+
+```sh
+threadify profile init customers                                             # Scaffold threadify/profiles/customers.profile.ts
+threadify profile setup                                                      # Refresh .threadify/profiles.d.ts (auto-installed by connected commands)
+threadify profile pull [slug] [--version N]                                  # Pull profile definitions into threadify/profiles/
+threadify profile test threadify/profiles/customers.profile.ts --range 30d --limit 5 [--show-sql]
+threadify profile diff threadify/profiles/customers.profile.ts [--against N]
+threadify profile sync threadify/profiles/customers.profile.ts               # Uploads Draft (own team, or Default for admins)
+threadify profile sync threadify/profiles/customers.profile.ts --team growth # Admins: assign new profile definition to a team slug
+threadify profile sync threadify/profiles/customers.profile.ts --publish     # Uploads and promotes Live
+threadify profile publish customers --version 1                              # Promotes an existing Draft version to Live
+threadify profile sync threadify/profiles --yes                              # Syncs every changed .profile.ts in the folder
+```
+
 ## Resources
 
 ```sh
@@ -35,7 +50,10 @@ threadify contracts get --id CONTRACT_ID
 threadify contracts versions --id CONTRACT_ID
 threadify threads list --status active
 threadify threads get --id THREAD_ID
+threadify profiles create --type-id TYPE_ID --ref-value CUST-001 --name "Jane Doe"
 threadify profiles list --type Customers
+threadify profiles get --type Customers --ref-value CUST-001
+threadify profiles history --id PROFILE_ID
 threadify ingestion-rules get
 ```
 

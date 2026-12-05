@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // refunds is what the CLI would produce from a TypeScript rulebook.
@@ -840,4 +841,137 @@ func BenchmarkEvaluate(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestRulebookMaxDurationAndCloseThread(t *testing.T) {
+	t.Run("parses valid maxDuration and rejects invalid", func(t *testing.T) {
+		code := `
+			const { rulebook, buildRule } = require("@threadify/rules");
+			module.exports = rulebook("orders", [
+				buildRule("noop", { on: "done", check() {} }),
+			], { maxDuration: "1h30m" });
+		`
+		rb, err := Compile(code, DefaultLimits)
+		if err != nil {
+			t.Fatalf("compile failed: %v", err)
+		}
+		if rb.MaxDuration != "1h30m" {
+			t.Fatalf("got MaxDuration %q, want 1h30m", rb.MaxDuration)
+		}
+		if rb.MaxDurationValue() != 90*time.Minute {
+			t.Fatalf("got MaxDurationValue %v, want 90m", rb.MaxDurationValue())
+		}
+
+		bad := `
+			const { rulebook } = require("@threadify/rules");
+			module.exports = rulebook("orders", [], { maxDuration: "10ms" });
+		`
+		if _, err := Compile(bad, DefaultLimits); err == nil {
+			t.Fatal("expected error for maxDuration below 100ms")
+		}
+	})
+
+	t.Run("ctx.closeThread in step and after rules, and $thread.closed event", func(t *testing.T) {
+		code := `
+			const { rulebook, buildRule } = require("@threadify/rules");
+			module.exports = rulebook("lifecycle", [
+				buildRule("close_on_finish", {
+					on: "finish",
+					check(ctx) {
+						ctx.closeThread("All done");
+					},
+				}),
+				buildRule("violate_and_cancel", {
+					on: "abort",
+					check(ctx) {
+						ctx.violate("Aborted by policy");
+						ctx.closeThread("Policy abort", { status: "cancelled" });
+					},
+				}),
+				buildRule("close_after_wait", {
+					after: "5m",
+					check(ctx) {
+						ctx.closeThread("Timed out waiting");
+					},
+				}),
+				buildRule("bad_in_before", {
+					before: "guarded",
+					check(ctx) {
+						ctx.closeThread("nope");
+					},
+				}),
+				buildRule("on_closed_event", {
+					on: "$thread.closed",
+					check(ctx) {
+						if (!ctx.thread.has("finish")) {
+							ctx.violate("Closed without finish");
+						}
+					},
+				}),
+			]);
+		`
+		rb, err := Compile(code, DefaultLimits)
+		if err != nil {
+			t.Fatalf("compile failed: %v", err)
+		}
+
+		// Clean close on step without violation.
+		sFinish := step("finish", "success", nil)
+		res, err := rb.Evaluate(context.Background(), Input{Trigger: TriggerStep, Step: sFinish, Thread: thread(sFinish)})
+		if err != nil {
+			t.Fatalf("eval finish failed: %v", err)
+		}
+		if res.CloseThread == nil || res.CloseThread.Status != "closed" || res.CloseThread.Reason != "All done" || res.CloseThread.Rule != "close_on_finish" {
+			t.Fatalf("unexpected CloseThread: %+v", res.CloseThread)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomePassed {
+			t.Fatalf("expected passed verdict alongside closeThread, got %+v", res.Verdicts)
+		}
+
+		// Violate + closeThread with explicit status in the same rule.
+		sAbort := step("abort", "success", nil)
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerStep, Step: sAbort, Thread: thread(sAbort)})
+		if err != nil {
+			t.Fatalf("eval abort failed: %v", err)
+		}
+		if res.CloseThread == nil || res.CloseThread.Status != "cancelled" || res.CloseThread.Reason != "Policy abort" {
+			t.Fatalf("unexpected CloseThread: %+v", res.CloseThread)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated {
+			t.Fatalf("expected violated verdict alongside closeThread, got %+v", res.Verdicts)
+		}
+
+		// closeThread in after trigger.
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerAfter, RuleName: "close_after_wait", Thread: thread()})
+		if err != nil {
+			t.Fatalf("eval after failed: %v", err)
+		}
+		if res.CloseThread == nil || res.CloseThread.Status != "closed" || res.CloseThread.Reason != "Timed out waiting" {
+			t.Fatalf("unexpected after CloseThread: %+v", res.CloseThread)
+		}
+
+		// Disallowed in before rule -> error verdict, no CloseThread.
+		sGuard := step("guarded", "pending", nil)
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerBefore, Step: sGuard, Thread: thread()})
+		if err != nil {
+			t.Fatalf("eval before failed: %v", err)
+		}
+		if res.CloseThread != nil {
+			t.Fatalf("expected nil CloseThread in before rule, got %+v", res.CloseThread)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeError {
+			t.Fatalf("expected error verdict in before rule, got %+v", res.Verdicts)
+		}
+
+		// $thread.closed matches TriggerThreadEnd with status "closed".
+		closedThread := thread()
+		closedThread.Status = "closed"
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerThreadEnd, Thread: closedThread})
+		if err != nil {
+			t.Fatalf("eval thread_end failed: %v", err)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated || res.Verdicts[0].Rule != "on_closed_event" {
+			t.Fatalf("expected on_closed_event violation, got %+v", res.Verdicts)
+		}
+	})
 }

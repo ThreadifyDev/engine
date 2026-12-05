@@ -75,7 +75,7 @@ type Thread {
   companyId: String!
   status: String!
   createdBy: String
-  # HMAC hash of the last activity event in the thread's hash chain (for cryptographic integrity verification)
+  # SHA3-256 hash of the last activity event in the thread's hash chain (for cryptographic integrity verification)
   lastHash: String
   refs: JSON
   startedAt: String
@@ -118,6 +118,11 @@ type HashChainStatus {
   totalEvents: Int!
   brokenAt: String
   error: String
+  algorithm: String
+  keyId: String
+  signatureVerified: Boolean!
+  sealedAt: String
+  seal: JSON
 }
 
 type ContractGraph {

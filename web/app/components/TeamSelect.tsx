@@ -10,7 +10,6 @@ export interface TeamSelectProps {
   excludeId?: string;
   includeAllOption?: boolean;
   allLabel?: string;
-  showDefaultLabel?: boolean;
   emptyLabel?: string;
   loadingLabel?: string;
   loading?: boolean;
@@ -35,7 +34,6 @@ export function TeamSelect({
   excludeId,
   includeAllOption = false,
   allLabel = 'All teams',
-  showDefaultLabel,
   emptyLabel = 'No teams available',
   loadingLabel = 'Loading teams\u2026',
   loading = false,
@@ -47,8 +45,6 @@ export function TeamSelect({
   className = DEFAULT_CLASS_NAME,
   'aria-label': ariaLabel,
 }: TeamSelectProps) {
-  const showDefault = showDefaultLabel ?? !includeAllOption;
-
   const visibleTeams = useMemo(
     () =>
       teams.filter(
@@ -78,11 +74,7 @@ export function TeamSelect({
       ) : (
         visibleTeams.map(team => {
           const optionValue = valueKey === 'slug' ? team.slug : team.id;
-          const label = team.deleted
-            ? `${team.name} (deleted)`
-            : showDefault && team.isDefault
-              ? `${team.name} (Default)`
-              : team.name;
+          const label = team.deleted ? `${team.name} (deleted)` : team.name;
           return (
             <option key={team.id} value={optionValue}>
               {label}

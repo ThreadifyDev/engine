@@ -130,3 +130,56 @@ test('payment and hosted rollout states are explained separately', () => {
   assert.match(rollout, /upgraded subscription is active/);
   assert.doesNotMatch(rollout, /checkout is pending/);
 });
+
+test('hosted active plans offer cancellation for admins and display scheduled end and instance deletion dates', () => {
+  const active = render({
+    ...props,
+    onCancelPlan() {},
+    billingInfo: {
+      ...plan(wallet),
+      subscription_plan: 'dev',
+      status: 'active',
+      hosted_threadify: true,
+      plans: offers,
+      cancel: { available: true, deletion_grace_days: 1 },
+    },
+  });
+  assert.match(active, /Cancel plan/);
+
+  const reader = render({
+    ...props,
+    canManage: false,
+    onCancelPlan() {},
+    billingInfo: {
+      ...plan(wallet),
+      subscription_plan: 'dev',
+      status: 'active',
+      hosted_threadify: true,
+      plans: offers,
+      cancel: { available: true },
+    },
+  });
+  assert.doesNotMatch(reader, /Cancel plan/);
+
+  const scheduled = render({
+    ...props,
+    onCancelPlan() {},
+    billingInfo: {
+      ...plan(wallet),
+      subscription_plan: 'dev',
+      status: 'active',
+      hosted_threadify: true,
+      plans: offers,
+      cancellation: {
+        status: 'scheduled',
+        effective_at: '2026-12-31T00:00:00Z',
+        instance_deletion_at: '2027-01-01T00:00:00Z',
+        deletion_grace_days: 1,
+      },
+    },
+  });
+  assert.match(scheduled, /scheduled to end on Dec 31, 2026/);
+  assert.match(scheduled, /permanently deleted by Jan 1, 2027/);
+  assert.doesNotMatch(scheduled, /Cancel plan/);
+  assert.doesNotMatch(scheduled, /Upgrade to Scale-Up/);
+});

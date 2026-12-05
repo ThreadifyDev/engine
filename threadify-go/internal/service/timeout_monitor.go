@@ -28,14 +28,20 @@ const (
 // deadline expires. It returns violated=true when at least one violation fired.
 type RuleAfterHandler func(ctx context.Context, event domain.TimeoutEvent) (violated bool, err error)
 
+// MaxDurationHandler auto-closes a thread when its rulebook maxDuration expires.
+// It returns closed=true when an active thread was transitioned to a terminal
+// state by this timeout, or closed=false if the thread had already ended/deleted.
+type MaxDurationHandler func(ctx context.Context, event domain.TimeoutEvent) (closed bool, err error)
+
 type TimeoutMonitor struct {
-	nc               *nats.Conn
-	js               jetstream.JetStream
-	kv               timeoutKV
-	notificationPub  domain.NotificationPublisher
-	ruleAfterMu      sync.RWMutex
-	ruleAfterHandler RuleAfterHandler
-	logger           *zap.Logger
+	nc                 *nats.Conn
+	js                 jetstream.JetStream
+	kv                 timeoutKV
+	notificationPub    domain.NotificationPublisher
+	ruleAfterMu        sync.RWMutex
+	ruleAfterHandler   RuleAfterHandler
+	maxDurationHandler MaxDurationHandler
+	logger             *zap.Logger
 	ctx             context.Context
 	cancel          context.CancelFunc
 	scheduledCount  atomic.Uint64
@@ -220,6 +226,19 @@ func (tm *TimeoutMonitor) getRuleAfterHandler() RuleAfterHandler {
 	return tm.ruleAfterHandler
 }
 
+// SetMaxDurationHandler registers the auto-close handler for thread max_duration expirations.
+func (tm *TimeoutMonitor) SetMaxDurationHandler(handler MaxDurationHandler) {
+	tm.ruleAfterMu.Lock()
+	tm.maxDurationHandler = handler
+	tm.ruleAfterMu.Unlock()
+}
+
+func (tm *TimeoutMonitor) getMaxDurationHandler() MaxDurationHandler {
+	tm.ruleAfterMu.RLock()
+	defer tm.ruleAfterMu.RUnlock()
+	return tm.maxDurationHandler
+}
+
 // CancelThreadTimeouts cancels all pending timers for a thread (e.g. on thread close).
 func (tm *TimeoutMonitor) CancelThreadTimeouts(ctx context.Context, threadID, reason string) error {
 	return tm.CancelTimeout(ctx, ThreadTimeoutCancellationID(threadID), threadID, reason)
@@ -379,6 +398,30 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		}
 		msg.Ack()
 		return nil
+	}
+
+	if event.Type == domain.TimeoutTypeMaxDuration {
+		if handler := tm.getMaxDurationHandler(); handler != nil {
+			closeCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
+			closed, err := handler(closeCtx, event)
+			cancel()
+			if err != nil {
+				tm.logger.Error("failed to auto-close expired thread",
+					zap.Error(err),
+					zap.String("timeout_id", event.ID),
+					zap.String("thread_id", event.ThreadID),
+				)
+				return err
+			}
+			if !closed {
+				tm.logger.Debug("expired thread already terminal, skipping max_duration violation",
+					zap.String("timeout_id", event.ID),
+					zap.String("thread_id", event.ThreadID),
+				)
+				msg.Ack()
+				return nil
+			}
+		}
 	}
 
 	violation := BuildTimeoutViolationNotification(uuid.New().String(), event, thread)

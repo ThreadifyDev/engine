@@ -26,10 +26,6 @@ func GenerateTestConfig(pgConn, natsURL string, jwksURL string) (*config.Config,
 	cfg.NATS.PoolSize = 1
 	cfg.NATS.AckWaitSeconds = 30
 
-	// Security
-	cfg.Security.HashChainSecrets = map[string]string{"1.0": "test-secret"}
-	cfg.Security.HashChainCurrentVersion = "1.0"
-
 	// JWT
 	cfg.JWT.Secret = "test-jwt-secret"
 	cfg.JWT.Issuer = "threadify-test"

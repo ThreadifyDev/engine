@@ -149,8 +149,10 @@ func Slugify(name string) string {
 	return strings.Trim(s, "-")
 }
 
-// EnsureDefault creates the singleton Default team for a company if it does not exist yet
-// and returns its ID. Safe to call inside bootstrap transactions and test fixtures.
+// EnsureDefault creates the singleton default team for a company if it does not exist yet
+// and returns its ID. The default team is named after the company (falling back to
+// "Default" when the company name is empty) while keeping slug "default".
+// Safe to call inside bootstrap transactions and test fixtures.
 func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, error) {
 	if companyID == "" {
 		return "", ErrResourceNotFound
@@ -158,12 +160,47 @@ func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, er
 	id := uuid.New().String()
 	_, err := q.Exec(ctx, `
 		INSERT INTO teams (id, company_id, name, slug, is_default)
-		VALUES ($1, $2, 'Default', 'default', true)
+		VALUES (
+			$1,
+			$2::varchar,
+			COALESCE(
+				(SELECT NULLIF(BTRIM(name), '') FROM companies WHERE id = $2::varchar LIMIT 1),
+				'Default'
+			),
+			'default',
+			true
+		)
 		ON CONFLICT DO NOTHING`, id, companyID)
 	if err != nil {
 		return "", err
 	}
 	return DefaultID(ctx, q, companyID)
+}
+
+// SyncDefaultName updates the default team's name to newName when it still carries
+// one of the expected previous/placeholder names (such as "Default" or an old company
+// name), without overwriting a custom name chosen by an administrator.
+func SyncDefaultName(ctx context.Context, q Querier, companyID, newName string, previousNames ...string) error {
+	trimmed := strings.TrimSpace(newName)
+	if companyID == "" || trimmed == "" || len(previousNames) == 0 {
+		return nil
+	}
+	candidates := make([]string, 0, len(previousNames))
+	for _, prev := range previousNames {
+		if p := strings.TrimSpace(prev); p != "" && p != trimmed {
+			candidates = append(candidates, p)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	_, err := q.Exec(ctx, `
+		UPDATE teams
+		   SET name = $2, updated_at = NOW()
+		 WHERE company_id = $1
+		   AND is_default = true
+		   AND name = ANY($3)`, companyID, trimmed, candidates)
+	return err
 }
 
 // DefaultID returns the default team's ID for the Engine (scoped to companyID if provided).

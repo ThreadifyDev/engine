@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
+	"github.com/threadify/engine/pkg/ledger"
 	"go.uber.org/zap"
 )
 
@@ -49,6 +48,10 @@ func (ses *StepEventService) Stop() error { return nil }
 func (ses *StepEventService) RecordStepEventDirect(ctx context.Context, event domain.StepEvent, ownerID, serviceName string, subSteps []domain.SubStepCmd) error {
 	if err := ses.validateStepEvent(event); err != nil {
 		return fmt.Errorf("invalid step data: %w", err)
+	}
+
+	if event.ContentHash == "" && len(event.Context) > 0 {
+		event.ContentHash = ledger.ContentHash(event.ContextJSON())
 	}
 
 	hashResult, err := ses.executeAtomicHashScript(ctx, event, ownerID, serviceName)
@@ -112,28 +115,23 @@ type HashResult struct {
 }
 
 func (ses *StepEventService) executeAtomicHashScript(ctx context.Context, event domain.StepEvent, ownerID, serviceName string) (*HashResult, error) {
-	version := ses.config.Security.HashChainCurrentVersion
-	if version == "" {
-		ses.logger.Error("hash_chain_current_version not configured")
-		return nil, ErrFailedToProcessStep
-	}
-
-	secret := ses.config.Security.HashChainSecrets[version]
-	if secret == "" {
-		ses.logger.Error("hash secret mapping missing", zap.String("version", version))
-		return nil, ErrFailedToProcessStep
-	}
-
 	if ses.hashStore == nil {
 		ses.logger.Error("thread hash store not configured")
 		return nil, ErrFailedToProcessStep
 	}
 
-	recordedAt := event.Timestamp.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-	oldHash, newHash, err := ses.hashStore.AdvanceHash(ctx, event.ThreadID, version, func(oldHash string) (string, error) {
-		h := hmac.New(sha256.New, []byte(secret))
-		h.Write([]byte(oldHash + ":" + event.ThreadID + ":" + event.StepID + ":" + event.StepName + ":" + event.ContentHash + ":" + recordedAt))
-		return fmt.Sprintf("hmac-sha256-%s:%x", version, h.Sum(nil)), nil
+	oldHash, newHash, err := ses.hashStore.AdvanceHash(ctx, event.ThreadID, ledger.HashVersion, func(oldHash string) (string, error) {
+		return ledger.StepHash(ledger.StepHashInput{
+			PrevHash:     oldHash,
+			ThreadID:     event.ThreadID,
+			StepUUID:     event.StepID,
+			StepName:     event.StepName,
+			Status:       event.Status,
+			Actor:        ownerID,
+			ActorService: serviceName,
+			ContentHash:  event.ContentHash,
+			RecordedAt:   event.Timestamp,
+		}), nil
 	})
 	if err != nil {
 		ses.logger.Error("advance hash failed", zap.String("thread_id", event.ThreadID), zap.Error(err))

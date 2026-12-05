@@ -55,14 +55,14 @@ export function resolveCloudTier(tier = 'starter') {
   throw new Error(`Unsupported Threadify Cloud tier "${tier}" (expected "starter" or "scale"; enterprise typically self-hosts)`);
 }
 
-// Registry must persist the workspace, license, origin, and hash-chain key
-// before invoking this function, so a retry presents the same intent.
+// Registry must persist the workspace, license, and origin before invoking this
+// function, so a retry presents the same intent.
 // Pass `tier` ("starter" or "scale") plus optional `nats`, `postgres`,
-// `resources`, or `volumes` overrides to size the instance for the package.
+// `resources`, `volumes`, or `signingMasterKey` overrides to configure the instance.
 export async function provisionThreadify({
   workspaceId,
   licenseKey,
-  hashChainSecret,
+  signingMasterKey,
   origin,
   stateDirectory,
   credentialFile,
@@ -75,9 +75,8 @@ export async function provisionThreadify({
   resources,
   volumes,
 }) {
-  if (typeof workspaceId !== 'string' || !workspaceId || typeof licenseKey !== 'string' || !licenseKey ||
-      typeof hashChainSecret !== 'string' || hashChainSecret.length < 32) {
-    throw new Error('Stable workspace ID, license, and hash-chain secret are required');
+  if (typeof workspaceId !== 'string' || !workspaceId || typeof licenseKey !== 'string' || !licenseKey) {
+    throw new Error('Stable workspace ID and license are required');
   }
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) {
@@ -92,7 +91,7 @@ export async function provisionThreadify({
   const name = `threadify-${id}`;
   const databaseName = `threadify_${id}`;
   const licenseSecret = `${name}-license`;
-  const hashSecret = `${name}-hash-chain-v1`;
+  const signingMasterKeySecret = `${name}-signing-master-key`;
   const hostlier = await createHostlierCloud({
     bundlePath: fileURLToPath(new URL('./.hostlier', import.meta.url)),
     stateDirectory,
@@ -126,16 +125,19 @@ export async function provisionThreadify({
   }
 
   await hostlier.setInstanceSecret(name, licenseSecret, licenseKey);
-  await hostlier.setInstanceSecret(name, hashSecret, hashChainSecret);
+  const secrets = {
+    THREADIFY_LICENSE_KEY: `secret://${licenseSecret}`,
+  };
+  if (typeof signingMasterKey === 'string' && signingMasterKey.trim().length > 0) {
+    await hostlier.setInstanceSecret(name, signingMasterKeySecret, signingMasterKey.trim());
+    secrets.THREADIFY_SIGNING_MASTER_KEY = `secret://${signingMasterKeySecret}`;
+  }
   const status = await hostlier.ensure({
     name,
     route: origin,
     databaseName,
     env,
-    secrets: {
-      THREADIFY_LICENSE_KEY: `secret://${licenseSecret}`,
-      HASH_CHAIN_SECRET_V1: `secret://${hashSecret}`,
-    },
+    secrets,
     ...(resources ? { resources } : {}),
     ...(volumes ? { volumes } : {}),
   });

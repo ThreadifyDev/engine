@@ -28,8 +28,8 @@ import (
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
-	"github.com/threadify/engine/internal/utils"
 	"github.com/threadify/engine/internal/workerpool"
+	"github.com/threadify/engine/pkg/ledger"
 	"go.uber.org/zap"
 )
 
@@ -520,10 +520,8 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	_ = classifyInput
 
 	t = time.Now()
-	contentHash := ""
-	if len(req.Context) > 0 {
-		contentHash = utils.GenerateContextHash(req.Context)
-	}
+	contextInterface := convertContext(req.Context)
+	contentHash := ledger.ContentHashFromMap(contextInterface)
 	metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "context_hash").Observe(time.Since(t).Seconds())
 
 	idempotencyKey := req.IdempotencyKey
@@ -583,8 +581,6 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		)
 		finishedAtTime = time.Now()
 	}
-
-	contextInterface := convertContext(req.Context)
 
 	stepEvent := domain.StepEvent{
 		StepID:         stepID,
@@ -939,6 +935,7 @@ func (s *ThreadService) HandleAddRefs(ctx context.Context, req *domain.AddRefsCm
 
 type endThreadOptions struct {
 	skipAccessCheck bool
+	allowClosed     bool
 	companyID       string
 	skipArchival    bool
 	skipEndRules    bool
@@ -969,6 +966,34 @@ func (s *ThreadService) EndThreadByManagement(
 		skipAccessCheck: true,
 		companyID:       companyID,
 	})
+}
+
+// AutoCloseThread closes an active thread from a system lifecycle rule (such as
+// rulebook maxDuration expiration or a rule calling ctx.closeThread). It returns
+// closed=true if the thread was active and transitioned, or closed=false if the
+// thread had already ended or been deleted.
+func (s *ThreadService) AutoCloseThread(
+	ctx context.Context,
+	threadID, status, reason string,
+	recordedAt time.Time,
+) (bool, error) {
+	if status == "" {
+		status = ThreadStatusClosed
+	}
+	if recordedAt.IsZero() {
+		recordedAt = time.Now().UTC()
+	}
+	err := s.endThreadInternal(ctx, threadID, "system", ActorServiceRuleEngine, status, reason, recordedAt, endThreadOptions{
+		skipAccessCheck: true,
+		allowClosed:     true,
+	})
+	if errors.Is(err, ErrThreadAlreadyEnded) || errors.Is(err, shderrors.ErrThreadNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RunningDeleteNotice is what PrepareRunningDelete resolves for a running thread that is
@@ -1074,7 +1099,8 @@ func (s *ThreadService) endThreadInternal(
 	if status == "" {
 		status = ThreadStatusCancelled
 	}
-	if status != ThreadStatusCancelled && status != ThreadStatusCompleted {
+	validStatus := status == ThreadStatusCancelled || status == ThreadStatusCompleted || (opts.allowClosed && status == ThreadStatusClosed)
+	if !validStatus {
 		return ErrInvalidThreadStatus
 	}
 
@@ -1134,8 +1160,11 @@ func (s *ThreadService) endThreadInternal(
 		defer cancel()
 
 		activityType := "thread_cancelled"
-		if status == ThreadStatusCompleted {
+		switch status {
+		case ThreadStatusCompleted:
 			activityType = "thread_completed"
+		case ThreadStatusClosed:
+			activityType = "thread_closed"
 		}
 
 		if err := s.natsArchivalPublisher.PublishActivityLog(pubCtx, map[string]interface{}{
@@ -1190,6 +1219,11 @@ func (s *ThreadService) endThreadInternal(
 		waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = canceller.CancelThreadWaits(waitCtx, threadID, status, waitMsg)
 		waitCancel()
+	}
+	if s.natsClient != nil && s.natsClient.Conn() != nil {
+		if msg, err := json.Marshal(map[string]string{"type": "thread.ended", "status": status}); err == nil {
+			_ = s.natsClient.Conn().Publish(natsrepo.ThreadUpdateSubject(threadID), msg)
+		}
 	}
 	if !opts.skipEndRules && s.codeRulebooks != nil && thread.ContractName != "" {
 		ended := *thread

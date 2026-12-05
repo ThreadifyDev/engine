@@ -15,6 +15,7 @@ const (
 const (
 	ThreadStatusCompleted = string(domain.ThreadStatusCompleted)
 	ThreadStatusCancelled = string(domain.ThreadStatusCancelled)
+	ThreadStatusClosed    = string(domain.ThreadStatusClosed)
 	ThreadStatusActive    = string(domain.ThreadStatusActive)
 	ThreadStatusFailed    = string(domain.ThreadStatusFailed)
 )

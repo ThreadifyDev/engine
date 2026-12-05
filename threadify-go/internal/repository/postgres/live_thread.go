@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 	apperrors "github.com/threadify/engine/internal/utils/errors"
+	"github.com/threadify/engine/pkg/ledger"
 	"go.uber.org/zap"
 )
 
@@ -26,6 +27,7 @@ type LiveThreadRepository struct {
 	postgresRepo *ThreadRepository
 	notifier     *LiveNotifier
 	mirror       *ThreadMirrorStore
+	signingKeys  *SigningKeyRepository
 	logger       *zap.Logger
 }
 
@@ -53,6 +55,12 @@ func NewLiveThreadRepository(
 
 func (r *LiveThreadRepository) GetPostgresRepo() *ThreadRepository {
 	return r.postgresRepo
+}
+
+// SetSigningKeyRepository attaches the hybrid PQ signing key repository used to
+// seal thread chain tips and terminal transitions.
+func (r *LiveThreadRepository) SetSigningKeyRepository(signingKeys *SigningKeyRepository) {
+	r.signingKeys = signingKeys
 }
 
 func (r *LiveThreadRepository) Save(ctx context.Context, thread *domain.Thread) error {
@@ -139,7 +147,7 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	row := r.pool.QueryRow(ctx, `
 		SELECT
 			t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
-			t.owner_id, t.company_id, t.status, t.error, t.last_hash, t.state_version,
+			t.owner_id, t.company_id, t.status, t.error, COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal, t.state_version,
 			t.created_at, t.updated_at, t.completed_at,
 			(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) AS tags,
 			(SELECT COALESCE(jsonb_object_agg(ref_key, ref_value), '{}'::jsonb) FROM thread_refs WHERE thread_id = t.id) AS refs
@@ -156,13 +164,15 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	var ownerID sql.NullString
 	var status, errorMsg, label *string
 	var lastHash string
+	var hashEventCount int
+	var integritySeal []byte
 	var stateVer int64
 	var tags []string
 	var refsRaw []byte
 
 	if err := row.Scan(
 		&thread.ID, &label, &contractID, &contractName, &contractVersion,
-		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &stateVer,
+		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &hashEventCount, &integritySeal, &stateVer,
 		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -174,6 +184,8 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	thread.Tags = tags
 	thread.OwnerID = ownerID.String
 	thread.LastHash = lastHash
+	thread.HashEventCount = hashEventCount
+	thread.IntegritySeal = integritySeal
 	if label != nil {
 		thread.Label = *label
 	}
@@ -200,7 +212,7 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	if len(refsRaw) > 0 {
 		_ = json.Unmarshal(refsRaw, &thread.Refs)
 	}
-	r.mirror.StoreMeta(&thread, stateVer, startEpoch)
+	r.mirror.StoreMeta(&thread, stateVer, hashEventCount, startEpoch)
 	return &thread, nil
 }
 
@@ -284,29 +296,70 @@ func (r *LiveThreadRepository) GetCompletedSteps(ctx context.Context, threadID s
 	return steps, rows.Err()
 }
 
-// UpdateThreadStatus atomically transitions an active thread to a terminal state
-// and notifies any active waitFor subscribers across all Engine instances in one round-trip.
+// UpdateThreadStatus atomically transitions an active thread to a terminal state,
+// re-seals its hybrid PQ integrity seal with the terminal status in the same
+// transaction, and notifies any active waitFor subscribers across all Engine instances.
 func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID string, status string, timestamp time.Time) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin update thread status tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		currentStatus string
+		lastHash      string
+		eventCount    int
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(status, 'active'), COALESCE(last_hash, ''), hash_event_count
+		FROM threads
+		WHERE id = $1
+		FOR UPDATE`,
+		threadID,
+	).Scan(&currentStatus, &lastHash, &eventCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock thread for status update: %w", err)
+	}
+	if isLiveTerminalStatus(currentStatus) {
+		return nil
+	}
+
+	var sealJSON []byte
+	if lastHash != "" && r.signingKeys != nil {
+		sealJSON, err = r.buildSealJSON(ctx, threadID, lastHash, eventCount, status)
+		if err != nil {
+			return fmt.Errorf("seal terminal thread state: %w", err)
+		}
+	}
+
 	var newVer int64
-	err := r.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		WITH upd AS (
 			UPDATE threads
 			SET status = $2::varchar,
+			    integrity_seal = COALESCE($6::jsonb, integrity_seal),
 			    state_version = state_version + 1,
 			    completed_at = CASE WHEN $2::varchar = 'completed' THEN COALESCE(completed_at, $3) ELSE completed_at END,
 			    closed_at = CASE WHEN $2::varchar IN ('cancelled', 'closed', 'failed') THEN COALESCE(closed_at, $3) ELSE closed_at END,
 			    updated_at = $3
 			WHERE id = $1
-			  AND status NOT IN ('completed', 'cancelled', 'closed', 'failed')
 			RETURNING state_version
 		)
 		SELECT COALESCE((SELECT state_version FROM upd), 0), pg_notify($4, $5)`,
-		threadID, status, timestamp.UTC(), waitChangesChannel, r.notifier.Payload(threadID),
+		threadID, status, timestamp.UTC(), waitChangesChannel, r.notifier.Payload(threadID), sealJSON,
 	).Scan(&newVer, new(interface{}))
 	if err != nil {
 		return fmt.Errorf("update thread status: %w", err)
 	}
-	r.mirror.UpdateStatus(threadID, status, timestamp.UTC(), newVer)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit update thread status tx: %w", err)
+	}
+
+	r.mirror.UpdateStatus(threadID, status, timestamp.UTC(), sealJSON, newVer)
 	if r.notifier != nil {
 		r.notifier.NotifyLocal(threadID)
 	}
@@ -314,15 +367,20 @@ func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID 
 }
 
 // AdvanceHash implements domain.ThreadHashStore using a zero-read optimistic CAS
-// against the local ThreadMirror's LastHash (1 single SQL write on hit; falls back
-// to SELECT + retry if another Engine advanced the thread in between).
+// against the local ThreadMirror's LastHash and hash_event_count, atomically
+// persisting last_hash, hash_event_count, and the hybrid PQ integrity_seal in a
+// single SQL statement (falling back to SELECT + retry if another Engine mutated
+// the thread in between).
 func (r *LiveThreadRepository) AdvanceHash(
 	ctx context.Context,
 	threadID, version string,
 	compute func(oldHash string) (string, error),
 ) (string, string, error) {
-	// Zero-read fast path using the local mirror's last_hash.
-	if hintHash, hintStatus, ok := r.mirror.GetHashHint(threadID); ok {
+	// Zero-read fast path using the local mirror's last_hash and event count.
+	if hintHash, hintStatus, hintCount, ok := r.mirror.GetHashHint(threadID); ok {
+		if hintStatus == "" {
+			hintStatus = "active"
+		}
 		if isLiveTerminalStatus(hintStatus) {
 			return "", "", fmt.Errorf("Cannot add steps to %s thread", hintStatus)
 		}
@@ -330,18 +388,33 @@ func (r *LiveThreadRepository) AdvanceHash(
 		if err != nil {
 			return "", "", err
 		}
+		nextCount := hintCount + 1
+		var sealJSON []byte
+		if r.signingKeys != nil {
+			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, hintStatus)
+			if err != nil {
+				return "", "", fmt.Errorf("seal thread after step advance: %w", err)
+			}
+		}
 		var newVer int64
 		err = r.pool.QueryRow(ctx, `
 			UPDATE threads
-			SET last_hash = $2, hash_version = $3, state_version = state_version + 1, updated_at = NOW()
+			SET last_hash = $2,
+			    hash_version = $3,
+			    hash_event_count = $4,
+			    integrity_seal = COALESCE($5::jsonb, integrity_seal),
+			    state_version = state_version + 1,
+			    updated_at = NOW()
 			WHERE id = $1
-			  AND last_hash = $4
+			  AND COALESCE(last_hash, '') = $6
+			  AND hash_event_count = $7
+			  AND COALESCE(status, 'active') = $8
 			  AND status NOT IN ('completed', 'cancelled', 'closed', 'failed')
 			RETURNING state_version`,
-			threadID, newHash, version, hintHash,
+			threadID, newHash, version, nextCount, sealJSON, hintHash, hintCount, hintStatus,
 		).Scan(&newVer)
 		if err == nil {
-			r.mirror.UpdateHash(threadID, newHash, newVer)
+			r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
 			return hintHash, newHash, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -353,40 +426,59 @@ func (r *LiveThreadRepository) AdvanceHash(
 
 	const maxAttempts = 8
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		var oldHash, status string
+		var (
+			oldHash    string
+			oldCount   int
+			curStatus  string
+		)
 		err := r.pool.QueryRow(ctx, `
-			SELECT last_hash, status
+			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, 'active')
 			FROM threads
 			WHERE id = $1`,
 			threadID,
-		).Scan(&oldHash, &status)
+		).Scan(&oldHash, &oldCount, &curStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", "", errors.New("Thread not found")
 		}
 		if err != nil {
 			return "", "", err
 		}
-		if isLiveTerminalStatus(status) {
-			return "", "", fmt.Errorf("Cannot add steps to %s thread", status)
+		if isLiveTerminalStatus(curStatus) {
+			return "", "", fmt.Errorf("Cannot add steps to %s thread", curStatus)
 		}
 
 		newHash, err := compute(oldHash)
 		if err != nil {
 			return "", "", err
 		}
+		nextCount := oldCount + 1
+		var sealJSON []byte
+		if r.signingKeys != nil {
+			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, curStatus)
+			if err != nil {
+				return "", "", fmt.Errorf("seal thread after step advance: %w", err)
+			}
+		}
 
 		var newVer int64
 		err = r.pool.QueryRow(ctx, `
 			UPDATE threads
-			SET last_hash = $2, hash_version = $3, state_version = state_version + 1, updated_at = NOW()
+			SET last_hash = $2,
+			    hash_version = $3,
+			    hash_event_count = $4,
+			    integrity_seal = COALESCE($5::jsonb, integrity_seal),
+			    state_version = state_version + 1,
+			    updated_at = NOW()
 			WHERE id = $1
-			  AND last_hash = $4
+			  AND COALESCE(last_hash, '') = $6
+			  AND hash_event_count = $7
+			  AND COALESCE(status, 'active') = $8
 			  AND status NOT IN ('completed', 'cancelled', 'closed', 'failed')
 			RETURNING state_version`,
-			threadID, newHash, version, oldHash,
+			threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, curStatus,
 		).Scan(&newVer)
 		if err == nil {
-			r.mirror.UpdateHash(threadID, newHash, newVer)
+			r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
 			return oldHash, newHash, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -394,6 +486,30 @@ func (r *LiveThreadRepository) AdvanceHash(
 		}
 	}
 	return "", "", fmt.Errorf("failed to advance hash after %d attempts", maxAttempts)
+}
+
+func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, lastHash string, eventCount int, status string) ([]byte, error) {
+	if r.signingKeys == nil || lastHash == "" {
+		return nil, nil
+	}
+	kp, err := r.signingKeys.EnsureActiveKey(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ensure active signing key: %w", err)
+	}
+	seal, err := kp.SignSeal(ledger.SealPayload{
+		ThreadID:   threadID,
+		LastHash:   lastHash,
+		EventCount: eventCount,
+		Status:     status,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sign thread seal: %w", err)
+	}
+	sealJSON, err := json.Marshal(seal)
+	if err != nil {
+		return nil, fmt.Errorf("marshal thread seal: %w", err)
+	}
+	return sealJSON, nil
 }
 
 func isLiveTerminalStatus(status string) bool {

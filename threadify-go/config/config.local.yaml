@@ -66,12 +66,8 @@ logging:
 
 # Security configuration
 security:
-  # Hash chain secrets for HMAC-based activity log integrity verification
-  # Generate with: openssl rand -hex 32
-  # Keep all versions forever to verify old chains after key rotation
-  hash_chain_secrets:
-    v1: "ND0984hrt87o3gwfeldgdbgcyho7*G*Dkg2fdwcjrshgfhsfgdhcedgrgd"
-  hash_chain_current_version: "v1"
+  # Optional master key for AES-256-GCM at-rest encryption of hybrid signing key seeds.
+  signing_master_key: "$THREADIFY_SIGNING_MASTER_KEY:"
 
 # Timeout configuration for context operations
 timeouts:

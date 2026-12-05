@@ -84,7 +84,7 @@ func TestNATSConsumer_processActivityLog_DropsMissingThreadIDWithoutBlockingVali
 	validData, _ := json.Marshal(map[string]interface{}{
 		"threadId": "thread-1",
 		"type":     "step_recorded",
-		"hash":     "hmac-sha256-v1:abc",
+		"hash":     "sha3-256:0000000000000000000000000000000000000000000000000000000000000000",
 	})
 	valid := NewMockMsg(ctrl)
 	valid.EXPECT().Data().Return(validData).AnyTimes()

@@ -166,6 +166,21 @@
         "thread.delete",
         "thread.delete.running"
       ]
+    },
+    "ci_deployer": {
+      "name": "CI Deployer",
+      "description": "Service account role for testing and syncing rulebooks and entity profiles in CI/CD",
+      "permissions": [
+        "contract.read.*",
+        "contract.create",
+        "contract.update.*",
+        "entity_profile_type.read",
+        "entity_profile_type.create",
+        "entity_profile_type.update",
+        "query.execution.read",
+        "thread.read",
+        "team.read"
+      ]
     }
   },
   "runtime_level": {

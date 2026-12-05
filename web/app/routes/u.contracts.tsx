@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Code2, FileText, Layers3, Route, Search, Terminal, Trash2 } from 'lucide-react';
+import { ArrowRight, Code2, FileText, Layers3, Route, Search, Trash2 } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
@@ -11,6 +11,7 @@ import { TeamSelect } from '~/components/TeamSelect';
 import ContractDraftEditor from '~/components/contracts/ContractDraftEditor';
 import RulebookCliGuide from '~/components/contracts/RulebookCliGuide';
 import RulebookGettingStarted from '~/components/contracts/RulebookGettingStarted';
+import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import { useTeams } from '~/hooks/useTeams';
@@ -43,7 +44,6 @@ export default function Contracts() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [teamFilter, setTeamFilter] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const [showCliGuide, setShowCliGuide] = useState(false);
   const { contractDraft, setContractEditorOpen } = useAgent();
   const hasDraft = Boolean(contractDraft.source.trim());
 
@@ -202,11 +202,9 @@ export default function Contracts() {
         )}
       </section>
       {canCreate && (contracts.length > 0 || debouncedSearch) && (
-        <div className="mt-5">
-          <button type="button" onClick={() => setShowCliGuide(value => !value)} aria-expanded={showCliGuide} aria-controls="rulebook-cli-guide"
-            className="inline-flex items-center gap-2 rounded-lg text-sm font-bold text-stone-700 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"><Terminal className="h-4 w-4" />{showCliGuide ? 'Hide CLI guide' : 'Create a rulebook with the CLI'}</button>
-          {showCliGuide && <div id="rulebook-cli-guide" className="mt-4"><RulebookCliGuide /></div>}
-        </div>
+        <GuideDisclosure openLabel="Create a rulebook with the CLI" closeLabel="Hide CLI guide">
+          <RulebookCliGuide />
+        </GuideDisclosure>
       )}
     </WorkspacePage>
   );

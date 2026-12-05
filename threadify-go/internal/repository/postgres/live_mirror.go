@@ -13,6 +13,7 @@ const liveMirrorMaxEntries = 8192
 type threadMirrorEntry struct {
 	thread           domain.Thread
 	stateVer         int64
+	hashEventCount   int
 	hasMeta          bool
 	metaDirty        bool
 	steps            []rulebook.Step
@@ -81,6 +82,9 @@ func cloneThread(src domain.Thread) domain.Thread {
 		v := *src.CompletedAt
 		cp.CompletedAt = &v
 	}
+	if len(src.IntegritySeal) > 0 {
+		cp.IntegritySeal = append([]byte(nil), src.IntegritySeal...)
+	}
 	return cp
 }
 
@@ -115,6 +119,7 @@ func (s *ThreadMirrorStore) SeedCreated(thread *domain.Thread) {
 	e := s.ensureEntryLocked(thread.ID)
 	e.thread = cloneThread(*thread)
 	e.stateVer = 0
+	e.hashEventCount = 0
 	e.hasMeta = true
 	e.metaDirty = false
 	e.seenKeysComplete = true
@@ -147,7 +152,7 @@ func (s *ThreadMirrorStore) GetCleanMeta(threadID string) (*domain.Thread, int64
 
 // StoreMeta records a freshly queried thread snapshot from PostgreSQL.
 // If a remote invalidation arrived after startEpoch, the entry stays dirty.
-func (s *ThreadMirrorStore) StoreMeta(thread *domain.Thread, stateVer int64, startEpoch uint64) {
+func (s *ThreadMirrorStore) StoreMeta(thread *domain.Thread, stateVer int64, hashEventCount int, startEpoch uint64) {
 	if s == nil || thread == nil {
 		return
 	}
@@ -157,35 +162,41 @@ func (s *ThreadMirrorStore) StoreMeta(thread *domain.Thread, stateVer int64, sta
 	if stateVer >= e.stateVer {
 		e.stateVer = stateVer
 	}
+	e.hashEventCount = hashEventCount
 	e.hasMeta = true
 	e.metaDirty = s.epoch != startEpoch
 	s.mu.Unlock()
 }
 
-// GetHashHint returns the cached (lastHash, status, ok) for optimistic hash CAS.
-func (s *ThreadMirrorStore) GetHashHint(threadID string) (string, string, bool) {
+// GetHashHint returns the cached (lastHash, status, eventCount, ok) for optimistic hash CAS.
+func (s *ThreadMirrorStore) GetHashHint(threadID string) (string, string, int, bool) {
 	if s == nil {
-		return "", "", false
+		return "", "", 0, false
 	}
 	s.mu.RLock()
 	e, ok := s.entries[threadID]
 	if !ok || !e.hasMeta || e.metaDirty {
 		s.mu.RUnlock()
-		return "", "", false
+		return "", "", 0, false
 	}
-	h, st := e.thread.LastHash, string(e.thread.Status)
+	h, st, cnt := e.thread.LastHash, string(e.thread.Status), e.hashEventCount
 	s.mu.RUnlock()
-	return h, st, true
+	return h, st, cnt, true
 }
 
-// UpdateHash advances the cached hash and state_version after a committed write.
-func (s *ThreadMirrorStore) UpdateHash(threadID, newHash string, newVer int64) {
+// UpdateHash advances the cached hash, event count, integrity seal, and state_version after a committed write.
+func (s *ThreadMirrorStore) UpdateHash(threadID, newHash string, eventCount int, sealJSON []byte, newVer int64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	if e, ok := s.entries[threadID]; ok && e.hasMeta {
 		e.thread.LastHash = newHash
+		e.thread.HashEventCount = eventCount
+		if len(sealJSON) > 0 {
+			e.thread.IntegritySeal = append([]byte(nil), sealJSON...)
+		}
+		e.hashEventCount = eventCount
 		if newVer > e.stateVer {
 			e.stateVer = newVer
 		}
@@ -274,14 +285,17 @@ func (s *ThreadMirrorStore) MergeRefs(threadID string, refs map[string]string, n
 	s.mu.Unlock()
 }
 
-// UpdateStatus updates cached thread status after a committed terminal transition.
-func (s *ThreadMirrorStore) UpdateStatus(threadID, status string, at time.Time, newVer int64) {
+// UpdateStatus updates cached thread status and terminal integrity seal after a committed transition.
+func (s *ThreadMirrorStore) UpdateStatus(threadID, status string, at time.Time, sealJSON []byte, newVer int64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	if e, ok := s.entries[threadID]; ok && e.hasMeta {
 		e.thread.Status = domain.ThreadStatus(status)
+		if len(sealJSON) > 0 {
+			e.thread.IntegritySeal = append([]byte(nil), sealJSON...)
+		}
 		if status == "completed" && e.thread.CompletedAt == nil {
 			t := at
 			e.thread.CompletedAt = &t

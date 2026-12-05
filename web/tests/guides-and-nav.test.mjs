@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+globalThis.window = {
+  location: { origin: 'https://acme.run.threadify.dev', protocol: 'https:', host: 'acme.run.threadify.dev' },
+};
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+
+const output = await build({
+  stdin: {
+    contents: `
+      import React from 'react';
+      import { renderToStaticMarkup } from 'react-dom/server';
+      import { MemoryRouter } from 'react-router';
+      import SideNav from './app/components/SideNav';
+      import ThreadsGettingStarted from './app/components/thread/ThreadsGettingStarted';
+      import ThreadsSdkGuide from './app/components/thread/ThreadsSdkGuide';
+      import ProfileGettingStarted from './app/components/profiles/ProfileGettingStarted';
+      import ProfileCliGuide from './app/components/profiles/ProfileCliGuide';
+      import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
+      import RulebookGettingStarted from './app/components/contracts/RulebookGettingStarted';
+      import { DOCS_URL } from './app/components/GettingStartedGuide';
+      export { DOCS_URL };
+      const wrap = el => renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/dashboard'] }, el));
+      export const renderSideNav = props => wrap(React.createElement(SideNav, props));
+      export const renderThreadsGettingStarted = () => wrap(React.createElement(ThreadsGettingStarted));
+      export const renderThreadsSdkGuide = props => wrap(React.createElement(ThreadsSdkGuide, props));
+      export const renderProfileGettingStarted = () => wrap(React.createElement(ProfileGettingStarted));
+      export const renderProfileCliGuide = () => wrap(React.createElement(ProfileCliGuide));
+      export const renderDashboardSetupGuides = () => wrap(React.createElement(DashboardSetupGuides));
+      export const renderRulebookGettingStarted = () => wrap(React.createElement(RulebookGettingStarted, { onWriteCode() {}, hasDraft: false }));
+    `,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+  },
+  bundle: true,
+  write: false,
+  format: 'cjs',
+  packages: 'external',
+  platform: 'node',
+  jsx: 'automatic',
+});
+
+const compiled = { exports: {} };
+new Function('require', 'module', 'exports', output.outputFiles[0].text)(
+  createRequire(import.meta.url),
+  compiled,
+  compiled.exports,
+);
+const {
+  DOCS_URL,
+  renderSideNav,
+  renderThreadsGettingStarted,
+  renderThreadsSdkGuide,
+  renderProfileGettingStarted,
+  renderProfileCliGuide,
+  renderDashboardSetupGuides,
+  renderRulebookGettingStarted,
+} = compiled.exports;
+
+test('SideNav includes Documentation external link in both expanded and compact states', () => {
+  const expanded = renderSideNav({ isCollapsed: false });
+  assert.match(expanded, /href="https:\/\/docs\.threadify\.dev"/);
+  assert.match(expanded, /Documentation/);
+
+  const compact = renderSideNav({ isCollapsed: true });
+  assert.match(compact, /href="https:\/\/docs\.threadify\.dev"/);
+  assert.match(compact, /aria-label="Documentation"/);
+});
+
+test('ThreadsGettingStarted renders Rulebook-style cards for empty threads', () => {
+  const html = renderThreadsGettingStarted();
+  assert.match(html, /Record your first thread/);
+  assert.match(html, /Instrument with an SDK/);
+  assert.match(html, /Forward OpenTelemetry/);
+  assert.match(html, /Use an AI coding agent/);
+  assert.match(html, /Show SDK steps/);
+  assert.match(html, /\/u\/connectors\?tab=opentelemetry/);
+});
+
+test('ThreadsSdkGuide pre-fills created API key when provided and omits key creation step', () => {
+  const html = renderThreadsSdkGuide({ apiKey: 'tk_live_example', showApiKeyStep: false });
+  assert.match(html, /tk_live_example/);
+  assert.match(html, /npm install @threadify\/sdk/);
+  assert.doesNotMatch(html, /Create an API key/);
+});
+
+test('ProfileGettingStarted and ProfileCliGuide render Rulebook-style entity profile guides', () => {
+  const emptyHtml = renderProfileGettingStarted();
+  assert.match(emptyHtml, /Create your first entity profile/);
+  assert.match(emptyHtml, /Use the CLI/);
+  assert.match(emptyHtml, /Tag threads with refs/);
+  assert.match(emptyHtml, /Author with an AI agent/);
+  assert.match(emptyHtml, /Show CLI steps/);
+
+  const cliHtml = renderProfileCliGuide();
+  assert.match(cliHtml, /threadify login --api-url/);
+  assert.match(cliHtml, /threadify profile init customers/);
+  assert.match(cliHtml, /threadify profile test/);
+  assert.match(cliHtml, /threadify profile sync/);
+});
+
+test('DashboardSetupGuides renders setup cards and AI skill command for skipped onboarding', () => {
+  const html = renderDashboardSetupGuides();
+  assert.match(html, /Setup &amp; CLI guides/);
+  assert.match(html, /Record your first thread/);
+  assert.match(html, /Create a rulebook/);
+  assert.match(html, /Track entity profiles/);
+  assert.match(html, /threadify skills install --agent all/);
+  assert.ok(html.includes(DOCS_URL));
+});
+
+test('RulebookGettingStarted keeps its three-card Rulebook layout via shared guide components', () => {
+  const html = renderRulebookGettingStarted();
+  assert.match(html, /Create your first rulebook/);
+  assert.match(html, /Use the CLI/);
+  assert.match(html, /Write in the browser/);
+  assert.match(html, /Use existing threads/);
+});

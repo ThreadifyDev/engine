@@ -58,7 +58,7 @@ broker and an optional bundled AI agent:
   PostgreSQL and NATS limits.
 - **Managed AI gateway defaults:** `.hostlier` and `provision.mjs` set
   `THREADIFY_WITH_AGENT=true`, `THREADIFY_AI_GATEWAY_AUTH=threadify_license`,
-  `THREADIFY_AI_GATEWAY_URL=https://ai.threadify.dev/v1`, and
+  `THREADIFY_AI_GATEWAY_URL=https://registry.usefused.com/api/ai/v1`, and
   `THREADIFY_AI_GATEWAY_MODEL=threadify-agent`. Workspace admins can override
   the gateway (including BYOM + optional mTLS) in **Settings → AI**.
 
@@ -79,13 +79,14 @@ normal precedence. Use a release built from code containing these bindings and
 the configurable notification/DLQ stream limits: v0.2.7 hard-codes a 100 MiB DLQ
 and cannot honor the hosted limits. Pin the tested image digest when rolling out.
 
-The provisioner registers a per-instance Threadify license and a cryptographically
-random hash-chain secret using `setInstanceSecret`. Store or deterministically
-recover the hash-chain secret before starting a retry. Supply only those instance
-secret references at `ensure()`; do not copy a local operator license. Preserve
-the generated `.hostlier` project, SDK state directory, and Registry-to-Hostlier
-identity mapping durably. The SDK retains a pending record after an uncertain
-operation and requires reconciliation before retrying.
+The provisioner registers a per-instance Threadify license using
+`setInstanceSecret` (and optionally `THREADIFY_SIGNING_MASTER_KEY` when
+encrypting auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in
+PostgreSQL). Supply only those instance secret references at `ensure()`; do not
+copy a local operator license. Preserve the generated `.hostlier` project, SDK
+state directory, and Registry-to-Hostlier identity mapping durably. The SDK
+retains a pending record after an uncertain operation and requires
+reconciliation before retrying.
 
 The checked-in bundle references `ghcr.io/threadifydev/engine:latest` (published
 by the Engine release workflow for `linux/amd64`). The route and application

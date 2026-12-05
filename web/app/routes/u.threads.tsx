@@ -8,6 +8,10 @@ import ThreadSearchFilters, {
   type ThreadSearchFilterState,
 } from '~/components/thread/ThreadSearchFilters';
 import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
+import ThreadsGettingStarted from '~/components/thread/ThreadsGettingStarted';
+import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
+import { GuideDisclosure } from '~/components/GettingStartedGuide';
+import { ThreadIntegrityIcon } from '~/components/thread/ThreadIntegrityIcon';
 import { TeamChip } from '~/components/TeamChip';
 import { usePermissions } from '~/components/SessionProvider';
 import type { DeleteThreadsFilter, DeleteThreadsResponse } from '~/lib/api';
@@ -430,6 +434,11 @@ export default function ThreadsPage() {
                       onPageChange={(page) => performAdvancedSearch(page, lastExecutedFiltersRef.current)}
                     />
                   )}
+                  {(searchResults.length > 0 || hasActiveThreadFilters(lastExecutedFiltersRef.current)) && (
+                    <GuideDisclosure openLabel="Record threads from another service" closeLabel="Hide SDK guide">
+                      <ThreadsSdkGuide />
+                    </GuideDisclosure>
+                  )}
                 </div>
               )}
             </div>
@@ -528,6 +537,9 @@ function ThreadSearchResults({
   onTagClick?: (tag: string) => void;
 }) {
   if (threads.length === 0) {
+    if (!filtersActive) {
+      return <ThreadsGettingStarted />;
+    }
     return (
       <div className="rounded-2xl border-[3px] border-ink bg-white p-12 text-center shadow-md">
         <Search className="mx-auto mb-4 h-12 w-12 rounded-xl border-[2.5px] border-ink bg-mint p-2 text-ink shadow-sm" />
@@ -551,6 +563,7 @@ function ThreadSearchResults({
     const configs = {
       active: `${baseClasses} bg-amber-200 text-ink ring-2 ring-inset ring-ink`,
       completed: `${baseClasses} bg-emerald-200 text-ink ring-2 ring-inset ring-ink`,
+      closed: `${baseClasses} bg-stone-200 text-ink ring-2 ring-inset ring-ink`,
       failed: `${baseClasses} bg-red-200 text-ink ring-2 ring-inset ring-ink`,
       cancelled: `${baseClasses} bg-gray-100 text-gray-700`,
     };
@@ -617,6 +630,7 @@ function ThreadSearchResults({
             ? `${thread.contractName} (${threadIdSummary})` 
             : threadIdSummary;
         const isSelected = selectedIds.has(thread.id);
+        const showCheckbox = isSelected || selectedIds.size > 0;
 
         return (
           <div
@@ -631,14 +645,18 @@ function ThreadSearchResults({
                 navigate(`/u/threads/${thread.id}`);
               }
             }}
-            className={`press cursor-pointer overflow-hidden rounded-2xl border-[3px] bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark ${
+            className={`group press cursor-pointer overflow-hidden rounded-2xl border-[3px] bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark ${
               isSelected ? 'border-ink ring-2 ring-cloud-dark bg-stone-50/60' : 'border-ink'
             }`}
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-start">
               {canDelete && (
                 <div
-                  className="flex shrink-0 items-center pt-0.5"
+                  className={`flex shrink-0 items-center pt-0.5 transition-opacity ${
+                    showCheckbox
+                      ? 'opacity-100'
+                      : '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100'
+                  }`}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
@@ -664,6 +682,7 @@ function ThreadSearchResults({
                     </div>
                   )}
                   <span className={getStatusBadge(thread.status)}>{thread.status}</span>
+                  <ThreadIntegrityIcon verified={thread.hashChainVerified} hasSteps={Boolean(thread.lastHash)} />
                 </div>
 
                 {thread.contractName && thread.contractVersion ? (

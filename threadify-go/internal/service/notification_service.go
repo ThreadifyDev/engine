@@ -37,7 +37,14 @@ type NotificationService struct {
 	validationPool        *workerpool.Pool
 	notificationPool      *workerpool.Pool
 	timeoutMonitor        domain.TimeoutMonitor
+	threadCloser          func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)
 	logger                *zap.Logger
+}
+
+// SetThreadCloser registers the callback used by rulebook actions (e.g. ctx.closeThread)
+// to atomically close and seal an active thread.
+func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)) {
+	s.threadCloser = fn
 }
 
 // ShouldReceiveNotification exports shouldReceiveNotification for use in tests and other packages.

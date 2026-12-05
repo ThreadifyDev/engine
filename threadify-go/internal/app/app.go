@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -43,6 +44,7 @@ import (
 	"github.com/threadify/engine/internal/retention"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/internal/workerpool"
+	"github.com/threadify/engine/pkg/ledger"
 	"threadify-go/shared/registry"
 )
 
@@ -190,7 +192,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		return nil, fmt.Errorf("load rbac: %w", err)
 	}
 
-	repos, err := initRepositories(cfg, inf, rbacLoader, logger)
+	repos, err := initRepositories(ctx, cfg, inf, rbacLoader, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +400,7 @@ type repositories struct {
 	entityProfile     *sharedrepo.EntityProfileRepo
 	entityProfileType sharedrepo.EntityProfileTypeRepository
 	metrics           *postgres.MetricsRepository
+	signingKeys       *postgres.SigningKeyRepository
 
 	// live-state repositories (PostgreSQL-direct with local in-memory cache)
 	threadCache     liveThreadRepo
@@ -419,6 +422,7 @@ type liveThreadRepo interface {
 }
 
 func initRepositories(
+	ctx context.Context,
 	cfg *config.Config,
 	inf *infra,
 	rbacLoader domain.RBACLoader,
@@ -426,13 +430,28 @@ func initRepositories(
 	r := &repositories{}
 
 	// --- postgres ---
+	masterKey := strings.TrimSpace(cfg.Security.SigningMasterKey)
+	if masterKey == "" {
+		masterKey = strings.TrimSpace(os.Getenv("THREADIFY_SIGNING_MASTER_KEY"))
+	}
+	r.signingKeys = postgres.NewSigningKeyRepository(inf.db.Pool, masterKey)
+	activeKey, err := r.signingKeys.EnsureActiveKey(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("initialize signing key: %w", err)
+	}
+	logger.Info("thread integrity signing key ready",
+		zap.String("key_id", activeKey.KeyID),
+		zap.String("algorithm", activeKey.Algorithm),
+		zap.Bool("seed_encrypted", masterKey != ""),
+	)
+
 	r.auth = postgres.NewAuthRepository(inf.db.Pool)
 	r.thread = postgres.NewThreadRepository(inf.db.Pool)
 	r.stepState = postgres.NewStepStateRepository(inf.db.Pool)
 	r.validation = postgres.NewValidationRepository(inf.db.Pool)
 	r.contract = postgres.NewContractRepository(inf.db.Pool)
 	r.refs = postgres.NewThreadRefsRepository(inf.db.Pool)
-	r.activity = postgres.NewActivityRepository(inf.db.Pool, cfg)
+	r.activity = postgres.NewActivityRepository(inf.db.Pool, r.signingKeys)
 	r.actor = postgres.NewActorRepository(inf.db.Pool)
 	r.notification = postgres.NewThreadNotificationRepository(inf.db.Pool)
 	r.subStep = postgres.NewSubStepRepository(inf.db.Pool)
@@ -442,6 +461,7 @@ func initRepositories(
 
 	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
 	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
+	liveThread.SetSigningKeyRepository(r.signingKeys)
 	r.threadCache = liveThread
 	r.hashStore = liveThread
 	r.stepStateCache = postgres.NewLiveStepStateRepository(inf.db.Pool, r.stepState, inf.threadMirror, inf.liveNotifier, logger)
@@ -636,6 +656,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Infrastructure endpoints.
 	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 	r.GET("/health", healthHandler(inf))
+	r.GET("/.well-known/threadify-keys.json", publicKeysHandler(repos.signingKeys))
 	r.Any("/api/harnest/*path",
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
 		managementPermission(svcs.rbacLoader, "agent.use"),
@@ -734,6 +755,23 @@ func pricingHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"billing_source": "registry", "limits": snapshot.Entitlements})
+	}
+}
+
+func publicKeysHandler(signingKeys *postgres.SigningKeyRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if signingKeys == nil {
+			c.Header("Cache-Control", "public, max-age=300")
+			c.JSON(http.StatusOK, gin.H{"keys": []ledger.PublicKey{}})
+			return
+		}
+		keys, err := signingKeys.ListPublicKeys(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load signing keys"})
+			return
+		}
+		c.Header("Cache-Control", "public, max-age=300")
+		c.JSON(http.StatusOK, gin.H{"keys": keys})
 	}
 }
 

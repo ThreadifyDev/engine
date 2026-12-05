@@ -43,11 +43,12 @@
   // Events a rule can run on. They're the SDK's thread.completed / thread.cancelled
   // with a "$", so they can't be mistaken for step names: names starting with "$"
   // in `on` are always events, never steps.
-  var THREAD_EVENTS = ["$thread.completed", "$thread.cancelled", "$thread.*"];
+  var THREAD_EVENTS = ["$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
+  var CLOSE_STATUSES = ["closed", "completed", "cancelled"];
 
-  function parseDuration(raw, ruleName) {
+  function parseDuration(raw, label) {
     if (typeof raw !== "string" || !raw.trim()) {
-      throw new TypeError('Rule "' + ruleName + '": after duration must be a string like "30s", "5m", "2h" or "1d"');
+      throw new TypeError(label + ' duration must be a string like "30s", "5m", "2h" or "1d"');
     }
     var trimmed = raw.trim();
     var token = /([0-9]+)(ms|s|m|h|d)/g;
@@ -58,10 +59,10 @@
       total += Number(match[1]) * UNIT_MS[match[2]];
     }
     if (consumed !== trimmed.length || !Number.isFinite(total) || total <= 0) {
-      throw new TypeError('Rule "' + ruleName + '": invalid duration "' + trimmed + '" (use ms, s, m, h or d, e.g. "15m" or "1h30m")');
+      throw new TypeError(label + ': invalid duration "' + trimmed + '" (use ms, s, m, h or d, e.g. "15m" or "1h30m")');
     }
     if (total < MIN_AFTER_MS || total > MAX_AFTER_MS) {
-      throw new TypeError('Rule "' + ruleName + '": after duration must be between 100ms and 7d');
+      throw new TypeError(label + ': duration must be between 100ms and 7d');
     }
     return { wait: trimmed, waitMs: total };
   }
@@ -69,13 +70,13 @@
   function parseAfter(raw, ruleName) {
     if (raw === undefined || raw === null) return null;
     if (typeof raw === "string") {
-      var d = parseDuration(raw, ruleName);
+      var d = parseDuration(raw, 'Rule "' + ruleName + '": after');
       return Object.freeze({ steps: Object.freeze([]), stepStatus: "", wait: d.wait, waitMs: d.waitMs });
     }
     if (typeof raw !== "object" || Array.isArray(raw)) {
       throw new TypeError('Rule "' + ruleName + '": after must be a duration string or { step?, status?, wait }');
     }
-    var dur = parseDuration(raw.wait, ruleName);
+    var dur = parseDuration(raw.wait, 'Rule "' + ruleName + '": after');
     var steps = list(raw.step, "after.step", ruleName);
     var stepStatus = "";
     if (steps.length > 0) {
@@ -207,8 +208,15 @@
       throw new TypeError('Rulebook "' + name + '" needs a list of rules');
     }
     var imports = parseImports(options && options.imports, name);
-    if (rules.length === 0 && imports.length === 0) {
-      throw new TypeError('Rulebook "' + name + '" needs at least one rule or import');
+    var maxDuration = "";
+    var maxDurationMs = 0;
+    if (options && options.maxDuration !== undefined && options.maxDuration !== null && options.maxDuration !== "") {
+      var md = parseDuration(options.maxDuration, 'Rulebook "' + name + '": maxDuration');
+      maxDuration = md.wait;
+      maxDurationMs = md.waitMs;
+    }
+    if (rules.length === 0 && imports.length === 0 && !maxDuration) {
+      throw new TypeError('Rulebook "' + name + '" needs at least one rule, import, or maxDuration');
     }
     var seen = {};
     rules.forEach(function (rule) {
@@ -217,6 +225,10 @@
       seen[rule.name] = true;
     });
     var book = { name: name, rules: Object.freeze(rules.slice()), imports: Object.freeze(imports) };
+    if (maxDuration) {
+      book.maxDuration = maxDuration;
+      book.maxDurationMs = maxDurationMs;
+    }
     Object.defineProperty(book, MARK, { value: true });
     return Object.freeze(book);
   }
@@ -338,21 +350,26 @@
 
   function describe() {
     var book = loadedRulebook();
-    return stringify({
+    var out = {
       name: book.name,
       imports: book.imports,
       rules: book.rules.map(function (rule) {
-        var out = {
+        var r = {
           name: rule.name,
           description: rule.description,
           on: rule.on,
           before: rule.before,
           severity: rule.severity
         };
-        if (rule.after) out.after = rule.after;
-        return out;
+        if (rule.after) r.after = rule.after;
+        return r;
       })
-    });
+    };
+    if (book.maxDuration) {
+      out.maxDuration = book.maxDuration;
+      out.maxDurationMs = book.maxDurationMs;
+    }
+    return stringify(out);
   }
 
   function prepare(json) {
@@ -396,6 +413,26 @@
         if (!isBefore) throw new Error("deny() only works in a before rule. Use violate() instead.");
         verdict.outcome = "denied";
         verdict.message = message(text);
+      },
+      closeThread: function (reason, options) {
+        if (current.kind !== "step" && current.kind !== "after") {
+          throw new Error("closeThread() only works in on (step) or after rules.");
+        }
+        if (verdict.closeThread) return;
+        var closeStatus = "closed";
+        if (options !== undefined && options !== null) {
+          if (typeof options !== "object" || Array.isArray(options)) {
+            throw new TypeError("closeThread() options must be an object");
+          }
+          if (options.status !== undefined && options.status !== null && options.status !== "") {
+            if (typeof options.status !== "string" || CLOSE_STATUSES.indexOf(options.status) < 0) {
+              throw new TypeError("closeThread() status must be one of " + CLOSE_STATUSES.join(", "));
+            }
+            closeStatus = options.status;
+          }
+        }
+        var reasonText = reason === undefined || reason === null ? "" : message(reason);
+        verdict.closeThread = { status: closeStatus, reason: reasonText };
       }
     });
     try {

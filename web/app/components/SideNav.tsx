@@ -10,10 +10,13 @@ import {
   BookOpen,
   Plug,
   Settings,
-  Fingerprint
+  Fingerprint,
+  FileText,
+  ExternalLink
 } from 'lucide-react';
 import { api } from '~/lib/api';
 import { useSession } from '~/components/SessionProvider';
+import { DOCS_URL } from '~/components/GettingStartedGuide';
 
 interface SideNavProps {
   isCollapsed?: boolean;
@@ -135,8 +138,25 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
         ))}
       </nav>
 
-      {/* Settings and your profile, then Logout */}
+      {/* Documentation, Settings and your profile, then Logout */}
       <div className="p-3 border-t-[3px] border-ink space-y-2">
+        <a
+          href={DOCS_URL}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => onCloseMobile?.()}
+          title={compact ? 'Documentation' : undefined}
+          aria-label={compact ? 'Documentation' : undefined}
+          className={`min-h-[44px] rounded-xl border-[2.5px] border-transparent text-left text-ink flex items-center gap-3 transition-all hover:bg-white hover:border-ink focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${compact ? 'mx-auto w-11 justify-center px-0 py-1' : 'w-full px-3 py-2'}`}
+        >
+          <FileText className="h-5 w-5 shrink-0" />
+          {!compact && (
+            <>
+              <span className="truncate text-sm font-extrabold text-ink">Documentation</span>
+              <ExternalLink className="ml-auto h-3.5 w-3.5 shrink-0 text-stone-500" aria-hidden="true" />
+            </>
+          )}
+        </a>
         {settingsAllowed && (
           <button
             onClick={() => { navigate('/u/settings'); onCloseMobile?.(); }}

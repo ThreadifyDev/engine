@@ -74,7 +74,6 @@ func runStandalone(t *testing.T, shared bool) {
 		"registry.license_key": registryfixture.License, "registry.company_id": company,
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pgURL,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
-		"security.hash_chain_secrets.v1":                "isolated-test-hash-chain-key-not-a-production-secret",
 		"archiver.streams.step_state_flush_interval_ms": 100,
 	} {
 		v.Set(key, value)

@@ -4,9 +4,11 @@ import AppLayout from '~/components/AppLayout';
 import { api } from '~/lib/api';
 import type { EntityProfileType } from '~/lib/api';
 import { graphqlClient, type EntityProfileListItem } from '~/lib/graphql';
-import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Settings } from 'lucide-react';
+import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Settings, GitBranch } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { TeamChip } from '~/components/TeamChip';
+import CopyableCommand from '~/components/CopyableCommand';
+import { GuideStepsPanel } from '~/components/GettingStartedGuide';
 
 
 const PAGE_SIZE = 20;
@@ -190,17 +192,60 @@ export default function EntityProfilesByType() {
             {error}
           </div>
         ) : items.length === 0 ? (
-          <div className="flex flex-col items-center rounded-2xl border-[3px] border-ink bg-white shadow-md p-8 text-center sm:p-12">
-            <UserCircle className="w-12 h-12 text-gray-300 mb-3" />
-            <h3 className="font-display text-xl text-ink">
-              {committed ? 'No matches' : 'No profiles yet'}
-            </h3>
-            <p className="text-gray-500 mt-1 max-w-md">
-              {committed
-                ? `No profiles match "${committed}".`
-                : 'Profiles appear here automatically as threads reference entities of this type.'}
-            </p>
-          </div>
+          committed ? (
+            <div className="flex flex-col items-center rounded-2xl border-[3px] border-ink bg-white shadow-md p-8 text-center sm:p-12">
+              <UserCircle className="w-12 h-12 text-gray-300 mb-3" />
+              <h3 className="font-display text-xl text-ink">No matches</h3>
+              <p className="text-gray-500 mt-1 max-w-md">
+                No profiles match &ldquo;{committed}&rdquo;.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-6">
+              <GuideStepsPanel
+                ariaLabel={`Start populating ${profileType?.name || type} profiles`}
+                title={`Start populating ${profileType?.name || type} profiles`}
+                icon={GitBranch}
+                intro="Profiles appear here automatically as threads reference entities matching this profile type's keys."
+                steps={[
+                  {
+                    title: 'Attach a matching ref when recording a thread',
+                    content: (
+                      <>
+                        <CopyableCommand
+                          command={`await thread.addRefs({ ${JSON.stringify(profileType?.type?.[0] || 'entity_id')}: 'example_123' });`}
+                        />
+                        <p className="mt-2 text-xs leading-5 text-stone-500">
+                          Configured ref keys:{' '}
+                          {(profileType?.type?.length ? profileType.type : ['entity_id']).map((refKey, idx) => (
+                            <span key={refKey}>
+                              {idx > 0 ? ', ' : ''}
+                              <code className="font-mono text-ink">{refKey}</code>
+                            </span>
+                          ))}
+                        </p>
+                      </>
+                    ),
+                  },
+                  {
+                    title: 'Backtest against existing threads (optional)',
+                    content: (
+                      <>
+                        <CopyableCommand command={`threadify profile test threadify/profiles/${profileType?.slug || 'profile'}.profile.ts`} />
+                        <p className="mt-2 text-xs leading-5 text-stone-500">
+                          Check which historical threads match this profile type before making changes.
+                        </p>
+                      </>
+                    ),
+                  },
+                ]}
+                footerLink={{
+                  href: 'https://docs.threadify.dev/entity-profiles/overview',
+                  label: 'Entity profile documentation',
+                }}
+              />
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {items.map((p) => (

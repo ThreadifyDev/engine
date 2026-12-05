@@ -461,7 +461,8 @@ func (w *PostgresWriter) batchUpdateThreadStatus(ctx context.Context, events []S
 
 	query := `UPDATE threads SET
 		status       = v.status,
-		completed_at = v.completed_at::timestamptz,
+		completed_at = CASE WHEN v.status = 'completed' THEN COALESCE(threads.completed_at, v.completed_at::timestamptz) ELSE threads.completed_at END,
+		closed_at    = CASE WHEN v.status IN ('cancelled', 'closed', 'failed') THEN COALESCE(threads.closed_at, v.completed_at::timestamptz) ELSE threads.closed_at END,
 		updated_at   = v.completed_at::timestamptz,
 		terminal_archived_at = NOW(),
 		company_id   = COALESCE(v.company_id, threads.company_id)

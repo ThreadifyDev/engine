@@ -106,6 +106,15 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.False(t, loader.HasPermission([]string{"standard_service"}, "thread.end"))
 	assert.NotEmpty(t, loader.GetPermissionsForRoles([]string{"thread_manager"}, "api_level"))
 
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "contract.read.*"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "contract.update.*"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "entity_profile_type.read"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "entity_profile_type.update"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "thread.read"))
+	assert.False(t, loader.HasPermission([]string{"ci_deployer"}, "thread.delete"))
+	assert.False(t, loader.HasPermission([]string{"ci_deployer"}, "company.update"))
+	assert.NotEmpty(t, loader.GetPermissionsForRoles([]string{"ci_deployer"}, "api_level"))
+
 	// Team permissions: team.read for standard app/api roles; management/assignment for admin only.
 	for _, role := range []string{"admin", "member", "viewer", "standard_service", "reader"} {
 		assert.True(t, loader.HasPermission([]string{role}, "team.read"), "role %s should have team.read", role)

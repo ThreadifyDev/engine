@@ -51,6 +51,9 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 	if _, err = tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, name); err != nil {
 		return fmt.Errorf("reconcile Registry company: %w", err)
 	}
+	if err = renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
+		return fmt.Errorf("reconcile Registry company name: %w", err)
+	}
 	var hasTeams bool
 	if err = tx.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil {
 		return fmt.Errorf("check teams table: %w", err)
@@ -59,9 +62,9 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 		if _, err = teams.EnsureDefault(ctx, tx, r.cfg.CompanyID); err != nil {
 			return fmt.Errorf("reconcile Registry default team: %w", err)
 		}
-	}
-	if err = renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
-		return fmt.Errorf("reconcile Registry company name: %w", err)
+		if err = teams.SyncDefaultName(ctx, tx, r.cfg.CompanyID, name, "Default", placeholder); err != nil {
+			return fmt.Errorf("reconcile Registry default team name: %w", err)
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -101,7 +104,14 @@ func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
 	snapshot := r.snapshot
 	r.mu.RUnlock()
 	name, placeholder := companyNames(snapshot)
-	return renamePlaceholderCompany(ctx, r.pool, r.cfg.CompanyID, name, placeholder)
+	if err := renamePlaceholderCompany(ctx, r.pool, r.cfg.CompanyID, name, placeholder); err != nil {
+		return err
+	}
+	var hasTeams bool
+	if err := r.pool.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil || !hasTeams {
+		return err
+	}
+	return teams.SyncDefaultName(ctx, r.pool, r.cfg.CompanyID, name, "Default", placeholder)
 }
 
 type usageReservation struct {

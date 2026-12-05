@@ -63,7 +63,7 @@ Install the separate `threadify` CLI client from `ThreadifyDev/cli` for login an
 threadify config set api-url https://threadify.example.com
 threadify login
 threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
-threadify profile-types create --file customers.yaml
+threadify profile sync ./threadify/profiles/customers.profile.ts
 ```
 
 Use `threadify help` or the [CLI guide](docs/CLI.md) for API-key setup, explicit
@@ -209,9 +209,13 @@ Edit the deployed configuration before starting:
 - Set `THREADIFY_BROWSER_ORIGIN` to the exact public UI origin (for example,
   `https://threadify.example.com`). Browser sign-in uses Fused Registry identity;
   Supabase and JWKS settings are no longer required. See [browser authentication](docs/BROWSER_AUTH.md).
-- Generate your own `HASH_CHAIN_SECRET_V1` once with `openssl rand -hex 32` and
-  retain it securely across restarts. Preserve all previous secret versions when
-  rotating keys so historical activity chains remain verifiable.
+- Thread integrity verification requires no manual signing secret. On first
+  startup, the Engine automatically generates a hybrid post-quantum
+  **Ed25519 + ML-DSA-65** signing keypair stored in PostgreSQL and publishes its
+  public keys at `GET /.well-known/threadify-keys.json`. Optionally set
+  `THREADIFY_SIGNING_MASTER_KEY` (e.g. `openssl rand -hex 32`) to encrypt
+  private signing key seeds at rest in PostgreSQL with AES-256-GCM (if set,
+  retain it across restarts so the Engine can decrypt its active signing key).
 - Set `THREADIFY_LICENSE_KEY` to a license provisioned for Threadify (or both
   products). The production Registry URL is built in; `THREADIFY_REGISTRY_URL`
   is an optional local-testing override.

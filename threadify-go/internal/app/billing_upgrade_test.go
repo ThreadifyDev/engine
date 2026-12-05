@@ -27,3 +27,20 @@ func TestProxyThreadifyUpgradeRequiresBothAcknowledgements(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyThreadifyCancelRequiresAcknowledgement(t *testing.T) {
+	router := gin.New()
+	router.POST("/billing/plan/cancel", proxyThreadifyCancel)
+	for _, body := range []string{
+		`{}`,
+		`{"acknowledge_instance_deletion":false}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/billing/plan/cancel", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("body %s: got %d, want 400", body, response.Code)
+		}
+	}
+}

@@ -135,6 +135,18 @@ export interface GetCurrentPlanResponse {
     no_self_service_downgrade?: boolean;
     reason?: string;
   };
+  cancel?: {
+    available: boolean;
+    deletion_grace_days?: number;
+    reason?: string;
+  };
+  cancellation?: {
+    status?: 'scheduled' | 'canceling' | 'canceled';
+    requested_at?: string | null;
+    effective_at?: string | null;
+    instance_deletion_at?: string | null;
+    deletion_grace_days?: number;
+  } | null;
   provisioning?: {
     status: 'not_hosted' | 'unsupported' | 'failed' | 'blocked' | 'reprovisioning' | 'pending' | 'ready';
     capacity_class?: string;
@@ -560,6 +572,17 @@ class ApiClient {
       plan: 'scale-up',
       acknowledge_reprovision: true,
       acknowledge_no_downgrade: true,
+    });
+  }
+
+  async cancelPlan(): Promise<{
+    status?: string;
+    effective_at?: string | null;
+    instance_deletion_at?: string | null;
+    deletion_grace_days?: number;
+  }> {
+    return this.post('/billing/plan/cancel', {
+      acknowledge_instance_deletion: true,
     });
   }
 

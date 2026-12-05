@@ -20,8 +20,12 @@ for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` Engine server. The CLI manages rulebooks/contracts, teams, profiles,
 threads, and ingestion rules; use an SDK or OTEL to record runtime events.
 Use `threadify teams list` to list active workspace teams (and slugs). When
-syncing a new rulebook, non-admins sync into their own team; admins default to
-the `Default` team or can pass `threadify rule sync <file> --team <slug>`.
+syncing a new rulebook or entity profile, non-admins sync into their own team;
+admins default to the `Default` team or can pass
+`threadify rule sync <file> --team <slug>` /
+`threadify profile sync <file> --team <slug>`. Entity profile definitions are
+managed as TypeScript code (`@threadify/profiles`, `threadify profile ...`), not
+YAML files (`threadify profile-types` was removed).
 
 Never request or expose API keys. Prefer managed `threadify login` for
 interactive use and `THREADIFY_API_KEY` for automation. Do not claim a command

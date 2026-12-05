@@ -257,7 +257,6 @@ func TestRulebookBenchmark(t *testing.T) {
 			"nats.url":                                      broker.ClientURL(),
 			"jwks.url":                                      "http://127.0.0.1:1/unused-jwks",
 			"supabase.url":                                  "",
-			"security.hash_chain_secrets.v1":                "perf-benchmark-hash-chain-secret",
 			"rate_limit.ip_rate_limit_enabled":              false,
 			"logging.level":                                 "warn",
 			"archiver.streams.step_state_flush_interval_ms": 100,

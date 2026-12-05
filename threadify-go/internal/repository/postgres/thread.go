@@ -21,6 +21,7 @@ import (
 // threadSelectCols is the canonical column list for full thread SELECT queries.
 const threadSelectCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
 	t.owner_id, t.company_id, t.status, t.error,
+	COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal,
 	t.created_at, t.updated_at, t.completed_at,
 	(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) as tags`
 
@@ -43,12 +44,16 @@ func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 	var contractVersion *int
 	var ownerID sql.NullString
 	var status, errorMsg, label *string
+	var lastHash string
+	var hashEventCount int
+	var integritySeal []byte
 	var tags []string
 
 	if err := row.Scan(
 		&thread.ID, &label, &contractID, &contractName, &contractVersion,
 		&ownerID, &thread.CompanyID,
 		&status, &errorMsg,
+		&lastHash, &hashEventCount, &integritySeal,
 		&createdAt, &updatedAt, &completedAt,
 		&tags,
 	); err != nil {
@@ -57,6 +62,9 @@ func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 
 	thread.Tags = tags
 	thread.OwnerID = ownerID.String
+	thread.LastHash = lastHash
+	thread.HashEventCount = hashEventCount
+	thread.IntegritySeal = integritySeal
 
 	if label != nil {
 		thread.Label = *label
@@ -665,6 +673,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 		WITH RECURSIVE thread_chain AS (
 			SELECT t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
 			       t.owner_id, t.company_id, t.status, t.error,
+			       COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 			       t.created_at, t.updated_at, t.completed_at, 1 AS depth
 			FROM threads t
 			WHERE t.id=$1 AND t.company_id=$2`+teamPred+`
@@ -673,6 +682,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 			
 			SELECT t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
 			       t.owner_id, t.company_id, t.status, t.error,
+			       COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 			       t.created_at, t.updated_at, t.completed_at, tc.depth+1
 			FROM threads t
 			INNER JOIN thread_refs tr ON t.id = tr.ref_value
@@ -683,6 +693,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 		)
 		SELECT tc.id, tc.label, tc.contract_id, tc.contract_name, tc.contract_version,
 		       tc.owner_id, tc.company_id, tc.status, tc.error,
+		       tc.last_hash, tc.hash_event_count, tc.integrity_seal,
 		       tc.created_at, tc.updated_at, tc.completed_at,
 		       (SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = tc.id) as tags
 		FROM thread_chain tc ORDER BY tc.depth ASC`,

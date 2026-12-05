@@ -46,6 +46,12 @@ _SOURCES = {
     "cli": {
         "commands": _DOCS + "cli.md",
     },
+    "profiles": {
+        "overview": _DOCS + "entity-profiles/overview.md",
+        "defining": _DOCS + "entity-profiles/defining-profiles.md",
+        "metrics": _DOCS + "entity-profiles/metrics-and-views.md",
+        "queries": _DOCS + "entity-profiles/queries.md",
+    },
 }
 _MAX_BYTES = 64 * 1024
 
@@ -68,12 +74,13 @@ def _read_public_guide(url: str) -> str:
 
 @tool
 async def get_developer_reference(kind: str, topic: str) -> dict[str, Any]:
-    """Get current public SDK or CLI documentation to ground code examples.
+    """Get current public SDK, CLI, or entity profile documentation to ground code examples.
 
     Args:
-        kind: One of javascript, python, go, cli.
+        kind: One of javascript, python, go, cli, profiles.
         topic: For SDKs: install, quickstart, connect, workflows, contracts,
-            waits, otel, api. For CLI: commands.
+            waits, otel, api. For CLI: commands. For profiles: overview,
+            defining, metrics, queries.
     """
     url = _SOURCES.get(kind, {}).get(topic)
     if url is None:

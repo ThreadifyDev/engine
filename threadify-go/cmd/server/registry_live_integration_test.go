@@ -97,7 +97,6 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": env["POSTGRES_URL"],
 		"nats.mode": "embedded", "nats.store_dir": filepath.Join(work, "jetstream"), "rate_limit.enabled": false, "rate_limit.ip_rate_limit_enabled": false,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
-		"security.hash_chain_secrets.v1":    "isolated-live-test-not-a-production-secret",
 		"archiver.streams.block_timeout_ms": 100, "archiver.streams.step_state_flush_interval_ms": 100,
 	} {
 		v.Set(key, value)

@@ -85,10 +85,18 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 		)
 		if canMergeCommit {
 			s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req)
+			if result.CloseThread != nil {
+				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
+				return
+			}
 			s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
 			return
 		}
 		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openContractGraph(), thread, req.Status, req)
+		if result.CloseThread != nil {
+			s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
+			return
+		}
 		s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
 	})
 	if !submitted {
@@ -375,6 +383,31 @@ func (s *NotificationService) ScheduleThreadStartAfterRules(ctx context.Context,
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
+	if rb.Root.Rulebook != nil {
+		if maxDur := rb.Root.Rulebook.MaxDurationValue(); maxDur > 0 {
+			event := domain.TimeoutEvent{
+				ID:           fmt.Sprintf("%s:max_duration", thread.ID),
+				ThreadID:     thread.ID,
+				Type:         domain.TimeoutTypeMaxDuration,
+				Timeout:      rb.Root.Rulebook.MaxDuration,
+				ScheduledAt:  time.Now().UTC(),
+				DeadlineAt:   startedAt.UTC().Add(maxDur),
+				ContractName: thread.ContractName,
+				Metadata: map[string]interface{}{
+					"owner_id":   thread.OwnerID,
+					"company_id": thread.CompanyID,
+					"created_at": startedAt.UTC().Format(time.RFC3339),
+				},
+			}
+			if err := s.timeoutMonitor.ScheduleTimeout(ctx, event); err != nil {
+				s.logger.Error("failed to schedule rulebook maxDuration timeout",
+					zap.String("thread_id", thread.ID),
+					zap.String("max_duration", rb.Root.Rulebook.MaxDuration),
+					zap.Error(err),
+				)
+			}
+		}
+	}
 	for _, m := range rb.Members {
 		if m.Rulebook == nil {
 			continue
@@ -513,6 +546,9 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	}
 	violations := ruleViolations(rb.Name(), result.Verdicts)
 	if len(violations) == 0 {
+		if result.CloseThread != nil {
+			s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
+		}
 		return false, nil
 	}
 
@@ -560,8 +596,36 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 			_ = s.natsPublisher.PublishNotification(ctx, n)
 		}
 	}
+	if result.CloseThread != nil {
+		s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
+	}
 	if s.cacheManager != nil {
 		s.cacheManager.ClearThreadCache(thread.ID)
 	}
 	return true, nil
+}
+
+func (s *NotificationService) applyRuleCloseThread(ctx context.Context, threadID string, action *rulebook.CloseThreadAction, at time.Time) {
+	if s.threadCloser == nil || action == nil || threadID == "" {
+		return
+	}
+	status := action.Status
+	if status == "" {
+		status = ThreadStatusClosed
+	}
+	reason := action.Reason
+	if reason == "" && action.Rule != "" {
+		reason = fmt.Sprintf("Closed by rule %q", action.Rule)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	if _, err := s.threadCloser(ctx, threadID, status, reason, at); err != nil {
+		s.logger.Error("failed to close thread from rule action",
+			zap.String("thread_id", threadID),
+			zap.String("rule", action.Rule),
+			zap.String("status", status),
+			zap.Error(err),
+		)
+	}
 }

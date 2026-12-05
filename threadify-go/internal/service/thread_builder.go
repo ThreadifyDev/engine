@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"errors"
+	"fmt"
 
 	"threadify-go/shared/rbac"
 
@@ -223,7 +225,7 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		dbPool = b.db.Pool
 	}
 
-	return &ThreadService{
+	svc := &ThreadService{
 		dbPool:                dbPool,
 		threadMirror:          mirror,
 		liveNotifier:          b.liveNotifier,
@@ -249,7 +251,15 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		rbacLoader:            rbacLoader,
 		writeBackPool:         writeBackPool,
 		logger:                b.logger,
-	}, nil
+	}
+	notificationService.SetThreadCloser(svc.AutoCloseThread)
+	if timeoutMonitor != nil {
+		timeoutMonitor.SetMaxDurationHandler(func(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
+			reason := fmt.Sprintf("Thread exceeded rulebook maxDuration of %s", event.Timeout)
+			return svc.AutoCloseThread(ctx, event.ThreadID, ThreadStatusClosed, reason, event.DeadlineAt.UTC())
+		})
+	}
+	return svc, nil
 }
 
 // validate checks that all required fields are set before building.

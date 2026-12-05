@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Key, Check } from 'lucide-react';
+import { Key, Check, GitBranch, BookOpen, Fingerprint, ArrowRight } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '~/lib/api';
 import { apiKeyExpiryParams, availableServiceAccounts, defaultServiceAccountSelection, localToday } from '~/lib/api-key-creation';
@@ -8,6 +8,7 @@ import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
 import Alert, { isCreditError } from '~/components/Alert';
 import { TeamChip } from '~/components/TeamChip';
 import { TeamSelect } from '~/components/TeamSelect';
+import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
 import { useNavigate } from 'react-router';
 import { useSession } from '~/components/SessionProvider';
 import { formatTeamError } from '~/lib/team-errors';
@@ -299,25 +300,26 @@ export function APIKeysTab() {
       {/* Create Modal */}
       {showCreateModal && canCreateKey && (
         <div role="dialog" aria-modal="true" aria-label="Create API key" className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8">
+          <div className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl sm:p-8 ${createdKey ? 'max-w-2xl' : 'max-w-lg'}`}>
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">
               Create API Key
             </h2>
 
             {createdKey ? (
-              <div>
-                <div className="mb-6 rounded-xl border-2 border-ink bg-emerald-50 p-4">
+              <div className="space-y-5">
+                <div className="rounded-xl border-2 border-ink bg-emerald-50 p-4">
                   <p className="text-green-800 font-semibold mb-2 flex items-center gap-1">
                     <Check className="w-4 h-4" /> API Key Created!
                   </p>
                   <p className="text-sm text-green-700 mb-4">
-                    Copy this key now. You won't be able to see it again.
+                    Copy this key now. You won&apos;t be able to see it again.
                   </p>
                   <div className="flex gap-2">
                     <code className="flex-1 bg-white border-2 border-ink px-3 py-2 text-sm break-all rounded font-mono">
                       {createdKey}
                     </code>
                     <button
+                      type="button"
                       onClick={() => void copyToClipboard(createdKey)}
                       className="whitespace-nowrap rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                     >
@@ -325,7 +327,68 @@ export function APIKeysTab() {
                     </button>
                   </div>
                 </div>
+
+                <ThreadsSdkGuide apiKey={createdKey} showApiKeyStep={false} />
+
+                {(() => {
+                  const nextLinks = [
+                    {
+                      allowed: can('query.execution.read'),
+                      path: '/u/threads',
+                      label: 'Threads',
+                      description: 'Inspect recorded runs',
+                      icon: GitBranch,
+                      highlighted: true,
+                    },
+                    {
+                      allowed: can('contract.read.*'),
+                      path: '/u/rulebooks',
+                      label: 'Rulebooks',
+                      description: 'Validate workflow rules',
+                      icon: BookOpen,
+                      highlighted: false,
+                    },
+                    {
+                      allowed: can('entity_profile_type.read'),
+                      path: '/u/profiles',
+                      label: 'Entity Profiles',
+                      description: 'Track entity metrics',
+                      icon: Fingerprint,
+                      highlighted: false,
+                    },
+                  ].filter(item => item.allowed);
+                  if (nextLinks.length === 0) return null;
+                  return (
+                    <div className="rounded-xl border-2 border-ink bg-white p-4 sm:p-5">
+                      <h3 className="text-sm font-semibold text-ink">Where to go next</h3>
+                      <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                        {nextLinks.map(item => (
+                          <button
+                            key={item.path}
+                            type="button"
+                            onClick={() => {
+                              setCreatedKey(null);
+                              setShowCreateModal(false);
+                              navigate(item.path);
+                            }}
+                            className={`group flex flex-col items-start rounded-lg border-2 border-ink px-3 py-2.5 text-left transition press ${
+                              item.highlighted ? 'bg-cream hover:bg-sun-light' : 'bg-white hover:bg-cream'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 text-xs font-extrabold text-ink">
+                              <item.icon className="h-3.5 w-3.5" /> {item.label}{' '}
+                              <ArrowRight className="h-3 w-3 opacity-60 transition-transform group-hover:translate-x-0.5" />
+                            </span>
+                            <span className="mt-1 text-[11px] leading-4 text-stone-600">{item.description}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <button
+                  type="button"
                   onClick={() => {
                     setCreatedKey(null);
                     setShowCreateModal(false);

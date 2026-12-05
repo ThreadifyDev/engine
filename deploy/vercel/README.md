@@ -1,6 +1,6 @@
 # Deploy Threadify Engine with Vercel
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FThreadifyDev%2Fengine%2Ftree%2Fmain%2Fdeploy%2Fvercel&project-name=threadify-engine&repository-name=threadify-engine&env=POSTGRES_URL,THREADIFY_LICENSE_KEY,HASH_CHAIN_SECRET_V1&envDescription=PostgreSQL%2016%2B%20DSN%2C%20Threadify%20license%20key%2C%20and%20hash-chain%20signing%20secret%20(openssl%20rand%20-hex%2032)&envLink=https%3A%2F%2Fdocs.threadify.dev%2Fself-hosting)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FThreadifyDev%2Fengine%2Ftree%2Fmain%2Fdeploy%2Fvercel&project-name=threadify-engine&repository-name=threadify-engine&env=POSTGRES_URL,THREADIFY_LICENSE_KEY&envDescription=PostgreSQL%2016%2B%20DSN%20and%20Threadify%20license%20key&envLink=https%3A%2F%2Fdocs.threadify.dev%2Fself-hosting)
 
 Runs `ghcr.io/threadifydev/engine` on **Vercel Containers (Fluid Compute)** via [Dockerfile.vercel](Dockerfile.vercel) and [vercel.json](vercel.json).
 
@@ -10,7 +10,6 @@ Runs `ghcr.io/threadifydev/engine` on **Vercel Containers (Fluid Compute)** via 
 
 - **PostgreSQL 16+** reachable from Vercel (Neon, Supabase, or Vercel Marketplace Postgres).
 - **[Threadify license key](https://threadify.dev/signup)** (free for self-hosting).
-- **Hash-chain signing secret** generated once: `openssl rand -hex 32`
 
 ## Environment Variables
 
@@ -20,7 +19,7 @@ The Deploy button prompts for the required variables; you can also manage them i
 | --- | --- | --- |
 | `POSTGRES_URL` | Yes | PostgreSQL 16+ DSN (`postgres://...?sslmode=require`). |
 | `THREADIFY_LICENSE_KEY` | Yes | Threadify Engine license key. |
-| `HASH_CHAIN_SECRET_V1` | Yes | Persistent hash-chain signing secret (`openssl rand -hex 32`). |
+| `THREADIFY_SIGNING_MASTER_KEY` | Optional | AES-256-GCM key to encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in PostgreSQL. |
 | `THREADIFY_PUBLIC_URL` | Recommended | Public HTTPS URL (`https://threadify-engine.vercel.app`) for SDKs and exporters. |
 | `THREADIFY_BROWSER_ORIGIN` | Recommended | Exact browser sign-in origin (`https://threadify-engine.vercel.app`). |
 | `POSTGRES_MAX_CONNECTIONS` | Optional | Connection pool ceiling (default: `10`). |
@@ -35,7 +34,6 @@ Threadify Engine automatically binds to Vercel's injected `$PORT`.
 cd deploy/vercel
 npx vercel env add POSTGRES_URL production
 npx vercel env add THREADIFY_LICENSE_KEY production
-npx vercel env add HASH_CHAIN_SECRET_V1 production
 npx vercel deploy --prod
 ```
 
@@ -44,4 +42,4 @@ Pin a specific Engine version by changing `ARG THREADIFY_ENGINE_VERSION` in [Doc
 ## Notes
 
 - **Scale-to-zero & persistent state:** Vercel Containers run as stateless Fluid Compute instances without a persistent `/data` disk. For always-on WebSocket subscribers, embedded JetStream persistence, and zero cold starts, use [Hostlier](../hostlier/README.md) or [Coolify](../coolify/README.md) on your VPS (or connect an external NATS JetStream cluster via `NATS_MODE=external` and `NATS_URL`).
-- **Signing secret:** Keep the same `HASH_CHAIN_SECRET_V1` across redeployments so historical activity hash chains remain verifiable.
+- **Signing keys:** Threadify automatically generates hybrid post-quantum Ed25519 + ML-DSA-65 signing keys stored in PostgreSQL and publishes public keys at `/.well-known/threadify-keys.json`. If you set `THREADIFY_SIGNING_MASTER_KEY`, retain the same value across redeployments.

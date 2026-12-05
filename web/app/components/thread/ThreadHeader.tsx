@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
@@ -6,6 +6,7 @@ import {
   Copy,
   Check,
   Shield,
+  ShieldCheck,
   ShieldAlert,
   Loader2,
   AlertTriangle,
@@ -13,7 +14,10 @@ import {
   RefreshCw,
   StopCircle,
   Trash2,
+  ChevronDown,
+  X,
 } from 'lucide-react';
+import { getConfig } from '~/config.client';
 import { graphqlClient, type Thread } from '~/lib/graphql';
 import { usePermissions } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
@@ -36,6 +40,11 @@ export function ThreadHeader({
   const { can } = usePermissions();
   const [copied, setCopied] = useState(false);
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
+  const [integrityOpen, setIntegrityOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [copiedProof, setCopiedProof] = useState(false);
+  const integrityRef = useRef<HTMLDivElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const steps = thread.steps || [];
   const showEndThread = thread.status === 'active' && can('thread.end') && Boolean(onEndThread);
   const showDeleteThread =
@@ -66,12 +75,83 @@ export function ThreadHeader({
     { successCount: 0, failedCount: 0, violatedCount: 0, pendingCount: 0 }
   );
 
-  // Fetch thread hash chain verification
-  const { data: hashChainStatus, isLoading: isVerifying } = useQuery({
-    queryKey: ['threadIntegrity', thread.id],
+  // Fetch thread hash chain & post-quantum signature verification
+  const { data: hashChainStatus, isLoading: isVerifying, isError: isVerifyError, refetch: refetchIntegrity } = useQuery({
+    queryKey: ['threadIntegrity', thread.id, steps.length, thread.status],
     queryFn: () => graphqlClient.verifyThreadIntegrity(thread.id),
-    enabled: !!thread.id && steps.length > 0 && thread.status !== 'active',
+    enabled: !!thread.id && steps.length > 0,
+    refetchInterval: (query) =>
+      thread.status === 'active' && query.state.data && !query.state.data.verified ? 1500 : false,
   });
+
+  // Dismiss integrity proof and actions popovers on outside click or Escape
+  useEffect(() => {
+    if (!integrityOpen && !actionsOpen) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (integrityOpen && integrityRef.current && !integrityRef.current.contains(target)) {
+        setIntegrityOpen(false);
+      }
+      if (actionsOpen && actionsRef.current && !actionsRef.current.contains(target)) {
+        setActionsOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIntegrityOpen(false);
+        setActionsOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [integrityOpen, actionsOpen]);
+
+  const formatAlgorithm = (algorithm?: string | null) => {
+    if (!algorithm || /ml-?dsa-?65/i.test(algorithm)) {
+      return 'SHA3-256 chain + Ed25519 & ML-DSA-65 (NIST FIPS 204 post-quantum)';
+    }
+    return algorithm;
+  };
+
+  const publicKeysUrl = (() => {
+    try {
+      return `${getConfig().engineUrl.replace(/\/+$/, '')}/.well-known/threadify-keys.json`;
+    } catch {
+      return '/.well-known/threadify-keys.json';
+    }
+  })();
+
+  const formatTimestamp = (value?: string | null) => {
+    if (!value) return null;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return `${date.toLocaleString()} (${formatDistanceToNow(date, { addSuffix: true })})`;
+  };
+
+  const copyProofJson = () => {
+    if (!hashChainStatus) return;
+    const proof = {
+      threadId: thread.id,
+      status: thread.status,
+      verified: hashChainStatus.verified,
+      signatureVerified: hashChainStatus.signatureVerified ?? false,
+      algorithm: hashChainStatus.algorithm ?? null,
+      keyId: hashChainStatus.keyId ?? null,
+      totalEvents: hashChainStatus.totalEvents,
+      sealedAt: hashChainStatus.sealedAt ?? null,
+      seal: hashChainStatus.seal ?? null,
+    };
+    navigator.clipboard.writeText(JSON.stringify(proof, null, 2));
+    setCopiedProof(true);
+    setTimeout(() => setCopiedProof(false), 2000);
+  };
 
   // Resolve owner name from ownerId
   const { data: resolvedOwner } = useQuery({
@@ -89,6 +169,7 @@ export function ThreadHeader({
   const statusConfig = {
     active: { label: 'Active', color: 'bg-blue-200 text-ink border-ink' },
     completed: { label: 'Completed', color: 'bg-green-200 text-ink border-ink' },
+    closed: { label: 'Closed', color: 'bg-stone-200 text-ink border-ink' },
     failed: { label: 'Failed', color: 'bg-red-200 text-ink border-ink' },
     cancelled: { label: 'Cancelled', color: 'bg-gray-100 text-ink border-ink' },
   };
@@ -128,62 +209,300 @@ export function ThreadHeader({
           </span>
         )}
         
-        {/* Hash Chain Verification Badge */}
-        {steps.length > 0 && thread.status !== 'active' && (
-          <div className="flex items-center">
-            {isVerifying ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gray-50 border-2 border-ink">
-                <Loader2 className="w-3.5 h-3.5 text-gray-400 animate-spin" />
-                <span className="text-xs text-gray-600">Verifying...</span>
-              </div>
-            ) : hashChainStatus ? (
-              <div 
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border-2 border-ink cursor-help ${
-                  hashChainStatus.verified 
-                    ? 'bg-mint' 
-                    : 'bg-coral-light'
-                }`}
-                title={hashChainStatus.verified 
-                  ? `All ${hashChainStatus.totalEvents} steps verified - No tampering detected. Verified ${formatDistanceToNow(new Date(hashChainStatus.lastVerifiedAt), { addSuffix: true })}.`
-                  : `Integrity check failed - Steps may be out of order or modified. ${hashChainStatus.error || ''}`}
-              >
-                {hashChainStatus.verified ? (
-                  <>
-                    <Shield className="w-3.5 h-3.5 text-green-600" />
-                    <span className="text-xs font-medium text-green-700">Hash Verified</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
-                    <span className="text-xs font-medium text-red-700">Hash Broken</span>
-                  </>
+        {/* Post-Quantum Cryptographic Integrity Badge & Popover */}
+        <div ref={integrityRef} className="relative flex items-center">
+          {steps.length === 0 ? (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 border-2 border-stone-300 text-stone-600"
+              title="Hybrid post-quantum seal (SHA3-256 + Ed25519 + ML-DSA-65) activates once the first step is recorded"
+            >
+              <Shield className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+              <span className="text-xs font-extrabold">PQ Ready</span>
+            </span>
+          ) : isVerifying ? (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-gray-50 border-2 border-ink">
+              <Loader2 className="w-3.5 h-3.5 text-gray-500 animate-spin" />
+              <span className="text-xs font-extrabold text-gray-600">Verifying...</span>
+            </div>
+          ) : isVerifyError && !hashChainStatus ? (
+            <button
+              type="button"
+              onClick={() => { void refetchIntegrity(); }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 border-2 border-ink text-amber-950 shadow-sm hover:brightness-95 press cursor-pointer"
+              title="Unable to verify integrity right now — click to retry"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+              <span className="text-xs font-extrabold">Retry Check</span>
+            </button>
+          ) : hashChainStatus ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIntegrityOpen((open) => !open)}
+                  aria-expanded={integrityOpen}
+                  aria-haspopup="dialog"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border-2 border-ink shadow-sm transition-all press cursor-pointer ${
+                    hashChainStatus.verified
+                      ? 'bg-mint text-ink hover:brightness-95'
+                      : 'bg-coral-light text-ink hover:brightness-95'
+                  }`}
+                  title={
+                    hashChainStatus.verified
+                      ? 'Click to inspect post-quantum cryptographic proof'
+                      : 'Click to inspect integrity verification failure'
+                  }
+                >
+                  {hashChainStatus.verified ? (
+                    <>
+                      <ShieldCheck className="w-3.5 h-3.5 text-green-800 shrink-0" />
+                      <span className="text-xs font-extrabold text-green-950">PQ Verified</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="w-3.5 h-3.5 text-red-800 shrink-0" />
+                      <span className="text-xs font-extrabold text-red-950">Integrity Broken</span>
+                    </>
+                  )}
+                </button>
+
+                {integrityOpen && (
+                  <div
+                    role="dialog"
+                    aria-label={
+                      hashChainStatus.verified
+                        ? 'Cryptographic thread integrity proof'
+                        : 'Thread integrity verification failure'
+                    }
+                    className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 z-50 w-80 sm:w-96 max-w-[calc(100vw-2rem)] rounded-2xl border-[2.5px] border-ink bg-white p-4 shadow-md text-ink"
+                  >
+                    {hashChainStatus.verified ? (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2 pb-2.5 border-b-2 border-gray-200">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint shadow-sm">
+                              <ShieldCheck className="h-4 w-4 text-green-900" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold leading-tight text-ink">
+                                Tamper-evident ledger verified
+                              </p>
+                              <p className="text-[11px] font-medium text-gray-500">
+                                {hashChainStatus.signatureVerified
+                                  ? 'Hybrid post-quantum signature valid'
+                                  : 'Hash chain continuity verified'}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIntegrityOpen(false)}
+                            aria-label="Close integrity details"
+                            className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 hover:text-ink transition-colors"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <dl className="space-y-2.5 text-xs">
+                          <div>
+                            <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                              Algorithm
+                            </dt>
+                            <dd className="mt-0.5 font-semibold text-ink">
+                              {formatAlgorithm(hashChainStatus.algorithm)}
+                            </dd>
+                          </div>
+
+                          {hashChainStatus.keyId && (
+                            <div>
+                              <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                Signing Key ID
+                              </dt>
+                              <dd className="mt-0.5 break-all rounded-md border border-gray-200 bg-gray-50 px-2 py-1 font-mono text-[11px] text-ink">
+                                {hashChainStatus.keyId}
+                              </dd>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                Verified steps
+                              </dt>
+                              <dd className="mt-0.5 font-extrabold text-ink">
+                                {hashChainStatus.totalEvents}
+                              </dd>
+                            </div>
+
+                            <div>
+                              <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                {hashChainStatus.sealedAt ? 'Sealed' : 'Last verified'}
+                              </dt>
+                              <dd className="mt-0.5 font-medium text-ink">
+                                {formatTimestamp(
+                                  hashChainStatus.sealedAt || hashChainStatus.lastVerifiedAt
+                                ) || '—'}
+                              </dd>
+                            </div>
+                          </div>
+
+                          <div>
+                            <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                              Public keys
+                            </dt>
+                            <dd className="mt-0.5">
+                              <a
+                                href={publicKeysUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-green-800 underline decoration-2 underline-offset-2 hover:text-green-950"
+                              >
+                                /.well-known/threadify-keys.json
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </a>
+                            </dd>
+                          </div>
+                        </dl>
+
+                        <div className="pt-2 border-t-2 border-gray-200">
+                          <button
+                            type="button"
+                            onClick={copyProofJson}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border-2 border-ink bg-mint px-3 py-2 text-xs font-extrabold text-ink shadow-sm hover:brightness-95 transition-all press"
+                          >
+                            {copiedProof ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-green-900" />
+                                Copied!
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5 text-ink" />
+                                Copy proof JSON
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2 pb-2.5 border-b-2 border-gray-200">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-coral-light shadow-sm">
+                              <ShieldAlert className="h-4 w-4 text-red-900" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold leading-tight text-ink">
+                                Integrity Broken
+                              </p>
+                              <p className="text-[11px] font-medium text-red-700">
+                                Cryptographic verification failed
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIntegrityOpen(false)}
+                            aria-label="Close integrity details"
+                            className="rounded-lg p-1 text-gray-500 hover:bg-gray-100 hover:text-ink transition-colors"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        <div className="rounded-lg border-2 border-ink bg-red-50 p-2.5 text-xs font-medium text-red-900 break-words">
+                          {hashChainStatus.error ||
+                            'Integrity check failed — steps may be out of order or modified.'}
+                        </div>
+
+                        <dl className="space-y-2 text-xs">
+                          {hashChainStatus.brokenAt && (
+                            <div>
+                              <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                Broken at
+                              </dt>
+                              <dd className="mt-0.5 font-mono text-[11px] font-semibold text-ink">
+                                {formatTimestamp(hashChainStatus.brokenAt)}
+                              </dd>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                Total events
+                              </dt>
+                              <dd className="mt-0.5 font-extrabold text-ink">
+                                {hashChainStatus.totalEvents}
+                              </dd>
+                            </div>
+                            {hashChainStatus.lastVerifiedAt && (
+                              <div>
+                                <dt className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
+                                  Checked
+                                </dt>
+                                <dd className="mt-0.5 font-medium text-ink">
+                                  {formatTimestamp(hashChainStatus.lastVerifiedAt)}
+                                </dd>
+                              </div>
+                            )}
+                          </div>
+                        </dl>
+                      </div>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             ) : null}
-          </div>
-        )}
+        </div>
 
         {(showEndThread || showDeleteThread) && (
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            {showEndThread && (
-              <button
-                type="button"
-                onClick={onEndThread}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-sun px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press"
+          <div ref={actionsRef} className="relative sm:ml-auto">
+            <button
+              type="button"
+              onClick={() => setActionsOpen((open) => !open)}
+              aria-expanded={actionsOpen}
+              aria-haspopup="menu"
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+            >
+              Actions
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${actionsOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {actionsOpen && (
+              <div
+                role="menu"
+                aria-label="Thread actions"
+                className="absolute left-0 sm:left-auto sm:right-0 top-full z-50 mt-2 w-44 rounded-xl border-[2.5px] border-ink bg-white p-1.5 shadow-md"
               >
-                <StopCircle className="h-3.5 w-3.5" />
-                End thread
-              </button>
-            )}
-            {showDeleteThread && (
-              <button
-                type="button"
-                onClick={onDeleteThread}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete thread
-              </button>
+                {showEndThread && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onEndThread?.();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-extrabold text-ink transition-colors hover:bg-sun-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+                  >
+                    <StopCircle className="h-3.5 w-3.5 shrink-0" />
+                    End thread
+                  </button>
+                )}
+                {showDeleteThread && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      onDeleteThread?.();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-extrabold text-red-700 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    Delete thread
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

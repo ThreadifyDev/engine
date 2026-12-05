@@ -193,8 +193,8 @@ type StreamsConfig struct {
 
 // SecurityConfig holds security configuration
 type SecurityConfig struct {
-	HashChainSecrets        map[string]string `yaml:"hash_chain_secrets" mapstructure:"hash_chain_secrets"`
-	HashChainCurrentVersion string            `yaml:"hash_chain_current_version" mapstructure:"hash_chain_current_version"`
+	// SigningMasterKey optionally encrypts hybrid signing key seeds at rest in PostgreSQL (AES-256-GCM).
+	SigningMasterKey string `yaml:"signing_master_key" mapstructure:"signing_master_key"`
 }
 
 // WebSocketConfig holds WebSocket configuration

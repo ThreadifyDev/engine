@@ -436,16 +436,34 @@ func (r *graphNodeResolver) BusinessContext(ctx context.Context, obj *domain.Gra
 
 // LastVerifiedAt is the resolver for the lastVerifiedAt field.
 func (r *hashChainStatusResolver) LastVerifiedAt(ctx context.Context, obj *domain.HashChainStatus) (string, error) {
-	return time.Now().UTC().Format(time.RFC3339Nano), nil
+	ts := obj.LastVerifiedAt
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	return ts.UTC().Format(time.RFC3339Nano), nil
 }
 
 // BrokenAt is the resolver for the brokenAt field.
 func (r *hashChainStatusResolver) BrokenAt(ctx context.Context, obj *domain.HashChainStatus) (*string, error) {
-	if obj.Verified {
+	if obj.BrokenAt == nil {
 		return nil, nil
 	}
-	brokenAt := time.Now().UTC().Format(time.RFC3339Nano)
+	brokenAt := obj.BrokenAt.UTC().Format(time.RFC3339Nano)
 	return &brokenAt, nil
+}
+
+// SealedAt is the resolver for the sealedAt field.
+func (r *hashChainStatusResolver) SealedAt(ctx context.Context, obj *domain.HashChainStatus) (*string, error) {
+	if obj.SealedAt == nil {
+		return nil, nil
+	}
+	sealedAt := obj.SealedAt.UTC().Format(time.RFC3339Nano)
+	return &sealedAt, nil
+}
+
+// Seal is the resolver for the seal field.
+func (r *hashChainStatusResolver) Seal(ctx context.Context, obj *domain.HashChainStatus) (scalars.JSON, error) {
+	return obj.Seal, nil
 }
 
 // RecordLLMUsage is the resolver for the recordLLMUsage field.

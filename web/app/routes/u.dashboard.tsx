@@ -4,9 +4,10 @@ import { ArrowUpRight, CheckCircle2, Circle, Code2, FileText, GitBranch, Mail, U
 import { api, type User } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
 import { useSession } from '~/components/SessionProvider';
+import DashboardSetupGuides from '~/components/dashboard/DashboardSetupGuides';
 
 const steps = [
-  { title: 'Create a contract', description: 'Define the steps and rules for a workflow.', href: '/u/contracts', icon: FileText, permission: 'contract.create' },
+  { title: 'Create a rulebook', description: 'Define the steps and rules for a workflow.', href: '/u/rulebooks', icon: FileText, permission: 'contract.create' },
   { title: 'Explore threads', description: 'See how workflow runs progress over time.', href: '/u/threads', icon: GitBranch, permission: 'query.execution.read' },
   { title: 'Connect your code', description: 'Create credentials and instrument your services.', href: '/u/settings?tab=api-keys', icon: Code2, permission: 'apikey.create' },
 ];
@@ -81,6 +82,8 @@ export default function Dashboard() {
           </Link>)}
         </div>
       </section>
+
+      <DashboardSetupGuides />
     </WorkspacePage>
   );
 }

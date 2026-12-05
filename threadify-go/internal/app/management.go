@@ -73,6 +73,7 @@ func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *i
 	v1.POST("/billing/credits/sync", guard("company.update"), proxyAICreditSync)
 	v1.PUT("/billing/spending-limit", guard("company.update"), proxyAICreditSpendingLimit)
 	v1.POST("/billing/plan/upgrade", human, guard("company.update"), proxyThreadifyUpgrade)
+	v1.POST("/billing/plan/cancel", human, guard("company.update"), proxyThreadifyCancel)
 	v1.POST("/billing/plan/sync", human, guard("company.update"), proxyThreadifyBillingSync)
 	v1.GET("/engine/software-update", human, guard("engine_settings.read"), proxyThreadifySoftwareState)
 	v1.POST("/engine/software-update", human, guard("engine_settings.update"), proxyThreadifySoftwareUpgrade)
@@ -129,6 +130,22 @@ func proxyThreadifyBillingSync(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "synchronized"})
+}
+
+func proxyThreadifyCancel(c *gin.Context) {
+	var body struct {
+		AcknowledgeInstanceDeletion bool `json:"acknowledge_instance_deletion"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || !body.AcknowledgeInstanceDeletion {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Canceling your plan requires acknowledging that your hosted instance will be deleted after your billing period ends"})
+		return
+	}
+	result, err := registry.Default().CancelThreadifySubscription(c.Request.Context())
+	if err != nil {
+		writeRegistryProxyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func proxyAICreditCheckout(c *gin.Context) {

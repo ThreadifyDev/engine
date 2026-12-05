@@ -10,7 +10,8 @@ The Engine binary runs the server. The client-only binary is `threadify` (with a
 ```sh
 threadify config set api-url https://threadify.example.com
 threadify login
-threadify contracts create --file contract.feature
+threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
+threadify profile sync ./threadify/profiles/customers.profile.ts
 ```
 
 The Engine retains `/auth/cli/*`, profile management, contracts, GraphQL and

@@ -39,7 +39,6 @@ env:
   POSTGRES_MAX_IDLE_CONNECTIONS: "2"
 secrets:
   THREADIFY_LICENSE_KEY: secret://threadify-template-license
-  HASH_CHAIN_SECRET_V1: secret://threadify-template-hash
 workflow:
   steps:
     - id: database

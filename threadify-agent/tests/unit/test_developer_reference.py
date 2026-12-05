@@ -13,7 +13,7 @@ def test_bundled_contract_resources_exist():
     root = skills / "contract-design"
     assert (root / "SKILL.md").is_file()
     assert (root / "references/wait-for.md").is_file()
-    for name in ("sdk-guidance", "cli-guidance"):
+    for name in ("sdk-guidance", "cli-guidance", "profile-design"):
         assert (skills / name / "SKILL.md").is_file()
     for language in ("javascript", "python", "go"):
         assert (skills / "sdk-guidance" / "references" / f"{language}.md").is_file()
@@ -44,4 +44,19 @@ def test_developer_reference_returns_source_and_document(tools, monkeypatch):
     assert result["status"] == "ok"
     assert result["content"] == "# Threadify CLI\n"
     assert result["source"] == "https://docs.threadify.dev/cli.md"
+    assert seen == [result["source"]]
+
+
+def test_developer_reference_supports_entity_profile_guides(tools, monkeypatch):
+    implementation = _implementation(tools["get_developer_reference"])
+    seen = []
+
+    def read(url):
+        seen.append(url)
+        return "# Define a profile\n"
+
+    monkeypatch.setitem(implementation.__globals__, "_read_public_guide", read)
+    result = asyncio.run(tools["get_developer_reference"]("profiles", "defining"))
+    assert result["status"] == "ok"
+    assert result["source"] == "https://docs.threadify.dev/entity-profiles/defining-profiles.md"
     assert seen == [result["source"]]

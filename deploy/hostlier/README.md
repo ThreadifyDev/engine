@@ -17,10 +17,9 @@ This directory provides ready-to-validate Hostlier v2 deployment manifests for *
 ```bash
 export THREADIFY_LICENSE_KEY='<your-license-key>'
 hostlier secret set threadify-license-key --from-env THREADIFY_LICENSE_KEY --server production
-openssl rand -hex 32 | hostlier secret set threadify-hash-chain-v1 --stdin --server production
 ```
 
-Keep a secure offline backup of `threadify-hash-chain-v1` so activity hash chains remain verifiable across restores.
+Threadify automatically generates hybrid post-quantum Ed25519 + ML-DSA-65 signing keys in PostgreSQL (with public keys served at `/.well-known/threadify-keys.json`). Optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private signing seeds at rest.
 
 ### 2. Update the public origin and deploy
 
@@ -43,7 +42,6 @@ export THREADIFY_LICENSE_KEY='<your-license-key>'
 PG_PASS="$(openssl rand -hex 24)"
 
 hostlier secret set threadify-license-key --from-env THREADIFY_LICENSE_KEY --server production
-openssl rand -hex 32 | hostlier secret set threadify-hash-chain-v1 --stdin --server production
 printf '%s' "$PG_PASS" | hostlier secret set threadify-postgres-password --stdin --server production
 printf 'postgres://threadify:%s@127.0.0.1:5432/threadify?sslmode=disable' "$PG_PASS" \
   | hostlier secret set threadify-postgres-url --stdin --server production

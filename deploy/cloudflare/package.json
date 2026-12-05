@@ -10,9 +10,6 @@
       "THREADIFY_LICENSE_KEY": {
         "description": "Threadify Engine license key from https://threadify.dev/signup (free for self-hosting)."
       },
-      "HASH_CHAIN_SECRET_V1": {
-        "description": "Persistent hash-chain signing secret generated once with: openssl rand -hex 32"
-      },
       "THREADIFY_PUBLIC_URL": {
         "description": "Public HTTPS origin for SDKs and exporters (for example https://threadify-engine.example.workers.dev)."
       },

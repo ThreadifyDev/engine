@@ -2,33 +2,36 @@ package postgres
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/pkg/ledger"
 )
 
 // ActivityRepository handles activity log retrieval from PostgreSQL
 type ActivityRepository struct {
-	pool   *pgxpool.Pool
-	config *config.Config
+	pool        *pgxpool.Pool
+	signingKeys *SigningKeyRepository
 }
 
 // NewActivityRepository creates a new PostgreSQL activity repository
-func NewActivityRepository(pool *pgxpool.Pool, cfg *config.Config) *ActivityRepository {
+func NewActivityRepository(pool *pgxpool.Pool, signingKeys *SigningKeyRepository) *ActivityRepository {
 	return &ActivityRepository{
-		pool:   pool,
-		config: cfg,
+		pool:        pool,
+		signingKeys: signingKeys,
 	}
+}
+
+// SetSigningKeyRepository attaches the hybrid PQ signing key repository used to
+// verify thread integrity seals.
+func (r *ActivityRepository) SetSigningKeyRepository(signingKeys *SigningKeyRepository) {
+	r.signingKeys = signingKeys
 }
 
 // GetActivityLog retrieves activity log from thread_activities table.
@@ -153,37 +156,72 @@ func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string
 
 // activityRow holds the fields of a single step_recorded activity needed for chain verification.
 type activityRow struct {
-	hash        string
-	prevHash    string // empty string means genesis
-	threadID    string
-	stepUUID    string
-	stepName    string
-	contentHash string
-	recordedAt  time.Time
+	hash         string
+	prevHash     string // empty string means genesis
+	threadID     string
+	stepUUID     string
+	stepName     string
+	status       string
+	actor        string
+	actorService string
+	contentHash  string
+	contextJSON  string
+	recordedAt   time.Time
 }
 
-// VerifyActivityChain verifies the cryptographic integrity of a thread's activity log hash chain.
+// VerifyActivityChain verifies the cryptographic integrity of a thread's
+// secret-free SHA3-256 step hash chain and its hybrid Ed25519 + ML-DSA-65 seal.
 //
 // IMPORTANT: it must NOT rely on recorded_at ordering to reconstruct chain sequence.
 // With concurrent writers, multiple rows can be committed within microseconds of each
 // other, meaning recorded_at order can differ from hash-chain order. Instead we load
-// all rows into a map keyed by hash and walk the chain by following prev_hash links
-// from the genesis event — exactly mirroring how the chain was originally built.
+// all rows into a map keyed by prev_hash and walk the chain from the genesis event —
+// exactly mirroring how the chain was originally built.
 func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID string) (*domain.HashChainStatus, error) {
 	status := &domain.HashChainStatus{
-		Verified:       true,
-		LastVerifiedAt: time.Now(),
+		Verified:          true,
+		LastVerifiedAt:    time.Now().UTC(),
+		Algorithm:         ledger.CombinedAlgorithm,
+		SignatureVerified: false,
+	}
+
+	// Load thread tip, count, status, and hybrid PQ seal first so total-deletion
+	// tampering (DELETE FROM thread_activities) is always caught.
+	var (
+		threadLastHash   string
+		threadEventCount int
+		threadStatus     string
+		sealRaw          []byte
+	)
+	err := r.pool.QueryRow(ctx, `
+		SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, 'active'), integrity_seal
+		FROM threads
+		WHERE id = $1`,
+		threadID,
+	).Scan(&threadLastHash, &threadEventCount, &threadStatus, &sealRaw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		status.Verified = false
+		errMsg := "Thread record not found for activity chain"
+		status.Error = &errMsg
+		return status, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to query thread integrity seal: %w", err)
 	}
 
 	// Load every step_recorded row for this thread.
 	query := `
 		SELECT 
-			hash, 
+			COALESCE(hash, '') as hash,
 			COALESCE(prev_hash, '') as prev_hash,
 			thread_id,
 			COALESCE(payload->>'step_uuid', '') as step_uuid,
 			COALESCE(payload->>'step_name', '') as step_name,
+			COALESCE(status, '') as status,
+			COALESCE(actor, '') as actor,
+			COALESCE(actor_service, '') as actor_service,
 			COALESCE(content_hash, '') as content_hash,
+			COALESCE(payload->>'context', '') as context_json,
 			recorded_at
 		FROM thread_activities 
 		WHERE thread_id = $1 
@@ -196,41 +234,45 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 	}
 	defer rows.Close()
 
-	// Build two maps:
-	//   byPrevHash  – keyed by prevHash so we can walk forward from ""
-	//   byHash      – keyed by hash for quick lookup / cycle detection
+	// Build a map keyed by prevHash so we can walk forward from "".
 	byPrevHash := make(map[string]*activityRow)
-	byHash := make(map[string]*activityRow)
 	totalRows := 0
 
 	for rows.Next() {
-		var storedHash, storedPrevHash, tid, stepUUID, stepName, contentHash string
+		var storedHash, storedPrevHash, tid, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON string
 		var recordedAt time.Time
 
-		if err := rows.Scan(&storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &contentHash, &recordedAt); err != nil {
+		if err := rows.Scan(&storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
 		totalRows++
 
-		// Validate hash format early; if any row isn't the new HMAC format we
-		// can't verify the whole chain.
-		if !strings.HasPrefix(storedHash, "hmac-sha256-") {
+		if !ledger.IsValidStepHashFormat(storedHash) {
+			t := recordedAt
+			errMsg := "Invalid or unsupported step hash format"
 			status.Verified = false
+			status.BrokenAt = &t
+			status.Error = &errMsg
 			status.TotalEvents = totalRows
 			return status, nil
 		}
 
 		row := &activityRow{
-			hash:        storedHash,
-			prevHash:    storedPrevHash,
-			threadID:    tid,
-			stepUUID:    stepUUID,
-			stepName:    stepName,
-			contentHash: contentHash,
-			recordedAt:  recordedAt,
+			hash:         storedHash,
+			prevHash:     storedPrevHash,
+			threadID:     tid,
+			stepUUID:     stepUUID,
+			stepName:     stepName,
+			status:       stepStatus,
+			actor:        actor,
+			actorService: actorService,
+			contentHash:  contentHash,
+			contextJSON:  contextJSON,
+			recordedAt:   recordedAt,
 		}
-		byPrevHash[storedPrevHash] = row
-		byHash[storedHash] = row
+		if _, exists := byPrevHash[storedPrevHash]; !exists {
+			byPrevHash[storedPrevHash] = row
+		}
 	}
 
 	if err := rows.Err(); err != nil {
@@ -239,50 +281,49 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 
 	if totalRows == 0 {
 		status.TotalEvents = 0
+		if threadEventCount > 0 || threadLastHash != "" || len(sealRaw) > 0 {
+			status.Verified = false
+			errMsg := fmt.Sprintf("Activity records missing: thread recorded %d events, activity log has 0", threadEventCount)
+			status.Error = &errMsg
+		}
 		return status, nil
 	}
 
 	// Walk the chain starting from the genesis event (prevHash == "").
 	prevHash := ""
 	eventCount := 0
+	visited := make(map[string]bool, totalRows)
 
 	for {
 		row, ok := byPrevHash[prevHash]
-		if !ok {
-			// No successor found. If we visited all rows the chain is complete;
-			// if not, some events are missing/disconnected.
+		if !ok || visited[row.hash] {
 			break
 		}
-
+		visited[row.hash] = true
 		eventCount++
 
-		// Validate secret version.
-		parts := strings.Split(row.hash, ":")
-		if len(parts) != 2 {
+		expectedContentHash := ledger.ContentHash(row.contextJSON)
+		if row.contentHash != expectedContentHash {
+			t := row.recordedAt
 			status.Verified = false
-			status.TotalEvents = eventCount
-			return status, nil
-		}
-		version := strings.TrimPrefix(parts[0], "hmac-sha256-")
-		secret := r.config.Security.HashChainSecrets[version]
-		if secret == "" {
-			status.Verified = false
+			status.BrokenAt = &t
+			errMsg := "Step context tampering detected"
+			status.Error = &errMsg
 			status.TotalEvents = eventCount
 			return status, nil
 		}
 
-		// Recompute HMAC and compare.
-		h := hmac.New(sha256.New, []byte(secret))
-		hashData := fmt.Sprintf("%s:%s:%s:%s:%s:%s",
-			prevHash,
-			row.threadID,
-			row.stepUUID,
-			row.stepName,
-			row.contentHash,
-			row.recordedAt.UTC().Format(time.RFC3339Nano))
-		h.Write([]byte(hashData))
-		expectedHash := fmt.Sprintf("hmac-sha256-%s:%x", version, h.Sum(nil))
-
+		expectedHash := ledger.StepHash(ledger.StepHashInput{
+			PrevHash:     prevHash,
+			ThreadID:     row.threadID,
+			StepUUID:     row.stepUUID,
+			StepName:     row.stepName,
+			Status:       row.status,
+			Actor:        row.actor,
+			ActorService: row.actorService,
+			ContentHash:  row.contentHash,
+			RecordedAt:   row.recordedAt,
+		})
 		if row.hash != expectedHash {
 			t := row.recordedAt
 			status.Verified = false
@@ -296,19 +337,91 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		prevHash = row.hash
 	}
 
-	// If we traversed fewer events than exist in the DB the chain has gaps.
+	status.TotalEvents = totalRows
+
+	// If we traversed fewer events than exist in the DB the chain has gaps or forks.
 	if eventCount != totalRows {
 		status.Verified = false
 		errMsg := fmt.Sprintf("Chain incomplete: traversed %d of %d events (disconnected or duplicate prev_hash)", eventCount, totalRows)
 		status.Error = &errMsg
+		return status, nil
 	}
 
-	status.TotalEvents = totalRows
+	if threadLastHash != prevHash {
+		status.Verified = false
+		errMsg := "Chain tip mismatch with thread last_hash (possible tail truncation)"
+		status.Error = &errMsg
+		return status, nil
+	}
+	if threadEventCount != eventCount {
+		status.Verified = false
+		errMsg := fmt.Sprintf("Event count mismatch: thread recorded %d events, activity log has %d", threadEventCount, eventCount)
+		status.Error = &errMsg
+		return status, nil
+	}
+
+	if len(sealRaw) == 0 {
+		status.Verified = false
+		status.SignatureVerified = false
+		errMsg := "Thread integrity seal is missing"
+		status.Error = &errMsg
+		return status, nil
+	}
+
+	var seal ledger.Seal
+	if err := json.Unmarshal(sealRaw, &seal); err != nil {
+		status.Verified = false
+		status.SignatureVerified = false
+		errMsg := fmt.Sprintf("Invalid thread integrity seal: %v", err)
+		status.Error = &errMsg
+		return status, nil
+	}
+	status.KeyID = seal.KeyID
+	status.Seal = seal
+	if parsed, err := time.Parse(time.RFC3339Nano, seal.Payload.SealedAt); err == nil {
+		t := parsed.UTC()
+		status.SealedAt = &t
+	}
+
+	if r.signingKeys == nil {
+		status.Verified = false
+		status.SignatureVerified = false
+		errMsg := "Signing key repository is not configured"
+		status.Error = &errMsg
+		return status, nil
+	}
+
+	pub, err := r.signingKeys.GetPublicKey(ctx, seal.KeyID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load signing public key %q: %w", seal.KeyID, err)
+	}
+	if err := ledger.VerifySeal(pub, &seal); err != nil {
+		status.Verified = false
+		status.SignatureVerified = false
+		errMsg := fmt.Sprintf("Thread integrity seal verification failed: %v", err)
+		status.Error = &errMsg
+		return status, nil
+	}
+
+	if seal.Payload.ThreadID != threadID ||
+		seal.Payload.LastHash != prevHash ||
+		seal.Payload.EventCount != eventCount ||
+		seal.Payload.Status != threadStatus {
+		status.Verified = false
+		status.SignatureVerified = false
+		errMsg := "Thread integrity seal payload does not match verified chain state"
+		status.Error = &errMsg
+		return status, nil
+	}
+
+	status.Verified = true
+	status.SignatureVerified = true
 	return status, nil
 }
 
-// VerifyStepHash verifies the cryptographic integrity of a single step
-// Returns true if the step's hash is valid, false otherwise
+// VerifyStepHash verifies the cryptographic integrity of a single step using
+// the secret-free SHA3-256 step hash chain.
+// Returns true if the step's hash is valid, false otherwise.
 func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepName, idempotencyKey string) (bool, string, error) {
 	query := `
 		SELECT 
@@ -316,7 +429,11 @@ func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepN
 			prev_hash, 
 			payload->>'step_uuid' as step_uuid,
 			payload->>'step_name' as step_name,
+			COALESCE(status, '') as status,
+			COALESCE(actor, '') as actor,
+			COALESCE(actor_service, '') as actor_service,
 			content_hash,
+			COALESCE(payload->>'context', '') as context_json,
 			recorded_at
 		FROM thread_activities 
 		WHERE thread_id = $1 
@@ -327,61 +444,46 @@ func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepN
 		LIMIT 1
 	`
 
-	var storedHash, storedPrevHash, stepUUID, storedStepName, contentHash sql.NullString
+	var storedHash, storedPrevHash, stepUUID, storedStepName, stepStatus, actor, actorService, contentHash, contextJSON sql.NullString
 	var recordedAt time.Time
 
 	err := r.pool.QueryRow(ctx, query, threadID, stepName, idempotencyKey).Scan(
-		&storedHash, &storedPrevHash, &stepUUID, &storedStepName, &contentHash, &recordedAt,
+		&storedHash, &storedPrevHash, &stepUUID, &storedStepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt,
 	)
 	if err != nil {
 		// Step not found in activity log - can't verify
 		return false, "Step not found in activity log", nil
 	}
 
-	// Handle NULL values
-	if !storedHash.Valid {
+	if !storedHash.Valid || storedHash.String == "" {
 		return false, "Hash not found", nil
 	}
 
-	// Check hash format
-	if !strings.HasPrefix(storedHash.String, "hmac-sha256-") {
-		// Old format - can't verify
-		return false, "", nil // No error, just unverifiable
+	if !ledger.IsValidStepHashFormat(storedHash.String) {
+		return false, "Invalid or unsupported step hash format", nil
 	}
 
-	// Parse version from hash format
-	parts := strings.Split(storedHash.String, ":")
-	if len(parts) != 2 {
-		return false, "Invalid hash format", nil
+	expectedContentHash := ledger.ContentHash(contextJSON.String)
+	if contentHash.String != expectedContentHash {
+		return false, "Context hash mismatch - data tampering detected", nil
 	}
 
-	version := strings.TrimPrefix(parts[0], "hmac-sha256-")
-	secret := r.config.Security.HashChainSecrets[version]
-
-	if secret == "" {
-		// Secret version not found
-		return false, "", nil // No error, just unverifiable
-	}
-
-	// Get previous hash
 	prevHash := ""
 	if storedPrevHash.Valid {
 		prevHash = storedPrevHash.String
 	}
 
-	// Recalculate HMAC
-	h := hmac.New(sha256.New, []byte(secret))
-	hashData := fmt.Sprintf("%s:%s:%s:%s:%s:%s",
-		prevHash,
-		threadID,
-		stepUUID.String,
-		storedStepName.String,
-		contentHash.String,
-		recordedAt.UTC().Format(time.RFC3339Nano))
-	h.Write([]byte(hashData))
-	expectedHash := fmt.Sprintf("hmac-sha256-%s:%x", version, h.Sum(nil))
-
-	// Verify
+	expectedHash := ledger.StepHash(ledger.StepHashInput{
+		PrevHash:     prevHash,
+		ThreadID:     threadID,
+		StepUUID:     stepUUID.String,
+		StepName:     storedStepName.String,
+		Status:       stepStatus.String,
+		Actor:        actor.String,
+		ActorService: actorService.String,
+		ContentHash:  contentHash.String,
+		RecordedAt:   recordedAt,
+	})
 	if storedHash.String != expectedHash {
 		return false, "Hash mismatch - data tampering detected", nil
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/service"
+	"github.com/threadify/engine/pkg/ledger"
 	"go.uber.org/zap"
 )
 
@@ -35,10 +36,7 @@ func TestStepEventService_RecordStepEventDirect_ValidatesRequiredFields(t *testi
 		&fakeHashStore{},
 		nil,
 		nil,
-		&config.Config{Security: config.SecurityConfig{
-			HashChainCurrentVersion: "v1",
-			HashChainSecrets:        map[string]string{"v1": "secret"},
-		}},
+		&config.Config{},
 		zap.NewNop(),
 	)
 
@@ -81,61 +79,12 @@ func TestStepEventService_RecordStepEventDirect_ValidatesRequiredFields(t *testi
 	}
 }
 
-func TestStepEventService_RecordStepEventDirect_ConfigErrors(t *testing.T) {
-	tests := []struct {
-		name    string
-		cfg     config.SecurityConfig
-		wantErr error
-	}{
-		{
-			name:    "missing current version",
-			cfg:     config.SecurityConfig{},
-			wantErr: service.ErrFailedToProcessStep,
-		},
-		{
-			name: "missing secret mapping",
-			cfg: config.SecurityConfig{
-				HashChainCurrentVersion: "v1",
-			},
-			wantErr: service.ErrFailedToProcessStep,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ses := service.NewStepEventService(
-				&fakeHashStore{},
-				nil,
-				nil,
-				&config.Config{Security: tc.cfg},
-				zap.NewNop(),
-			)
-
-			event := domain.StepEvent{
-				ThreadID:    "thread-123",
-				StepID:      "step-456",
-				StepName:    "process",
-				ContentHash: "hash-789",
-				Timestamp:   time.Now(),
-				Context:     map[string]interface{}{"k": "v"},
-			}
-
-			err := ses.RecordStepEventDirect(context.Background(), event, "o1", "svc1", nil)
-			require.ErrorIs(t, err, tc.wantErr)
-		})
-	}
-}
-
-func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
-	store := &fakeHashStore{hash: "old-hash"}
+func TestStepEventService_RecordStepEventDirect_MissingHashStore(t *testing.T) {
 	ses := service.NewStepEventService(
-		store,
 		nil,
 		nil,
-		&config.Config{Security: config.SecurityConfig{
-			HashChainCurrentVersion: "v1",
-			HashChainSecrets:        map[string]string{"v1": "secret"},
-		}},
+		nil,
+		&config.Config{},
 		zap.NewNop(),
 	)
 
@@ -148,9 +97,45 @@ func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
 		Context:     map[string]interface{}{"k": "v"},
 	}
 
+	err := ses.RecordStepEventDirect(context.Background(), event, "o1", "svc1", nil)
+	require.ErrorIs(t, err, service.ErrFailedToProcessStep)
+}
+
+func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
+	store := &fakeHashStore{hash: "old-hash"}
+	ses := service.NewStepEventService(
+		store,
+		nil,
+		nil,
+		&config.Config{},
+		zap.NewNop(),
+	)
+
+	ts := time.Date(2026, 12, 5, 18, 30, 0, 123456789, time.UTC)
+	event := domain.StepEvent{
+		ThreadID:    "thread-123",
+		StepID:      "step-456",
+		StepName:    "process",
+		Status:      "success",
+		ContentHash: ledger.ContentHash(`{"k":"v"}`),
+		Timestamp:   ts,
+		Context:     map[string]interface{}{"k": "v"},
+	}
+
 	require.NoError(t, ses.RecordStepEventDirect(context.Background(), event, "owner-1", "service-1", nil))
 	require.Equal(t, 1, store.calls)
-	require.Equal(t, "v1", store.version)
-	require.NotEqual(t, "old-hash", store.hash)
-	require.NotEmpty(t, store.hash)
+	require.Equal(t, ledger.HashVersion, store.version)
+	require.True(t, ledger.IsValidStepHashFormat(store.hash))
+	expected := ledger.StepHash(ledger.StepHashInput{
+		PrevHash:     "old-hash",
+		ThreadID:     event.ThreadID,
+		StepUUID:     event.StepID,
+		StepName:     event.StepName,
+		Status:       event.Status,
+		Actor:        "owner-1",
+		ActorService: "service-1",
+		ContentHash:  event.ContentHash,
+		RecordedAt:   event.Timestamp,
+	})
+	require.Equal(t, expected, store.hash)
 }

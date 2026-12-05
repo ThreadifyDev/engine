@@ -10,6 +10,8 @@ builds its static assets before Go compilation. Fused Registry
 provides identity, Threadify licensing, and live allowances; the Engine manages
 its local users and invitations.
 
+**Clients & SDKs:** [CLI](https://github.com/ThreadifyDev/cli) ([latest release](https://github.com/ThreadifyDev/cli/releases/latest)) · [JavaScript / Browser SDK](https://github.com/ThreadifyDev/node-sdk) · [Python SDK](https://github.com/ThreadifyDev/python-sdk) · [Go SDK](https://github.com/ThreadifyDev/go-sdk) · [Docs](https://docs.threadify.dev)
+
 ## Self-hosting
 
 Download a verified release binary without a Go toolchain:
@@ -54,13 +56,16 @@ threadify config set api-url https://threadify.example.com
 threadify login
 threadify whoami
 threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
+threadify profile sync ./threadify/profiles/customers.profile.ts
 ```
 
-The management CLI lives in the separate `ThreadifyDev/cli` repository (local checkout: `../threadify-cli`). See [CLI.md](docs/CLI.md)
+The management CLI lives in the separate [ThreadifyDev/cli](https://github.com/ThreadifyDev/cli)
+repository (local checkout: `../threadify-cli`, [latest release](https://github.com/ThreadifyDev/cli/releases/latest)).
+See [CLI.md](docs/CLI.md) for profiles, thread queries, and automation with
+service-account keys.
 
 Thread history is retained indefinitely unless [thread retention](docs/THREAD_RETENTION.md) is enabled for the Engine's company.
 Each installation serves [one company](docs/SINGLE_COMPANY_ENGINE.md).
-for profiles, thread queries and automation with service-account keys.
 
 ## Repository structure
 

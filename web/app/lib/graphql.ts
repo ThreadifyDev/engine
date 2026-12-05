@@ -151,6 +151,11 @@ export interface HashChainStatus {
   totalEvents: number;
   brokenAt?: string;
   error?: string;
+  algorithm?: string | null;
+  keyId?: string | null;
+  signatureVerified?: boolean;
+  sealedAt?: string | null;
+  seal?: Record<string, unknown> | null;
 }
 
 export interface SubStep {
@@ -262,6 +267,7 @@ export interface Thread {
   status: string;
   createdBy?: string;
   lastHash?: string;
+  hashChainVerified?: boolean | null;
   refs?: Record<string, any>;
   tags?: string[];
   teams?: TeamRef[];
@@ -815,6 +821,8 @@ class GraphQLClient {
             contractName
             contractVersion
             status
+            lastHash
+            hashChainVerified
             tags
             teams { ${TEAM_REF_FIELDS} }
             refs
@@ -862,6 +870,8 @@ class GraphQLClient {
             contractName
             contractVersion
             status
+            lastHash
+            hashChainVerified
             refs
             startedAt
             completedAt
@@ -885,6 +895,11 @@ class GraphQLClient {
           totalEvents
           brokenAt
           error
+          algorithm
+          keyId
+          signatureVerified
+          sealedAt
+          seal
         }
       }
     `;

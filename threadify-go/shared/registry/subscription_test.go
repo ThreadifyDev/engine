@@ -64,3 +64,39 @@ func TestThreadifyUpgradeRejectsUnsafeCheckoutURL(t *testing.T) {
 		t.Fatal("non-HTTPS checkout URL accepted")
 	}
 }
+
+func TestCancelThreadifySubscriptionUsesLicenseAndAcknowledgement(t *testing.T) {
+	var canceled bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "fk_test_license" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/account/billing/threadify/cancel" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			AcknowledgeInstanceDeletion bool `json:"acknowledge_instance_deletion"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.AcknowledgeInstanceDeletion || r.Header.Get("Idempotency-Key") == "" || r.Header.Get("X-Threadify-Billing-Origin") != "https://acme.run.threadify.dev" {
+			t.Errorf("invalid cancel request: body=%+v err=%v", body, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		canceled = true
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":               "scheduled",
+			"effective_at":         "2026-12-31T00:00:00Z",
+			"instance_deletion_at": "2027-01-01T00:00:00Z",
+			"deletion_grace_days":  1,
+		})
+	}))
+	defer srv.Close()
+
+	rt := &Runtime{cfg: Config{URL: srv.URL, LicenseKey: "fk_test_license", BrowserOrigin: "https://acme.run.threadify.dev"}, client: srv.Client()}
+	res, err := rt.CancelThreadifySubscription(context.Background())
+	if err != nil || !canceled || res["status"] != "scheduled" || res["instance_deletion_at"] != "2027-01-01T00:00:00Z" {
+		t.Fatalf("CancelThreadifySubscription: res=%v canceled=%v err=%v", res, canceled, err)
+	}
+}

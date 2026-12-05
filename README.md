@@ -7,7 +7,17 @@ follows every step, checks it against your rules, stops the actions that would
 break them, reacts when something goes wrong, and keeps a track record for every
 customer, partner and agent.
 
-[Website](https://threadify.dev) · [Documentation](https://docs.threadify.dev) · [Get a license](https://threadify.dev/signup)
+[Website](https://threadify.dev) · [Documentation](https://docs.threadify.dev) · [Get a license](https://threadify.dev/signup) · [CLI](https://github.com/ThreadifyDev/cli/releases/latest) · [SDKs](#sdks-and-cli)
+
+## SDKs and CLI
+
+| Client | Install | Repository | Docs |
+| --- | --- | --- | --- |
+| **CLI** (`threadify`) | [Latest release](https://github.com/ThreadifyDev/cli/releases/latest) | [ThreadifyDev/cli](https://github.com/ThreadifyDev/cli) | [CLI guide](https://docs.threadify.dev/cli) |
+| **JavaScript / TypeScript & Browser** | `npm install @threadify/sdk` | [ThreadifyDev/node-sdk](https://github.com/ThreadifyDev/node-sdk) | [JS](https://docs.threadify.dev/core-concepts/installation/javascript) · [Browser](https://docs.threadify.dev/core-concepts/browser) |
+| **Python** | `pip install threadify-sdk` | [ThreadifyDev/python-sdk](https://github.com/ThreadifyDev/python-sdk) | [Python guide](https://docs.threadify.dev/core-concepts/installation/python) |
+| **Go** | `go get github.com/ThreadifyDev/go-sdk` | [ThreadifyDev/go-sdk](https://github.com/ThreadifyDev/go-sdk) | [Go guide](https://docs.threadify.dev/core-concepts/installation/go) |
+| **OpenTelemetry & MCP** | Built into the Engine (`/v1/traces`, `/mcp`) | — | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) · [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
 
 ## What it does
 
@@ -22,8 +32,9 @@ customer, partner and agent.
   allowed to do next, and human approvals are part of the contract.
 - **Blow the whistle.** Subscribe to broken rules, outcomes and finished threads,
   and have your own services pause an account, halt a process or alert a team.
-- **Keep every player's record.** Entity profiles connect the threads that share a
-  customer, partner or agent, with their metrics and delivery health.
+- **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
+  the threads that share a customer, partner or agent, with custom metrics and
+  delivery health.
 - **Trust the record.** History is signed and chained, so you can verify it hasn't
   been changed. Assistants can investigate it over MCP.
 
@@ -72,17 +83,9 @@ server:
 
 postgres:
   url: "$POSTGRES_URL"
-
-security:
-  hash_chain_secrets:
-    v1: "$HASH_CHAIN_SECRET_V1"
-  hash_chain_current_version: "v1"
 ```
 
-Values starting with `$` are read from the environment. Generate the hash-chain
-secret once with `openssl rand -hex 32` and keep it: older history can only be
-verified with the secret it was signed with. Configs that use the earlier
-`registry:` keys keep working.
+Values starting with `$` are read from the environment. Thread integrity signing keys (hybrid `Ed25519 + ML-DSA-65` post-quantum keys) are generated automatically in PostgreSQL on first boot; optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest. Configs that use the earlier `registry:` keys keep working.
 
 ### 4. Start
 
@@ -113,18 +116,13 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 | --- | --- |
 | Record your first thread | [Quick start](https://docs.threadify.dev/quickstart) |
 | Send existing traces | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) |
-| Write a contract | [Write a contract](https://docs.threadify.dev/core-concepts/creating-contracts) |
+| Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-contracts) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
-| Follow a customer, partner or agent | [Entity profiles](https://docs.threadify.dev/core-concepts/entity-profiles) |
+| Follow a customer, partner or agent | [Entity profiles](https://docs.threadify.dev/entity-profiles/overview) |
 | Record from a web app | [Browser SDK](https://docs.threadify.dev/core-concepts/browser) |
 | Give an assistant access | [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
 | Manage from a terminal | [CLI](https://docs.threadify.dev/cli) |
-
-SDKs: [JavaScript](https://github.com/ThreadifyDev/node-sdk) ·
-[Python](https://github.com/ThreadifyDev/python-sdk) ·
-[Go](https://github.com/ThreadifyDev/go-sdk) ·
-[CLI download](https://github.com/ThreadifyDev/cli/releases/tag/v0.1.0)
 
 ## Developing the Engine
 

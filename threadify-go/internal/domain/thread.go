@@ -42,6 +42,8 @@ type Thread struct {
 	Status          ThreadStatus
 	Tags            []string // Tags associated with the thread
 	LastHash        string
+	HashEventCount  int    `json:"-"`
+	IntegritySeal   []byte `json:"-"`
 	Violated        *ThreadViolation // Tracks failed steps and violations
 	StartedAt       time.Time
 	CompletedAt     *time.Time

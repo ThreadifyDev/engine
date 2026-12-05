@@ -28,16 +28,17 @@ declare module "@threadify/rules" {
   }
 
   /**
-   * Thread events. They match the SDK's `thread.completed` / `thread.cancelled`
+   * Thread events. They match the SDK's `thread.completed` / `thread.cancelled` / `thread.closed`
    * events, with a `$` so they can't be mistaken for step names:
    * - `"$thread.completed"`: the thread was completed.
    * - `"$thread.cancelled"`: the thread was cancelled.
-   * - `"$thread.*"`: the thread ended either way.
+   * - `"$thread.closed"`: the thread was automatically or rule-closed.
+   * - `"$thread.*"`: the thread ended in any terminal status.
    *
    * Any name in `on` that starts with `"$"` is read as an event, never as a
    * step name.
    */
-  export type ThreadEvent = "$thread.completed" | "$thread.cancelled" | "$thread.*";
+  export type ThreadEvent = "$thread.completed" | "$thread.cancelled" | "$thread.closed" | "$thread.*";
 
   /** A step name, or a thread event. */
   export type OnTrigger = ThreadEvent | (string & {});
@@ -106,6 +107,13 @@ declare module "@threadify/rules" {
     evidence?: Json;
   }
 
+  export type CloseThreadStatus = "closed" | "completed" | "cancelled";
+
+  export interface CloseThreadOptions {
+    /** Terminal status to set on the thread (defaults to `"closed"`). */
+    status?: CloseThreadStatus;
+  }
+
   export interface CheckContext {
     readonly thread: Thread;
     /**
@@ -126,6 +134,12 @@ declare module "@threadify/rules" {
     violate(message: string, options?: ViolationOptions): void;
     /** Before rules only: stop the step from running (`waitFor` rejects). */
     deny(message: string): void;
+    /**
+     * Close the thread from an `on` (step) or `after` (timer) rule.
+     * Defaults to status `"closed"`; can be combined with `violate(...)`.
+     * Cannot be called in `before` or `$thread.*` rules.
+     */
+    closeThread(reason?: string, options?: CloseThreadOptions): void;
   }
 
   export interface RuleOptions {
@@ -174,12 +188,20 @@ declare module "@threadify/rules" {
   export interface RulebookOptions {
     /** Reusable rulebooks to include alongside this rulebook's own rules. */
     imports?: readonly RulebookImport[];
+    /**
+     * Maximum lifetime for an active thread following this rulebook (100ms–7d, e.g. "30m", "24h", "7d").
+     * If the thread is still active when this duration elapses, the Engine records a timeout violation
+     * and automatically closes the thread with status `"closed"`.
+     */
+    maxDuration?: Duration;
   }
 
   export interface Rulebook {
     readonly name: string;
     readonly rules: readonly Rule[];
     readonly imports: readonly RulebookImportRef[];
+    readonly maxDuration?: string;
+    readonly maxDurationMs?: number;
   }
 
   export function buildRule(name: string, options: RuleOptions): Rule;

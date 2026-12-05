@@ -89,12 +89,10 @@ performance:
 
 # Security configuration
 security:
-  # Hash chain secrets for HMAC-based activity log integrity verification
-  # Generate with: openssl rand -hex 32
-  # Keep all versions forever to verify old chains after key rotation
-  hash_chain_secrets:
-    v1: "$HASH_CHAIN_SECRET_V1"
-  hash_chain_current_version: "v1"
+  # Optional master key used to encrypt hybrid Ed25519 + ML-DSA-65 signing key
+  # seeds at rest in PostgreSQL (AES-256-GCM). Signing keys are auto-generated
+  # on first startup; public keys are published at /.well-known/threadify-keys.json.
+  signing_master_key: "$THREADIFY_SIGNING_MASTER_KEY:"
 
 # Timeout configuration for context operations
 timeouts:
