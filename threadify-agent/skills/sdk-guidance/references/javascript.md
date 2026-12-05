@@ -32,3 +32,9 @@ try {
 
 Use the application's stable key to resume the same active thread. The Engine
 URL option derives WebSocket and GraphQL paths, including proxy prefixes.
+
+To report a single step when nothing else needs the thread handle, prefer
+`connection.record(threadKey, stepName, { status, context, thread })`. It
+creates or resumes the thread and records the step in one message, so a process
+that exits mid-report can't leave a thread with no step. `close()` waits up to
+5 s (`close({ timeout })`) for requests already sent.

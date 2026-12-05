@@ -46,11 +46,16 @@ type StartThreadResponse struct {
 }
 
 type RecordEventRequest struct {
-	WaitFor           bool                   `json:"waitFor,omitempty"`
-	TimeoutMs         int                    `json:"timeoutMs,omitempty"`
-	InvocationID      string                 `json:"invocationId,omitempty"`
-	Action            string                 `json:"action"`
-	ThreadID          string                 `json:"threadId"`
+	WaitFor      bool   `json:"waitFor,omitempty"`
+	TimeoutMs    int    `json:"timeoutMs,omitempty"`
+	InvocationID string `json:"invocationId,omitempty"`
+	Action       string `json:"action"`
+	ThreadID     string `json:"threadId"`
+	// ThreadKey creates or resumes the thread and records the step in one
+	// message, so no gap exists between creating a thread and its first step.
+	// Send either threadId or threadKey, never both.
+	ThreadKey         string                 `json:"threadKey,omitempty"`
+	Thread            *RecordThreadOptions   `json:"thread,omitempty"`
 	StepName          string                 `json:"stepName"`
 	Type              string                 `json:"type"`
 	StartedAt         string                 `json:"startedAt"`
@@ -64,12 +69,23 @@ type RecordEventRequest struct {
 	SubSteps          []SubStepRequest       `json:"subSteps,omitempty"`
 }
 
+// RecordThreadOptions are creation defaults used when a step names its thread
+// by threadKey. They match the thread action; resuming keeps stored values.
+type RecordThreadOptions struct {
+	Label        string            `json:"label,omitempty"`
+	ContractName string            `json:"contractName,omitempty"`
+	Role         string            `json:"role,omitempty"`
+	Refs         map[string]string `json:"refs,omitempty"`
+	Tags         []string          `json:"tags,omitempty"`
+}
+
 type RecordEventResponse struct {
 	Validation  *domain.WaitResult `json:"validation,omitempty"`
 	Action      string             `json:"action"`
 	Status      string             `json:"status"`
 	Message     string             `json:"message"`
 	ThreadID    string             `json:"threadId,omitempty"`
+	ThreadKey   string             `json:"threadKey,omitempty"`
 	StepID      string             `json:"stepId,omitempty"`
 	IsDuplicate bool               `json:"isDuplicate,omitempty"`
 }

@@ -152,7 +152,11 @@ func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg ma
 		if json.Unmarshal(raw, &event) != nil {
 			return false
 		}
-		req = domain.WaitRequest{ThreadID: event.ThreadID, StepName: event.StepName, StepID: report.StepID, InvocationID: event.InvocationID, Await: true}
+		threadID := event.ThreadID
+		if threadID == "" {
+			threadID = report.ThreadID // Key-addressed writes resolve the thread in the handler.
+		}
+		req = domain.WaitRequest{ThreadID: threadID, StepName: event.StepName, StepID: report.StepID, InvocationID: event.InvocationID, Await: true}
 	default:
 		return false
 	}

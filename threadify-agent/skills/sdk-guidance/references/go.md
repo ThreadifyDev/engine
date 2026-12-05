@@ -40,3 +40,9 @@ func main() {
 
 Use the application's stable key to resume the same active thread. Go SDK 0.4
 and later adds `WaitFor` and `WaitForValidation` for contract waits.
+
+To report a single step when nothing else needs the thread handle, prefer
+`conn.Record(ctx, threadKey, stepName, threadify.RecordOptions{...})`. It
+creates or resumes the thread and records the step in one message, so a process
+that exits mid-report can't leave a thread with no step. `Close()` waits up to
+5 s for requests already sent; `Shutdown(ctx)` sets the limit.

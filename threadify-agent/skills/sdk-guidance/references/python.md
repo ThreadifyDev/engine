@@ -32,3 +32,9 @@ finally:
 
 Use the application's stable key to resume the same active thread. Python SDK
 0.3 and later adds `wait_for` and `wait_for_validation`; wait timeouts use seconds.
+
+To report a single step when nothing else needs the thread handle, prefer
+`await connection.record(thread_key, step_name, status=..., context=..., thread=...)`.
+It creates or resumes the thread and records the step in one message, so a
+process that exits mid-report can't leave a thread with no step.
+`close(timeout=5.0)` waits for requests already sent.

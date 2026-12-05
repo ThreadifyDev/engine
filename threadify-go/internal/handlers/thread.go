@@ -157,6 +157,51 @@ func dtoStartThreadResponseFromDomain(r *domain.StartThreadResponse) *dto.StartT
 	}
 }
 
+// resolveRecordThread lets a step name its thread by threadKey. The thread is
+// created or resumed through the same path as the thread action, then the step
+// is recorded against it in the same message. Requests that send threadId are
+// unchanged. It returns a response only when the request must fail.
+func (h *WebSocketHandler) resolveRecordThread(ctx context.Context, session *WSSession, req *dto.RecordEventRequest) *dto.RecordEventResponse {
+	req.ThreadKey = strings.TrimSpace(req.ThreadKey)
+	if req.ThreadKey == "" {
+		if req.Thread != nil {
+			return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Message: "thread options require threadKey"}
+		}
+		return nil
+	}
+	if req.ThreadID != "" {
+		return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Message: "Send threadId or threadKey, not both"}
+	}
+	opts := dto.RecordThreadOptions{}
+	if req.Thread != nil {
+		opts = *req.Thread
+	}
+	started := h.threadService.HandleStartThread(ctx, &domain.StartThreadCmd{
+		Action:       "thread",
+		ThreadKey:    req.ThreadKey,
+		ServiceName:  req.ServiceName,
+		Label:        opts.Label,
+		ContractName: opts.ContractName,
+		Role:         opts.Role,
+		Refs:         opts.Refs,
+		Tags:         opts.Tags,
+	}, session.ownerID, session.companyID)
+	if started == nil || started.Status != StatusSuccess || started.ThreadID == "" {
+		message := "Could not resolve thread for threadKey"
+		if started != nil && started.Message != "" {
+			message = started.Message
+		}
+		return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Message: message, ThreadKey: req.ThreadKey}
+	}
+	req.ThreadID = started.ThreadID
+	session.mu.Lock()
+	if !slices.Contains(session.threadIDs, started.ThreadID) {
+		session.threadIDs = append(session.threadIDs, started.ThreadID)
+	}
+	session.mu.Unlock()
+	return nil
+}
+
 func dtoRecordEventResponseFromDomain(r *domain.RecordEventResponse) *dto.RecordEventResponse {
 	if r == nil {
 		return &dto.RecordEventResponse{}
@@ -637,6 +682,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
 			return h.newErrorResponse(ActionRecordThreadEvent, "Invalid request format", err.Error())
 		}
+		if failed := h.resolveRecordThread(ctx, session, &req); failed != nil {
+			return failed
+		}
 
 		subSteps := make([]domain.SubStepCmd, len(req.SubSteps))
 		for i, s := range req.SubSteps {
@@ -664,7 +712,12 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			ThreadifyMetadata: req.ThreadifyMetadata,
 			SubSteps:          subSteps,
 		}, session.ownerID, session.companyID)
-		return dtoRecordEventResponseFromDomain(resp)
+		out := dtoRecordEventResponseFromDomain(resp)
+		if req.ThreadKey != "" {
+			// Key-addressed writes always report the resolved thread, duplicates included.
+			out.ThreadID, out.ThreadKey = req.ThreadID, req.ThreadKey
+		}
+		return out
 
 	case ActionRecordBrowserAction:
 		if !session.canWrite() {

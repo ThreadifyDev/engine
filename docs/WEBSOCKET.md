@@ -143,6 +143,36 @@ Record a step in the thread.
 }
 ```
 
+**By thread key.** Send `threadKey` instead of `threadId` to create or resume the
+thread and record the step in one message. The optional `thread` object holds
+creation defaults, with the same meaning as the `thread` action; resuming keeps
+the stored values. Sending both `threadId` and `threadKey` is rejected, and so
+is `thread` without `threadKey`. Browser sessions must send `threadId`.
+
+```json
+{
+  "action": "recordThreadEvent",
+  "threadKey": "order:ORD-123",
+  "thread": {
+    "label": "Order ORD-123",
+    "contractName": "order_processing",
+    "role": "processor",
+    "refs": { "order_id": "ORD-123" },
+    "tags": ["web"]
+  },
+  "stepName": "order_placed",
+  "status": "success",
+  "context": { "order_id": "ORD-123" },
+  "startedAt": "2026-01-06T10:00:00Z",
+  "finishedAt": "2026-01-06T10:00:05Z",
+  "requestId": "client-request-id"
+}
+```
+
+The response also carries the resolved `threadId` and the `threadKey`,
+duplicates included. If the thread can't be resolved (a conflicting contract, a
+completed thread), no step is recorded and the error says why.
+
 ### 4. Invite Party
 Invite another party to join the thread.
 
