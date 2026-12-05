@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
+	"threadify-go/shared/teams"
 )
 
 // Wrap uses cookies only for browsers; SDK/API keys keep their existing transport and permissions.
@@ -126,7 +127,25 @@ func (s *BrowserService) profileFor(ctx context.Context, c *TokenClaims) map[str
 	if permissions == nil {
 		permissions = []string{}
 	}
-	return map[string]any{"id": c.UserID, "company_id": c.CompanyID, "email": c.Email, "full_name": name, "email_verified": c.EmailVerified, "onboarding_completed": onboard, "first_instrumentation_done": first, "roles": c.Roles, "permissions": permissions, "principal_type": c.PrincipalType}
+	out := map[string]any{
+		"id":                         c.UserID,
+		"company_id":                 c.CompanyID,
+		"email":                      c.Email,
+		"full_name":                  name,
+		"email_verified":             c.EmailVerified,
+		"onboarding_completed":       onboard,
+		"first_instrumentation_done": first,
+		"roles":                      c.Roles,
+		"permissions":                permissions,
+		"principal_type":             c.PrincipalType,
+		"team_id":                    c.TeamID,
+	}
+	if c.TeamID != "" && s.pool != nil {
+		if tm, err := teams.Get(ctx, s.pool, c.CompanyID, c.TeamID, false); err == nil && tm != nil {
+			out["team"] = tm.SummaryMap()
+		}
+	}
+	return out
 }
 func (s *BrowserService) handleAuth(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/auth/cli/") {

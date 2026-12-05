@@ -31,6 +31,9 @@ type TokenClaims struct {
 	Email         string
 	EmailVerified bool
 	Roles         []string
+	TeamID        string
+	IsDefaultTeam bool
+	SeesAllTeams  bool
 	OAuthAccess   bool
 	OAuthScopes   []string
 	ExpiresAt     time.Time
@@ -282,6 +285,7 @@ func extractClaims(c jwt.MapClaims) *TokenClaims {
 
 	if r := claimStr(c, "role"); r != "" {
 		tc.Roles = []string{r}
+		tc.SeesAllTeams = SeesAllTeams(tc.Roles)
 	}
 
 	return tc

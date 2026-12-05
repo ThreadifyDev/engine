@@ -5,23 +5,22 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/threadify/engine/internal/domain"
 )
 
 // Only engine-created, contract-free telemetry threads participate in automatic
 // trace completion. Explicit workflow targets retain
 // their existing lifecycle and terminal-write protections.
-func isOwnedOTelThread(thread *domain.Thread, companyID, traceID string) bool {
+func isOwnedOTelThread(thread *domain.Thread, companyID, teamID string, defaultTeam bool, traceID string) bool {
 	if traceID == "" || thread.CompanyID != companyID || thread.ContractName != "" || (thread.ContractID != nil && *thread.ContractID != "") {
 		return false
 	}
 	// Shared work remains open until the exporter explicitly marks the run complete.
 	ref := thread.Refs["threadify.thread_key"]
 	if ref != "" {
-		return thread.ID == correlatedThreadID(companyID, threadKeyCorrelationID(ref))
+		return thread.ID == correlatedThreadID(companyID, teamID, defaultTeam, threadKeyCorrelationID(ref))
 	}
-	return thread.Refs["otel_trace_id"] == traceID && thread.ID == uuid.NewSHA1(uuid.NameSpaceOID, []byte(companyID+":"+traceID)).String()
+	return thread.Refs["otel_trace_id"] == traceID && thread.ID == correlatedThreadID(companyID, teamID, defaultTeam, traceID)
 }
 
 // CompleteTraceForIngestion records execution completion, not business success.
@@ -37,7 +36,11 @@ func (s *ThreadService) CompleteTraceForIngestion(ctx context.Context, threadID,
 	if err != nil {
 		return err
 	}
-	if !isOwnedOTelThread(thread, companyID, traceID) ||
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return err
+	}
+	if !isOwnedOTelThread(thread, companyID, teamID, isDefault, traceID) ||
 		(thread.Status != domain.ThreadStatusActive && thread.Status != domain.ThreadStatusCompleted) {
 		return nil
 	}
@@ -61,7 +64,7 @@ func (s *ThreadService) CompleteTraceForIngestion(ctx context.Context, threadID,
 		return err
 	}
 	if s.otelTrace != nil {
-		if err := s.otelTrace.correlations.MarkTraceCompleted(ctx, companyID, traceID); err != nil {
+		if err := s.otelTrace.correlations.MarkTraceCompleted(ctx, companyID, scopedCorrelationKey(teamID, isDefault, traceID)); err != nil {
 			return err
 		}
 	}

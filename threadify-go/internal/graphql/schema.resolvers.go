@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/slug"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/perf"
 	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/internal/retention"
 	"github.com/threadify/engine/internal/service"
 	apperrors "github.com/threadify/engine/internal/utils/errors"
 	"go.uber.org/zap"
@@ -34,6 +36,7 @@ import (
 func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *generated.EntityProfile, rangeArg *string) (scalars.JSON, error) {
 	var metricsConfig []*generated.EntityTypeMetricConfig
 	var refKeys []string
+	var profileTeamID string
 
 	if obj.ProfileType != nil {
 		if obj.ProfileType.CompanyID != obj.CompanyID {
@@ -44,25 +47,36 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 		} else {
 			metricsConfig = obj.ProfileType.MetricsConfig
 			refKeys = obj.ProfileType.Type
+			if obj.ProfileType.Team != nil {
+				profileTeamID = obj.ProfileType.Team.ID
+			}
 		}
-	} else if obj.ProfileTypeID != "" {
+	} else if obj.ProfileTypeID != "" && r.entityProfileTypeRepo != nil {
 		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, obj.ProfileTypeID)
 		if err != nil {
 			r.logger.Warn("failed to fetch profile type for computed metrics", zap.String("profileTypeID", obj.ProfileTypeID), zap.Error(err))
-		} else if pType.CompanyID != obj.CompanyID {
+		} else if pType == nil || pType.CompanyID != obj.CompanyID {
+			actualCompany := ""
+			if pType != nil {
+				actualCompany = pType.CompanyID
+			}
 			r.logger.Warn("security: lazy profile type company mismatch",
 				zap.String("profileTypeID", obj.ProfileTypeID),
 				zap.String("expectedCompany", obj.CompanyID),
-				zap.String("actualCompany", pType.CompanyID))
+				zap.String("actualCompany", actualCompany))
 		} else {
 			graphqlType := toGraphQLProfileType(pType)
 			metricsConfig = graphqlType.MetricsConfig
 			refKeys = pType.Type
+			profileTeamID = pType.TeamID
 		}
 	}
 
-	if len(metricsConfig) == 0 {
+	if len(metricsConfig) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileTeamID) {
 		return nil, nil
+	}
+	if profileTeamID != "" {
+		ctx = postgres.WithMetricTeamIDs(ctx, []string{profileTeamID})
 	}
 
 	rangeVal := "7d"
@@ -269,23 +283,50 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 		return nil, fmt.Errorf("unsupported range format, expected 7d, 30d, or 90d")
 	}
 
+	// Determine refKeys and owning team before cache lookup so metrics and cache
+	// keys stay strictly scoped to the profile type's team.
+	var refKeys []string
+	var profileTeamID string
+	if obj.ProfileType != nil {
+		if obj.ProfileType.CompanyID != obj.CompanyID {
+			r.logger.Warn("security: pre-loaded profile type company mismatch",
+				zap.String("profileTypeID", obj.ProfileTypeID),
+				zap.String("expectedCompany", obj.CompanyID),
+				zap.String("actualCompany", obj.ProfileType.CompanyID))
+			return nil, nil
+		}
+		refKeys = obj.ProfileType.Type
+		if obj.ProfileType.Team != nil {
+			profileTeamID = obj.ProfileType.Team.ID
+		}
+	} else if obj.ProfileTypeID != "" && r.entityProfileTypeRepo != nil {
+		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, obj.ProfileTypeID)
+		if err != nil {
+			r.logger.Warn("failed to fetch profile type for delivery health", zap.String("profileTypeID", obj.ProfileTypeID), zap.Error(err))
+			return nil, nil
+		}
+		if pType == nil || pType.CompanyID != obj.CompanyID {
+			r.logger.Warn("security: lazy profile type company mismatch",
+				zap.String("profileTypeID", obj.ProfileTypeID),
+				zap.String("expectedCompany", obj.CompanyID))
+			return nil, nil
+		}
+		refKeys = pType.Type
+		profileTeamID = pType.TeamID
+	} else {
+		return nil, nil
+	}
+	if len(refKeys) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileTeamID) {
+		return nil, nil
+	}
+	if profileTeamID != "" {
+		ctx = postgres.WithMetricTeamIDs(ctx, []string{profileTeamID})
+	}
+
 	cacheVersion := "delivery_health_v3_daily_outcomes_" + end.UTC().Format("2006-01-02")
 
 	if cached, found := r.metricsRepo.GetCachedEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion); found {
 		return cached, nil
-	}
-
-	// Determine refKeys for the query
-	var refKeys []string
-	if obj.ProfileType != nil {
-		refKeys = obj.ProfileType.Type
-	} else if obj.ProfileTypeID != "" {
-		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, obj.ProfileTypeID)
-		if err != nil {
-			r.logger.Warn("failed to fetch profile type for delivery health", zap.String("profileTypeID", obj.ProfileTypeID), zap.Error(err))
-		} else {
-			refKeys = pType.Type
-		}
 	}
 
 	systemTemplateIDs := []string{
@@ -480,7 +521,7 @@ func (r *queryResolver) Thread(ctx context.Context, id string) (*domain.Thread, 
 }
 
 // Threads is the resolver for the threads field.
-func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
+func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs scalars.JSON, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	resolverStart := perf.Now()
 	perf.Log("\n[PERF] ========== Threads() Resolver START ==========\n")
 	defer func() {
@@ -495,6 +536,10 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
+	ctx, err = r.applyTeamFilter(ctx, authContext.CompanyID, team)
+	if err != nil {
+		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
+	}
 
 	// Normalize pagination using helper
 	limitVal, offsetVal := NormalizePagination(&ThreadQueryOptions{Limit: limit, Offset: offset})
@@ -505,10 +550,57 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 		return nil, apperrors.NewInternalError("Postgres repository not available", nil)
 	}
 
-	// Query threads with SQL-based access filtering (includes archived data)
+	var refFilter map[string]string
+	if refs != nil {
+		switch m := refs.(type) {
+		case map[string]interface{}:
+			if len(m) > 0 {
+				refFilter = make(map[string]string, len(m))
+				for k, v := range m {
+					key := strings.TrimSpace(k)
+					if key == "" {
+						continue
+					}
+					str, ok := v.(string)
+					if !ok {
+						return nil, fmt.Errorf("refs filter value for %q must be a string", k)
+					}
+					refFilter[key] = str
+				}
+			}
+		case map[string]string:
+			if len(m) > 0 {
+				refFilter = make(map[string]string, len(m))
+				for k, v := range m {
+					key := strings.TrimSpace(k)
+					if key == "" {
+						continue
+					}
+					refFilter[key] = v
+				}
+			}
+		default:
+			return nil, fmt.Errorf("refs filter must be a JSON object")
+		}
+	}
+
+	// Query threads with the shared filter used by bulk delete (includes archived data)
 	queryStart := perf.Now()
-	threads, totalCount, err := postgresRepo.QueryThreadsWithAccess(ctx, authContext.CompanyID, authContext.OwnerID, actor, contractName, contractVersion, status, tags, startedAfter, startedBefore, completedAfter, completedBefore, limitVal, offsetVal)
-	perf.Log("[PERF] Threads.QueryThreadsWithAccess: %v (returned %d threads, total: %d)\n", perf.Since(queryStart), len(threads), totalCount)
+	threads, totalCount, err := postgresRepo.QueryThreadsWithFilter(ctx, authContext.CompanyID, postgres.ThreadFilter{
+		Actor:           actor,
+		ContractName:    contractName,
+		ContractVersion: contractVersion,
+		Status:          status,
+		Tags:            tags,
+		Refs:            refFilter,
+		RefKey:          refKey,
+		RefValue:        refValue,
+		StartedAfter:    startedAfter,
+		StartedBefore:   startedBefore,
+		CompletedAfter:  completedAfter,
+		CompletedBefore: completedBefore,
+	}, limitVal, offsetVal)
+	perf.Log("[PERF] Threads.QueryThreadsWithFilter: %v (returned %d threads, total: %d)\n", perf.Since(queryStart), len(threads), totalCount)
 
 	if err != nil {
 		r.logger.Error("failed to query threads",
@@ -533,7 +625,7 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 }
 
 // ThreadsByContract is the resolver for the threadsByContract field.
-func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
+func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	// Get user info from context
 	authCtx, err := getUserInfoFromContext(ctx)
 	ownerID, companyID := "", ""
@@ -543,6 +635,10 @@ func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName stri
 	}
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	ctx, err = r.applyTeamFilter(ctx, companyID, team)
+	if err != nil {
+		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
 
 	// Normalize pagination
@@ -580,11 +676,15 @@ func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName stri
 }
 
 // ThreadsByRef is the resolver for the threadsByRef field.
-func (r *queryResolver) ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
+func (r *queryResolver) ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	// Get user info from context (companyID for security)
 	authContext, err := getUserInfoFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	ctx, err = r.applyTeamFilter(ctx, authContext.CompanyID, team)
+	if err != nil {
+		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
 
 	// Normalize pagination
@@ -647,16 +747,30 @@ func (r *queryResolver) EntityProfileHistory(ctx context.Context, profileID stri
 	if err != nil {
 		return nil, fmt.Errorf("failed to get entity profile: %w", err)
 	}
+	if profile == nil || profile.CompanyID != companyID {
+		return nil, fmt.Errorf("entity profile not found")
+	}
 
-	// 3. Fetch Entity Profile Type to get refKeys
+	// 3. Fetch Entity Profile Type to get refKeys and owning team
 	profileType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, profile.ProfileTypeID)
 	if err != nil {
 		r.logger.Warn("failed to fetch profile type for history", zap.Error(err), zap.String("profile_type_id", profile.ProfileTypeID))
+		return nil, fmt.Errorf("failed to get entity profile type: %w", err)
+	}
+	if profileType == nil || profileType.CompanyID != companyID {
+		return nil, fmt.Errorf("entity profile type not found")
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileType.TeamID) {
+		return nil, fmt.Errorf("access denied: entity profile belongs to another team")
+	}
+	if len(profileType.Type) == 0 {
+		return &domain.ThreadConnection{Threads: []*domain.Thread{}, TotalCount: 0}, nil
 	}
 
-	var refKeys []string
-	if profileType != nil {
-		refKeys = profileType.Type
+	refKeys := profileType.Type
+	if profileType.TeamID != "" {
+		// A profile's thread history counts only threads belonging to its profile type's team.
+		ctx = postgres.WithTeamScope(ctx, postgres.TeamScope{All: false, TeamIDs: []string{profileType.TeamID}})
 	}
 
 	// 4. Query threads by refKeys and profile.RefKey (the identifier value)
@@ -848,6 +962,23 @@ func (r *queryResolver) VerifyThreadIntegrity(ctx context.Context, threadID stri
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
 	if _, err := r.threadRepo.GetThreadWithPermissionCheck(ctx, threadID, authCtx.CompanyID); err != nil {
+		if sharedauth.CallerSeesAllTeams(ctx) {
+			if pgRepo := r.threadRepo.GetPostgresRepo(); pgRepo != nil {
+				if tomb, tErr := retention.GetTombstone(ctx, pgRepo.GetPool(), threadID, authCtx.CompanyID); tErr == nil && tomb != nil {
+					deletedBy := tomb.DeletedBy
+					if deletedBy == "" {
+						deletedBy = "system"
+					}
+					msg := fmt.Sprintf("thread_deleted: deleted at %s (%s by %s, was_running=%t)", tomb.DeletedAt.UTC().Format(time.RFC3339), tomb.Reason, deletedBy, tomb.WasRunning)
+					return &domain.HashChainStatus{
+						Verified:       false,
+						LastVerifiedAt: tomb.DeletedAt.UTC(),
+						TotalEvents:    0,
+						Error:          &msg,
+					}, nil
+				}
+			}
+		}
 		return nil, fmt.Errorf("thread not found or access denied")
 	}
 	// Call the activity repository to verify the chain
@@ -949,12 +1080,14 @@ func (r *queryResolver) EntityProfile(ctx context.Context, id *string, refKey *s
 			return nil, fmt.Errorf("failed to get profile type: %w", err)
 		}
 
+		pt := toGraphQLProfileType(pType)
+		r.attachProfileTypeTeams(ctx, companyID, pt)
 		return &generated.EntityProfile{
 			ID:            profile.ID,
 			RefKey:        profile.RefKey,
 			CompanyID:     profile.CompanyID,
 			ProfileTypeID: profile.ProfileTypeID,
-			ProfileType:   toGraphQLProfileType(pType),
+			ProfileType:   pt,
 			Name:          &profile.Name,
 			CreatedAt:     profile.CreatedAt.Format(time.RFC3339),
 			LastActiveAt:  profile.LastActiveAt.Format(time.RFC3339),
@@ -986,12 +1119,14 @@ func (r *queryResolver) EntityProfile(ctx context.Context, id *string, refKey *s
 			}, nil
 		}
 
+		pt := toGraphQLProfileType(pType)
+		r.attachProfileTypeTeams(ctx, companyID, pt)
 		return &generated.EntityProfile{
 			ID:            profile.ID,
 			RefKey:        profile.RefKey,
 			CompanyID:     profile.CompanyID,
 			ProfileTypeID: profile.ProfileTypeID,
-			ProfileType:   toGraphQLProfileType(pType),
+			ProfileType:   pt,
 			Name:          &profile.Name,
 			CreatedAt:     profile.CreatedAt.Format(time.RFC3339),
 			LastActiveAt:  profile.LastActiveAt.Format(time.RFC3339),
@@ -1024,6 +1159,7 @@ func (r *queryResolver) EntityProfileTypes(ctx context.Context) ([]*generated.En
 	for i, t := range types {
 		result[i] = toGraphQLProfileType(t)
 	}
+	r.attachProfileTypeTeams(ctx, companyID, result...)
 	return result, nil
 }
 
@@ -1076,6 +1212,7 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 	var graphqlPt *generated.EntityProfileType
 	if pt != nil {
 		graphqlPt = toGraphQLProfileType(pt)
+		r.attachProfileTypeTeams(ctx, companyID, graphqlPt)
 	}
 
 	out := make([]*generated.EntityProfile, 0, len(items))
@@ -1183,9 +1320,19 @@ func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
 }
 
+// Teams is the resolver for the teams field.
+func (r *queryResolver) Teams(ctx context.Context, includeDeleted *bool) ([]*generated.Team, error) {
+	return r.listTeams(ctx, includeDeleted)
+}
+
+// Team is the resolver for the team field.
+func (r *queryResolver) Team(ctx context.Context, id *string, slug *string) (*generated.Team, error) {
+	return r.getTeam(ctx, id, slug)
+}
+
 // Rulebooks is the resolver for the rulebooks field.
-func (r *queryResolver) Rulebooks(ctx context.Context, search *string, limit *int, offset *int) (*generated.RulebookList, error) {
-	return r.rulebookList(ctx, search, limit, offset)
+func (r *queryResolver) Rulebooks(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.RulebookList, error) {
+	return r.rulebookList(ctx, search, team, limit, offset)
 }
 
 // Rulebook is the resolver for the rulebook field.
@@ -1229,10 +1376,14 @@ func (r *queryResolver) RulebookDraft(ctx context.Context, input generated.Ruleb
 }
 
 // ContractViolations is the resolver for the contractViolations field.
-func (r *queryResolver) ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) ([]*domain.ThreadNotification, error) {
+func (r *queryResolver) ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error) {
 	authCtx, err := getUserInfoFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
+	}
+	ctx, err = r.applyTeamFilter(ctx, authCtx.CompanyID, team)
+	if err != nil {
+		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
 
 	limitVal := 50
@@ -1272,6 +1423,14 @@ func (r *queryResolver) ContractViolations(ctx context.Context, contractName *st
 	}
 
 	return notifications, nil
+}
+
+// HiddenImporters is the resolver for the hiddenImporters field.
+func (r *rulebookReachResolver) HiddenImporters(ctx context.Context, obj *domain.RulebookReach) (int, error) {
+	if obj == nil {
+		return 0, nil
+	}
+	return obj.HiddenImporters, nil
 }
 
 // Error is the resolver for the error field on StepHistory.
@@ -1494,6 +1653,26 @@ func (r *subStepResolver) CreatedAt(ctx context.Context, obj *domain.SubStep) (s
 	return obj.CreatedAt.Format(time.RFC3339Nano), nil
 }
 
+// Members is the resolver for the members field.
+func (r *teamResolver) Members(ctx context.Context, obj *generated.Team) ([]*generated.TeamMember, error) {
+	return r.teamMembers(ctx, obj)
+}
+
+// ServiceAccounts is the resolver for the serviceAccounts field.
+func (r *teamResolver) ServiceAccounts(ctx context.Context, obj *generated.Team) ([]*generated.TeamServiceAccount, error) {
+	return r.teamServiceAccounts(ctx, obj)
+}
+
+// Rulebooks is the resolver for the rulebooks field.
+func (r *teamResolver) Rulebooks(ctx context.Context, obj *generated.Team) ([]*generated.Rulebook, error) {
+	return r.teamRulebooks(ctx, obj)
+}
+
+// ProfileTypes is the resolver for the profileTypes field.
+func (r *teamResolver) ProfileTypes(ctx context.Context, obj *generated.Team) ([]*generated.EntityProfileType, error) {
+	return r.teamProfileTypes(ctx, obj)
+}
+
 // Status is the resolver for the status field.
 func (r *threadResolver) Status(ctx context.Context, obj *domain.Thread) (string, error) {
 	status := string(obj.Status)
@@ -1620,7 +1799,7 @@ func (r *threadResolver) ValidationResults(ctx context.Context, obj *domain.Thre
 			return []*domain.ValidationResultInfo{}, nil
 		}
 		if err == nil && permCheck != nil && permCheck.HasAccess {
-			results, err := r.validationRepo.GetValidationResultsWithPermissionCheck(ctx, obj.ID, ownerID, permCheck, options)
+			results, err := r.validationRepo.GetValidationResultsWithPermissionCheck(ctx, obj.ID, companyID, permCheck, options)
 			if err == nil {
 				return results, nil
 			}
@@ -1711,6 +1890,11 @@ func (r *threadResolver) ThreadChain(ctx context.Context, obj *domain.Thread, ma
 	return threads, nil
 }
 
+// Teams is the resolver for the teams field.
+func (r *threadResolver) Teams(ctx context.Context, obj *domain.Thread) ([]*generated.TeamRef, error) {
+	return r.threadTeams(ctx, obj)
+}
+
 // HashChainVerified is the resolver for the hashChainVerified field.
 func (r *threadResolver) HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error) {
 	// Only compute when explicitly requested in GraphQL query
@@ -1780,6 +1964,9 @@ func (r *Resolver) NotificationConfig() generated.NotificationConfigResolver {
 // Query returns generated.QueryResolver implementation.
 func (r *Resolver) Query() generated.QueryResolver { return &queryResolver{r} }
 
+// RulebookReach returns generated.RulebookReachResolver implementation.
+func (r *Resolver) RulebookReach() generated.RulebookReachResolver { return &rulebookReachResolver{r} }
+
 // StepHistory returns generated.StepHistoryResolver implementation.
 func (r *Resolver) StepHistory() generated.StepHistoryResolver { return &stepHistoryResolver{r} }
 
@@ -1788,6 +1975,9 @@ func (r *Resolver) StepStateInfo() generated.StepStateInfoResolver { return &ste
 
 // SubStep returns generated.SubStepResolver implementation.
 func (r *Resolver) SubStep() generated.SubStepResolver { return &subStepResolver{r} }
+
+// Team returns generated.TeamResolver implementation.
+func (r *Resolver) Team() generated.TeamResolver { return &teamResolver{r} }
 
 // Thread returns generated.ThreadResolver implementation.
 func (r *Resolver) Thread() generated.ThreadResolver { return &threadResolver{r} }
@@ -1809,9 +1999,11 @@ type hashChainStatusResolver struct{ *Resolver }
 type mutationResolver struct{ *Resolver }
 type notificationConfigResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
+type rulebookReachResolver struct{ *Resolver }
 type stepHistoryResolver struct{ *Resolver }
 type stepStateInfoResolver struct{ *Resolver }
 type subStepResolver struct{ *Resolver }
+type teamResolver struct{ *Resolver }
 type threadResolver struct{ *Resolver }
 type threadNotificationResolver struct{ *Resolver }
 type validationResultInfoResolver struct{ *Resolver }

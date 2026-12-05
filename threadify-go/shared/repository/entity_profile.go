@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
 	"threadify-go/shared/registry"
 
@@ -50,44 +51,65 @@ func (r *EntityProfileRepo) CreateProfile(ctx context.Context, profile *domain.E
 }
 
 func (r *EntityProfileRepo) GetProfileByRefKey(ctx context.Context, companyID, profileTypeID, refKey string) (*domain.EntityProfile, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at 
-		FROM entity_profile 
-		WHERE company_id = $1 AND entity_profile_type_id = $2 AND ref_key = $3
+		SELECT ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at
+		FROM entity_profile ep
+		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id
+		WHERE ep.company_id = $1 AND ep.entity_profile_type_id = $2 AND ep.ref_key = $3
 	`
-	row := r.pool.QueryRow(ctx, query, companyID, profileTypeID, refKey)
+	args := []any{companyID, profileTypeID, refKey}
+	if scoped {
+		query += ` AND ept.team_id = $4`
+		args = append(args, teamID)
+	}
+	row := r.pool.QueryRow(ctx, query, args...)
 	var profile domain.EntityProfile
 	err := row.Scan(&profile.ID, &profile.CompanyID, &profile.ProfileTypeID, &profile.Name, &profile.RefKey, &profile.CreatedAt, &profile.LastActiveAt)
 	return &profile, err
 }
 
 func (r *EntityProfileRepo) GetProfileByID(ctx context.Context, companyID, profileID string) (*domain.EntityProfile, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at 
-		FROM entity_profile 
-		WHERE company_id = $1 AND id = $2
+		SELECT ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at
+		FROM entity_profile ep
+		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id
+		WHERE ep.company_id = $1 AND ep.id = $2
 	`
-	row := r.pool.QueryRow(ctx, query, companyID, profileID)
+	args := []any{companyID, profileID}
+	if scoped {
+		query += ` AND ept.team_id = $3`
+		args = append(args, teamID)
+	}
+	row := r.pool.QueryRow(ctx, query, args...)
 	var profile domain.EntityProfile
 	err := row.Scan(&profile.ID, &profile.CompanyID, &profile.ProfileTypeID, &profile.Name, &profile.RefKey, &profile.CreatedAt, &profile.LastActiveAt)
 	return &profile, err
 }
 
 func (r *EntityProfileRepo) GetProfileByTypeName(ctx context.Context, companyID, typeSlug, refKey string) (*domain.EntityProfile, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at 
+		SELECT ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at
 		FROM entity_profile ep
 		JOIN entity_profile_type ept ON ept.id = ep.entity_profile_type_id
 		WHERE ep.company_id = $1 AND ept.slug = $2 AND ep.ref_key = $3
 	`
-	row := r.pool.QueryRow(ctx, query, companyID, typeSlug, refKey)
+	args := []any{companyID, typeSlug, refKey}
+	if scoped {
+		query += ` AND ept.team_id = $4`
+		args = append(args, teamID)
+	}
+	row := r.pool.QueryRow(ctx, query, args...)
 	var profile domain.EntityProfile
 	err := row.Scan(&profile.ID, &profile.CompanyID, &profile.ProfileTypeID, &profile.Name, &profile.RefKey, &profile.CreatedAt, &profile.LastActiveAt)
 	return &profile, err
 }
 
 func (r *EntityProfileRepo) ListProfilesByType(ctx context.Context, companyID, typeName, search string, limit, offset int) ([]*domain.EntityProfile, int, error) {
-	const query = `
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
+	query := `
 			SELECT
 	    ep.id, ep.company_id, ep.entity_profile_type_id, ep.name, ep.ref_key, ep.created_at, ep.last_active_at,
 	    COUNT(*) OVER() AS total_count
@@ -97,8 +119,6 @@ func (r *EntityProfileRepo) ListProfilesByType(ctx context.Context, companyID, t
 			AND ept.slug = $2
 			AND ept.archived_at IS NULL
 			AND (NOT $3 OR ep.name ILIKE $4 OR ep.ref_key ILIKE $4)
-			ORDER BY ep.last_active_at DESC
-			LIMIT $5 OFFSET $6
 	`
 
 	hasSearch := search != ""
@@ -107,14 +127,21 @@ func (r *EntityProfileRepo) ListProfilesByType(ctx context.Context, companyID, t
 		searchPattern = "%" + search + "%"
 	}
 
-	rows, err := r.pool.Query(ctx, query,
+	args := []any{
 		companyID,
 		typeName,
 		hasSearch,
 		searchPattern,
-		limit,
-		offset,
-	)
+	}
+	if scoped {
+		query += ` AND ept.team_id = $5 ORDER BY ep.last_active_at DESC LIMIT $6 OFFSET $7`
+		args = append(args, teamID, limit, offset)
+	} else {
+		query += ` ORDER BY ep.last_active_at DESC LIMIT $5 OFFSET $6`
+		args = append(args, limit, offset)
+	}
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list profiles by type: query: %w", err)
 	}

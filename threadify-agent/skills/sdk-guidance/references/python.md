@@ -30,8 +30,19 @@ finally:
     await connection.close()
 ```
 
-Use the application's stable key to resume the same active thread. Python SDK
-0.3 and later adds `wait_for` and `wait_for_validation`; wait timeouts use seconds.
+Use the application's stable key to resume the same active thread within your
+team (`thread_key` is scoped **per team**; the `Default` team keeps legacy
+derivation, while non-default teams isolate keys per team). Python SDK 0.3 and
+later adds `wait_for` and `wait_for_validation`; wait timeouts use seconds.
+
+To join an existing thread across teams or organizations, mint a signed invite
+token (`await thread.invite_party(InviteOptions(role=..., access_level=..., expires_in=...))`
+or Dashboard **Invite a team / party**) and redeem it via
+`await connection.join(token=invitation.token)`. Direct
+`await connection.join(thread_id=..., role=...)` only works within the same team
+and fails with `code: "invite_required"` across teams. For cross-team
+OpenTelemetry spans, set `threadify.thread_token` (`threadify.thread_id` is
+same-team only).
 
 To report a single step when nothing else needs the thread handle, prefer
 `await connection.record(thread_key, step_name, status=..., context=..., thread=...)`.

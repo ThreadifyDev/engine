@@ -22,6 +22,9 @@ func (s *ThreadService) HandleWaitFor(ctx context.Context, req domain.WaitReques
 	}
 	thread, err := s.getThread(req.ThreadID)
 	if err != nil {
+		if s.isThreadDeleted(ctx, req.ThreadID) {
+			return deny("thread_deleted: Thread deleted")
+		}
 		return deny("Thread unavailable")
 	}
 	access, err := s.accessService.CheckThreadAccess(ctx, req.ThreadID, owner, "thread.write.*", thread)

@@ -34,3 +34,15 @@ code or recorded a step unless a tool result confirms it.
 For an action guarded by a contract, explain that `can` and `next` are advisory;
 the application uses an atomic wait before the side effect and reports its real
 outcome afterwards. Avoid adding waits to ordinary observational examples.
+
+Keep Teams rules accurate in every example:
+- `threadKey` (`connection.thread(...)` / `threadify.thread_key`) and OTel trace
+  IDs are scoped **per team** (two teams using the same key or trace ID get
+  separate threads; the `Default` team keeps legacy derivation).
+- Lead with signed **invite tokens** (`inviteParty` + `join(token)`, or
+  Dashboard **Invite a team / party**) as the standard way to join a thread
+  across teams or organizations; direct `join(threadId, role)` is same-team
+  only and fails with `code: "invite_required"` across teams.
+- For OpenTelemetry spans joining another team's thread, set
+  `threadify.thread_token` (`threadify.thread_id` is same-team only and rejects
+  cross-team spans with `invite_required`).

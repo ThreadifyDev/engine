@@ -7,12 +7,50 @@ import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../com
 
 const GRAPHQL_ENDPOINT = '/graphql';
 
+const TEAM_REF_FIELDS = 'id name slug isDefault deleted';
 // Rulebook reads, shared with the CLI and the agent. Writes go through the REST API.
-const RULEBOOK_FIELDS = 'id name description latestVersion liveVersion isOwner createdAt updatedAt';
+const RULEBOOK_FIELDS = `id name description latestVersion liveVersion isOwner team { ${TEAM_REF_FIELDS} } createdAt updatedAt`;
 const RULEBOOK_VERSION_FIELDS = `id version name status origin gitCommit source compiled sourceFormat contentHash
   createdAt createdBy publishedAt publishedBy imports { name version }
   rules { name description severity on before after { steps stepStatus wait waitMs } }`;
-const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion }';
+const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion } hiddenImporters';
+
+export interface TeamRef {
+  id: string;
+  name: string;
+  slug: string;
+  isDefault: boolean;
+  deleted: boolean;
+}
+
+export interface TeamMember {
+  id: string;
+  email: string;
+  fullName?: string;
+  status: string;
+  roles: string[];
+}
+
+export interface TeamServiceAccount {
+  id: string;
+  name: string;
+  description?: string;
+  isActive: boolean;
+}
+
+export interface TeamInfo {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  isDefault: boolean;
+  deleted: boolean;
+  deletedAt?: string;
+  members?: TeamMember[];
+  serviceAccounts?: TeamServiceAccount[];
+  rulebooks?: RulebookSummary[];
+  profileTypes?: Array<{ id: string; name: string; type: string[]; description?: string }>;
+}
 
 /** A rulebook as the rulebook queries return it. */
 export type RulebookSummary = {
@@ -22,6 +60,7 @@ export type RulebookSummary = {
   latestVersion: number;
   liveVersion?: number;
   isOwner?: boolean;
+  team?: TeamRef;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -225,6 +264,7 @@ export interface Thread {
   lastHash?: string;
   refs?: Record<string, any>;
   tags?: string[];
+  teams?: TeamRef[];
   startedAt?: string;
   completedAt?: string;
   error?: string;
@@ -318,6 +358,7 @@ class GraphQLClient {
           lastHash
           refs
           tags
+          teams { ${TEAM_REF_FIELDS} }
           startedAt
           completedAt
           error
@@ -544,11 +585,39 @@ class GraphQLClient {
     return data.resolveActors;
   }
 
-  /** Rulebooks in the company, a page at a time. */
-  async getRulebooks(params: { search?: string; limit?: number; offset?: number } = {}): Promise<{ items: RulebookSummary[]; totalCount: number }> {
+  /** Teams in the company (includeDeleted is honored for admins). */
+  async getTeams(options: { includeDeleted?: boolean; withDetails?: boolean } = {}): Promise<TeamInfo[]> {
+    const details = options.withDetails
+      ? `
+          members { id email fullName status roles }
+          serviceAccounts { id name description isActive }
+          rulebooks { id name description latestVersion liveVersion }
+          profileTypes { id name type description }
+        `
+      : '';
     const query = `
-      query Rulebooks($search: String, $limit: Int, $offset: Int) {
-        rulebooks(search: $search, limit: $limit, offset: $offset) {
+      query Teams($includeDeleted: Boolean) {
+        teams(includeDeleted: $includeDeleted) {
+          id
+          name
+          slug
+          description
+          isDefault
+          deleted
+          deletedAt
+          ${details}
+        }
+      }
+    `;
+    const data = await this.request<{ teams: TeamInfo[] }>(query, { includeDeleted: !!options.includeDeleted });
+    return withoutNulls(data.teams ?? []);
+  }
+
+  /** Rulebooks in the company, a page at a time. */
+  async getRulebooks(params: { search?: string; team?: string; limit?: number; offset?: number } = {}): Promise<{ items: RulebookSummary[]; totalCount: number }> {
+    const query = `
+      query Rulebooks($search: String, $team: String, $limit: Int, $offset: Int) {
+        rulebooks(search: $search, team: $team, limit: $limit, offset: $offset) {
           totalCount
           items { ${RULEBOOK_FIELDS} }
         }
@@ -686,32 +755,56 @@ class GraphQLClient {
   }
 
   async getThreads(options?: {
+    actor?: string;
     contractName?: string;
+    contractVersion?: number;
     status?: string;
     tags?: string[];
+    refs?: Record<string, string>;
+    refKey?: string;
+    refValue?: string;
     limit?: number;
     offset?: number;
     startedAfter?: string;
     startedBefore?: string;
+    completedAfter?: string;
+    completedBefore?: string;
+    team?: string;
   }): Promise<{ threads: Thread[]; totalCount: number }> {
     const query = `
       query GetThreads(
+        $actor: String
         $contractName: String
+        $contractVersion: Int
         $status: String
         $tags: [String!]
+        $refs: JSON
+        $refKey: String
+        $refValue: String
+        $team: String
         $limit: Int
         $offset: Int
         $startedAfter: String
         $startedBefore: String
+        $completedAfter: String
+        $completedBefore: String
       ) {
         threads(
+          actor: $actor
           contractName: $contractName
+          contractVersion: $contractVersion
           status: $status
           tags: $tags
+          refs: $refs
+          refKey: $refKey
+          refValue: $refValue
+          team: $team
           limit: $limit
           offset: $offset
           startedAfter: $startedAfter
           startedBefore: $startedBefore
+          completedAfter: $completedAfter
+          completedBefore: $completedBefore
         ) {
           threads {
             id
@@ -720,6 +813,7 @@ class GraphQLClient {
             contractVersion
             status
             tags
+            teams { ${TEAM_REF_FIELDS} }
             refs
             startedAt
             completedAt
@@ -743,6 +837,7 @@ class GraphQLClient {
     offset?: number;
     startedAfter?: string;
     startedBefore?: string;
+    team?: string;
   }): Promise<{ threads: Thread[]; totalCount: number }> {
     const query = `
       query GetThreadsByContract(
@@ -750,6 +845,7 @@ class GraphQLClient {
         $contractVersion: Int
         $status: String
         $tags: [String!]
+        $team: String
         $limit: Int
         $offset: Int
         $startedAfter: String
@@ -760,6 +856,7 @@ class GraphQLClient {
           contractVersion: $contractVersion
           status: $status
           tags: $tags
+          team: $team
           limit: $limit
           offset: $offset
           startedAfter: $startedAfter
@@ -772,6 +869,7 @@ class GraphQLClient {
             contractVersion
             status
             tags
+            teams { ${TEAM_REF_FIELDS} }
             refs
             startedAt
             completedAt
@@ -794,12 +892,14 @@ class GraphQLClient {
     offset?: number;
     startedAfter?: string;
     startedBefore?: string;
+    team?: string;
   }): Promise<{ threads: Thread[]; totalCount: number }> {
     const query = `
       query GetThreadsByRef(
         $refKey: String
         $refValue: String!
         $status: String
+        $team: String
         $limit: Int
         $offset: Int
         $startedAfter: String
@@ -809,6 +909,7 @@ class GraphQLClient {
           refKey: $refKey
           refValue: $refValue
           status: $status
+          team: $team
           limit: $limit
           offset: $offset
           startedAfter: $startedAfter
@@ -820,6 +921,7 @@ class GraphQLClient {
             contractName
             contractVersion
             status
+            teams { ${TEAM_REF_FIELDS} }
             refs
             startedAt
             completedAt
@@ -912,6 +1014,7 @@ class GraphQLClient {
             name
             type
             description
+            team { ${TEAM_REF_FIELDS} }
             metricsConfig {
               id
               templateId
@@ -947,7 +1050,7 @@ class GraphQLClient {
       entityProfilesByType: {
         items: EntityProfileListItem[];
         totalCount: number;
-        profileType?: { name: string; type: string[]; description?: string; metricsConfig?: any[] };
+        profileType?: { id?: string; name: string; type: string[]; description?: string; team?: TeamRef; metricsConfig?: any[] };
       };
     }>(query, {
       type: options.type,
@@ -967,8 +1070,10 @@ class GraphQLClient {
           companyId
           profileTypeId
           profileType {
+            id
             name
             type
+            team { ${TEAM_REF_FIELDS} }
             metricsConfig {
               id
               templateId

@@ -5,14 +5,16 @@ import (
 )
 
 type User struct {
-	ID                       string     `json:"id"`
-	Email                    string     `json:"email"`
-	FullName                 *string    `json:"full_name"`
-	JobRole                  *string    `json:"job_role"`
-	EmailVerified            bool       `json:"email_verified"`
-	OnboardingCompleted      bool       `json:"onboarding_completed"`
-	FirstInstrumentationDone bool       `json:"first_instrumentation_done"`
-	LastLoginAt              *time.Time `json:"last_login_at"`
+	ID                       string         `json:"id"`
+	Email                    string         `json:"email"`
+	FullName                 *string        `json:"full_name"`
+	JobRole                  *string        `json:"job_role"`
+	EmailVerified            bool           `json:"email_verified"`
+	OnboardingCompleted      bool           `json:"onboarding_completed"`
+	FirstInstrumentationDone bool           `json:"first_instrumentation_done"`
+	LastLoginAt              *time.Time     `json:"last_login_at"`
+	TeamID                   string         `json:"team_id,omitempty"`
+	Team                     map[string]any `json:"team,omitempty"`
 }
 
 type Company struct {

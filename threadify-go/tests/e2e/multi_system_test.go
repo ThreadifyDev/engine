@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"threadify-go/shared/teams"
 )
 
 // Two independent service identities and WebSocket connections contribute through
@@ -53,6 +54,8 @@ func runMultiSystemJoin(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, "INSERT INTO companies(id,name) VALUES($1,'Multi-system E2E') ON CONFLICT(id) DO NOTHING", company)
 	require.NoError(t, err)
+	defaultTeamID, err := teams.EnsureDefault(ctx, pool, company)
+	require.NoError(t, err)
 	type system struct{ ID, Key, Name string }
 	names := []string{"orders-system", "warehouse-system"}
 	systems := make([]system, len(names))
@@ -71,7 +74,7 @@ func runMultiSystemJoin(t *testing.T) {
 			sql  string
 			args []any
 		}{
-			{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,$3)", []any{s.ID, company, name}},
+			{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2,$3,$4)", []any{s.ID, company, defaultTeamID, name}},
 			{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name,expires_at) VALUES($1,$2,$3,$4,$5,'Multi-system E2E temporary key',NOW()+interval '30 minutes')", []any{keyID, s.ID, company, hex.EncodeToString(hash[:]), s.Key[:10]}},
 			{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account',$2,$1)", []any{s.ID, role}},
 		} {

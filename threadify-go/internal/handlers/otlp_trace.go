@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/ingestion"
 	"threadify-go/shared/rbac"
 
@@ -95,6 +96,11 @@ func (h *OTLPTraceHandler) HandleTraces(c *gin.Context) {
 			return
 		}
 	}
+	traceCtx := c.Request.Context()
+	traceCtx = context.WithValue(traceCtx, sharedauth.CtxTeamID, userInfo.TeamID)
+	traceCtx = context.WithValue(traceCtx, sharedauth.CtxIsDefaultTeam, userInfo.IsDefaultTeam)
+	traceCtx = context.WithValue(traceCtx, sharedauth.CtxSeesAllTeams, sharedauth.SeesAllTeams(roles))
+	c.Request = c.Request.WithContext(traceCtx)
 	// Verify Registry license access before reading or ingesting OTLP traces.
 	if err := h.plan.CheckCompany(c.Request.Context(), userInfo.CompanyID); err != nil {
 		h.writeStatus(c, http.StatusServiceUnavailable, codes.Unavailable, "trace ingestion is unavailable: "+err.Error())

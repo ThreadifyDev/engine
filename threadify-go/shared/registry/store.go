@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"threadify-go/shared/teams"
 )
 
 func (r *Runtime) initializeStore(ctx context.Context) error {
@@ -49,6 +50,15 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 	name, placeholder := companyNames(r.snapshot)
 	if _, err = tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, name); err != nil {
 		return fmt.Errorf("reconcile Registry company: %w", err)
+	}
+	var hasTeams bool
+	if err = tx.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil {
+		return fmt.Errorf("check teams table: %w", err)
+	}
+	if hasTeams {
+		if _, err = teams.EnsureDefault(ctx, tx, r.cfg.CompanyID); err != nil {
+			return fmt.Errorf("reconcile Registry default team: %w", err)
+		}
 	}
 	if err = renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
 		return fmt.Errorf("reconcile Registry company name: %w", err)

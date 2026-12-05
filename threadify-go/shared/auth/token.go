@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"unicode"
@@ -63,6 +64,45 @@ func SetGinContextFromClaims(c *gin.Context, claims *TokenClaims) {
 	c.Set(CtxCompanyID, claims.CompanyID)
 	c.Set(CtxEmail, claims.Email)
 	c.Set(CtxRoles, claims.Roles)
+	seesAll := SeesAllTeams(claims.Roles)
+	claims.SeesAllTeams = seesAll
+	c.Set(CtxTeamID, claims.TeamID)
+	c.Set(CtxIsDefaultTeam, claims.IsDefaultTeam)
+	c.Set(CtxSeesAllTeams, seesAll)
 	c.Set(CtxAuthSub, claims.Sub)
 	c.Set(CtxClaims, claims)
+}
+
+// canonicalGinContextKeys are the auth and team keys copied from Gin context
+// into standard Go request contexts for downstream handlers, services, and GraphQL.
+var canonicalGinContextKeys = []string{
+	CtxUserID,
+	CtxCompanyID,
+	CtxRoles,
+	CtxAuthUserID,
+	CtxEmail,
+	CtxAuthSub,
+	CtxClaims,
+	CtxOAuthAccess,
+	CtxSessionAuth,
+	CtxTeamID,
+	CtxIsDefaultTeam,
+	CtxSeesAllTeams,
+}
+
+// ContextFromGin copies all canonical auth and team values from Gin's key map
+// into c.Request.Context() so services and repositories read one consistent context.
+func ContextFromGin(c *gin.Context) context.Context {
+	ctx := c.Request.Context()
+	for _, key := range canonicalGinContextKeys {
+		if v, ok := c.Get(key); ok {
+			ctx = context.WithValue(ctx, key, v)
+		}
+	}
+	return ctx
+}
+
+// AttachRequestContext replaces c.Request with one carrying ContextFromGin(c).
+func AttachRequestContext(c *gin.Context) {
+	c.Request = c.Request.WithContext(ContextFromGin(c))
 }

@@ -96,11 +96,16 @@ func browserFixture(t *testing.T) (*BrowserService, *browserRegistryFixture) {
 	})
 	_, err = pool.Exec(ctx, `CREATE TABLE companies(id varchar(255) PRIMARY KEY,name varchar(255) NOT NULL,thread_retention_days int NOT NULL DEFAULT 0,updated_at timestamp NOT NULL DEFAULT NOW());
 	 INSERT INTO companies(id,name) VALUES('company','Test');
-	 CREATE TABLE users(id varchar(255) PRIMARY KEY,company_id varchar(255),email varchar(255) UNIQUE NOT NULL,full_name varchar(255),email_verified bool DEFAULT false,onboarding_completed bool DEFAULT false,first_instrumentation_done bool DEFAULT false,last_login_at timestamp);
- CREATE TABLE service_accounts(id varchar(255) PRIMARY KEY,company_id varchar(255),name text,is_active bool DEFAULT true);
- CREATE TABLE user_roles(principal_id varchar(255),principal_type varchar(50),role_name varchar(100),assigned_by varchar(255),PRIMARY KEY(principal_id,role_name));
- CREATE TABLE api_keys(id varchar(255) PRIMARY KEY,company_id varchar(255),user_id varchar(255),service_account_id varchar(255),key_hash varchar(255) UNIQUE,is_active bool DEFAULT true,revoked_at timestamp,expires_at timestamp);
- CREATE TABLE team_invitations(id varchar(255) PRIMARY KEY,company_id varchar(255),email varchar(255),role varchar(50),status varchar(50),expires_at timestamp,created_at timestamp DEFAULT NOW(),accepted_at timestamp,accepted_by_user_id varchar(255));`)
+	 CREATE TABLE teams(id varchar(255) PRIMARY KEY,company_id varchar(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,name varchar(255) NOT NULL,slug varchar(255) NOT NULL,description text,is_default bool NOT NULL DEFAULT false,created_by varchar(255),deleted_at timestamp,deleted_by varchar(255),created_at timestamp NOT NULL DEFAULT NOW(),updated_at timestamp NOT NULL DEFAULT NOW());
+	 CREATE UNIQUE INDEX idx_teams_slug_active ON teams(slug) WHERE deleted_at IS NULL;
+	 CREATE UNIQUE INDEX idx_teams_one_default ON teams((true)) WHERE is_default;
+	 INSERT INTO teams(id,company_id,name,slug,is_default) VALUES('default-team','company','Default','default',true);
+	 CREATE TABLE users(id varchar(255) PRIMARY KEY,company_id varchar(255),team_id varchar(255) NOT NULL DEFAULT 'default-team' REFERENCES teams(id),email varchar(255) UNIQUE NOT NULL,full_name varchar(255),email_verified bool DEFAULT false,onboarding_completed bool DEFAULT false,first_instrumentation_done bool DEFAULT false,last_login_at timestamp,updated_at timestamp NOT NULL DEFAULT NOW());
+	 CREATE TABLE service_accounts(id varchar(255) PRIMARY KEY,company_id varchar(255),team_id varchar(255) NOT NULL DEFAULT 'default-team' REFERENCES teams(id),name text,is_active bool DEFAULT true,updated_at timestamp NOT NULL DEFAULT NOW());
+	 CREATE OR REPLACE FUNCTION threadify_principal_team(p TEXT) RETURNS TEXT LANGUAGE sql STABLE AS $$ SELECT team_id FROM service_accounts WHERE id = p UNION ALL SELECT team_id FROM users WHERE id = p LIMIT 1 $$;
+	 CREATE TABLE user_roles(principal_id varchar(255),principal_type varchar(50),role_name varchar(100),assigned_by varchar(255),PRIMARY KEY(principal_id,role_name));
+	 CREATE TABLE api_keys(id varchar(255) PRIMARY KEY,company_id varchar(255),user_id varchar(255),service_account_id varchar(255),key_hash varchar(255) UNIQUE,is_active bool DEFAULT true,revoked_at timestamp,expires_at timestamp);
+	 CREATE TABLE team_invitations(id varchar(255) PRIMARY KEY,company_id varchar(255),email varchar(255),role varchar(50),status varchar(50),expires_at timestamp,created_at timestamp DEFAULT NOW(),accepted_at timestamp,accepted_by_user_id varchar(255));`)
 	require.NoError(t, err)
 	f := &browserRegistryFixture{}
 	s, err := NewBrowserService(ctx, pool, f)
@@ -272,7 +277,7 @@ func TestBrowserManagedMembershipAndExpiry(t *testing.T) {
 	require.NoError(t, err)
 	owner, err := s.Authenticate(ctx, ownerToken)
 	require.NoError(t, err)
-	invited, created, err := s.CreateInvitedUser(ctx, owner, "stranger@example.test", "Stranger", "viewer")
+	invited, created, err := s.CreateInvitedUser(ctx, owner, "stranger@example.test", "Stranger", "viewer", "")
 	require.NoError(t, err)
 	require.True(t, created)
 	require.Equal(t, "invited", invited.Status)

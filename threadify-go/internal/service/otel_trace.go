@@ -31,6 +31,16 @@ type permanentOTelError struct {
 }
 
 func (e *permanentOTelError) Error() string { return e.err.Error() }
+func (e *permanentOTelError) Unwrap() error { return e.err }
+
+func isPermanentOTelError(err error) bool {
+	var permanent *permanentOTelError
+	return errors.As(err, &permanent) || errors.Is(err, ErrInviteRequired)
+}
+
+type otelTokenValidator interface {
+	ValidateInviteToken(token string) (*domain.ThreadInvitationClaims, error)
+}
 
 // OTelTraceService translates OTLP traces into the existing Threadify write model.
 type OTelTraceService struct {
@@ -163,14 +173,77 @@ func (s *OTelTraceService) ingestTrace(
 	// A directive may occur on a child exported before or after its root.
 	attrs := mergedAttributes(threadDescriptor.resourceAttrs, threadDescriptor.span.GetAttributes())
 	for _, envelope := range spans {
-		for _, key := range []string{"threadify.thread_id", "threadify.contract", "threadify.role"} {
-			if value := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())[key]; attributeString(map[string]*commonpb.AnyValue{key: value}, key) != "" {
+		for _, key := range []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.role"} {
+			if value := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())[key]; strings.TrimSpace(attributeString(map[string]*commonpb.AnyValue{key: value}, key)) != "" {
 				attrs[key] = value
 			}
 		}
 	}
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return 0, nil, err
+	}
+	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
+
+	threadToken := strings.TrimSpace(attributeString(attrs, "threadify.thread_token"))
+	explicitThreadID := strings.TrimSpace(attributeString(attrs, "threadify.thread_id"))
 	threadKey := ""
-	if attributeString(attrs, "threadify.thread_id") == "" {
+	if threadToken != "" {
+		existingBound, bindErr := s.correlations.GetThreadID(ctx, companyID, scopedTraceKey)
+		if bindErr != nil {
+			return 0, nil, bindErr
+		}
+
+		needJoin := true
+		var resolvedThreadID string
+
+		if validator, ok := s.threads.(otelTokenValidator); ok {
+			claims, valErr := validator.ValidateInviteToken(threadToken)
+			if valErr != nil {
+				if existingBound != "" {
+					if explicitThreadID != "" && explicitThreadID != existingBound {
+						return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
+					}
+					resolvedThreadID = existingBound
+					needJoin = false
+				} else {
+					return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, ErrInvalidThreadToken)}, nil
+				}
+			} else {
+				if explicitThreadID != "" && explicitThreadID != claims.ThreadID {
+					return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
+				}
+				if claims.AccessLevel == domain.AccessLevelObserver {
+					return int64(len(spans)), []string{fmt.Sprintf("trace %s: observer invitation token cannot be used for telemetry ingestion", traceID)}, nil
+				}
+				if existingBound != "" && existingBound != claims.ThreadID {
+					return int64(len(spans)), []string{fmt.Sprintf("trace %s: correlation conflicts with the existing trace binding", traceID)}, nil
+				}
+			}
+		}
+
+		if needJoin {
+			var joinErr error
+			resolvedThreadID, joinErr = s.threads.JoinThreadForIngestion(ctx, threadToken, ownerID, companyID)
+			if joinErr != nil {
+				if errors.Is(joinErr, ErrInvalidThreadToken) && existingBound != "" {
+					if explicitThreadID != "" && explicitThreadID != existingBound {
+						return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
+					}
+					resolvedThreadID = existingBound
+				} else if isPermanentOTelError(joinErr) {
+					return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, joinErr)}, nil
+				} else {
+					return 0, nil, joinErr
+				}
+			} else if explicitThreadID != "" && explicitThreadID != resolvedThreadID {
+				return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
+			}
+		}
+
+		attrs["threadify.thread_id"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: resolvedThreadID}}
+		explicitThreadID = resolvedThreadID
+	} else if explicitThreadID == "" {
 		var err error
 		threadKey, err = threadKeyForTrace(spans, OTelUseWorkflowRunID(ctx))
 		if err != nil {
@@ -185,8 +258,7 @@ func (s *OTelTraceService) ingestTrace(
 	traceStartedAt := spans[0].span.GetStartTimeUnixNano()
 	retained, err := s.filterGeneralTrace(ctx, ownerID, companyID, traceID, threadKey, threadDescriptor, spans)
 	if err != nil {
-		var permanent *permanentOTelError
-		if errors.As(err, &permanent) {
+		if isPermanentOTelError(err) {
 			return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, err)}, nil
 		}
 		return 0, nil, err
@@ -204,8 +276,7 @@ func (s *OTelTraceService) ingestTrace(
 		traceStartedAt,
 	)
 	if err != nil {
-		var permanent *permanentOTelError
-		if errors.As(err, &permanent) {
+		if isPermanentOTelError(err) {
 			return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, err)}, nil
 		}
 		return 0, nil, err
@@ -228,10 +299,10 @@ func (s *OTelTraceService) ingestTrace(
 	// proof that every distributed child has arrived. Use a thread key to keep
 	// multi-request work open until an explicit completion marker is received.
 	// A marker supports roots hidden behind an upstream HTTP/server span.
-	if rejected == 0 && attributeString(attrs, "threadify.thread_id") == "" {
+	if rejected == 0 && explicitThreadID == "" && threadToken == "" {
 		var endedAt uint64
 		for _, envelope := range spans {
-			if (threadID == correlatedThreadID(companyID, traceID) && len(envelope.span.GetParentSpanId()) == 0) || attributeString(keyValueMap(envelope.span.GetAttributes()), "threadify.run.complete") == "true" {
+			if (threadID == correlatedThreadID(companyID, teamID, isDefault, traceID) && len(envelope.span.GetParentSpanId()) == 0) || attributeString(keyValueMap(envelope.span.GetAttributes()), "threadify.run.complete") == "true" {
 				if end := envelope.span.GetEndTimeUnixNano(); end > endedAt {
 					endedAt = end
 				}
@@ -252,13 +323,21 @@ func (s *OTelTraceService) resolveThread(
 	descriptor otelSpanEnvelope,
 	traceStartedAt uint64,
 ) (string, error) {
-	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, traceID)
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return "", err
+	}
+	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
+	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, scopedTraceKey)
 	if err != nil {
 		return "", err
 	}
 	attrs := mergedAttributes(descriptor.resourceAttrs, descriptor.span.GetAttributes())
 	threadKey := attributeString(descriptor.resourceAttrs, "threadify.thread_key")
-	explicitThreadID := attributeString(attrs, "threadify.thread_id")
+	explicitThreadID := strings.TrimSpace(attributeString(descriptor.resourceAttrs, "threadify.thread_id"))
+	if explicitThreadID == "" {
+		explicitThreadID = strings.TrimSpace(attributeString(attrs, "threadify.thread_id"))
+	}
 	// Existing internal targets keep precedence over advisory workflow references.
 	if explicitThreadID != "" {
 		threadKey = ""
@@ -267,7 +346,7 @@ func (s *OTelTraceService) resolveThread(
 	if threadKey != "" {
 		correlationID = threadKeyCorrelationID(threadKey)
 	}
-	existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedTraceKey)
 	if err != nil {
 		return "", err
 	}
@@ -277,7 +356,7 @@ func (s *OTelTraceService) resolveThread(
 		return "", &permanentOTelError{err: errors.New("Cannot add steps to completed thread")}
 	}
 	if existing != "" {
-		if (explicitThreadID != "" && explicitThreadID != existing) || (threadKey != "" && existing != correlatedThreadID(companyID, correlationID)) {
+		if (explicitThreadID != "" && explicitThreadID != existing) || (threadKey != "" && existing != correlatedThreadID(companyID, teamID, isDefault, correlationID)) {
 			return "", &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
 		}
 		return existing, s.validateCorrelation(ctx, existing, ownerID, companyID, attributeString(attrs, "threadify.contract"))
@@ -286,7 +365,7 @@ func (s *OTelTraceService) resolveThread(
 		if err := s.validateCorrelation(ctx, explicitThreadID, ownerID, companyID, attributeString(attrs, "threadify.contract")); err != nil {
 			return "", err
 		}
-		return s.bindTrace(ctx, companyID, traceID, explicitThreadID)
+		return s.bindTrace(ctx, companyID, scopedTraceKey, explicitThreadID)
 	}
 	// External references use a separate namespace and one creation lock across traces.
 	if correlationID != traceID {
@@ -297,14 +376,19 @@ func (s *OTelTraceService) resolveThread(
 		if err := s.validateCorrelation(ctx, id, ownerID, companyID, attributeString(attrs, "threadify.contract")); err != nil {
 			return "", err
 		}
-		return s.bindTrace(ctx, companyID, traceID, id)
+		return s.bindTrace(ctx, companyID, scopedTraceKey, id)
 	}
 	return s.resolveCorrelation(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt)
 }
 
 // resolveCorrelation serializes creation across Engine replicas.
-func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, companyID, traceID string, descriptor otelSpanEnvelope, traceStartedAt uint64) (string, error) {
-	existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, companyID, correlationID string, descriptor otelSpanEnvelope, traceStartedAt uint64) (string, error) {
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return "", err
+	}
+	scopedKey := scopedCorrelationKey(teamID, isDefault, correlationID)
+	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 	if err != nil {
 		return "", err
 	}
@@ -319,12 +403,12 @@ func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, comp
 	token := uuid.NewString()
 
 	for {
-		acquired, err := s.correlations.AcquireCreationLock(ctx, companyID, traceID, token)
+		acquired, err := s.correlations.AcquireCreationLock(ctx, companyID, scopedKey, token)
 		if err != nil {
 			return "", err
 		}
 		if acquired {
-			return s.createCorrelatedThread(ctx, ownerID, companyID, traceID, token, descriptor, traceStartedAt)
+			return s.createCorrelatedThread(ctx, ownerID, companyID, correlationID, token, descriptor, traceStartedAt)
 		}
 
 		select {
@@ -333,7 +417,7 @@ func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, comp
 		case <-deadline.C:
 			return "", errOTelCorrelationTimeout
 		case <-ticker.C:
-			existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+			existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 			if err != nil {
 				return "", err
 			}
@@ -346,21 +430,26 @@ func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, comp
 
 func (s *OTelTraceService) createCorrelatedThread(
 	ctx context.Context,
-	ownerID, companyID, traceID, token string,
+	ownerID, companyID, correlationID, token string,
 	descriptor otelSpanEnvelope,
 	traceStartedAt uint64,
 ) (string, error) {
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return "", err
+	}
+	scopedKey := scopedCorrelationKey(teamID, isDefault, correlationID)
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := s.correlations.ReleaseCreationLock(releaseCtx, companyID, traceID, token); err != nil {
-			s.logger.Warn("failed to release OTLP trace creation lock", zap.String("trace_id", traceID), zap.Error(err))
+		if err := s.correlations.ReleaseCreationLock(releaseCtx, companyID, scopedKey, token); err != nil {
+			s.logger.Warn("failed to release OTLP trace creation lock", zap.String("trace_id", correlationID), zap.Error(err))
 		}
 	}()
 
 	// Recheck under the distributed lock in case another request completed just
 	// before this request acquired it.
-	existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 	if err != nil {
 		return "", err
 	}
@@ -384,10 +473,10 @@ func (s *OTelTraceService) createCorrelatedThread(
 	}
 
 	refs := otelRefs(attrs)
-	refs["otel_trace_id"] = traceID
-	candidateThreadID := correlatedThreadID(companyID, traceID)
+	refs["otel_trace_id"] = correlationID
+	candidateThreadID := correlatedThreadID(companyID, teamID, isDefault, correlationID)
 	// Recover the durable identity after correlation-cache expiry without recreating state.
-	if strings.HasPrefix(traceID, "ref:") {
+	if strings.HasPrefix(correlationID, "ref:") {
 		refs["threadify.thread_key"] = attributeString(descriptor.resourceAttrs, "threadify.thread_key")
 		delete(refs, "otel_trace_id")
 	}
@@ -396,7 +485,7 @@ func (s *OTelTraceService) createCorrelatedThread(
 		if err := s.validateCorrelation(ctx, candidateThreadID, ownerID, companyID, contractName); err != nil {
 			return "", err
 		}
-		return s.bindTrace(ctx, companyID, traceID, candidateThreadID)
+		return s.bindTrace(ctx, companyID, scopedKey, candidateThreadID)
 	}
 	if !errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
 		return "", lookupErr
@@ -416,14 +505,14 @@ func (s *OTelTraceService) createCorrelatedThread(
 		// A previous process may have created the deterministic thread and exited
 		// before publishing the correlation. Recover that thread before rejecting.
 		if err := s.validateCorrelation(ctx, candidateThreadID, ownerID, companyID, contractName); err == nil {
-			set, setErr := s.correlations.SetThreadIDIfAbsent(ctx, companyID, traceID, candidateThreadID)
+			set, setErr := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, candidateThreadID)
 			if setErr != nil {
 				return "", setErr
 			}
 			if set {
 				return candidateThreadID, nil
 			}
-			if existing, getErr := s.correlations.GetThreadID(ctx, companyID, traceID); getErr == nil && existing != "" {
+			if existing, getErr := s.correlations.GetThreadID(ctx, companyID, scopedKey); getErr == nil && existing != "" {
 				return existing, nil
 			}
 		}
@@ -437,12 +526,12 @@ func (s *OTelTraceService) createCorrelatedThread(
 		return "", errors.New(message)
 	}
 
-	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, traceID, resp.ThreadID)
+	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, resp.ThreadID)
 	if err != nil {
 		return "", err
 	}
 	if !set {
-		existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+		existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 		if err != nil {
 			return "", err
 		}
@@ -451,7 +540,7 @@ func (s *OTelTraceService) createCorrelatedThread(
 		}
 		if existing != resp.ThreadID {
 			s.logger.Warn("discarding concurrently-created OTLP thread correlation",
-				zap.String("trace_id", traceID),
+				zap.String("trace_id", correlationID),
 				zap.String("created_thread_id", resp.ThreadID),
 				zap.String("winning_thread_id", existing),
 			)
@@ -466,9 +555,14 @@ func (s *OTelTraceService) recordSpan(
 	ownerID, companyID, traceID, threadID string,
 	envelope otelSpanEnvelope,
 ) (bool, string, error) {
+	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return false, "", err
+	}
+	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
 	span := envelope.span
 	spanID := hex.EncodeToString(span.GetSpanId())
-	claimToken, duplicate, err := s.claimSpan(ctx, companyID, traceID, spanID)
+	claimToken, duplicate, err := s.claimSpan(ctx, companyID, scopedTraceKey, spanID)
 	if err != nil {
 		return false, "", err
 	}
@@ -482,12 +576,12 @@ func (s *OTelTraceService) recordSpan(
 		}
 		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := s.correlations.ReleaseSpan(releaseCtx, companyID, traceID, spanID, claimToken); err != nil {
+		if err := s.correlations.ReleaseSpan(releaseCtx, companyID, scopedTraceKey, spanID, claimToken); err != nil {
 			s.logger.Warn("failed to release OTLP span claim", zap.String("trace_id", traceID), zap.String("span_id", spanID), zap.Error(err))
 		}
 	}()
 
-	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, traceID)
+	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, scopedTraceKey)
 	if err != nil {
 		return false, "", err
 	}
@@ -500,8 +594,7 @@ func (s *OTelTraceService) recordSpan(
 	// race between this lookup and the actual write.
 	thread, err := s.threads.LookupThreadForIngestion(ctx, threadID, ownerID, companyID)
 	if err != nil {
-		var permanent *permanentOTelError
-		if errors.As(err, &permanent) {
+		if isPermanentOTelError(err) {
 			return false, fmt.Sprintf("span %s: %v", spanID, err), nil
 		}
 		return false, "", err
@@ -523,7 +616,7 @@ func (s *OTelTraceService) recordSpan(
 
 	refs := otelRefs(attrs)
 	refs["otel_trace_id"] = traceID
-	if threadID != correlatedThreadID(companyID, traceID) {
+	if threadID != correlatedThreadID(companyID, teamID, isDefault, traceID) {
 		delete(refs, "otel_trace_id")
 	}
 	cmd := &domain.RecordEventCmd{
@@ -558,7 +651,7 @@ func (s *OTelTraceService) recordSpan(
 
 	resp := s.threads.RecordEventForIngestion(ctx, cmd, ownerID, companyID)
 	if resp != nil && (resp.Status == StepStatusSuccess || resp.IsDuplicate) {
-		if err := s.correlations.CompleteSpan(ctx, companyID, traceID, spanID, claimToken); err != nil {
+		if err := s.correlations.CompleteSpan(ctx, companyID, scopedTraceKey, spanID, claimToken); err != nil {
 			return false, "", err
 		}
 		claimCompleted = true
@@ -595,6 +688,7 @@ func isPermanentOTelRecordFailure(message string) bool {
 		"PAYLOAD_TOO_LARGE",
 		"Thread not found",
 		"Access denied",
+		"invite_required",
 		"Cannot add steps to completed thread",
 		"Step '",
 		"Thread must start with one of the entry points",
@@ -667,7 +761,7 @@ func validateOTelSpan(span *tracepb.Span) error {
 }
 
 func validateTraceDirectives(spans []otelSpanEnvelope) error {
-	keys := []string{"threadify.thread_id", "threadify.contract", "threadify.label", "threadify.role"}
+	keys := []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.label", "threadify.role"}
 	seen := make(map[string]string, len(keys)+1)
 	for _, envelope := range spans {
 		attrs := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())
@@ -886,7 +980,7 @@ func applyOTelContextLayer(destination map[string]string, attrs map[string]*comm
 
 func isThreadifyDirective(key string) bool {
 	switch key {
-	case "threadify.thread_key", "threadify.thread_id", "threadify.contract", "threadify.label", "threadify.step_name",
+	case "threadify.thread_key", "threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.label", "threadify.step_name",
 		"threadify.role", "threadify.service", "threadify.tags", "threadify.invocation_id":
 		return true
 	default:

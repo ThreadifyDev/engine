@@ -2,6 +2,8 @@ package domain
 
 import (
 	"time"
+
+	"threadify-go/shared/teams"
 )
 
 // ThreadStatus represents the current state of a thread
@@ -44,6 +46,7 @@ type Thread struct {
 	StartedAt       time.Time
 	CompletedAt     *time.Time
 	Error           string
+	Teams           []teams.TeamRef `json:"-"`
 }
 
 // ThreadConnection wraps thread results with pagination metadata

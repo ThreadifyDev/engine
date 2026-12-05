@@ -99,7 +99,8 @@ func buildBaseQuery(def *domain.MetricDefinition) (sq.SelectBuilder, error) {
 
 		b = b.Where("EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys))").
 			Where("t.created_at >= @start_time").
-			Where("t.created_at <= @end_time")
+			Where("t.created_at <= @end_time").
+			Where(sq.Expr("EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"))
 
 		if def.StepName != "" {
 			b = b.Where("s.step_name = @step_name")
@@ -122,7 +123,8 @@ func buildBaseQuery(def *domain.MetricDefinition) (sq.SelectBuilder, error) {
 
 	b = b.Where("EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys))").
 		Where("t.created_at >= @start_time").
-		Where("t.created_at <= @end_time")
+		Where("t.created_at <= @end_time").
+		Where(sq.Expr("EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"))
 
 	return b, nil
 }

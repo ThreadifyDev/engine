@@ -40,14 +40,37 @@ as the base URL and allow the SDK to append `/v1/traces`.
 | `UNSET` or `OK` status | Successful step |
 | `ERROR` status | Failed step |
 
-Identity is scoped by company and selected in this order: explicit
-`threadify.thread_id`, `threadify.thread_key`, `workflow.run_id`, then trace ID.
+Identity is scoped by company **and team**, and selected in this order:
+
+1. `threadify.thread_token`: a signed invitation token (from `inviteParty` or
+   Dashboard **Invite a team / party**). The Engine redeems the token during
+   ingestion, grants the encoded role and access level, records the caller's
+   team on the thread, and binds the trace to that thread. If
+   `threadify.thread_id` is also present with a different thread ID, the trace
+   is rejected.
+2. `threadify.thread_id`: an existing thread ID belonging to a team the caller is
+   in (same team only). Targeting another team's thread without
+   `threadify.thread_token` is permanently rejected with `invite_required`.
+3. `threadify.thread_key`: application-owned run key, scoped per team.
+4. `workflow.run_id`: optional fallback, scoped per team.
+5. OTel trace ID: fallback when no token, thread ID, or shared key applies,
+   scoped per team.
+
 The application key uses the same resolver as JavaScript `connection.thread(key)`,
 Python `await connection.thread(key)`, and Go `connection.Thread(ctx, key)`.
+Non-default teams derive deterministic thread IDs using UUIDv5 (`NameSpaceOID`)
+over `companyId:team:<teamId>:<correlationId>` (with correlation keys
+`team:<teamId>:<correlationId>`). The `Default` team keeps the legacy
+`companyId:<correlationId>` derivation (and unscoped `<correlationId>` keys) so
+existing keyed threads and trace IDs do not move on upgrade. Two different teams
+exporting the same `threadify.thread_key` or trace ID therefore get isolated
+threads and never merge silently; use `threadify.thread_token` for cross-team
+span joining.
+
 Thread keys are trimmed, nonblank strings of at most 1024 UTF-8 bytes. Set the
 same key on every span or on a resource dedicated to that run; several traces
-can contribute to one thread. Disable only the workflow fallback with
-`/v1/traces?use_workflow_run_id=false`.
+within the same team can contribute to one thread. Disable only the workflow
+fallback with `/v1/traces?use_workflow_run_id=false`.
 
 Span retries are deduplicated using the company, trace ID, and span ID. Invalid spans
 are reported using OTLP partial-success responses; temporary backend failures
@@ -55,9 +78,11 @@ return a retryable `503` response.
 
 Shared free-form threads remain open when a root span ends. Complete the run
 explicitly with the Boolean attribute `threadify.run.complete = true` or through
-the SDK after its work has arrived. Trace-only threads complete on root export;
-contracted threads complete according to their contract. Closed threads reject
-further writes, including delayed spans, and their keys cannot create replacements.
+the SDK after its work has arrived. Spans attached via `threadify.thread_token`
+or `threadify.thread_id` never auto-complete the thread on root export.
+Trace-only threads complete on root export; contracted threads complete
+according to their contract. Closed threads reject further writes, including
+delayed spans, and their keys cannot create replacements.
 
 Resuming loads the stored contract and pinned version; subsequent spans can omit
 `threadify.contract`. A conflicting contract or version is rejected. Initialize
@@ -73,9 +98,10 @@ Threadify directives can be set as resource or span attributes:
 | `threadify.tags` | Thread tags; string or string array |
 | `threadify.contract` | Contract used when creating the Thread |
 | `threadify.label` | Thread label |
-| `threadify.thread_id` | Attach the trace to an existing writable Thread |
-| `threadify.thread_key` | Create or resume using the application session/process key |
-| `workflow.run_id` | Shared-key fallback when no explicit thread key is supplied |
+| `threadify.thread_token` | Redeem a signed invite token to join another team's or external party's Thread and attach the trace |
+| `threadify.thread_id` | Attach the trace to an existing writable Thread in the caller's team (`invite_required` across teams) |
+| `threadify.thread_key` | Create or resume using the application session/process key (scoped per team) |
+| `workflow.run_id` | Shared-key fallback when no explicit thread key is supplied (scoped per team) |
 | `threadify.run.complete` | Explicitly complete a shared free-form run |
 | `threadify.role` | Contract role used for Thread creation |
 | `threadify.service` | Override `service.name` for the step actor service |

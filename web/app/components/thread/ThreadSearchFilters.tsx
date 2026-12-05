@@ -10,6 +10,9 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { usePermissions } from '~/components/SessionProvider';
+import { TeamSelect } from '~/components/TeamSelect';
+import { useTeams } from '~/hooks/useTeams';
 
 export interface RefFilter {
   key: string;
@@ -28,12 +31,29 @@ export interface ThreadSearchFilterState {
   startedAfter?: string;
   startedBefore?: string;
   status?: string;
+  team?: string;
+}
+
+export function hasActiveThreadFilters(filters: ThreadSearchFilterState): boolean {
+  return Boolean(
+    filters.searchQuery?.trim() ||
+    filters.threadId?.trim() ||
+    filters.contractName?.trim() ||
+    filters.contractVersion !== undefined ||
+    filters.status ||
+    filters.team ||
+    filters.timeRange !== 'all' ||
+    filters.startedAfter?.trim() ||
+    filters.startedBefore?.trim() ||
+    filters.refs.some((ref) => ref.key.trim() || ref.value.trim()),
+  );
 }
 
 export interface ThreadSearchFiltersProps {
   filters: ThreadSearchFilterState;
   onChange: (filters: ThreadSearchFilterState) => void;
   onSubmit: () => void;
+  onClear?: () => void;
   isLoading?: boolean;
   /** Render inside an existing card without adding a second outer border/shadow. */
   embedded?: boolean;
@@ -48,6 +68,8 @@ export interface ThreadSearchFiltersProps {
   includeActiveStatus?: boolean;
   include90d?: boolean;
   defaultShowAdvanced?: boolean;
+  /** Show the admin Team filter dropdown (defaults to true). */
+  showTeamFilter?: boolean;
   /** Optional extra fields appended inside the Advanced Filters grid. */
   extraAdvancedFields?: ReactNode;
 }
@@ -59,6 +81,7 @@ export default function ThreadSearchFilters({
   filters,
   onChange,
   onSubmit,
+  onClear,
   isLoading = false,
   embedded = false,
   label = 'Search Threads',
@@ -72,9 +95,16 @@ export default function ThreadSearchFilters({
   includeActiveStatus = true,
   include90d = false,
   defaultShowAdvanced = false,
+  showTeamFilter = true,
   extraAdvancedFields,
 }: ThreadSearchFiltersProps) {
   const [showAdvanced, setShowAdvanced] = useState(defaultShowAdvanced);
+  const { can } = usePermissions();
+  const canAssignTeam = can('team.assign');
+  const { teams } = useTeams({ includeDeleted: true, enabled: showTeamFilter && canAssignTeam });
+  const selectedTeamValue = filters.team
+    ? (teams.find((t) => t.id === filters.team || t.slug === filters.team)?.id ?? filters.team)
+    : '';
 
   const refs = filters.refs.length > 0 ? filters.refs : [{ key: '', value: '' }];
 
@@ -125,6 +155,18 @@ export default function ThreadSearchFilters({
             onKeyDown={handleKeyDown}
             className="min-w-0 flex-1 rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
           />
+          {showTeamFilter && canAssignTeam && (
+            <TeamSelect
+              aria-label="Team"
+              teams={teams}
+              includeDeleted
+              includeAllOption
+              allLabel="All teams"
+              value={selectedTeamValue}
+              onChange={(team) => onChange({ ...filters, team: team || undefined })}
+              className="rounded-lg border-2 border-ink bg-white px-3 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark sm:w-52"
+            />
+          )}
           <button
             type="button"
             onClick={onSubmit}
@@ -156,16 +198,29 @@ export default function ThreadSearchFilters({
         </p>
       </div>
 
-      {/* Advanced Filters Toggle */}
-      <button
-        type="button"
-        onClick={() => setShowAdvanced(!showAdvanced)}
-        className="flex items-center gap-1.5 border-t border-stone-100 pt-4 text-sm font-medium text-stone-600 hover:text-emerald-700"
-      >
-        <Filter className="h-4 w-4" />
-        {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        {showAdvanced ? 'Hide' : 'Show'} Advanced Filters
-      </button>
+      {/* Advanced Filters Toggle & Clear */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-4">
+        <button
+          type="button"
+          onClick={() => setShowAdvanced(!showAdvanced)}
+          className="flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-emerald-700"
+        >
+          <Filter className="h-4 w-4" />
+          {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          {showAdvanced ? 'Hide' : 'Show'} Advanced Filters
+        </button>
+        {onClear && hasActiveThreadFilters(filters) && (
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1 text-sm font-medium text-stone-600 transition-colors hover:text-red-700 disabled:opacity-50"
+          >
+            <X className="h-3.5 w-3.5" />
+            Clear filters
+          </button>
+        )}
+      </div>
 
       {/* Advanced Filters */}
       {showAdvanced && (

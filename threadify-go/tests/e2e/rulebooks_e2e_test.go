@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
+	"threadify-go/shared/teams"
 )
 
 // TestCodeRulebooksEndToEnd exercises the full code rulebook lifecycle against a
@@ -67,12 +68,15 @@ func TestCodeRulebooksEndToEnd(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, "INSERT INTO companies(id,name) VALUES($1,'Rulebook E2E') ON CONFLICT(id) DO NOTHING", company)
+	require.NoError(t, err)
+	defaultTeamID, err := teams.EnsureDefault(ctx, tx, company)
+	require.NoError(t, err)
 	for _, q := range []struct {
 		sql  string
 		args []any
 	}{
-		{"INSERT INTO companies(id,name) VALUES($1,'Rulebook E2E') ON CONFLICT(id) DO NOTHING", []any{company}},
-		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Rulebook E2E SA')", []any{account, company}},
+		{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2,$3,'Rulebook E2E SA')", []any{account, company, defaultTeamID}},
 		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name,expires_at) VALUES($1,$2,$3,$4,$5,'Rulebook E2E Key',NOW()+interval '15 minutes')", []any{keyID, account, company, hex.EncodeToString(keyHash[:]), apiKey[:10]}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1),($1,'service_account','standard_service',$1)", []any{account}},
 	} {

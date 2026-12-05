@@ -35,17 +35,14 @@ func (r *LiveValidationRepository) GetValidationResultsWithCache(ctx context.Con
 
 func (r *LiveValidationRepository) GetValidationResultsWithPermissionCheck(
 	ctx context.Context,
-	threadID, userID string,
+	threadID, companyID string,
 	permCheck *domain.PermissionCheckResult,
 	options *domain.ValidationQueryOptions,
 ) ([]*domain.ValidationResultInfo, error) {
 	if permCheck == nil || !permCheck.HasAccess {
 		return []*domain.ValidationResultInfo{}, nil
 	}
-	if permCheck.HasFullRead {
-		return r.postgresRepo.GetThreadValidationResults(ctx, threadID, options)
-	}
-	return r.postgresRepo.GetValidationResultsWithPermissionCheck(ctx, threadID, userID, options)
+	return r.postgresRepo.GetValidationResultsWithPermissionCheck(ctx, threadID, companyID, options)
 }
 
 // LiveOTelTraceRepository implements domain.OTelTraceCorrelationRepository in PostgreSQL.

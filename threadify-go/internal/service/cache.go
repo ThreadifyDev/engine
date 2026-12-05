@@ -146,3 +146,13 @@ func (c *CacheService) SetStepStatus(stepHashKey, status string) {
 func (c *CacheService) ClearStepStatus(stepHashKey string) {
 	c.stepStatusCache.Remove(stepHashKey)
 }
+
+// ClearThreadStepStatuses removes all cached step statuses for a given thread.
+func (c *CacheService) ClearThreadStepStatuses(threadID string) {
+	prefix := threadID + ":"
+	for _, key := range c.stepStatusCache.Keys() {
+		if strings.HasPrefix(key, prefix) {
+			c.stepStatusCache.Remove(key)
+		}
+	}
+}

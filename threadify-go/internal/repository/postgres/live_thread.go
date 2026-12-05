@@ -210,7 +210,14 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 		return nil, err
 	}
 	if thread.CompanyID != companyID {
-		return nil, fmt.Errorf("access denied: thread belongs to a different company")
+		return nil, fmt.Errorf("%w: thread belongs to a different company", shderrors.ErrAccessDenied)
+	}
+	visible, err := TeamScopeFromContext(ctx).ThreadVisible(ctx, r.pool, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("check thread team visibility: %w", err)
+	}
+	if !visible {
+		return nil, shderrors.ErrAccessDenied
 	}
 	return thread, nil
 }

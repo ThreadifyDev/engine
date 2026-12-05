@@ -38,8 +38,19 @@ func main() {
 }
 ```
 
-Use the application's stable key to resume the same active thread. Go SDK 0.4
-and later adds `WaitFor` and `WaitForValidation` for contract waits.
+Use the application's stable key to resume the same active thread within your
+team (`threadKey` is scoped **per team**; the `Default` team keeps legacy
+derivation, while non-default teams isolate keys per team). Go SDK 0.4 and later
+adds `WaitFor` and `WaitForValidation` for contract waits.
+
+To join an existing thread across teams or organizations, mint a signed invite
+token (`thread.InviteParty(ctx, threadify.InviteOptions{Role: ..., AccessLevel: ..., ExpiresIn: ...})`
+or Dashboard **Invite a team / party**) and redeem it via
+`conn.Join(ctx, threadify.WithJoinToken(invite.Token))`. Direct
+`conn.Join(ctx, threadify.WithJoinThreadID(id), threadify.WithJoinRole(role))`
+only works within the same team and fails with `code: "invite_required"` across
+teams. For cross-team OpenTelemetry spans, set `threadify.thread_token`
+(`threadify.thread_id` is same-team only).
 
 To report a single step when nothing else needs the thread handle, prefer
 `conn.Record(ctx, threadKey, stepName, threadify.RecordOptions{...})`. It

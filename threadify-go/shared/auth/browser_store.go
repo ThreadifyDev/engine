@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/registry"
+	"threadify-go/shared/teams"
 )
 
 // Authenticate resolves current roles and source-key state on every request, so revocation is immediate.
@@ -36,10 +37,22 @@ func (s *BrowserService) principalClaims(ctx context.Context, id, kind string, e
 	var err error
 	claims := &TokenClaims{UserID: id, Sub: id, CompanyID: s.registry.CompanyID(), ExpiresAt: expiry, PrincipalType: kind}
 	if kind == "user" {
-		err = s.pool.QueryRow(ctx, `SELECT email,email_verified FROM users WHERE id=$1 AND company_id=$2 AND status='active'`, id, claims.CompanyID).Scan(&claims.Email, &claims.EmailVerified)
+		err = s.pool.QueryRow(ctx, `
+			SELECT u.email, u.email_verified, tm.id, tm.is_default
+			  FROM users u
+			  JOIN teams tm ON tm.id = u.team_id AND tm.deleted_at IS NULL
+			 WHERE u.id = $1 AND u.company_id = $2 AND u.status = 'active'`,
+			id, claims.CompanyID,
+		).Scan(&claims.Email, &claims.EmailVerified, &claims.TeamID, &claims.IsDefaultTeam)
 	} else {
 		var active bool
-		err = s.pool.QueryRow(ctx, `SELECT is_active FROM service_accounts WHERE id=$1 AND company_id=$2`, id, claims.CompanyID).Scan(&active)
+		err = s.pool.QueryRow(ctx, `
+			SELECT sa.is_active, tm.id, tm.is_default
+			  FROM service_accounts sa
+			  JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
+			 WHERE sa.id = $1 AND sa.company_id = $2`,
+			id, claims.CompanyID,
+		).Scan(&active, &claims.TeamID, &claims.IsDefaultTeam)
 		if !active {
 			return nil, ErrBrowserAuth
 		}
@@ -62,7 +75,18 @@ func (s *BrowserService) principalClaims(ctx context.Context, id, kind string, e
 	if rows.Err() != nil || len(claims.Roles) == 0 {
 		return nil, ErrBrowserAuth
 	}
+	claims.SeesAllTeams = SeesAllTeams(claims.Roles)
 	return claims, nil
+}
+
+// PrincipalTeam returns a user or service account's active team ID and default flag
+// using the Engine's active BrowserService database pool.
+func PrincipalTeam(ctx context.Context, principalID string) (string, bool, error) {
+	s := currentBrowser.Load()
+	if s == nil || s.pool == nil {
+		return "", false, teams.ErrNotFound
+	}
+	return teams.PrincipalTeam(ctx, s.pool, principalID)
 }
 
 // issueSession stores only a token hash and encrypted provider logout capability.
@@ -154,8 +178,12 @@ func (s *BrowserService) resolveUser(ctx context.Context, tx pgx.Tx, email, name
 		if !owner {
 			return "", ErrBrowserAuth
 		}
+		defaultTeamID, err := teams.EnsureDefault(ctx, tx, s.registry.CompanyID())
+		if err != nil {
+			return "", err
+		}
 		id = newUserID()
-		_, err = tx.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,$4,'invited',false,true,true)`, id, s.registry.CompanyID(), email, name)
+		_, err = tx.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done,team_id) VALUES($1,$2,$3,$4,'invited',false,true,true,$5)`, id, s.registry.CompanyID(), email, name, defaultTeamID)
 		if err != nil {
 			return "", err
 		}
@@ -171,6 +199,13 @@ func (s *BrowserService) resolveUser(ctx context.Context, tx pgx.Tx, email, name
 		return "", ErrBrowserAuth
 	}
 	if owner {
+		defaultTeamID, err := teams.EnsureDefault(ctx, tx, s.registry.CompanyID())
+		if err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE users SET team_id=$2 WHERE id=$1 AND team_id IS DISTINCT FROM $2`, id, defaultTeamID); err != nil {
+			return "", err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user','admin',$1) ON CONFLICT DO NOTHING`, id)
 		if err != nil {
 			return "", err

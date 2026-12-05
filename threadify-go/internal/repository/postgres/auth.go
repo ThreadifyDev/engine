@@ -35,12 +35,13 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 		SELECT
 			sa.id as owner_id,
 			sa.company_id,
-			COALESCE(ur.role_name, '') as role,
 			ak.is_active,
-			ak.expires_at
+			ak.expires_at,
+			tm.id,
+			tm.is_default
 		FROM api_keys ak
 		JOIN service_accounts sa ON ak.service_account_id = sa.id
-		LEFT JOIN user_roles ur ON ur.principal_id = sa.id AND ur.principal_type = 'service_account'
+		JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
 		WHERE ak.key_hash = $1
 		AND ak.is_active = true
 		AND sa.is_active = true
@@ -53,9 +54,10 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 	err := r.db.QueryRow(ctx, query, keyHash).Scan(
 		&info.OwnerID,
 		&info.CompanyID,
-		&info.Role,
 		&isActive,
 		&info.ExpiresAt,
+		&info.TeamID,
+		&info.IsDefaultTeam,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -64,6 +66,14 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 		return nil, err
 	}
 
+	roles, err := r.GetUserRoles(ctx, info.OwnerID, "service_account")
+	if err != nil {
+		return nil, err
+	}
+	info.Roles = roles
+	if len(roles) > 0 {
+		info.Role = roles[0]
+	}
 	info.IsActive = isActive
 	return &info, nil
 }

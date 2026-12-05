@@ -196,6 +196,10 @@ func TestRulebookWritesAndGraphQLReads(t *testing.T) {
 		c.Set(sharedauth.CtxUserID, "user-1")
 		c.Set(sharedauth.CtxCompanyID, "co-1")
 		c.Set(sharedauth.CtxRoles, []string{"member"})
+		c.Set(sharedauth.CtxTeamID, "team-1")
+		ctx := context.WithValue(c.Request.Context(), sharedauth.CtxTeamID, "team-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"member"})
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
 	r.POST("/v1/rulebooks/sync", h.SyncRulebook)
@@ -204,6 +208,7 @@ func TestRulebookWritesAndGraphQLReads(t *testing.T) {
 		ctx := context.WithValue(c.Request.Context(), sharedauth.CtxUserID, "user-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"member"})
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, "team-1")
 		gql.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	})
 

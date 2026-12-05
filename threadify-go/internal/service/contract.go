@@ -12,6 +12,7 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
 	"github.com/threadify/engine/internal/mapper"
+	"github.com/threadify/engine/internal/repository/postgres"
 )
 
 type ContractService struct {
@@ -70,6 +71,9 @@ func (s *ContractService) GetContract(ctx context.Context, contractID, companyID
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
 	}
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 
 	var contractVersion *domain.ContractVersion
 	if version != nil {
@@ -97,6 +101,9 @@ func (s *ContractService) DeleteContract(ctx context.Context, contractID, compan
 	contract, err := s.repo.GetByIDAndCompany(ctx, contractID, companyID)
 	if err != nil {
 		return 404, map[string]string{"message": "Contract not found or you don't have permission to delete it"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 
 	if contract.IsDeleted {
@@ -135,6 +142,9 @@ func (s *ContractService) GetAllContractVersions(ctx context.Context, contractID
 	isOwner := contract.CompanyID != "" && contract.CompanyID == companyID
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
+	}
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 
 	versions, err := s.repo.GetAllVersions(ctx, contractID)
@@ -181,6 +191,9 @@ func (s *ContractService) GetContractVersion(ctx context.Context, contractID str
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
 	}
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 
 	contractVersion, err := s.repo.GetVersion(ctx, contractID, version)
 	if err != nil {
@@ -196,8 +209,12 @@ func (s *ContractService) GetContractVersion(ctx context.Context, contractID str
 }
 
 func (s *ContractService) DeleteContractVersion(ctx context.Context, contractID string, version int, companyID string) (int, interface{}) {
-	if _, err := s.repo.GetByIDAndCompany(ctx, contractID, companyID); err != nil {
+	contract, err := s.repo.GetByIDAndCompany(ctx, contractID, companyID)
+	if err != nil {
 		return 404, map[string]string{"message": "Contract not found or you don't have permission"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 
 	contractVersion, err := s.repo.GetVersion(ctx, contractID, version)

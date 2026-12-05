@@ -3,8 +3,18 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
+
+// DeliveryOutcomeTrendForTeam counts current outcomes by UTC creation day scoped
+// to teamID when non-empty.
+func (r *MetricsRepository) DeliveryOutcomeTrendForTeam(ctx context.Context, companyID, teamID, ref string, keys []string, days int, end time.Time) ([]map[string]interface{}, error) {
+	if trimmed := strings.TrimSpace(teamID); trimmed != "" {
+		ctx = WithMetricTeamIDs(ctx, []string{trimmed})
+	}
+	return r.DeliveryOutcomeTrend(ctx, companyID, ref, keys, days, end)
+}
 
 // DeliveryOutcomeTrend counts current outcomes by UTC creation day. EXISTS avoids
 // Archived timestamps are stored as UTC TIMESTAMP WITHOUT TIME ZONE.
@@ -19,7 +29,13 @@ func (r *MetricsRepository) DeliveryOutcomeTrend(ctx context.Context, companyID,
 	}
 	end = end.UTC()
 	start := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
-	return r.EvaluateEntityMetric(ctx, `
+	_, hasExplicitTeam := metricTeamIDsFromContext(ctx)
+	scope := TeamScopeFromContext(ctx)
+	teamClause := ""
+	if hasExplicitTeam || !scope.All {
+		teamClause = "\n    AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"
+	}
+	return r.evaluateEntityMetric(ctx, `
 WITH days AS (
   SELECT generate_series((@start_time::timestamptz AT TIME ZONE 'UTC')::date,
     (@end_time::timestamptz AT TIME ZONE 'UTC')::date, interval '1 day')::date AS day
@@ -33,7 +49,7 @@ WITH days AS (
     AND t.created_at >= (@start_time::timestamptz AT TIME ZONE 'UTC')
     AND t.created_at <= (@end_time::timestamptz AT TIME ZONE 'UTC')
     AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id
-      AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys))
+      AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys))`+teamClause+`
   GROUP BY 1
 )
 SELECT to_char(days.day, 'YYYY-MM-DD') AS date,

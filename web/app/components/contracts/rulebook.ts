@@ -1,3 +1,5 @@
+import type { RulebookSummary } from '~/lib/graphql';
+
 export type CodeRuleAfter = {
   steps?: string[];
   stepStatus?: string;
@@ -19,7 +21,7 @@ export type CodeRule = {
 export type VersionStatus = 'draft' | 'testing' | 'live' | 'archived' | 'replaced';
 export type RulebookImport = { name: string; version?: number };
 export type RulebookImporter = { name: string; version: number; status: string; pinnedVersion?: number };
-export type RulebookReach = { followingLatest?: RulebookImporter[]; pinned?: RulebookImporter[] };
+export type RulebookReach = { followingLatest?: RulebookImporter[]; pinned?: RulebookImporter[]; hiddenImporters?: number };
 
 /** A published version as the Engine returns it. */
 export type RulebookVersion = {
@@ -100,7 +102,7 @@ export function ruleTiming(rule: CodeRule): string {
 
 /** What GET /rulebooks/:name/versions returns. */
 export type RulebookVersionsInfo = {
-  contract: { id: string; name: string; latestVersion: number; liveVersion?: number; description?: string };
+  contract: RulebookSummary;
   versions: RulebookVersion[];
   reach?: RulebookReach;
 };
@@ -158,10 +160,12 @@ export function originLabel(origin?: string): string | null {
 export function reachSummary(reach?: RulebookReach): string {
   const following = reach?.followingLatest?.length ?? 0;
   const pinned = reach?.pinned?.length ?? 0;
-  if (!following && !pinned) return 'No other rulebooks import this one.';
+  const hidden = reach?.hiddenImporters ?? 0;
+  if (!following && !pinned && !hidden) return 'No other rulebooks import this one.';
   const parts = [];
   if (following) parts.push(`${following} ${following === 1 ? 'rulebook imports' : 'rulebooks import'} it without pinning a version and will switch to this one`);
   if (pinned) parts.push(`${pinned} ${pinned === 1 ? 'is' : 'are'} pinned to a version and won't change`);
+  if (hidden) parts.push(`${hidden} in other team(s)`);
   return parts.join('; ') + '.';
 }
 

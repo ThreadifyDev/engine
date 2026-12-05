@@ -37,11 +37,13 @@ func TestRegistryProfileLimitPreservesThreadRefs(t *testing.T) {
 	defer pool.Close()
 	_, err = pool.Exec(ctx, `CREATE TABLE companies(id text PRIMARY KEY,name text);
  CREATE TABLE threads(id text PRIMARY KEY,company_id text,has_entity_refs boolean DEFAULT false);
+ CREATE TABLE thread_teams(thread_id text NOT NULL,team_id text NOT NULL,source text NOT NULL DEFAULT 'starter',PRIMARY KEY(thread_id,team_id));
  CREATE TABLE thread_refs(thread_id text,ref_key text,ref_value text,updated_at timestamptz,UNIQUE(thread_id,ref_key));
- CREATE TABLE entity_profile_type(id text PRIMARY KEY,company_id text,type text[],archived_at timestamptz);
- CREATE TABLE entity_profile(id text PRIMARY KEY,company_id text,entity_profile_type_id text,name text,ref_key text,created_at timestamptz,last_active_at timestamptz,UNIQUE(company_id,entity_profile_type_id,ref_key));
- INSERT INTO threads(id,company_id) VALUES('thread-a','company'),('thread-b','company');
- INSERT INTO entity_profile_type(id,company_id,type) VALUES('customer-type','company',ARRAY['customer']);`)
+ CREATE TABLE entity_profile_type(id text PRIMARY KEY,company_id text,team_id text NOT NULL,type text[],archived_at timestamptz);
+ CREATE TABLE entity_profile(id text PRIMARY KEY,company_id text,entity_profile_type_id text,name text,ref_key text,created_at timestamptz,last_active_at timestamptz,UNIQUE(entity_profile_type_id,ref_key));
+ INSERT INTO threads(id,company_id) VALUES('thread-a','company'),('thread-b','company'),('thread-other-team','company');
+ INSERT INTO thread_teams(thread_id,team_id) VALUES('thread-a','team-a'),('thread-b','team-a'),('thread-other-team','team-b');
+ INSERT INTO entity_profile_type(id,company_id,team_id,type) VALUES('customer-type','company','team-a',ARRAY['customer']);`)
 	require.NoError(t, err)
 	snapshot := registry.Snapshot{AccountID: "account", WorkspaceID: "account", Email: "owner@example.test", HeartbeatIntervalSeconds: 60, GracePeriodSeconds: 300, Entitlements: registry.Entitlements{Revision: "1", EntityProfileLimit: 1}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { require.NoError(t, json.NewEncoder(w).Encode(snapshot)) }))
@@ -52,13 +54,17 @@ func TestRegistryProfileLimitPreservesThreadRefs(t *testing.T) {
 	registry.SetDefault(licensed)
 	defer registry.SetDefault(nil)
 	writer := NewPostgresWriter(pool, zap.NewNop())
+	// A thread in team-b must NOT auto-create a profile under team-a's customer-type.
+	otherTeamProfiles, err := writer.WriteThreadRefs(ctx, []StreamEvent{{Data: map[string]string{"threadId": "thread-other-team", "refKey": "customer", "refValue": "other-team-cust"}}})
+	require.NoError(t, err)
+	require.Empty(t, otherTeamProfiles)
 	events := []StreamEvent{{Data: map[string]string{"threadId": "thread-a", "refKey": "customer", "refValue": "a"}}, {Data: map[string]string{"threadId": "thread-b", "refKey": "customer", "refValue": "b"}}}
 	profiles, err := writer.WriteThreadRefs(ctx, events)
 	require.NoError(t, err)
 	require.Len(t, profiles, 1)
 	var count int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM thread_refs`).Scan(&count))
-	require.Equal(t, 2, count)
+	require.Equal(t, 3, count)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM entity_profile`).Scan(&count))
 	require.Equal(t, 1, count)
 	// A mixed batch must not lose references whose metadata arrives on another

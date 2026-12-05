@@ -14,20 +14,28 @@ import (
 
 	"threadify-go/shared/actionmapping"
 	"threadify-go/shared/rbac"
+	"threadify-go/shared/teams"
 
 	shderrors "threadify-go/shared/errors"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/database"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
+	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/internal/retention"
 	"github.com/threadify/engine/internal/utils"
 	"github.com/threadify/engine/internal/workerpool"
 	"go.uber.org/zap"
 )
+
+// ErrInviteRequired is returned when a caller tries to join or target another
+// team's thread using a plain threadId instead of an invitation token.
+var ErrInviteRequired = errors.New("invite_required: joining another team's thread requires an invite token")
 
 // fallbackValidRoles is used when the RBAC loader is unavailable.
 var fallbackValidRoles = map[string]bool{
@@ -39,6 +47,10 @@ var fallbackValidRoles = map[string]bool{
 
 // ThreadService orchestrates thread operations across multiple repositories.
 type ThreadService struct {
+	dbPool                *pgxpool.Pool
+	threadMirror          *postgres.ThreadMirrorStore
+	liveNotifier          *postgres.LiveNotifier
+	natsClient            *natsrepo.Client
 	otelTrace             *OTelTraceService
 	waitRepo              domain.WaitRepository
 	repo                  domain.ThreadRepository
@@ -62,6 +74,8 @@ type ThreadService struct {
 	rbacLoader            *rbac.Loader
 	writeBackPool         *workerpool.Pool
 	logger                *zap.Logger
+	threadHasTeamFn       func(ctx context.Context, threadID, teamID string) (bool, error)
+	threadHasWriteTeamFn  func(ctx context.Context, threadID, teamID string) (bool, error)
 	timeoutMonitor        interface{ Stop() }
 	stopOnce              sync.Once
 	monitorStopOnce       sync.Once
@@ -387,6 +401,7 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 	)
 	metrics.OperationDuration.WithLabelValues(ActionStartThread, "thread_create").Observe(time.Since(t).Seconds())
 	if err != nil {
+		s.logger.Error("failed to create thread", zap.String("thread_id", threadID), zap.Error(err))
 		return errResp("Failed to create thread")
 	}
 
@@ -482,6 +497,9 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	thread, err := s.repo.Get(ctx, req.ThreadID, domain.ThreadReadOptions{WriteBack: true})
 	metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "thread_fetch").Observe(time.Since(t).Seconds())
 	if err != nil {
+		if s.isThreadDeleted(ctx, req.ThreadID) {
+			return errResp("thread_deleted: Thread was deleted")
+		}
 		return errResp("Thread not found: " + req.ThreadID)
 	}
 
@@ -630,56 +648,100 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	}
 }
 
-func (s *ThreadService) HandleInviteParty(ctx context.Context, req *domain.InvitePartyCmd, ownerID, companyID string, threadIDs []string) (*domain.InvitePartyResponse, error) {
+func (s *ThreadService) prepareInvite(req *domain.InvitePartyCmd) (string, time.Duration, error) {
 	accessLevel := req.AccessLevel
 	if accessLevel == "" {
 		accessLevel = domain.AccessLevelExternal
 	}
 	if err := s.invitationService.ValidateAccessLevel(accessLevel); err != nil {
-		return nil, err
+		return "", 0, err
 	}
 	if accessLevel == domain.AccessLevelOwner {
-		return nil, fmt.Errorf("owner access level cannot be assigned via invitation token")
+		return "", 0, fmt.Errorf("owner access level cannot be assigned via invitation token")
 	}
-
 	expiry, err := s.invitationService.ParseExpiry(req.ExpiresIn)
 	if err != nil {
-		return nil, fmt.Errorf("invalid expiry format: %v", err)
+		return "", 0, fmt.Errorf("invalid expiry format: %v", err)
 	}
+	return accessLevel, expiry, nil
+}
 
-	if len(threadIDs) == 0 {
-		return nil, shderrors.ErrNoActiveThread
-	}
-	threadID := threadIDs[0]
-
-	thread, err := s.getThread(threadID)
-	if err != nil {
-		return nil, shderrors.ErrThreadNotFound
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	hasInviteAccess, err := s.accessService.CheckThreadAccess(ctx, threadID, ownerID, "thread.invite", thread)
-	if err != nil || !hasInviteAccess {
-		return nil, shderrors.ErrAccessDenied
-	}
-
-	threadToken, err := s.invitationService.CreateToken(threadID, ownerID, req.Role, accessLevel, expiry)
+func (s *ThreadService) buildInviteResponse(threadID, actorID, role, accessLevel string, expiry time.Duration) (*domain.InvitePartyResponse, error) {
+	threadToken, err := s.invitationService.CreateToken(threadID, actorID, role, accessLevel, expiry)
 	if err != nil {
 		s.logger.Error("failed to create invitation token", zap.Error(err))
 		return nil, fmt.Errorf("failed to create invitation token")
 	}
-
 	return &domain.InvitePartyResponse{
 		Action:      ActionInviteParty,
 		Status:      StepStatusSuccess,
 		ThreadToken: threadToken,
-		Role:        req.Role,
+		Role:        role,
 		AccessLevel: accessLevel,
 		ExpiresAt:   time.Now().Add(expiry).Unix(),
 		Message:     "Invitation token created successfully",
 	}, nil
+}
+
+// CreateThreadInvite mints an invitation token for a thread by ID (used by the
+// dashboard REST route after team/RBAC authorization).
+func (s *ThreadService) CreateThreadInvite(ctx context.Context, threadID, actorID, companyID string, req *domain.InvitePartyCmd) (*domain.InvitePartyResponse, error) {
+	accessLevel, expiry, err := s.prepareInvite(req)
+	if err != nil {
+		return nil, err
+	}
+	thread, err := s.getThread(threadID)
+	if err != nil {
+		return nil, shderrors.ErrThreadNotFound
+	}
+	if thread.CompanyID != companyID {
+		return nil, shderrors.ErrAccessDenied
+	}
+	return s.buildInviteResponse(threadID, actorID, req.Role, accessLevel, expiry)
+}
+
+func (s *ThreadService) HandleInviteParty(ctx context.Context, req *domain.InvitePartyCmd, ownerID, companyID string, threadIDs []string) (*domain.InvitePartyResponse, error) {
+	accessLevel, expiry, err := s.prepareInvite(req)
+	if err != nil {
+		return nil, err
+	}
+
+	threadID := strings.TrimSpace(req.ThreadID)
+	if threadID == "" {
+		if len(threadIDs) == 0 {
+			return nil, shderrors.ErrNoActiveThread
+		}
+		threadID = threadIDs[0]
+	}
+
+	thread, err := s.getThread(threadID)
+	if err != nil {
+		if s.isThreadDeleted(ctx, threadID) {
+			return nil, fmt.Errorf("thread_deleted: Thread was deleted")
+		}
+		return nil, shderrors.ErrThreadNotFound
+	}
+	if companyID != "" && thread.CompanyID != companyID {
+		return nil, shderrors.ErrAccessDenied
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	hasInviteAccess, err := s.accessService.CheckThreadAccess(checkCtx, threadID, ownerID, "thread.invite", thread)
+	if err != nil || !hasInviteAccess {
+		return nil, shderrors.ErrAccessDenied
+	}
+
+	inTeam, checked, teamErr := s.threadHasCallerTeam(checkCtx, threadID, ownerID)
+	if teamErr != nil || (checked && !inTeam) {
+		return nil, shderrors.ErrAccessDenied
+	}
+
+	return s.buildInviteResponse(threadID, ownerID, req.Role, accessLevel, expiry)
 }
 
 func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinThreadCmd, ownerID, companyID string) (*domain.JoinThreadResponse, error) {
@@ -707,10 +769,20 @@ func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinTh
 		var err error
 		thread, err = s.getThread(req.ThreadID)
 		if err != nil {
+			if s.isThreadDeleted(ctx, req.ThreadID) {
+				return nil, fmt.Errorf("thread_deleted: Thread was deleted")
+			}
 			return nil, shderrors.ErrThreadNotFound
 		}
 		if thread.CompanyID != companyID {
 			return nil, fmt.Errorf("can only join threads from same company")
+		}
+		inTeam, checked, teamErr := s.threadHasCallerWriteTeam(ctx, req.ThreadID, ownerID)
+		if teamErr != nil {
+			return nil, fmt.Errorf("failed to verify team access")
+		}
+		if checked && !inTeam {
+			return nil, ErrInviteRequired
 		}
 
 		// Auto-resolve role from service identity if not explicitly provided
@@ -729,6 +801,9 @@ func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinTh
 		var err error
 		thread, err = s.getThread(threadID)
 		if err != nil {
+			if s.isThreadDeleted(ctx, threadID) {
+				return nil, fmt.Errorf("thread_deleted: Thread was deleted")
+			}
 			return nil, shderrors.ErrThreadNotFound
 		}
 	}
@@ -826,6 +901,9 @@ func (s *ThreadService) HandleAddRefs(ctx context.Context, req *domain.AddRefsCm
 	defer authCancel()
 	thread, err := s.repo.Get(authCtx, req.ThreadID)
 	if err != nil {
+		if s.isThreadDeleted(ctx, req.ThreadID) {
+			return errResp("thread_deleted: Thread was deleted")
+		}
 		return errResp("Thread not found")
 	}
 
@@ -859,12 +937,108 @@ func (s *ThreadService) HandleAddRefs(ctx context.Context, req *domain.AddRefsCm
 	}
 }
 
+type endThreadOptions struct {
+	skipAccessCheck bool
+	companyID       string
+	skipArchival    bool
+	skipEndRules    bool
+	waitMessage     string
+}
+
+type threadWaitCanceller interface {
+	CancelThreadWaits(ctx context.Context, threadID, decision, message string) error
+}
+
 // EndThread marks a thread as cancelled or completed and records the activity.
 // Contract-linked threads auto-complete on terminal state; manual completion is rejected for them.
 func (s *ThreadService) EndThread(
 	ctx context.Context,
 	threadID, actorID, actorService, status, reason string,
 	recordedAt time.Time,
+) error {
+	return s.endThreadInternal(ctx, threadID, actorID, actorService, status, reason, recordedAt, endThreadOptions{})
+}
+
+// EndThreadByManagement ends a thread on behalf of a dashboard/API operator with app-level thread.end permission.
+func (s *ThreadService) EndThreadByManagement(
+	ctx context.Context,
+	companyID, threadID, actorID, status, reason string,
+	recordedAt time.Time,
+) error {
+	return s.endThreadInternal(ctx, threadID, actorID, ActorServiceRuleEngine, status, reason, recordedAt, endThreadOptions{
+		skipAccessCheck: true,
+		companyID:       companyID,
+	})
+}
+
+// CancelRunningForDelete notifies connected subscribers and cancels timers for an active
+// thread before PurgeThreadsTx deletes its rows inside the caller's locked transaction.
+func (s *ThreadService) CancelRunningForDelete(ctx context.Context, threadID, deletedBy string) error {
+	reason := "deleted"
+	if deletedBy != "" {
+		reason = "deleted by " + deletedBy
+	}
+	now := time.Now().UTC()
+	if s.notificationService != nil {
+		// Dispatch synchronously while thread_access rows still exist before PurgeThreadsTx cascades them,
+		// without touching `threads` outside the caller's FOR UPDATE transaction.
+		if s.notificationService.natsPublisher != nil && s.notificationService.threadAccessService != nil {
+			s.notificationService.publishToAuthorizedMembers(ctx, domain.ValidationNotification{
+				ThreadID:         threadID,
+				StepName:         "global",
+				OwnerID:          deletedBy,
+				Timestamp:        now,
+				StepStatus:       ThreadStatusCancelled,
+				Status:           "none",
+				Severity:         "info",
+				Message:          "Thread cancelled: " + reason,
+				Source:           domain.NotificationSourceStep,
+				NotificationType: domain.NotificationTypeStepCancelled,
+			})
+		}
+		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
+		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread deleted")
+		cancelTimer()
+	}
+	return nil
+}
+
+// EvictThreadState clears in-memory caches, mirrors, and SSE listeners after a thread is deleted.
+func (s *ThreadService) EvictThreadState(ctx context.Context, threadID string) {
+	if threadID == "" {
+		return
+	}
+	if s.cacheManager != nil {
+		s.cacheManager.ClearThreadCache(threadID)
+		s.cacheManager.ClearThreadRoles(threadID)
+		if stepCache, ok := s.cacheManager.(interface{ ClearThreadStepStatuses(string) }); ok {
+			stepCache.ClearThreadStepStatuses(threadID)
+		}
+	}
+	if s.threadMirror != nil {
+		s.threadMirror.Evict(threadID)
+	}
+	if s.liveNotifier != nil {
+		_ = s.liveNotifier.NotifyEvict(ctx, threadID)
+	}
+	if s.natsClient != nil && s.natsClient.Conn() != nil {
+		_ = s.natsClient.Conn().Publish(natsrepo.ThreadUpdateSubject(threadID), []byte(`{"type":"thread.deleted"}`))
+	}
+}
+
+func (s *ThreadService) isThreadDeleted(ctx context.Context, threadID string) bool {
+	if s.dbPool == nil || threadID == "" {
+		return false
+	}
+	deleted, err := retention.IsDeleted(ctx, s.dbPool, threadID)
+	return err == nil && deleted
+}
+
+func (s *ThreadService) endThreadInternal(
+	ctx context.Context,
+	threadID, actorID, actorService, status, reason string,
+	recordedAt time.Time,
+	opts endThreadOptions,
 ) error {
 	if status == "" {
 		status = ThreadStatusCancelled
@@ -875,9 +1049,15 @@ func (s *ThreadService) EndThread(
 
 	thread, err := s.repo.Get(ctx, threadID)
 	if err != nil {
+		if errors.Is(err, shderrors.ErrThreadNotFound) {
+			return shderrors.ErrThreadNotFound
+		}
 		return ErrFailedToGetThread
 	}
-	if s.accessService != nil && actorID != "" {
+	if opts.companyID != "" && thread.CompanyID != opts.companyID {
+		return shderrors.ErrThreadNotFound
+	}
+	if !opts.skipAccessCheck && s.accessService != nil && actorID != "" {
 		allowed, err := s.accessService.CheckThreadAccess(ctx, threadID, actorID, "thread.end", thread)
 		if err != nil || !allowed {
 			return fmt.Errorf("insufficient permissions: thread.end required")
@@ -885,7 +1065,10 @@ func (s *ThreadService) EndThread(
 	}
 
 	// Early exit if the thread is already terminal.
-	if thread.Status == domain.ThreadStatusCompleted || thread.Status == domain.ThreadStatusCancelled {
+	if thread.Status == domain.ThreadStatusCompleted ||
+		thread.Status == domain.ThreadStatusCancelled ||
+		thread.Status == domain.ThreadStatusClosed ||
+		thread.Status == domain.ThreadStatusFailed {
 		s.logger.Debug("thread already terminal, rejecting EndThread",
 			zap.String("thread_id", threadID),
 			zap.String("current_status", string(thread.Status)))
@@ -898,7 +1081,7 @@ func (s *ThreadService) EndThread(
 	}
 
 	// 2. Archive thread metadata.
-	if s.natsArchivalPublisher != nil {
+	if !opts.skipArchival && s.natsArchivalPublisher != nil {
 		pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 
@@ -915,7 +1098,7 @@ func (s *ThreadService) EndThread(
 	}
 
 	// 3. Archive activity log.
-	if s.natsArchivalPublisher != nil {
+	if !opts.skipArchival && s.natsArchivalPublisher != nil {
 		pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 
@@ -965,7 +1148,19 @@ func (s *ThreadService) EndThread(
 		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status)
 		cancelTimer()
 	}
-	if s.codeRulebooks != nil && thread.ContractName != "" {
+	if canceller, ok := s.waitRepo.(threadWaitCanceller); ok {
+		waitMsg := opts.waitMessage
+		if waitMsg == "" {
+			waitMsg = "Thread " + status
+			if reason != "" {
+				waitMsg += ": " + reason
+			}
+		}
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = canceller.CancelThreadWaits(waitCtx, threadID, status, waitMsg)
+		waitCancel()
+	}
+	if !opts.skipEndRules && s.codeRulebooks != nil && thread.ContractName != "" {
 		ended := *thread
 		ended.Status = domain.ThreadStatus(status)
 		s.runBackground(func() { s.publishThreadEndVerdicts(&ended, actorID, recordedAt) })
@@ -978,6 +1173,102 @@ func (s *ThreadService) EndThread(
 // Egress is metered by default for caller-visible read paths.
 func (s *ThreadService) GetThread(threadID string) (*domain.Thread, error) {
 	return s.getThread(threadID)
+}
+
+// ValidateInviteToken validates an invitation JWT and returns its claims.
+func (s *ThreadService) ValidateInviteToken(token string) (*domain.ThreadInvitationClaims, error) {
+	if s.invitationService == nil {
+		return nil, ErrInvalidThreadToken
+	}
+	return s.invitationService.ValidateToken(token)
+}
+
+// JoinThreadForIngestion redeems an invitation token for stateless OTLP ingestion,
+// granting thread access and recording the caller's team in thread_teams.
+func (s *ThreadService) JoinThreadForIngestion(ctx context.Context, threadToken, ownerID, companyID string) (string, error) {
+	if s.invitationService != nil {
+		claims, err := s.invitationService.ValidateToken(threadToken)
+		if err != nil {
+			return "", &permanentOTelError{err: ErrInvalidThreadToken}
+		}
+		if claims.AccessLevel == domain.AccessLevelObserver {
+			return "", &permanentOTelError{err: errors.New("observer invitation token cannot be used for telemetry ingestion")}
+		}
+	}
+	resp, err := s.HandleJoinThread(ctx, &domain.JoinThreadCmd{
+		Action:      ActionJoinThread,
+		ThreadToken: threadToken,
+	}, ownerID, companyID)
+	if err != nil {
+		if errors.Is(err, ErrInvalidThreadToken) ||
+			errors.Is(err, shderrors.ErrThreadNotFound) ||
+			errors.Is(err, shderrors.ErrAccessDenied) ||
+			errors.Is(err, ErrInviteRequired) ||
+			strings.Contains(err.Error(), "thread_deleted") ||
+			strings.Contains(err.Error(), "owner access level") ||
+			strings.Contains(err.Error(), "already assigned") ||
+			strings.Contains(err.Error(), "not configured on this Engine") ||
+			strings.Contains(err.Error(), "authentication required") {
+			return "", &permanentOTelError{err: err}
+		}
+		return "", err
+	}
+	if resp == nil || resp.ThreadID == "" {
+		return "", errors.New("failed to resolve thread from invitation token")
+	}
+	return resp.ThreadID, nil
+}
+
+// threadHasCallerTeam reports whether the caller's active team is on thread_teams
+// for threadID. checked is false when no DB pool or team context is present
+// (e.g., legacy unit tests without teams).
+func (s *ThreadService) threadHasCallerTeam(ctx context.Context, threadID, ownerID string) (inTeam bool, checked bool, err error) {
+	return s.checkCallerThreadTeam(ctx, threadID, ownerID, false)
+}
+
+// threadHasCallerWriteTeam reports whether the caller's active team has write-eligible
+// membership on thread_teams (excluding joined_observer and joined_external).
+func (s *ThreadService) threadHasCallerWriteTeam(ctx context.Context, threadID, ownerID string) (inTeam bool, checked bool, err error) {
+	return s.checkCallerThreadTeam(ctx, threadID, ownerID, true)
+}
+
+func (s *ThreadService) checkCallerThreadTeam(ctx context.Context, threadID, ownerID string, requireWrite bool) (inTeam bool, checked bool, err error) {
+	teamID, _, err := s.callerTeam(ctx, ownerID)
+	if err != nil {
+		return false, true, err
+	}
+	if teamID == "" {
+		return true, false, nil
+	}
+	if requireWrite && s.threadHasWriteTeamFn != nil {
+		ok, err := s.threadHasWriteTeamFn(ctx, threadID, teamID)
+		return ok, true, err
+	}
+	if s.threadHasTeamFn != nil {
+		ok, err := s.threadHasTeamFn(ctx, threadID, teamID)
+		return ok, true, err
+	}
+	if s.dbPool == nil {
+		return true, false, nil
+	}
+	var ok bool
+	if requireWrite {
+		ok, err = teams.ThreadHasWriteTeam(ctx, s.dbPool, threadID, teamID)
+	} else {
+		ok, err = teams.ThreadHasTeam(ctx, s.dbPool, threadID, teamID)
+	}
+	if err != nil {
+		return false, true, err
+	}
+	return ok, true, nil
+}
+
+func (s *ThreadService) callerTeam(ctx context.Context, ownerID string) (string, bool, error) {
+	var q teams.Querier
+	if s.dbPool != nil {
+		q = s.dbPool
+	}
+	return callerTeamWithQuerier(ctx, q, ownerID)
 }
 
 // ValidateThreadForIngestion verifies an explicit OTLP thread target before a
@@ -1042,17 +1333,21 @@ func (s *ThreadService) GrantOrUpdateThreadAccess(threadID, userID, role, invite
 		access = nil
 	}
 
-	s.runBackground(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		serviceName := ""
-		if client, exists := s.connectionMgr.GetClient(userID); exists {
-			serviceName = client.ServiceName
-		}
-		if err := s.activityRepo.RecordAccessGranted(ctx, threadID, userID, access, invitedBy, serviceName, runtimeRole); err != nil {
-			s.logger.Warn("failed to record access granted activity", zap.Error(err))
-		}
-	})
+	if s.activityRepo != nil {
+		s.runBackground(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			serviceName := ""
+			if s.connectionMgr != nil {
+				if client, exists := s.connectionMgr.GetClient(userID); exists {
+					serviceName = client.ServiceName
+				}
+			}
+			if err := s.activityRepo.RecordAccessGranted(ctx, threadID, userID, access, invitedBy, serviceName, runtimeRole); err != nil {
+				s.logger.Warn("failed to record access granted activity", zap.Error(err))
+			}
+		})
+	}
 
 	return nil
 }

@@ -80,3 +80,28 @@ test('AI client tools enforce caller permissions', async () => {
   assert.equal(navThreadsRes.ok, true);
   assert.equal(navigated, '/u/threads');
 });
+
+test('thread management permissions match and remain strictly independent', () => {
+  // thread.end only satisfies thread.end
+  assert.equal(hasPermission(['thread.end'], 'thread.end'), true);
+  assert.equal(hasPermission(['thread.end'], 'thread.delete'), false);
+  assert.equal(hasPermission(['thread.end'], 'thread.delete.running'), false);
+
+  // thread.delete only satisfies thread.delete, NOT thread.delete.running or thread.end
+  assert.equal(hasPermission(['thread.delete'], 'thread.delete'), true);
+  assert.equal(hasPermission(['thread.delete'], 'thread.delete.running'), false);
+  assert.equal(hasPermission(['thread.delete'], 'thread.end'), false);
+
+  // thread.delete.running only satisfies thread.delete.running, NOT thread.delete or thread.end
+  assert.equal(hasPermission(['thread.delete.running'], 'thread.delete.running'), true);
+  assert.equal(hasPermission(['thread.delete.running'], 'thread.delete'), false);
+  assert.equal(hasPermission(['thread.delete.running'], 'thread.end'), false);
+
+  // Combining thread.delete + thread.delete.running satisfies both
+  assert.equal(hasAllPermissions(['thread.delete', 'thread.delete.running'], ['thread.delete', 'thread.delete.running']), true);
+  assert.equal(hasAllPermissions(['thread.delete'], ['thread.delete', 'thread.delete.running']), false);
+
+  // Wildcard thread.delete.* matches both thread.delete and thread.delete.running
+  assert.equal(hasPermission(['thread.delete.*'], 'thread.delete'), true);
+  assert.equal(hasPermission(['thread.delete.*'], 'thread.delete.running'), true);
+});

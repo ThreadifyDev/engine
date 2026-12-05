@@ -13,7 +13,9 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 )
 
 type otelWorkflowOption struct{}
@@ -35,9 +37,60 @@ func threadKeyCorrelationID(ref string) string {
 	return "ref:" + hex.EncodeToString(sum[:])
 }
 
-// correlatedThreadID preserves legacy trace IDs and survives correlation-cache expiry.
-func correlatedThreadID(companyID, correlationID string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(companyID+":"+correlationID)).String()
+// Default team keeps the legacy input so existing keyed threads and trace IDs don't move.
+// Tombstoned-keyed-thread handling (plans/thread-delete.md) hooks in next to this derivation.
+func correlatedThreadID(companyID, teamID string, defaultTeam bool, correlationID string) string {
+	input := companyID + ":" + correlationID
+	if !defaultTeam && teamID != "" {
+		input = companyID + ":team:" + teamID + ":" + correlationID
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(input)).String()
+}
+
+// scopedCorrelationKey namespaces otel_trace_correlations and otel_span_states rows per team
+// while keeping Default team's legacy key format for zero-downtime upgrades.
+func scopedCorrelationKey(teamID string, defaultTeam bool, correlationID string) string {
+	if defaultTeam || teamID == "" {
+		return correlationID
+	}
+	return "team:" + teamID + ":" + correlationID
+}
+
+// callerTeamWithQuerier resolves the caller's active team from auth context or
+// DB lookup. Legacy callers and unit tests without team context default to
+// Default team when no team row exists (teams.ErrNotFound), while unexpected DB
+// errors are propagated rather than failing open.
+func callerTeamWithQuerier(ctx context.Context, q teams.Querier, ownerID string) (teamID string, isDefault bool, err error) {
+	if tid := sharedauth.CallerTeamID(ctx); tid != "" {
+		isDef, _ := ctx.Value(sharedauth.CtxIsDefaultTeam).(bool)
+		return tid, isDef, nil
+	}
+	if ownerID != "" {
+		var (
+			tid   string
+			isDef bool
+		)
+		if q != nil {
+			tid, isDef, err = teams.PrincipalTeam(ctx, q, ownerID)
+		} else {
+			tid, isDef, err = sharedauth.PrincipalTeam(ctx, ownerID)
+		}
+		if err == nil && tid != "" {
+			return tid, isDef, nil
+		}
+		if err != nil && !errors.Is(err, teams.ErrNotFound) {
+			return "", false, err
+		}
+	}
+	return "", true, nil
+}
+
+func (s *OTelTraceService) callerTeam(ctx context.Context, ownerID string) (string, bool, error) {
+	var q teams.Querier
+	if ts, ok := s.threads.(*ThreadService); ok && ts.dbPool != nil {
+		q = ts.dbPool
+	}
+	return callerTeamWithQuerier(ctx, q, ownerID)
 }
 
 // threadKeyForTrace resolves a single authoritative reference before any writes.
@@ -81,13 +134,13 @@ func threadKeyForTrace(spans []otelSpanEnvelope, useWorkflow bool) (string, erro
 }
 
 // bindTrace never silently moves an already accepted trace to another thread.
-func (s *OTelTraceService) bindTrace(ctx context.Context, companyID, traceID, threadID string) (string, error) {
-	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, traceID, threadID)
+func (s *OTelTraceService) bindTrace(ctx context.Context, companyID, scopedKey, threadID string) (string, error) {
+	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, threadID)
 	if err != nil {
 		return "", err
 	}
 	if !set {
-		existing, err := s.correlations.GetThreadID(ctx, companyID, traceID)
+		existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 		if err != nil {
 			return "", err
 		}
@@ -132,6 +185,29 @@ func validateThreadKeyRefs(thread *domain.Thread, refs map[string]string) error 
 	return nil
 }
 
+// hasExistingThreadAccessRow checks raw thread_access presence INCLUDING revoked
+// rows so auto-grant can never escalate an observer or resurrect a revoked principal.
+func (s *ThreadService) hasExistingThreadAccessRow(ctx context.Context, threadID, userID string) (bool, error) {
+	if s.dbPool != nil {
+		var exists bool
+		err := s.dbPool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM thread_access WHERE thread_id = $1 AND user_id = $2)`,
+			threadID, userID,
+		).Scan(&exists)
+		return exists, err
+	}
+	if s.accessRepo != nil {
+		all, err := s.accessRepo.GetAllAccess(ctx, threadID)
+		if err != nil {
+			return false, err
+		}
+		if _, exists := all[userID]; exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // LookupThreadForIngestion preserves storage failures instead of treating outages as permission to recreate.
 func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner, company string) (*domain.Thread, error) {
 	thread, err := s.repo.Get(ctx, id)
@@ -151,16 +227,73 @@ func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner,
 	if err != nil {
 		return nil, err
 	}
-	if !allowed {
+	if allowed {
+		inTeam, checked, teamErr := s.threadHasCallerTeam(ctx, id, owner)
+		if teamErr != nil {
+			return nil, teamErr
+		}
+		if checked && !inTeam {
+			return nil, &permanentOTelError{err: ErrInviteRequired}
+		}
+		return thread, nil
+	}
+
+	// Never escalate an existing grant (e.g. observer) or resurrect a revoked principal.
+	hasAccessRow, accErr := s.hasExistingThreadAccessRow(ctx, id, owner)
+	if accErr != nil {
+		return nil, accErr
+	}
+	if hasAccessRow {
 		return nil, &permanentOTelError{err: shderrors.ErrAccessDenied}
 	}
-	return thread, nil
+
+	// Only write-eligible teams (excluding joined_observer/joined_external) may auto-grant peers.
+	inWriteTeam, checked, teamErr := s.threadHasCallerWriteTeam(ctx, id, owner)
+	if teamErr != nil {
+		return nil, teamErr
+	}
+	if checked && !inWriteTeam {
+		return nil, &permanentOTelError{err: ErrInviteRequired}
+	}
+	if checked && inWriteTeam {
+		if err := writableThread(thread); err != nil {
+			return nil, &permanentOTelError{err: err}
+		}
+		if err := s.autoGrantTeamParticipant(ctx, id, owner, company); err != nil {
+			return nil, err
+		}
+		return thread, nil
+	}
+	return nil, &permanentOTelError{err: shderrors.ErrAccessDenied}
+}
+
+// autoGrantTeamParticipant grants participant write access to a peer principal
+// in the same team so service accounts in one team seamlessly share keyed and
+// OTel threads. Falls back to an owner-suffixed role when "participant" is
+// already claimed in thread_role_assignments.
+func (s *ThreadService) autoGrantTeamParticipant(ctx context.Context, threadID, owner, company string) error {
+	grant := func(role string) error {
+		if s.scopeResolver != nil && s.activityRepo != nil && s.connectionMgr != nil {
+			participant := domain.AccessLevelParticipant
+			return s.GrantOrUpdateThreadAccess(threadID, owner, role, company, false, &participant)
+		}
+		return s.accessService.GrantOrUpdateAccess(ctx, threadID, owner, []string{role}, domain.AccessLevelParticipant, company)
+	}
+	err := grant(domain.AccessLevelParticipant)
+	if err != nil && strings.Contains(err.Error(), "ROLE_ALREADY_ASSIGNED") {
+		err = grant(domain.AccessLevelParticipant + ":" + owner)
+	}
+	return err
 }
 
 // startSDKThread adapts the reserved SDK reference to the same atomic OTLP resolver.
 func (s *OTelTraceService) startSDKThread(ctx context.Context, req *domain.StartThreadCmd, owner, company string) *domain.StartThreadResponse {
 	fail := func(err error) *domain.StartThreadResponse {
-		return &domain.StartThreadResponse{Action: ActionStartThread, Status: StepStatusError, Message: err.Error()}
+		resp := &domain.StartThreadResponse{Action: ActionStartThread, Status: StepStatusError, Message: err.Error()}
+		if errors.Is(err, ErrInviteRequired) {
+			resp.Code = "invite_required"
+		}
+		return resp
 	}
 	attrs := map[string]*commonpb.AnyValue{}
 	serviceName := req.ServiceName
@@ -197,6 +330,10 @@ func (s *OTelTraceService) startSDKThread(ctx context.Context, req *domain.Start
 			attrs["threadify.ref."+key] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}
 		}
 	}
+	teamID, isDefault, err := s.callerTeam(ctx, owner)
+	if err != nil {
+		return fail(err)
+	}
 	traceID := req.Refs["otel_trace_id"]
 	var id string
 	if traceID == "" && ref != "" {
@@ -212,7 +349,7 @@ func (s *OTelTraceService) startSDKThread(ctx context.Context, req *domain.Start
 		return fail(err)
 	}
 	if traceID != "" {
-		completed, err := s.correlations.IsTraceCompleted(ctx, company, traceID)
+		completed, err := s.correlations.IsTraceCompleted(ctx, company, scopedCorrelationKey(teamID, isDefault, traceID))
 		if err != nil {
 			return fail(err)
 		}

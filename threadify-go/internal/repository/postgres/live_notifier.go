@@ -31,6 +31,7 @@ type LiveNotifier struct {
 	mu          sync.Mutex
 	subs        map[string]map[chan interface{}]struct{}
 	onRemote    func(threadID string)
+	onEvict     func(threadID string)
 	onReconnect func()
 	connected   bool
 	readyCh     chan struct{}
@@ -69,12 +70,30 @@ func (n *LiveNotifier) SetInvalidator(onRemote func(threadID string), onReconnec
 	n.mu.Unlock()
 }
 
+// SetEvictor registers a callback invoked on remote-Engine thread deletion.
+func (n *LiveNotifier) SetEvictor(onEvict func(threadID string)) {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.onEvict = onEvict
+	n.mu.Unlock()
+}
+
 // Payload formats the pg_notify payload tagged with this Engine's ID.
 func (n *LiveNotifier) Payload(threadID string) string {
 	if n == nil {
 		return threadID
 	}
 	return threadID + "|" + n.engineID
+}
+
+// EvictPayload formats a pg_notify payload that triggers remote ThreadMirror eviction.
+func (n *LiveNotifier) EvictPayload(threadID string) string {
+	if n == nil {
+		return threadID
+	}
+	return threadID + "|" + n.engineID + "|evict"
 }
 
 func (n *LiveNotifier) listenLoop() {
@@ -142,7 +161,16 @@ func (n *LiveNotifier) runOnce(isReconnect bool) error {
 		if notification == nil || notification.Payload == "" {
 			continue
 		}
-		threadID, senderID, _ := strings.Cut(notification.Payload, "|")
+		parts := strings.SplitN(notification.Payload, "|", 3)
+		threadID := parts[0]
+		senderID := ""
+		op := ""
+		if len(parts) >= 2 {
+			senderID = parts[1]
+		}
+		if len(parts) == 3 {
+			op = parts[2]
+		}
 		if threadID == "" {
 			continue
 		}
@@ -152,8 +180,11 @@ func (n *LiveNotifier) runOnce(isReconnect bool) error {
 		}
 		n.mu.Lock()
 		cb := n.onRemote
+		evictCb := n.onEvict
 		n.mu.Unlock()
-		if cb != nil {
+		if op == "evict" && evictCb != nil {
+			evictCb(threadID)
+		} else if cb != nil {
 			cb(threadID)
 		}
 		n.NotifyLocal(threadID)
@@ -274,6 +305,16 @@ func (n *LiveNotifier) Notify(ctx context.Context, threadID string) error {
 		return nil
 	}
 	_, err := n.pool.Exec(ctx, "SELECT pg_notify($1, $2)", waitChangesChannel, n.Payload(threadID))
+	n.NotifyLocal(threadID)
+	return err
+}
+
+// NotifyEvict emits a PostgreSQL NOTIFY that evicts remote mirrors and wakes local subscribers.
+func (n *LiveNotifier) NotifyEvict(ctx context.Context, threadID string) error {
+	if n == nil || threadID == "" {
+		return nil
+	}
+	_, err := n.pool.Exec(ctx, "SELECT pg_notify($1, $2)", waitChangesChannel, n.EvictPayload(threadID))
 	n.NotifyLocal(threadID)
 	return err
 }

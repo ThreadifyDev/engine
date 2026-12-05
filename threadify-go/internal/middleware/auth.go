@@ -104,6 +104,7 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 				}
 				// Engine thread operations address both human and service principals by owner ID.
 				c.Set(sharedauth.CtxUserID, claims.UserID)
+				sharedauth.AttachRequestContext(c)
 				c.Next()
 				return
 			}
@@ -175,7 +176,11 @@ func setAPIKeyContext(c *gin.Context, userInfo *domain.UserInfo) {
 	c.Set(sharedauth.CtxUserID, userInfo.OwnerID)
 	c.Set(sharedauth.CtxCompanyID, userInfo.CompanyID)
 	c.Set(sharedauth.CtxRoles, roles)
+	c.Set(sharedauth.CtxTeamID, userInfo.TeamID)
+	c.Set(sharedauth.CtxIsDefaultTeam, userInfo.IsDefaultTeam)
+	c.Set(sharedauth.CtxSeesAllTeams, sharedauth.SeesAllTeams(roles))
 	if userInfo.Claims != nil {
 		c.Set(sharedauth.CtxClaims, userInfo.Claims)
 	}
+	sharedauth.AttachRequestContext(c)
 }

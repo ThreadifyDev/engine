@@ -16,6 +16,7 @@ type ThreadInvitationClaims struct {
 // InvitePartyCmd represents a request to create an invitation token
 type InvitePartyCmd struct {
 	Action      string
+	ThreadID    string
 	Role        string
 	AccessLevel string
 	ExpiresIn   string
@@ -44,6 +45,7 @@ type JoinThreadCmd struct {
 type JoinThreadResponse struct {
 	Action      string
 	Status      string
+	Code        string
 	ThreadID    string
 	ContractID  string
 	Role        string

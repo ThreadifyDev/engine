@@ -17,6 +17,7 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
 	"github.com/threadify/engine/internal/mapper"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/pkg/rulebook"
 )
@@ -37,6 +38,7 @@ func toGraphRulebook(c *domain.Contract, companyID string) *generated.Rulebook {
 		LatestVersion: c.LatestVersion,
 		LiveVersion:   c.LiveVersion,
 		IsOwner:       c.CompanyID != "" && c.CompanyID == companyID,
+		Team:          &generated.TeamRef{ID: c.TeamID},
 		CreatedAt:     timeString(c.CreatedAt),
 		UpdatedAt:     timeString(c.UpdatedAt),
 	}
@@ -114,8 +116,9 @@ func notFound(err error) bool {
 }
 
 // findRulebook finds a rulebook by id (yours, or another company's public one)
-// or by name (yours).
+// or by name (yours), enforcing the caller's TeamScope within the company.
 func (r *queryResolver) findRulebook(ctx context.Context, store service.RulebookStore, companyID string, id, name *string) (*domain.Contract, error) {
+	scope := postgres.TeamScopeFromContext(ctx)
 	switch {
 	case id != nil && strings.TrimSpace(*id) != "":
 		c, err := store.GetByID(ctx, strings.TrimSpace(*id))
@@ -128,6 +131,15 @@ func (r *queryResolver) findRulebook(ctx context.Context, store service.Rulebook
 		if c.CompanyID != companyID && !c.IsPublic {
 			return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
 		}
+		if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
+			return nil, &gqlerror.Error{
+				Message: "Access denied. This rulebook belongs to another team.",
+				Extensions: map[string]any{
+					"status": 403,
+					"code":   "FORBIDDEN",
+				},
+			}
+		}
 		return c, nil
 	case name != nil && strings.TrimSpace(*name) != "":
 		n := strings.TrimSpace(*name)
@@ -138,15 +150,27 @@ func (r *queryResolver) findRulebook(ctx context.Context, store service.Rulebook
 			}
 			return nil, gqlerror.Errorf("Rulebook %q not found", n)
 		}
+		if !scope.AllowsTeam(c.TeamID) {
+			return nil, &gqlerror.Error{
+				Message: "Access denied. This rulebook belongs to another team.",
+				Extensions: map[string]any{
+					"status": 403,
+					"code":   "FORBIDDEN",
+				},
+			}
+		}
 		return c, nil
 	default:
 		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
 }
 
-func (r *queryResolver) reachOf(ctx context.Context, store service.RulebookStore, companyID, name string) *domain.RulebookReach {
+func (r *queryResolver) loadReach(ctx context.Context, store service.RulebookStore, companyID, name string) (*domain.RulebookReach, error) {
 	reach, err := store.GetImporters(ctx, companyID, name)
-	if err != nil || reach == nil {
+	if err != nil {
+		return nil, err
+	}
+	if reach == nil {
 		reach = &domain.RulebookReach{}
 	}
 	if reach.FollowingLatest == nil {
@@ -155,13 +179,35 @@ func (r *queryResolver) reachOf(ctx context.Context, store service.RulebookStore
 	if reach.Pinned == nil {
 		reach.Pinned = []domain.RulebookImporter{}
 	}
+	if reach.HiddenImporters == 0 && r.contractRepo != nil {
+		if _, isPG := store.(*postgres.ContractRepository); !isPG {
+			if hidden, hErr := r.contractRepo.CountHiddenImporters(ctx, companyID, name); hErr == nil {
+				reach.HiddenImporters = hidden
+			}
+		}
+	}
+	return reach, nil
+}
+
+func (r *queryResolver) reachOf(ctx context.Context, store service.RulebookStore, companyID, name string) *domain.RulebookReach {
+	reach, err := r.loadReach(ctx, store, companyID, name)
+	if err != nil {
+		return &domain.RulebookReach{
+			FollowingLatest: []domain.RulebookImporter{},
+			Pinned:          []domain.RulebookImporter{},
+		}
+	}
 	return reach
 }
 
-func (r *queryResolver) rulebookList(ctx context.Context, search *string, limit *int, offset *int) (*generated.RulebookList, error) {
+func (r *queryResolver) rulebookList(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.RulebookList, error) {
 	companyID, err := r.rulebookReader(ctx)
 	if err != nil {
 		return nil, err
+	}
+	ctx, err = r.applyTeamFilter(ctx, companyID, team)
+	if err != nil {
+		return nil, gqlerror.Errorf("Failed to resolve team filter")
 	}
 	opts := domain.ContractListOptions{Limit: defaultRulebookPage}
 	if search != nil {
@@ -181,6 +227,7 @@ func (r *queryResolver) rulebookList(ctx context.Context, search *string, limit 
 	for _, c := range res.Contracts {
 		out.Items = append(out.Items, toGraphRulebook(c, companyID))
 	}
+	r.attachRulebookTeams(ctx, companyID, out.Items...)
 	return out, nil
 }
 
@@ -221,8 +268,10 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	if err != nil {
 		return nil, err
 	}
+	rb := toGraphRulebook(c, companyID)
+	r.attachRulebookTeams(ctx, companyID, rb)
 	return &generated.RulebookWithVersion{
-		Rulebook: toGraphRulebook(c, companyID),
+		Rulebook: rb,
 		Version:  gv,
 		Reach:    r.reachOf(ctx, store, companyID, c.Name),
 	}, nil
@@ -242,8 +291,10 @@ func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *strin
 	if err != nil {
 		return nil, gqlerror.Errorf("Failed to list rulebook versions")
 	}
+	rb := toGraphRulebook(c, companyID)
+	r.attachRulebookTeams(ctx, companyID, rb)
 	out := &generated.RulebookWithVersions{
-		Rulebook: toGraphRulebook(c, companyID),
+		Rulebook: rb,
 		Versions: make([]*generated.RulebookVersion, 0, len(versions)),
 		Reach:    r.reachOf(ctx, store, companyID, c.Name),
 	}
@@ -268,18 +319,9 @@ func (r *queryResolver) rulebookReachOf(ctx context.Context, name string) (*doma
 	if _, err := r.findRulebook(ctx, store, companyID, nil, &name); err != nil {
 		return nil, err
 	}
-	reach, err := store.GetImporters(ctx, companyID, strings.TrimSpace(name))
+	reach, err := r.loadReach(ctx, store, companyID, strings.TrimSpace(name))
 	if err != nil {
 		return nil, gqlerror.Errorf("Failed to inspect rulebook reach")
-	}
-	if reach == nil {
-		reach = &domain.RulebookReach{}
-	}
-	if reach.FollowingLatest == nil {
-		reach.FollowingLatest = []domain.RulebookImporter{}
-	}
-	if reach.Pinned == nil {
-		reach.Pinned = []domain.RulebookImporter{}
 	}
 	return reach, nil
 }

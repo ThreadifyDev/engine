@@ -17,6 +17,10 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/middleware"
 	sharedauth "threadify-go/shared/auth"
+	mgmtdomain "threadify-go/shared/management/domain"
+	mgmtdto "threadify-go/shared/management/dto"
+	mh "threadify-go/shared/management/handlers"
+	ms "threadify-go/shared/management/service"
 	"threadify-go/shared/rbac"
 )
 
@@ -70,23 +74,7 @@ func runAuthAndGraphQLContext(t *testing.T, authSvc domain.AuthService, req *htt
 	r.POST("/graphql",
 		middleware.AuthMiddleware(authSvc, middleware.AuthDual),
 		func(c *gin.Context) {
-			ctx := c.Request.Context()
-			for _, key := range []any{
-				sharedauth.CtxUserID,
-				sharedauth.CtxCompanyID,
-				sharedauth.CtxRoles,
-				sharedauth.CtxAuthUserID,
-				sharedauth.CtxEmail,
-				sharedauth.CtxAuthSub,
-				sharedauth.CtxClaims,
-				sharedauth.CtxOAuthAccess,
-				sharedauth.CtxSessionAuth,
-			} {
-				if v, ok := c.Get(key.(string)); ok {
-					ctx = context.WithValue(ctx, key, v)
-				}
-			}
-			captured = ctx
+			captured = sharedauth.ContextFromGin(c)
 			c.Status(http.StatusOK)
 		},
 	)
@@ -243,4 +231,114 @@ func TestSettingsReadsOAuthDeniedAndPermissions(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, refused.Status)
 		require.Equal(t, "unknown_code_type", refused.Fields["error"])
 	})
+}
+
+type stubSettingsSARepo struct {
+	mgmtdomain.ServiceAccountRepository
+	accounts []*mgmtdomain.ServiceAccount
+}
+
+func (r *stubSettingsSARepo) FindByCompanyID(_ context.Context, _ string) ([]*mgmtdomain.ServiceAccount, error) {
+	return r.accounts, nil
+}
+
+type stubSettingsAPIKeyRepo struct {
+	mgmtdomain.APIKeyRepository
+	keys []*mgmtdomain.APIKey
+}
+
+func (r *stubSettingsAPIKeyRepo) FindByCompanyID(_ context.Context, _ string) ([]*mgmtdomain.APIKey, error) {
+	return r.keys, nil
+}
+
+func TestSettingsReadsTeamScopingForServiceAccountsAndAPIKeys(t *testing.T) {
+	fs := fstest.MapFS{
+		"permissions": {Data: []byte(`{}`)},
+		"roles": {Data: []byte(`{
+			"app_level": {
+				"admin": {"permissions": ["serviceaccount.read", "apikey.read", "team.assign"]},
+				"member": {"permissions": ["serviceaccount.read", "apikey.read"]}
+			},
+			"api_level": {}
+		}`)},
+	}
+	roles, err := rbac.NewLoaderFromFS(fs, "permissions", "roles")
+	require.NoError(t, err)
+
+	saA := "sa-a"
+	saB := "sa-b"
+	userA := "u-a"
+	userB := "u-b"
+
+	saRepo := &stubSettingsSARepo{
+		accounts: []*mgmtdomain.ServiceAccount{
+			{ID: saA, CompanyID: "co-1", TeamID: "team-a", Name: "SA A"},
+			{ID: saB, CompanyID: "co-1", TeamID: "team-b", Name: "SA B"},
+		},
+	}
+	keyRepo := &stubSettingsAPIKeyRepo{
+		keys: []*mgmtdomain.APIKey{
+			{ID: "k-a", CompanyID: "co-1", ServiceAccountID: &saA, Name: "Key A"},
+			{ID: "k-b", CompanyID: "co-1", ServiceAccountID: &saB, Name: "Key B"},
+			{ID: "k-ua", CompanyID: "co-1", UserID: &userA, Name: "User A Key"},
+			{ID: "k-ub", CompanyID: "co-1", UserID: &userB, Name: "User B Key"},
+		},
+	}
+
+	reads := &settingsReads{
+		roles: roles,
+		mgmt: &managementHandlers{
+			account: mh.NewServiceAccountHandler(ms.NewServiceAccountService(zap.NewNop(), saRepo, nil), roles),
+			key:     mh.NewAPIKeyHandler(ms.NewAPIKeyService(keyRepo, saRepo, nil, nil, zap.NewNop())),
+		},
+	}
+
+	// Admin sees all teams' service accounts and API keys.
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxUserID, "admin-1")
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxCompanyID, "co-1")
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxRoles, []string{"admin"})
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxTeamID, "team-default")
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxSeesAllTeams, true)
+
+	gotSA, err := reads.ServiceAccounts(adminCtx)
+	require.NoError(t, err)
+	require.Len(t, gotSA.(gin.H)["service_accounts"].([]*mgmtdto.ServiceAccount), 2)
+
+	gotKeys, err := reads.APIKeys(adminCtx)
+	require.NoError(t, err)
+	require.Len(t, gotKeys.(gin.H)["api_keys"].([]*mgmtdto.APIKeyInfo), 4)
+
+	// Non-admin member in team-a only sees team-a service accounts and team-a / own API keys.
+	memberCtx := context.WithValue(context.Background(), sharedauth.CtxUserID, userA)
+	memberCtx = context.WithValue(memberCtx, sharedauth.CtxCompanyID, "co-1")
+	memberCtx = context.WithValue(memberCtx, sharedauth.CtxRoles, []string{"member"})
+	memberCtx = context.WithValue(memberCtx, sharedauth.CtxTeamID, "team-a")
+	memberCtx = context.WithValue(memberCtx, sharedauth.CtxSeesAllTeams, false)
+
+	gotSA, err = reads.ServiceAccounts(memberCtx)
+	require.NoError(t, err)
+	sas := gotSA.(gin.H)["service_accounts"].([]*mgmtdto.ServiceAccount)
+	require.Len(t, sas, 1)
+	require.Equal(t, saA, sas[0].ID)
+
+	gotKeys, err = reads.APIKeys(memberCtx)
+	require.NoError(t, err)
+	keys := gotKeys.(gin.H)["api_keys"].([]*mgmtdto.APIKeyInfo)
+	require.Len(t, keys, 2)
+	keyIDs := []string{keys[0].ID, keys[1].ID}
+	require.ElementsMatch(t, []string{"k-a", "k-ua"}, keyIDs)
+
+	// Non-admin missing team ID fails closed with empty slices.
+	noTeamCtx := context.WithValue(context.Background(), sharedauth.CtxUserID, userA)
+	noTeamCtx = context.WithValue(noTeamCtx, sharedauth.CtxCompanyID, "co-1")
+	noTeamCtx = context.WithValue(noTeamCtx, sharedauth.CtxRoles, []string{"member"})
+	noTeamCtx = context.WithValue(noTeamCtx, sharedauth.CtxSeesAllTeams, false)
+
+	gotSA, err = reads.ServiceAccounts(noTeamCtx)
+	require.NoError(t, err)
+	require.Empty(t, gotSA.(gin.H)["service_accounts"].([]*mgmtdto.ServiceAccount))
+
+	gotKeys, err = reads.APIKeys(noTeamCtx)
+	require.NoError(t, err)
+	require.Empty(t, gotKeys.(gin.H)["api_keys"].([]*mgmtdto.APIKeyInfo))
 }

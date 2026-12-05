@@ -6,6 +6,7 @@ import (
 
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/management/ports"
+	"threadify-go/shared/teams"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,6 +31,9 @@ func (r *companyRepository) CreateTx(ctx context.Context, tx domain.ExecContext,
 	_, err := execer.Exec(ctx, query, company.ID, company.Name, company.Industry, company.Size, company.UseCase)
 	if err != nil {
 		return fmt.Errorf("create company: %w", err)
+	}
+	if _, err := teams.EnsureDefault(ctx, execer, company.ID); err != nil {
+		return fmt.Errorf("create default team: %w", err)
 	}
 	return nil
 }

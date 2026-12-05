@@ -1,11 +1,16 @@
 import { useState, useEffect, useRef, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAgent } from '~/components/agent/agent-context';
 import { X, Settings, Plus, FileJson, LayoutTemplate, Edit2, Copy } from 'lucide-react';
 import Alert, { isCreditError } from '~/components/Alert';
 import { api, ValidationError } from '~/lib/api';
-import type { EntityProfileType, MetricsTemplateResponse, EntityTypeMetric, ParameterDefinition, CustomMetricDefinition } from '~/lib/api';
+import type { EntityProfileType, EntityProfileTypeDeclaration, MetricsTemplateResponse, EntityTypeMetric, ParameterDefinition, CustomMetricDefinition } from '~/lib/api';
+import { formatTeamError } from '~/lib/team-errors';
+import { usePermissions } from '~/components/SessionProvider';
+import { TeamSelect } from '~/components/TeamSelect';
+import { useTeams } from '~/hooks/useTeams';
 import { TagInput } from './TagInput';
 import SentenceBuilderMetricForm from './SentenceBuilderMetricForm';
 
@@ -35,10 +40,18 @@ export function ProfileTypeModal({
   embedded = false, onSaved, onDraftChange, metricOverride, readOnly = false,
 }: ProfileTypeModalProps) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { isEnabled: agentEnabled } = useAgent();
+  const { can } = usePermissions();
+  const canAssignTeam = mode === 'create' && can('team.assign');
+  const { activeTeams, defaultTeam, isLoading: teamsLoading } = useTeams({
+    includeDeleted: false,
+    enabled: isOpen && canAssignTeam,
+  });
 
   const defaultData = { name: '', type: [], description: '', metrics: [] };
   const [formData, setFormData] = useState<Partial<EntityProfileType>>(defaultData);
+  const [teamId, setTeamId] = useState('');
   const [designAfterSave, setDesignAfterSave] = useState<'none' | 'manual' | 'ai'>('none');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<{ message: string; details?: Array<{ field: string; message: string }> } | null>(null);
@@ -64,12 +77,19 @@ export function ProfileTypeModal({
   useEffect(() => {
     if (isOpen) {
       setFormData(initialData ? { ...initialData } : { ...defaultData });
+      setTeamId(canAssignTeam ? (initialData?.team_id || defaultTeam?.id || '') : '');
       setError(null);
       setDesignAfterSave('none');
       setAddingMode('none');
       setEditingMetricIndex(null);
     }
-  }, [isOpen, initialData]);
+  }, [isOpen, initialData, canAssignTeam]);
+
+  useEffect(() => {
+    if (isOpen && canAssignTeam && !teamId && defaultTeam?.id) {
+      setTeamId(defaultTeam.id);
+    }
+  }, [isOpen, canAssignTeam, teamId, defaultTeam?.id]);
 
   useEffect(() => {
     if (metricOverride) setFormData(current => ({ ...current, metrics: metricOverride }));
@@ -82,6 +102,7 @@ export function ProfileTypeModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (canAssignTeam && teamsLoading) return;
     if (formData.type?.length === 0) {
       setError({ message: 'At least one Type Key is required.' });
       return;
@@ -91,10 +112,12 @@ export function ProfileTypeModal({
     try {
       setIsSubmitting(true);
 
-      const payload = {
+      const resolvedTeamId = canAssignTeam ? (teamId || defaultTeam?.id || undefined) : undefined;
+      const payload: EntityProfileTypeDeclaration = {
         name: formData.name || '',
         type: formData.type || [],
         description: formData.description || '',
+        ...(resolvedTeamId ? { team_id: resolvedTeamId } : {}),
         metrics: (formData.metrics || []).map(({ id: _id, ...metric }) => metric),
       };
 
@@ -117,7 +140,10 @@ export function ProfileTypeModal({
         onSaved(updated);
       }
       if (!embedded) onClose();
-      await onRefresh();
+      await Promise.all([
+        onRefresh(),
+        queryClient.invalidateQueries({ queryKey: ['teams'] }),
+      ]);
       if (!embedded && designAfterSave !== 'none') navigate(`/u/profile-views/${encodeURIComponent(payload.name)}${agentEnabled && designAfterSave === 'ai' ? '?ai=1' : ''}`);
     } catch (err: any) {
       if (err instanceof ValidationError) {
@@ -127,7 +153,7 @@ export function ProfileTypeModal({
         });
       } else {
         setError({
-          message: err.message || `Failed to ${mode} profile type`,
+          message: formatTeamError(err, `Failed to ${mode} profile type`),
         });
       }
     } finally {
@@ -245,6 +271,23 @@ export function ProfileTypeModal({
                   />
                   {mode === 'edit' && <p className="text-xs text-gray-500 mt-1">The name is the profile identity. Rename it with an explicit rename operation.</p>}
                 </div>
+                {canAssignTeam && (
+                  <div>
+                    <label htmlFor="profile-type-team" className="block text-sm font-medium text-gray-700 mb-1">Team</label>
+                    <TeamSelect
+                      id="profile-type-team"
+                      teams={activeTeams}
+                      value={teamId || defaultTeam?.id || ''}
+                      onChange={setTeamId}
+                      loading={teamsLoading}
+                      disabled={isSubmitting}
+                      className="w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-gray-100 disabled:text-gray-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Profiles and metrics for this type are scoped to the selected team.
+                    </p>
+                  </div>
+                )}
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Type Key(s)</label>
                   <TagInput
@@ -430,7 +473,7 @@ export function ProfileTypeModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || (canAssignTeam && teamsLoading)}
               className="rounded-lg bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink disabled:opacity-50 flex items-center border-[2.5px] border-ink shadow-sm press"
             >
               {isSubmitting ? (

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"threadify-go/shared/teams"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -29,7 +31,9 @@ func testSDKParity(t *testing.T, base, key, company string, pool *pgxpool.Pool) 
 	goKey := "td_" + strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
 	goAccount, goKeyID := uuid.NewString(), uuid.NewString()
 	hash := sha256.Sum256([]byte(goKey))
-	_, err := pool.Exec(context.Background(), "INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Go SDK parity')", goAccount, company)
+	defaultTeamID, err := teams.EnsureDefault(context.Background(), pool, company)
+	require.NoError(t, err)
+	_, err = pool.Exec(context.Background(), "INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2,$3,'Go SDK parity')", goAccount, company, defaultTeamID)
 	require.NoError(t, err)
 	_, err = pool.Exec(context.Background(), "INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name,expires_at) VALUES($1,$2,$3,$4,$5,'SDK parity',NOW()+interval '30 minutes')", goKeyID, goAccount, company, hex.EncodeToString(hash[:]), goKey[:10])
 	require.NoError(t, err)

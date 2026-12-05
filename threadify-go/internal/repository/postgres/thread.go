@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -124,6 +125,14 @@ func (b *threadQueryBuilder) addOptionalTagsFilter(tags []string) {
 	}
 }
 
+func (b *threadQueryBuilder) addTeamScope(ctx context.Context) {
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", b.argIdx); ok {
+		b.where += " AND " + clause
+		b.args = append(b.args, arg)
+		b.argIdx++
+	}
+}
+
 func (b *threadQueryBuilder) buildSelect(cols, from, orderLimit string) string {
 	return "SELECT " + cols + " FROM " + from + " WHERE " + b.where + orderLimit
 }
@@ -232,6 +241,7 @@ func (r *ThreadRepository) GetThreadsByRefWithFilters(
 		b = newThreadQueryBuilder("t.company_id = $1 AND tr.ref_key = ANY($2) AND tr.ref_value ILIKE $3", companyID, refKeys, like)
 	}
 
+	b.addTeamScope(ctx)
 	b.addOptionalFilter("t.status = $%d", status)
 	b.addOptionalFilter("t.created_at >= $%d", startedAfter)
 	b.addOptionalFilter("t.created_at <= $%d", startedBefore)
@@ -276,6 +286,7 @@ func (r *ThreadRepository) QueryThreads(
 	}
 
 	b := newThreadQueryBuilder("t.company_id = $1", companyID)
+	b.addTeamScope(ctx)
 	if actor != nil && *actor != "" {
 		b.where += fmt.Sprintf(" AND (ta.actor = $%d OR ta.actor_service = $%d)", b.argIdx, b.argIdx)
 		b.args = append(b.args, *actor)
@@ -299,6 +310,69 @@ func (r *ThreadRepository) QueryThreads(
 	return scanThreadRows(rows)
 }
 
+// ThreadFilter defines the shared filter criteria for listing and deleting threads.
+type ThreadFilter struct {
+	Actor           *string
+	ContractName    *string
+	ContractVersion *int
+	Status          *string
+	Tags            []string
+	Refs            map[string]string
+	RefKey          *string
+	RefValue        *string
+	StartedAfter    *string
+	StartedBefore   *string
+	CompletedAfter  *string
+	CompletedBefore *string
+}
+
+// DeleteTarget identifies a thread row locked for deletion.
+type DeleteTarget struct {
+	ID     string
+	Status string
+}
+
+func (b *threadQueryBuilder) applyThreadFilter(f ThreadFilter) {
+	if f.Actor != nil && *f.Actor != "" {
+		// Filter by owner_id since actor column doesn't exist in threads table
+		b.addOptionalFilter("t.owner_id = $%d", f.Actor)
+	}
+	if f.ContractName != nil && *f.ContractName != "" {
+		b.addOptionalFilter("t.contract_name = $%d", f.ContractName)
+		b.addOptionalIntFilter("t.contract_version = $%d", f.ContractVersion)
+	}
+	b.addOptionalFilter("t.status = $%d", f.Status)
+	b.addOptionalTagsFilter(f.Tags)
+	if len(f.Refs) > 0 {
+		keys := make([]string, 0, len(f.Refs))
+		for k := range f.Refs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value = $%d)", b.argIdx, b.argIdx+1)
+			b.args = append(b.args, k, f.Refs[k])
+			b.argIdx += 2
+		}
+	}
+	if f.RefValue != nil && strings.TrimSpace(*f.RefValue) != "" {
+		like := "%" + strings.TrimSpace(*f.RefValue) + "%"
+		if f.RefKey != nil && strings.TrimSpace(*f.RefKey) != "" {
+			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value ILIKE $%d)", b.argIdx, b.argIdx+1)
+			b.args = append(b.args, strings.TrimSpace(*f.RefKey), like)
+			b.argIdx += 2
+		} else {
+			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value ILIKE $%d)", b.argIdx)
+			b.args = append(b.args, like)
+			b.argIdx++
+		}
+	}
+	b.addOptionalFilter("t.created_at >= $%d", f.StartedAfter)
+	b.addOptionalFilter("t.created_at <= $%d", f.StartedBefore)
+	b.addOptionalFilter("t.completed_at >= $%d", f.CompletedAfter)
+	b.addOptionalFilter("t.completed_at <= $%d", f.CompletedBefore)
+}
+
 func (r *ThreadRepository) QueryThreadsWithAccess(
 	ctx context.Context,
 	companyID, userID string,
@@ -309,28 +383,35 @@ func (r *ThreadRepository) QueryThreadsWithAccess(
 	startedAfter, startedBefore, completedAfter, completedBefore *string,
 	limit, offset int,
 ) ([]*domain.Thread, int, error) {
+	return r.QueryThreadsWithFilter(ctx, companyID, ThreadFilter{
+		Actor:           actor,
+		ContractName:    contractName,
+		ContractVersion: contractVersion,
+		Status:          status,
+		Tags:            tags,
+		StartedAfter:    startedAfter,
+		StartedBefore:   startedBefore,
+		CompletedAfter:  completedAfter,
+		CompletedBefore: completedBefore,
+	}, limit, offset)
+}
+
+// QueryThreadsWithFilter queries threads using the canonical ThreadFilter shared with bulk delete.
+func (r *ThreadRepository) QueryThreadsWithFilter(
+	ctx context.Context,
+	companyID string,
+	filter ThreadFilter,
+	limit, offset int,
+) ([]*domain.Thread, int, error) {
 	repoStart := perf.Now()
 	defer func() {
 		perf.LogStructured("QueryThreadsWithAccess.total", zap.Duration("duration", perf.Since(repoStart)))
 	}()
 
 	from := "threads t"
-
 	b := newThreadQueryBuilder("t.company_id = $1", companyID)
-	if actor != nil && *actor != "" {
-		// Filter by owner_id since actor column doesn't exist in threads table
-		b.addOptionalFilter("t.owner_id = $%d", actor)
-	}
-	if contractName != nil && *contractName != "" {
-		b.addOptionalFilter("t.contract_name = $%d", contractName)
-		b.addOptionalIntFilter("t.contract_version = $%d", contractVersion)
-	}
-	b.addOptionalFilter("t.status = $%d", status)
-	b.addOptionalTagsFilter(tags)
-	b.addOptionalFilter("t.created_at >= $%d", startedAfter)
-	b.addOptionalFilter("t.created_at <= $%d", startedBefore)
-	b.addOptionalFilter("t.completed_at >= $%d", completedAfter)
-	b.addOptionalFilter("t.completed_at <= $%d", completedBefore)
+	b.addTeamScope(ctx)
+	b.applyThreadFilter(filter)
 
 	var totalCount int
 	countStart := perf.Now()
@@ -341,7 +422,7 @@ func (r *ThreadRepository) QueryThreadsWithAccess(
 
 	orderLimit := fmt.Sprintf(" ORDER BY t.created_at DESC LIMIT $%d OFFSET $%d", b.argIdx, b.argIdx+1)
 	execStart := perf.Now()
-	rows, err := r.pool.Query(ctx, b.buildSelect("DISTINCT "+threadSelectCols, from, orderLimit), b.paginatedArgs(limit, offset)...)
+	rows, err := r.pool.Query(ctx, b.buildSelect(threadSelectCols, from, orderLimit), b.paginatedArgs(limit, offset)...)
 	perf.LogStructured("QueryThreadsWithAccess.exec", zap.Duration("duration", perf.Since(execStart)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("query threads with access: %w", err)
@@ -353,6 +434,65 @@ func (r *ThreadRepository) QueryThreadsWithAccess(
 		return nil, 0, err
 	}
 	return threads, totalCount, nil
+}
+
+func buildDeleteScope(ctx context.Context, companyID string, ids []string, filter *ThreadFilter) *threadQueryBuilder {
+	b := newThreadQueryBuilder("t.company_id = $1", companyID)
+	b.addTeamScope(ctx)
+	if len(ids) > 0 {
+		b.where += fmt.Sprintf(" AND t.id = ANY($%d::text[])", b.argIdx)
+		b.args = append(b.args, ids)
+		b.argIdx++
+	}
+	if filter != nil {
+		b.applyThreadFilter(*filter)
+	}
+	return b
+}
+
+// CountThreadsForDelete returns total matched threads and how many of them are currently running (status='active').
+func (r *ThreadRepository) CountThreadsForDelete(ctx context.Context, companyID string, ids []string, filter *ThreadFilter) (matched int, running int, err error) {
+	b := buildDeleteScope(ctx, companyID, ids, filter)
+	query := "SELECT COUNT(*), COUNT(*) FILTER (WHERE t.status = 'active') FROM threads t WHERE " + b.where
+	if err := r.pool.QueryRow(ctx, query, b.args...).Scan(&matched, &running); err != nil {
+		return 0, 0, fmt.Errorf("count threads for delete: %w", err)
+	}
+	return matched, running, nil
+}
+
+// SelectThreadsForDeleteTx locks up to limit threads matching ids or filter with FOR UPDATE SKIP LOCKED.
+func (r *ThreadRepository) SelectThreadsForDeleteTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	companyID string,
+	ids []string,
+	filter *ThreadFilter,
+	includeRunning bool,
+	limit int,
+) ([]DeleteTarget, error) {
+	b := buildDeleteScope(ctx, companyID, ids, filter)
+	if !includeRunning {
+		b.where += " AND t.status IN ('completed','cancelled','closed','failed')"
+	}
+	query := fmt.Sprintf(
+		"SELECT t.id, COALESCE(t.status, 'active') FROM threads t WHERE %s ORDER BY t.created_at, t.id LIMIT $%d FOR UPDATE SKIP LOCKED",
+		b.where, b.argIdx,
+	)
+	args := append(b.args, limit)
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("select threads for delete: %w", err)
+	}
+	defer rows.Close()
+	var targets []DeleteTarget
+	for rows.Next() {
+		var tgt DeleteTarget
+		if err := rows.Scan(&tgt.ID, &tgt.Status); err != nil {
+			return nil, err
+		}
+		targets = append(targets, tgt)
+	}
+	return targets, rows.Err()
 }
 
 func (r *ThreadRepository) GetByOwner(ctx context.Context, ownerID string, limit, offset int) ([]*domain.Thread, error) {
@@ -485,14 +625,20 @@ func (r *ThreadRepository) GetCompletedSteps(ctx context.Context, threadID strin
 }
 
 func (r *ThreadRepository) GetThreadWithPermissionCheck(ctx context.Context, threadID, companyID string) (*domain.Thread, error) {
-	var thread domain.Thread
-	err := scanThreadRow(r.pool.QueryRow(ctx, `
-		SELECT `+threadSelectCols+`
+	query := `
+		SELECT ` + threadSelectCols + `
 		FROM threads t
-		WHERE t.id=$1 AND t.company_id=$2
-		LIMIT 1`,
-		threadID, companyID,
-	), &thread)
+		WHERE t.id=$1 AND t.company_id=$2`
+	args := []interface{}{threadID, companyID}
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", 3); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+	}
+	query += `
+		LIMIT 1`
+
+	var thread domain.Thread
+	err := scanThreadRow(r.pool.QueryRow(ctx, query, args...), &thread)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, shderrors.ErrAccessDenied
@@ -508,13 +654,20 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 		depth = *maxDepth
 	}
 
+	args := []interface{}{rootID, companyID, depth}
+	teamPred := ""
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", 4); ok {
+		teamPred = " AND " + clause
+		args = append(args, arg)
+	}
+
 	rows, err := r.pool.Query(ctx, `
 		WITH RECURSIVE thread_chain AS (
 			SELECT t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
 			       t.owner_id, t.company_id, t.status, t.error,
 			       t.created_at, t.updated_at, t.completed_at, 1 AS depth
 			FROM threads t
-			WHERE t.id=$1 AND t.company_id=$2
+			WHERE t.id=$1 AND t.company_id=$2`+teamPred+`
 			
 			UNION ALL
 			
@@ -526,14 +679,14 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 			INNER JOIN thread_chain tc ON tr.thread_id = tc.id
 			WHERE tr.ref_key LIKE 'linkedThread:%'
 			  AND tc.depth < $3
-			  AND t.company_id = $2
+			  AND t.company_id = $2`+teamPred+`
 		)
 		SELECT tc.id, tc.label, tc.contract_id, tc.contract_name, tc.contract_version,
 		       tc.owner_id, tc.company_id, tc.status, tc.error,
 		       tc.created_at, tc.updated_at, tc.completed_at,
 		       (SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = tc.id) as tags
 		FROM thread_chain tc ORDER BY tc.depth ASC`,
-		rootID, companyID, depth,
+		args...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query thread chain: %w", err)

@@ -89,7 +89,7 @@ func TestOTelContractThreadsBypassGeneralFilters(t *testing.T) {
 			svc := NewOTelTraceService(writer, correlations, zap.NewNop())
 			span := validOTelSpan()
 			traceID := hex.EncodeToString(span.TraceId)
-			id := correlatedThreadID("company", traceID)
+			id := correlatedThreadID("company", "", true, traceID)
 			attrs := []*commonpb.KeyValue{}
 			switch target {
 			case "new contract":
@@ -102,10 +102,10 @@ func TestOTelContractThreadsBypassGeneralFilters(t *testing.T) {
 				_, err := correlations.SetThreadIDIfAbsent(context.Background(), "company", traceID, id)
 				require.NoError(t, err)
 			case "thread key":
-				id = correlatedThreadID("company", threadKeyCorrelationID("order-1"))
+				id = correlatedThreadID("company", "", true, threadKeyCorrelationID("order-1"))
 				attrs = append(attrs, otelKV("threadify.thread_key", otelString("order-1")))
 			case "workflow run":
-				id = correlatedThreadID("company", threadKeyCorrelationID("run-1"))
+				id = correlatedThreadID("company", "", true, threadKeyCorrelationID("run-1"))
 				attrs = append(attrs, otelKV("workflow.run_id", otelString("run-1")))
 			}
 			if target != "new contract" {
@@ -221,4 +221,33 @@ func TestOTelRegexFiltering(t *testing.T) {
 	require.ErrorContains(t, err, "invalid regex")
 	require.Zero(t, policy.evaluated)
 	require.Empty(t, writer.starts)
+}
+
+func TestOTelFilterUsesPerTeamScopedKeys(t *testing.T) {
+	writer := newFakeOTelThreadWriter()
+	correlations := newFakeOTelCorrelationRepository()
+	svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+
+	span := validOTelSpan()
+	traceID := hex.EncodeToString(span.TraceId)
+	teamAThreadID := correlatedThreadID("company", "team-a", false, traceID)
+	writer.threads[teamAThreadID] = struct{}{}
+	writer.starts = append(writer.starts, &domain.StartThreadCmd{ThreadID: teamAThreadID, ContractName: "orders:1"})
+
+	// Team A's contract thread bypasses general filters via per-team correlatedThreadID.
+	storeA := &traceFilterStore{err: errors.New("should not load general rules for contract thread")}
+	ctxA, _ := WithOTelIngestionRules(withTeamCtx("team-a", false), storeA)
+	resp, err := svc.Ingest(ctxA, otelRequest(span, nil), "owner-a", "company")
+	require.NoError(t, err)
+	require.Nil(t, resp.PartialSuccess)
+	require.Zero(t, storeA.loads)
+
+	// Team B with the SAME traceID does NOT inherit Team A's contract thread — general filter runs and drops it.
+	storeB := &traceFilterStore{settings: ingestion.Settings{Mode: ingestion.ModeInclude}}
+	ctxB, policyB := WithOTelIngestionRules(withTeamCtx("team-b", false), storeB)
+	resp, err = svc.Ingest(ctxB, otelRequest(span, nil), "owner-b", "company")
+	require.NoError(t, err)
+	require.Nil(t, resp.PartialSuccess)
+	require.Equal(t, 1, storeB.loads)
+	require.Equal(t, 1, policyB.Dropped)
 }

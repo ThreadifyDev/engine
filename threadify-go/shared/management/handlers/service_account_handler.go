@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"net/http"
+	sharedauth "threadify-go/shared/auth"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/management/dto"
 	"threadify-go/shared/management/ports"
 	"threadify-go/shared/rbac"
+	"threadify-go/shared/teams"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,14 +36,19 @@ func (h *ServiceAccountHandler) CreateServiceAccount(c *gin.Context) {
 		return
 	}
 
-	sa, err := h.serviceAccountService.CreateServiceAccount(c.Request.Context(), companyID, userID, &domain.CreateServiceAccountCmd{
+	sa, err := h.serviceAccountService.CreateServiceAccount(sharedauth.ContextFromGin(c), companyID, userID, &domain.CreateServiceAccountCmd{
 		Name:        req.Name,
 		Description: req.Description,
 		Role:        req.Role,
+		TeamID:      req.TeamID,
 	})
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
 			c.JSON(de.Code, gin.H{"error": de.Message})
+			return
+		}
+		if code, ok := teams.HTTPStatus(err); ok {
+			c.JSON(code, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
@@ -82,14 +89,19 @@ func (h *ServiceAccountHandler) UpdateServiceAccount(c *gin.Context) {
 		return
 	}
 
-	sa, err := h.serviceAccountService.UpdateServiceAccount(c.Request.Context(), id, companyID, &domain.UpdateServiceAccountCmd{
+	sa, err := h.serviceAccountService.UpdateServiceAccount(sharedauth.ContextFromGin(c), id, companyID, &domain.UpdateServiceAccountCmd{
 		Name:        req.Name,
 		Description: req.Description,
 		IsActive:    req.IsActive,
+		TeamID:      req.TeamID,
 	})
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
 			c.JSON(de.Code, gin.H{"error": de.Message})
+			return
+		}
+		if code, ok := teams.HTTPStatus(err); ok {
+			c.JSON(code, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
@@ -107,7 +119,7 @@ func (h *ServiceAccountHandler) DeleteServiceAccount(c *gin.Context) {
 	companyID := c.GetString("companyID")
 	id := c.Param("id")
 
-	if err := h.serviceAccountService.DeleteServiceAccount(c.Request.Context(), id, companyID); err != nil {
+	if err := h.serviceAccountService.DeleteServiceAccount(sharedauth.ContextFromGin(c), id, companyID); err != nil {
 		if de := serror.GetDomainError(err); de != nil {
 			c.JSON(de.Code, gin.H{"error": de.Message})
 			return
@@ -128,6 +140,7 @@ func mapServiceAccountToDTO(sa *domain.ServiceAccount) *dto.ServiceAccount {
 	return &dto.ServiceAccount{
 		ID:          sa.ID,
 		CompanyID:   sa.CompanyID,
+		TeamID:      sa.TeamID,
 		Name:        sa.Name,
 		Description: sa.Description,
 		IsActive:    sa.IsActive,

@@ -372,6 +372,17 @@ func (s *ThreadMirrorStore) AppendStep(threadID string, seq int64, step rulebook
 	s.mu.Unlock()
 }
 
+// Evict removes a thread entry completely (including seenKeys) after deletion.
+func (s *ThreadMirrorStore) Evict(threadID string) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.epoch++
+	delete(s.entries, threadID)
+	s.mu.Unlock()
+}
+
 // MarkDirty flags a thread as modified by a remote Engine instance.
 func (s *ThreadMirrorStore) MarkDirty(threadID string) {
 	if s == nil || threadID == "" {

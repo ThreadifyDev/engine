@@ -95,6 +95,7 @@ type ThreadService interface {
 // authenticated telemetry ingestion without requiring a WebSocket session.
 type OTelThreadWriter interface {
 	LookupThreadForIngestion(ctx context.Context, threadID, ownerID, companyID string) (*Thread, error)
+	JoinThreadForIngestion(ctx context.Context, threadToken, ownerID, companyID string) (string, error)
 	CompleteTraceForIngestion(ctx context.Context, threadID, ownerID, companyID, traceID string, endedAt time.Time) error
 	StartThreadForIngestion(ctx context.Context, req *StartThreadCmd, ownerID, companyID string) *StartThreadResponse
 	RecordEventForIngestion(ctx context.Context, req *RecordEventCmd, ownerID, companyID string) *RecordEventResponse
@@ -128,11 +129,13 @@ type NotificationPublisher interface {
 }
 
 type UserInfo struct {
-	Roles     []string
-	OwnerID   string
-	CompanyID string
-	Role      string
-	Claims    *sharedauth.TokenClaims
+	Roles         []string
+	OwnerID       string
+	CompanyID     string
+	Role          string
+	TeamID        string
+	IsDefaultTeam bool
+	Claims        *sharedauth.TokenClaims
 }
 
 type AuthService interface {

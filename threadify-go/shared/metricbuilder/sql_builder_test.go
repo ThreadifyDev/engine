@@ -1,6 +1,7 @@
 package metricbuilder
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -124,6 +125,129 @@ func TestBuildSQLTagListIsEscapedAndDoesNotDuplicateBaseRows(t *testing.T) {
 		"tf.tag IN ('priority', 'joe''s account')",
 	)
 	assertNotContains(t, sql, "JOIN thread_tags tt")
+}
+
+func TestBuildSQLScopesThreadsByTeamIDsOnBothBranches(t *testing.T) {
+	const teamScopePredicate = "EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"
+
+	threadDef := &domain.MetricDefinition{
+		Name:      "Thread count",
+		Target:    "thread",
+		Operation: "COUNT",
+		Field:     "threads",
+		GroupBy:   "none",
+	}
+	threadSQL := mustBuild(t, threadDef)
+	assertContains(t, threadSQL, teamScopePredicate)
+	assertNotContains(t, threadSQL, "threadify_thread_in_teams")
+
+	stepDef := &domain.MetricDefinition{
+		Name:      "Step count",
+		Target:    "step",
+		StepName:  "charge",
+		Operation: "COUNT",
+		Field:     "steps",
+		GroupBy:   "none",
+	}
+	stepSQL := mustBuild(t, stepDef)
+	assertContains(t, stepSQL,
+		"JOIN thread_step_states s ON s.thread_id = t.id",
+		teamScopePredicate,
+	)
+	assertNotContains(t, stepSQL, "threadify_thread_in_teams")
+}
+
+func TestValidateSQLTeamScope(t *testing.T) {
+	validCases := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "thread query with inline EXISTS team scope",
+			sql:  "SELECT COUNT(*) FROM threads t WHERE EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))",
+		},
+		{
+			name: "child thread table with @team_ids",
+			sql:  "SELECT COUNT(*) FROM thread_step_states s WHERE EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = s.thread_id AND _tt.team_id = ANY(@team_ids))",
+		},
+		{
+			name: "non-thread table does not require @team_ids",
+			sql:  "SELECT COUNT(*) FROM teams",
+		},
+		{
+			name: "thread table mentioned only in comment",
+			sql:  "-- counts threads\nSELECT 1",
+		},
+		{
+			name: "thread table mentioned only in string literal",
+			sql:  "SELECT 'threads' AS label",
+		},
+	}
+
+	for _, tc := range validCases {
+		tc := tc
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			if err := ValidateSQLTeamScope(tc.sql); err != nil {
+				t.Fatalf("ValidateSQLTeamScope(%q) unexpected error: %v", tc.sql, err)
+			}
+		})
+	}
+
+	rejectCases := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "threads missing @team_ids",
+			sql:  "SELECT COUNT(*) FROM threads t WHERE t.created_at >= @start_time",
+		},
+		{
+			name: "line comment bypass attempt",
+			sql:  "-- @team_ids\nSELECT COUNT(*) FROM threads t",
+		},
+		{
+			name: "block comment bypass attempt",
+			sql:  "/* @team_ids */ SELECT COUNT(*) FROM threads t",
+		},
+		{
+			name: "string literal bypass attempt",
+			sql:  "SELECT '@team_ids' FROM threads t",
+		},
+		{
+			name: "escaped string literal bypass attempt",
+			sql:  "SELECT 'it''s @team_ids' FROM threads t",
+		},
+		{
+			name: "prefix parameter spoof",
+			sql:  "SELECT COUNT(*) FROM threads t WHERE t.id = @team_ids_fake",
+		},
+		{
+			name: "child table thread_step_states without @team_ids",
+			sql:  "SELECT COUNT(*) FROM thread_step_states WHERE status = 'failed'",
+		},
+		{
+			name: "child table thread_refs without @team_ids",
+			sql:  "SELECT COUNT(*) FROM thread_refs WHERE ref_value = @ref_value",
+		},
+		{
+			name: "child table thread_activities without @team_ids",
+			sql:  "SELECT COUNT(*) FROM thread_activities WHERE activity_type = 'step'",
+		},
+		{
+			name: "child table step_substeps without @team_ids",
+			sql:  "SELECT COUNT(*) FROM step_substeps WHERE status = 'error'",
+		},
+	}
+
+	for _, tc := range rejectCases {
+		tc := tc
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			err := ValidateSQLTeamScope(tc.sql)
+			if !errors.Is(err, ErrMissingTeamScope) {
+				t.Fatalf("ValidateSQLTeamScope(%q) error = %v, want %v", tc.sql, err, ErrMissingTeamScope)
+			}
+		})
+	}
 }
 
 func TestBuildSQLRejectsInvalidCombinations(t *testing.T) {

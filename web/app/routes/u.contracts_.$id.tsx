@@ -1,10 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, GitCompare } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, GitCompare } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
+import { MoveToTeamModal } from '~/components/MoveToTeamModal';
+import { usePermissions } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
+import { useTeams } from '~/hooks/useTeams';
 import RulebookVersionView from '~/components/contracts/RulebookVersionView';
 import { comparedWith, displayDate, displayStatus, statusLabel } from '~/components/contracts/rulebook';
 
@@ -17,6 +21,10 @@ export default function ContractDetail() {
   const { id, version: versionParam } = useParams();
   const { search } = useLocation();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canAssignTeam = can('team.assign');
+  const { activeTeams, isLoading: teamsLoading } = useTeams({ includeDeleted: false, enabled: canAssignTeam });
+  const [showMoveModal, setShowMoveModal] = useState(false);
 
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');
@@ -52,6 +60,16 @@ export default function ContractDetail() {
   const selectedVersion = Number(versionParam) || latestVersion;
   const versionOptions = [...versions].sort((a, b) => b.version - a.version);
 
+  const handleMoveTeam = async (targetTeamId: string, options: { moveThreads: boolean }) => {
+    if (!contract?.name) return;
+    await api.moveRulebookTeam(contract.name, targetTeamId, options.moveThreads);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['contract', id] }),
+      queryClient.invalidateQueries({ queryKey: ['rulebook', name] }),
+      queryClient.invalidateQueries({ queryKey: ['teams'] }),
+    ]);
+  };
+
   return (
     <AppLayout>
       <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
@@ -75,7 +93,10 @@ export default function ContractDetail() {
               <header className="mb-6 flex flex-wrap items-start justify-between gap-5">
                 <div className="min-w-0">
                   <p className="eyebrow mb-4">Rulebook</p>
-                  <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{contract?.name || id}</h1>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{contract?.name || id}</h1>
+                    {contract?.team && <TeamChip team={contract.team} />}
+                  </div>
                   {contract?.description && contract.description !== contract.name && <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">{contract.description}</p>}
                 </div>
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
@@ -98,6 +119,15 @@ export default function ContractDetail() {
                       <GitCompare className="h-4 w-4" aria-hidden="true" /> Compare
                     </Link>
                   )}
+                  {canAssignTeam && contract?.name && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMoveModal(true)}
+                      className="inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
+                    >
+                      <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Move to team
+                    </button>
+                  )}
                 </div>
               </header>
               <p className="mb-6 rounded-xl border-2 border-ink bg-white px-4 py-3 text-sm text-stone-600">
@@ -111,6 +141,19 @@ export default function ContractDetail() {
           )}
         </div>
       </div>
+
+      <MoveToTeamModal
+        open={showMoveModal && canAssignTeam && Boolean(contract?.name)}
+        onClose={() => setShowMoveModal(false)}
+        resourceName={contract?.name ?? ''}
+        resourceLabel="rulebook"
+        submitLabel="Move rulebook"
+        currentTeamId={contract?.team?.id}
+        teams={activeTeams}
+        teamsLoading={teamsLoading}
+        showMoveThreadsOption
+        onConfirm={handleMoveTeam}
+      />
     </AppLayout>
   );
 }

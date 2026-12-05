@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
+	"threadify-go/shared/teams"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -19,24 +21,38 @@ func NewServiceAccountRepository(pool *pgxpool.Pool) domain.ServiceAccountReposi
 }
 
 func (r *serviceAccountRepository) Create(ctx context.Context, sa *domain.ServiceAccount) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	team, err := teams.ResolveActiveOrDefault(ctx, tx, sa.CompanyID, sa.TeamID, true)
+	if err != nil {
+		return err
+	}
+	sa.TeamID = team.ID
+
 	query := `
-		INSERT INTO service_accounts (id, company_id, name, description, is_active, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO service_accounts (id, company_id, team_id, name, description, is_active, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
-	_, err := r.pool.Exec(ctx, query,
-		sa.ID, sa.CompanyID, sa.Name, sa.Description, sa.IsActive, sa.CreatedBy, sa.CreatedAt, sa.UpdatedAt)
-	return err
+	if _, err := tx.Exec(ctx, query,
+		sa.ID, sa.CompanyID, sa.TeamID, sa.Name, sa.Description, sa.IsActive, sa.CreatedBy, sa.CreatedAt, sa.UpdatedAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *serviceAccountRepository) FindByID(ctx context.Context, id string) (*domain.ServiceAccount, error) {
 	query := `
-		SELECT id, company_id, name, description, is_active, created_by, last_used_at, created_at, updated_at
+		SELECT id, company_id, team_id, name, description, is_active, created_by, last_used_at, created_at, updated_at
 		FROM service_accounts
 		WHERE id = $1
 	`
 	var sa domain.ServiceAccount
 	err := r.pool.QueryRow(ctx, query, id).Scan(
-		&sa.ID, &sa.CompanyID, &sa.Name, &sa.Description, &sa.IsActive, &sa.CreatedBy, &sa.LastUsedAt, &sa.CreatedAt, &sa.UpdatedAt)
+		&sa.ID, &sa.CompanyID, &sa.TeamID, &sa.Name, &sa.Description, &sa.IsActive, &sa.CreatedBy, &sa.LastUsedAt, &sa.CreatedAt, &sa.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, serror.ErrServiceAccountNotFound
@@ -48,7 +64,7 @@ func (r *serviceAccountRepository) FindByID(ctx context.Context, id string) (*do
 
 func (r *serviceAccountRepository) FindByCompanyID(ctx context.Context, companyID string) ([]*domain.ServiceAccount, error) {
 	query := `
-		SELECT id, company_id, name, description, is_active, created_by, last_used_at, created_at, updated_at
+		SELECT id, company_id, team_id, name, description, is_active, created_by, last_used_at, created_at, updated_at
 		FROM service_accounts
 		WHERE company_id = $1
 		ORDER BY created_at DESC
@@ -62,7 +78,7 @@ func (r *serviceAccountRepository) FindByCompanyID(ctx context.Context, companyI
 	var accounts []*domain.ServiceAccount
 	for rows.Next() {
 		var sa domain.ServiceAccount
-		if err := rows.Scan(&sa.ID, &sa.CompanyID, &sa.Name, &sa.Description, &sa.IsActive, &sa.CreatedBy, &sa.LastUsedAt, &sa.CreatedAt, &sa.UpdatedAt); err != nil {
+		if err := rows.Scan(&sa.ID, &sa.CompanyID, &sa.TeamID, &sa.Name, &sa.Description, &sa.IsActive, &sa.CreatedBy, &sa.LastUsedAt, &sa.CreatedAt, &sa.UpdatedAt); err != nil {
 			return nil, err
 		}
 		accounts = append(accounts, &sa)
@@ -71,14 +87,41 @@ func (r *serviceAccountRepository) FindByCompanyID(ctx context.Context, companyI
 }
 
 func (r *serviceAccountRepository) Update(ctx context.Context, sa *domain.ServiceAccount) error {
+	teamID := strings.TrimSpace(sa.TeamID)
+	if teamID == "" {
+		sa.TeamID = ""
+		query := `
+			UPDATE service_accounts
+			SET name = $1, description = $2, is_active = $3, updated_at = $4
+			WHERE id = $5
+		`
+		_, err := r.pool.Exec(ctx, query,
+			sa.Name, sa.Description, sa.IsActive, sa.UpdatedAt, sa.ID)
+		return err
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	team, err := teams.ResolveActive(ctx, tx, sa.CompanyID, teamID, true)
+	if err != nil {
+		return err
+	}
+	sa.TeamID = team.ID
+
 	query := `
 		UPDATE service_accounts
-		SET name = $1, description = $2, is_active = $3, updated_at = $4
-		WHERE id = $5
+		SET name = $1, description = $2, is_active = $3, team_id = $4, updated_at = $5
+		WHERE id = $6
 	`
-	_, err := r.pool.Exec(ctx, query,
-		sa.Name, sa.Description, sa.IsActive, sa.UpdatedAt, sa.ID)
-	return err
+	if _, err := tx.Exec(ctx, query,
+		sa.Name, sa.Description, sa.IsActive, sa.TeamID, sa.UpdatedAt, sa.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *serviceAccountRepository) Delete(ctx context.Context, id string) error {

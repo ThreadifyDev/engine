@@ -12,7 +12,9 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 )
 
 // memoryRulebookStore is an in-memory RulebookStore for testing lifecycle, imports,
@@ -634,4 +636,212 @@ func TestBacktestDefaultsToOwnContractAndSupportsWildcard(t *testing.T) {
 	})
 	require.Equal(t, 200, status)
 	require.Equal(t, "refunds", reader.lastSelector.Contract)
+}
+
+type teamAwareRulebookStore struct {
+	*memoryRulebookStore
+	teamsBySlug map[string]*teams.Team
+}
+
+func (s *teamAwareRulebookStore) ResolveTeam(_ context.Context, _, idOrSlug string) (*teams.Team, error) {
+	if t, ok := s.teamsBySlug[idOrSlug]; ok {
+		return t, nil
+	}
+	return nil, teams.ErrNotFound
+}
+
+func TestSyncRulebookTeamResolution(t *testing.T) {
+	now := time.Now()
+	store := &teamAwareRulebookStore{
+		memoryRulebookStore: newMemoryRulebookStore(),
+		teamsBySlug: map[string]*teams.Team{
+			"payments-team": {ID: "team-pay-id", Slug: "payments-team"},
+			"deleted-team":  {ID: "team-del-id", Slug: "deleted-team", DeletedAt: &now},
+		},
+	}
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
+
+	// 1. Explicit team slug resolves to team ID.
+	status, resp := api.SyncRulebook(context.Background(), "u1", "co", "u1", SyncRulebookRequest{
+		Compiled: paymentsV1,
+		Team:     "payments-team",
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	saved, err := store.GetByNameAndCompany(context.Background(), "payments", "co")
+	require.NoError(t, err)
+	require.Equal(t, "team-pay-id", saved.TeamID)
+
+	// 2. Deleted team slug returns 400.
+	status, _ = api.SyncRulebook(context.Background(), "u1", "co", "u1", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Team:     "deleted-team",
+	})
+	require.Equal(t, 400, status)
+
+	// 3. Unknown team slug returns 404.
+	status, _ = api.SyncRulebook(context.Background(), "u1", "co", "u1", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Team:     "no-such-team",
+	})
+	require.Equal(t, 404, status)
+
+	// 4. Empty req.Team falls back to caller's CtxTeamID from ctx (same-team import succeeds).
+	ctxWithTeam := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-pay-id")
+	ctxWithTeam = context.WithValue(ctxWithTeam, sharedauth.CtxSeesAllTeams, false)
+	status, resp = api.SyncRulebook(ctxWithTeam, "u1", "co", "u1", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	savedRefunds, err := store.GetByNameAndCompany(context.Background(), "refunds", "co")
+	require.NoError(t, err)
+	require.Equal(t, "team-pay-id", savedRefunds.TeamID)
+}
+
+func TestRulebookTeamWriteAndImportEnforcement(t *testing.T) {
+	store := &teamAwareRulebookStore{
+		memoryRulebookStore: newMemoryRulebookStore(),
+		teamsBySlug: map[string]*teams.Team{
+			"team-a": {ID: "team-a-id", Slug: "team-a"},
+			"team-b": {ID: "team-b-id", Slug: "team-b"},
+		},
+	}
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
+	contractSvc := NewContractService(store, nil, zap.NewNop())
+
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-default")
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxSeesAllTeams, true)
+
+	teamACtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-a-id")
+	teamACtx = context.WithValue(teamACtx, sharedauth.CtxSeesAllTeams, false)
+
+	teamBCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-b-id")
+	teamBCtx = context.WithValue(teamBCtx, sharedauth.CtxSeesAllTeams, false)
+
+	// Admin creates "payments" in team-a (published live).
+	status, resp := api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{
+		Compiled: paymentsV1,
+		Publish:  true,
+		Team:     "team-a",
+	})
+	require.Equal(t, 200, status, "%v", resp)
+	payments, err := store.GetByNameAndCompany(context.Background(), "payments", "co")
+	require.NoError(t, err)
+	require.Equal(t, "team-a-id", payments.TeamID)
+
+	// Team B non-admin cannot sync an update to team-a's rulebook.
+	status, _ = api.SyncRulebook(teamBCtx, "u-b", "co", "u-b", SyncRulebookRequest{
+		Compiled: paymentsV2,
+	})
+	require.Equal(t, 403, status)
+
+	// Team B non-admin cannot transition status of team-a's rulebook.
+	status, _ = api.TransitionStatus(teamBCtx, "co", "u-b", "payments", 1, domain.ContractVersionStatusArchived)
+	require.Equal(t, 403, status)
+
+	// Team B non-admin cannot update/delete/delete-version of team-a's contract via ContractService.
+	status, _ = contractSvc.UpdateContract(teamBCtx, payments.ID, "co", "u-b", paymentsV2)
+	require.Equal(t, 403, status)
+	status, _ = contractSvc.DeleteContract(teamBCtx, payments.ID, "co")
+	require.Equal(t, 403, status)
+	status, _ = contractSvc.DeleteContractVersion(teamBCtx, payments.ID, 1, "co")
+	require.Equal(t, 403, status)
+
+	// Team B non-admin cannot create a new rulebook specifying team-a.
+	standaloneJS := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("shipping", [
+  buildRule("check", { on: "ship", check() {} }),
+]);`
+	status, _ = api.SyncRulebook(teamBCtx, "u-b", "co", "u-b", SyncRulebookRequest{
+		Compiled: standaloneJS,
+		Team:     "team-a",
+	})
+	require.Equal(t, 403, status)
+
+	// Team B non-admin cannot import team-a's rulebook (both draft and live publish).
+	status, _ = api.SyncRulebook(teamBCtx, "u-b", "co", "u-b", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Publish:  false,
+	})
+	require.Equal(t, 403, status)
+	status, _ = api.SyncRulebook(teamBCtx, "u-b", "co", "u-b", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Publish:  true,
+	})
+	require.Equal(t, 403, status)
+
+	// Team B non-admin cannot create a code rulebook importing team-a via ContractService.
+	status, _ = contractSvc.CreateContract(teamBCtx, "u-b", "co", "u-b", refundsImportingPayments)
+	require.Equal(t, 403, status)
+
+	// Team A non-admin CAN import team-a's rulebook and update its own rulebook.
+	status, resp = api.SyncRulebook(teamACtx, "u-a", "co", "u-a", SyncRulebookRequest{
+		Compiled: refundsImportingPayments,
+		Publish:  true,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+
+	// Admin CAN update team-a's rulebook.
+	status, resp = api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{
+		Compiled: paymentsV2,
+		Publish:  true,
+	})
+	require.Equal(t, 200, status, "%v", resp)
+
+	// Non-admin with empty callerTeamID fails closed (403) on rulebook creation.
+	noTeamNonAdminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+	status, _ = api.SyncRulebook(noTeamNonAdminCtx, "u-x", "co", "u-x", SyncRulebookRequest{
+		Compiled: standaloneJS,
+	})
+	require.Equal(t, 403, status)
+	status, _ = contractSvc.CreateContract(noTeamNonAdminCtx, "u-x", "co", "u-x", standaloneJS)
+	require.Equal(t, 403, status)
+}
+
+func TestBacktestTransitiveImportAndOverrideTeamChecksAndCohortScope(t *testing.T) {
+	store := &teamAwareRulebookStore{
+		memoryRulebookStore: newMemoryRulebookStore(),
+		teamsBySlug: map[string]*teams.Team{
+			"team-a": {ID: "team-a-id", Slug: "team-a"},
+			"team-b": {ID: "team-b-id", Slug: "team-b"},
+		},
+	}
+	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
+	reader := &memoryBacktestReader{threads: refundsCohort()}
+	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
+
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, true)
+	teamACtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-a-id")
+	teamACtx = context.WithValue(teamACtx, sharedauth.CtxSeesAllTeams, false)
+
+	// Admin publishes secret (team-b) and bridge (team-a, importing secret).
+	secretJS := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("secret_b", [buildRule("r", { on: "take_payment", check() {} })]);`
+	bridgeJS := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("bridge_a", [buildRule("r", { on: "take_payment", check() {} })], { imports: ["secret_b"] });`
+	candJS := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("cand_a", [buildRule("r", { on: "take_payment", check() {} })], { imports: ["bridge_a"] });`
+
+	st, resp := api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{Compiled: secretJS, Publish: true, Team: "team-b"})
+	require.Equal(t, 200, st, "%v", resp)
+	st, resp = api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{Compiled: bridgeJS, Publish: true, Team: "team-a"})
+	require.Equal(t, 200, st, "%v", resp)
+
+	// 1. Transitive import of team-b's rulebook via team-a's bridge_a must return 403.
+	st, _ = api.BacktestRulebook(teamACtx, "co", BacktestRulebookRequest{Compiled: candJS})
+	require.Equal(t, 403, st)
+
+	// 2. Local override of bridge_a that still transitively imports team-b's secret_b must return 403.
+	st, _ = api.BacktestRulebook(teamACtx, "co", BacktestRulebookRequest{
+		Compiled:  candJS,
+		Overrides: map[string]BacktestOverride{"bridge_a": {Compiled: bridgeJS}},
+	})
+	require.Equal(t, 403, st)
+
+	// 3. loadCohort (GeneratePaths / GenerateDraft) must reject another team's sel.Contract with 403.
+	st, _ = api.GeneratePaths(teamACtx, "co", GeneratePathsRequest{
+		Selectors: postgres.BacktestThreadSelector{Contract: "secret_b"},
+	})
+	require.Equal(t, 403, st)
 }

@@ -1,10 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import type { EntityProfileType, MetricsTemplateResponse } from '~/lib/api';
-import { Database, Plus, Edit2, Trash2, ArrowRight, Settings, Copy } from 'lucide-react';
+import { Database, Plus, Edit2, Trash2, ArrowRight, ArrowRightLeft, Settings, Copy } from 'lucide-react';
 import { api } from '~/lib/api';
+import { formatTeamError } from '~/lib/team-errors';
 import { ProfileTypeModal } from './ProfileTypeModal';
-import { usePermissions } from '~/components/SessionProvider';
+import { MoveToTeamModal } from '~/components/MoveToTeamModal';
+import { useSession } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
+import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
 
 interface ProfileTypesTabProps {
   profileTypes: EntityProfileType[];
@@ -15,11 +19,16 @@ interface ProfileTypesTabProps {
 
 export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefresh }: ProfileTypesTabProps) {
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const { user, can } = useSession();
   const canCreate = can('entity_profile_type.create');
   const canUpdate = can('entity_profile_type.update');
   const canDelete = can('entity_profile_type.delete');
   const canReadTemplates = can('metrics_template.read');
+  const canAssignTeam = can('team.assign');
+  const { activeTeams, teamById, isLoading: teamsLoading, invalidate: invalidateTeams } = useTeams({
+    includeDeleted: false,
+    enabled: can('team.read') || canAssignTeam,
+  });
   const [metricsTemplates, setMetricsTemplates] = useState<MetricsTemplateResponse[]>([]);
 
   useEffect(() => {
@@ -37,6 +46,14 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
   const [deleteData, setDeleteData] = useState<EntityProfileType | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [moveData, setMoveData] = useState<EntityProfileType | null>(null);
+
+  const handleMove = async (targetTeamId: string) => {
+    if (!moveData) return;
+    await api.moveEntityProfileTypeTeam(moveData.id || moveData.slug, targetTeamId);
+    await Promise.all([onRefresh(), invalidateTeams()]);
+  };
+
   const handleDelete = async () => {
     if (!deleteData) return;
     setDeleteError(null);
@@ -44,9 +61,9 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
       setIsDeleting(true);
       await api.archiveEntityProfileType(deleteData.slug);
       setDeleteData(null);
-      await onRefresh();
-    } catch (err: any) {
-      setDeleteError(err.message || 'Failed to archive profile type');
+      await Promise.all([onRefresh(), invalidateTeams()]);
+    } catch (err) {
+      setDeleteError(formatTeamError(err, 'Failed to archive profile type'));
     } finally {
       setIsDeleting(false);
     }
@@ -126,14 +143,34 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
-            {profileTypes.map((pt) => (
+            {profileTypes.map((pt) => {
+              const ptTeam = pt.team ?? resolveTeamRef(pt.team_id, teamById, user);
+              return (
               <div 
                 key={pt.id} 
                 className="press group flex min-w-0 flex-col rounded-xl border-2 border-ink bg-white p-5 shadow-sm"
               >
-                <div className="flex justify-between items-start mb-3">
-                  <h3 className="min-w-0 break-words text-base font-semibold text-stone-900">{pt.name}</h3>
+                <div className="flex justify-between items-start gap-2 mb-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="min-w-0 break-words text-base font-semibold text-stone-900">{pt.name}</h3>
+                    {ptTeam && (
+                      <div className="mt-1">
+                        <TeamChip team={ptTeam} compact />
+                      </div>
+                    )}
+                  </div>
                   <div className="flex shrink-0 gap-1">
+                    {canAssignTeam && (
+                      <button
+                        type="button"
+                        title="Move to team"
+                        aria-label={`Move ${pt.name} to team`}
+                        onClick={() => setMoveData(pt)}
+                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     {canCreate && (
                       <button
                         title="Duplicate"
@@ -210,7 +247,8 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -238,6 +276,19 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
         metricsTemplates={metricsTemplates}
         onRefresh={onRefresh}
         persistedTypes={persistedTypes}
+      />
+
+      {/* Move to Team Modal */}
+      <MoveToTeamModal
+        open={Boolean(moveData) && canAssignTeam}
+        onClose={() => setMoveData(null)}
+        resourceName={moveData?.name ?? ''}
+        resourceLabel="profile type"
+        submitLabel="Move profile type"
+        currentTeamId={moveData?.team_id || moveData?.team?.id}
+        teams={activeTeams}
+        teamsLoading={teamsLoading}
+        onConfirm={handleMove}
       />
 
       {/* Delete/Archive Confirmation Modal */}

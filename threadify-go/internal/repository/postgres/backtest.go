@@ -60,6 +60,7 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 	}
 
 	b := newThreadQueryBuilder("t.company_id = $1", companyID)
+	b.addTeamScope(ctx)
 	if sel.Contract != "" {
 		b.addOptionalFilter("t.contract_name = $%d", &sel.Contract)
 	}

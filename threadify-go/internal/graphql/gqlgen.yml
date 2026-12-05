@@ -25,6 +25,16 @@ autobind:
 
 # Explicit model mappings
 models:
+  Team:
+    fields:
+      members:
+        resolver: true
+      serviceAccounts:
+        resolver: true
+      rulebooks:
+        resolver: true
+      profileTypes:
+        resolver: true
   EntityProfile:
     fields:
       computedMetrics:

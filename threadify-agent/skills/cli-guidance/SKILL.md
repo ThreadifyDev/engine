@@ -1,6 +1,6 @@
 ---
 name: cli-guidance
-description: Give accurate Threadify CLI installation, sign-in, contract, profile, thread, ingestion-rule, and scripting commands on request.
+description: Give accurate Threadify CLI installation, sign-in, team, contract, profile, thread, ingestion-rule, and scripting commands on request.
 ---
 
 # Threadify CLI guidance
@@ -17,8 +17,11 @@ load `references/commands.md` for a bundled command summary. Give the smallest
 copyable command sequence for the requested task. Call `get_engine_settings`
 for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` is a separate client binary from the
-`threadify` Engine server. The CLI manages contracts, profiles, threads, and
-ingestion rules; use an SDK or OTEL to record runtime events.
+`threadify` Engine server. The CLI manages rulebooks/contracts, teams, profiles,
+threads, and ingestion rules; use an SDK or OTEL to record runtime events.
+Use `threadify teams list` to list active workspace teams (and slugs). When
+syncing a new rulebook, non-admins sync into their own team; admins default to
+the `Default` team or can pass `threadify rule sync <file> --team <slug>`.
 
 Never request or expose API keys. Prefer managed `threadify login` for
 interactive use and `THREADIFY_API_KEY` for automation. Do not claim a command

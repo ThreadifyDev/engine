@@ -349,6 +349,7 @@ func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *
 	inf.threadMirror = postgres.NewThreadMirrorStore()
 	inf.liveNotifier = postgres.NewLiveNotifier(db.Pool, logger)
 	inf.liveNotifier.SetInvalidator(inf.threadMirror.MarkDirty, inf.threadMirror.MarkAllDirty)
+	inf.liveNotifier.SetEvictor(inf.threadMirror.Evict)
 
 	embedded, err := broker.Start(ctx, broker.Options{
 		Mode: cfg.NATS.Mode, StoreDir: cfg.NATS.StoreDir,
@@ -676,6 +677,8 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	mountContractRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
+	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)
+	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, repos.metrics, svcs.rbacLoader, logger)
 	v1.POST("/entity-profile-types", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.create"),
 		handlers.CreateProfileType(repos.entityProfileType))
@@ -788,22 +791,7 @@ func shutdownGuard(shuttingDown *atomic.Bool) gin.HandlerFunc {
 
 func graphqlMiddleware(h *handler.Server, browser *sharedauth.BrowserService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx := c.Request.Context()
-		for _, key := range []any{
-			sharedauth.CtxUserID,
-			sharedauth.CtxCompanyID,
-			sharedauth.CtxRoles,
-			sharedauth.CtxAuthUserID,
-			sharedauth.CtxEmail,
-			sharedauth.CtxAuthSub,
-			sharedauth.CtxClaims,
-			sharedauth.CtxOAuthAccess,
-			sharedauth.CtxSessionAuth,
-		} {
-			if v, ok := c.Get(key.(string)); ok {
-				ctx = context.WithValue(ctx, key, v)
-			}
-		}
+		ctx := sharedauth.ContextFromGin(c)
 		if browser != nil {
 			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(c.Request))
 		}

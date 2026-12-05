@@ -4,7 +4,7 @@ import type { ProfileView } from '~/components/profiles/view/profile-view';
 import { getConfig } from '../config.client';
 
 import { browserHeaders, csrfToken, purgeLegacyToken } from './browser-session';
-import { graphqlClient } from './graphql';
+import { graphqlClient, type TeamRef } from './graphql';
 
 // Patterns that indicate internal error details which should not reach users.
 const INTERNAL_ERROR_PATTERNS = [
@@ -63,6 +63,8 @@ export interface User {
   roles?: string[];
   permissions?: string[];
   principal_type?: 'user' | 'service_account';
+  team_id?: string;
+  team?: { id: string; name: string; slug: string; is_default: boolean };
 }
 
 export interface CreditAccountDTO {
@@ -401,12 +403,30 @@ class ApiClient {
     return graphqlClient.readDocument('query EngineUsers { engineUsers }', 'engineUsers');
   }
 
-  async inviteEngineUser(data: { email: string; full_name: string; role: string }): Promise<{ user: EngineUser; created: boolean; login_url: string }> {
+  async inviteEngineUser(
+    data:
+      | { email: string; full_name: string; roles: string[]; team_id?: string }
+      | { email: string; full_name: string; role: string; team_id?: string },
+  ): Promise<{ user: EngineUser; created: boolean; login_url: string }> {
     return this.request('/users', { method: 'POST', body: JSON.stringify(data) });
   }
 
-  async updateEngineUser(id: string, data: { full_name?: string; role?: string; status?: EngineUser['status'] }): Promise<{ user: EngineUser }> {
+  async updateEngineUser(
+    id: string,
+    data: { full_name?: string; roles?: string[]; role?: string; status?: EngineUser['status'] },
+  ): Promise<{ user: EngineUser }> {
     return this.request(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) });
+  }
+
+  async deleteThreads(body: DeleteThreadsRequest): Promise<DeleteThreadsResponse> {
+    return this.post('/threads/delete', body);
+  }
+
+  async endThread(
+    threadId: string,
+    body?: { status?: 'cancelled' | 'completed'; reason?: string },
+  ): Promise<{ threadId: string; status: string }> {
+    return this.post(`/threads/${encodeURIComponent(threadId)}/end`, body ?? {});
   }
 
   async deleteContract(id: string): Promise<any> {
@@ -416,7 +436,7 @@ class ApiClient {
   }
 
   /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
-  async syncRulebook(body: { source: string; compiled: string; origin: string }): Promise<unknown> {
+  async syncRulebook(body: { source: string; compiled: string; origin: string; team?: string }): Promise<unknown> {
     return this.request('/rulebooks/sync', { method: 'POST', body: JSON.stringify(body) });
   }
 
@@ -429,7 +449,7 @@ class ApiClient {
   }
 
   // Service Account Management
-  async createServiceAccount(data: { name: string; description?: string; role: string }): Promise<any> {
+  async createServiceAccount(data: { name: string; description?: string; role: string; team_id?: string }): Promise<any> {
     return this.request('/service-accounts', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -440,11 +460,17 @@ class ApiClient {
     return graphqlClient.readDocument('query ServiceAccounts { serviceAccounts }', 'serviceAccounts');
   }
 
-  async updateServiceAccount(id: string, data: { name?: string; description?: string; is_active?: boolean }): Promise<any> {
+  async updateServiceAccount(id: string, data: { name?: string; description?: string; is_active?: boolean; team_id?: string }): Promise<any> {
     const {service_accounts: accounts = []} = await this.listServiceAccounts();
     const current = accounts.find((account: { id: string }) => account.id === id);
     if (!current) throw new Error('Service account not found');
-    const updated = {name: current.name, description: current.description || '', is_active: current.is_active, ...data};
+    const updated = {
+      name: current.name,
+      description: current.description || '',
+      is_active: current.is_active,
+      ...(current.team_id ? { team_id: current.team_id } : {}),
+      ...data,
+    };
 
     return this.request(`/service-accounts/${id}`, {
       method: 'PUT',
@@ -484,6 +510,7 @@ class ApiClient {
     service_account_id?: string;
     create_service_account?: boolean;
     service_account_role?: string;
+    team_id?: string;
   }): Promise<{
     key: string;
     key_prefix: string;
@@ -583,6 +610,53 @@ class ApiClient {
     return this.delete(`/entity-profile-types/${encodeURIComponent(slug)}`);
   }
 
+  // --- Teams Management ---
+  async createTeam(data: { name: string; slug?: string; description?: string }): Promise<TeamRecord> {
+    return this.request('/teams', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  async updateTeam(id: string, data: { name: string; slug?: string; description?: string }): Promise<TeamRecord> {
+    return this.request(`/teams/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) });
+  }
+
+  async deleteTeam(id: string, moveTo?: string): Promise<{ deleted: boolean }> {
+    return this.request(`/teams/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(moveTo ? { moveTo } : {}),
+    });
+  }
+
+  async moveUserTeam(userId: string, teamId: string): Promise<{ updated: boolean }> {
+    return this.request(`/users/${encodeURIComponent(userId)}/team`, {
+      method: 'PUT',
+      body: JSON.stringify({ teamId }),
+    });
+  }
+
+  async moveRulebookTeam(name: string, teamId: string, moveThreads = false): Promise<{ updated: boolean }> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/team`, {
+      method: 'PUT',
+      body: JSON.stringify({ teamId, moveThreads }),
+    });
+  }
+
+  async moveEntityProfileTypeTeam(idOrSlug: string, teamId: string): Promise<{ updated: boolean }> {
+    return this.request(`/entity-profile-types/${encodeURIComponent(idOrSlug)}/team`, {
+      method: 'PUT',
+      body: JSON.stringify({ teamId }),
+    });
+  }
+
+  async createThreadInvite(
+    threadId: string,
+    data: { role?: string; accessLevel?: 'participant' | 'observer' | 'external'; expiresIn?: string },
+  ): Promise<ThreadInviteResponse> {
+    return this.request(`/threads/${encodeURIComponent(threadId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
   async listMetricsTemplates(): Promise<{ data: MetricsTemplateResponse[] }> {
     return graphqlClient.readDocument('query MetricsTemplates { metricsTemplates }', 'metricsTemplates');
   }
@@ -620,7 +694,28 @@ export interface EntityProfileTypeDeclaration {
   name: string;
   type: string[];
   description?: string;
+  team_id?: string;
   metrics: EntityTypeMetric[];
+}
+
+export interface TeamRecord {
+  id: string;
+  company_id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  is_default: boolean;
+  deleted_at?: string | null;
+}
+
+export interface ThreadInviteResponse {
+  action: string;
+  status: string;
+  threadToken: string;
+  role: string;
+  accessLevel: string;
+  expiresAt: number;
+  message: string;
 }
 
 export interface ApplyEntityProfileTypeResponse {
@@ -646,6 +741,8 @@ export interface EntityProfileType {
   slug: string;
   type: string[];
   description: string;
+  team_id?: string;
+  team?: TeamRef;
   created_at: string;
   updated_at: string;
   metrics?: EntityTypeMetric[];
@@ -782,6 +879,39 @@ export interface EngineUser {
   full_name: string;
   status: 'invited' | 'active' | 'suspended' | 'archived';
   roles: string[];
+  team_id?: string;
+}
+
+export interface DeleteThreadsFilter {
+  actor?: string;
+  contractName?: string;
+  contractVersion?: number;
+  status?: string;
+  tags?: string[];
+  refs?: Record<string, string>;
+  refKey?: string;
+  refValue?: string;
+  startedAfter?: string;
+  startedBefore?: string;
+  completedAfter?: string;
+  completedBefore?: string;
+  team?: string;
+}
+
+export interface DeleteThreadsRequest {
+  ids?: string[];
+  filter?: DeleteThreadsFilter;
+  includeRunning?: boolean;
+  dryRun?: boolean;
+}
+
+export interface DeleteThreadsResponse {
+  matched: number;
+  running?: number;
+  deleted: number;
+  deletedRunning: number;
+  skippedRunning: number;
+  remaining: number;
 }
 
 export interface IngestionRules {

@@ -1,19 +1,30 @@
 import { TabBar } from '~/components/TabBar';
-import { useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, type ThreadInviteResponse } from '~/lib/api';
 import { graphqlClient, type Thread, type StepStateInfo, type ThreadNotification } from '~/lib/graphql';
+import { formatTeamError } from '~/lib/team-errors';
 import { getConfig } from '~/config.client';
+import { usePermissions } from '~/components/SessionProvider';
 
 import {
   AlertTriangle,
+  Check,
   ChevronRight,
+  Copy,
+  Loader2,
+  StopCircle,
+  Trash2,
+  UserPlus,
   Users,
+  X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import AppLayout from '~/components/AppLayout';
 import GanttTimelineView from '~/components/GanttTimelineView';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
+import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
 import { StepDetailContent } from '~/components/thread/StepDetailContent';
 import { ValidationResultsView } from '~/components/thread/ValidationResultsView';
 import { ParticipantsView } from '~/components/thread/ParticipantsView';
@@ -27,8 +38,26 @@ type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' 
 
 export default function ThreadDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { can } = usePermissions();
   const queryClient = useQueryClient();
   const [liveConnected, setLiveConnected] = useState(false);
+  const [threadDeleted, setThreadDeleted] = useState(false);
+  const [showEndModal, setShowEndModal] = useState(false);
+  const [endStatus, setEndStatus] = useState<'cancelled' | 'completed'>('cancelled');
+  const [endReason, setEndReason] = useState('');
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState<string | null>(null);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteRole, setInviteRole] = useState('');
+  const [inviteAccessLevel, setInviteAccessLevel] = useState<'participant' | 'observer' | 'external'>('participant');
+  const [inviteExpiresIn, setInviteExpiresIn] = useState<'1h' | '24h' | '72h' | '7d'>('24h');
+  const [inviting, setInviting] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteResult, setInviteResult] = useState<ThreadInviteResponse | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
+  const [inviteCopyError, setInviteCopyError] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('timeline');
   const [sidebarView, setSidebarView] = useState<SidebarView>(null);
   const [selectedStep, setSelectedStep] = useState<StepStateInfo | null>(null);
@@ -40,17 +69,24 @@ export default function ThreadDetailPage() {
   const [selectedStepForViolations, setSelectedStepForViolations] = useState<StepStateInfo | null>(null);
   const [selectedSubSteps, setSelectedSubSteps] = useState<{subSteps: any[], stepName: string, stepStartedAt?: string} | null>(null);
   const [selectedService, setSelectedService] = useState<string | null>(null);
-  
+
+  useEffect(() => {
+    setThreadDeleted(false);
+    setShowEndModal(false);
+    setShowDeleteModal(false);
+    setShowInviteModal(false);
+  }, [id]);
+
   const { data: thread, isLoading, error, isRefetching } = useQuery({
     queryKey: ['thread', id],
     queryFn: () => graphqlClient.getThread(id!),
-    enabled: !!id,
+    enabled: !!id && !threadDeleted,
     staleTime: 0,
     refetchOnMount: true,
     refetchOnWindowFocus: false,
   });
 
-  const isLive = thread?.status === 'active';
+  const isLive = thread?.status === 'active' && !threadDeleted;
   useEffect(() => {
     if (!id || !isLive) return;
     let source: EventSource | null = null;
@@ -117,6 +153,14 @@ export default function ThreadDetailPage() {
     const onUpdate = (event: Event) => {
       try {
         const update = JSON.parse((event as MessageEvent).data) as { type?: string; stepName?: string; idempotencyKey?: string };
+        if (update.type === 'thread.deleted') {
+          setThreadDeleted(true);
+          setShowEndModal(false);
+          setShowDeleteModal(false);
+          setShowInviteModal(false);
+          disconnect();
+          return;
+        }
         if (update.type === 'state.step' && update.stepName && update.idempotencyKey !== undefined) {
           refreshHistory = true;
           if (reconcileTimer === undefined) {
@@ -231,6 +275,30 @@ export default function ThreadDetailPage() {
     refetchOnWindowFocus: true,
   });
 
+  if (threadDeleted) {
+    return (
+      <AppLayout>
+        <div className="min-h-screen w-full bg-gray-50 p-4 sm:p-6 lg:p-8">
+          <div className="mx-auto mt-12 max-w-lg rounded-2xl border-[3px] border-ink bg-white p-8 text-center shadow-md">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-red-100 text-red-700 shadow-sm">
+              <Trash2 className="h-6 w-6" />
+            </div>
+            <h1 className="font-display text-2xl text-ink">This thread was deleted</h1>
+            <p className="mt-2 text-sm text-stone-600">
+              This thread has been permanently deleted and is no longer available.
+            </p>
+            <Link
+              to="/u/threads"
+              className="mt-6 inline-flex items-center justify-center rounded-lg border-[2.5px] border-ink bg-pitch px-5 py-2.5 text-sm font-extrabold text-ink shadow-sm press"
+            >
+              Back to Threads
+            </Link>
+          </div>
+        </div>
+      </AppLayout>
+    );
+  }
+
   if (isLoading) {
     return (
       <div role="status" className="flex items-center justify-center min-h-screen bg-cream">
@@ -258,11 +326,91 @@ export default function ThreadDetailPage() {
     );
   }
 
+  const handleOpenEndModal = () => {
+    setEndStatus('cancelled');
+    setEndReason('');
+    setEndError(null);
+    setShowEndModal(true);
+  };
+
+  const handleEndThread = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!thread) return;
+    setEnding(true);
+    setEndError(null);
+    try {
+      await api.endThread(thread.id, {
+        status: endStatus,
+        ...(endReason.trim() ? { reason: endReason.trim() } : {}),
+      });
+      setShowEndModal(false);
+      await queryClient.invalidateQueries({ queryKey: ['thread', id] });
+    } catch (err) {
+      setEndError(err instanceof Error ? err.message : 'Failed to end thread');
+    } finally {
+      setEnding(false);
+    }
+  };
+
+  const handleOpenInviteModal = () => {
+    setInviteRole('');
+    setInviteAccessLevel('participant');
+    setInviteExpiresIn('24h');
+    setInviteError(null);
+    setInviteResult(null);
+    setInviteCopied(false);
+    setInviteCopyError(false);
+    setShowInviteModal(true);
+  };
+
+  const handleCreateInvite = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!thread) return;
+    setInviting(true);
+    setInviteError(null);
+    try {
+      const res = await api.createThreadInvite(thread.id, {
+        ...(inviteRole.trim() ? { role: inviteRole.trim() } : {}),
+        accessLevel: inviteAccessLevel,
+        expiresIn: inviteExpiresIn,
+      });
+      setInviteResult(res);
+      setInviteCopied(false);
+      setInviteCopyError(false);
+    } catch (err) {
+      setInviteError(formatTeamError(err, 'Failed to create invite token'));
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleCopyInviteToken = async () => {
+    if (!inviteResult?.threadToken) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(inviteResult.threadToken);
+      setInviteCopyError(false);
+      setInviteCopied(true);
+      window.setTimeout(() => setInviteCopied(false), 2000);
+    } catch {
+      setInviteCopied(false);
+      setInviteCopyError(true);
+    }
+  };
+
   return (
     <AppLayout>
       <div className="min-h-screen min-w-0 w-full overflow-x-hidden bg-gray-50 p-4 sm:p-6 lg:p-8">
         <div className="max-w-7xl mx-auto">
-          <ThreadHeader thread={thread} liveConnected={liveConnected} isRefetching={isRefetching} />
+          <ThreadHeader
+            thread={thread}
+            liveConnected={liveConnected}
+            isRefetching={isRefetching}
+            onEndThread={handleOpenEndModal}
+            onDeleteThread={() => setShowDeleteModal(true)}
+          />
           
           {/* Tabs */}
           <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -318,6 +466,16 @@ export default function ThreadDetailPage() {
                 <Users className="w-4 h-4" />
                 Participants
               </button>
+              {thread.status === 'active' && can('thread.write') && (
+                <button
+                  type="button"
+                  onClick={handleOpenInviteModal}
+                  className="min-w-0 flex-1 justify-center px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Invite a team / party
+                </button>
+              )}
             </div>
           </div>
           
@@ -575,6 +733,340 @@ export default function ThreadDetailPage() {
             onBack={() => setSelectedSubSteps(null)}
           />
         )}
+
+        {/* End Thread Confirmation Dialog */}
+        {showEndModal && thread.status === 'active' && can('thread.end') && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="End active thread"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !ending) setShowEndModal(false);
+            }}
+          >
+            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-amber-200 text-ink">
+                    <StopCircle className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-semibold tracking-tight text-stone-900">End thread</h2>
+                    <p className="text-xs text-stone-500">
+                      Mark this active thread as finished.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={ending}
+                  onClick={() => setShowEndModal(false)}
+                  aria-label="Close end thread dialog"
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleEndThread} className="space-y-4">
+                <div>
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Final status
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['cancelled', 'completed'] as const).map((statusOption) => (
+                      <label
+                        key={statusOption}
+                        className={`flex cursor-pointer items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold capitalize transition ${
+                          endStatus === statusOption
+                            ? 'border-ink bg-amber-100 text-ink shadow-sm'
+                            : 'border-ink/25 bg-white text-stone-700 hover:border-ink'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="endThreadStatus"
+                          value={statusOption}
+                          checked={endStatus === statusOption}
+                          disabled={ending}
+                          onChange={() => setEndStatus(statusOption)}
+                          className="h-4 w-4 accent-ink"
+                        />
+                        {statusOption}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="end-thread-reason" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                    Reason (optional)
+                  </label>
+                  <textarea
+                    id="end-thread-reason"
+                    rows={3}
+                    maxLength={500}
+                    value={endReason}
+                    disabled={ending}
+                    onChange={(e) => setEndReason(e.target.value)}
+                    placeholder="Optional reason for ending this thread..."
+                    className="mt-2 block w-full resize-none rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100"
+                  />
+                </div>
+
+                {endError && (
+                  <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
+                    {endError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-3 border-t border-stone-100 pt-4">
+                  <button
+                    type="button"
+                    disabled={ending}
+                    onClick={() => setShowEndModal(false)}
+                    className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 disabled:opacity-50 press"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={ending}
+                    className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-amber-200 px-4 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-amber-300 disabled:opacity-50 press"
+                  >
+                    {ending ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Ending…
+                      </>
+                    ) : (
+                      'End thread'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Invite a team / party Modal */}
+        {showInviteModal && thread.status === 'active' && can('thread.write') && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Invite a team or party"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !inviting) setShowInviteModal(false);
+            }}
+          >
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint/40 text-ink">
+                    <UserPlus className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-semibold tracking-tight text-stone-900">Invite a team / party</h2>
+                    <p className="text-xs text-stone-500">
+                      Generate a signed token for another team or service to join this thread.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={inviting}
+                  onClick={() => setShowInviteModal(false)}
+                  aria-label="Close invite dialog"
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {inviteResult ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl border-2 border-ink bg-mint/40 p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-stone-700">
+                        Thread invite token
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyInviteToken()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press"
+                      >
+                        {inviteCopied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                        {inviteCopied ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <code className="block max-h-28 overflow-y-auto break-all rounded-lg border border-ink/25 bg-white px-3 py-2 font-mono text-xs text-stone-900 select-all">
+                      {inviteResult.threadToken}
+                    </code>
+                    {inviteCopyError && (
+                      <p role="alert" className="mt-2 text-xs font-medium text-amber-900">
+                        Could not copy automatically. Select the token above and copy it manually.
+                      </p>
+                    )}
+                    {inviteResult.expiresAt > 0 && (
+                      <p className="mt-2 text-xs text-stone-600">
+                        Expires {new Date(inviteResult.expiresAt * 1000).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border-2 border-ink bg-stone-50 p-3 text-xs leading-5 text-stone-700 space-y-1.5">
+                    <p className="font-semibold text-stone-900">How to join with this token</p>
+                    <p>
+                      <span className="font-semibold text-stone-900">JS / TS:</span>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">
+                        await connection.join(token)
+                      </code>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-stone-900">Python:</span>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">
+                        await connection.join(token=token)
+                      </code>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-stone-900">Go:</span>{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">
+                        conn.Join(ctx, threadify.WithJoinToken(token))
+                      </code>
+                    </p>
+                    <p>
+                      <span className="font-semibold text-stone-900">OpenTelemetry:</span> set span attribute{' '}
+                      <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">
+                        threadify.thread_token
+                      </code>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-3 border-t border-stone-100 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInviteResult(null);
+                        setInviteError(null);
+                        setInviteCopied(false);
+                        setInviteCopyError(false);
+                      }}
+                      className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 press"
+                    >
+                      Create another
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowInviteModal(false)}
+                      className="rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm press"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleCreateInvite} className="space-y-4">
+                  <div>
+                    <label htmlFor="invite-role" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                      Role
+                    </label>
+                    <input
+                      id="invite-role"
+                      type="text"
+                      maxLength={100}
+                      value={inviteRole}
+                      disabled={inviting}
+                      onChange={(e) => setInviteRole(e.target.value)}
+                      placeholder="e.g. reviewer, support"
+                      className="mt-2 block w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="invite-access-level" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                      Access level
+                    </label>
+                    <select
+                      id="invite-access-level"
+                      value={inviteAccessLevel}
+                      disabled={inviting}
+                      onChange={(e) => setInviteAccessLevel(e.target.value as 'participant' | 'observer' | 'external')}
+                      className="mt-2 block w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100"
+                    >
+                      <option value="participant">Participant</option>
+                      <option value="observer">Observer</option>
+                      <option value="external">External</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="invite-expires-in" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                      Expires in
+                    </label>
+                    <select
+                      id="invite-expires-in"
+                      value={inviteExpiresIn}
+                      disabled={inviting}
+                      onChange={(e) => setInviteExpiresIn(e.target.value as '1h' | '24h' | '72h' | '7d')}
+                      className="mt-2 block w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100"
+                    >
+                      <option value="1h">1h</option>
+                      <option value="24h">24h</option>
+                      <option value="72h">72h</option>
+                      <option value="7d">7d</option>
+                    </select>
+                  </div>
+
+                  {inviteError && (
+                    <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
+                      {inviteError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap justify-end gap-3 border-t border-stone-100 pt-4">
+                    <button
+                      type="button"
+                      disabled={inviting}
+                      onClick={() => setShowInviteModal(false)}
+                      className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 disabled:opacity-50 press"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={inviting}
+                      className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50 press"
+                    >
+                      {inviting ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Creating…
+                        </>
+                      ) : (
+                        'Create invite token'
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
+        <DeleteThreadsModal
+          open={showDeleteModal}
+          onClose={() => setShowDeleteModal(false)}
+          mode="ids"
+          ids={[thread.id]}
+          defaultIncludeRunning={thread.status === 'active'}
+          onDeleted={() => {
+            setShowDeleteModal(false);
+            queryClient.removeQueries({ queryKey: ['thread', id] });
+            navigate('/u/threads');
+          }}
+        />
       </div>
     </AppLayout>
   );

@@ -11,12 +11,14 @@ type CreateServiceAccountRequest struct {
 	Name        string  `json:"name" binding:"required"`
 	Description *string `json:"description"`
 	Role        string  `json:"role" binding:"required"`
+	TeamID      string  `json:"team_id,omitempty"`
 }
 
 type UpdateServiceAccountRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	IsActive    bool   `json:"is_active"`
+	TeamID      string `json:"team_id,omitempty"`
 
 	hasName        bool
 	hasDescription bool
@@ -62,6 +64,7 @@ func (r UpdateServiceAccountRequest) Validate() error {
 type ServiceAccount struct {
 	ID          string     `json:"id"`
 	CompanyID   string     `json:"company_id"`
+	TeamID      string     `json:"team_id,omitempty"`
 	Name        string     `json:"name"`
 	Description *string    `json:"description"`
 	IsActive    bool       `json:"is_active"`

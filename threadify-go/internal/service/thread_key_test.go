@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
+	shderrors "threadify-go/shared/errors"
 )
 
 func TestThreadKeyCreationAndContractResume(t *testing.T) {
@@ -184,7 +186,7 @@ func TestThreadKeyValidationAndCanonicalPrecedence(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, r.PartialSuccess)
 	require.Equal(t, "canonical", writer.starts[0].Refs["threadify.thread_key"])
-	require.Equal(t, correlatedThreadID("company", threadKeyCorrelationID("canonical")), writer.starts[0].ThreadID)
+	require.Equal(t, correlatedThreadID("company", "", true, threadKeyCorrelationID("canonical")), writer.starts[0].ThreadID)
 }
 
 func TestThreadKeyCompletionWaitsForEveryTraceInBatch(t *testing.T) {
@@ -249,4 +251,119 @@ func TestTraceOnlyRecoveryPreservesDurableLifecycle(t *testing.T) {
 			require.Len(t, writer.starts, 1, "durable threads must never be recreated")
 		})
 	}
+}
+
+func TestHandleJoinThreadPlainThreadIDAcrossTeamsReturnsInviteRequired(t *testing.T) {
+	thread := &domain.Thread{
+		ID:        "thread-team-a",
+		CompanyID: "co-1",
+		OwnerID:   "sa-a1",
+		Status:    domain.ThreadStatusActive,
+	}
+	svc, _ := newTeamTestThreadService(t, thread, map[string]map[string]bool{
+		"thread-team-a": {"team-a": true},
+	})
+
+	// Cross-team plain threadId join MUST fail with ErrInviteRequired.
+	_, err := svc.HandleJoinThread(withTeamCtx("team-b", false), &domain.JoinThreadCmd{
+		Action:   ActionJoinThread,
+		ThreadID: "thread-team-a",
+		Role:     "reviewer",
+	}, "sa-b1", "co-1")
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrInviteRequired))
+
+	// Same-team plain threadId join succeeds.
+	resp, err := svc.HandleJoinThread(withTeamCtx("team-a", false), &domain.JoinThreadCmd{
+		Action:   ActionJoinThread,
+		ThreadID: "thread-team-a",
+		Role:     "reviewer",
+	}, "sa-a2", "co-1")
+	require.NoError(t, err)
+	require.Equal(t, "thread-team-a", resp.ThreadID)
+	require.Equal(t, domain.AccessLevelParticipant, resp.AccessLevel)
+
+	// Cross-team join WITH invite token succeeds.
+	invite, err := svc.HandleInviteParty(withTeamCtx("team-a", false), &domain.InvitePartyCmd{
+		Action:      ActionInviteParty,
+		ThreadID:    "thread-team-a",
+		Role:        "partner",
+		AccessLevel: domain.AccessLevelParticipant,
+		ExpiresIn:   "1h",
+	}, "sa-a1", "co-1", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, invite.ThreadToken)
+
+	joined, err := svc.HandleJoinThread(withTeamCtx("team-b", false), &domain.JoinThreadCmd{
+		Action:      ActionJoinThread,
+		ThreadToken: invite.ThreadToken,
+	}, "sa-b1", "co-1")
+	require.NoError(t, err)
+	require.Equal(t, "thread-team-a", joined.ThreadID)
+}
+
+func TestHandleInvitePartyEnforcesCallerTeamMembership(t *testing.T) {
+	thread := &domain.Thread{
+		ID:        "thread-team-a",
+		CompanyID: "co-1",
+		OwnerID:   "sa-a1",
+		Status:    domain.ThreadStatusActive,
+	}
+	svc, _ := newTeamTestThreadService(t, thread, map[string]map[string]bool{
+		"thread-team-a": {"team-a": true},
+	})
+
+	// Owner moved to Team B (not on thread_teams) cannot mint invite for Team A's thread.
+	_, err := svc.HandleInviteParty(withTeamCtx("team-b", false), &domain.InvitePartyCmd{
+		Action:      ActionInviteParty,
+		ThreadID:    "thread-team-a",
+		Role:        "partner",
+		AccessLevel: domain.AccessLevelParticipant,
+		ExpiresIn:   "1h",
+	}, "sa-a1", "co-1", nil)
+	require.ErrorIs(t, err, shderrors.ErrAccessDenied)
+}
+
+func TestJoinThreadForIngestionAndSDKStartInviteRequiredCode(t *testing.T) {
+	thread := &domain.Thread{
+		ID:        "thread-team-a",
+		CompanyID: "co-1",
+		OwnerID:   "sa-a1",
+		Status:    domain.ThreadStatusActive,
+	}
+	svc, _ := newTeamTestThreadService(t, thread, map[string]map[string]bool{
+		"thread-team-a": {"team-a": true},
+	})
+
+	invite, err := svc.HandleInviteParty(withTeamCtx("team-a", false), &domain.InvitePartyCmd{
+		Action:      ActionInviteParty,
+		ThreadID:    "thread-team-a",
+		Role:        "partner",
+		AccessLevel: domain.AccessLevelParticipant,
+		ExpiresIn:   "1h",
+	}, "sa-a1", "co-1", nil)
+	require.NoError(t, err)
+
+	// Valid token succeeds and returns thread ID.
+	tid, err := svc.JoinThreadForIngestion(withTeamCtx("team-b", false), invite.ThreadToken, "sa-b1", "co-1")
+	require.NoError(t, err)
+	require.Equal(t, "thread-team-a", tid)
+
+	// Invalid token returns permanent OTel error wrapping ErrInvalidThreadToken.
+	_, err = svc.JoinThreadForIngestion(withTeamCtx("team-b", false), "not-a-jwt", "sa-b1", "co-1")
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalidThreadToken)
+	var permanent *permanentOTelError
+	require.ErrorAs(t, err, &permanent)
+
+	// startSDKThread propagates Code: "invite_required" when LookupThreadForIngestion returns ErrInviteRequired.
+	writer := newFakeOTelThreadWriter()
+	writer.lookupErr = &permanentOTelError{err: ErrInviteRequired}
+	otelSvc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+	resp := otelSvc.startSDKThread(withTeamCtx("team-b", false), &domain.StartThreadCmd{
+		Action:    "thread",
+		ThreadKey: "order-1",
+	}, "sa-b1", "co-1")
+	require.Equal(t, StepStatusError, resp.Status)
+	require.Equal(t, "invite_required", resp.Code)
 }

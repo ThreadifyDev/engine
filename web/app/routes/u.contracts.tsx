@@ -1,26 +1,22 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Code2, FileText, Layers3, Route, Search, Terminal, Trash2 } from 'lucide-react';
 import { api } from '~/lib/api';
-import { graphqlClient } from '~/lib/graphql';
+import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import WorkspacePage from '~/components/WorkspacePage';
+import { TeamChip } from '~/components/TeamChip';
+import { TeamSelect } from '~/components/TeamSelect';
 import ContractDraftEditor from '~/components/contracts/ContractDraftEditor';
 import RulebookCliGuide from '~/components/contracts/RulebookCliGuide';
 import RulebookGettingStarted from '~/components/contracts/RulebookGettingStarted';
 import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
+import { useTeams } from '~/hooks/useTeams';
+import { formatTeamError } from '~/lib/team-errors';
 
 const PAGE_SIZE = 20;
-
-type ContractSummary = {
-  id: string;
-  name: string;
-  description?: string;
-  latestVersion?: number;
-  isOwner?: boolean;
-  createdAt?: string;
-};
 
 function displayDate(value?: string) {
   if (!value) return 'Date unavailable';
@@ -32,16 +28,20 @@ function displayDate(value?: string) {
 
 export default function Contracts() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canCreate = can('contract.create');
   const canDelete = can('contract.delete.*');
-  const [contracts, setContracts] = useState<ContractSummary[]>([]);
+  const canAssignTeam = can('team.assign');
+  const { activeTeams } = useTeams({ includeDeleted: false, enabled: canAssignTeam });
+  const [contracts, setContracts] = useState<RulebookSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [teamFilter, setTeamFilter] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [showCliGuide, setShowCliGuide] = useState(false);
   const { contractDraft, setContractEditorOpen } = useAgent();
@@ -60,29 +60,35 @@ export default function Contracts() {
     let active = true;
     setLoading(true);
     setError('');
-    graphqlClient.getRulebooks({ search: debouncedSearch || undefined, limit: PAGE_SIZE, offset })
+    graphqlClient.getRulebooks({
+      search: debouncedSearch || undefined,
+      team: teamFilter || undefined,
+      limit: PAGE_SIZE,
+      offset,
+    })
       .then(response => {
         if (!active) return;
-        setContracts(response.items as ContractSummary[]);
+        setContracts(response.items);
         setTotal(response.totalCount);
       })
       .catch(cause => {
-        if (active) setError(cause instanceof Error ? cause.message : 'Failed to load contracts');
+        if (active) setError(formatTeamError(cause, 'Failed to load contracts'));
       })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [debouncedSearch, navigate, offset, refresh]);
+  }, [debouncedSearch, teamFilter, navigate, offset, refresh]);
 
-  const handleDelete = async (contract: ContractSummary) => {
+  const handleDelete = async (contract: RulebookSummary) => {
     if (!window.confirm('Delete rulebook "' + contract.name + '"?')) return;
     try {
       await api.deleteContract(contract.id);
+      await queryClient.invalidateQueries({ queryKey: ['teams'] });
       if (contracts.length === 1 && offset > 0) setOffset(Math.max(0, offset - PAGE_SIZE));
       setRefresh(value => value + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Failed to delete rulebook');
+      setError(formatTeamError(cause, 'Failed to delete rulebook'));
     }
   };
 
@@ -114,16 +120,29 @@ export default function Contracts() {
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-200 text-ink ring-2 ring-inset ring-ink"><Layers3 className="h-4 w-4" /></span>
             <div>
               <h2 className="text-sm font-semibold text-stone-900">Published rulebooks</h2>
-              <p className="text-xs text-stone-500">{total} {debouncedSearch ? (total === 1 ? 'matching rulebook' : 'matching rulebooks') : (total === 1 ? 'rulebook in this workspace' : 'rulebooks in this workspace')}</p>
+              <p className="text-xs text-stone-500">{total} {(debouncedSearch || teamFilter) ? (total === 1 ? 'matching rulebook' : 'matching rulebooks') : (total === 1 ? 'rulebook in this workspace' : 'rulebooks in this workspace')}</p>
             </div>
           </div>
-          <label className="relative block w-full sm:w-72">
-            <span className="sr-only">Search rulebooks</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
-            <input value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }}
-              placeholder="Search rulebooks"
-              className="w-full rounded-lg border-2 border-ink bg-stone-50 py-2.5 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-ink focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-cloud-dark" />
-          </label>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            {canAssignTeam && (
+              <TeamSelect
+                aria-label="Filter by team"
+                teams={activeTeams}
+                includeAllOption
+                allLabel="All teams"
+                value={teamFilter}
+                onChange={value => { setTeamFilter(value); setOffset(0); }}
+                className="rounded-lg border-2 border-ink bg-stone-50 px-3 py-2.5 text-sm text-stone-900 focus:border-ink focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-cloud-dark sm:w-44"
+              />
+            )}
+            <label className="relative block w-full sm:w-72">
+              <span className="sr-only">Search rulebooks</span>
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <input value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }}
+                placeholder="Search rulebooks"
+                className="w-full rounded-lg border-2 border-ink bg-stone-50 py-2.5 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-ink focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-cloud-dark" />
+            </label>
+          </div>
         </div>
 
         {error && <div role="alert" className="border-b-2 border-ink bg-[#FFE3E3] px-5 py-3 text-sm font-bold text-red-800 sm:px-6">{error}</div>}
@@ -133,15 +152,15 @@ export default function Contracts() {
             {[0, 1, 2].map(item => <div key={item} className="h-20 animate-pulse rounded-xl bg-stone-100" />)}
             <span className="sr-only">Loading rulebooks</span>
           </div>
-        ) : contracts.length === 0 && !debouncedSearch && canCreate ? (
+        ) : contracts.length === 0 && !debouncedSearch && !teamFilter && canCreate ? (
           <RulebookGettingStarted onWriteCode={() => setContractEditorOpen(true)} hasDraft={hasDraft} />
         ) : contracts.length === 0 ? (
           <div className="flex flex-col items-center px-6 py-16 text-center">
             <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-500"><FileText className="h-6 w-6" /></span>
-            <h3 className="text-base font-semibold text-stone-900">{debouncedSearch ? 'No matching rulebooks' : 'No rulebooks yet'}</h3>
-            <p className="mt-2 max-w-sm text-sm leading-6 text-stone-500">{debouncedSearch ? 'Try a different name or clear your search.' : 'Ask a workspace member with permission to create rulebooks to upload the first one.'}</p>
-            {debouncedSearch ? (
-              <button type="button" onClick={() => setSearch('')} className="mt-5 text-sm font-medium text-emerald-700 hover:text-emerald-800">Clear search</button>
+            <h3 className="text-base font-semibold text-stone-900">{(debouncedSearch || teamFilter) ? 'No matching rulebooks' : 'No rulebooks yet'}</h3>
+            <p className="mt-2 max-w-sm text-sm leading-6 text-stone-500">{(debouncedSearch || teamFilter) ? 'Try a different filter or clear your search.' : 'Ask a workspace member with permission to create rulebooks to upload the first one.'}</p>
+            {(debouncedSearch || teamFilter) ? (
+              <button type="button" onClick={() => { setSearch(''); setTeamFilter(''); setOffset(0); }} className="mt-5 text-sm font-medium text-emerald-700 hover:text-emerald-800">Clear filters</button>
             ) : null}
           </div>
         ) : (
@@ -151,7 +170,10 @@ export default function Contracts() {
                 <Link to={'/u/rulebooks/' + contract.id} className="flex min-w-0 flex-1 items-center gap-4 rounded-lg px-2 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark sm:px-3">
                   <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-white text-stone-500 sm:flex"><FileText className="h-4 w-4" /></span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-stone-900">{contract.name}</span>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-stone-900">{contract.name}</span>
+                      {contract.team && <TeamChip team={contract.team} compact />}
+                    </span>
                     <span className="mt-1 block truncate text-xs text-stone-500">{contract.description && contract.description !== contract.name ? contract.description : 'Published rulebook'}</span>
                   </span>
                   <span className="hidden text-xs text-stone-500 md:block">Created {displayDate(contract.createdAt)}</span>

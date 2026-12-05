@@ -54,6 +54,7 @@ type CreateAPIKeyCmd struct {
 	ServiceAccountID     *string
 	CreateServiceAccount bool
 	ServiceAccountRole   *string
+	TeamID               string
 }
 
 type APIKeyCredentials struct {
@@ -71,12 +72,14 @@ type CreateServiceAccountCmd struct {
 	Name        string
 	Description *string
 	Role        string
+	TeamID      string
 }
 
 type UpdateServiceAccountCmd struct {
 	Name        string
 	Description string
 	IsActive    bool
+	TeamID      string
 }
 
 type CreateEntityProfileTypeCmd struct {
@@ -84,6 +87,7 @@ type CreateEntityProfileTypeCmd struct {
 	Type        []string
 	Description string
 	Metrics     []EntityTypeMetric
+	TeamID      string
 }
 
 type UpdateEntityProfileTypeCmd struct {
@@ -103,6 +107,7 @@ type ApplyEntityProfileTypeCmd struct {
 	Type        []string
 	Description string
 	Metrics     []EntityTypeMetric
+	TeamID      string
 }
 
 type EntityProfileTypeChanges struct {

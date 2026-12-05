@@ -57,8 +57,16 @@ Authenticate and establish session.
 ### 2. Create or Resume Thread
 
 Resolve an application-supplied key to one thread within the authenticated
-company. This is the WebSocket operation behind all SDK `thread` / `Thread`
-methods. Concurrent calls resolve atomically to the same internal ID.
+company and caller's team. This is the WebSocket operation behind all SDK
+`thread` / `Thread` methods. Concurrent calls within the same team resolve
+atomically to the same internal ID.
+
+**Per-team scoping:** `threadKey` is scoped per team. Non-default teams derive
+thread IDs in their own team namespace, while the `Default` team retains the
+legacy unscoped derivation so existing keyed threads keep their IDs. Two
+different teams using the same `threadKey` each get their own isolated thread —
+use an invite token (`inviteParty` + `joinThread`) when teams need to
+collaborate on one thread.
 
 ```json
 {
@@ -144,10 +152,11 @@ Record a step in the thread.
 ```
 
 **By thread key.** Send `threadKey` instead of `threadId` to create or resume the
-thread and record the step in one message. The optional `thread` object holds
-creation defaults, with the same meaning as the `thread` action; resuming keeps
-the stored values. Sending both `threadId` and `threadKey` is rejected, and so
-is `thread` without `threadKey`. Browser sessions must send `threadId`.
+thread (scoped to the caller's team) and record the step in one message. The
+optional `thread` object holds creation defaults, with the same meaning as the
+`thread` action; resuming keeps the stored values. Sending both `threadId` and
+`threadKey` is rejected, and so is `thread` without `threadKey`. Browser
+sessions must send `threadId`.
 
 ```json
 {
@@ -174,11 +183,14 @@ duplicates included. If the thread can't be resolved (a conflicting contract, a
 completed thread), no step is recorded and the error says why.
 
 ### 4. Invite Party
-Invite another party to join the thread.
+Mint a signed invitation token so another team or an external party can join the
+thread. The caller must have `thread.invite` permission and belong to one of the
+thread's teams.
 
 ```json
 {
   "action": "inviteParty",
+  "threadId": "thread-uuid",     // Optional: defaults to the session's active/first thread
   "role": "payment_processor",
   "accessLevel": "external",     // Optional: "external" (default), "observer", "participant"
   "expiresIn": "24h"             // Optional, default: "24h"
@@ -198,9 +210,13 @@ Invite another party to join the thread.
 ```
 
 ### 5. Join Thread
-Join a thread using invitation token or direct thread ID.
+Join an existing thread. Use an invitation token for cross-team or external
+collaboration, or `threadId` directly within the same team.
 
-**Token-based join:**
+**Token-based join (standard across teams and external parties):**
+Redeeming `threadToken` grants the role and access level encoded in the token
+and attaches the joining caller's team to the thread so the invited team can see
+and collaborate on it.
 ```json
 {
   "action": "joinThread",
@@ -208,7 +224,9 @@ Join a thread using invitation token or direct thread ID.
 }
 ```
 
-**Direct join (same company):**
+**Direct join (same team only):**
+Allowed only when the caller belongs to a team already on the thread (same
+company and team). Joins with `accessLevel: "participant"`.
 ```json
 {
   "action": "joinThread",
@@ -226,6 +244,18 @@ Join a thread using invitation token or direct thread ID.
   "role": "payment_processor",
   "accessLevel": "external",
   "message": "Successfully joined thread"
+}
+```
+
+**Cross-team `threadId` error (`invite_required`):**
+If a caller in another team attempts a direct join by `threadId` without a
+`threadToken`, the Engine rejects the request with `code: "invite_required"`:
+```json
+{
+  "action": "joinThread",
+  "status": "error",
+  "code": "invite_required",
+  "message": "Joining another team's thread requires an invite token"
 }
 ```
 
@@ -351,6 +381,16 @@ function connect() {
   "status": "error",
   "message": "Missing required field: threadId",
   "code": "INVALID_REQUEST"
+}
+```
+
+**Invite Required (Cross-Team Join)**
+```json
+{
+  "action": "joinThread",
+  "status": "error",
+  "code": "invite_required",
+  "message": "Joining another team's thread requires an invite token"
 }
 ```
 

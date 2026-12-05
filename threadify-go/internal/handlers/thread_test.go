@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
 	"github.com/threadify/engine/internal/service"
+	sharedauth "threadify-go/shared/auth"
 )
 
 const testThreadID = "thread_111"
@@ -349,4 +351,141 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 	assert.EqualValues(t, 3, response["contractVersion"])
 	assert.Equal(t, "Original", response["label"])
 	assert.Equal(t, []string{testThreadID}, session.threadIDs)
+}
+
+func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
+	d := NewMockedEngineHandlers(t)
+	d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil).Times(3)
+
+	assertTeamCtx := func(ctx context.Context) {
+		assert.Equal(t, "team-payments", ctx.Value(sharedauth.CtxTeamID))
+		assert.Equal(t, false, ctx.Value(sharedauth.CtxIsDefaultTeam))
+		assert.Equal(t, true, ctx.Value(sharedauth.CtxSeesAllTeams))
+	}
+
+	d.ThreadSvc.EXPECT().HandleStartThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
+		DoAndReturn(func(ctx context.Context, _ *domain.StartThreadCmd, _, _ string) *domain.StartThreadResponse {
+			assertTeamCtx(ctx)
+			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StatusSuccess, ThreadID: testThreadID}
+		})
+	d.ThreadSvc.EXPECT().HandleRecordEvent(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
+		DoAndReturn(func(ctx context.Context, _ *domain.RecordEventCmd, _, _ string) *domain.RecordEventResponse {
+			assertTeamCtx(ctx)
+			return &domain.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusSuccess}
+		})
+	d.ThreadSvc.EXPECT().HandleJoinThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
+		DoAndReturn(func(ctx context.Context, _ *domain.JoinThreadCmd, _, _ string) (*domain.JoinThreadResponse, error) {
+			assertTeamCtx(ctx)
+			return &domain.JoinThreadResponse{Action: ActionJoinThread, Status: StatusSuccess, ThreadID: testThreadID}, nil
+		})
+	d.ThreadSvc.EXPECT().EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, "completed", gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _, _, _, _, _ string, _ time.Time) error {
+			assertTeamCtx(ctx)
+			return nil
+		})
+
+	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
+	session := &WSSession{
+		conn:          &MockWSConnection{},
+		ownerID:       testUserID,
+		companyID:     testCompanyID,
+		teamID:        "team-payments",
+		isDefaultTeam: false,
+		seesAllTeams:  true,
+		ctx:           context.Background(),
+	}
+
+	startMsg := map[string]interface{}{"action": ActionStartThread, "contractName": "Test"}
+	startBytes, _ := json.Marshal(startMsg)
+	h.handleMessage(ActionStartThread, startMsg, startBytes, session)
+
+	recMsg := map[string]interface{}{"action": ActionRecordThreadEvent, "threadId": testThreadID, "stepName": "Step1"}
+	recBytes, _ := json.Marshal(recMsg)
+	h.handleMessage(ActionRecordThreadEvent, recMsg, recBytes, session)
+
+	joinMsg := map[string]interface{}{"action": ActionJoinThread, "threadToken": "tok"}
+	joinBytes, _ := json.Marshal(joinMsg)
+	h.handleMessage(ActionJoinThread, joinMsg, joinBytes, session)
+
+	h.handleThreadEnd(session, testThreadID, "completed", "done")
+}
+
+func TestWebSocketHandler_JoinThreadInviteRequiredAndCodePropagation(t *testing.T) {
+	t.Run("joinThread_invite_required_returns_structured_code", func(t *testing.T) {
+		d := NewMockedEngineHandlers(t)
+		d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil)
+		d.ThreadSvc.EXPECT().
+			HandleJoinThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
+			Return(nil, service.ErrInviteRequired)
+
+		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
+		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, teamID: "team-b", ctx: context.Background()}
+
+		msg := map[string]interface{}{"action": ActionJoinThread, "threadId": testThreadID}
+		raw, _ := json.Marshal(msg)
+		resp := h.handleMessage(ActionJoinThread, msg, raw, session)
+		assert.Equal(t, dto.ErrorResponse{
+			Action:  ActionJoinThread,
+			Status:  StatusError,
+			Code:    "invite_required",
+			Message: "Joining another team's thread requires an invite token",
+			Details: service.ErrInviteRequired.Error(),
+		}, resp)
+	})
+
+	t.Run("inviteParty_forwards_explicit_threadId", func(t *testing.T) {
+		d := NewMockedEngineHandlers(t)
+		d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil)
+		d.ThreadSvc.EXPECT().
+			HandleInviteParty(gomock.Any(), gomock.Any(), testUserID, testCompanyID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, cmd *domain.InvitePartyCmd, _, _ string, _ []string) (*domain.InvitePartyResponse, error) {
+				assert.Equal(t, testThreadID, cmd.ThreadID)
+				return &domain.InvitePartyResponse{Action: ActionInviteParty, Status: StatusSuccess, ThreadToken: "tok"}, nil
+			})
+
+		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
+		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+
+		msg := map[string]interface{}{"action": ActionInviteParty, "threadId": testThreadID, "role": "partner"}
+		raw, _ := json.Marshal(msg)
+		resp := h.handleMessage(ActionInviteParty, msg, raw, session)
+		assert.Equal(t, &dto.InvitePartyResponse{Action: ActionInviteParty, Status: StatusSuccess, ThreadToken: "tok"}, resp)
+	})
+
+	t.Run("startThread_and_recordThreadEvent_propagate_error_code", func(t *testing.T) {
+		d := NewMockedEngineHandlers(t)
+		d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil).Times(2)
+		d.ThreadSvc.EXPECT().
+			HandleStartThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
+			Return(&domain.StartThreadResponse{
+				Action:  ActionStartThread,
+				Status:  StatusError,
+				Code:    "invite_required",
+				Message: service.ErrInviteRequired.Error(),
+			}).Times(2)
+
+		h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
+		session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
+
+		startMsg := map[string]interface{}{"action": "thread", "threadKey": "order-1"}
+		startRaw, _ := json.Marshal(startMsg)
+		startResp := h.handleMessage("thread", startMsg, startRaw, session)
+		assert.Equal(t, &dto.StartThreadResponse{
+			Action:  "thread",
+			Status:  StatusError,
+			Code:    "invite_required",
+			Message: service.ErrInviteRequired.Error(),
+		}, startResp)
+
+		recMsg := map[string]interface{}{"action": ActionRecordThreadEvent, "threadKey": "order-1", "stepName": "charge"}
+		recRaw, _ := json.Marshal(recMsg)
+		recResp := h.handleMessage(ActionRecordThreadEvent, recMsg, recRaw, session)
+		assert.Equal(t, &dto.RecordEventResponse{
+			Action:    ActionRecordThreadEvent,
+			Status:    StatusError,
+			Code:      "invite_required",
+			Message:   service.ErrInviteRequired.Error(),
+			ThreadKey: "order-1",
+		}, recResp)
+	})
 }

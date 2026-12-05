@@ -12,6 +12,7 @@ import (
 	"github.com/threadify/engine/tests/internal/testenv"
 	"go.uber.org/zap"
 	managementrepo "threadify-go/shared/management/repository"
+	"threadify-go/shared/teams"
 )
 
 func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
@@ -29,6 +30,8 @@ func TestThreadRetentionKeepsActiveAndRecentData(t *testing.T) {
 	old := now.Add(-31 * 24 * time.Hour)
 	recent := now.Add(-2 * 24 * time.Hour)
 	_, err = pg.Pool.Exec(ctx, `INSERT INTO companies(id,name) VALUES ('retention-a','A')`)
+	require.NoError(t, err)
+	_, err = teams.EnsureDefault(ctx, pg.Pool, "retention-a")
 	require.NoError(t, err)
 	for _, row := range []struct {
 		id, company, status string

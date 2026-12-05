@@ -11,13 +11,37 @@ import {
   AlertTriangle,
   ExternalLink,
   RefreshCw,
+  StopCircle,
+  Trash2,
 } from 'lucide-react';
 import { graphqlClient, type Thread } from '~/lib/graphql';
+import { usePermissions } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
 
-export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: Thread; liveConnected: boolean; isRefetching: boolean }) {
+export interface ThreadHeaderProps {
+  thread: Thread;
+  liveConnected: boolean;
+  isRefetching: boolean;
+  onEndThread?: () => void;
+  onDeleteThread?: () => void;
+}
+
+export function ThreadHeader({
+  thread,
+  liveConnected,
+  isRefetching,
+  onEndThread,
+  onDeleteThread,
+}: ThreadHeaderProps) {
+  const { can } = usePermissions();
   const [copied, setCopied] = useState(false);
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
   const steps = thread.steps || [];
+  const showEndThread = thread.status === 'active' && can('thread.end') && Boolean(onEndThread);
+  const showDeleteThread =
+    can('thread.delete') &&
+    (thread.status !== 'active' || can('thread.delete.running')) &&
+    Boolean(onDeleteThread);
   
   // Count step statuses in a single pass
   const { successCount, failedCount, violatedCount, pendingCount } = steps.reduce(
@@ -138,10 +162,42 @@ export function ThreadHeader({ thread, liveConnected, isRefetching }: { thread: 
             ) : null}
           </div>
         )}
+
+        {(showEndThread || showDeleteThread) && (
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            {showEndThread && (
+              <button
+                type="button"
+                onClick={onEndThread}
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-amber-200 px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-amber-300 press"
+              >
+                <StopCircle className="h-3.5 w-3.5" />
+                End thread
+              </button>
+            )}
+            {showDeleteThread && (
+              <button
+                type="button"
+                onClick={onDeleteThread}
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-100 px-3 py-1.5 text-xs font-extrabold text-red-800 shadow-sm transition hover:bg-red-200 press"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete thread
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Metadata Row */}
       <div className="flex flex-col items-start gap-3 text-sm text-gray-600 sm:flex-row sm:items-center sm:gap-6 sm:flex-wrap">
+        {(thread.teams ?? []).length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(thread.teams ?? []).map((t) => (
+              <TeamChip key={t.id} team={t} />
+            ))}
+          </div>
+        )}
         {thread.tags && thread.tags.length > 0 && (
           <div className="flex items-center gap-1.5 flex-wrap">
             {thread.tags.map((tag) => (

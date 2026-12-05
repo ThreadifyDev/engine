@@ -32,6 +32,7 @@ type EntityTypeMetric struct {
 type EntityProfileType struct {
 	ID          string             `json:"id"`
 	CompanyID   string             `json:"company_id"`
+	TeamID      string             `json:"team_id,omitempty"`
 	Name        string             `json:"name"`
 	Slug        string             `json:"slug"`
 	Type        []string           `json:"type"`
@@ -60,6 +61,7 @@ type CreateEntityProfileTypeRequest struct {
 	Type        []string           `json:"type"`
 	Description string             `json:"description" binding:"required"`
 	Metrics     []EntityTypeMetric `json:"metrics,omitempty"`
+	TeamID      string             `json:"team_id,omitempty"`
 }
 
 type UpdateEntityProfileTypeRequest struct {
@@ -78,6 +80,7 @@ type ApplyEntityProfileTypeRequest struct {
 	Type        []string           `json:"type"`
 	Description string             `json:"description"`
 	Metrics     []EntityTypeMetric `json:"metrics"`
+	TeamID      string             `json:"team_id,omitempty"`
 }
 
 type RenameEntityProfileTypeRequest struct {

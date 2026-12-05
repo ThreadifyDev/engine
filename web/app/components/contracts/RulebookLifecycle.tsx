@@ -170,7 +170,12 @@ export default function RulebookLifecycle(props: {
                 </li>
               ))}
             </ul>
-          ) : <p className="mt-2 text-xs text-stone-500">No other rulebooks import this one.</p>}
+          ) : (info.reach?.hiddenImporters ?? 0) === 0 ? (
+            <p className="mt-2 text-xs text-stone-500">No other rulebooks import this one.</p>
+          ) : null}
+          {(info.reach?.hiddenImporters ?? 0) > 0 && (
+            <p className="mt-2 text-xs text-stone-500">+{info.reach!.hiddenImporters} in other team(s)</p>
+          )}
         </section>
       )}
     </aside>

@@ -1,8 +1,15 @@
 import { useNavigate, useSearchParams } from 'react-router';
-import { useState, useEffect } from 'react';
-import { Search, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Search, Calendar, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import WorkspacePage from '~/components/WorkspacePage';
-import ThreadSearchFilters, { type ThreadSearchFilterState } from '~/components/thread/ThreadSearchFilters';
+import ThreadSearchFilters, {
+  hasActiveThreadFilters,
+  type ThreadSearchFilterState,
+} from '~/components/thread/ThreadSearchFilters';
+import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
+import { TeamChip } from '~/components/TeamChip';
+import { usePermissions } from '~/components/SessionProvider';
+import type { DeleteThreadsFilter, DeleteThreadsResponse } from '~/lib/api';
 import { graphqlClient, type Thread } from '~/lib/graphql';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -15,12 +22,24 @@ interface ParsedSearch {
   value: string;
 }
 
+function toRFC3339(value?: string): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    return new Date(parsed).toISOString();
+  }
+  return trimmed;
+}
+
 function filtersFromSearchParams(searchParams: URLSearchParams): SearchFilters {
   const searchQuery = searchParams.get('q') || '';
   const contractName = searchParams.get('contract') || undefined;
   const contractVersion = searchParams.get('version');
   const threadId = searchParams.get('threadId') || undefined;
   const status = searchParams.get('status') || undefined;
+  const team = searchParams.get('team') || undefined;
   const timeRange = (searchParams.get('timeRange') as SearchFilters['timeRange']) || 'all';
   const refKey = searchParams.get('refKey');
   const refValue = searchParams.get('refValue');
@@ -33,11 +52,14 @@ function filtersFromSearchParams(searchParams: URLSearchParams): SearchFilters {
     contractName,
     contractVersion: contractVersion ? parseInt(contractVersion, 10) : undefined,
     status,
+    team,
   };
 }
 
 export default function ThreadsPage() {
   const navigate = useNavigate();
+  const { can } = usePermissions();
+  const canDelete = can('thread.delete');
   const [searchParams, setSearchParams] = useSearchParams();
   const searchParamsKey = searchParams.toString();
 
@@ -49,6 +71,12 @@ export default function ThreadsPage() {
   const [error, setError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(() => parseInt(searchParams.get('page') || '1', 10) || 1);
   const [totalResults, setTotalResults] = useState(0);
+  const [activeFilter, setActiveFilter] = useState<DeleteThreadsFilter>({});
+  const [isThreadIdLookup, setIsThreadIdLookup] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [deleteModalMode, setDeleteModalMode] = useState<'ids' | 'filter' | null>(null);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
+  const lastExecutedFiltersRef = useRef<SearchFilters>(filters);
   const resultsPerPage = 20;
 
   // Execute search once per URL search-param state (handles mount + browser back/forward + submitted filters)
@@ -62,7 +90,7 @@ export default function ThreadsPage() {
 
   const parseSearchQuery = (query: string): ParsedSearch => {
     const trimmed = query.trim();
-    
+
     // Check for explicit prefixes
     if (trimmed.startsWith('tag:')) {
       return {
@@ -77,30 +105,125 @@ export default function ThreadsPage() {
         value: trimmed.substring(9).trim(),
       };
     }
-    
+
     if (trimmed.startsWith('ref:')) {
       return {
         type: 'reference',
         value: trimmed.substring(4).trim(),
       };
     }
-    
+
     if (trimmed.startsWith('thread:')) {
       return {
         type: 'thread_id',
         value: trimmed.substring(7).trim(),
       };
     }
-    
+
     // Auto-detect: UUID = thread_id, otherwise = reference
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    
+
     if (uuidRegex.test(trimmed)) {
       return { type: 'thread_id', value: trimmed };
     }
-    
+
     // Default to reference search
     return { type: 'reference', value: trimmed };
+  };
+
+  const getTimeFilters = (activeFilters?: SearchFilters) => {
+    const filterToUse = activeFilters || filters;
+    const now = new Date();
+    let startedAfter: string | undefined;
+    let startedBefore: string | undefined;
+
+    switch (filterToUse.timeRange) {
+      case '24h':
+        startedAfter = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+        break;
+      case '7d':
+        startedAfter = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        break;
+      case '30d':
+        startedAfter = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        break;
+      case '90d':
+        startedAfter = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
+        break;
+      case 'custom':
+        startedAfter = toRFC3339(filterToUse.startedAfter);
+        startedBefore = toRFC3339(filterToUse.startedBefore);
+        break;
+    }
+
+    return { startedAfter, startedBefore };
+  };
+
+  const buildCanonicalFilter = (activeFilters: SearchFilters): {
+    threadId?: string;
+    filter: DeleteThreadsFilter;
+  } => {
+    const parsed =
+      activeFilters.searchQuery && activeFilters.searchQuery.trim()
+        ? parseSearchQuery(activeFilters.searchQuery)
+        : null;
+
+    if (parsed?.type === 'thread_id' && parsed.value) {
+      return { threadId: parsed.value, filter: {} };
+    }
+    if (!parsed && activeFilters.threadId?.trim()) {
+      return { threadId: activeFilters.threadId.trim(), filter: {} };
+    }
+
+    const { startedAfter, startedBefore } = getTimeFilters(activeFilters);
+    const filter: DeleteThreadsFilter = {};
+
+    const contractName =
+      parsed?.type === 'contract'
+        ? parsed.value || undefined
+        : activeFilters.contractName?.trim() || undefined;
+    if (contractName) {
+      filter.contractName = contractName;
+      if (activeFilters.contractVersion !== undefined) {
+        filter.contractVersion = activeFilters.contractVersion;
+      }
+    }
+
+    if (activeFilters.status) {
+      filter.status = activeFilters.status;
+    }
+
+    if (activeFilters.team) {
+      filter.team = activeFilters.team;
+    }
+
+    if (parsed?.type === 'tag' && parsed.value) {
+      filter.tags = [parsed.value];
+    }
+
+    const filledPairs = activeFilters.refs
+      .filter((r) => r.key.trim() && r.value.trim())
+      .map((r) => [r.key.trim(), r.value.trim()] as const);
+    const valueOnlyRef = activeFilters.refs.find((r) => !r.key.trim() && r.value.trim())?.value.trim();
+
+    if (parsed?.type === 'reference' && parsed.value) {
+      filter.refValue = parsed.value;
+      if (filledPairs.length > 0) {
+        filter.refs = Object.fromEntries(filledPairs);
+      }
+    } else if (filledPairs.length === 1) {
+      filter.refKey = filledPairs[0][0];
+      filter.refValue = filledPairs[0][1];
+    } else if (filledPairs.length > 1) {
+      filter.refs = Object.fromEntries(filledPairs);
+    } else if (valueOnlyRef) {
+      filter.refValue = valueOnlyRef;
+    }
+
+    if (startedAfter) filter.startedAfter = startedAfter;
+    if (startedBefore) filter.startedBefore = startedBefore;
+
+    return { filter };
   };
 
   const performAdvancedSearch = (page: number = 1, searchFilters?: SearchFilters) => {
@@ -115,6 +238,7 @@ export default function ThreadsPage() {
     if (activeFilters.contractName) params.contract = activeFilters.contractName;
     if (activeFilters.contractVersion) params.version = activeFilters.contractVersion.toString();
     if (activeFilters.status) params.status = activeFilters.status;
+    if (activeFilters.team) params.team = activeFilters.team;
     if (activeFilters.timeRange !== 'all') params.timeRange = activeFilters.timeRange;
     if (activeFilters.refs.length > 0 && activeFilters.refs[0].key) {
       params.refKey = activeFilters.refs[0].key;
@@ -136,135 +260,38 @@ export default function ThreadsPage() {
     setError(null);
     setHasSearched(true);
     setCurrentPage(page);
+    setSelectedIds(new Set());
+    lastExecutedFiltersRef.current = activeFilters;
     const offset = (page - 1) * resultsPerPage;
 
     try {
-      let results: Thread[] = [];
-      const { startedAfter, startedBefore } = getTimeFilters(activeFilters);
+      const { threadId, filter } = buildCanonicalFilter(activeFilters);
 
-      // Priority 1: Simple search query (if provided)
-      if (activeFilters.searchQuery && activeFilters.searchQuery.trim()) {
-        const parsed = parseSearchQuery(activeFilters.searchQuery);
-        
-        switch (parsed.type) {
-          case 'thread_id':
-            // Exact thread ID lookup
-            const thread = await graphqlClient.getThread(parsed.value);
-            results = thread ? [thread] : [];
-            setTotalResults(results.length);
-            break;
-            
-          case 'contract':
-            // Search by contract name
-            const contractResponse = await graphqlClient.getThreadsByContract({
-              contractName: parsed.value,
-              contractVersion: activeFilters.contractVersion,
-              status: activeFilters.status,
-              startedAfter,
-              startedBefore,
-              limit: resultsPerPage,
-              offset,
-            });
-            results = contractResponse.threads;
-            setTotalResults(contractResponse.totalCount);
-            break;
-            
-          case 'tag':
-            // Search by tag
-            const tagResponse = await graphqlClient.getThreads({
-              tags: [parsed.value],
-              contractName: activeFilters.contractName,
-              status: activeFilters.status,
-              startedAfter,
-              startedBefore,
-              limit: resultsPerPage,
-              offset,
-            });
-            results = tagResponse.threads;
-            setTotalResults(tagResponse.totalCount);
-            break;
-            
-          case 'reference':
-            // Search by reference value (omit refKey to search across all ref keys)
-            const refResponse = await graphqlClient.getThreadsByRef({
-              // refKey omitted - searches across all reference keys
-              refValue: parsed.value,
-              status: activeFilters.status,
-              startedAfter,
-              startedBefore,
-              limit: resultsPerPage,
-              offset,
-            });
-            results = refResponse.threads;
-            setTotalResults(refResponse.totalCount);
-            
-            // Apply advanced contract filter if provided
-            if (activeFilters.contractName) {
-              results = results.filter(t => t.contractName === activeFilters.contractName);
-              setTotalResults(results.length);
-            }
-            break;
-        }
-      }
-      // Priority 2: Advanced filters (legacy behavior)
-      else if (activeFilters.threadId) {
-        const thread = await graphqlClient.getThread(activeFilters.threadId);
-        results = thread ? [thread] : [];
+      if (threadId) {
+        setIsThreadIdLookup(true);
+        setActiveFilter({});
+        const thread = await graphqlClient.getThread(threadId);
+        const matchesTeam =
+          !activeFilters.team ||
+          Boolean(
+            thread?.teams?.some(
+              (t) => t.id === activeFilters.team || t.slug === activeFilters.team,
+            ),
+          );
+        const results = thread && matchesTeam ? [thread] : [];
+        setSearchResults(results);
         setTotalResults(results.length);
-      }
-      else if (activeFilters.refs.length > 0 && activeFilters.refs[0].key && activeFilters.refs[0].value) {
-        const response = await graphqlClient.getThreadsByRef({
-          refKey: activeFilters.refs[0].key,
-          refValue: activeFilters.refs[0].value,
-          status: activeFilters.status,
-          startedAfter,
-          startedBefore,
-          limit: resultsPerPage,
-          offset,
-        });
-        results = response.threads;
-        setTotalResults(response.totalCount);
-      }
-      else if (activeFilters.contractName) {
-        const response = await graphqlClient.getThreadsByContract({
-          contractName: activeFilters.contractName,
-          contractVersion: activeFilters.contractVersion,
-          status: activeFilters.status,
-          startedAfter,
-          startedBefore,
-          limit: resultsPerPage,
-          offset,
-        });
-        results = response.threads;
-        setTotalResults(response.totalCount);
-      }
-      else {
+      } else {
+        setIsThreadIdLookup(false);
+        setActiveFilter(filter);
         const response = await graphqlClient.getThreads({
-          status: activeFilters.status,
-          startedAfter,
-          startedBefore,
+          ...filter,
           limit: resultsPerPage,
           offset,
         });
-        results = response.threads;
+        setSearchResults(response.threads);
         setTotalResults(response.totalCount);
       }
-
-      // Client-side filtering for multiple refs (if needed)
-      if (activeFilters.refs.length > 1) {
-        results = results.filter(thread => {
-          if (!thread.refs) return false;
-          return activeFilters.refs.every(refFilter => {
-            if (!refFilter.key || !refFilter.value) return true;
-            const threadRefs = typeof thread.refs === 'string' 
-              ? JSON.parse(thread.refs) 
-              : thread.refs;
-            return threadRefs[refFilter.key] === refFilter.value;
-          });
-        });
-      }
-
-      setSearchResults(results);
     } catch (err) {
       setError((err as Error).message);
       setSearchResults([]);
@@ -273,40 +300,95 @@ export default function ThreadsPage() {
     }
   };
 
-  const getTimeFilters = (activeFilters?: SearchFilters) => {
-    const filterToUse = activeFilters || filters;
-    const now = new Date();
-    let startedAfter: string | undefined;
-    let startedBefore: string | undefined;
+  const toggleSelectId = (threadId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(threadId)) next.delete(threadId);
+      else next.add(threadId);
+      return next;
+    });
+  };
 
-    switch (filterToUse.timeRange) {
-      case '24h':
-        startedAfter = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-        break;
-      case '7d':
-        startedAfter = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-        break;
-      case '30d':
-        startedAfter = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
-        break;
-      case 'custom':
-        startedAfter = filterToUse.startedAfter;
-        startedBefore = filterToUse.startedBefore;
-        break;
+  const allOnPageSelected =
+    searchResults.length > 0 && searchResults.every((thread) => selectedIds.has(thread.id));
+
+  const toggleSelectAllOnPage = () => {
+    if (allOnPageSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(searchResults.map((thread) => thread.id)));
     }
+  };
 
-    return { startedAfter, startedBefore };
+  const handleDeleted = (summary: DeleteThreadsResponse) => {
+    const deletedCount = summary.deleted;
+    const mode = deleteModalMode;
+    const selectedCount = selectedIds.size;
+
+    setDeleteModalMode(null);
+    setSelectedIds(new Set());
+    setDeleteNotice(
+      `Deleted ${deletedCount.toLocaleString()} thread${deletedCount === 1 ? '' : 's'}${
+        summary.deletedRunning > 0
+          ? ` (${summary.deletedRunning.toLocaleString()} running)`
+          : ''
+      }${summary.skippedRunning > 0 ? `. Skipped ${summary.skippedRunning.toLocaleString()} running.` : '.'}`,
+    );
+
+    const nextPage =
+      mode === 'filter'
+        ? 1
+        : currentPage > 1 && selectedCount >= searchResults.length
+          ? currentPage - 1
+          : currentPage;
+
+    if (nextPage !== currentPage) {
+      performAdvancedSearch(nextPage, lastExecutedFiltersRef.current);
+    } else {
+      void executeSearch(nextPage, lastExecutedFiltersRef.current);
+    }
+  };
+
+  const handleClearFilters = () => {
+    const cleared: SearchFilters = {
+      searchQuery: '',
+      refs: [{ key: '', value: '' }],
+      timeRange: 'all',
+    };
+    setFilters(cleared);
+    if (searchParamsKey !== '') {
+      setSearchParams({});
+    } else if (error || hasActiveThreadFilters(lastExecutedFiltersRef.current)) {
+      void executeSearch(1, cleared);
+    }
   };
 
   return (
     <WorkspacePage eyebrow="Workspace / Activity" title="Threads" description="Find and inspect workflow execution across your workspace.">
       <div className="space-y-5">
+        {deleteNotice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-xl border-2 border-ink bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+          >
+            <span>{deleteNotice}</span>
+            <button
+              type="button"
+              onClick={() => setDeleteNotice(null)}
+              className="text-xs font-bold uppercase tracking-wide text-emerald-900 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Advanced Search */}
         <div>
             <ThreadSearchFilters
               filters={filters}
               onChange={setFilters}
               onSubmit={() => performAdvancedSearch(1)}
+              onClear={handleClearFilters}
               isLoading={isSearching}
             />
 
@@ -326,9 +408,18 @@ export default function ThreadsPage() {
 
               {!isSearching && !error && hasSearched && (
                 <div className="mt-4">
-                  <ThreadSearchResults 
-                    threads={searchResults} 
-                    navigate={navigate} 
+                  <ThreadSearchResults
+                    threads={searchResults}
+                    totalResults={totalResults}
+                    navigate={navigate}
+                    canDelete={canDelete}
+                    selectedIds={selectedIds}
+                    allOnPageSelected={allOnPageSelected}
+                    onToggleSelect={toggleSelectId}
+                    onToggleSelectAll={toggleSelectAllOnPage}
+                    onDeleteSelected={() => setDeleteModalMode('ids')}
+                    onDeleteAllMatching={!isThreadIdLookup && totalResults > 0 ? () => setDeleteModalMode('filter') : undefined}
+                    onClearFilters={hasActiveThreadFilters(lastExecutedFiltersRef.current) ? handleClearFilters : undefined}
                     onTagClick={(tag) => {
                       const newFilters = { ...filters, searchQuery: `tag:${tag}` };
                       setFilters(newFilters);
@@ -340,7 +431,7 @@ export default function ThreadsPage() {
                       currentPage={currentPage}
                       totalResults={totalResults}
                       resultsPerPage={resultsPerPage}
-                      onPageChange={(page) => performAdvancedSearch(page)}
+                      onPageChange={(page) => performAdvancedSearch(page, lastExecutedFiltersRef.current)}
                     />
                   )}
                 </div>
@@ -348,6 +439,17 @@ export default function ThreadsPage() {
             </div>
           </div>
       </div>
+
+      {canDelete && deleteModalMode !== null && (
+        <DeleteThreadsModal
+          open={true}
+          onClose={() => setDeleteModalMode(null)}
+          mode={deleteModalMode}
+          ids={deleteModalMode === 'ids' ? Array.from(selectedIds) : undefined}
+          filter={deleteModalMode === 'filter' ? activeFilter : undefined}
+          onDeleted={handleDeleted}
+        />
+      )}
     </WorkspacePage>
   );
 }
@@ -399,13 +501,31 @@ function PaginationControls({
 }
 
 // Search Results Component
-function ThreadSearchResults({ 
-  threads, 
+function ThreadSearchResults({
+  threads,
+  totalResults,
   navigate,
-  onTagClick 
-}: { 
-  threads: Thread[]; 
+  canDelete,
+  selectedIds,
+  allOnPageSelected,
+  onToggleSelect,
+  onToggleSelectAll,
+  onDeleteSelected,
+  onDeleteAllMatching,
+  onClearFilters,
+  onTagClick,
+}: {
+  threads: Thread[];
+  totalResults: number;
   navigate: any;
+  canDelete: boolean;
+  selectedIds: Set<string>;
+  allOnPageSelected: boolean;
+  onToggleSelect: (id: string) => void;
+  onToggleSelectAll: () => void;
+  onDeleteSelected: () => void;
+  onDeleteAllMatching?: () => void;
+  onClearFilters?: () => void;
   onTagClick?: (tag: string) => void;
 }) {
   if (threads.length === 0) {
@@ -414,6 +534,15 @@ function ThreadSearchResults({
         <Search className="mx-auto mb-4 h-12 w-12 rounded-xl border-[2.5px] border-ink bg-mint p-2 text-ink shadow-sm" />
         <h3 className="font-display text-xl text-ink mb-1">No threads found</h3>
         <p className="text-sm text-gray-600">Try adjusting your search criteria</p>
+        {onClearFilters && (
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="mt-4 text-sm font-semibold text-emerald-700 hover:text-emerald-900"
+          >
+            Clear filters
+          </button>
+        )}
       </div>
     );
   }
@@ -431,8 +560,48 @@ function ThreadSearchResults({
 
   return (
     <div className="space-y-2">
-      <div className="mb-3 text-xs font-medium uppercase tracking-wide text-stone-500">
-        Found <span className="font-semibold text-gray-900">{threads.length}</span> thread{threads.length !== 1 ? 's' : ''}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {canDelete && (
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-bold text-ink shadow-sm">
+              <input
+                type="checkbox"
+                aria-label="Select all threads on page"
+                checked={allOnPageSelected}
+                onChange={onToggleSelectAll}
+                className="h-4 w-4 rounded border-2 border-ink accent-ink"
+              />
+              <span>Select all on page</span>
+            </label>
+          )}
+          <div className="text-xs font-medium uppercase tracking-wide text-stone-500">
+            Found <span className="font-semibold text-gray-900">{totalResults.toLocaleString()}</span> thread{totalResults !== 1 ? 's' : ''}
+          </div>
+        </div>
+
+        {canDelete && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={onDeleteSelected}
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-100 px-3 py-1.5 text-xs font-extrabold text-red-800 shadow-sm transition hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-50 press"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete selected ({selectedIds.size})
+            </button>
+            {onDeleteAllMatching && (
+              <button
+                type="button"
+                onClick={onDeleteAllMatching}
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-red-700 press"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete all matching
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {threads.map((thread) => {
@@ -446,6 +615,7 @@ function ThreadSearchResults({
           : thread.contractName 
             ? `${thread.contractName} (${threadIdSummary})` 
             : threadIdSummary;
+        const isSelected = selectedIds.has(thread.id);
 
         return (
           <div
@@ -460,14 +630,38 @@ function ThreadSearchResults({
                 navigate(`/u/threads/${thread.id}`);
               }
             }}
-            className="press cursor-pointer overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
+            className={`press cursor-pointer overflow-hidden rounded-2xl border-[3px] bg-white p-5 shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark ${
+              isSelected ? 'border-ink ring-2 ring-cloud-dark bg-stone-50/60' : 'border-ink'
+            }`}
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-start">
+              {canDelete && (
+                <div
+                  className="flex shrink-0 items-center pt-0.5"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`Select thread ${threadTitle}`}
+                    checked={isSelected}
+                    onChange={() => onToggleSelect(thread.id)}
+                    className="h-4 w-4 cursor-pointer rounded border-2 border-ink accent-ink"
+                  />
+                </div>
+              )}
               <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-start gap-2 mb-1.5">
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
                   <h3 className="min-w-0 flex-1 break-words text-base font-semibold text-stone-900 sm:truncate">
                     {threadTitle}
                   </h3>
+                  {(thread.teams ?? []).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(thread.teams ?? []).map((t) => (
+                        <TeamChip key={t.id} team={t} compact />
+                      ))}
+                    </div>
+                  )}
                   <span className={getStatusBadge(thread.status)}>{thread.status}</span>
                 </div>
 

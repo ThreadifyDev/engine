@@ -35,9 +35,11 @@ type ResolverRoot interface {
 	Mutation() MutationResolver
 	NotificationConfig() NotificationConfigResolver
 	Query() QueryResolver
+	RulebookReach() RulebookReachResolver
 	StepHistory() StepHistoryResolver
 	StepStateInfo() StepStateInfoResolver
 	SubStep() SubStepResolver
+	Team() TeamResolver
 	Thread() ThreadResolver
 	ThreadNotification() ThreadNotificationResolver
 	ValidationResultInfo() ValidationResultInfoResolver
@@ -126,6 +128,7 @@ type ComplexityRoot struct {
 		ID            func(childComplexity int) int
 		MetricsConfig func(childComplexity int) int
 		Name          func(childComplexity int) int
+		Team          func(childComplexity int) int
 		Type          func(childComplexity int) int
 		UpdatedAt     func(childComplexity int) int
 	}
@@ -210,7 +213,7 @@ type ComplexityRoot struct {
 		CheckCredits                 func(childComplexity int, meter *string, amount *int) int
 		CodeSamples                  func(childComplexity int, codeType *string) int
 		ContractGraph                func(childComplexity int, name string, version *int) int
-		ContractViolations           func(childComplexity int, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		ContractViolations           func(childComplexity int, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		EngineSettings               func(childComplexity int) int
 		EngineUsers                  func(childComplexity int) int
 		EntityProfile                func(childComplexity int, id *string, refKey *string, typeArg *string) int
@@ -232,16 +235,18 @@ type ComplexityRoot struct {
 		RulebookResults              func(childComplexity int, name string, version *int, days *int) int
 		RulebookTest                 func(childComplexity int, input RulebookTestInput) int
 		RulebookVersions             func(childComplexity int, id *string, name *string) int
-		Rulebooks                    func(childComplexity int, search *string, limit *int, offset *int) int
+		Rulebooks                    func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		RulesSdk                     func(childComplexity int) int
 		ServiceAccounts              func(childComplexity int) int
 		Should                       func(childComplexity int, threadID string, action *string, goal *string) int
 		StepHistory                  func(childComplexity int, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) int
+		Team                         func(childComplexity int, id *string, slug *string) int
+		Teams                        func(childComplexity int, includeDeleted *bool) int
 		Thread                       func(childComplexity int, id string) int
 		ThreadChain                  func(childComplexity int, rootID string, maxDepth *int) int
-		Threads                      func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, limit *int, offset *int) int
-		ThreadsByContract            func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
-		ThreadsByRef                 func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) int
+		Threads                      func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs scalars.JSON, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) int
+		ThreadsByContract            func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
+		ThreadsByRef                 func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		UserProfile                  func(childComplexity int, minimal *bool) int
 		ValidationResults            func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyStepIntegrity          func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
@@ -256,6 +261,7 @@ type ComplexityRoot struct {
 		LatestVersion func(childComplexity int) int
 		LiveVersion   func(childComplexity int) int
 		Name          func(childComplexity int) int
+		Team          func(childComplexity int) int
 		UpdatedAt     func(childComplexity int) int
 	}
 
@@ -392,6 +398,7 @@ type ComplexityRoot struct {
 
 	RulebookReach struct {
 		FollowingLatest func(childComplexity int) int
+		HiddenImporters func(childComplexity int) int
 		Pinned          func(childComplexity int) int
 	}
 
@@ -551,6 +558,43 @@ type ComplexityRoot struct {
 		ThreadID   func(childComplexity int) int
 	}
 
+	Team struct {
+		Deleted         func(childComplexity int) int
+		DeletedAt       func(childComplexity int) int
+		Description     func(childComplexity int) int
+		ID              func(childComplexity int) int
+		IsDefault       func(childComplexity int) int
+		Members         func(childComplexity int) int
+		Name            func(childComplexity int) int
+		ProfileTypes    func(childComplexity int) int
+		Rulebooks       func(childComplexity int) int
+		ServiceAccounts func(childComplexity int) int
+		Slug            func(childComplexity int) int
+	}
+
+	TeamMember struct {
+		Email    func(childComplexity int) int
+		FullName func(childComplexity int) int
+		ID       func(childComplexity int) int
+		Roles    func(childComplexity int) int
+		Status   func(childComplexity int) int
+	}
+
+	TeamRef struct {
+		Deleted   func(childComplexity int) int
+		ID        func(childComplexity int) int
+		IsDefault func(childComplexity int) int
+		Name      func(childComplexity int) int
+		Slug      func(childComplexity int) int
+	}
+
+	TeamServiceAccount struct {
+		Description func(childComplexity int) int
+		ID          func(childComplexity int) int
+		IsActive    func(childComplexity int) int
+		Name        func(childComplexity int) int
+	}
+
 	Thread struct {
 		CompanyID           func(childComplexity int) int
 		CompletedAt         func(childComplexity int) int
@@ -572,6 +616,7 @@ type ComplexityRoot struct {
 		Status              func(childComplexity int) int
 		Steps               func(childComplexity int, stepName *string, idempotencyKey *string, status *string) int
 		Tags                func(childComplexity int) int
+		Teams               func(childComplexity int) int
 		ThreadChain         func(childComplexity int, maxDepth *int) int
 		ValidationResults   func(childComplexity int, options *domain.ValidationQueryOptions) int
 	}
@@ -661,9 +706,9 @@ type NotificationConfigResolver interface {
 }
 type QueryResolver interface {
 	Thread(ctx context.Context, id string) (*domain.Thread, error)
-	Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
-	ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
-	ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
+	Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs scalars.JSON, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
+	ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
+	ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	EntityProfileHistory(ctx context.Context, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	ThreadChain(ctx context.Context, rootID string, maxDepth *int) ([]*domain.Thread, error)
 	ContractGraph(ctx context.Context, name string, version *int) (*domain.ContractGraph, error)
@@ -695,7 +740,9 @@ type QueryResolver interface {
 	EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error)
 	MetricsTemplates(ctx context.Context) (scalars.JSON, error)
 	AgentStatus(ctx context.Context) (scalars.JSON, error)
-	Rulebooks(ctx context.Context, search *string, limit *int, offset *int) (*RulebookList, error)
+	Teams(ctx context.Context, includeDeleted *bool) ([]*Team, error)
+	Team(ctx context.Context, id *string, slug *string) (*Team, error)
+	Rulebooks(ctx context.Context, search *string, team *string, limit *int, offset *int) (*RulebookList, error)
 	Rulebook(ctx context.Context, id *string, name *string, version *int, status *string) (*RulebookWithVersion, error)
 	RulebookVersions(ctx context.Context, id *string, name *string) (*RulebookWithVersions, error)
 	RulebookReach(ctx context.Context, name string) (*domain.RulebookReach, error)
@@ -704,7 +751,10 @@ type QueryResolver interface {
 	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
-	ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
+	ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
+}
+type RulebookReachResolver interface {
+	HiddenImporters(ctx context.Context, obj *domain.RulebookReach) (int, error)
 }
 type StepHistoryResolver interface {
 	Error(ctx context.Context, obj *domain.StepHistory) (*string, error)
@@ -725,6 +775,12 @@ type SubStepResolver interface {
 	RecordedAt(ctx context.Context, obj *domain.SubStep) (string, error)
 	CreatedAt(ctx context.Context, obj *domain.SubStep) (string, error)
 }
+type TeamResolver interface {
+	Members(ctx context.Context, obj *Team) ([]*TeamMember, error)
+	ServiceAccounts(ctx context.Context, obj *Team) ([]*TeamServiceAccount, error)
+	Rulebooks(ctx context.Context, obj *Team) ([]*Rulebook, error)
+	ProfileTypes(ctx context.Context, obj *Team) ([]*EntityProfileType, error)
+}
 type ThreadResolver interface {
 	Status(ctx context.Context, obj *domain.Thread) (string, error)
 
@@ -738,6 +794,7 @@ type ThreadResolver interface {
 	NotificationSummary(ctx context.Context, obj *domain.Thread) (*domain.NotificationSummary, error)
 	Notifications(ctx context.Context, obj *domain.Thread, options *domain.ThreadNotificationQueryOptions) ([]*domain.ThreadNotification, error)
 	ThreadChain(ctx context.Context, obj *domain.Thread, maxDepth *int) ([]*domain.Thread, error)
+	Teams(ctx context.Context, obj *domain.Thread) ([]*TeamRef, error)
 	HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error)
 	HashChainStatus(ctx context.Context, obj *domain.Thread) (*domain.HashChainStatus, error)
 }
@@ -1122,6 +1179,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.EntityProfileType.Name(childComplexity), true
+	case "EntityProfileType.team":
+		if e.ComplexityRoot.EntityProfileType.Team == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityProfileType.Team(childComplexity), true
 	case "EntityProfileType.type":
 		if e.ComplexityRoot.EntityProfileType.Type == nil {
 			break
@@ -1447,7 +1510,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"].(scalars.JSON)), true
+		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"]), true
 	case "Query.checkCredits":
 		if e.ComplexityRoot.Query.CheckCredits == nil {
 			break
@@ -1491,7 +1554,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.ContractViolations(childComplexity, args["contractName"].(*string), args["refKey"].(*string), args["refValue"].(*string), args["severity"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.ContractViolations(childComplexity, args["contractName"].(*string), args["refKey"].(*string), args["refValue"].(*string), args["severity"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.engineSettings":
 		if e.ComplexityRoot.Query.EngineSettings == nil {
 			break
@@ -1699,7 +1762,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Rulebooks(childComplexity, args["search"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Rulebooks(childComplexity, args["search"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.rulesSdk":
 		if e.ComplexityRoot.Query.RulesSdk == nil {
 			break
@@ -1734,6 +1797,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.StepHistory(childComplexity, args["threadId"].(string), args["stepName"].(string), args["idempotencyKey"].(*string), args["limit"].(*int), args["offset"].(*int), args["startAt"].(*string), args["endAt"].(*string), args["activityType"].(*string), args["actor"].(*string)), true
+	case "Query.team":
+		if e.ComplexityRoot.Query.Team == nil {
+			break
+		}
+
+		args, err := ec.field_Query_team_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Team(childComplexity, args["id"].(*string), args["slug"].(*string)), true
+	case "Query.teams":
+		if e.ComplexityRoot.Query.Teams == nil {
+			break
+		}
+
+		args, err := ec.field_Query_teams_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Teams(childComplexity, args["includeDeleted"].(*bool)), true
 	case "Query.thread":
 		if e.ComplexityRoot.Query.Thread == nil {
 			break
@@ -1766,7 +1851,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"], args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByContract":
 		if e.ComplexityRoot.Query.ThreadsByContract == nil {
 			break
@@ -1777,7 +1862,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.ThreadsByContract(childComplexity, args["contractName"].(string), args["contractVersion"].(*int), args["actor"].(*string), args["status"].(*string), args["tags"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.ThreadsByContract(childComplexity, args["contractName"].(string), args["contractVersion"].(*int), args["actor"].(*string), args["status"].(*string), args["tags"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByRef":
 		if e.ComplexityRoot.Query.ThreadsByRef == nil {
 			break
@@ -1788,7 +1873,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.ThreadsByRef(childComplexity, args["refKey"].(*string), args["refValue"].(string), args["status"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.ThreadsByRef(childComplexity, args["refKey"].(*string), args["refValue"].(string), args["status"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.userProfile":
 		if e.ComplexityRoot.Query.UserProfile == nil {
 			break
@@ -1876,6 +1961,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Rulebook.Name(childComplexity), true
+	case "Rulebook.team":
+		if e.ComplexityRoot.Rulebook.Team == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Rulebook.Team(childComplexity), true
 	case "Rulebook.updatedAt":
 		if e.ComplexityRoot.Rulebook.UpdatedAt == nil {
 			break
@@ -2437,6 +2528,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.RulebookReach.FollowingLatest(childComplexity), true
+	case "RulebookReach.hiddenImporters":
+		if e.ComplexityRoot.RulebookReach.HiddenImporters == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookReach.HiddenImporters(childComplexity), true
 	case "RulebookReach.pinned":
 		if e.ComplexityRoot.RulebookReach.Pinned == nil {
 			break
@@ -3130,6 +3227,160 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.SubStep.ThreadID(childComplexity), true
 
+	case "Team.deleted":
+		if e.ComplexityRoot.Team.Deleted == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Deleted(childComplexity), true
+	case "Team.deletedAt":
+		if e.ComplexityRoot.Team.DeletedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.DeletedAt(childComplexity), true
+	case "Team.description":
+		if e.ComplexityRoot.Team.Description == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Description(childComplexity), true
+	case "Team.id":
+		if e.ComplexityRoot.Team.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.ID(childComplexity), true
+	case "Team.isDefault":
+		if e.ComplexityRoot.Team.IsDefault == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.IsDefault(childComplexity), true
+	case "Team.members":
+		if e.ComplexityRoot.Team.Members == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Members(childComplexity), true
+	case "Team.name":
+		if e.ComplexityRoot.Team.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Name(childComplexity), true
+	case "Team.profileTypes":
+		if e.ComplexityRoot.Team.ProfileTypes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.ProfileTypes(childComplexity), true
+	case "Team.rulebooks":
+		if e.ComplexityRoot.Team.Rulebooks == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Rulebooks(childComplexity), true
+	case "Team.serviceAccounts":
+		if e.ComplexityRoot.Team.ServiceAccounts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.ServiceAccounts(childComplexity), true
+	case "Team.slug":
+		if e.ComplexityRoot.Team.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Team.Slug(childComplexity), true
+
+	case "TeamMember.email":
+		if e.ComplexityRoot.TeamMember.Email == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamMember.Email(childComplexity), true
+	case "TeamMember.fullName":
+		if e.ComplexityRoot.TeamMember.FullName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamMember.FullName(childComplexity), true
+	case "TeamMember.id":
+		if e.ComplexityRoot.TeamMember.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamMember.ID(childComplexity), true
+	case "TeamMember.roles":
+		if e.ComplexityRoot.TeamMember.Roles == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamMember.Roles(childComplexity), true
+	case "TeamMember.status":
+		if e.ComplexityRoot.TeamMember.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamMember.Status(childComplexity), true
+
+	case "TeamRef.deleted":
+		if e.ComplexityRoot.TeamRef.Deleted == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamRef.Deleted(childComplexity), true
+	case "TeamRef.id":
+		if e.ComplexityRoot.TeamRef.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamRef.ID(childComplexity), true
+	case "TeamRef.isDefault":
+		if e.ComplexityRoot.TeamRef.IsDefault == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamRef.IsDefault(childComplexity), true
+	case "TeamRef.name":
+		if e.ComplexityRoot.TeamRef.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamRef.Name(childComplexity), true
+	case "TeamRef.slug":
+		if e.ComplexityRoot.TeamRef.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamRef.Slug(childComplexity), true
+
+	case "TeamServiceAccount.description":
+		if e.ComplexityRoot.TeamServiceAccount.Description == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamServiceAccount.Description(childComplexity), true
+	case "TeamServiceAccount.id":
+		if e.ComplexityRoot.TeamServiceAccount.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamServiceAccount.ID(childComplexity), true
+	case "TeamServiceAccount.isActive":
+		if e.ComplexityRoot.TeamServiceAccount.IsActive == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamServiceAccount.IsActive(childComplexity), true
+	case "TeamServiceAccount.name":
+		if e.ComplexityRoot.TeamServiceAccount.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.TeamServiceAccount.Name(childComplexity), true
+
 	case "Thread.companyId":
 		if e.ComplexityRoot.Thread.CompanyID == nil {
 			break
@@ -3260,6 +3511,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.Tags(childComplexity), true
+	case "Thread.teams":
+		if e.ComplexityRoot.Thread.Teams == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.Teams(childComplexity), true
 	case "Thread.threadChain":
 		if e.ComplexityRoot.Thread.ThreadChain == nil {
 			break
@@ -3734,6 +3991,8 @@ type Thread {
   notifications(options: ThreadNotificationQueryOptions): [ThreadNotification!]!
   # Get thread chain starting from this thread, following linkedThread relationships
   threadChain(maxDepth: Int = 3): [Thread!]!
+  # Teams associated with this thread (recorded at start and join)
+  teams: [TeamRef!]!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -3843,10 +4102,14 @@ type Query {
     contractVersion: Int
     status: String
     tags: [String!]
+    refs: JSON
+    refKey: String
+    refValue: String
     startedAfter: String
     startedBefore: String
     completedAfter: String
     completedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -3860,6 +4123,7 @@ type Query {
     tags: [String!]
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -3872,6 +4136,7 @@ type Query {
     status: String
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -3975,8 +4240,14 @@ type Query {
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
 
+  # Teams in the caller's company. Only admins can include deleted teams.
+  teams(includeDeleted: Boolean): [Team!]!
+
+  # One team by ID or slug.
+  team(id: ID, slug: String): Team
+
   # Rulebooks in the caller's company (limit defaults to 50, at most 200).
-  rulebooks(search: String, limit: Int, offset: Int): RulebookList!
+  rulebooks(search: String, team: String, limit: Int, offset: Int): RulebookList!
 
   # One version of a rulebook, by id or name. Without a version: the live one
   # when status is "live", otherwise the latest.
@@ -4014,6 +4285,7 @@ type Query {
     severity: [String!]
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): [ThreadNotification!]!
@@ -4175,6 +4447,7 @@ type EntityProfileType {
   name: String!
   type: [String!]!
   description: String
+  team: TeamRef!
   createdAt: String!
   updatedAt: String!
   metricsConfig: [EntityTypeMetricConfig!]
@@ -4396,6 +4669,7 @@ type Rulebook {
   liveVersion: Int
   # False for a public rulebook from another company.
   isOwner: Boolean!
+  team: TeamRef!
   createdAt: String!
   updatedAt: String!
 }
@@ -4474,6 +4748,46 @@ type RulebookImporter {
 type RulebookReach {
   followingLatest: [RulebookImporter!]!
   pinned: [RulebookImporter!]!
+  hiddenImporters: Int!
+}
+
+# ---------- Teams ----------
+
+type TeamRef {
+  id: ID!
+  name: String!
+  slug: String!
+  isDefault: Boolean!
+  deleted: Boolean!
+}
+
+type TeamMember {
+  id: ID!
+  email: String!
+  fullName: String
+  status: String!
+  roles: [String!]!
+}
+
+type TeamServiceAccount {
+  id: ID!
+  name: String!
+  description: String
+  isActive: Boolean!
+}
+
+type Team {
+  id: ID!
+  name: String!
+  slug: String!
+  description: String
+  isDefault: Boolean!
+  deleted: Boolean!
+  deletedAt: String
+  members: [TeamMember!]!
+  serviceAccounts: [TeamServiceAccount!]!
+  rulebooks: [Rulebook!]!
+  profileTypes: [EntityProfileType!]!
 }
 
 # A local rulebook used in place of a published import while testing.
@@ -4653,16 +4967,21 @@ func (ec *executionContext) field_Query_contractViolations_args(ctx context.Cont
 		return nil, err
 	}
 	args["startedBefore"] = arg5
-	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["limit"] = arg6
-	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	args["team"] = arg6
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
-	args["offset"] = arg7
+	args["limit"] = arg7
+	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg8
 	return args, nil
 }
 
@@ -4913,16 +5232,21 @@ func (ec *executionContext) field_Query_rulebooks_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["search"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["limit"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	args["team"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
-	args["offset"] = arg2
+	args["limit"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg3
 	return args, nil
 }
 
@@ -4998,6 +5322,33 @@ func (ec *executionContext) field_Query_stepHistory_args(ctx context.Context, ra
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_team_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id", ec.unmarshalOID2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "slug", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["slug"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_teams_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "includeDeleted", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["includeDeleted"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_threadChain_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -5063,16 +5414,21 @@ func (ec *executionContext) field_Query_threadsByContract_args(ctx context.Conte
 		return nil, err
 	}
 	args["startedBefore"] = arg6
-	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["limit"] = arg7
-	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	args["team"] = arg7
+	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
-	args["offset"] = arg8
+	args["limit"] = arg8
+	arg9, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg9
 	return args, nil
 }
 
@@ -5104,16 +5460,21 @@ func (ec *executionContext) field_Query_threadsByRef_args(ctx context.Context, r
 		return nil, err
 	}
 	args["startedBefore"] = arg4
-	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["limit"] = arg5
-	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	args["team"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
 	if err != nil {
 		return nil, err
 	}
-	args["offset"] = arg6
+	args["limit"] = arg6
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg7
 	return args, nil
 }
 
@@ -5145,36 +5506,56 @@ func (ec *executionContext) field_Query_threads_args(ctx context.Context, rawArg
 		return nil, err
 	}
 	args["tags"] = arg4
-	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter", ec.unmarshalOString2ᚖstring)
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "refs", ec.unmarshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON)
 	if err != nil {
 		return nil, err
 	}
-	args["startedAfter"] = arg5
-	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore", ec.unmarshalOString2ᚖstring)
+	args["refs"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "refKey", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["startedBefore"] = arg6
-	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "completedAfter", ec.unmarshalOString2ᚖstring)
+	args["refKey"] = arg6
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "refValue", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["completedAfter"] = arg7
-	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "completedBefore", ec.unmarshalOString2ᚖstring)
+	args["refValue"] = arg7
+	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["completedBefore"] = arg8
-	arg9, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	args["startedAfter"] = arg8
+	arg9, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["limit"] = arg9
-	arg10, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	args["startedBefore"] = arg9
+	arg10, err := graphql.ProcessArgField(ctx, rawArgs, "completedAfter", ec.unmarshalOString2ᚖstring)
 	if err != nil {
 		return nil, err
 	}
-	args["offset"] = arg10
+	args["completedAfter"] = arg10
+	arg11, err := graphql.ProcessArgField(ctx, rawArgs, "completedBefore", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["completedBefore"] = arg11
+	arg12, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg12
+	arg13, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg13
+	arg14, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg14
 	return args, nil
 }
 
@@ -6378,6 +6759,8 @@ func (ec *executionContext) fieldContext_EntityProfile_profileType(_ context.Con
 				return ec.fieldContext_EntityProfileType_type(ctx, field)
 			case "description":
 				return ec.fieldContext_EntityProfileType_description(ctx, field)
+			case "team":
+				return ec.fieldContext_EntityProfileType_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_EntityProfileType_createdAt(ctx, field)
 			case "updatedAt":
@@ -6725,6 +7108,8 @@ func (ec *executionContext) fieldContext_EntityProfileConnection_profileType(_ c
 				return ec.fieldContext_EntityProfileType_type(ctx, field)
 			case "description":
 				return ec.fieldContext_EntityProfileType_description(ctx, field)
+			case "team":
+				return ec.fieldContext_EntityProfileType_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_EntityProfileType_createdAt(ctx, field)
 			case "updatedAt":
@@ -7139,6 +7524,47 @@ func (ec *executionContext) fieldContext_EntityProfileType_description(_ context
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _EntityProfileType_team(ctx context.Context, field graphql.CollectedField, obj *EntityProfileType) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_EntityProfileType_team,
+		func(ctx context.Context) (any, error) {
+			return obj.Team, nil
+		},
+		nil,
+		ec.marshalNTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_EntityProfileType_team(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "EntityProfileType",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamRef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamRef_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_TeamRef_slug(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_TeamRef_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_TeamRef_deleted(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
 		},
 	}
 	return fc, nil
@@ -8621,6 +9047,8 @@ func (ec *executionContext) fieldContext_Query_thread(ctx context.Context, field
 				return ec.fieldContext_Thread_notifications(ctx, field)
 			case "threadChain":
 				return ec.fieldContext_Thread_threadChain(ctx, field)
+			case "teams":
+				return ec.fieldContext_Thread_teams(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -8651,7 +9079,8 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		ec.fieldContext_Query_threads,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			// JSON is an interface-backed scalar: omitted optional values are nil.
+			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"], fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -8698,7 +9127,7 @@ func (ec *executionContext) _Query_threadsByContract(ctx context.Context, field 
 		ec.fieldContext_Query_threadsByContract,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ThreadsByContract(ctx, fc.Args["contractName"].(string), fc.Args["contractVersion"].(*int), fc.Args["actor"].(*string), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().ThreadsByContract(ctx, fc.Args["contractName"].(string), fc.Args["contractVersion"].(*int), fc.Args["actor"].(*string), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -8745,7 +9174,7 @@ func (ec *executionContext) _Query_threadsByRef(ctx context.Context, field graph
 		ec.fieldContext_Query_threadsByRef,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ThreadsByRef(ctx, fc.Args["refKey"].(*string), fc.Args["refValue"].(string), fc.Args["status"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().ThreadsByRef(ctx, fc.Args["refKey"].(*string), fc.Args["refValue"].(string), fc.Args["status"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -8896,6 +9325,8 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 				return ec.fieldContext_Thread_notifications(ctx, field)
 			case "threadChain":
 				return ec.fieldContext_Thread_threadChain(ctx, field)
+			case "teams":
+				return ec.fieldContext_Thread_teams(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -9575,6 +10006,8 @@ func (ec *executionContext) fieldContext_Query_entityProfileTypes(_ context.Cont
 				return ec.fieldContext_EntityProfileType_type(ctx, field)
 			case "description":
 				return ec.fieldContext_EntityProfileType_description(ctx, field)
+			case "team":
+				return ec.fieldContext_EntityProfileType_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_EntityProfileType_createdAt(ctx, field)
 			case "updatedAt":
@@ -10149,6 +10582,136 @@ func (ec *executionContext) fieldContext_Query_agentStatus(_ context.Context, fi
 	return fc, nil
 }
 
+func (ec *executionContext) _Query_teams(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_teams,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Teams(ctx, fc.Args["includeDeleted"].(*bool))
+		},
+		nil,
+		ec.marshalNTeam2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_teams(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Team_id(ctx, field)
+			case "name":
+				return ec.fieldContext_Team_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_Team_slug(ctx, field)
+			case "description":
+				return ec.fieldContext_Team_description(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_Team_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_Team_deleted(ctx, field)
+			case "deletedAt":
+				return ec.fieldContext_Team_deletedAt(ctx, field)
+			case "members":
+				return ec.fieldContext_Team_members(ctx, field)
+			case "serviceAccounts":
+				return ec.fieldContext_Team_serviceAccounts(ctx, field)
+			case "rulebooks":
+				return ec.fieldContext_Team_rulebooks(ctx, field)
+			case "profileTypes":
+				return ec.fieldContext_Team_profileTypes(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Team", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_teams_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_team(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_team,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Team(ctx, fc.Args["id"].(*string), fc.Args["slug"].(*string))
+		},
+		nil,
+		ec.marshalOTeam2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeam,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_team(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Team_id(ctx, field)
+			case "name":
+				return ec.fieldContext_Team_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_Team_slug(ctx, field)
+			case "description":
+				return ec.fieldContext_Team_description(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_Team_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_Team_deleted(ctx, field)
+			case "deletedAt":
+				return ec.fieldContext_Team_deletedAt(ctx, field)
+			case "members":
+				return ec.fieldContext_Team_members(ctx, field)
+			case "serviceAccounts":
+				return ec.fieldContext_Team_serviceAccounts(ctx, field)
+			case "rulebooks":
+				return ec.fieldContext_Team_rulebooks(ctx, field)
+			case "profileTypes":
+				return ec.fieldContext_Team_profileTypes(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Team", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_team_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_rulebooks(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -10157,7 +10720,7 @@ func (ec *executionContext) _Query_rulebooks(ctx context.Context, field graphql.
 		ec.fieldContext_Query_rulebooks,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Rulebooks(ctx, fc.Args["search"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().Rulebooks(ctx, fc.Args["search"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNRulebookList2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookList,
@@ -10323,6 +10886,8 @@ func (ec *executionContext) fieldContext_Query_rulebookReach(ctx context.Context
 				return ec.fieldContext_RulebookReach_followingLatest(ctx, field)
 			case "pinned":
 				return ec.fieldContext_RulebookReach_pinned(ctx, field)
+			case "hiddenImporters":
+				return ec.fieldContext_RulebookReach_hiddenImporters(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RulebookReach", field.Name)
 		},
@@ -10632,7 +11197,7 @@ func (ec *executionContext) _Query_contractViolations(ctx context.Context, field
 		ec.fieldContext_Query_contractViolations,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ContractViolations(ctx, fc.Args["contractName"].(*string), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["severity"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().ContractViolations(ctx, fc.Args["contractName"].(*string), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["severity"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadNotification2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadNotificationᚄ,
@@ -10972,6 +11537,47 @@ func (ec *executionContext) fieldContext_Rulebook_isOwner(_ context.Context, fie
 		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Rulebook_team(ctx context.Context, field graphql.CollectedField, obj *Rulebook) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Rulebook_team,
+		func(ctx context.Context) (any, error) {
+			return obj.Team, nil
+		},
+		nil,
+		ec.marshalNTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Rulebook_team(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Rulebook",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamRef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamRef_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_TeamRef_slug(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_TeamRef_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_TeamRef_deleted(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
 		},
 	}
 	return fc, nil
@@ -12852,6 +13458,8 @@ func (ec *executionContext) fieldContext_RulebookList_items(_ context.Context, f
 				return ec.fieldContext_Rulebook_liveVersion(ctx, field)
 			case "isOwner":
 				return ec.fieldContext_Rulebook_isOwner(ctx, field)
+			case "team":
+				return ec.fieldContext_Rulebook_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_Rulebook_createdAt(ctx, field)
 			case "updatedAt":
@@ -13885,6 +14493,35 @@ func (ec *executionContext) fieldContext_RulebookReach_pinned(_ context.Context,
 				return ec.fieldContext_RulebookImporter_pinnedVersion(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RulebookImporter", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookReach_hiddenImporters(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookReach) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_RulebookReach_hiddenImporters,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.RulebookReach().HiddenImporters(ctx, obj)
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_RulebookReach_hiddenImporters(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookReach",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
 		},
 	}
 	return fc, nil
@@ -15475,6 +16112,8 @@ func (ec *executionContext) fieldContext_RulebookWithVersion_rulebook(_ context.
 				return ec.fieldContext_Rulebook_liveVersion(ctx, field)
 			case "isOwner":
 				return ec.fieldContext_Rulebook_isOwner(ctx, field)
+			case "team":
+				return ec.fieldContext_Rulebook_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_Rulebook_createdAt(ctx, field)
 			case "updatedAt":
@@ -15579,6 +16218,8 @@ func (ec *executionContext) fieldContext_RulebookWithVersion_reach(_ context.Con
 				return ec.fieldContext_RulebookReach_followingLatest(ctx, field)
 			case "pinned":
 				return ec.fieldContext_RulebookReach_pinned(ctx, field)
+			case "hiddenImporters":
+				return ec.fieldContext_RulebookReach_hiddenImporters(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RulebookReach", field.Name)
 		},
@@ -15622,6 +16263,8 @@ func (ec *executionContext) fieldContext_RulebookWithVersions_rulebook(_ context
 				return ec.fieldContext_Rulebook_liveVersion(ctx, field)
 			case "isOwner":
 				return ec.fieldContext_Rulebook_isOwner(ctx, field)
+			case "team":
+				return ec.fieldContext_Rulebook_team(ctx, field)
 			case "createdAt":
 				return ec.fieldContext_Rulebook_createdAt(ctx, field)
 			case "updatedAt":
@@ -15726,6 +16369,8 @@ func (ec *executionContext) fieldContext_RulebookWithVersions_reach(_ context.Co
 				return ec.fieldContext_RulebookReach_followingLatest(ctx, field)
 			case "pinned":
 				return ec.fieldContext_RulebookReach_pinned(ctx, field)
+			case "hiddenImporters":
+				return ec.fieldContext_RulebookReach_hiddenImporters(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RulebookReach", field.Name)
 		},
@@ -17361,6 +18006,793 @@ func (ec *executionContext) fieldContext_SubStep_createdAt(_ context.Context, fi
 	return fc, nil
 }
 
+func (ec *executionContext) _Team_id(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_name(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_slug(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_slug,
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_description(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_description,
+		func(ctx context.Context) (any, error) {
+			return obj.Description, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_description(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_isDefault(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_isDefault,
+		func(ctx context.Context) (any, error) {
+			return obj.IsDefault, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_isDefault(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_deleted(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_deleted,
+		func(ctx context.Context) (any, error) {
+			return obj.Deleted, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_deleted(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_deletedAt(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_deletedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.DeletedAt, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_deletedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_members(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_members,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Team().Members(ctx, obj)
+		},
+		nil,
+		ec.marshalNTeamMember2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamMemberᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_members(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamMember_id(ctx, field)
+			case "email":
+				return ec.fieldContext_TeamMember_email(ctx, field)
+			case "fullName":
+				return ec.fieldContext_TeamMember_fullName(ctx, field)
+			case "status":
+				return ec.fieldContext_TeamMember_status(ctx, field)
+			case "roles":
+				return ec.fieldContext_TeamMember_roles(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamMember", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_serviceAccounts(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_serviceAccounts,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Team().ServiceAccounts(ctx, obj)
+		},
+		nil,
+		ec.marshalNTeamServiceAccount2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamServiceAccountᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_serviceAccounts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamServiceAccount_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamServiceAccount_name(ctx, field)
+			case "description":
+				return ec.fieldContext_TeamServiceAccount_description(ctx, field)
+			case "isActive":
+				return ec.fieldContext_TeamServiceAccount_isActive(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamServiceAccount", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_rulebooks(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_rulebooks,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Team().Rulebooks(ctx, obj)
+		},
+		nil,
+		ec.marshalNRulebook2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_rulebooks(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_Rulebook_id(ctx, field)
+			case "name":
+				return ec.fieldContext_Rulebook_name(ctx, field)
+			case "description":
+				return ec.fieldContext_Rulebook_description(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_Rulebook_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_Rulebook_liveVersion(ctx, field)
+			case "isOwner":
+				return ec.fieldContext_Rulebook_isOwner(ctx, field)
+			case "team":
+				return ec.fieldContext_Rulebook_team(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_Rulebook_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_Rulebook_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type Rulebook", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Team_profileTypes(ctx context.Context, field graphql.CollectedField, obj *Team) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Team_profileTypes,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Team().ProfileTypes(ctx, obj)
+		},
+		nil,
+		ec.marshalNEntityProfileType2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityProfileTypeᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Team_profileTypes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Team",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_EntityProfileType_id(ctx, field)
+			case "companyId":
+				return ec.fieldContext_EntityProfileType_companyId(ctx, field)
+			case "name":
+				return ec.fieldContext_EntityProfileType_name(ctx, field)
+			case "type":
+				return ec.fieldContext_EntityProfileType_type(ctx, field)
+			case "description":
+				return ec.fieldContext_EntityProfileType_description(ctx, field)
+			case "team":
+				return ec.fieldContext_EntityProfileType_team(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_EntityProfileType_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_EntityProfileType_updatedAt(ctx, field)
+			case "metricsConfig":
+				return ec.fieldContext_EntityProfileType_metricsConfig(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type EntityProfileType", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamMember_id(ctx context.Context, field graphql.CollectedField, obj *TeamMember) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamMember_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamMember_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamMember_email(ctx context.Context, field graphql.CollectedField, obj *TeamMember) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamMember_email,
+		func(ctx context.Context) (any, error) {
+			return obj.Email, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamMember_email(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamMember_fullName(ctx context.Context, field graphql.CollectedField, obj *TeamMember) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamMember_fullName,
+		func(ctx context.Context) (any, error) {
+			return obj.FullName, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamMember_fullName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamMember_status(ctx context.Context, field graphql.CollectedField, obj *TeamMember) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamMember_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamMember_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamMember_roles(ctx context.Context, field graphql.CollectedField, obj *TeamMember) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamMember_roles,
+		func(ctx context.Context) (any, error) {
+			return obj.Roles, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamMember_roles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamMember",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamRef_id(ctx context.Context, field graphql.CollectedField, obj *TeamRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamRef_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamRef_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamRef_name(ctx context.Context, field graphql.CollectedField, obj *TeamRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamRef_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamRef_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamRef_slug(ctx context.Context, field graphql.CollectedField, obj *TeamRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamRef_slug,
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamRef_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamRef_isDefault(ctx context.Context, field graphql.CollectedField, obj *TeamRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamRef_isDefault,
+		func(ctx context.Context) (any, error) {
+			return obj.IsDefault, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamRef_isDefault(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamRef_deleted(ctx context.Context, field graphql.CollectedField, obj *TeamRef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamRef_deleted,
+		func(ctx context.Context) (any, error) {
+			return obj.Deleted, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamRef_deleted(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamRef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamServiceAccount_id(ctx context.Context, field graphql.CollectedField, obj *TeamServiceAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamServiceAccount_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamServiceAccount_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamServiceAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamServiceAccount_name(ctx context.Context, field graphql.CollectedField, obj *TeamServiceAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamServiceAccount_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamServiceAccount_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamServiceAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamServiceAccount_description(ctx context.Context, field graphql.CollectedField, obj *TeamServiceAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamServiceAccount_description,
+		func(ctx context.Context) (any, error) {
+			return obj.Description, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamServiceAccount_description(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamServiceAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _TeamServiceAccount_isActive(ctx context.Context, field graphql.CollectedField, obj *TeamServiceAccount) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_TeamServiceAccount_isActive,
+		func(ctx context.Context) (any, error) {
+			return obj.IsActive, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_TeamServiceAccount_isActive(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "TeamServiceAccount",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Thread_id(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -18137,6 +19569,8 @@ func (ec *executionContext) fieldContext_Thread_threadChain(ctx context.Context,
 				return ec.fieldContext_Thread_notifications(ctx, field)
 			case "threadChain":
 				return ec.fieldContext_Thread_threadChain(ctx, field)
+			case "teams":
+				return ec.fieldContext_Thread_teams(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -18155,6 +19589,47 @@ func (ec *executionContext) fieldContext_Thread_threadChain(ctx context.Context,
 	if fc.Args, err = ec.field_Thread_threadChain_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Thread_teams(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Thread_teams,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Thread().Teams(ctx, obj)
+		},
+		nil,
+		ec.marshalNTeamRef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRefᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Thread_teams(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Thread",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamRef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamRef_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_TeamRef_slug(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_TeamRef_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_TeamRef_deleted(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
+		},
 	}
 	return fc, nil
 }
@@ -18293,6 +19768,8 @@ func (ec *executionContext) fieldContext_ThreadConnection_threads(_ context.Cont
 				return ec.fieldContext_Thread_notifications(ctx, field)
 			case "threadChain":
 				return ec.fieldContext_Thread_threadChain(ctx, field)
+			case "teams":
+				return ec.fieldContext_Thread_teams(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -22003,6 +23480,11 @@ func (ec *executionContext) _EntityProfileType(ctx context.Context, sel ast.Sele
 			}
 		case "description":
 			out.Values[i] = ec._EntityProfileType_description(ctx, field, obj)
+		case "team":
+			out.Values[i] = ec._EntityProfileType_team(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "createdAt":
 			out.Values[i] = ec._EntityProfileType_createdAt(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -23459,6 +24941,47 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "teams":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_teams(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "team":
+			field := field
+
+			innerFunc := func(ctx context.Context, _ *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_team(ctx, field)
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
 		case "rulebooks":
 			field := field
 
@@ -23742,6 +25265,11 @@ func (ec *executionContext) _Rulebook(ctx context.Context, sel ast.SelectionSet,
 			out.Values[i] = ec._Rulebook_liveVersion(ctx, field, obj)
 		case "isOwner":
 			out.Values[i] = ec._Rulebook_isOwner(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "team":
+			out.Values[i] = ec._Rulebook_team(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
@@ -24680,13 +26208,49 @@ func (ec *executionContext) _RulebookReach(ctx context.Context, sel ast.Selectio
 		case "followingLatest":
 			out.Values[i] = ec._RulebookReach_followingLatest(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
 		case "pinned":
 			out.Values[i] = ec._RulebookReach_pinned(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
+				atomic.AddUint32(&out.Invalids, 1)
 			}
+		case "hiddenImporters":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._RulebookReach_hiddenImporters(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -26054,6 +27618,379 @@ func (ec *executionContext) _SubStep(ctx context.Context, sel ast.SelectionSet, 
 	return out
 }
 
+var teamImplementors = []string{"Team"}
+
+func (ec *executionContext) _Team(ctx context.Context, sel ast.SelectionSet, obj *Team) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, teamImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("Team")
+		case "id":
+			out.Values[i] = ec._Team_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "name":
+			out.Values[i] = ec._Team_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "slug":
+			out.Values[i] = ec._Team_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "description":
+			out.Values[i] = ec._Team_description(ctx, field, obj)
+		case "isDefault":
+			out.Values[i] = ec._Team_isDefault(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "deleted":
+			out.Values[i] = ec._Team_deleted(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "deletedAt":
+			out.Values[i] = ec._Team_deletedAt(ctx, field, obj)
+		case "members":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Team_members(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "serviceAccounts":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Team_serviceAccounts(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "rulebooks":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Team_rulebooks(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "profileTypes":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Team_profileTypes(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var teamMemberImplementors = []string{"TeamMember"}
+
+func (ec *executionContext) _TeamMember(ctx context.Context, sel ast.SelectionSet, obj *TeamMember) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, teamMemberImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TeamMember")
+		case "id":
+			out.Values[i] = ec._TeamMember_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "email":
+			out.Values[i] = ec._TeamMember_email(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "fullName":
+			out.Values[i] = ec._TeamMember_fullName(ctx, field, obj)
+		case "status":
+			out.Values[i] = ec._TeamMember_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "roles":
+			out.Values[i] = ec._TeamMember_roles(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var teamRefImplementors = []string{"TeamRef"}
+
+func (ec *executionContext) _TeamRef(ctx context.Context, sel ast.SelectionSet, obj *TeamRef) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, teamRefImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TeamRef")
+		case "id":
+			out.Values[i] = ec._TeamRef_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._TeamRef_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "slug":
+			out.Values[i] = ec._TeamRef_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "isDefault":
+			out.Values[i] = ec._TeamRef_isDefault(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "deleted":
+			out.Values[i] = ec._TeamRef_deleted(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var teamServiceAccountImplementors = []string{"TeamServiceAccount"}
+
+func (ec *executionContext) _TeamServiceAccount(ctx context.Context, sel ast.SelectionSet, obj *TeamServiceAccount) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, teamServiceAccountImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("TeamServiceAccount")
+		case "id":
+			out.Values[i] = ec._TeamServiceAccount_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._TeamServiceAccount_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "description":
+			out.Values[i] = ec._TeamServiceAccount_description(ctx, field, obj)
+		case "isActive":
+			out.Values[i] = ec._TeamServiceAccount_isActive(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var threadImplementors = []string{"Thread"}
 
 func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, obj *domain.Thread) graphql.Marshaler {
@@ -26385,6 +28322,42 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 					}
 				}()
 				res = ec._Thread_threadChain(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "teams":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Thread_teams(ctx, field, obj)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -28327,6 +30300,110 @@ func (ec *executionContext) marshalNSubStep2ᚖgithubᚗcomᚋthreadifyᚋengine
 	return ec._SubStep(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNTeam2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamᚄ(ctx context.Context, sel ast.SelectionSet, v []*Team) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTeam2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeam(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTeam2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeam(ctx context.Context, sel ast.SelectionSet, v *Team) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._Team(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNTeamMember2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamMemberᚄ(ctx context.Context, sel ast.SelectionSet, v []*TeamMember) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTeamMember2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamMember(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTeamMember2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamMember(ctx context.Context, sel ast.SelectionSet, v *TeamMember) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TeamMember(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNTeamRef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRefᚄ(ctx context.Context, sel ast.SelectionSet, v []*TeamRef) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef(ctx context.Context, sel ast.SelectionSet, v *TeamRef) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TeamRef(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNTeamServiceAccount2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamServiceAccountᚄ(ctx context.Context, sel ast.SelectionSet, v []*TeamServiceAccount) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNTeamServiceAccount2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamServiceAccount(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNTeamServiceAccount2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamServiceAccount(ctx context.Context, sel ast.SelectionSet, v *TeamServiceAccount) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._TeamServiceAccount(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNThread2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadᚄ(ctx context.Context, sel ast.SelectionSet, v []*domain.Thread) graphql.Marshaler {
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
@@ -28906,6 +30983,13 @@ func (ec *executionContext) marshalOString2ᚖstring(ctx context.Context, sel as
 	_ = ctx
 	res := graphql.MarshalString(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOTeam2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeam(ctx context.Context, sel ast.SelectionSet, v *Team) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._Team(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOThread2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThread(ctx context.Context, sel ast.SelectionSet, v *domain.Thread) graphql.Marshaler {

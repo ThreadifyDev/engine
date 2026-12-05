@@ -45,6 +45,7 @@ func (c *Company) HasDetails() bool {
 type ServiceAccount struct {
 	ID          string
 	CompanyID   string
+	TeamID      string
 	Name        string
 	Description *string
 	IsActive    bool

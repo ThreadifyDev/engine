@@ -72,4 +72,48 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("ai_settings.update"))
 	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("company.update"))
 	assert.Contains(t, loader.EffectivePermissions([]string{"viewer"}), "agent.use")
+
+	// Thread delete/end permissions are opt-in and independent.
+	assert.False(t, loader.HasPermission([]string{"member"}, "thread.delete"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "thread.delete.running"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "thread.end"))
+
+	// thread.delete does NOT imply thread.delete.running.
+	assert.True(t, loader.HasPermission([]string{"thread_cleaner"}, "thread.delete"))
+	assert.False(t, loader.HasPermission([]string{"thread_cleaner"}, "thread.delete.running"))
+	assert.False(t, loader.HasPermission([]string{"thread_cleaner"}, "thread.end"))
+
+	assert.True(t, loader.HasPermission([]string{"thread_operator"}, "thread.end"))
+	assert.False(t, loader.HasPermission([]string{"thread_operator"}, "thread.delete"))
+
+	// Multi-role union grants combined capabilities without widening to admin.
+	combo := []string{"member", "thread_cleaner"}
+	assert.True(t, loader.HasPermission(combo, "contract.update.any-id"))
+	assert.True(t, loader.HasPermission(combo, "thread.delete"))
+	assert.False(t, loader.HasPermission(combo, "thread.delete.running"))
+	assert.False(t, loader.HasPermission(combo, "thread.end"))
+
+	assert.True(t, loader.HasPermission([]string{"thread_manager"}, "thread.delete"))
+	assert.True(t, loader.HasPermission([]string{"thread_manager"}, "thread.delete.running"))
+	assert.True(t, loader.HasPermission([]string{"thread_manager"}, "thread.end"))
+	assert.True(t, loader.HasPermission([]string{"admin"}, "thread.delete"))
+	assert.True(t, loader.HasPermission([]string{"admin"}, "thread.delete.running"))
+	assert.True(t, loader.HasPermission([]string{"admin"}, "thread.end"))
+
+	// Default service account stays restricted; opt-in api_level roles exist.
+	assert.False(t, loader.HasPermission([]string{"standard_service"}, "thread.delete"))
+	assert.False(t, loader.HasPermission([]string{"standard_service"}, "thread.delete.running"))
+	assert.False(t, loader.HasPermission([]string{"standard_service"}, "thread.end"))
+	assert.NotEmpty(t, loader.GetPermissionsForRoles([]string{"thread_manager"}, "api_level"))
+
+	// Team permissions: team.read for standard app/api roles; management/assignment for admin only.
+	for _, role := range []string{"admin", "member", "viewer", "standard_service", "reader"} {
+		assert.True(t, loader.HasPermission([]string{role}, "team.read"), "role %s should have team.read", role)
+	}
+	for _, perm := range []string{"team.create", "team.update", "team.delete", "team.assign"} {
+		assert.Equal(t, []string{"admin"}, loader.RolesWithPermission(perm), "only admin should have %s", perm)
+		for _, role := range []string{"member", "viewer", "standard_service", "reader"} {
+			assert.False(t, loader.HasPermission([]string{role}, perm), "role %s must not have %s", role, perm)
+		}
+	}
 }

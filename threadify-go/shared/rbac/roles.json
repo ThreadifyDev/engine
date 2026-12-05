@@ -34,7 +34,15 @@
         "oauth_client.manage",
         "agent.use",
         "thread.read",
-        "thread.write"
+        "thread.write",
+        "thread.end",
+        "thread.delete",
+        "thread.delete.running",
+        "team.read",
+        "team.create",
+        "team.update",
+        "team.delete",
+        "team.assign"
       ]
     },
     "member": {
@@ -60,7 +68,8 @@
         "action_mappings.read",
         "agent.use",
         "thread.read",
-        "thread.write"
+        "thread.write",
+        "team.read"
       ]
     },
     "viewer": {
@@ -73,7 +82,34 @@
         "metrics_template.read",
         "query.execution.read",
         "agent.use",
-        "thread.read"
+        "thread.read",
+        "team.read"
+      ]
+    },
+    "thread_operator": {
+      "name": "Thread Operator",
+      "description": "Can end active threads",
+      "permissions": [
+        "thread.read",
+        "thread.end"
+      ]
+    },
+    "thread_cleaner": {
+      "name": "Thread Cleaner",
+      "description": "Can delete finished threads",
+      "permissions": [
+        "thread.read",
+        "thread.delete"
+      ]
+    },
+    "thread_manager": {
+      "name": "Thread Manager",
+      "description": "Can end active threads and delete finished or running threads",
+      "permissions": [
+        "thread.read",
+        "thread.end",
+        "thread.delete",
+        "thread.delete.running"
       ]
     }
   },
@@ -91,7 +127,8 @@
         "entity_profile_type.delete",
         "engine_settings.read",
         "ingestion_rules.read",
-        "action_mappings.read"
+        "action_mappings.read",
+        "team.read"
       ]
     },
     "reader": {
@@ -100,7 +137,34 @@
       "permissions": [
         "thread.read",
         "query.execution.read",
-        "entity_profile_type.read"
+        "entity_profile_type.read",
+        "team.read"
+      ]
+    },
+    "thread_operator": {
+      "name": "Thread Operator",
+      "description": "Opt-in service role for ending active threads via API",
+      "permissions": [
+        "thread.read",
+        "thread.end"
+      ]
+    },
+    "thread_cleaner": {
+      "name": "Thread Cleaner",
+      "description": "Opt-in service role for deleting finished threads via API",
+      "permissions": [
+        "thread.read",
+        "thread.delete"
+      ]
+    },
+    "thread_manager": {
+      "name": "Thread Manager",
+      "description": "Opt-in service role for ending threads and deleting finished or running threads via API",
+      "permissions": [
+        "thread.read",
+        "thread.end",
+        "thread.delete",
+        "thread.delete.running"
       ]
     }
   },

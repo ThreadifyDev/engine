@@ -20,7 +20,8 @@ threadify rule setup                                  # Download .threadify/rule
 threadify rule pull [name] [--version N]              # Pull rulebooks into threadify/rulebooks/
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on new-violations>0
 threadify rule diff threadify/rulebooks/refunds.rulebook.ts
-threadify rule sync threadify/rulebooks/refunds.rulebook.ts            # Uploads Draft
+threadify rule sync threadify/rulebooks/refunds.rulebook.ts            # Uploads Draft (own team, or Default for admins)
+threadify rule sync threadify/rulebooks/refunds.rulebook.ts --team payments # Admins: assign new rulebook to a team slug
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --publish  # Promotes Live
 threadify rule sync threadify/rulebooks --y                              # Syncs every changed rulebook in the folder
 ```
@@ -28,6 +29,7 @@ threadify rule sync threadify/rulebooks --y                              # Syncs
 ## Resources
 
 ```sh
+threadify teams list [--include-deleted] [--json]
 threadify contracts list
 threadify contracts get --id CONTRACT_ID
 threadify contracts versions --id CONTRACT_ID

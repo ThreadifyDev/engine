@@ -13,6 +13,7 @@ import (
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/repository"
+	"threadify-go/shared/teams"
 )
 
 type profileTypeRepo struct {
@@ -41,6 +42,8 @@ func TestEngineCreateProfileType(t *testing.T) {
 		{"unsupported metrics", `{"name":"Customers","type":["customer_id"],"metrics":[]}`, "company-a", 400, nil},
 		{"multiple documents", `{} {}`, "company-a", 400, nil},
 		{"duplicate", `{"name":"Customers","type":["customer_id"]}`, "company-a", 409, serror.ErrEntityProfileTypeAlreadyExists},
+		{"deleted team", `{"name":"Customers","type":["customer_id"],"team_id":"team-del"}`, "company-a", 400, teams.ErrTeamDeleted},
+		{"missing team", `{"name":"Customers","type":["customer_id"],"team_id":"team-missing"}`, "company-a", 404, teams.ErrNotFound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			repo := &profileTypeRepo{err: test.err}
@@ -54,11 +57,84 @@ func TestEngineCreateProfileType(t *testing.T) {
 				require.Equal(t, "company-a", repo.created.CompanyID)
 				require.Equal(t, "customers", repo.created.Slug)
 				require.Contains(t, w.Body.String(), `"id":`)
-			} else if test.status < 409 {
+			} else if test.err == nil {
 				require.Nil(t, repo.created)
 			}
 		})
 	}
+}
+
+func TestEngineCreateProfileTypeTeamID(t *testing.T) {
+	t.Run("admin explicit team_id overrides context", func(t *testing.T) {
+		repo := &profileTypeRepo{}
+		router := gin.New()
+		router.POST("/", func(c *gin.Context) {
+			c.Set(sharedauth.CtxCompanyID, "company-a")
+			c.Set(sharedauth.CtxTeamID, "team-ctx")
+			c.Set(sharedauth.CtxSeesAllTeams, true)
+		}, CreateProfileType(repo))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Customers","type":["customer_id"],"team_id":"team-body"}`)))
+		require.Equal(t, 201, w.Code, w.Body.String())
+		require.Equal(t, "team-body", repo.created.TeamID)
+		require.Contains(t, w.Body.String(), `"team_id":"team-body"`)
+	})
+
+	t.Run("non-admin explicit other team_id returns 403", func(t *testing.T) {
+		repo := &profileTypeRepo{}
+		router := gin.New()
+		router.POST("/", func(c *gin.Context) {
+			c.Set(sharedauth.CtxCompanyID, "company-a")
+			c.Set(sharedauth.CtxTeamID, "team-ctx")
+			c.Set(sharedauth.CtxSeesAllTeams, false)
+		}, CreateProfileType(repo))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Customers","type":["customer_id"],"team_id":"team-body"}`)))
+		require.Equal(t, 403, w.Code, w.Body.String())
+		require.Nil(t, repo.created)
+	})
+
+	t.Run("non-admin without team returns 403", func(t *testing.T) {
+		repo := &profileTypeRepo{}
+		router := gin.New()
+		router.POST("/", func(c *gin.Context) {
+			c.Set(sharedauth.CtxCompanyID, "company-a")
+			c.Set(sharedauth.CtxSeesAllTeams, false)
+		}, CreateProfileType(repo))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Customers","type":["customer_id"]}`)))
+		require.Equal(t, 403, w.Code, w.Body.String())
+		require.Nil(t, repo.created)
+	})
+
+	t.Run("non-admin falls back to caller team context", func(t *testing.T) {
+		repo := &profileTypeRepo{}
+		router := gin.New()
+		router.POST("/", func(c *gin.Context) {
+			c.Set(sharedauth.CtxCompanyID, "company-a")
+			c.Set(sharedauth.CtxTeamID, "team-ctx")
+			c.Set(sharedauth.CtxSeesAllTeams, false)
+		}, CreateProfileType(repo))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Customers","type":["customer_id"]}`)))
+		require.Equal(t, 201, w.Code, w.Body.String())
+		require.Equal(t, "team-ctx", repo.created.TeamID)
+		require.Contains(t, w.Body.String(), `"team_id":"team-ctx"`)
+	})
+
+	t.Run("non-admin own team_id succeeds", func(t *testing.T) {
+		repo := &profileTypeRepo{}
+		router := gin.New()
+		router.POST("/", func(c *gin.Context) {
+			c.Set(sharedauth.CtxCompanyID, "company-a")
+			c.Set(sharedauth.CtxTeamID, "team-ctx")
+			c.Set(sharedauth.CtxSeesAllTeams, false)
+		}, CreateProfileType(repo))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"name":"Customers","type":["customer_id"],"team_id":"team-ctx"}`)))
+		require.Equal(t, 201, w.Code, w.Body.String())
+		require.Equal(t, "team-ctx", repo.created.TeamID)
+	})
 }
 
 type profileLookup struct {

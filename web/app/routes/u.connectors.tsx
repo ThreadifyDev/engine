@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '~/lib/api';
-import { graphqlClient } from '~/lib/graphql';
+import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
 import WorkspacePage from '~/components/WorkspacePage';
 import { TabBar } from '~/components/TabBar';
 import { TraceIngestionTab } from '~/components/settings/TraceIngestionTab';
@@ -13,14 +13,12 @@ import { usePermissions } from '~/components/SessionProvider';
 const tabs = ['opentelemetry', 'browser'] as const;
 type ConnectorTab = typeof tabs[number];
 
-type RulebookSummary = { id: string; name: string; latestVersion?: number };
-
 /** Browser actions map onto the steps of one rulebook version. */
 function BrowserConnector() {
   const [rulebookId, setRulebookId] = useState('');
-  const { data: rulebooks = [], isLoading } = useQuery({
+  const { data: rulebooks = [], isLoading } = useQuery<RulebookSummary[]>({
     queryKey: ['contracts', 'all-for-connectors'],
-    queryFn: () => graphqlClient.getRulebooks({ limit: 200 }).then(r => r.items as RulebookSummary[]),
+    queryFn: () => graphqlClient.getRulebooks({ limit: 200 }).then(r => r.items),
   });
   const selected = rulebooks.find(r => r.id === rulebookId) ?? rulebooks[0];
   const version = selected?.latestVersion || 0;

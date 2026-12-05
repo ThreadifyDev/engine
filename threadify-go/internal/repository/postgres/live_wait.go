@@ -243,6 +243,9 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro(),
 		).Scan(&threadStatus, &existingGrant, &hasUnavailable, &hasPending, &stepActive, &inserted)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if r.isThreadDeleted(ctx, req.ThreadID) {
+				return reply("denied", "thread_deleted: Thread deleted"), nil
+			}
 			return reply("unavailable", "Live thread state is unavailable"), nil
 		}
 		if err != nil {
@@ -286,6 +289,9 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 	if errors.Is(err, pgx.ErrNoRows) {
 		if req.Cancel {
 			return reply("denied", "Unknown invocation"), nil
+		}
+		if r.isThreadDeleted(ctx, req.ThreadID) {
+			return reply("denied", "thread_deleted: Thread deleted"), nil
 		}
 		return reply("unavailable", "Live thread state is unavailable"), nil
 	}
@@ -527,9 +533,68 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 	return reply("allowed", "Flow prerequisites satisfied; invocation claimed"), nil
 }
 
+func (r *LiveWaitRepository) isThreadDeleted(ctx context.Context, threadID string) bool {
+	if r == nil || r.pool == nil || threadID == "" {
+		return false
+	}
+	var deleted bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM thread_retention_tombstones WHERE thread_id = $1)`, threadID).Scan(&deleted)
+	return err == nil && deleted
+}
+
 func (r *LiveWaitRepository) Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error) {
 	if r.notifier == nil {
 		return nil, nil, errors.New("live notifier unavailable")
 	}
 	return r.notifier.Watch(ctx, threadID)
+}
+
+// CancelThreadWaits resolves any pending validation barriers and open step grants for threadID
+// and notifies waiting callers so they unblock immediately instead of waiting for timeout.
+func (r *LiveWaitRepository) CancelThreadWaits(ctx context.Context, threadID, decision, message string) error {
+	if r == nil || r.pool == nil || threadID == "" {
+		return nil
+	}
+	if decision == "" {
+		decision = "cancelled"
+	}
+	notifyPayload := ""
+	if r.notifier != nil {
+		notifyPayload = r.notifier.Payload(threadID)
+	}
+	var count int
+	err := r.pool.QueryRow(ctx, `
+		WITH upd AS (
+			UPDATE thread_step_validations
+			SET decision = $2,
+			    payload = jsonb_build_object(
+			        'action', 'waitFor',
+			        'status', 'success',
+			        'threadId', thread_id,
+			        'stepName', step_name,
+			        'stepId', step_id,
+			        'invocationId', COALESCE(invocation_id, ''),
+			        'decision', $2::text,
+			        'message', $3::text
+			    ),
+			    pending_state = NULL,
+			    updated_at = NOW()
+			WHERE thread_id = $1 AND pending_state IS NOT NULL
+			RETURNING step_id
+		),
+		gr AS (
+			UPDATE thread_step_grants
+			SET decision = 'cancelled', updated_at = NOW()
+			WHERE thread_id = $1 AND decision = 'allowed'
+		)
+		SELECT (SELECT count(*) FROM upd), pg_notify($4, $5)`,
+		threadID, decision, message, waitChangesChannel, notifyPayload,
+	).Scan(&count, new(interface{}))
+	if err != nil {
+		return err
+	}
+	if r.notifier != nil {
+		r.notifier.NotifyLocal(threadID)
+	}
+	return nil
 }

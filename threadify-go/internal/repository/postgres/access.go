@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 )
@@ -28,7 +30,7 @@ func (r *AccessRepository) GetUserAccess(ctx context.Context, threadID, userID s
 	query := `
 		SELECT roles, runtime_role, permissions, granted_by, granted_at, updated_at, status
 		FROM thread_access
-		WHERE thread_id = $1 AND user_id = $2
+		WHERE thread_id = $1 AND user_id = $2 AND status = 'active'
 	`
 
 	var rolesJSON []byte
@@ -49,7 +51,7 @@ func (r *AccessRepository) GetUserAccess(ctx context.Context, threadID, userID s
 	)
 
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("user does not have access")
 		}
 		return nil, fmt.Errorf("failed to get user access: %w", err)

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,7 +18,21 @@ import (
 	"threadify-go/shared/registry"
 	"threadify-go/shared/repository"
 	"threadify-go/shared/slug"
+	"threadify-go/shared/teams"
 )
+
+func requestTeamScope(c *gin.Context) (string, bool) {
+	if _, ok := c.Get(sharedauth.CtxSeesAllTeams); ok {
+		return sharedauth.CallerTeamScope(c)
+	}
+	if _, ok := c.Get(sharedauth.CtxRoles); ok {
+		return sharedauth.CallerTeamScope(c)
+	}
+	if _, ok := c.Get(sharedauth.CtxTeamID); ok {
+		return sharedauth.CallerTeamScope(c)
+	}
+	return sharedauth.CallerTeamScope(c.Request.Context())
+}
 
 // CreateProfileType exposes basic profile definitions to Engine-only clients.
 // Profiles themselves are materialized from matching thread references.
@@ -32,6 +47,7 @@ func CreateProfileType(repo repository.EntityProfileTypeRepository) gin.HandlerF
 			Name        string   `json:"name"`
 			Type        []string `json:"type"`
 			Description string   `json:"description"`
+			TeamID      string   `json:"team_id"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20))
 		decoder.DisallowUnknownFields()
@@ -59,17 +75,50 @@ func CreateProfileType(repo repository.EntityProfileTypeRepository) gin.HandlerF
 			input.Type[i] = key
 			seen[key] = true
 		}
-		now := time.Now().UTC()
-		profileType := &domain.EntityProfileType{ID: uuid.NewString(), CompanyID: company, Name: input.Name, Slug: nameSlug, Type: input.Type, Description: input.Description, CreatedAt: now, UpdatedAt: now}
-		if err := repo.CreateProfileType(c.Request.Context(), profileType); err != nil {
-			if errors.Is(err, serror.ErrEntityProfileTypeAlreadyExists) {
-				c.JSON(409, gin.H{"error": "entity profile type already exists"})
+		callerTeamID, restricted := requestTeamScope(c)
+		teamID := strings.TrimSpace(input.TeamID)
+		if restricted {
+			if callerTeamID == "" {
+				c.JSON(http.StatusForbidden, gin.H{"error": "team membership required"})
 				return
 			}
-			c.JSON(500, gin.H{"error": "could not create entity profile type"})
+			if teamID != "" && teamID != callerTeamID {
+				matched := false
+				if validator, ok := repo.(interface {
+					ValidateActiveTeam(ctx context.Context, companyID, teamID string) (string, error)
+				}); ok {
+					if resolved, err := validator.ValidateActiveTeam(c.Request.Context(), company, teamID); err == nil && resolved == callerTeamID {
+						matched = true
+					}
+				}
+				if !matched {
+					c.JSON(http.StatusForbidden, gin.H{"error": "cannot create entity profile type in another team"})
+					return
+				}
+			}
+			teamID = callerTeamID
+		} else if teamID == "" {
+			teamID = callerTeamID
+		}
+		now := time.Now().UTC()
+		profileType := &domain.EntityProfileType{ID: uuid.NewString(), CompanyID: company, TeamID: teamID, Name: input.Name, Slug: nameSlug, Type: input.Type, Description: input.Description, CreatedAt: now, UpdatedAt: now}
+		if err := repo.CreateProfileType(c.Request.Context(), profileType); err != nil {
+			if errors.Is(err, serror.ErrEntityProfileTypeAlreadyExists) {
+				c.JSON(http.StatusConflict, gin.H{"error": "entity profile type already exists"})
+				return
+			}
+			if status, ok := teams.HTTPStatus(err); ok {
+				c.JSON(status, gin.H{"error": err.Error()})
+				return
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create entity profile type"})
 			return
 		}
-		c.JSON(201, gin.H{"data": gin.H{"id": profileType.ID, "company_id": company, "name": profileType.Name, "slug": profileType.Slug, "type": profileType.Type, "description": profileType.Description, "created_at": now, "updated_at": now}})
+		data := gin.H{"id": profileType.ID, "company_id": company, "name": profileType.Name, "slug": profileType.Slug, "type": profileType.Type, "description": profileType.Description, "created_at": now, "updated_at": now}
+		if profileType.TeamID != "" {
+			data["team_id"] = profileType.TeamID
+		}
+		c.JSON(201, gin.H{"data": data})
 	}
 }
 

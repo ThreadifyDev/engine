@@ -2,76 +2,150 @@ import { useState, useEffect } from 'react';
 import { Check } from 'lucide-react';
 import { api } from '~/lib/api';
 import { useServiceAccountRoles } from '~/hooks/useRoles';
-import { useServiceAccounts, useCreateServiceAccount, useToggleServiceAccount, useDeleteServiceAccount } from '~/hooks/useServiceAccounts';
-import { usePermissions } from '~/components/SessionProvider';
+import {
+  useServiceAccounts,
+  useCreateServiceAccount,
+  useToggleServiceAccount,
+  useUpdateServiceAccountTeam,
+  useDeleteServiceAccount,
+} from '~/hooks/useServiceAccounts';
+import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
+import { useSession } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
+import { TeamSelect } from '~/components/TeamSelect';
+import { formatTeamError } from '~/lib/team-errors';
 
 const ROLE_COLORS: Record<string, string> = {
   standard_service: 'bg-blue-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
   reader: 'bg-stone-100 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
   member: 'bg-purple-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
+  thread_operator: 'bg-amber-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
+  thread_cleaner: 'bg-orange-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
+  thread_manager: 'bg-red-200 text-ink border-ink text-xs px-2 py-0.5 rounded-full',
 };
 
 export function ServiceAccountsTab() {
-  const { can } = usePermissions();
+  const { user, can } = useSession();
   const canCreate = can('serviceaccount.create');
   const canUpdate = can('serviceaccount.update');
   const canDelete = can('serviceaccount.delete');
+  const canAssignTeam = can('team.assign');
+  const canReadTeams = can('team.read');
   // TanStack Query hooks
   const { roles, isLoading: rolesLoading } = useServiceAccountRoles();
   const { data: serviceAccounts = [], isLoading: accountsLoading, error: accountsError } = useServiceAccounts();
+  const { activeTeams, defaultTeam, teamById, isLoading: teamsLoading } = useTeams({
+    enabled: canReadTeams || canAssignTeam,
+  });
   const createMutation = useCreateServiceAccount();
   const toggleMutation = useToggleServiceAccount();
+  const updateTeamMutation = useUpdateServiceAccountTeam();
   const deleteMutation = useDeleteServiceAccount();
   
   // Local UI state
   const [error, setError] = useState('');
+  const [createError, setCreateError] = useState('');
+  const [updatingTeamId, setUpdatingTeamId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [selectedRole, setSelectedRole] = useState<string>('');
   const [permissions, setPermissions] = useState<any[]>([]);
-  const [createForm, setCreateForm] = useState({ name: '', description: '', role: 'standard_service' });
+  const [createForm, setCreateForm] = useState({ name: '', description: '', role: 'standard_service', team_id: '' });
 
   const loading = rolesLoading || accountsLoading;
+  const currentUserTeam = resolveTeamRef(user?.team_id ?? user?.team?.id, teamById, user);
+  const preferredTeamId = canAssignTeam ? (user?.team_id || defaultTeam?.id || '') : '';
+  const effectiveCreateTeamId = canAssignTeam ? (createForm.team_id || preferredTeamId) : '';
+  const createSubmitDisabled =
+    createMutation.isPending ||
+    (canAssignTeam && (teamsLoading || (activeTeams.length > 0 && !effectiveCreateTeamId)));
+
+  const openCreateModal = () => {
+    setCreateError('');
+    setShowCreateModal(true);
+  };
 
   // Set default role when roles are loaded
   useEffect(() => {
     if (roles.length > 0 && !createForm.role) {
       const defaultRole = roles.find(r => r.value === 'standard_service')?.value || roles[0].value;
-      setCreateForm({ name: '', description: '', role: defaultRole });
+      setCreateForm(prev => ({ ...prev, role: defaultRole }));
     }
 
     // Listen for create button click from parent
-    const handleCreate = () => setShowCreateModal(true);
+    const handleCreate = () => {
+      setCreateError('');
+      setShowCreateModal(true);
+    };
     window.addEventListener('create-service-account', handleCreate);
     return () => window.removeEventListener('create-service-account', handleCreate);
   }, [roles, createForm.role]);
 
+  useEffect(() => {
+    if (canAssignTeam && preferredTeamId && !createForm.team_id) {
+      setCreateForm(prev => (prev.team_id ? prev : { ...prev, team_id: preferredTeamId }));
+    }
+  }, [canAssignTeam, preferredTeamId, createForm.team_id]);
+
   // Show query errors
   useEffect(() => {
     if (accountsError) {
-      setError(accountsError instanceof Error ? accountsError.message : 'Failed to load service accounts');
+      setError(formatTeamError(accountsError, 'Failed to load service accounts'));
     }
   }, [accountsError]);
 
   const handleCreateServiceAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (canAssignTeam && teamsLoading) return;
+    setCreateError('');
     setError('');
 
-    createMutation.mutate(createForm, {
-      onSuccess: () => {
-        setShowCreateModal(false);
-        setCreateForm({ name: '', description: '', role: 'standard_service' });
+    createMutation.mutate(
+      {
+        name: createForm.name,
+        description: createForm.description,
+        role: createForm.role,
+        ...(canAssignTeam && effectiveCreateTeamId ? { team_id: effectiveCreateTeamId } : {}),
       },
-      onError: (err) => {
-        setError(err instanceof Error ? err.message : 'Failed to create service account');
+      {
+        onSuccess: () => {
+          setShowCreateModal(false);
+          setCreateError('');
+          setCreateForm({
+            name: '',
+            description: '',
+            role: roles.find(r => r.value === 'standard_service')?.value || roles[0]?.value || 'standard_service',
+            team_id: preferredTeamId,
+          });
+        },
+        onError: (err) => {
+          setCreateError(formatTeamError(err, 'Failed to create service account'));
+        },
       },
-    });
+    );
+  };
+
+  const handleChangeTeam = (id: string, teamId: string) => {
+    if (!teamId) return;
+    setError('');
+    setUpdatingTeamId(id);
+    updateTeamMutation.mutate(
+      { id, team_id: teamId },
+      {
+        onError: (err) => {
+          setError(formatTeamError(err, 'Failed to update service account team'));
+        },
+        onSettled: () => {
+          setUpdatingTeamId(null);
+        },
+      },
+    );
   };
 
   const handleToggleActive = async (id: string, isActive: boolean) => {
     toggleMutation.mutate({ id, isActive }, {
       onError: (err) => {
-        setError(err instanceof Error ? err.message : 'Failed to update service account');
+        setError(formatTeamError(err, 'Failed to update service account'));
       },
     });
   };
@@ -81,7 +155,7 @@ export function ServiceAccountsTab() {
 
     deleteMutation.mutate(id, {
       onError: (err) => {
-        setError(err instanceof Error ? err.message : 'Failed to delete service account');
+        setError(formatTeamError(err, 'Failed to delete service account'));
       },
     });
   };
@@ -177,7 +251,7 @@ export function ServiceAccountsTab() {
           </p>
           {canCreate && (
             <button
-              onClick={() => setShowCreateModal(true)}
+              onClick={openCreateModal}
               className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
             >
               Create Your First Service Account
@@ -186,10 +260,11 @@ export function ServiceAccountsTab() {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
-          <table className="w-full min-w-[800px]">
+          <table className="w-full min-w-[900px]">
             <thead className="border-b-2 border-ink bg-cream">
               <tr>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Name</th>
+                <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Team</th>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Role</th>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Status</th>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Last Used</th>
@@ -198,7 +273,15 @@ export function ServiceAccountsTab() {
               </tr>
             </thead>
             <tbody>
-              {serviceAccounts.map((sa, index) => (
+              {serviceAccounts.map((sa, index) => {
+                const saTeam = resolveTeamRef(sa.team_id, teamById, user);
+                const canEditSaTeam = Boolean(
+                  canAssignTeam &&
+                  canUpdate &&
+                  sa.team_id &&
+                  activeTeams.some((team) => team.id === sa.team_id),
+                );
+                return (
                 <tr
                   key={sa.id}
                   className={`hover:bg-stone-50 transition-colors ${
@@ -212,6 +295,22 @@ export function ServiceAccountsTab() {
                         <div className="text-sm text-gray-500">{sa.description}</div>
                       )}
                     </div>
+                  </td>
+                  <td className="px-4 sm:px-6 py-4">
+                    {canEditSaTeam ? (
+                      <TeamSelect
+                        aria-label={`Team for ${sa.name}`}
+                        teams={activeTeams}
+                        value={sa.team_id!}
+                        disabled={updatingTeamId === sa.id}
+                        onChange={(teamId) => handleChangeTeam(sa.id, teamId)}
+                        className="rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 outline-none transition focus:border-ink focus:ring-2 focus:ring-cloud-dark disabled:opacity-50"
+                      />
+                    ) : saTeam ? (
+                      <TeamChip team={saTeam} compact />
+                    ) : (
+                      <span className="text-xs text-stone-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 sm:px-6 py-4">
                     <span className={`inline-flex items-center whitespace-nowrap px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full border-2 ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
@@ -260,7 +359,8 @@ export function ServiceAccountsTab() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -273,6 +373,11 @@ export function ServiceAccountsTab() {
             <h2 className="mb-6 text-xl font-semibold tracking-tight text-stone-900">Create Service Account</h2>
 
             <form onSubmit={handleCreateServiceAccount}>
+              {createError && (
+                <div role="alert" className="mb-4 rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
+                  {createError}
+                </div>
+              )}
               <div className="mb-4">
                 <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">
                   Name <span className="text-red-600">*</span>
@@ -302,7 +407,7 @@ export function ServiceAccountsTab() {
                 />
               </div>
 
-              <div className="mb-6">
+              <div className="mb-4">
                 <label htmlFor="role" className="block text-sm font-medium text-gray-700 mb-2">
                   Role <span className="text-red-600">*</span>
                 </label>
@@ -323,12 +428,44 @@ export function ServiceAccountsTab() {
                 </p>
               </div>
 
+              {canAssignTeam ? (
+                <div className="mb-6">
+                  <label htmlFor="sa-team" className="block text-sm font-medium text-gray-700 mb-2">
+                    Team <span className="text-red-600">*</span>
+                  </label>
+                  <TeamSelect
+                    id="sa-team"
+                    teams={activeTeams}
+                    value={effectiveCreateTeamId}
+                    onChange={(teamId) => setCreateForm({ ...createForm, team_id: teamId })}
+                    loading={teamsLoading}
+                    disabled={createMutation.isPending}
+                    className="w-full rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100 disabled:text-stone-600"
+                  />
+                </div>
+              ) : (
+                <div className="mb-6">
+                  <span className="block text-sm font-medium text-gray-700 mb-2">Team</span>
+                  <div className="flex items-center gap-2 rounded-lg border-2 border-ink/30 bg-stone-100 px-4 py-3 text-sm text-stone-700">
+                    {currentUserTeam ? (
+                      <TeamChip team={currentUserTeam} compact />
+                    ) : (
+                      <span>Your team</span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-xs text-stone-500">
+                    New service accounts belong to your team.
+                  </p>
+                </div>
+              )}
+
               <div className="flex justify-end items-center gap-6 mt-2">
                 <button
                   type="button"
                   onClick={() => {
                     setShowCreateModal(false);
-                    setCreateForm({ name: '', description: '', role: roles[0]?.value || 'standard_service' });
+                    setCreateError('');
+                    setCreateForm({ name: '', description: '', role: roles[0]?.value || 'standard_service', team_id: preferredTeamId });
                   }}
                   className="text-red-500 hover:text-red-700 font-medium transition-colors text-sm"
                 >
@@ -336,7 +473,7 @@ export function ServiceAccountsTab() {
                 </button>
                 <button
                   type="submit"
-                  disabled={createMutation.isPending}
+                  disabled={createSubmitDisabled}
                   className="px-8 py-3 bg-pitch rounded-xl text-ink font-extrabold disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
                 >
                   {createMutation.isPending ? 'Creating...' : 'Create'}

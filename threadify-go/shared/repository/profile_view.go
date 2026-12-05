@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
 	serror "threadify-go/shared/errors"
 )
@@ -44,7 +45,14 @@ func scanProfileView(row pgx.Row) (*domain.SavedProfileView, error) {
 	return &out, nil
 }
 func (r *ProfileViewRepository) Get(ctx context.Context, companyID, typeID string) (*domain.SavedProfileView, error) {
-	return scanProfileView(r.pool.QueryRow(ctx, `SELECT `+profileViewColumns+` FROM entity_profile_type WHERE company_id=$1 AND id=$2 AND archived_at IS NULL`, companyID, typeID))
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
+	query := `SELECT ` + profileViewColumns + ` FROM entity_profile_type WHERE company_id=$1 AND id=$2 AND archived_at IS NULL`
+	args := []any{companyID, typeID}
+	if scoped {
+		query += ` AND team_id=$3`
+		args = append(args, teamID)
+	}
+	return scanProfileView(r.pool.QueryRow(ctx, query, args...))
 }
 func (r *ProfileViewRepository) Save(ctx context.Context, companyID, typeID, actorID string, expected int64, input domain.ProfileViewDefinition) (*domain.SavedProfileView, error) {
 	definition, requests, err := domain.CompileProfileView(input)
@@ -59,6 +67,7 @@ func (r *ProfileViewRepository) Save(ctx context.Context, companyID, typeID, act
 	if err != nil {
 		return nil, err
 	}
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	// Resolve references under the same lock as the shared view update.
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -66,7 +75,14 @@ func (r *ProfileViewRepository) Save(ctx context.Context, companyID, typeID, act
 	}
 	defer tx.Rollback(ctx)
 	var lockedID string
-	if err := tx.QueryRow(ctx, `SELECT id FROM entity_profile_type WHERE company_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE`, companyID, typeID).Scan(&lockedID); err != nil {
+	lockQuery := `SELECT id FROM entity_profile_type WHERE company_id=$1 AND id=$2 AND archived_at IS NULL`
+	lockArgs := []any{companyID, typeID}
+	if scoped {
+		lockQuery += ` AND team_id=$3`
+		lockArgs = append(lockArgs, teamID)
+	}
+	lockQuery += ` FOR UPDATE`
+	if err := tx.QueryRow(ctx, lockQuery, lockArgs...).Scan(&lockedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, serror.ErrEntityProfileTypeNotFound
 		}
@@ -86,11 +102,17 @@ func (r *ProfileViewRepository) Save(ctx context.Context, companyID, typeID, act
 	}
 	// The row's revision is checked atomically with its update. PostgreSQL rechecks
 	// the predicate after concurrent writers release their lock.
-	out, err := scanProfileView(tx.QueryRow(ctx, `UPDATE entity_profile_type SET
+	updateQuery := `UPDATE entity_profile_type SET
   view_definition=$4::jsonb, view_requests=$5::jsonb, view_revision=view_revision+1,
   view_updated_at=NOW(), view_updated_by=$6
-  WHERE company_id=$1 AND id=$2 AND archived_at IS NULL AND view_revision=$3
-  RETURNING `+profileViewColumns, companyID, typeID, expected, defJSON, reqJSON, actorID))
+  WHERE company_id=$1 AND id=$2 AND archived_at IS NULL AND view_revision=$3`
+	updateArgs := []any{companyID, typeID, expected, defJSON, reqJSON, actorID}
+	if scoped {
+		updateQuery += ` AND team_id=$7`
+		updateArgs = append(updateArgs, teamID)
+	}
+	updateQuery += ` RETURNING ` + profileViewColumns
+	out, err := scanProfileView(tx.QueryRow(ctx, updateQuery, updateArgs...))
 	if errors.Is(err, serror.ErrEntityProfileTypeNotFound) {
 		return nil, domain.ErrProfileViewConflict
 	}

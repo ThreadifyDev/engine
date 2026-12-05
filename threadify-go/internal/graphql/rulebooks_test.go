@@ -15,8 +15,11 @@ import (
 	"go.uber.org/zap"
 
 	sharedauth "threadify-go/shared/auth"
+	shareddomain "threadify-go/shared/domain"
 	sharedErrors "threadify-go/shared/errors"
 	"threadify-go/shared/rbac"
+	sharedrepo "threadify-go/shared/repository"
+	"threadify-go/shared/teams"
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
@@ -36,7 +39,7 @@ func (rulebookStore) GetByNameAndCompany(_ context.Context, name, companyID stri
 		return nil, sharedErrors.ErrContractNotFound
 	}
 	live := 1
-	return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", LatestVersion: 2, LiveVersion: &live}, nil
+	return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
 }
 
 func (rulebookStore) GetVersion(_ context.Context, contractID string, version int) (*domain.ContractVersion, error) {
@@ -105,6 +108,7 @@ func newRulebookClient(t *testing.T, roles []string, withService bool) (*client.
 		ctx := context.WithValue(req.Context(), sharedauth.CtxUserID, "user-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxRoles, roles)
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, "team-1")
 		srv.ServeHTTP(w, req.WithContext(ctx))
 	})
 	return client.New(withAuth), history
@@ -256,19 +260,24 @@ func (rulebookByID) GetByID(_ context.Context, id string) (*domain.Contract, err
 	live := 1
 	switch id {
 	case "c1":
-		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", LatestVersion: 2, LiveVersion: &live}, nil
+		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
+	case "other-team":
+		return &domain.Contract{ID: "other-team", Name: "billing", CompanyID: "co-1", TeamID: "team-2", LatestVersion: 1, LiveVersion: &live}, nil
 	case "theirs-public":
-		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-2", LatestVersion: 2, IsPublic: true}, nil
+		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 2, IsPublic: true}, nil
 	case "theirs-private":
-		return &domain.Contract{ID: "x", Name: "secret", CompanyID: "co-2", LatestVersion: 1}, nil
+		return &domain.Contract{ID: "x", Name: "secret", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 1}, nil
 	case "deleted":
-		return &domain.Contract{ID: "d", Name: "gone", CompanyID: "co-1", LatestVersion: 1, IsDeleted: true}, nil
+		return &domain.Contract{ID: "d", Name: "gone", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 1, IsDeleted: true}, nil
 	}
 	return nil, sharedErrors.ErrContractNotFound
 }
 
 func (rulebookByID) GetImporters(context.Context, string, string) (*domain.RulebookReach, error) {
-	return &domain.RulebookReach{FollowingLatest: []domain.RulebookImporter{{Name: "orders", Version: 3, Status: "live"}}}, nil
+	return &domain.RulebookReach{
+		FollowingLatest: []domain.RulebookImporter{{Name: "orders", Version: 3, Status: "live"}},
+		HiddenImporters: 2,
+	}, nil
 }
 
 func TestRulebookReadsByID(t *testing.T) {
@@ -281,6 +290,7 @@ func TestRulebookReadsByID(t *testing.T) {
 		ctx := context.WithValue(req.Context(), sharedauth.CtxUserID, "user-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
 		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"viewer"})
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, "team-1")
 		srv.ServeHTTP(w, req.WithContext(ctx))
 	}))
 
@@ -291,18 +301,24 @@ func TestRulebookReadsByID(t *testing.T) {
 				IsOwner bool
 			}
 			Version struct{ Version int }
-			Reach   struct{ FollowingLatest []struct{ Name string } }
+			Reach   struct {
+				FollowingLatest []struct{ Name string }
+				HiddenImporters int
+			}
 		}
 	}
-	c.MustPost(`{ rulebook(id: "c1", status: "live") { rulebook { name isOwner } version { version } reach { followingLatest { name } } } }`, &resp)
+	c.MustPost(`{ rulebook(id: "c1", status: "live") { rulebook { name isOwner } version { version } reach { followingLatest { name } hiddenImporters } } }`, &resp)
 	require.True(t, resp.Rulebook.Rulebook.IsOwner)
 	require.Equal(t, 1, resp.Rulebook.Version.Version)
 	require.Equal(t, "orders", resp.Rulebook.Reach.FollowingLatest[0].Name)
+	require.Equal(t, 2, resp.Rulebook.Reach.HiddenImporters)
 
 	c.MustPost(`{ rulebook(id: "theirs-public") { rulebook { name isOwner } version { version } } }`, &resp)
 	require.False(t, resp.Rulebook.Rulebook.IsOwner, "another company's public rulebook can be read, not owned")
 	require.Equal(t, 2, resp.Rulebook.Version.Version)
 
+	err = c.Post(`{ rulebook(id: "other-team") { version { version } } }`, &resp)
+	require.ErrorContains(t, err, "belongs to another team")
 	err = c.Post(`{ rulebook(id: "theirs-private") { version { version } } }`, &resp)
 	require.ErrorContains(t, err, "This rulebook is private")
 	err = c.Post(`{ rulebook(id: "deleted") { version { version } } }`, &resp)
@@ -311,6 +327,56 @@ func TestRulebookReadsByID(t *testing.T) {
 	require.ErrorContains(t, err, "Give the rulebook's id or name")
 	err = c.Post(`{ rulebook(id: "c1", status: "draft") { version { version } } }`, &resp)
 	require.ErrorContains(t, err, `status can only be \"live\"`)
+}
+
+func TestTeamScopingHelpersAndChildResolvers(t *testing.T) {
+	r := &Resolver{logger: zap.NewNop()}
+	tr := &teamResolver{r}
+
+	nonAdminCtx := context.WithValue(context.Background(), sharedauth.CtxUserID, "user-1")
+	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxCompanyID, "co-1")
+	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxRoles, []string{"member"})
+	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxTeamID, "team-1")
+	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxSeesAllTeams, false)
+
+	otherTeam := &generated.Team{ID: "team-2", Name: "Other", Slug: "other"}
+	members, err := tr.teamMembers(nonAdminCtx, otherTeam)
+	require.NoError(t, err)
+	require.Empty(t, members)
+	sas, err := tr.teamServiceAccounts(nonAdminCtx, otherTeam)
+	require.NoError(t, err)
+	require.Empty(t, sas)
+	rbs, err := tr.teamRulebooks(nonAdminCtx, otherTeam)
+	require.NoError(t, err)
+	require.Empty(t, rbs)
+	pts, err := tr.teamProfileTypes(nonAdminCtx, otherTeam)
+	require.NoError(t, err)
+	require.Empty(t, pts)
+
+	// Non-admin team filter matching another team narrows scope to empty.
+	otherFilter := "team-2"
+	filteredNonAdmin, err := r.applyTeamFilter(nonAdminCtx, "co-1", &otherFilter)
+	require.NoError(t, err)
+	scope := postgres.TeamScopeFromContext(filteredNonAdmin)
+	require.False(t, scope.All)
+	require.Empty(t, scope.TeamIDs)
+
+	// Non-admin team filter matching own team preserves own scope.
+	ownFilter := "team-1"
+	filteredOwn, err := r.applyTeamFilter(nonAdminCtx, "co-1", &ownFilter)
+	require.NoError(t, err)
+	scopeOwn := postgres.TeamScopeFromContext(filteredOwn)
+	require.False(t, scopeOwn.All)
+	require.Equal(t, []string{"team-1"}, scopeOwn.TeamIDs)
+
+	// Admin team filter narrows to the requested team.
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxRoles, []string{"admin"})
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxSeesAllTeams, true)
+	filteredAdmin, err := r.applyTeamFilter(adminCtx, "co-1", &otherFilter)
+	require.NoError(t, err)
+	scopeAdmin := postgres.TeamScopeFromContext(filteredAdmin)
+	require.False(t, scopeAdmin.All)
+	require.Equal(t, []string{"team-2"}, scopeAdmin.TeamIDs)
 }
 
 func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
@@ -327,4 +393,125 @@ func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
 	if got := strings.Join(rules[1].On, ","); got != "pay,$thread.cancelled" {
 		t.Fatalf("current rule on = %q", got)
 	}
+}
+
+type stubEntityProfileRepo struct {
+	sharedrepo.EntityProfileRepository
+	profile *shareddomain.EntityProfile
+	err     error
+}
+
+func (s *stubEntityProfileRepo) GetProfileByID(context.Context, string, string) (*shareddomain.EntityProfile, error) {
+	return s.profile, s.err
+}
+
+type stubEntityProfileTypeRepo struct {
+	sharedrepo.EntityProfileTypeRepository
+	pType *shareddomain.EntityProfileType
+	err   error
+}
+
+func (s *stubEntityProfileTypeRepo) GetProfileTypeByID(context.Context, string) (*shareddomain.EntityProfileType, error) {
+	return s.pType, s.err
+}
+
+func TestTeamRBACOAuthPreloadedTeamsAndProfileSecurity(t *testing.T) {
+	loader, err := rbac.NewEmbeddedLoader()
+	require.NoError(t, err)
+	r := &Resolver{logger: zap.NewNop(), rbac: loader}
+	qr := &queryResolver{r}
+	tr := &teamResolver{r}
+	thr := &threadResolver{r}
+
+	makeCtx := func(roles []string, teamID string, seesAll, oauth bool) context.Context {
+		ctx := context.WithValue(context.Background(), sharedauth.CtxUserID, "user-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
+		ctx = context.WithValue(ctx, sharedauth.CtxRoles, roles)
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, teamID)
+		ctx = context.WithValue(ctx, sharedauth.CtxSeesAllTeams, seesAll)
+		if oauth {
+			ctx = context.WithValue(ctx, sharedauth.CtxOAuthAccess, true)
+		}
+		return ctx
+	}
+
+	// 1. OAuth access tokens are rejected on listTeams and getTeam.
+	oauthCtx := makeCtx([]string{"admin"}, "team-1", true, true)
+	_, err = qr.listTeams(oauthCtx, nil)
+	require.ErrorContains(t, err, "OAuth scope")
+	idArg := "team-1"
+	_, err = qr.getTeam(oauthCtx, &idArg, nil)
+	require.ErrorContains(t, err, "OAuth scope")
+
+	// 2. Team.* child resolvers enforce RBAC permissions.
+	ownTeam := &generated.Team{ID: "team-1", Name: "Team 1", Slug: "team-1"}
+	viewerCtx := makeCtx([]string{"viewer"}, "team-1", false, false)
+	_, err = tr.teamServiceAccounts(viewerCtx, ownTeam)
+	require.ErrorContains(t, err, "Insufficient permissions")
+	_, err = tr.teamMembers(viewerCtx, ownTeam)
+	require.NoError(t, err)
+	_, err = tr.teamRulebooks(viewerCtx, ownTeam)
+	require.NoError(t, err)
+	_, err = tr.teamProfileTypes(viewerCtx, ownTeam)
+	require.NoError(t, err)
+
+	svcCtx := makeCtx([]string{"standard_service"}, "team-1", false, false)
+	_, err = tr.teamMembers(svcCtx, ownTeam)
+	require.ErrorContains(t, err, "Insufficient permissions")
+	_, err = tr.teamServiceAccounts(svcCtx, ownTeam)
+	require.ErrorContains(t, err, "Insufficient permissions")
+	_, err = tr.teamRulebooks(svcCtx, ownTeam)
+	require.ErrorContains(t, err, "Insufficient permissions")
+	_, err = tr.teamProfileTypes(svcCtx, ownTeam)
+	require.NoError(t, err)
+
+	// 3. threadTeams returns preloaded obj.Teams directly (including empty non-nil) without hitting DB.
+	preloaded := &domain.Thread{
+		ID:    "th-1",
+		Teams: []teams.TeamRef{{ID: "team-1", Name: "Team 1", Slug: "team-1"}},
+	}
+	gotTeams, err := thr.threadTeams(viewerCtx, preloaded)
+	require.NoError(t, err)
+	require.Len(t, gotTeams, 1)
+	require.Equal(t, "team-1", gotTeams[0].ID)
+
+	// 4. DeliveryHealth returns nil, nil (never fake score 55) on missing/mismatched/other-team profileType.
+	metricsRepo := postgres.NewMetricsRepository(nil, zap.NewNop())
+	r.metricsRepo = metricsRepo
+	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{err: sharedErrors.ErrEntityProfileTypeNotFound}
+	epr := &entityProfileResolver{r}
+
+	val, err := epr.DeliveryHealth(viewerCtx, &generated.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-missing"}, nil)
+	require.NoError(t, err)
+	require.Nil(t, val)
+	_, cached := metricsRepo.GetCachedEntityMetrics(viewerCtx, "ep-1", "7d", "delivery_health_v3_daily_outcomes_"+time.Now().UTC().Format("2006-01-02"))
+	require.False(t, cached, "missing profileType must never cache fake score 55")
+
+	// Cross-team preloaded profileType is also rejected cleanly.
+	val, err = epr.DeliveryHealth(viewerCtx, &generated.EntityProfile{
+		ID:        "ep-2",
+		CompanyID: "co-1",
+		ProfileType: &generated.EntityProfileType{
+			ID:        "pt-b",
+			CompanyID: "co-1",
+			Type:      []string{"customer_id"},
+			Team:      &generated.TeamRef{ID: "team-2"},
+		},
+	}, nil)
+	require.NoError(t, err)
+	require.Nil(t, val)
+
+	// 5. EntityProfileHistory fails closed when profileType is missing or belongs to another team.
+	r.entityProfileRepo = &stubEntityProfileRepo{
+		profile: &shareddomain.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-b", RefKey: "cust-1"},
+	}
+	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{
+		pType: &shareddomain.EntityProfileType{ID: "pt-b", CompanyID: "co-1", TeamID: "team-2", Type: []string{"customer_id"}},
+	}
+	_, err = qr.EntityProfileHistory(viewerCtx, "ep-1", nil, nil, nil, nil, nil)
+	require.ErrorContains(t, err, "belongs to another team")
+
+	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{err: sharedErrors.ErrEntityProfileTypeNotFound}
+	_, err = qr.EntityProfileHistory(viewerCtx, "ep-1", nil, nil, nil, nil, nil)
+	require.Error(t, err)
 }

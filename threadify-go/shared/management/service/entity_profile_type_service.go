@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	sharedauth "threadify-go/shared/auth"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/metricbuilder"
@@ -132,21 +133,47 @@ func (s *EntityProfileTypeService) ApplyEntityProfileType(
 	if err != nil {
 		return nil, err
 	}
-	desired := &domain.EntityProfileType{
-		CompanyID: companyID, Name: strings.TrimSpace(req.Name), Slug: profileSlug,
-		Type: normalizeTypes(req.Type), Description: req.Description, Metrics: desiredMetrics,
-	}
 
 	current, err := s.repo.GetProfileTypeByType(ctx, companyID, profileSlug)
 	if err != nil && !errors.Is(err, serror.ErrEntityProfileTypeNotFound) {
 		return nil, err
+	}
+
+	var teamID string
+	if current != nil {
+		if err := requireTeamAccess(ctx, current.TeamID); err != nil {
+			return nil, err
+		}
+		if reqTeam := strings.TrimSpace(req.TeamID); reqTeam != "" && reqTeam != current.TeamID {
+			if _, restricted := sharedauth.CallerTeamScope(ctx); restricted {
+				return nil, ErrForbidden
+			}
+		}
+		teamID = current.TeamID
+	} else {
+		teamID, err = resolveCreateTeamID(ctx, req.TeamID)
+		if err != nil {
+			return nil, err
+		}
+		if validator, ok := s.repo.(profileTypeTeamValidator); ok {
+			resolvedTeamID, err := validator.ValidateActiveTeam(ctx, companyID, teamID)
+			if err != nil {
+				return nil, err
+			}
+			teamID = resolvedTeamID
+		}
+	}
+
+	desired := &domain.EntityProfileType{
+		CompanyID: companyID, TeamID: teamID, Name: strings.TrimSpace(req.Name), Slug: profileSlug,
+		Type: normalizeTypes(req.Type), Description: req.Description, Metrics: desiredMetrics,
 	}
 	changes := domain.EntityProfileTypeChanges{
 		MetricsAdded: []string{}, MetricsUpdated: []string{}, MetricsRemoved: []string{},
 	}
 	status := "created"
 	if current != nil {
-		desired.ID, desired.CreatedAt, desired.UpdatedAt = current.ID, current.CreatedAt, current.UpdatedAt
+		desired.ID, desired.TeamID, desired.CreatedAt, desired.UpdatedAt = current.ID, current.TeamID, current.CreatedAt, current.UpdatedAt
 		changes.NameChanged = current.Name != desired.Name
 		changes.DescriptionChanged = current.Description != desired.Description
 		changes.TypesChanged = !sameStrings(current.Type, desired.Type)
@@ -250,6 +277,9 @@ func (s *EntityProfileTypeService) RenameEntityProfileType(
 	if err != nil {
 		return nil, err
 	}
+	if err := requireTeamAccess(ctx, current.TeamID); err != nil {
+		return nil, err
+	}
 	newName := strings.TrimSpace(name)
 	newSlug := slug.ToSlug(newName)
 	if newSlug == "" {
@@ -267,6 +297,10 @@ func (s *EntityProfileTypeService) RenameEntityProfileType(
 		return nil, err
 	}
 	return current, nil
+}
+
+type profileTypeTeamValidator interface {
+	ValidateActiveTeam(ctx context.Context, companyID, teamID string) (string, error)
 }
 
 type EntityProfileTypeService struct {
@@ -308,6 +342,11 @@ func (s *EntityProfileTypeService) CreateEntityProfileType(
 	companyID string,
 	req *domain.CreateEntityProfileTypeCmd,
 ) (*domain.EntityProfileType, error) {
+	teamID, err := resolveCreateTeamID(ctx, req.TeamID)
+	if err != nil {
+		return nil, err
+	}
+
 	metrics, err := s.resolveCustomMetrics(ctx, companyID, req.Metrics, nil)
 	if err != nil {
 		return nil, err
@@ -316,6 +355,7 @@ func (s *EntityProfileTypeService) CreateEntityProfileType(
 	profileType := &domain.EntityProfileType{
 		ID:          uuid.New().String(),
 		CompanyID:   companyID,
+		TeamID:      teamID,
 		Name:        req.Name,
 		Slug:        slug.ToSlug(req.Name),
 		Type:        normalizeTypes(req.Type),
@@ -378,6 +418,17 @@ func (s *EntityProfileTypeService) UpdateEntityProfileType(
 	companyID, id string,
 	req *domain.UpdateEntityProfileTypeCmd,
 ) (*domain.EntityProfileType, error) {
+	existing, err := s.repo.GetProfileTypeByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing.CompanyID != companyID {
+		return nil, serror.ErrEntityProfileTypeNotFound
+	}
+	if err := requireTeamAccess(ctx, existing.TeamID); err != nil {
+		return nil, err
+	}
+
 	var nextTypes []string
 	if req.Type != nil {
 		nextTypes = normalizeTypes(req.Type)
@@ -480,6 +531,9 @@ func (s *EntityProfileTypeService) ArchiveEntityProfileType(
 ) error {
 	profileType, err := s.repo.GetProfileTypeByType(ctx, companyID, profileSlug)
 	if err != nil {
+		return err
+	}
+	if err := requireTeamAccess(ctx, profileType.TeamID); err != nil {
 		return err
 	}
 	if err := s.repo.ArchiveProfileType(ctx, companyID, profileType.ID); err != nil {

@@ -2,16 +2,52 @@ package service
 
 import (
 	"context"
+	"strings"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/management/utils"
+	"threadify-go/shared/rbac"
 	"time"
 
 	"go.uber.org/zap"
 )
 
-var validServiceAccountRoles = map[string]bool{
-	"standard_service": true,
-	"reader":           true,
+func requireTeamAccess(ctx context.Context, targetTeamID string) error {
+	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
+	if !restricted {
+		return nil
+	}
+	targetTeamID = strings.TrimSpace(targetTeamID)
+	if callerTeam == "" || targetTeamID == "" || targetTeamID != callerTeam {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func resolveCreateTeamID(ctx context.Context, requestedTeamID string) (string, error) {
+	requestedTeamID = strings.TrimSpace(requestedTeamID)
+	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
+	if restricted {
+		if callerTeam == "" {
+			return "", ErrForbidden
+		}
+		if requestedTeamID != "" && requestedTeamID != callerTeam {
+			return "", ErrForbidden
+		}
+		return callerTeam, nil
+	}
+	if requestedTeamID != "" {
+		return requestedTeamID, nil
+	}
+	return callerTeam, nil
+}
+
+func isValidServiceAccountRole(role string) bool {
+	if loader := rbac.DefaultEmbeddedLoader(); loader != nil {
+		_, ok := loader.GetRolesByLevel("api_level")[role]
+		return ok
+	}
+	return role == "standard_service" || role == "reader"
 }
 
 type ServiceAccountService struct {
@@ -41,14 +77,20 @@ func (s *ServiceAccountService) CreateServiceAccount(
 	if req.Name == "" {
 		return nil, ErrServiceAccountNameRequired
 	}
-	if !validServiceAccountRoles[req.Role] {
+	if !isValidServiceAccountRole(req.Role) {
 		return nil, ErrInvalidRoleAPI
+	}
+
+	teamID, err := resolveCreateTeamID(ctx, req.TeamID)
+	if err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
 	sa := &domain.ServiceAccount{
 		ID:          utils.GenerateID(),
 		CompanyID:   companyID,
+		TeamID:      teamID,
 		Name:        req.Name,
 		Description: req.Description,
 		IsActive:    true,
@@ -99,6 +141,18 @@ func (s *ServiceAccountService) ListServiceAccounts(
 		return nil, err
 	}
 
+	if callerTeam, restricted := sharedauth.CallerTeamScope(ctx); restricted {
+		filtered := make([]*domain.ServiceAccount, 0, len(serviceAccounts))
+		if callerTeam != "" {
+			for _, sa := range serviceAccounts {
+				if sa != nil && sa.TeamID == callerTeam {
+					filtered = append(filtered, sa)
+				}
+			}
+		}
+		serviceAccounts = filtered
+	}
+
 	s.logger.Info("service accounts listed successfully",
 		zap.Int("count", len(serviceAccounts)),
 		zap.String("company_id", companyID),
@@ -135,6 +189,14 @@ func (s *ServiceAccountService) GetServiceAccount(
 			zap.String("sa_company_id", sa.CompanyID),
 		)
 		return nil, ErrUnauthorized
+	}
+	if err := requireTeamAccess(ctx, sa.TeamID); err != nil {
+		s.logger.Warn("service account team access denied",
+			zap.String("id", id),
+			zap.String("company_id", companyID),
+			zap.String("sa_team_id", sa.TeamID),
+		)
+		return nil, err
 	}
 
 	s.logger.Info("service account retrieved successfully",
@@ -173,6 +235,12 @@ func (s *ServiceAccountService) UpdateServiceAccount(
 	sa.Name = req.Name
 	sa.Description = &req.Description
 	sa.IsActive = req.IsActive
+	if teamID := strings.TrimSpace(req.TeamID); teamID != "" {
+		if err := requireTeamAccess(ctx, teamID); err != nil {
+			return nil, err
+		}
+		sa.TeamID = teamID
+	}
 	sa.UpdatedAt = time.Now()
 
 	if err := s.serviceAccountRepo.Update(ctx, sa); err != nil {

@@ -169,6 +169,7 @@ func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityPr
 		Name:          t.Name,
 		Type:          t.Type,
 		Description:   &desc,
+		Team:          &generated.TeamRef{ID: t.TeamID},
 		CreatedAt:     t.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:     t.UpdatedAt.Format(time.RFC3339),
 		MetricsConfig: metricsConfig,

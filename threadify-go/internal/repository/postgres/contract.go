@@ -8,6 +8,7 @@ import (
 	"time"
 
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgerrcode"
@@ -19,7 +20,7 @@ import (
 
 // contractCols and versionCols are the canonical SELECT column lists,
 // kept in sync with the Scan calls in scanContract and scanVersion.
-const contractCols = `id, name, company_id, description, content_hash, latest_version, live_version, owner_id, is_public, is_deleted, created_at, updated_at`
+const contractCols = `id, name, company_id, team_id, description, content_hash, latest_version, live_version, owner_id, is_public, is_deleted, created_at, updated_at`
 const versionCols = `id, version, content, source, content_hash, contract_id, created_by, graph, expected_duration_ms, status, origin, git_commit, published_at, published_by, is_deleted, created_at, updated_at`
 
 const (
@@ -36,10 +37,15 @@ func NewContractRepository(pool *pgxpool.Pool) *ContractRepository {
 	return &ContractRepository{pool: pool}
 }
 
+// Pool exposes the underlying PostgreSQL pool for auxiliary lookups such as team resolution.
+func (r *ContractRepository) Pool() *pgxpool.Pool {
+	return r.pool
+}
+
 // scanContract scans a standard contract row.
 func scanContract(row pgx.Row, c *domain.Contract) error {
 	return row.Scan(
-		&c.ID, &c.Name, &c.CompanyID, &c.Description, &c.ContentHash,
+		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
 		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
 		&c.CreatedAt, &c.UpdatedAt,
 	)
@@ -116,12 +122,18 @@ func versionErr(err error) error {
 }
 
 func (r *ContractRepository) Create(ctx context.Context, contract *domain.Contract) error {
+	team, err := teams.ResolveActiveOrDefault(ctx, r.pool, contract.CompanyID, contract.TeamID, false)
+	if err != nil {
+		return err
+	}
+	contract.TeamID = team.ID
+
 	query := `INSERT INTO contracts (` + contractCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING ` + contractCols
 
 	return contractErr(scanContract(r.pool.QueryRow(ctx, query,
-		contract.ID, contract.Name, contract.CompanyID, contract.Description, contract.ContentHash,
+		contract.ID, contract.Name, contract.CompanyID, contract.TeamID, contract.Description, contract.ContentHash,
 		contract.LatestVersion, contract.LiveVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
 		contract.CreatedAt, contract.UpdatedAt,
 	), contract))
@@ -135,6 +147,12 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 	}
 	defer tx.Rollback(ctx)
 
+	team, err := teams.ResolveActiveOrDefault(ctx, tx, contract.CompanyID, contract.TeamID, true)
+	if err != nil {
+		return err
+	}
+	contract.TeamID = team.ID
+
 	status, origin := defaultVersionMeta(version)
 	liveVersion := contract.LiveVersion
 	if liveVersion == nil && status == domain.ContractVersionStatusLive {
@@ -144,11 +162,11 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 
 	// Insert contract
 	contractQuery := `INSERT INTO contracts (` + contractCols + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING ` + contractCols
 
 	if err := contractErr(scanContract(tx.QueryRow(ctx, contractQuery,
-		contract.ID, contract.Name, contract.CompanyID, contract.Description, contract.ContentHash,
+		contract.ID, contract.Name, contract.CompanyID, contract.TeamID, contract.Description, contract.ContentHash,
 		contract.LatestVersion, liveVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
 		contract.CreatedAt, contract.UpdatedAt,
 	), contract)); err != nil {
@@ -241,13 +259,13 @@ func (r *ContractRepository) GetByName(ctx context.Context, name string) (*domai
 	return &c, nil
 }
 
-// GetByNameSummary returns a partially-populated Contract (id, name, latest_version, owner_id only).
+// GetByNameSummary returns a partially-populated Contract (id, name, latest_version, owner_id, team_id).
 // Do not use where a full Contract is expected.
 func (r *ContractRepository) GetByNameSummary(ctx context.Context, name string) (*domain.Contract, error) {
 	var c domain.Contract
 	if err := r.pool.QueryRow(ctx,
-		`SELECT id, name, latest_version, owner_id FROM contracts WHERE name=$1 AND is_deleted=false`, name,
-	).Scan(&c.ID, &c.Name, &c.LatestVersion, &c.OwnerID); err != nil {
+		`SELECT id, name, latest_version, owner_id, team_id FROM contracts WHERE name=$1 AND is_deleted=false`, name,
+	).Scan(&c.ID, &c.Name, &c.LatestVersion, &c.OwnerID, &c.TeamID); err != nil {
 		return nil, contractErr(err)
 	}
 	return &c, nil
@@ -265,6 +283,13 @@ func (r *ContractRepository) GetAllByCompany(ctx context.Context, companyID stri
 	query := `SELECT ` + contractCols + ` FROM contracts WHERE company_id=$1 AND is_deleted=false`
 	countQuery := `SELECT COUNT(*) FROM contracts WHERE company_id=$1 AND is_deleted=false`
 	args := []interface{}{companyID}
+
+	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("", len(args)+1); ok {
+		filter := " AND " + clause
+		query += filter
+		countQuery += filter
+		args = append(args, arg)
+	}
 
 	if opts.Search != "" {
 		filter := " AND name ILIKE $" + fmt.Sprint(len(args)+1)
@@ -307,10 +332,14 @@ func (r *ContractRepository) GetAllByCompany(ctx context.Context, companyID stri
 }
 
 func (r *ContractRepository) CountByCompany(ctx context.Context, companyID string) (int, error) {
+	query := `SELECT COUNT(*) FROM contracts WHERE company_id=$1 AND is_deleted=false`
+	args := []interface{}{companyID}
+	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("", len(args)+1); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+	}
 	var count int
-	if err := r.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM contracts WHERE company_id=$1 AND is_deleted=false`, companyID,
-	).Scan(&count); err != nil {
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count contracts by company: %w", err)
 	}
 	return count, nil
@@ -404,10 +433,12 @@ func (r *ContractRepository) SetVersionStatus(
 	return &c, &v, nil
 }
 
-// GetImporters returns all active rulebooks in the company whose live (or latest)
-// version imports targetName, separated into latest-followers and version-pinned importers.
+// GetImporters returns all active rulebooks in the company visible to the caller's TeamScope
+// whose live (or latest) version imports targetName, separated into latest-followers and
+// version-pinned importers, plus the count of importers hidden by team visibility.
 func (r *ContractRepository) GetImporters(ctx context.Context, companyID, targetName string) (*domain.RulebookReach, error) {
-	rows, err := r.pool.Query(ctx, `
+	scope := TeamScopeFromContext(ctx)
+	query := `
 		SELECT c.name, cv.version, cv.status, ri.pinned_version
 		FROM rulebook_imports ri
 		JOIN contracts c ON c.id = ri.importer_contract_id AND c.is_deleted = false
@@ -415,10 +446,15 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 			AND cv.version = COALESCE(c.live_version, c.latest_version)
 			AND cv.is_deleted = false
 			AND ri.importer_version = cv.version
-		WHERE ri.company_id = $1 AND ri.target_name = $2
-		ORDER BY c.name ASC`,
-		companyID, targetName,
-	)
+		WHERE ri.company_id = $1 AND ri.target_name = $2`
+	args := []interface{}{companyID, targetName}
+	if clause, arg, ok := scope.ContractClause("c", len(args)+1); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+	}
+	query += ` ORDER BY c.name ASC`
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query rulebook importers: %w", err)
 	}
@@ -442,7 +478,44 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rulebook importers: %w", err)
 	}
+	if !scope.All {
+		hidden, err := r.CountHiddenImporters(ctx, companyID, targetName)
+		if err != nil {
+			return nil, err
+		}
+		reach.HiddenImporters = hidden
+	}
 	return reach, nil
+}
+
+// CountHiddenImporters returns the number of active rulebooks importing targetName
+// that belong to teams outside the caller's TeamScope.
+func (r *ContractRepository) CountHiddenImporters(ctx context.Context, companyID, targetName string) (int, error) {
+	scope := TeamScopeFromContext(ctx)
+	if scope.All {
+		return 0, nil
+	}
+	teamIDs := scope.TeamIDs
+	if teamIDs == nil {
+		teamIDs = []string{}
+	}
+	var count int
+	err := r.pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM rulebook_imports ri
+		JOIN contracts c ON c.id = ri.importer_contract_id AND c.is_deleted = false
+		JOIN contract_versions cv ON cv.contract_id = c.id
+			AND cv.version = COALESCE(c.live_version, c.latest_version)
+			AND cv.is_deleted = false
+			AND ri.importer_version = cv.version
+		WHERE ri.company_id = $1 AND ri.target_name = $2
+		  AND NOT (COALESCE(c.team_id, '') = ANY($3))`,
+		companyID, targetName, teamIDs,
+	).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count hidden rulebook importers: %w", err)
+	}
+	return count, nil
 }
 
 func (r *ContractRepository) GetVersion(ctx context.Context, contractID string, version int) (*domain.ContractVersion, error) {

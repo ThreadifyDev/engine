@@ -154,6 +154,12 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 	args := []interface{}{threadID, companyID}
 	argIdx := 3
 
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", argIdx); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+		argIdx++
+	}
+
 	// Add optional filters
 	if stepName != nil && *stepName != "" {
 		query += fmt.Sprintf(" AND s.step_name = $%d", argIdx)
@@ -307,6 +313,12 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 	whereConditions = append(whereConditions, fmt.Sprintf("t.company_id = $%d", paramIndex))
 	params = append(params, companyID)
 	paramIndex++
+
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", paramIndex); ok {
+		whereConditions = append(whereConditions, clause)
+		params = append(params, arg)
+		paramIndex++
+	}
 
 	query := fmt.Sprintf(`
 		SELECT 

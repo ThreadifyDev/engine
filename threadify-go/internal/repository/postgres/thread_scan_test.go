@@ -1,12 +1,14 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/threadify/engine/internal/domain"
+	sharedauth "threadify-go/shared/auth"
 )
 
 type nullableOwnerThreadRow struct {
@@ -52,4 +54,29 @@ func TestScanThreadRowAcceptsNullableOwnerID(t *testing.T) {
 			require.Equal(t, domain.ThreadStatusActive, thread.Status)
 		})
 	}
+}
+
+func TestBuildDeleteScopeTeamFiltering(t *testing.T) {
+	t.Run("admin without team filter adds no team predicate", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, true)
+		b := buildDeleteScope(ctx, "co-1", []string{"t-1"}, nil)
+		require.Equal(t, "t.company_id = $1 AND t.id = ANY($2::text[])", b.where)
+		require.Equal(t, []interface{}{"co-1", []string{"t-1"}}, b.args)
+	})
+
+	t.Run("non-admin adds thread_teams semi-join predicate", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, "team-a")
+		b := buildDeleteScope(ctx, "co-1", []string{"t-1"}, nil)
+		require.Equal(t, "t.company_id = $1 AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($2)) AND t.id = ANY($3::text[])", b.where)
+		require.Equal(t, []interface{}{"co-1", []string{"team-a"}, []string{"t-1"}}, b.args)
+	})
+
+	t.Run("admin with explicit team filter narrows scope", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, true)
+		ctx = WithTeamFilter(ctx, "team-b")
+		b := buildDeleteScope(ctx, "co-1", nil, nil)
+		require.Equal(t, "t.company_id = $1 AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($2))", b.where)
+		require.Equal(t, []interface{}{"co-1", []string{"team-b"}}, b.args)
+	})
 }

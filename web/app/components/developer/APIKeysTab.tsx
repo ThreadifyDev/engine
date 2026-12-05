@@ -1,20 +1,30 @@
 import { useState, useEffect } from 'react';
 import { Key, Check } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '~/lib/api';
 import { apiKeyExpiryParams, availableServiceAccounts, defaultServiceAccountSelection, localToday } from '~/lib/api-key-creation';
 import { useServiceAccountRoles } from '~/hooks/useRoles';
+import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
 import Alert, { isCreditError } from '~/components/Alert';
+import { TeamChip } from '~/components/TeamChip';
+import { TeamSelect } from '~/components/TeamSelect';
 import { useNavigate } from 'react-router';
-import { usePermissions } from '~/components/SessionProvider';
+import { useSession } from '~/components/SessionProvider';
+import { formatTeamError } from '~/lib/team-errors';
 
 export function APIKeysTab() {
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const queryClient = useQueryClient();
+  const { user, can } = useSession();
   const canCreateKey = can('apikey.create');
   const canDeleteKey = can('apikey.delete');
   const canReadServiceAccounts = can('serviceaccount.read');
   const canCreateServiceAccount = can('serviceaccount.create');
+  const canAssignTeam = can('team.assign');
   const { roles, isLoading: rolesLoading } = useServiceAccountRoles();
+  const { activeTeams, defaultTeam, isLoading: teamsLoading, invalidate: invalidateTeams } = useTeams({
+    enabled: canAssignTeam,
+  });
   const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -27,11 +37,17 @@ export function APIKeysTab() {
   const [copySuccess, setCopySuccess] = useState(false);
   const [createServiceAccount, setCreateServiceAccount] = useState(false);
   const [serviceAccountRole, setServiceAccountRole] = useState('standard_service');
+  const [serviceAccountTeamId, setServiceAccountTeamId] = useState('');
   const [serviceAccounts, setServiceAccounts] = useState<any[]>([]);
   const [serviceAccountsLoading, setServiceAccountsLoading] = useState(true);
   const [serviceAccountsError, setServiceAccountsError] = useState('');
   const [selectedServiceAccountId, setSelectedServiceAccountId] = useState<string>('');
   const activeServiceAccounts = availableServiceAccounts(serviceAccounts);
+  const currentUserTeam = resolveTeamRef(user?.team_id ?? user?.team?.id, {}, user);
+  const preferredTeamId = canAssignTeam ? (user?.team_id || defaultTeam?.id || '') : '';
+  const effectiveServiceAccountTeamId = canAssignTeam
+    ? (serviceAccountTeamId || preferredTeamId)
+    : '';
 
   // Set default role when roles are loaded
   useEffect(() => {
@@ -77,6 +93,7 @@ export function APIKeysTab() {
 
   const openCreateModal = () => {
     setError('');
+    setServiceAccountTeamId('');
     setShowCreateModal(true);
     void fetchServiceAccounts();
   };
@@ -95,6 +112,7 @@ export function APIKeysTab() {
 
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createServiceAccount && canAssignTeam && teamsLoading) return;
     setError('');
     setCreating(true);
 
@@ -105,6 +123,10 @@ export function APIKeysTab() {
         service_account_id: !createServiceAccount && selectedServiceAccountId ? selectedServiceAccountId : undefined,
         create_service_account: createServiceAccount,
         service_account_role: createServiceAccount ? serviceAccountRole : undefined,
+        team_id:
+          createServiceAccount && canAssignTeam && effectiveServiceAccountTeamId
+            ? effectiveServiceAccountTeamId
+            : undefined,
       });
 
       setCreatedKey(response.key);
@@ -112,9 +134,16 @@ export function APIKeysTab() {
       setExpiresIn('never');
       setCustomExpiryDate('');
       setServiceAccountRole('standard_service');
-      await Promise.all([fetchAPIKeys(), fetchServiceAccounts()]);
+      setServiceAccountTeamId('');
+      await Promise.all([
+        fetchAPIKeys(),
+        fetchServiceAccounts(),
+        ...(createServiceAccount
+          ? [invalidateTeams(), queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })]
+          : []),
+      ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create API key');
+      setError(formatTeamError(err, 'Failed to create API key'));
     } finally {
       setCreating(false);
     }
@@ -129,14 +158,21 @@ export function APIKeysTab() {
       await api.revokeAPIKey(keyId);
       await fetchAPIKeys();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to revoke API key');
+      setError(formatTeamError(err, 'Failed to revoke API key'));
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2000);
+  const copyToClipboard = async (text: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2000);
+    } catch {
+      setError('Could not copy automatically. Select the key and copy it manually.');
+    }
   };
 
   const formatDate = (dateString?: string) => {
@@ -282,7 +318,7 @@ export function APIKeysTab() {
                       {createdKey}
                     </code>
                     <button
-                      onClick={() => copyToClipboard(createdKey)}
+                      onClick={() => void copyToClipboard(createdKey)}
                       className="whitespace-nowrap rounded-lg bg-pitch px-4 py-2 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
                     >
                       Copy
@@ -391,29 +427,63 @@ export function APIKeysTab() {
                   )}
                   
                   {createServiceAccount && (
-                    <div>
-                      <label htmlFor="role" className="block text-sm font-medium text-gray-700 mb-2">
-                        Service Account Role
-                      </label>
-                      <select
-                        id="role"
-                        value={serviceAccountRole}
-                        onChange={(e) => setServiceAccountRole(e.target.value)}
-                        className="w-full px-4 py-2 border-2 border-ink rounded focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink bg-white text-sm"
-                        disabled={rolesLoading}
-                      >
-                        {rolesLoading ? (
-                          <option>Loading roles...</option>
-                        ) : roles.length > 0 ? (
-                          roles.map((role) => (
-                            <option key={role.value} value={role.value}>
-                              {role.label} - {role.description}
-                            </option>
-                          ))
+                    <div className="space-y-3">
+                      <div>
+                        <label htmlFor="role" className="block text-sm font-medium text-gray-700 mb-2">
+                          Service Account Role
+                        </label>
+                        <select
+                          id="role"
+                          value={serviceAccountRole}
+                          onChange={(e) => setServiceAccountRole(e.target.value)}
+                          className="w-full px-4 py-2 border-2 border-ink rounded focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink bg-white text-sm"
+                          disabled={rolesLoading}
+                        >
+                          {rolesLoading ? (
+                            <option>Loading roles...</option>
+                          ) : roles.length > 0 ? (
+                            roles.map((role) => (
+                              <option key={role.value} value={role.value}>
+                                {role.label} - {role.description}
+                              </option>
+                            ))
+                          ) : (
+                            <option value="standard_service">Standard Service - Default role</option>
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        {canAssignTeam ? (
+                          <>
+                            <label htmlFor="serviceAccountTeam" className="block text-sm font-medium text-gray-700 mb-2">
+                              Team
+                            </label>
+                            <TeamSelect
+                              id="serviceAccountTeam"
+                              teams={activeTeams}
+                              value={effectiveServiceAccountTeamId}
+                              onChange={setServiceAccountTeamId}
+                              loading={teamsLoading}
+                              disabled={creating}
+                              className="w-full px-4 py-2 border-2 border-ink rounded focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink bg-white text-sm disabled:bg-stone-100 disabled:text-stone-600"
+                            />
+                          </>
                         ) : (
-                          <option value="standard_service">Standard Service - Default role</option>
+                          <>
+                            <span className="block text-sm font-medium text-gray-700 mb-2">Team</span>
+                            <div className="flex items-center gap-2 rounded border-2 border-ink/30 bg-stone-100 px-3 py-2 text-sm text-stone-700">
+                              {currentUserTeam ? (
+                                <TeamChip team={currentUserTeam} compact />
+                              ) : (
+                                <span>Your team</span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-stone-500">
+                              New service accounts belong to your team.
+                            </p>
+                          </>
                         )}
-                      </select>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -426,6 +496,7 @@ export function APIKeysTab() {
                       setNewKeyName('');
                       setExpiresIn('never');
                       setCustomExpiryDate('');
+                      setServiceAccountTeamId('');
                     }}
                     className="text-red-500 hover:text-red-700 font-medium transition-colors text-sm"
                   >
@@ -433,7 +504,14 @@ export function APIKeysTab() {
                   </button>
                   <button
                     type="submit"
-                    disabled={creating || serviceAccountsLoading || !!serviceAccountsError}
+                    disabled={
+                      creating ||
+                      serviceAccountsLoading ||
+                      !!serviceAccountsError ||
+                      (createServiceAccount &&
+                        canAssignTeam &&
+                        (teamsLoading || (activeTeams.length > 0 && !effectiveServiceAccountTeamId)))
+                    }
                     className="px-8 py-3 bg-pitch rounded-xl text-ink font-extrabold disabled:opacity-50 border-[2.5px] border-ink shadow-sm press"
                   >
                     {creating ? 'Creating...' : 'Create Key'}

@@ -5,6 +5,7 @@ import (
 
 	"threadify-go/shared/rbac"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/database"
 	"github.com/threadify/engine/internal/domain"
@@ -217,7 +218,16 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		notificationConsumer = NewNotificationConsumer(b.natsClient, scopeResolver, b.logger)
 	}
 
+	var dbPool *pgxpool.Pool
+	if b.db != nil {
+		dbPool = b.db.Pool
+	}
+
 	return &ThreadService{
+		dbPool:                dbPool,
+		threadMirror:          mirror,
+		liveNotifier:          b.liveNotifier,
+		natsClient:            b.natsClient,
 		waitRepo:              waitRepo,
 		codeRulebooks:         codeRulebooks,
 		timeoutMonitor:        timeoutMonitor,

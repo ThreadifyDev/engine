@@ -9,6 +9,7 @@ type CreateAPIKeyRequest struct {
 	ServiceAccountID     *string    `json:"service_account_id"`
 	CreateServiceAccount bool       `json:"create_service_account"`
 	ServiceAccountRole   *string    `json:"service_account_role"`
+	TeamID               string     `json:"team_id,omitempty"`
 }
 
 type APIKeyInfo struct {

@@ -266,6 +266,12 @@ func (r *ThreadNotificationRepository) GetGlobalNotifications(
 	args := []interface{}{companyID}
 	argIndex := 2
 
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", argIndex); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+		argIndex++
+	}
+
 	if contractName != nil && *contractName != "" {
 		query += fmt.Sprintf(" AND t.contract_name = $%d", argIndex)
 		args = append(args, *contractName)

@@ -28,6 +28,7 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
+	"threadify-go/shared/teams"
 )
 
 // Opt-in black-box checks against an already running standalone binary. Only
@@ -57,12 +58,15 @@ func TestStandaloneWorkflows(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, "INSERT INTO companies(id,name) VALUES($1,'Standalone E2E') ON CONFLICT(id) DO NOTHING", company)
+	require.NoError(t, err)
+	defaultTeamID, err := teams.EnsureDefault(ctx, tx, company)
+	require.NoError(t, err)
 	for _, q := range []struct {
 		sql  string
 		args []any
 	}{
-		{"INSERT INTO companies(id,name) VALUES($1,'Standalone E2E') ON CONFLICT(id) DO NOTHING", []any{company}},
-		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'E2E fixture')", []any{account, company}},
+		{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2,$3,'E2E fixture')", []any{account, company, defaultTeamID}},
 		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name,expires_at) VALUES($1,$2,$3,$4,$5,'E2E temporary key',NOW()+interval '15 minutes')", []any{keyID, account, company, hex.EncodeToString(hash[:]), key[:10]}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1),($1,'service_account','standard_service',$1)", []any{account}},
 	} {
@@ -292,7 +296,7 @@ module.exports = rulebook(%q, [
 		// Repeated runs share a licensed company, so each run needs its own type and ref key.
 		slug := "e2e_customers_" + strings.ReplaceAll(profileType, "-", "")
 		refName := "customer_" + strings.ReplaceAll(profileType, "-", "")
-		_, err := pool.Exec(ctx, "INSERT INTO entity_profile_type(id,company_id,name,type,slug) VALUES($1,$2,$3,ARRAY[$4::text],$5)", profileType, company, "E2E Customers "+profileType[:8], refName, slug)
+		_, err := pool.Exec(ctx, "INSERT INTO entity_profile_type(id,company_id,team_id,name,type,slug) VALUES($1,$2,$3,$4,ARRAY[$5::text],$6)", profileType, company, defaultTeamID, "E2E Customers "+profileType[:8], refName, slug)
 		require.NoError(t, err)
 		// Omitted descriptions are SQL NULL; all UI-facing reads must support them.
 		types := gql(t, `{entityProfileTypes{id description}}`, nil)["entityProfileTypes"].([]any)

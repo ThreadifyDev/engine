@@ -1,20 +1,22 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '~/lib/api';
 
-interface ServiceAccount {
+export interface ServiceAccount {
   id: string;
   name: string;
   description?: string;
   role: string;
+  team_id?: string;
   is_active: boolean;
   last_used_at?: string;
   created_at: string;
 }
 
-interface CreateServiceAccountRequest {
+export interface CreateServiceAccountRequest {
   name: string;
   description?: string;
   role: string;
+  team_id?: string;
 }
 
 // Query hook for fetching service accounts
@@ -40,6 +42,7 @@ export function useCreateServiceAccount() {
     onSuccess: () => {
       // Invalidate and refetch service accounts
       queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] });
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
     },
   });
 }
@@ -54,6 +57,22 @@ export function useToggleServiceAccount() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] });
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
+    },
+  });
+}
+
+// Mutation hook for updating a service account's team
+export function useUpdateServiceAccountTeam() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, team_id }: { id: string; team_id: string }) => {
+      return await api.updateServiceAccount(id, { team_id });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] });
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
     },
   });
 }
@@ -68,6 +87,7 @@ export function useDeleteServiceAccount() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] });
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
     },
   });
 }

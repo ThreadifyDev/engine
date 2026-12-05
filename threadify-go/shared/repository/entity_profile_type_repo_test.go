@@ -1,11 +1,17 @@
 package repository
 
 import (
+	"context"
+	"net/http"
 	"testing"
 
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
+	serror "threadify-go/shared/errors"
+	"threadify-go/shared/metricbuilder"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExtractParameters(t *testing.T) {
@@ -120,9 +126,16 @@ func TestExtractParameters(t *testing.T) {
 		},
 		{
 			name: "ignores commented runtime params",
-			sql:  "-- @param ref_value enum(a,b) Should be ignored\nSELECT * WHERE x = @custom",
+			sql:  "-- @param ref_value enum(a,b) Should be ignored\n-- @param team_ids string Should be ignored\nSELECT * FROM threads t WHERE threadify_thread_in_teams(t.id, @team_ids) AND x = @custom",
 			expected: []domain.ParameterDef{
 				{Name: "custom", Type: "string"},
+			},
+		},
+		{
+			name: "ignores team_ids runtime parameter",
+			sql:  "SELECT COUNT(*) FROM threads t WHERE t.created_at >= @start_time AND t.created_at <= @end_time AND threadify_thread_in_teams(t.id, @team_ids) AND t.status = @status",
+			expected: []domain.ParameterDef{
+				{Name: "status", Type: "string"},
 			},
 		},
 	}
@@ -133,4 +146,75 @@ func TestExtractParameters(t *testing.T) {
 			assert.Equal(t, tt.expected, actual)
 		})
 	}
+}
+
+func TestValidateMetricsSQLTeamScope(t *testing.T) {
+	repo := &EntityProfileTypeRepo{}
+
+	rejectCases := []struct {
+		name string
+		sql  string
+	}{
+		{"threads without team_ids", "SELECT COUNT(*) FROM threads t WHERE t.created_at >= @start_time"},
+		{"uppercase THREADS without team_ids", "SELECT COUNT(*) FROM THREADS t"},
+		{"line comment bypass attempt", "-- @team_ids\nSELECT COUNT(*) FROM threads t"},
+		{"block comment bypass attempt", "/* @team_ids */ SELECT COUNT(*) FROM threads t"},
+		{"string literal bypass attempt", "SELECT '@team_ids' FROM threads t"},
+		{"prefix param spoof", "SELECT COUNT(*) FROM threads t WHERE t.id = @team_ids_fake"},
+		{"child table thread_refs without team_ids", "SELECT COUNT(*) FROM thread_refs tr WHERE tr.ref_value = @ref_value"},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := repo.ValidateMetricsSQL(context.Background(), tc.sql, nil)
+			require.Error(t, err)
+			de := serror.GetDomainError(err)
+			require.NotNil(t, de)
+			require.Equal(t, http.StatusBadRequest, de.Code)
+			require.Contains(t, err.Error(), "@team_ids")
+		})
+	}
+
+	allowCases := []struct {
+		name string
+		sql  string
+	}{
+		{"threads with inline EXISTS team_ids", "SELECT COUNT(*) FROM threads t WHERE EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"},
+		{"non-thread table", "SELECT COUNT(*) FROM teams"},
+		{"threads mentioned only in comment", "-- counts threads\nSELECT 1"},
+	}
+	for _, tc := range allowCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, metricbuilder.ValidateSQLTeamScope(tc.sql))
+			require.NoError(t, repo.ValidateMetricsSQL(context.Background(), tc.sql, nil))
+		})
+	}
+}
+
+func TestCallerTeamScope(t *testing.T) {
+	team, scoped := sharedauth.CallerTeamScope(context.Background())
+	require.False(t, scoped)
+	require.Empty(t, team)
+
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "default-team")
+	adminCtx = context.WithValue(adminCtx, sharedauth.CtxSeesAllTeams, true)
+	team, scoped = sharedauth.CallerTeamScope(adminCtx)
+	require.False(t, scoped)
+	require.Equal(t, "default-team", team)
+
+	adminRoleCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "default-team")
+	adminRoleCtx = context.WithValue(adminRoleCtx, sharedauth.CtxRoles, []string{"admin"})
+	team, scoped = sharedauth.CallerTeamScope(adminRoleCtx)
+	require.False(t, scoped)
+	require.Equal(t, "default-team", team)
+
+	memberCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-a")
+	memberCtx = context.WithValue(memberCtx, sharedauth.CtxSeesAllTeams, false)
+	team, scoped = sharedauth.CallerTeamScope(memberCtx)
+	require.True(t, scoped)
+	require.Equal(t, "team-a", team)
+
+	failClosedCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+	team, scoped = sharedauth.CallerTeamScope(failClosedCtx)
+	require.True(t, scoped)
+	require.Empty(t, team)
 }

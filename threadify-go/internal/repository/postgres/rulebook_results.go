@@ -64,9 +64,14 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		recent = 20
 	}
 	args := []any{companyID, name, version, since.UTC()}
+	checkedThreads := rulebookResultThreads
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
+		checkedThreads += " AND " + clause
+		args = append(args, arg)
+	}
 	out := &RulebookResults{Rules: []RulebookRuleCount{}, Recent: []RulebookRecentViolation{}}
 
-	counts := `WITH checked AS (` + rulebookResultThreads + `),
+	counts := `WITH checked AS (` + checkedThreads + `),
 	flagged AS (
 		SELECT DISTINCT n.thread_id FROM thread_notifications n
 		JOIN checked c ON c.id = n.thread_id
@@ -86,7 +91,7 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		return out, nil
 	}
 
-	rules := `WITH checked AS (` + rulebookResultThreads + `)
+	rules := `WITH checked AS (` + checkedThreads + `)
 	SELECT ` + rulebookRuleName + ` AS rule,
 		COALESCE((array_agg(n.severity ORDER BY ` + rulebookSeverityRank + `))[1], ''),
 		count(*), count(DISTINCT n.thread_id), max(n.timestamp)
@@ -112,13 +117,13 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		return nil, fmt.Errorf("read rulebook violations by rule: %w", err)
 	}
 
-	latest := `WITH checked AS (` + rulebookResultThreads + `)
-	SELECT n.thread_id, COALESCE(c.label, ''), n.step_name, ` + rulebookRuleName + `,
+	latest := fmt.Sprintf(`WITH checked AS (`+checkedThreads+`)
+	SELECT n.thread_id, COALESCE(c.label, ''), n.step_name, `+rulebookRuleName+`,
 		COALESCE(n.severity, ''), n.message, n.timestamp
 	FROM thread_notifications n JOIN checked c ON c.id = n.thread_id
-	WHERE ` + rulebookViolationFilter + `
+	WHERE `+rulebookViolationFilter+`
 	ORDER BY n.timestamp DESC, n.notification_id
-	LIMIT $5`
+	LIMIT $%d`, len(args)+1)
 	rows, err = r.pool.Query(ctx, latest, append(args, recent)...)
 	if err != nil {
 		return nil, fmt.Errorf("list recent rulebook violations: %w", err)

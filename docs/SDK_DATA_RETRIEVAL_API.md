@@ -8,7 +8,7 @@ This document defines the SDK API for retrieving thread, step, and validation da
 
 ## Core Principles
 
-1. **Permission-aware** - All results filtered by access scope (owner/participant/observer)
+1. **Permission-aware** - All results are scoped by company, team visibility, and thread access level (owner/participant/observer)
 2. **Idempotency key support** - `stepName:idempKey` format parsing throughout
 3. **No duplication** - Use existing event handlers, no watch methods
 4. **Focused scope** - No search/analytics in SDK (GraphQL for UI only)
@@ -367,7 +367,20 @@ GET  /api/threads/{threadId}/violations?step={stepIdentifier}
 
 ## Permission-Based Filtering
 
-All methods filter results based on the caller's permission scope:
+All read endpoints and GraphQL queries enforce company, team, and thread-level
+scoping:
+
+### Company and Team Visibility
+- Every user and service account belongs to a single team within the company.
+- Non-admin callers can only read threads belonging to their team (threads
+  started by their team, following a rulebook owned by their team, or joined by
+  their team via an invite token), plus their team's rulebooks and entity
+  profiles.
+- Workspace admins (on the `Default` team) can see across all teams and
+  optionally filter reads by team.
+
+Within visible threads, results are further filtered by the caller's thread
+access scope:
 
 ### Owner Scope
 - **Access**: Full access to all steps

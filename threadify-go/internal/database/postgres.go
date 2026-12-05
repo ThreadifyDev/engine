@@ -84,10 +84,28 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		END IF;
 	END $$;
 
+	CREATE TABLE IF NOT EXISTS teams (
+		id VARCHAR(255) PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		name VARCHAR(255) NOT NULL,
+		slug VARCHAR(255) NOT NULL,
+		description TEXT,
+		is_default BOOLEAN NOT NULL DEFAULT false,
+		created_by VARCHAR(255),
+		deleted_at TIMESTAMP,
+		deleted_by VARCHAR(255),
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		CHECK (NOT (is_default AND deleted_at IS NOT NULL))
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_slug_active ON teams(slug) WHERE deleted_at IS NULL;
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_one_default ON teams((true)) WHERE is_default;
+
 	CREATE TABLE IF NOT EXISTS users (
 		id VARCHAR(255) PRIMARY KEY,
 		email VARCHAR(255) UNIQUE NOT NULL,
 		company_id VARCHAR(255),
+		team_id VARCHAR(255) REFERENCES teams(id),
 		password_hash VARCHAR(255),
 		auth_user_id VARCHAR(255),
 		full_name VARCHAR(255),
@@ -101,13 +119,16 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 	);
-		ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_user_id VARCHAR(255);
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_user_id VARCHAR(255);
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_users_auth_user_id ON users(auth_user_id) WHERE auth_user_id IS NOT NULL;
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
+	CREATE INDEX IF NOT EXISTS idx_users_team_id ON users(team_id);
 	
 	CREATE TABLE IF NOT EXISTS contracts (
 		id UUID PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		company_id VARCHAR(255) NOT NULL,
+		team_id VARCHAR(255) REFERENCES teams(id),
 		description TEXT NOT NULL,
 		content_hash VARCHAR(64),
 		latest_version INT NOT NULL DEFAULT 1,
@@ -121,6 +142,8 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	
 	-- Add company_id column if it doesn't exist (for existing databases)
 	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
+	CREATE INDEX IF NOT EXISTS idx_contracts_team_id ON contracts(team_id) WHERE is_deleted = false;
 
 	-- Add live_version column and backfill once for existing contracts
 	DO $$ BEGIN
@@ -257,8 +280,14 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE TABLE IF NOT EXISTS thread_retention_tombstones (
 		thread_id VARCHAR(255) PRIMARY KEY,
 		company_id VARCHAR(255) NOT NULL,
-		deleted_at TIMESTAMP NOT NULL DEFAULT NOW()
+		deleted_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		deleted_by VARCHAR(255),
+		reason VARCHAR(32) NOT NULL DEFAULT 'retention',
+		was_running BOOLEAN NOT NULL DEFAULT false
 	);
+	ALTER TABLE thread_retention_tombstones ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(255);
+	ALTER TABLE thread_retention_tombstones ADD COLUMN IF NOT EXISTS reason VARCHAR(32) NOT NULL DEFAULT 'retention';
+	ALTER TABLE thread_retention_tombstones ADD COLUMN IF NOT EXISTS was_running BOOLEAN NOT NULL DEFAULT false;
 
 	CREATE TABLE IF NOT EXISTS thread_refs (
 		thread_id VARCHAR(255) NOT NULL,
@@ -910,6 +939,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE TABLE IF NOT EXISTS service_accounts (
 		id VARCHAR(255) PRIMARY KEY,
 		company_id VARCHAR(255) NOT NULL,
+		team_id VARCHAR(255) REFERENCES teams(id),
 		name VARCHAR(255) NOT NULL,
 		description TEXT,
 		is_active BOOLEAN DEFAULT TRUE,
@@ -920,6 +950,8 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
 		FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 	);
+	ALTER TABLE service_accounts ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
+	CREATE INDEX IF NOT EXISTS idx_service_accounts_team_id ON service_accounts(team_id);
 
 	-- Drop legacy single-table threads_owner_id_fkey if still present (owner_id may be a user or service account).
 	DO $$
@@ -1018,6 +1050,10 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE TRIGGER update_companies_updated_at BEFORE UPDATE ON companies
 		FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+	DROP TRIGGER IF EXISTS update_teams_updated_at ON teams;
+	CREATE TRIGGER update_teams_updated_at BEFORE UPDATE ON teams
+		FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
 	DROP TRIGGER IF EXISTS update_service_accounts_updated_at ON service_accounts;
 	CREATE TRIGGER update_service_accounts_updated_at BEFORE UPDATE ON service_accounts
 		FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -1101,15 +1137,17 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE TABLE IF NOT EXISTS entity_profile_type (
 		id VARCHAR(255) PRIMARY KEY,
 		company_id VARCHAR(255) NOT NULL,
+		team_id VARCHAR(255) REFERENCES teams(id),
 		name VARCHAR(255) NOT NULL,
 		type VARCHAR(255) NOT NULL,
 		description TEXT,
 		archived_at TIMESTAMP,
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		CONSTRAINT entity_profile_type_type_key UNIQUE(type),
 		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 	);
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
+	CREATE INDEX IF NOT EXISTS idx_entity_profile_type_team_id ON entity_profile_type(team_id);
 
 
 	DO $$
@@ -1201,14 +1239,103 @@ END $$;
 			ALTER TABLE entity_profile_type_metrics ADD PRIMARY KEY (id);
 		END IF;
 	END $$;
+
+	-- ========================================
+	-- TEAMS: THREAD MEMBERSHIP, HELPERS, BACKFILL
+	-- ========================================
+	CREATE TABLE IF NOT EXISTS thread_teams (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id),
+		source VARCHAR(32) NOT NULL DEFAULT 'starter',
+		added_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, team_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_thread_teams_team_thread ON thread_teams(team_id, thread_id);
+
+	CREATE OR REPLACE FUNCTION threadify_principal_team(p TEXT) RETURNS TEXT LANGUAGE sql STABLE AS $$
+		SELECT team_id FROM service_accounts WHERE id = p
+		UNION ALL
+		SELECT team_id FROM users WHERE id = p
+		LIMIT 1
+	$$;
+
+	CREATE OR REPLACE FUNCTION threadify_thread_in_teams(tid TEXT, teams TEXT[]) RETURNS BOOLEAN LANGUAGE sql STABLE AS $$
+		SELECT EXISTS (
+			SELECT 1 FROM thread_teams WHERE thread_id = tid AND team_id = ANY(teams)
+		)
+	$$;
+
+	DO $$
+	DECLARE
+		v_company_id VARCHAR(255);
+		v_default_team_id VARCHAR(255);
+		v_inserted INTEGER;
+	BEGIN
+		SELECT id INTO v_company_id FROM companies LIMIT 1;
+		SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
+
+		IF v_company_id IS NOT NULL AND v_default_team_id IS NULL THEN
+			INSERT INTO teams (id, company_id, name, slug, is_default)
+			VALUES (gen_random_uuid()::text, v_company_id, 'Default', 'default', true)
+			ON CONFLICT DO NOTHING;
+			SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
+		END IF;
+
+		IF v_default_team_id IS NOT NULL THEN
+			UPDATE users SET team_id = v_default_team_id WHERE team_id IS NULL;
+			UPDATE service_accounts SET team_id = v_default_team_id WHERE team_id IS NULL;
+			UPDATE contracts SET team_id = v_default_team_id WHERE team_id IS NULL;
+			UPDATE entity_profile_type SET team_id = v_default_team_id WHERE team_id IS NULL;
+		END IF;
+
+		ALTER TABLE users ALTER COLUMN team_id SET NOT NULL;
+		ALTER TABLE service_accounts ALTER COLUMN team_id SET NOT NULL;
+		ALTER TABLE contracts ALTER COLUMN team_id SET NOT NULL;
+		ALTER TABLE entity_profile_type ALTER COLUMN team_id SET NOT NULL;
+
+		IF v_default_team_id IS NOT NULL THEN
+			LOOP
+				INSERT INTO thread_teams (thread_id, team_id, source)
+				SELECT t.id, v_default_team_id, 'backfill'
+				FROM threads t
+				WHERE NOT EXISTS (
+					SELECT 1 FROM thread_teams tt WHERE tt.thread_id = t.id
+				)
+				LIMIT 10000
+				ON CONFLICT DO NOTHING;
+
+				GET DIAGNOSTICS v_inserted = ROW_COUNT;
+				EXIT WHEN v_inserted = 0;
+			END LOOP;
+		END IF;
+	END $$;
 	`
 	if _, err = conn.Exec(ctx, schema+shareddb.ProfileViewSchema); err != nil {
 		return err
 	}
+	// Replace any legacy non-partial idx_entity_profile_type_team_type with a
+	// partial index so archived profile types never block recreating or moving
+	// active profile types with the same ref keys.
+	var hasNonPartialProfileTypeIdx bool
+	if err = conn.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM pg_indexes
+			 WHERE schemaname = current_schema()
+			   AND tablename = 'entity_profile_type'
+			   AND indexname = 'idx_entity_profile_type_team_type'
+			   AND indexdef NOT LIKE '%WHERE%'
+		)`).Scan(&hasNonPartialProfileTypeIdx); err != nil {
+		return fmt.Errorf("check entity_profile_type team/type index: %w", err)
+	}
+	if hasNonPartialProfileTypeIdx {
+		if _, err = conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS idx_entity_profile_type_team_type`); err != nil {
+			return fmt.Errorf("drop non-partial entity_profile_type team/type index: %w", err)
+		}
+	}
 	// Add replacement uniqueness before removing the old company-scoped
 	// constraints. CONCURRENTLY keeps archival writes available during upgrades.
 	for _, statement := range []string{
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_type_key ON entity_profile_type(type)`,
+		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_entity_profile_type_team_type ON entity_profile_type (team_id, type) WHERE archived_at IS NULL`,
 		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_slug_key ON entity_profile_type(slug)`,
 		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_ref_key_key ON entity_profile(entity_profile_type_id,ref_key)`,
 	} {
@@ -1217,6 +1344,7 @@ END $$;
 		}
 	}
 	for _, statement := range []string{
+		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_type_key`,
 		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_company_id_type_key`,
 		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS uq_entity_profile_type_company_slug`,
 		`ALTER TABLE entity_profile DROP CONSTRAINT IF EXISTS entity_profile_company_id_entity_profile_type_id_ref_key_key`,
@@ -1229,6 +1357,7 @@ END $$;
 	// lookups. Drop the older overlapping indexes online for existing databases.
 	// CONCURRENTLY requires its own statement outside the schema transaction.
 	for _, index := range []string{
+		"entity_profile_type_type_key",
 		"idx_thread_access_thread_id", "idx_thread_access_thread_user_status",
 		"idx_contracts_name_company_active", "idx_threads_company_created",
 		"idx_threads_company_status_created", "idx_threads_company_owner",
@@ -1267,7 +1396,8 @@ JOIN threads t ON t.id = tr.thread_id
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		false
 	),
 	(
@@ -1289,6 +1419,7 @@ WHERE tr.ref_value = @ref_value
   AND t.status = ''completed''
   AND t.created_at >= @start_time
   AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
   AND cv.expected_duration_ms IS NOT NULL
 GROUP BY t.contract_name, cv.expected_duration_ms',
 		false
@@ -1313,6 +1444,7 @@ WHERE tr.ref_value = @ref_value
   AND tss.status = @step_status
   AND t.created_at >= @start_time
   AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
 GROUP BY tss.step_name
 ORDER BY failure_count DESC
 LIMIT @limit::int',
@@ -1344,6 +1476,7 @@ WITH bucketed AS (
     )
       AND t.created_at >= @start_time
       AND t.created_at <= @end_time
+      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
 )
 SELECT period, thread_outcome, COUNT(*) AS thread_count
 FROM bucketed
@@ -1362,7 +1495,8 @@ JOIN threads t ON t.id = tr.thread_id
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		true
 	),
 	(
@@ -1380,7 +1514,8 @@ JOIN threads t ON t.id = tr.thread_id
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		true
 	),
 	(
@@ -1398,7 +1533,8 @@ JOIN threads t ON t.id = tr.thread_id
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		true
 	),
 	(
@@ -1414,7 +1550,8 @@ WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.status = ''completed''
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		true
 	),
 	(
@@ -1432,7 +1569,8 @@ JOIN threads t ON t.id = tr.thread_id
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.created_at >= @start_time
-  AND t.created_at <= @end_time',
+  AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
 		true
 	),
 	(
@@ -1449,6 +1587,7 @@ WHERE tr.ref_value = @ref_value
       AND t.status IN (''failed'', ''error'')
       AND t.created_at >= @start_time
       AND t.created_at <= @end_time
+      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
 ),
 recovered_threads AS (
     SELECT DISTINCT ft.id
@@ -1458,6 +1597,7 @@ recovered_threads AS (
     WHERE t_rec.status = ''completed''
       AND t_rec.contract_name = ft.contract_name
       AND t_rec.created_at > ft.created_at
+      AND EXISTS (SELECT 1 FROM thread_teams _tt_rec WHERE _tt_rec.thread_id = t_rec.id AND _tt_rec.team_id = ANY(@team_ids))
 )
 SELECT 
     ROUND(
@@ -1486,6 +1626,7 @@ WHERE tr.ref_value = @ref_value
   AND tss.error != ''''
   AND t.created_at >= @start_time
   AND t.created_at <= @end_time
+  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
 GROUP BY tss.error
 ORDER BY count DESC
 LIMIT 5;',
@@ -1507,6 +1648,7 @@ LIMIT 5;',
       AND tr.ref_key = ANY(@ref_keys)
       AND t.created_at >= @start_time
       AND t.created_at <= @end_time
+      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
 )
 SELECT 
     ROUND(
@@ -1526,6 +1668,35 @@ FROM step_stats;',
 	_, err := db.Pool.Exec(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to insert default metrics templates: %w", err)
+	}
+	_, err = db.Pool.Exec(ctx, `
+		UPDATE metrics_template
+		SET sql_content = REPLACE(
+			sql_content,
+			't.created_at <= @end_time',
+			't.created_at <= @end_time AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))'
+		),
+		    updated_at = NOW()
+		WHERE id LIKE 'custom_%'
+		  AND sql_content NOT LIKE '%@team_ids%'
+		  AND sql_content LIKE '%t.created_at <= @end_time%'
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to migrate custom metrics templates for teams: %w", err)
+	}
+	_, err = db.Pool.Exec(ctx, `
+		UPDATE metrics_template
+		SET sql_content = REPLACE(
+			sql_content,
+			'threadify_thread_in_teams(t.id, @team_ids)',
+			'EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))'
+		),
+		    updated_at = NOW()
+		WHERE id LIKE 'custom_%'
+		  AND sql_content LIKE '%threadify_thread_in_teams(t.id, @team_ids)%'
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to migrate custom metrics templates to inline team EXISTS: %w", err)
 	}
 	return nil
 }

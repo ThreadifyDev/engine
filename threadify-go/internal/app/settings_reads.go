@@ -11,8 +11,10 @@ import (
 	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/ingestion"
+	mgmtdto "threadify-go/shared/management/dto"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
+	"threadify-go/shared/teams"
 )
 
 // settingsReads answers the settings and account GraphQL queries by calling the
@@ -142,7 +144,23 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 	if refused := humanPrincipal(ctx, s.inf, who.userID, who.companyID); refused != nil {
 		return nil, refused
 	}
-	return s.mgmt.user.Profile(ctx, who.userID, who.companyID, minimal)
+	profile, err := s.mgmt.user.Profile(ctx, who.userID, who.companyID, minimal)
+	if err != nil {
+		return nil, err
+	}
+	if m, ok := profile.(gin.H); ok {
+		if userDTO, ok := m["user"].(*mgmtdto.User); ok && userDTO != nil {
+			if teamID := sharedauth.CallerTeamID(ctx); teamID != "" {
+				userDTO.TeamID = teamID
+				if s.inf != nil && s.inf.db != nil && s.inf.db.Pool != nil {
+					if t, terr := teams.Get(ctx, s.inf.db.Pool, who.companyID, teamID, false); terr == nil && t != nil {
+						userDTO.Team = t.SummaryMap()
+					}
+				}
+			}
+		}
+	}
+	return profile, nil
 }
 
 func (s *settingsReads) ServiceAccounts(ctx context.Context) (any, error) {

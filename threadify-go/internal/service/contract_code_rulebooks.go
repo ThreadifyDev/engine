@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,10 +12,79 @@ import (
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/mapper"
+	"github.com/threadify/engine/internal/repository/postgres"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 
 	"github.com/threadify/engine/pkg/rulebook"
 )
+
+// validateImportTeamScope rejects importing any non-overridden rulebook
+// (directly or transitively, including through local overrides) owned by a
+// team outside the caller's TeamScope.
+func validateImportTeamScope(ctx context.Context, repo contractRepo, companyID string, rb *rulebook.Rulebook, overrides map[string]*rulebook.Rulebook) error {
+	if rb == nil || len(rb.Imports) == 0 || repo == nil {
+		return nil
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	if scope.All {
+		return nil
+	}
+	visited := map[string]bool{}
+	var walk func(imports []rulebook.ImportRef, depth int) error
+	walk = func(imports []rulebook.ImportRef, depth int) error {
+		if depth > rulebook.MaxImportDepth {
+			return nil
+		}
+		for _, imp := range imports {
+			if ov := overrides[imp.Name]; ov != nil {
+				key := ov.Name + "@override"
+				if visited[key] {
+					continue
+				}
+				visited[key] = true
+				if len(ov.Imports) > 0 {
+					if err := walk(ov.Imports, depth+1); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			c, err := repo.GetByNameAndCompany(ctx, imp.Name, companyID)
+			if err != nil || c == nil {
+				continue
+			}
+			if !scope.AllowsTeam(c.TeamID) {
+				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
+			}
+			verNum := c.LatestVersion
+			if imp.Version != nil {
+				verNum = *imp.Version
+			} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
+				verNum = *c.LiveVersion
+			}
+			key := fmt.Sprintf("%s@%d", c.Name, verNum)
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			ver, err := repo.GetVersion(ctx, c.ID, verNum)
+			if err != nil || !isCodeRulebookVersion(ver) {
+				continue
+			}
+			depRB, err := rulebook.Compile(ver.Content, rulebook.DefaultLimits)
+			if err != nil || len(depRB.Imports) == 0 {
+				continue
+			}
+			if err := walk(depRB.Imports, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(rb.Imports, 1)
+}
 
 // compileUpload checks uploaded rulebook code in the sandbox. The upload is
 // the CommonJS JavaScript the CLI compiles from a .rulebook.ts file.
@@ -30,9 +100,16 @@ func compileUpload(source string) (*rulebook.Rulebook, int, interface{}) {
 }
 
 func (s *ContractService) createCodeRulebook(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{}) {
+	callerTeamID, restricted := sharedauth.CallerTeamScope(ctx)
+	if restricted && callerTeamID == "" {
+		return 403, map[string]string{"message": "Access denied: caller has no assigned team"}
+	}
 	compiled, status, resp := compileUpload(source)
 	if status != 0 {
 		return status, resp
+	}
+	if err := validateImportTeamScope(ctx, s.repo, companyID, compiled, nil); err != nil {
+		return 403, map[string]string{"message": err.Error()}
 	}
 	if status, resp := s.enforceCredits(ctx, companyID); status != 0 {
 		return status, resp
@@ -48,6 +125,7 @@ func (s *ContractService) createCodeRulebook(ctx context.Context, ownerID, compa
 	contractModel := &domain.Contract{
 		ID:            uuid.New().String(),
 		Name:          compiled.Name,
+		TeamID:        callerTeamID,
 		ContentHash:   &hash,
 		LatestVersion: 1,
 		LiveVersion:   &liveVer,
@@ -77,6 +155,9 @@ func (s *ContractService) createCodeRulebook(ctx context.Context, ownerID, compa
 		if errors.Is(err, shderrors.ErrContractAlreadyExists) {
 			return 400, map[string]string{"message": "A rulebook with this name already exists; publish a new version instead"}
 		}
+		if status, ok := teams.HTTPStatus(err); ok {
+			return status, map[string]string{"message": err.Error()}
+		}
 		s.logger.Error("failed to create rulebook", zap.Error(err))
 		return 500, map[string]string{"message": "Failed to create rulebook"}
 	}
@@ -92,9 +173,15 @@ func (s *ContractService) updateCodeRulebook(ctx context.Context, contractID, co
 	if err != nil {
 		return 404, map[string]string{"message": "Contract not found or you don't have permission to update it"}
 	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(existing.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 	compiled, status, resp := compileUpload(source)
 	if status != 0 {
 		return status, resp
+	}
+	if err := validateImportTeamScope(ctx, s.repo, existing.CompanyID, compiled, nil); err != nil {
+		return 403, map[string]string{"message": err.Error()}
 	}
 	if compiled.Name != existing.Name {
 		return 400, map[string]string{"message": "The rulebook is named \"" + compiled.Name + "\" but this contract is \"" + existing.Name + "\""}

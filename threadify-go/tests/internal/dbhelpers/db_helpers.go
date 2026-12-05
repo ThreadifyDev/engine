@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"threadify-go/shared/teams"
 )
 
 type ThreadOption struct {
@@ -27,17 +28,54 @@ func New(pool *pgxpool.Pool) *Helpers {
 	return &Helpers{pool: pool}
 }
 
+func (db *Helpers) ensureDefaultTeam(t *testing.T, companyID string) string {
+	t.Helper()
+	ctx := context.Background()
+	if companyID != "" {
+		id, err := teams.EnsureDefault(ctx, db.pool, companyID)
+		require.NoError(t, err)
+		return id
+	}
+	id, err := teams.DefaultID(ctx, db.pool, "")
+	require.NoError(t, err)
+	return id
+}
+
+func (db *Helpers) ensureThreadTeam(t *testing.T, threadID, ownerID string) {
+	t.Helper()
+	_, err := db.pool.Exec(context.Background(), `
+		INSERT INTO thread_teams (thread_id, team_id, source)
+		SELECT $1, tid, 'starter'
+		FROM (
+			SELECT COALESCE(
+				threadify_principal_team($2),
+				(SELECT id FROM teams WHERE is_default = true LIMIT 1)
+			) AS tid
+		) s
+		WHERE tid IS NOT NULL
+		ON CONFLICT DO NOTHING`,
+		threadID, ownerID,
+	)
+	require.NoError(t, err)
+}
+
 func (db *Helpers) CreateTestCompany(t *testing.T, companyID, name string) {
-	_, err := db.pool.Exec(context.Background(),
+	t.Helper()
+	ctx := context.Background()
+	_, err := db.pool.Exec(ctx,
 		"INSERT INTO companies (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
 		companyID, name)
+	require.NoError(t, err)
+	_, err = teams.EnsureDefault(ctx, db.pool, companyID)
 	require.NoError(t, err)
 }
 
 func (db *Helpers) CreateTestUser(t *testing.T, userID, email, companyID string) {
+	t.Helper()
+	teamID := db.ensureDefaultTeam(t, companyID)
 	_, err := db.pool.Exec(context.Background(),
-		"INSERT INTO users (id, email, company_id) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING",
-		userID, email, companyID)
+		"INSERT INTO users (id, email, company_id, team_id) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING",
+		userID, email, companyID, teamID)
 	require.NoError(t, err)
 }
 
@@ -72,6 +110,7 @@ func (db *Helpers) CreateTestThread(
 		threadID, contractName, contractVersion, ownerID, companyID, status, startedAt,
 	)
 	require.NoError(t, err)
+	db.ensureThreadTeam(t, threadID, ownerID)
 
 	for refKey, refValue := range opt.Refs {
 		_, err := db.pool.Exec(context.Background(), `
@@ -87,9 +126,11 @@ func (db *Helpers) CreateTestThread(
 }
 
 func (db *Helpers) CreateTestServiceAccount(t *testing.T, saID, name, companyID string) {
+	t.Helper()
+	teamID := db.ensureDefaultTeam(t, companyID)
 	_, err := db.pool.Exec(context.Background(),
-		"INSERT INTO service_accounts (id, company_id, name, is_active) VALUES ($1, $2, $3, $4)",
-		saID, companyID, name, true)
+		"INSERT INTO service_accounts (id, company_id, team_id, name, is_active) VALUES ($1, $2, $3, $4, $5)",
+		saID, companyID, teamID, name, true)
 	require.NoError(t, err)
 }
 
@@ -143,6 +184,7 @@ func (db *Helpers) CreateTestThreadWithStatus(t *testing.T, threadID, companyID,
 		threadID, contractName, contractVersion, ownerID, companyID, status,
 	)
 	require.NoError(t, err)
+	db.ensureThreadTeam(t, threadID, ownerID)
 }
 
 func (db *Helpers) CreateTestThreadWithRefsAndStatus(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, refs map[string]interface{}, status string) {
@@ -176,6 +218,7 @@ func (db *Helpers) CreateTestThreadWithRefsAndTimestamp(t *testing.T, threadID, 
 		threadID, contractName, contractVersion, ownerID, companyID, startedAt,
 	)
 	require.NoError(t, err)
+	db.ensureThreadTeam(t, threadID, ownerID)
 
 	// Insert refs into the thread_refs table
 	for refKey, refValue := range refs {
@@ -194,10 +237,11 @@ func (db *Helpers) CreateTestThreadWithRefsAndTimestamp(t *testing.T, threadID, 
 
 func (db *Helpers) CreateEntityProfileType(t *testing.T, id, companyID, name string, refKeys []string, slug string) {
 	t.Helper()
+	teamID := db.ensureDefaultTeam(t, companyID)
 	_, err := db.pool.Exec(context.Background(), `
-		INSERT INTO entity_profile_type (id, company_id, name, type, slug, description, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 'test type', NOW(), NOW())
-	`, id, companyID, name, refKeys, slug)
+		INSERT INTO entity_profile_type (id, company_id, team_id, name, type, slug, description, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'test type', NOW(), NOW())
+	`, id, companyID, teamID, name, refKeys, slug)
 	require.NoError(t, err)
 }
 

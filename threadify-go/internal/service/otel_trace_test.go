@@ -13,7 +13,9 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.uber.org/zap"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/ingestion"
 
 	"github.com/threadify/engine/internal/domain"
 )
@@ -27,13 +29,41 @@ type fakeOTelThreadWriter struct {
 	completionRecordCounts []int
 	completionErr          error
 	lookupErr              error
+	lookupFn               func(ctx context.Context, id, owner, company string) (*domain.Thread, error)
+	joinTokens             map[string]string
+	joinCalls              []string
+	joinErr                error
+	joinFn                 func(ctx context.Context, token, owner, company string) (string, error)
 	statuses               map[string]domain.ThreadStatus
 	startResponse          *domain.StartThreadResponse
 	recordResponse         *domain.RecordEventResponse
 }
 
 func newFakeOTelThreadWriter() *fakeOTelThreadWriter {
-	return &fakeOTelThreadWriter{threads: make(map[string]struct{}), statuses: make(map[string]domain.ThreadStatus)}
+	return &fakeOTelThreadWriter{
+		threads:    make(map[string]struct{}),
+		statuses:   make(map[string]domain.ThreadStatus),
+		joinTokens: make(map[string]string),
+	}
+}
+
+func (f *fakeOTelThreadWriter) JoinThreadForIngestion(ctx context.Context, token, owner, company string) (string, error) {
+	f.mu.Lock()
+	f.joinCalls = append(f.joinCalls, token)
+	fn := f.joinFn
+	joinErr := f.joinErr
+	threadID := f.joinTokens[token]
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, token, owner, company)
+	}
+	if joinErr != nil {
+		return "", joinErr
+	}
+	if threadID == "" {
+		return "", &permanentOTelError{err: ErrInvalidThreadToken}
+	}
+	return threadID, nil
 }
 
 func (f *fakeOTelThreadWriter) CompleteTraceForIngestion(_ context.Context, _, _, _, _ string, endedAt time.Time) error {
@@ -80,7 +110,13 @@ func (f *fakeOTelThreadWriter) ValidateThreadForIngestion(_ context.Context, thr
 }
 
 // LookupThreadForIngestion models the persisted contract used by correlation recovery.
-func (f *fakeOTelThreadWriter) LookupThreadForIngestion(_ context.Context, id, _, company string) (*domain.Thread, error) {
+func (f *fakeOTelThreadWriter) LookupThreadForIngestion(ctx context.Context, id, owner, company string) (*domain.Thread, error) {
+	f.mu.Lock()
+	fn := f.lookupFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, id, owner, company)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lookupErr != nil {
@@ -552,4 +588,233 @@ func TestOTelResourceMarkerCannotCompleteEveryChild(t *testing.T) {
 	_, err := svc.Ingest(context.Background(), otelRequest(child, []*commonpb.KeyValue{otelKV("threadify.run.complete", otelString("true"))}), "owner", "company")
 	require.NoError(t, err)
 	require.Empty(t, writer.completions)
+}
+
+func withTeamCtx(teamID string, isDefault bool) context.Context {
+	ctx := context.WithValue(context.Background(), sharedauth.CtxTeamID, teamID)
+	return context.WithValue(ctx, sharedauth.CtxIsDefaultTeam, isDefault)
+}
+
+func TestOTelTraceServiceScopesCorrelationByTeam(t *testing.T) {
+	writer := newFakeOTelThreadWriter()
+	correlations := newFakeOTelCorrelationRepository()
+	svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+	req := otelRequest(validOTelSpan(), nil)
+	traceID := "0102030405060708090a0b0c0d0e0f10"
+
+	// Default team keeps legacy correlation key and thread ID.
+	resp, err := svc.Ingest(withTeamCtx("team-default", true), req, "owner-def", "company-1")
+	require.NoError(t, err)
+	require.Nil(t, resp.GetPartialSuccess())
+
+	// Non-default teams derive distinct thread IDs and scoped correlation/span keys for the same traceID.
+	resp, err = svc.Ingest(withTeamCtx("team-a", false), req, "owner-a", "company-1")
+	require.NoError(t, err)
+	require.Nil(t, resp.GetPartialSuccess())
+
+	resp, err = svc.Ingest(withTeamCtx("team-b", false), req, "owner-b", "company-1")
+	require.NoError(t, err)
+	require.Nil(t, resp.GetPartialSuccess())
+
+	require.Len(t, writer.starts, 3)
+	require.Len(t, writer.records, 3)
+	require.Equal(t, correlatedThreadID("company-1", "team-default", true, traceID), writer.starts[0].ThreadID)
+	require.Equal(t, correlatedThreadID("company-1", "team-a", false, traceID), writer.starts[1].ThreadID)
+	require.Equal(t, correlatedThreadID("company-1", "team-b", false, traceID), writer.starts[2].ThreadID)
+	require.NotEqual(t, writer.starts[0].ThreadID, writer.starts[1].ThreadID)
+	require.NotEqual(t, writer.starts[1].ThreadID, writer.starts[2].ThreadID)
+
+	// Verify underlying correlation keys: legacy for Default team, team-prefixed for non-Default teams.
+	require.Contains(t, correlations.threads, "company-1:"+traceID)
+	require.Contains(t, correlations.threads, "company-1:team:team-a:"+traceID)
+	require.Contains(t, correlations.threads, "company-1:team:team-b:"+traceID)
+}
+
+func TestOTelThreadTokenRedeemedBeforeFilterStrippedAndSkipsAutoComplete(t *testing.T) {
+	writer := newFakeOTelThreadWriter()
+	correlations := newFakeOTelCorrelationRepository()
+	svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+
+	targetThreadID := "thread-team-a-contract"
+	joined := false
+	var callOrder []string
+
+	writer.joinFn = func(_ context.Context, token, owner, company string) (string, error) {
+		require.Equal(t, "signed-invite-jwt", token)
+		require.Equal(t, "owner-b", owner)
+		require.Equal(t, "company-1", company)
+		callOrder = append(callOrder, "join")
+		joined = true
+		writer.threads[targetThreadID] = struct{}{}
+		writer.starts = append(writer.starts, &domain.StartThreadCmd{ThreadID: targetThreadID, ContractName: "orders:1"})
+		return targetThreadID, nil
+	}
+	writer.lookupFn = func(_ context.Context, id, _, company string) (*domain.Thread, error) {
+		callOrder = append(callOrder, "lookup")
+		if !joined {
+			return nil, &permanentOTelError{err: ErrInviteRequired}
+		}
+		require.Equal(t, targetThreadID, id)
+		return &domain.Thread{ID: id, CompanyID: company, ContractName: "orders", Status: domain.ThreadStatusActive}, nil
+	}
+
+	span := validOTelSpan()
+	// Include invalid thread_key type (int) to verify threadKeyForTrace is NOT run when thread_token is present,
+	// plus threadify.run.complete=true to verify auto-completion is skipped.
+	span.Attributes = []*commonpb.KeyValue{
+		otelKV("threadify.thread_token", otelString("signed-invite-jwt")),
+		otelKV("threadify.thread_key", otelInt(999)),
+		otelKV("threadify.run.complete", otelString("true")),
+		otelKV("custom.attr", otelString("keep-me")),
+	}
+	store := &traceFilterStore{settings: ingestion.Settings{Mode: ingestion.ModeInclude}}
+	ctx, policy := WithOTelIngestionRules(withTeamCtx("team-b", false), store)
+
+	resp, err := svc.Ingest(ctx, otelRequest(span, nil), "owner-b", "company-1")
+	require.NoError(t, err)
+	require.Nil(t, resp.GetPartialSuccess())
+	require.GreaterOrEqual(t, len(callOrder), 2)
+	require.Equal(t, "join", callOrder[0], "threadify.thread_token must be redeemed BEFORE filterGeneralTrace lookup")
+	require.Equal(t, "lookup", callOrder[1])
+	require.Zero(t, store.loads, "joined contract thread must bypass general ingestion filters")
+	require.Zero(t, policy.Dropped)
+	require.Len(t, writer.records, 1)
+	require.Equal(t, targetThreadID, writer.records[0].ThreadID)
+	require.Equal(t, "keep-me", writer.records[0].Context["custom.attr"])
+	require.NotContains(t, writer.records[0].Context, "threadify.thread_token", "JWT must never leak into step.Context")
+	require.Empty(t, writer.completions, "threadify.thread_token traces must skip auto-completion")
+}
+
+func TestOTelThreadTokenDisagreeingWithThreadIDRejectedPermanently(t *testing.T) {
+	writer := newFakeOTelThreadWriter()
+	writer.joinTokens["tok-for-a"] = "thread-a"
+	svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+
+	span := validOTelSpan()
+	span.Attributes = []*commonpb.KeyValue{
+		otelKV("threadify.thread_token", otelString("tok-for-a")),
+		otelKV("threadify.thread_id", otelString("thread-b")),
+	}
+	resp, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span, nil), "owner-b", "company-1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, resp.GetPartialSuccess().GetRejectedSpans())
+	require.Contains(t, resp.GetPartialSuccess().GetErrorMessage(), "conflicts with threadify.thread_id")
+	require.Empty(t, writer.records)
+}
+
+func TestOTelExplicitThreadIDWithoutTokenAcrossTeamsRejectedWithInviteRequired(t *testing.T) {
+	writer := newFakeOTelThreadWriter()
+	writer.lookupErr = &permanentOTelError{err: ErrInviteRequired}
+	svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+
+	span := validOTelSpan()
+	span.Attributes = []*commonpb.KeyValue{
+		otelKV("threadify.thread_id", otelString("thread-owned-by-team-a")),
+	}
+	resp, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span, nil), "owner-b", "company-1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, resp.GetPartialSuccess().GetRejectedSpans())
+	require.Contains(t, resp.GetPartialSuccess().GetErrorMessage(), "invite_required")
+	require.Empty(t, writer.records)
+}
+
+type validatingOTelThreadWriter struct {
+	*fakeOTelThreadWriter
+	validateFn func(token string) (*domain.ThreadInvitationClaims, error)
+}
+
+func (v *validatingOTelThreadWriter) ValidateInviteToken(token string) (*domain.ThreadInvitationClaims, error) {
+	return v.validateFn(token)
+}
+
+func TestOTelThreadTokenPreValidationAndExpiredTokenContinuation(t *testing.T) {
+	t.Run("thread_id conflict rejected before JoinThreadForIngestion", func(t *testing.T) {
+		base := newFakeOTelThreadWriter()
+		writer := &validatingOTelThreadWriter{
+			fakeOTelThreadWriter: base,
+			validateFn: func(string) (*domain.ThreadInvitationClaims, error) {
+				return &domain.ThreadInvitationClaims{ThreadID: "thread-a", AccessLevel: domain.AccessLevelParticipant}, nil
+			},
+		}
+		svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+		span := validOTelSpan()
+		span.Attributes = []*commonpb.KeyValue{
+			otelKV("threadify.thread_token", otelString("tok-a")),
+			otelKV("threadify.thread_id", otelString("thread-b")),
+		}
+		resp, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span, nil), "owner-b", "company-1")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, resp.GetPartialSuccess().GetRejectedSpans())
+		require.Contains(t, resp.GetPartialSuccess().GetErrorMessage(), "conflicts with threadify.thread_id")
+		require.Empty(t, base.joinCalls, "must reject conflict BEFORE calling JoinThreadForIngestion")
+	})
+
+	t.Run("observer token rejected before JoinThreadForIngestion", func(t *testing.T) {
+		base := newFakeOTelThreadWriter()
+		writer := &validatingOTelThreadWriter{
+			fakeOTelThreadWriter: base,
+			validateFn: func(string) (*domain.ThreadInvitationClaims, error) {
+				return &domain.ThreadInvitationClaims{ThreadID: "thread-a", AccessLevel: domain.AccessLevelObserver}, nil
+			},
+		}
+		svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+		span := validOTelSpan()
+		span.Attributes = []*commonpb.KeyValue{
+			otelKV("threadify.thread_token", otelString("tok-obs")),
+		}
+		resp, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span, nil), "owner-b", "company-1")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, resp.GetPartialSuccess().GetRejectedSpans())
+		require.Contains(t, resp.GetPartialSuccess().GetErrorMessage(), "observer")
+		require.Empty(t, base.joinCalls, "must reject observer token BEFORE calling JoinThreadForIngestion")
+	})
+
+	t.Run("multi-batch span continuation succeeds after invite token expires", func(t *testing.T) {
+		base := newFakeOTelThreadWriter()
+		base.threads["thread-a"] = struct{}{}
+		base.joinTokens["tok-a"] = "thread-a"
+		tokenValid := true
+		writer := &validatingOTelThreadWriter{
+			fakeOTelThreadWriter: base,
+			validateFn: func(string) (*domain.ThreadInvitationClaims, error) {
+				if !tokenValid {
+					return nil, ErrInvalidToken
+				}
+				return &domain.ThreadInvitationClaims{ThreadID: "thread-a", AccessLevel: domain.AccessLevelParticipant}, nil
+			},
+		}
+		correlations := newFakeOTelCorrelationRepository()
+		svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+
+		// Batch 1: valid token joins and establishes the trace binding.
+		span1 := validOTelSpan()
+		span1.Attributes = []*commonpb.KeyValue{otelKV("threadify.thread_token", otelString("tok-a"))}
+		resp1, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span1, nil), "owner-b", "company-1")
+		require.NoError(t, err)
+		require.Nil(t, resp1.GetPartialSuccess())
+		require.Len(t, base.joinCalls, 1)
+		require.Len(t, base.records, 1)
+
+		// Batch 2 on same trace after token expires: continues seamlessly without re-joining.
+		tokenValid = false
+		span2 := validOTelSpan()
+		span2.SpanId = []byte{9, 8, 7, 6, 5, 4, 3, 2}
+		span2.Attributes = []*commonpb.KeyValue{otelKV("threadify.thread_token", otelString("tok-a"))}
+		resp2, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span2, nil), "owner-b", "company-1")
+		require.NoError(t, err)
+		require.Nil(t, resp2.GetPartialSuccess())
+		require.Len(t, base.joinCalls, 1, "expired token continuation must not call JoinThreadForIngestion")
+		require.Len(t, base.records, 2)
+		require.Equal(t, "thread-a", base.records[1].ThreadID)
+
+		// A fresh (unbound) trace with the same expired token is still rejected.
+		span3 := validOTelSpan()
+		span3.TraceId[0] = 99
+		span3.SpanId = []byte{7, 6, 5, 4, 3, 2, 1, 9}
+		span3.Attributes = []*commonpb.KeyValue{otelKV("threadify.thread_token", otelString("tok-a"))}
+		resp3, err := svc.Ingest(withTeamCtx("team-b", false), otelRequest(span3, nil), "owner-b", "company-1")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, resp3.GetPartialSuccess().GetRejectedSpans())
+		require.Len(t, base.records, 2)
+	})
 }

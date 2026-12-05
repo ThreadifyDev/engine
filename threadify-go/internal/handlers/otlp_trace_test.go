@@ -20,6 +20,7 @@ import (
 	"github.com/threadify/engine/internal/service"
 	enginemocks "github.com/threadify/engine/internal/service/mocks/engine"
 	"go.uber.org/zap"
+	sharedauth "threadify-go/shared/auth"
 )
 
 type fakeOTelTraceIngester struct {
@@ -40,17 +41,26 @@ func TestOTLPTraceHandlerAcceptsProtobufAndGzip(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			auth := enginemocks.NewMockAuthService(ctrl)
 			plan := enginemocks.NewMockPlanService(ctrl)
-			auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{OwnerID: "owner-1", CompanyID: "company-1"}, nil)
+			auth.EXPECT().ValidateApiKey("key-1").Return(&domain.UserInfo{
+				OwnerID:       "owner-1",
+				CompanyID:     "company-1",
+				Roles:         []string{"standard_service"},
+				TeamID:        "team-payments",
+				IsDefaultTeam: false,
+			}, nil)
 			plan.EXPECT().CheckCompany(gomock.Any(), "company-1").Return(nil)
 
 			ingester := &fakeOTelTraceIngester{fn: func(
-				_ context.Context,
+				ctx context.Context,
 				req *collecttracepb.ExportTraceServiceRequest,
 				ownerID, companyID string,
 			) (*collecttracepb.ExportTraceServiceResponse, error) {
 				require.NotNil(t, req)
 				require.Equal(t, "owner-1", ownerID)
 				require.Equal(t, "company-1", companyID)
+				require.Equal(t, "team-payments", ctx.Value(sharedauth.CtxTeamID))
+				require.Equal(t, false, ctx.Value(sharedauth.CtxIsDefaultTeam))
+				require.Equal(t, false, ctx.Value(sharedauth.CtxSeesAllTeams))
 				return &collecttracepb.ExportTraceServiceResponse{}, nil
 			}}
 			handler := NewOTLPTraceHandler(ingester, auth, plan, zap.NewNop())

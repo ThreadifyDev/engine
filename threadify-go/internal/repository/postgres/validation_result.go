@@ -256,6 +256,12 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 	args := []interface{}{threadID, companyID}
 	argIndex := 3
 
+	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", argIndex); ok {
+		query += " AND " + clause
+		args = append(args, arg)
+		argIndex++
+	}
+
 	// Add optional filters
 	if options != nil {
 		if options.StepID != "" {

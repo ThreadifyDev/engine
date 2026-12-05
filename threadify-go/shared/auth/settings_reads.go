@@ -2,8 +2,8 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"net/http"
+	"strings"
 
 	"threadify-go/shared/actionmapping"
 	"threadify-go/shared/ingestion"
@@ -42,20 +42,8 @@ func authenticationRequired() error {
 	return readFailed(http.StatusUnauthorized, "authentication_required")
 }
 func (s *BrowserService) readUserError(err error) error {
-	switch {
-	case errors.Is(err, ErrUserDenied):
-		return readFailed(403, "user_management_denied")
-	case errors.Is(err, ErrUserMissing):
-		return readFailed(404, "user_not_found")
-	case errors.Is(err, ErrLastAdmin):
-		return readFailed(409, "last_active_admin_required")
-	case errors.Is(err, ErrUserConflict):
-		return readFailed(409, "user_state_conflict")
-	case errors.Is(err, ErrInvalidUser):
-		return readFailed(400, "invalid_user")
-	default:
-		return readFailed(503, "user_management_unavailable")
-	}
+	status, code := classifyUserError(err)
+	return readFailed(status, code)
 }
 
 func isReadMethod(r *http.Request) bool {
@@ -138,15 +126,26 @@ func (s *BrowserService) ObservedBrowserActionsFor(ctx context.Context, actor *T
 	if actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "action_mappings.update") {
 		return nil, readFailed(403, "forbidden")
 	}
+	teamFilter := ""
+	args := []any{actor.CompanyID}
+	seesAll := actor.SeesAllTeams || SeesAllTeams(actor.Roles)
+	if !seesAll {
+		teamID := strings.TrimSpace(actor.TeamID)
+		if teamID == "" {
+			return map[string]any{"actions": []ObservedBrowserAction{}}, nil
+		}
+		teamFilter = " AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = $2)"
+		args = append(args, teamID)
+	}
 	rows, err := s.pool.Query(ctx, `WITH recent AS (
 		SELECT a.payload->>'name' AS name, COALESCE(t.contract_name,'') AS contract,
 			COALESCE(t.contract_version,0) AS version, a.recorded_at
 		FROM thread_activities a JOIN threads t ON t.id=a.thread_id
-		WHERE a.activity_type IN ('browser_action', 'trace_input') AND t.company_id=$1
+		WHERE a.activity_type IN ('browser_action', 'trace_input') AND t.company_id=$1`+teamFilter+`
 		ORDER BY a.recorded_at DESC LIMIT 2000
 	)
 	SELECT name,contract,version,COUNT(*) FROM recent WHERE name IS NOT NULL AND name<>''
-	GROUP BY name,contract,version ORDER BY MAX(recorded_at) DESC LIMIT 100`, actor.CompanyID)
+	GROUP BY name,contract,version ORDER BY MAX(recorded_at) DESC LIMIT 100`, args...)
 	if err != nil {
 		return nil, readFailed(503, "observed_actions_unavailable")
 	}

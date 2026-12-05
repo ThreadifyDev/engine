@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/mail"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/rbac"
+	"threadify-go/shared/teams"
 )
 
 var ErrUserConflict = errors.New("user_state_conflict")
@@ -23,11 +26,33 @@ type EngineUser struct {
 	FullName string   `json:"full_name"`
 	Status   string   `json:"status"`
 	Roles    []string `json:"roles"`
+	TeamID   string   `json:"team_id"`
 }
 type UserChange struct {
-	FullName *string `json:"full_name,omitempty"`
-	Role     *string `json:"role,omitempty"`
-	Status   *string `json:"status,omitempty"`
+	FullName *string   `json:"full_name,omitempty"`
+	Role     *string   `json:"role,omitempty"`
+	Roles    *[]string `json:"roles,omitempty"`
+	Status   *string   `json:"status,omitempty"`
+}
+
+func normalizeUserRoles(roles []string) ([]string, error) {
+	if len(roles) == 0 {
+		return nil, ErrInvalidUser
+	}
+	seen := make(map[string]struct{}, len(roles))
+	out := make([]string, 0, len(roles))
+	for _, raw := range roles {
+		role := strings.TrimSpace(raw)
+		if !userRoleValid(role) {
+			return nil, ErrInvalidUser
+		}
+		if _, ok := seen[role]; !ok {
+			seen[role] = struct{}{}
+			out = append(out, role)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func userRoleValid(role string) bool {
@@ -91,7 +116,19 @@ func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]E
 	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "member.view") {
 		return nil, ErrUserDenied
 	}
-	rows, err := s.pool.Query(ctx, `SELECT u.id,u.email,COALESCE(u.full_name,''),u.status,COALESCE(array_agg(r.role_name ORDER BY r.role_name) FILTER(WHERE r.role_name IS NOT NULL),ARRAY[]::varchar[]) FROM users u LEFT JOIN user_roles r ON r.principal_id=u.id AND r.principal_type='user' WHERE u.company_id=$1 GROUP BY u.id ORDER BY lower(u.email),u.id`, actor.CompanyID)
+	query := `SELECT u.id,u.email,COALESCE(u.full_name,''),u.status,u.team_id,COALESCE(array_agg(r.role_name ORDER BY r.role_name) FILTER(WHERE r.role_name IS NOT NULL),ARRAY[]::varchar[]) FROM users u LEFT JOIN user_roles r ON r.principal_id=u.id AND r.principal_type='user' WHERE u.company_id=$1`
+	args := []any{actor.CompanyID}
+	seesAll := actor.SeesAllTeams || SeesAllTeams(actor.Roles)
+	if !seesAll {
+		teamID := strings.TrimSpace(actor.TeamID)
+		if teamID == "" {
+			return []EngineUser{}, nil
+		}
+		query += ` AND u.team_id=$2`
+		args = append(args, teamID)
+	}
+	query += ` GROUP BY u.id ORDER BY lower(u.email),u.id`
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +136,7 @@ func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]E
 	users := []EngineUser{}
 	for rows.Next() {
 		var u EngineUser
-		if err = rows.Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &u.Roles); err != nil {
+		if err = rows.Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &u.TeamID, &u.Roles); err != nil {
 			return nil, err
 		}
 		users = append(users, u)
@@ -108,11 +145,18 @@ func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]E
 }
 
 // CreateInvitedUser reserves an email as a local invited principal; repeated identical invitations are idempotent.
-func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClaims, email, name, role string) (EngineUser, bool, error) {
+func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClaims, email, name, role, teamID string) (EngineUser, bool, error) {
+	return s.CreateInvitedUserWithRoles(ctx, actor, email, name, []string{role}, teamID)
+}
+
+// CreateInvitedUserWithRoles reserves an email with one or more app_level roles; repeated identical invitations are idempotent.
+func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *TokenClaims, email, name string, roles []string, teamID string) (EngineUser, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	name = strings.TrimSpace(name)
+	teamID = strings.TrimSpace(teamID)
 	address, err := mail.ParseAddress(email)
-	if err != nil || address.Address != email || len(email) > 255 || len(name) > 255 || !userRoleValid(role) {
+	normalizedRoles, rolesErr := normalizeUserRoles(roles)
+	if err != nil || address.Address != email || len(email) > 255 || len(name) > 255 || rolesErr != nil {
 		return EngineUser{}, false, ErrInvalidUser
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -126,35 +170,57 @@ func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClai
 	if err = s.authorizePermission(ctx, tx, actor, "member.invite"); err != nil {
 		return EngineUser{}, false, err
 	}
+	targetTeam, err := teams.ResolveActiveOrDefault(ctx, tx, actor.CompanyID, teamID, true)
+	if err != nil {
+		return EngineUser{}, false, err
+	}
+	if slices.Contains(normalizedRoles, "admin") && !targetTeam.IsDefault {
+		return EngineUser{}, false, teams.ErrAdminMustBeDefault
+	}
 	var u EngineUser
 	var company string
-	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status,COALESCE(company_id,'') FROM users WHERE lower(email)=$1 FOR UPDATE`, email).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &company)
+	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status,COALESCE(company_id,''),team_id FROM users WHERE lower(email)=$1 FOR UPDATE`, email).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &company, &u.TeamID)
 	if err == nil {
 		if company != actor.CompanyID || u.Status != "invited" {
 			return EngineUser{}, false, ErrUserConflict
 		}
-		var existingRole string
-		err = tx.QueryRow(ctx, `SELECT role_name FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, u.ID).Scan(&existingRole)
-		if err != nil {
-			return EngineUser{}, false, err
+		rows, qErr := tx.Query(ctx, `SELECT role_name FROM user_roles WHERE principal_id=$1 AND principal_type='user' ORDER BY role_name`, u.ID)
+		if qErr != nil {
+			return EngineUser{}, false, qErr
 		}
-		if existingRole != role || u.FullName != name {
+		var existingRoles []string
+		for rows.Next() {
+			var r string
+			if scanErr := rows.Scan(&r); scanErr != nil {
+				rows.Close()
+				return EngineUser{}, false, scanErr
+			}
+			existingRoles = append(existingRoles, r)
+		}
+		qErr = rows.Err()
+		rows.Close()
+		if qErr != nil {
+			return EngineUser{}, false, qErr
+		}
+		if !slices.Equal(existingRoles, normalizedRoles) || u.FullName != name || u.TeamID != targetTeam.ID {
 			return EngineUser{}, false, ErrUserConflict
 		}
-		u.Roles = []string{existingRole}
+		u.Roles = existingRoles
 		return u, false, tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return EngineUser{}, false, err
 	}
-	u = EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: []string{role}}
-	_, err = tx.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,$4,'invited',false,true,true)`, u.ID, actor.CompanyID, u.Email, u.FullName)
+	u = EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: normalizedRoles, TeamID: targetTeam.ID}
+	_, err = tx.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done,team_id) VALUES($1,$2,$3,$4,'invited',false,true,true,$5)`, u.ID, actor.CompanyID, u.Email, u.FullName, u.TeamID)
 	if err != nil {
 		return EngineUser{}, false, ErrUserConflict
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, u.ID, role, actor.UserID)
-	if err != nil {
-		return EngineUser{}, false, err
+	for _, role := range normalizedRoles {
+		_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, u.ID, role, actor.UserID)
+		if err != nil {
+			return EngineUser{}, false, err
+		}
 	}
 	if err = s.auditUser(ctx, tx, actor.UserID, u.ID, "user.invited"); err != nil {
 		return EngineUser{}, false, err
@@ -164,14 +230,31 @@ func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClai
 
 // ChangeUser never activates an invitation or resurrects an archived identity; sign-in owns first activation.
 func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id string, change UserChange) (EngineUser, error) {
-	if change.FullName == nil && change.Role == nil && change.Status == nil {
+	if change.FullName == nil && change.Role == nil && change.Roles == nil && change.Status == nil {
 		return EngineUser{}, ErrInvalidUser
 	}
 	if change.FullName != nil && len(strings.TrimSpace(*change.FullName)) > 255 {
 		return EngineUser{}, ErrInvalidUser
 	}
-	if change.Role != nil && !userRoleValid(*change.Role) {
-		return EngineUser{}, ErrInvalidUser
+	var targetRoles []string
+	hasRoleUpdate := false
+	if change.Roles != nil {
+		normalized, err := normalizeUserRoles(*change.Roles)
+		if err != nil {
+			return EngineUser{}, ErrInvalidUser
+		}
+		if change.Role != nil && !slices.Equal(normalized, []string{strings.TrimSpace(*change.Role)}) {
+			return EngineUser{}, ErrInvalidUser
+		}
+		targetRoles = normalized
+		hasRoleUpdate = true
+	} else if change.Role != nil {
+		normalized, err := normalizeUserRoles([]string{*change.Role})
+		if err != nil {
+			return EngineUser{}, ErrInvalidUser
+		}
+		targetRoles = normalized
+		hasRoleUpdate = true
 	}
 	if change.Status != nil && *change.Status != "active" && *change.Status != "suspended" && *change.Status != "archived" {
 		return EngineUser{}, ErrInvalidUser
@@ -192,7 +275,7 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		return EngineUser{}, err
 	}
 	var u EngineUser
-	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status FROM users WHERE id=$1 AND company_id=$2 FOR UPDATE`, id, actor.CompanyID).Scan(&u.ID, &u.Email, &u.FullName, &u.Status)
+	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status,team_id FROM users WHERE id=$1 AND company_id=$2 FOR UPDATE`, id, actor.CompanyID).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &u.TeamID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EngineUser{}, ErrUserMissing
 	}
@@ -214,18 +297,28 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 	if change.FullName != nil {
 		u.FullName = strings.TrimSpace(*change.FullName)
 	}
-	_, err = tx.Exec(ctx, `UPDATE users SET full_name=$2,status=$3 WHERE id=$1`, id, u.FullName, u.Status)
+	// Admins must always belong to the Default team.
+	if hasRoleUpdate && slices.Contains(targetRoles, "admin") {
+		defaultTeamID, defErr := teams.DefaultID(ctx, tx, actor.CompanyID)
+		if defErr != nil {
+			return EngineUser{}, defErr
+		}
+		u.TeamID = defaultTeamID
+	}
+	_, err = tx.Exec(ctx, `UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
 	if err != nil {
 		return EngineUser{}, err
 	}
-	if change.Role != nil {
+	if hasRoleUpdate {
 		_, err = tx.Exec(ctx, `DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, id)
 		if err != nil {
 			return EngineUser{}, err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, id, *change.Role, actor.UserID)
-		if err != nil {
-			return EngineUser{}, err
+		for _, role := range targetRoles {
+			_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, id, role, actor.UserID)
+			if err != nil {
+				return EngineUser{}, err
+			}
 		}
 	}
 	var admins int
@@ -237,7 +330,7 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		return EngineUser{}, ErrLastAdmin
 	}
 	// Status and role changes invalidate existing sessions; reactivation requires a new session.
-	if change.Status != nil || change.Role != nil {
+	if change.Status != nil || hasRoleUpdate {
 		_, err = tx.Exec(ctx, `UPDATE threadify_browser_sessions SET revoked_at=$2 WHERE principal_id=$1 AND principal_type='user' AND revoked_at IS NULL`, id, s.now().UTC())
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE threadify_cli_credentials SET revoked_at=$2 WHERE principal_id=$1 AND principal_type='user' AND revoked_at IS NULL`, id, s.now().UTC())

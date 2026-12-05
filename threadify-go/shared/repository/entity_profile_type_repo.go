@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
 	serror "threadify-go/shared/errors"
-	"time"
+	"threadify-go/shared/metricbuilder"
+	"threadify-go/shared/teams"
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
@@ -51,6 +54,19 @@ func dedupe(in []string) []string {
 	return out
 }
 
+// ValidateActiveTeam resolves teamID (or Default if empty) against active teams
+// in companyID, returning the canonical team ID or teams.ErrNotFound/ErrTeamDeleted.
+func (r *EntityProfileTypeRepo) ValidateActiveTeam(ctx context.Context, companyID, teamID string) (string, error) {
+	if r.pool == nil {
+		return strings.TrimSpace(teamID), nil
+	}
+	team, err := teams.ResolveActiveOrDefault(ctx, r.pool, companyID, teamID, false)
+	if err != nil {
+		return "", err
+	}
+	return team.ID, nil
+}
+
 func (r *EntityProfileTypeRepo) CreateProfileType(ctx context.Context, profileType *domain.EntityProfileType) error {
 	if len(profileType.Type) > maxTypes {
 		return serror.ErrEntityProfileTypeExceedsMaxTypes
@@ -62,13 +78,20 @@ func (r *EntityProfileTypeRepo) CreateProfileType(ctx context.Context, profileTy
 	}
 	defer tx.Rollback(ctx)
 
+	team, err := teams.ResolveActiveOrDefault(ctx, tx, profileType.CompanyID, profileType.TeamID, true)
+	if err != nil {
+		return err
+	}
+	profileType.TeamID = team.ID
+
 	query := `
-		INSERT INTO entity_profile_type (id, company_id, name, slug, type, description, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO entity_profile_type (id, company_id, team_id, name, slug, type, description, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 	if _, err := tx.Exec(ctx, query,
 		profileType.ID,
 		profileType.CompanyID,
+		profileType.TeamID,
 		profileType.Name,
 		profileType.Slug,
 		profileType.Type,
@@ -179,13 +202,20 @@ func (r *EntityProfileTypeRepo) populateMetrics(ctx context.Context, profileType
 }
 
 func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, companyID string) ([]*domain.EntityProfileType, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT id, company_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
+		SELECT id, company_id, team_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
 		FROM entity_profile_type
 		WHERE company_id = $1 AND archived_at IS NULL
-		ORDER BY created_at ASC
 	`
-	rows, err := r.pool.Query(ctx, query, companyID)
+	args := []any{companyID}
+	if scoped {
+		query += ` AND team_id = $2`
+		args = append(args, teamID)
+	}
+	query += ` ORDER BY created_at ASC`
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get entity profile types: %w", err)
 	}
@@ -197,6 +227,7 @@ func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, 
 		if err := rows.Scan(
 			&pt.ID,
 			&pt.CompanyID,
+			&pt.TeamID,
 			&pt.Name,
 			&pt.Slug,
 			&pt.Type,
@@ -221,15 +252,22 @@ func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, 
 }
 
 func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileTypeID string) (*domain.EntityProfileType, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT id, company_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
+		SELECT id, company_id, team_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
 		FROM entity_profile_type
 		WHERE id = $1 AND archived_at IS NULL
 	`
+	args := []any{profileTypeID}
+	if scoped {
+		query += ` AND team_id = $2`
+		args = append(args, teamID)
+	}
 	var pt domain.EntityProfileType
-	if err := r.pool.QueryRow(ctx, query, profileTypeID).Scan(
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&pt.ID,
 		&pt.CompanyID,
+		&pt.TeamID,
 		&pt.Name,
 		&pt.Slug,
 		&pt.Type,
@@ -252,15 +290,22 @@ func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileT
 }
 
 func (r *EntityProfileTypeRepo) GetProfileTypeByType(ctx context.Context, companyID, profileType string) (*domain.EntityProfileType, error) {
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
 	query := `
-		SELECT id, company_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
+		SELECT id, company_id, team_id, name, slug, type, COALESCE(description, '') AS description, archived_at, created_at, updated_at
 		FROM entity_profile_type
 		WHERE company_id = $1 AND slug = $2 AND archived_at IS NULL
 	`
+	args := []any{companyID, profileType}
+	if scoped {
+		query += ` AND team_id = $3`
+		args = append(args, teamID)
+	}
 	var pt domain.EntityProfileType
-	if err := r.pool.QueryRow(ctx, query, companyID, profileType).Scan(
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&pt.ID,
 		&pt.CompanyID,
+		&pt.TeamID,
 		&pt.Name,
 		&pt.Slug,
 		&pt.Type,
@@ -289,12 +334,20 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 	}
 	defer tx.Rollback(ctx)
 
-	var currentTypes []string
-	if err := tx.QueryRow(ctx, `
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
+	lockQuery := `
 			SELECT type FROM entity_profile_type
 			WHERE id = $1 AND company_id = $2 AND archived_at IS NULL
-			FOR UPDATE
-		`, profileType.ID, profileType.CompanyID).Scan(&currentTypes); err != nil {
+	`
+	lockArgs := []any{profileType.ID, profileType.CompanyID}
+	if scoped {
+		lockQuery += ` AND team_id = $3`
+		lockArgs = append(lockArgs, teamID)
+	}
+	lockQuery += ` FOR UPDATE`
+
+	var currentTypes []string
+	if err := tx.QueryRow(ctx, lockQuery, lockArgs...).Scan(&currentTypes); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return serror.ErrEntityProfileTypeNotFound
 		}
@@ -317,7 +370,7 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 				type        = $4,
 				updated_at  = NOW()
 			WHERE id = $5 AND company_id = $6
-			RETURNING id, company_id, name, slug, type, description, archived_at, created_at, updated_at
+			RETURNING id, company_id, team_id, name, slug, type, description, archived_at, created_at, updated_at
 		`,
 		profileType.Name,
 		profileType.Slug,
@@ -328,6 +381,7 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 	).Scan(
 		&profileType.ID,
 		&profileType.CompanyID,
+		&profileType.TeamID,
 		&profileType.Name,
 		&profileType.Slug,
 		&profileType.Type,
@@ -336,18 +390,21 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 		&profileType.CreatedAt,
 		&profileType.UpdatedAt,
 	); err != nil {
+		if mapped := mapUniqueViolation(err); mapped != nil {
+			return mapped
+		}
 		return fmt.Errorf("update entity profile type: update: %w", err)
 	}
 
-	// Delete only metrics marked for deletion
+	// Delete only metrics marked for deletion belonging to this profile type
 	if len(profileType.MarkedForDeletion) > 0 {
 		// Collect custom template IDs to clean up
 		var customTemplateIDs []string
 		rows, err := tx.Query(ctx, `
 			SELECT metrics_template_id
 			FROM entity_profile_type_metrics
-			WHERE id = ANY($1) AND metrics_template_id LIKE 'custom_%'
-		`, profileType.MarkedForDeletion)
+			WHERE id = ANY($1) AND entity_profile_type_id = $2 AND metrics_template_id LIKE 'custom_%'
+		`, profileType.MarkedForDeletion, profileType.ID)
 		if err != nil {
 			return fmt.Errorf("update entity profile type: query custom templates: %w", err)
 		}
@@ -363,8 +420,8 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM entity_profile_type_metrics
-			WHERE id = ANY($1)
-		`, profileType.MarkedForDeletion); err != nil {
+			WHERE id = ANY($1) AND entity_profile_type_id = $2
+		`, profileType.MarkedForDeletion, profileType.ID); err != nil {
 			return fmt.Errorf("update entity profile type: delete marked metrics: %w", err)
 		}
 
@@ -379,7 +436,7 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 		}
 	}
 
-	// Update modified metrics — single bulk UPDATE
+	// Update modified metrics — single bulk UPDATE scoped to this profile type
 	var modifiedMetrics []domain.EntityTypeMetric
 	for _, m := range profileType.Metrics {
 		if m.ID != "" && slices.Contains(profileType.ModifiedMetricIDs, m.ID) {
@@ -407,6 +464,7 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 			args = append(args, m.ID, m.TemplateID, name, params, customDef)
 			n += 5
 		}
+		args = append(args, profileType.ID)
 		query := `
 			UPDATE entity_profile_type_metrics
 			SET metrics_template_id = v.metrics_template_id,
@@ -415,6 +473,7 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 			    custom_definition = v.custom_definition
 			FROM (VALUES ` + strings.Join(values, ", ") + `) AS v(id, metrics_template_id, name, parameters, custom_definition)
 			WHERE entity_profile_type_metrics.id = v.id
+			  AND entity_profile_type_metrics.entity_profile_type_id = $` + fmt.Sprint(n) + `
 		`
 		if _, err := tx.Exec(ctx, query, args...); err != nil {
 			return fmt.Errorf("update entity profile type: update metrics: %w", err)
@@ -459,12 +518,19 @@ func (r *EntityProfileTypeRepo) UpdateProfileType(ctx context.Context, profileTy
 }
 
 func (r *EntityProfileTypeRepo) ArchiveProfileType(ctx context.Context, companyID, profileTypeID string) error {
-	tag, err := r.pool.Exec(ctx, `
+	teamID, scoped := sharedauth.CallerTeamScope(ctx)
+	query := `
 		UPDATE entity_profile_type SET
 			archived_at = NOW(),
 			updated_at  = NOW()
 		WHERE id = $1 AND company_id = $2 AND archived_at IS NULL
-	`, profileTypeID, companyID)
+	`
+	args := []any{profileTypeID, companyID}
+	if scoped {
+		query += ` AND team_id = $3`
+		args = append(args, teamID)
+	}
+	tag, err := r.pool.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("archive entity profile type: %w", err)
 	}
@@ -482,6 +548,7 @@ func extractParameters(sqlQuery string) []domain.ParameterDef {
 		"ref_keys":   {},
 		"start_time": {},
 		"end_time":   {},
+		"team_ids":   {},
 	}
 
 	// 1. Parse explicit parameter definitions from comments
@@ -661,32 +728,14 @@ func (r *EntityProfileTypeRepo) GetMetricsTemplate(ctx context.Context, id strin
 }
 
 func (r *EntityProfileTypeRepo) ValidateMetricsSQL(ctx context.Context, sqlContent string, params map[string]any) error {
-	cleanQuery := strings.ReplaceAll(sqlContent, ";", "")
-	cleanQuery = strings.TrimSpace(cleanQuery)
-	if cleanQuery == "" {
-		return fmt.Errorf("template SQL content is empty")
-	}
-
-	// Build dummy args matching what the evaluation engine provides
-	args := pgx.NamedArgs{
-		"start_time": time.Now().Add(-7 * 24 * time.Hour),
-		"end_time":   time.Now(),
-		"ref_value":  "__validate_dummy__",
-		"ref_keys":   []string{"__validate_dummy__"},
-	}
-	for k, v := range params {
-		if _, exists := args[k]; !exists {
-			args[k] = v
+	if r.pool == nil {
+		if err := metricbuilder.ValidateSQLTeamScope(sqlContent); err != nil {
+			return serror.NewDomainError(err.Error(), http.StatusBadRequest)
 		}
+		return nil
 	}
-
-	explainQuery := fmt.Sprintf("EXPLAIN SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
-
-	validateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if _, err := r.pool.Exec(validateCtx, explainQuery, args); err != nil {
-		return fmt.Errorf("invalid metrics template SQL: %w", err)
+	if err := metricbuilder.ExplainMetricsSQL(ctx, r.pool, sqlContent, params); err != nil {
+		return serror.NewDomainError(err.Error(), http.StatusBadRequest)
 	}
 	return nil
 }

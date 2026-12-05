@@ -9,22 +9,55 @@ import { CompanyTab } from '~/components/settings/CompanyTab';
 import { EngineTab } from '~/components/settings/EngineTab';
 import { AITab } from '~/components/settings/AITab';
 import { TeamTab } from '~/components/settings/TeamTab';
+import { TeamsTab } from '~/components/settings/TeamsTab';
 import { APIKeysTab } from '~/components/developer/APIKeysTab';
 import { ServiceAccountsTab } from '~/components/developer/ServiceAccountsTab';
 import { Plus } from 'lucide-react';
 import { usePermissions } from '~/components/SessionProvider';
 
 // Your own profile lives at /u/account, opened from your avatar in the sidebar.
-const settingsTabs = ['billing', 'ai', 'team', 'api-keys', 'service-accounts', 'company', 'engine'] as const;
+const settingsTabs = ['billing', 'ai', 'members', 'teams', 'api-keys', 'service-accounts', 'company', 'engine'] as const;
 type SettingsTab = typeof settingsTabs[number];
+
+function parseSettingsTab(
+  tabParam: string | null,
+  canManageTeams: boolean,
+  permsLoading: boolean,
+  defaultTab: SettingsTab,
+): SettingsTab {
+  if (tabParam === 'team') return 'members';
+  if (tabParam === 'teams' && !permsLoading && !canManageTeams) return defaultTab;
+  if (tabParam && (settingsTabs as readonly string[]).includes(tabParam)) {
+    return tabParam as SettingsTab;
+  }
+  return defaultTab;
+}
 
 export default function Settings() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { can, canAny, isServiceAccount, loading: permsLoading } = usePermissions();
+  const canManageTeams = canAny(['team.create', 'team.update', 'team.delete']);
   const [user, setUser] = useState<any>(null);
-  // Opens on the first tab this user can see: Plan & AI credits for most people.
-  const [activeTab, setActiveTab] = useState<SettingsTab>('billing');
+
+  const visibleTabs: Array<{ value: SettingsTab; label: string }> = [
+    ...(!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Plan & AI credits' }] : []),
+    ...(can('ai_settings.read') ? [{ value: 'ai' as const, label: 'AI' }] : []),
+    ...(can('member.view') ? [{ value: 'members' as const, label: 'Members' }] : []),
+    ...(canManageTeams ? [{ value: 'teams' as const, label: 'Teams' }] : []),
+    ...(can('apikey.read') ? [{ value: 'api-keys' as const, label: 'API keys' }] : []),
+    ...(can('serviceaccount.read') ? [{ value: 'service-accounts' as const, label: 'Service accounts' }] : []),
+    ...(!isServiceAccount && can('company.update') ? [{ value: 'company' as const, label: 'Company' }] : []),
+    ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
+  ];
+  const visibleTabValues = visibleTabs.map(t => t.value);
+  const hasVisibleTabs = visibleTabValues.length > 0;
+  const defaultTab: SettingsTab = visibleTabValues[0] ?? 'billing';
+
+  // Initialize synchronously from URL query param so reloading a non-billing tab does not flash BillingTab.
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
+    parseSettingsTab(searchParams.get('tab'), canManageTeams, permsLoading, defaultTab),
+  );
   // Separate flags so one action's progress never shows on another tab's button.
   const [billingBusy, setBillingBusy] = useState(false);
   const [companySaving, setCompanySaving] = useState(false);
@@ -34,16 +67,6 @@ export default function Settings() {
   const [billingError, setBillingError] = useState('');
   const [upgrading, setUpgrading] = useState(false);
 
-  const visibleTabs: Array<{ value: SettingsTab; label: string }> = [
-    ...(!isServiceAccount || canAny(['engine_settings.read', 'company.update']) ? [{ value: 'billing' as const, label: 'Plan & AI credits' }] : []),
-    ...(can('ai_settings.read') ? [{ value: 'ai' as const, label: 'AI' }] : []),
-    ...(can('member.view') ? [{ value: 'team' as const, label: 'Team' }] : []),
-    ...(can('apikey.read') ? [{ value: 'api-keys' as const, label: 'API keys' }] : []),
-    ...(can('serviceaccount.read') ? [{ value: 'service-accounts' as const, label: 'Service accounts' }] : []),
-    ...(!isServiceAccount && can('company.update') ? [{ value: 'company' as const, label: 'Company' }] : []),
-    ...(can('engine_settings.read') ? [{ value: 'engine' as const, label: 'Engine' }] : []),
-  ];
-  const visibleTabValues = visibleTabs.map(t => t.value);
   const effectiveTab: SettingsTab | null =
     visibleTabValues.includes(activeTab) ? activeTab : (visibleTabValues[0] ?? null);
 
@@ -73,10 +96,28 @@ export default function Settings() {
       navigate('/u/connectors?tab=opentelemetry', { replace: true });
       return;
     }
+    if (tabParam === 'team') {
+      setActiveTab('members');
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'members');
+      navigate({ search: `?${next.toString()}` }, { replace: true });
+      return;
+    }
+    if (tabParam === 'teams' && !permsLoading && !canManageTeams) {
+      setActiveTab(defaultTab);
+      const next = new URLSearchParams(searchParams);
+      if (hasVisibleTabs) next.set('tab', defaultTab);
+      else next.delete('tab');
+      const nextSearch = next.toString();
+      navigate({ search: nextSearch ? `?${nextSearch}` : '' }, { replace: true });
+      return;
+    }
     if (tabParam && (settingsTabs as readonly string[]).includes(tabParam)) {
       setActiveTab(tabParam as SettingsTab);
+    } else if (!tabParam) {
+      setActiveTab(defaultTab);
     }
-  }, [navigate, searchParams]);
+  }, [navigate, searchParams, permsLoading, canManageTeams, hasVisibleTabs, defaultTab]);
 
   useEffect(() => {
     // Check authentication
@@ -305,7 +346,8 @@ export default function Settings() {
 
         {effectiveTab === 'engine' && <EngineTab />}
         {effectiveTab === 'ai' && <AITab />}
-        {effectiveTab === 'team' && <TeamTab />}
+        {effectiveTab === 'members' && <TeamTab />}
+        {effectiveTab === 'teams' && <TeamsTab />}
         {(effectiveTab === 'api-keys' || effectiveTab === 'service-accounts') && (
           <>
             {((effectiveTab === 'api-keys' && can('apikey.create')) ||

@@ -1,23 +1,129 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api, type EngineUser } from '~/lib/api';
-import { Copy, Mail, Users } from 'lucide-react';
-import { usePermissions } from '~/components/SessionProvider';
+import { Copy, Lock, Mail, Pencil, Users, X } from 'lucide-react';
+import { useSession } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
+import { TeamSelect } from '~/components/TeamSelect';
+import { useRoles } from '~/hooks/useRoles';
+import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
+import { formatTeamError } from '~/lib/team-errors';
 
-const roles = ['admin', 'member', 'viewer'];
-const errorMessages: Record<string, string> = {
+const userErrorMessages: Record<string, string> = {
   last_active_admin_required: 'Keep at least one active administrator.',
   user_state_conflict: 'This user already exists or cannot make that state change. Manage the existing user below.',
   user_management_denied: 'You do not have permission to manage users.',
-  invalid_user: 'Enter a valid email address and select a role.',
+  invalid_user: 'Enter a valid email address and select at least one role.',
 };
 
-/** Settings → Team. The Engine owns invitations and user states; verified Registry sign-in activates an invitation. */
+interface RoleOption {
+  key: string;
+  name: string;
+  description: string;
+}
+
+function RoleMultiSelect({
+  roles,
+  selected,
+  onChange,
+  disabled = false,
+  loading = false,
+  ariaLabel = 'Select roles',
+}: {
+  roles: RoleOption[];
+  selected: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+  loading?: boolean;
+  ariaLabel?: string;
+}) {
+  const toggleRole = (roleKey: string) => {
+    if (disabled) return;
+    const isSelected = selected.includes(roleKey);
+    if (isSelected) {
+      if (selected.length <= 1) return;
+      onChange(selected.filter(r => r !== roleKey));
+    } else {
+      onChange([...selected, roleKey]);
+    }
+  };
+
+  if (loading && roles.length === 0) {
+    return <p className="text-xs text-stone-500">Loading available roles…</p>;
+  }
+
+  if (roles.length === 0) {
+    return <p className="text-xs text-stone-500">No roles available.</p>;
+  }
+
+  return (
+    <div role="group" aria-label={ariaLabel} className="grid gap-2 sm:grid-cols-2">
+      {roles.map(role => {
+        const checked = selected.includes(role.key);
+        const isLastSelected = checked && selected.length <= 1;
+        return (
+          <label
+            key={role.key}
+            title={isLastSelected ? 'At least one role is required' : undefined}
+            className={`flex cursor-pointer items-start gap-2.5 rounded-xl border-2 px-3 py-2.5 transition ${
+              checked
+                ? 'border-ink bg-mint/40 shadow-sm'
+                : 'border-ink/25 bg-white hover:border-ink'
+            } ${disabled || isLastSelected ? 'cursor-not-allowed' : ''} ${disabled ? 'opacity-60' : ''}`}
+          >
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={disabled || isLastSelected}
+              onChange={() => toggleRole(role.key)}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink accent-ink"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-stone-900">{role.name}</span>
+              {role.description && (
+                <span className="mt-0.5 block text-xs text-stone-600">{role.description}</span>
+              )}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Settings → Members. The Engine owns invitations and user states; verified Registry sign-in activates an invitation. */
 export function TeamTab() {
-  const { can } = usePermissions();
+  const { user: currentUser, can } = useSession();
   const canInvite = can('member.invite');
   const canUpdate = can('member.update');
   const canDelete = can('member.delete');
+  const canAssignTeam = can('team.assign');
+  const canReadTeams = can('team.read');
   const hasRowActions = canUpdate || canDelete;
+
+  const {
+    activeTeams,
+    defaultTeam,
+    teamById,
+    isLoading: teamsLoading,
+    invalidate: invalidateTeams,
+  } = useTeams({ enabled: canReadTeams || canAssignTeam });
+  const { data: rolesData, isLoading: rolesLoading } = useRoles('app_level');
+  const roleOptions = useMemo<RoleOption[]>(() => {
+    if (!rolesData?.roles) return [];
+    return Object.entries(rolesData.roles).map(([key, role]) => ({
+      key,
+      name: role.name,
+      description: role.description,
+    }));
+  }, [rolesData]);
+  const roleNameByKey = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const role of roleOptions) {
+      map[role.key] = role.name;
+    }
+    return map;
+  }, [roleOptions]);
+
   const [users, setUsers] = useState<EngineUser[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [loginUrl, setLoginUrl] = useState('');
@@ -26,11 +132,36 @@ export function TeamTab() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('all');
-  const [form, setForm] = useState({ email: '', full_name: '', role: 'member' });
+  const [movingUserId, setMovingUserId] = useState<string | null>(null);
+  const [form, setForm] = useState<{ email: string; full_name: string; roles: string[]; team_id: string }>({
+    email: '',
+    full_name: '',
+    roles: ['member'],
+    team_id: '',
+  });
+  const [editingUser, setEditingUser] = useState<EngineUser | null>(null);
+  const [editingRoles, setEditingRoles] = useState<string[]>([]);
+
+  const inviteHasAdmin = form.roles.includes('admin');
+  const inviteTeamId = canAssignTeam
+    ? inviteHasAdmin
+      ? (defaultTeam?.id ?? '')
+      : (form.team_id || defaultTeam?.id || '')
+    : '';
+  const inviteSubmitDisabled =
+    busy ||
+    form.roles.length === 0 ||
+    (canAssignTeam && (teamsLoading || (activeTeams.length > 0 && !inviteTeamId)));
+
+  useEffect(() => {
+    if (canAssignTeam && defaultTeam?.id && !form.team_id) {
+      setForm(prev => (prev.team_id ? prev : { ...prev, team_id: defaultTeam.id }));
+    }
+  }, [canAssignTeam, defaultTeam?.id, form.team_id]);
 
   function showError(e: unknown) {
-    const message = e instanceof Error ? e.message : 'The request failed.';
-    setError(errorMessages[message] || message);
+    const raw = e instanceof Error ? e.message : '';
+    setError(userErrorMessages[raw] || formatTeamError(e, 'The request failed.'));
   }
   async function refresh() {
     const result = await api.listEngineUsers();
@@ -45,18 +176,58 @@ export function TeamTab() {
   }, []);
 
   async function invite(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    event.preventDefault();
+    if (form.roles.length === 0) {
+      setError('Select at least one role for the invitation.');
+      return;
+    }
+    if (canAssignTeam && teamsLoading) return;
+    if (canAssignTeam && activeTeams.length > 0 && !inviteTeamId) {
+      setError('Select a team for the invitation.');
+      return;
+    }
+    setBusy(true); setError(''); setNotice('');
     try {
-      const result = await api.inviteEngineUser(form);
+      const result = await api.inviteEngineUser({
+        email: form.email,
+        full_name: form.full_name,
+        roles: form.roles,
+        ...(canAssignTeam && inviteTeamId ? { team_id: inviteTeamId } : {}),
+      });
       setLoginUrl(result.login_url);
       setNotice(`${result.user.email} is invited. Share the sign-in link below; they must sign in with that email.`);
-      setForm({ email: '', full_name: '', role: 'member' }); await refresh();
+      setForm({ email: '', full_name: '', roles: ['member'], team_id: canAssignTeam ? (defaultTeam?.id ?? '') : '' });
+      await Promise.all([refresh(), invalidateTeams()]);
     } catch (e) { showError(e); } finally { setBusy(false); }
   }
-  async function change(user: EngineUser, data: { role?: string; status?: EngineUser['status'] }) {
+  async function moveTeam(user: EngineUser, newTeamId: string) {
+    if (!newTeamId || newTeamId === user.team_id) return;
+    setMovingUserId(user.id); setBusy(true); setError(''); setNotice('');
+    try {
+      await api.moveUserTeam(user.id, newTeamId);
+      await Promise.all([refresh(), invalidateTeams()]);
+      const targetName = teamById[newTeamId]?.name ?? 'selected team';
+      setNotice(`${user.email} moved to ${targetName}.`);
+    } catch (e) { showError(e); } finally { setMovingUserId(null); setBusy(false); }
+  }
+  async function change(user: EngineUser, data: { roles?: string[]; status?: EngineUser['status'] }) {
     setBusy(true); setError(''); setNotice('');
-    try { await api.updateEngineUser(user.id, data); await refresh(); setNotice(`${user.email} updated.`); }
-    catch (e) { showError(e); } finally { setBusy(false); }
+    try {
+      await api.updateEngineUser(user.id, data);
+      await Promise.all([refresh(), invalidateTeams()]);
+      setNotice(`${user.email} updated.`);
+      return true;
+    }
+    catch (e) { showError(e); return false; } finally { setBusy(false); }
+  }
+  async function saveEditingRoles(event: FormEvent) {
+    event.preventDefault();
+    if (!editingUser || editingRoles.length === 0) return;
+    const ok = await change(editingUser, { roles: editingRoles });
+    if (ok) {
+      setEditingUser(null);
+      setEditingRoles([]);
+    }
   }
   async function copyLink() {
     try { await navigator.clipboard.writeText(loginUrl); setNotice('Sign-in link copied.'); }
@@ -84,11 +255,46 @@ export function TeamTab() {
               <p className="mt-1 text-sm text-stone-500">They can activate their invitation by signing in with the email you enter.</p>
             </div>
             <div className="space-y-5 p-6">
-              <form onSubmit={invite} className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(8rem,.5fr)_auto] lg:items-end">
-                <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Email address<input aria-label="Email" type="email" required maxLength={255} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={fieldClass} placeholder="teammate@example.com" /></label>
-                <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Full name<input aria-label="Name" maxLength={255} value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className={fieldClass} placeholder="Optional" /></label>
-                <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Role<select aria-label="Invitation role" value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} className={fieldClass}>{roles.map(role => <option key={role}>{role}</option>)}</select></label>
-                <button disabled={busy} className="inline-flex h-[42px] items-center justify-center rounded-lg bg-pitch px-4 text-sm font-extrabold text-ink disabled:opacity-50 border-[2.5px] border-ink shadow-sm press">Create invitation</button>
+              <form onSubmit={invite} className="space-y-4">
+                <div className={`grid gap-4 ${canAssignTeam ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                  <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Email address<input aria-label="Email" type="email" required maxLength={255} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={fieldClass} placeholder="teammate@example.com" /></label>
+                  <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Full name<input aria-label="Name" maxLength={255} value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className={fieldClass} placeholder="Optional" /></label>
+                  {canAssignTeam && (
+                    <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Team
+                      <TeamSelect
+                        aria-label="Team"
+                        required
+                        teams={activeTeams}
+                        value={inviteTeamId}
+                        loading={teamsLoading}
+                        disabled={busy || inviteHasAdmin}
+                        title={inviteHasAdmin ? 'Admins always belong to the default team' : undefined}
+                        onChange={value => setForm(prev => ({ ...prev, team_id: value }))}
+                        className={`${fieldClass} disabled:bg-stone-100 disabled:text-stone-600`}
+                      />
+                      {inviteHasAdmin && (
+                        <span className="mt-1 block text-[11px] font-normal normal-case tracking-normal text-stone-500">
+                          Admins always belong to the default team.
+                        </span>
+                      )}
+                    </label>
+                  )}
+                </div>
+                <div>
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-stone-500">Roles (select at least one)</span>
+                  <RoleMultiSelect
+                    roles={roleOptions}
+                    selected={form.roles}
+                    onChange={roles => setForm(prev => ({ ...prev, roles }))}
+                    disabled={busy}
+                    loading={rolesLoading}
+                    ariaLabel="Invitation roles"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button disabled={inviteSubmitDisabled} className="inline-flex h-[42px] items-center justify-center rounded-lg bg-pitch px-4 text-sm font-extrabold text-ink disabled:opacity-50 border-[2.5px] border-ink shadow-sm press">Create invitation</button>
+                </div>
               </form>
               <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
                 <label htmlFor="team-sign-in-link" className="text-xs font-semibold uppercase tracking-wide text-stone-500">Team sign-in link</label>
@@ -106,16 +312,169 @@ export function TeamTab() {
             <div><h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-stone-900"><Users className="h-4 w-4 text-emerald-700" /> Members <span className="rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{users.length}</span></h2><p className="mt-1 text-sm text-stone-500">Review roles and account status.</p></div>
             <label className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-stone-500">Status<select aria-label="User status filter" value={filter} onChange={e => setFilter(e.target.value)} className="rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-normal capitalize text-stone-700 outline-none focus:border-ink">{['all', 'invited', 'active', 'suspended', 'archived'].map(status => <option key={status} value={status}>{status === 'all' ? 'All statuses' : status}</option>)}</select></label>
           </div>
-          {loading ? <p role="status" className="px-6 py-12 text-center text-sm text-stone-500">Loading members…</p> : error ? <p className="px-6 py-10 text-center text-sm text-stone-500">Members could not be loaded.</p> : shown.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm"><Users className="h-6 w-6 text-emerald-700" /></div><p className="font-medium text-stone-900">No members in this view</p><p className="mt-1 text-sm text-stone-500">Try another status or invite a teammate.</p></div> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{(hasRowActions && canManage ? ['Member', 'Role', 'Status', 'Actions'] : ['Member', 'Role', 'Status']).map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => <tr key={user.id} className="hover:bg-stone-50/70">
-              <td className="px-6 py-4"><div className="font-medium text-stone-900">{user.full_name || user.email}</div><div className="mt-0.5 text-xs text-stone-500">{user.email}</div></td>
-              <td className="px-6 py-4">{canUpdate && canManage && user.status !== 'archived' ? <select aria-label={`Role for ${user.email}`} disabled={busy} value={user.roles[0] || ''} onChange={e => change(user, { role: e.target.value })} className="rounded-lg border-2 border-ink bg-white px-2.5 py-2 text-sm capitalize text-stone-700 outline-none focus:border-ink disabled:opacity-50">{roles.map(role => <option key={role}>{role}</option>)}</select> : <span className="capitalize text-stone-600">{user.roles.join(', ')}</span>}</td>
-              <td className="px-6 py-4"><span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold capitalize ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
-              {hasRowActions && canManage && <td className="px-6 py-4">{user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{canUpdate && user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{canUpdate && user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}{canDelete && <button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button>}</div>}</td>}
-            </tr>)}</tbody></table></div>
+          {loading ? <p role="status" className="px-6 py-12 text-center text-sm text-stone-500">Loading members…</p> : error && users.length === 0 ? <p className="px-6 py-10 text-center text-sm text-stone-500">Members could not be loaded.</p> : shown.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm"><Users className="h-6 w-6 text-emerald-700" /></div><p className="font-medium text-stone-900">No members in this view</p><p className="mt-1 text-sm text-stone-500">Try another status or invite a teammate.</p></div> : (
+            <div className="overflow-x-auto"><table className="w-full min-w-[780px] text-left text-sm"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{(hasRowActions && canManage ? ['Member', 'Team', 'Roles', 'Status', 'Actions'] : ['Member', 'Team', 'Roles', 'Status']).map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => {
+              const userRoles = user.roles ?? [];
+              const isUserAdmin = userRoles.includes('admin');
+              const userTeam = resolveTeamRef(user.team_id, teamById, currentUser);
+              const adminTeam = userTeam ?? defaultTeam;
+              const canEditUserTeam = Boolean(
+                canAssignTeam &&
+                user.status !== 'archived' &&
+                user.team_id &&
+                activeTeams.some(team => team.id === user.team_id),
+              );
+              return (
+                <tr key={user.id} className="hover:bg-stone-50/70">
+                  <td className="px-6 py-4"><div className="font-medium text-stone-900">{user.full_name || user.email}</div><div className="mt-0.5 text-xs text-stone-500">{user.email}</div></td>
+                  <td className="px-6 py-4">
+                    {isUserAdmin ? (
+                      <span
+                        title="Admins always belong to the default team"
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        {adminTeam ? (
+                          <TeamChip team={adminTeam} compact />
+                        ) : (
+                          <span className="inline-flex items-center rounded-full border border-ink/25 bg-mint/30 px-2 py-0.5 text-[11px] font-medium text-stone-800">
+                            Default
+                          </span>
+                        )}
+                        <Lock className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+                      </span>
+                    ) : canEditUserTeam ? (
+                      <TeamSelect
+                        aria-label={`Team for ${user.email}`}
+                        teams={activeTeams}
+                        value={user.team_id!}
+                        disabled={busy || movingUserId === user.id}
+                        onChange={teamId => void moveTeam(user, teamId)}
+                        className="rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 outline-none transition focus:border-ink focus:ring-2 focus:ring-cloud-dark disabled:opacity-50"
+                      />
+                    ) : userTeam ? (
+                      <TeamChip team={userTeam} compact />
+                    ) : (
+                      <span className="text-xs text-stone-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-6 py-4">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {userRoles.map(roleKey => (
+                        <span
+                          key={roleKey}
+                          className="inline-flex items-center whitespace-nowrap rounded-full bg-cream px-2.5 py-0.5 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink"
+                        >
+                          {roleNameByKey[roleKey] ?? roleKey}
+                        </span>
+                      ))}
+                      {canUpdate && canManage && user.status !== 'archived' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingUser(user);
+                            setEditingRoles(userRoles.length > 0 ? [...userRoles] : ['member']);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border-2 border-ink bg-white px-2 py-0.5 text-xs font-bold text-ink transition hover:bg-stone-100 disabled:opacity-50"
+                          aria-label={`Edit roles for ${user.email}`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-6 py-4"><span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold capitalize ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
+                  {hasRowActions && canManage && <td className="px-6 py-4">{user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{canUpdate && user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{canUpdate && user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}{canDelete && <button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button>}</div>}</td>}
+                </tr>
+              );
+            })}</tbody></table></div>
           )}
         </section>
       </div>
+
+      {editingUser && (() => {
+        const editingUserTeam = resolveTeamRef(editingUser.team_id, teamById, currentUser);
+        const alreadyOnDefault = Boolean(
+          editingUserTeam?.isDefault || (defaultTeam && editingUser.team_id === defaultTeam.id),
+        );
+        const promotingNonDefaultToAdmin =
+          !(editingUser.roles ?? []).includes('admin') &&
+          editingRoles.includes('admin') &&
+          !alreadyOnDefault;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit roles for ${editingUser.email}`}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+          >
+            <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-semibold tracking-tight text-stone-900">Edit member roles</h3>
+                  <p className="mt-0.5 text-sm text-stone-500">
+                    {editingUser.full_name ? `${editingUser.full_name} (${editingUser.email})` : editingUser.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => { setEditingUser(null); setEditingRoles([]); }}
+                  aria-label="Close role editor"
+                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <form onSubmit={saveEditingRoles} className="space-y-5">
+                <RoleMultiSelect
+                  roles={roleOptions}
+                  selected={editingRoles}
+                  onChange={setEditingRoles}
+                  disabled={busy}
+                  loading={rolesLoading}
+                  ariaLabel={`Roles for ${editingUser.email}`}
+                />
+                {promotingNonDefaultToAdmin && (
+                  <p
+                    role="note"
+                    className="rounded-xl border-2 border-ink bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+                  >
+                    Promoting this member to Administrator will move them{' '}
+                    {editingUserTeam ? (
+                      <>
+                        from <span className="font-semibold">{editingUserTeam.name}</span>{' '}
+                      </>
+                    ) : null}
+                    to the <span className="font-semibold">{defaultTeam?.name ?? 'Default'}</span> team.
+                  </p>
+                )}
+                <div className="flex flex-wrap justify-end gap-3 border-t border-stone-100 pt-4">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => { setEditingUser(null); setEditingRoles([]); }}
+                    className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 disabled:opacity-50 press"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || editingRoles.length === 0}
+                    className="rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50 press"
+                  >
+                    {busy ? 'Saving…' : 'Save roles'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }
+
+export { TeamTab as MembersTab };

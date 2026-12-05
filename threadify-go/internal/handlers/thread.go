@@ -84,12 +84,30 @@ type WSSession struct {
 	ownerID       string
 	companyID     string
 	roles         []string
+	teamID        string
+	isDefaultTeam bool
+	seesAllTeams  bool
 	browserToken  string
 	browserOrigin string
 	threadIDs     []string
 	ctx           context.Context
 	mu            sync.Mutex
 	sendMu        sync.Mutex
+}
+
+func (s *WSSession) withTeamContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	teamID := s.teamID
+	isDefaultTeam := s.isDefaultTeam
+	seesAllTeams := s.seesAllTeams
+	s.mu.Unlock()
+	ctx = context.WithValue(ctx, sharedauth.CtxTeamID, teamID)
+	ctx = context.WithValue(ctx, sharedauth.CtxIsDefaultTeam, isDefaultTeam)
+	ctx = context.WithValue(ctx, sharedauth.CtxSeesAllTeams, seesAllTeams)
+	return ctx
 }
 
 func (s *WSSession) isAuthenticated() bool {
@@ -145,6 +163,7 @@ func dtoStartThreadResponseFromDomain(r *domain.StartThreadResponse) *dto.StartT
 	return &dto.StartThreadResponse{
 		Action:          r.Action,
 		Status:          r.Status,
+		Code:            r.Code,
 		Message:         r.Message,
 		ThreadID:        r.ThreadID,
 		ThreadKey:       r.ThreadKey,
@@ -188,10 +207,14 @@ func (h *WebSocketHandler) resolveRecordThread(ctx context.Context, session *WSS
 	}, session.ownerID, session.companyID)
 	if started == nil || started.Status != StatusSuccess || started.ThreadID == "" {
 		message := "Could not resolve thread for threadKey"
-		if started != nil && started.Message != "" {
-			message = started.Message
+		code := ""
+		if started != nil {
+			if started.Message != "" {
+				message = started.Message
+			}
+			code = started.Code
 		}
-		return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Message: message, ThreadKey: req.ThreadKey}
+		return &dto.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StatusError, Code: code, Message: message, ThreadKey: req.ThreadKey}
 	}
 	req.ThreadID = started.ThreadID
 	session.mu.Lock()
@@ -209,6 +232,7 @@ func dtoRecordEventResponseFromDomain(r *domain.RecordEventResponse) *dto.Record
 	return &dto.RecordEventResponse{
 		Action:      r.Action,
 		Status:      r.Status,
+		Code:        r.Code,
 		Message:     r.Message,
 		ThreadID:    r.ThreadID,
 		StepID:      r.StepID,
@@ -250,6 +274,7 @@ func dtoJoinThreadResponseFromDomain(r *domain.JoinThreadResponse) *dto.JoinThre
 	return &dto.JoinThreadResponse{
 		Action:      r.Action,
 		Status:      r.Status,
+		Code:        r.Code,
 		ThreadID:    r.ThreadID,
 		ContractID:  r.ContractID,
 		Role:        r.Role,
@@ -476,7 +501,7 @@ func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
 		if action == ActionConnect {
 			waits.cancelAll()
 		}
-		slot, waitErr := h.beginSocketWait(session.ctx, action, msg, msgBytes, waits, receivedAt)
+		slot, waitErr := h.beginSocketWait(session.withTeamContext(session.ctx), action, msg, msgBytes, waits, receivedAt)
 		if waitErr != nil {
 			if err := session.SendMessage(correlatedResponse(h.newErrorResponse(action, waitErr.Error(), ""), msg)); err != nil {
 				break
@@ -573,6 +598,10 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		return *errResp
 	}
 
+	if action != ActionConnect {
+		ctx = session.withTeamContext(ctx)
+	}
+
 	switch action {
 	case ActionConnect:
 		var req dto.ConnectRequest
@@ -610,10 +639,27 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 
 		if resp.Status == StatusSuccess {
+			var teamID string
+			var isDefaultTeam bool
+			if req.BrowserToken == "" && req.ApiKey != "" && sharedauth.BrowserSessionsEnabled() {
+				if claims, err := sharedauth.VerifyLocalAPIKey(ctx, req.ApiKey); err == nil && claims != nil {
+					teamID = claims.TeamID
+					isDefaultTeam = claims.IsDefaultTeam
+				}
+			}
+			if teamID == "" {
+				if tid, def, err := sharedauth.PrincipalTeam(ctx, resp.OwnerID); err == nil {
+					teamID = tid
+					isDefaultTeam = def
+				}
+			}
 			session.mu.Lock()
 			session.ownerID = resp.OwnerID
 			session.companyID = resp.CompanyID
 			session.roles = resp.Roles
+			session.teamID = teamID
+			session.isDefaultTeam = isDefaultTeam
+			session.seesAllTeams = sharedauth.SeesAllTeams(resp.Roles)
 			session.mu.Unlock()
 			if session.browserToken == "" {
 				h.sessions.Store(resp.OwnerID, session)
@@ -770,6 +816,7 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 
 		return h.handleInviteParty(session, &domain.InvitePartyCmd{
 			Action:      req.Action,
+			ThreadID:    req.ThreadID,
 			Role:        req.Role,
 			AccessLevel: req.AccessLevel,
 			ExpiresIn:   req.ExpiresIn,
@@ -839,8 +886,11 @@ func (h *WebSocketHandler) handleInviteParty(session *WSSession, req *domain.Inv
 	copy(threadIDs, session.threadIDs)
 	session.mu.Unlock()
 
-	resp, err := h.threadService.HandleInviteParty(session.ctx, req, session.ownerID, session.companyID, threadIDs)
+	resp, err := h.threadService.HandleInviteParty(session.withTeamContext(session.ctx), req, session.ownerID, session.companyID, threadIDs)
 	if err != nil {
+		if strings.Contains(err.Error(), "thread_deleted") {
+			return h.newErrorResponse(ActionInviteParty, err.Error(), "")
+		}
 		return h.newErrorResponse(ActionInviteParty, "Invite failed", err.Error())
 	}
 	return dtoInvitePartyResponseFromDomain(resp)
@@ -850,8 +900,20 @@ func (h *WebSocketHandler) handleJoinThread(session *WSSession, req *domain.Join
 	if req.Action != ActionJoinThread {
 		return h.newErrorResponse(ActionJoinThread, "Invalid action", "")
 	}
-	resp, err := h.threadService.HandleJoinThread(session.ctx, req, session.ownerID, session.companyID)
+	resp, err := h.threadService.HandleJoinThread(session.withTeamContext(session.ctx), req, session.ownerID, session.companyID)
 	if err != nil {
+		if errors.Is(err, service.ErrInviteRequired) {
+			return dto.ErrorResponse{
+				Action:  ActionJoinThread,
+				Status:  StatusError,
+				Code:    "invite_required",
+				Message: "Joining another team's thread requires an invite token",
+				Details: err.Error(),
+			}
+		}
+		if strings.Contains(err.Error(), "thread_deleted") {
+			return h.newErrorResponse(ActionJoinThread, err.Error(), "")
+		}
 		return h.newErrorResponse(ActionJoinThread, "Join failed", err.Error())
 	}
 	if resp.Status == StatusSuccess {
@@ -939,6 +1001,7 @@ func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status,
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	ctx = session.withTeamContext(ctx)
 
 	recordedAt := time.Now()
 	if err := h.threadService.EndThread(ctx, threadID, session.ownerID, service.ActorServiceRuleEngine, status, reason, recordedAt); err != nil {

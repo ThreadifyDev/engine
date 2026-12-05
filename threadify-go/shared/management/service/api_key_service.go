@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	sharedauth "threadify-go/shared/auth"
 	"time"
 
@@ -140,6 +141,13 @@ func (s *APIKeyService) resolveServiceAccount(
 			)
 			return nil, ErrUnauthorizedCompany
 		}
+		if err := requireTeamAccess(ctx, sa.TeamID); err != nil {
+			s.logger.Warn("resolve service account: team access denied",
+				zap.String("service_account_id", *req.ServiceAccountID),
+				zap.String("sa_team_id", sa.TeamID),
+			)
+			return nil, err
+		}
 		return req.ServiceAccountID, nil
 	}
 
@@ -164,9 +172,15 @@ func (s *APIKeyService) resolveServiceAccount(
 		name += " (auto-generated)"
 	}
 
+	teamID, err := resolveCreateTeamID(ctx, req.TeamID)
+	if err != nil {
+		return nil, err
+	}
+
 	sa := &domain.ServiceAccount{
 		ID:        utils.GenerateID(),
 		CompanyID: companyID,
+		TeamID:    teamID,
 		Name:      name,
 		IsActive:  true,
 		CreatedBy: &userID,
@@ -210,6 +224,42 @@ func (s *APIKeyService) ListAPIKeys(ctx context.Context, companyID string) ([]*d
 		)
 		return nil, err
 	}
+	if callerTeam, restricted := sharedauth.CallerTeamScope(ctx); restricted {
+		if callerTeam == "" {
+			return []*domain.APIKey{}, nil
+		}
+		allowedSAs := make(map[string]struct{})
+		if s.serviceAccountRepo != nil {
+			accounts, err := s.serviceAccountRepo.FindByCompanyID(ctx, companyID)
+			if err != nil {
+				s.logger.Error("list api keys: failed to fetch service accounts for team filter",
+					zap.String("company_id", companyID),
+					zap.Error(err),
+				)
+				return nil, err
+			}
+			for _, sa := range accounts {
+				if sa != nil && sa.TeamID == callerTeam {
+					allowedSAs[sa.ID] = struct{}{}
+				}
+			}
+		}
+		callerUserID, _ := ctx.Value(sharedauth.CtxUserID).(string)
+		filtered := make([]*domain.APIKey, 0, len(keys))
+		for _, k := range keys {
+			if k == nil {
+				continue
+			}
+			if k.ServiceAccountID != nil && *k.ServiceAccountID != "" {
+				if _, ok := allowedSAs[*k.ServiceAccountID]; ok {
+					filtered = append(filtered, k)
+				}
+			} else if callerUserID != "" && k.UserID != nil && *k.UserID == callerUserID {
+				filtered = append(filtered, k)
+			}
+		}
+		return filtered, nil
+	}
 	return keys, nil
 }
 
@@ -232,6 +282,38 @@ func (s *APIKeyService) RevokeAPIKey(ctx context.Context, keyID, companyID strin
 			zap.String("actual_company", key.CompanyID),
 		)
 		return ErrUnauthorized
+	}
+	if callerTeam, restricted := sharedauth.CallerTeamScope(ctx); restricted {
+		if callerTeam == "" {
+			return ErrForbidden
+		}
+		if key.ServiceAccountID != nil && *key.ServiceAccountID != "" {
+			if s.serviceAccountRepo == nil {
+				return ErrForbidden
+			}
+			sa, err := s.serviceAccountRepo.FindByID(ctx, *key.ServiceAccountID)
+			if err != nil {
+				if errors.Is(err, ErrServiceAccountNotFound) {
+					return ErrForbidden
+				}
+				return err
+			}
+			if sa == nil || sa.CompanyID != companyID || sa.TeamID != callerTeam {
+				s.logger.Warn("revoke api key: service account team mismatch",
+					zap.String("key_id", keyID),
+					zap.String("service_account_id", *key.ServiceAccountID),
+				)
+				return ErrForbidden
+			}
+		} else {
+			callerUserID, _ := ctx.Value(sharedauth.CtxUserID).(string)
+			if callerUserID == "" || key.UserID == nil || *key.UserID != callerUserID {
+				s.logger.Warn("revoke api key: personal key team access denied",
+					zap.String("key_id", keyID),
+				)
+				return ErrForbidden
+			}
+		}
 	}
 
 	if err := s.apiKeyRepo.Revoke(ctx, keyID); err != nil {

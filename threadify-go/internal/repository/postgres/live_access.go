@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
+	"threadify-go/shared/teams"
 )
 
 // LiveAccessRepository implements domain.LiveAccessRepository directly against
@@ -71,9 +72,13 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 
 	now := time.Now().UTC()
 	var createdThread *domain.Thread
+	creating := false
+	contractName := ""
+	companyID := ""
 
 	// 1. Atomic thread creation if ThreadData was provided.
 	if params.ThreadData != nil && *params.ThreadData != "" {
+		creating = true
 		var payload threadCreatePayload
 		if err := json.Unmarshal([]byte(*params.ThreadData), &payload); err != nil {
 			return nil, fmt.Errorf("failed to parse thread creation payload: %w", err)
@@ -81,6 +86,8 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 		if payload.ID == "" {
 			payload.ID = params.ThreadID
 		}
+		contractName = payload.ContractName
+		companyID = payload.CompanyID
 		if payload.Status == "" {
 			payload.Status = "active"
 		}
@@ -138,6 +145,11 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 		}
 		if err != nil {
 			return nil, fmt.Errorf("create thread row: %w", err)
+		}
+
+		// Clear any prior deletion tombstone so a reused threadKey is not dropped by the archiver.
+		if _, err := tx.Exec(ctx, `DELETE FROM thread_retention_tombstones WHERE thread_id = $1 AND company_id = $2`, payload.ID, payload.CompanyID); err != nil {
+			return nil, fmt.Errorf("clear thread tombstone: %w", err)
 		}
 
 		if len(payload.Tags) > 0 {
@@ -305,6 +317,26 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 				access.UpdatedAt = &t
 			}
 		}
+	}
+
+	// 4. Record thread team membership (starter/joined + rulebook + default fallback).
+	source := "joined"
+	if creating {
+		source = "starter"
+	} else {
+		accessLevel := params.RuntimeRole
+		if accessLevel == "" && access != nil {
+			accessLevel = access.RuntimeRole
+		}
+		switch {
+		case accessLevel == domain.AccessLevelObserver || params.Role == domain.AccessLevelObserver:
+			source = "joined_observer"
+		case accessLevel == domain.AccessLevelExternal || params.Role == domain.AccessLevelExternal:
+			source = "joined_external"
+		}
+	}
+	if err := teams.RecordThreadTeams(ctx, tx, companyID, params.ThreadID, params.UserID, source, contractName, creating); err != nil {
+		return nil, fmt.Errorf("insert thread teams: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

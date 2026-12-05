@@ -6,6 +6,7 @@ import (
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/perf"
+	"threadify-go/shared/teams"
 )
 
 type ThreadQueryOptions struct {
@@ -69,6 +70,24 @@ func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*doma
 		}
 		ctx = cacheSteps(ctx, stepsCache)
 		perf.Log("[PERF] batchLoad.steps: %v (%d threads)\n", perf.Since(stepsStart), len(threadIDs))
+	}
+
+	if selections.Has("teams") {
+		if pool := r.dbPool(); pool != nil {
+			teamsStart := perf.Now()
+			teamsMap, err := teams.TeamsForThreads(ctx, pool, threadIDs)
+			if err != nil {
+				return fmt.Errorf("batch load thread teams: %w", err)
+			}
+			for _, thread := range threads {
+				if refs := teamsMap[thread.ID]; refs != nil {
+					thread.Teams = refs
+				} else {
+					thread.Teams = []teams.TeamRef{}
+				}
+			}
+			perf.Log("[PERF] batchLoad.teams: %v (%d threads)\n", perf.Since(teamsStart), len(threadIDs))
+		}
 	}
 
 	perf.Log("[PERF] batchLoad.total: %v\n", perf.Since(batchLoadStart))

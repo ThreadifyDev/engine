@@ -507,6 +507,12 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 	if s.backtest == nil {
 		return cohort{}, 503, map[string]string{"message": "Thread history is not available on this engine"}
 	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	if sel.Contract != "" && !scope.All && s.store != nil {
+		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Contract, companyID); cErr == nil && c != nil && !scope.AllowsTeam(c.TeamID) {
+			return cohort{}, 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+		}
+	}
 	if sel.Limit <= 0 {
 		sel.Limit = 500
 	}

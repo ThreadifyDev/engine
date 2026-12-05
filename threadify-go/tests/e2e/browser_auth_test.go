@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"threadify-go/shared/teams"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
@@ -45,9 +47,11 @@ func TestBrowserAuthentication(t *testing.T) {
 	defer pool.Close()
 	company := v.GetString("registry.company_id")
 	require.NotEmpty(t, company)
+	defaultTeamID, err := teams.EnsureDefault(context.Background(), pool, company)
+	require.NoError(t, err)
 	user, keyID, key := uuid.NewString(), uuid.NewString(), "td_"+uuid.NewString()+uuid.NewString()
 	hash := sha256.Sum256([]byte(key))
-	_, err = pool.Exec(context.Background(), `INSERT INTO users(id,company_id,email,full_name,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,'Browser E2E',true,true,true)`, user, company, user+"@e2e.invalid")
+	_, err = pool.Exec(context.Background(), `INSERT INTO users(id,company_id,team_id,email,full_name,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,$4,'Browser E2E',true,true,true)`, user, company, defaultTeamID, user+"@e2e.invalid")
 	require.NoError(t, err)
 	defer func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM threadify_browser_sessions WHERE principal_id=$1;`, user)
@@ -223,7 +227,7 @@ func TestBrowserAuthentication(t *testing.T) {
 		// Seed an already active member separately: Registry first activation is covered by shared/auth.
 		member, memberKeyID, memberKey := uuid.NewString(), uuid.NewString(), "td_"+uuid.NewString()+uuid.NewString()
 		memberHash := sha256.Sum256([]byte(memberKey))
-		_, err = pool.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,'Active E2E','active',true,true,true)`, member, company, member+"@e2e.invalid")
+		_, err = pool.Exec(ctx, `INSERT INTO users(id,company_id,team_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done) VALUES($1,$2,$3,$4,'Active E2E','active',true,true,true)`, member, company, defaultTeamID, member+"@e2e.invalid")
 		require.NoError(t, err)
 		defer func() {
 			_, _ = pool.Exec(ctx, `DELETE FROM threadify_user_audit WHERE user_id=$1`, member)

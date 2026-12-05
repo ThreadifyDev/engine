@@ -208,6 +208,46 @@
       "name": "agent.use",
       "description": "Use the Threadify AI assistant",
       "is_wildcard": false
+    },
+    {
+      "name": "thread.end",
+      "description": "End active threads (cancel or complete)",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.delete",
+      "description": "Delete finished threads",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.delete.running",
+      "description": "Delete threads that are still running",
+      "is_wildcard": false
+    },
+    {
+      "name": "team.read",
+      "description": "View teams",
+      "is_wildcard": false
+    },
+    {
+      "name": "team.create",
+      "description": "Create teams",
+      "is_wildcard": false
+    },
+    {
+      "name": "team.update",
+      "description": "Update teams",
+      "is_wildcard": false
+    },
+    {
+      "name": "team.delete",
+      "description": "Delete teams",
+      "is_wildcard": false
+    },
+    {
+      "name": "team.assign",
+      "description": "Assign users, service accounts, rulebooks, profile types, and threads across teams",
+      "is_wildcard": false
     }
   ],
   "api_level": [
@@ -219,6 +259,21 @@
     {
       "name": "thread.write",
       "description": "Create and write thread execution events and traces",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.end",
+      "description": "End active threads via management API",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.delete",
+      "description": "Delete finished threads via management API",
+      "is_wildcard": false
+    },
+    {
+      "name": "thread.delete.running",
+      "description": "Delete threads that are still running via management API",
       "is_wildcard": false
     }
   ],

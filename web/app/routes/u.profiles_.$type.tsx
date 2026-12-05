@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Se
 import { formatDistanceToNow } from 'date-fns';
 import { ProfileTypeModal } from '~/components/profiles/ProfileTypeModal';
 import { usePermissions } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
 
 
 const PAGE_SIZE = 20;
@@ -152,10 +153,11 @@ export default function EntityProfilesByType() {
           <p className="eyebrow mb-4">Entity profiles / {type}</p>
           <div className="mb-4 flex min-w-0 flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0 flex-1">
-              <div className="mb-3 flex min-w-0 items-start gap-2 sm:items-center sm:gap-3">
+              <div className="mb-3 flex min-w-0 flex-wrap items-start gap-2 sm:items-center sm:gap-3">
                 <h1 className="min-w-0 break-words text-4xl leading-[1.05] text-ink sm:text-5xl">
                   {profileType?.name || type}
                 </h1>
+                {profileType?.team && <TeamChip team={profileType.team} />}
                 {profileType && canUpdateProfileType && (
                   <button
                     onClick={() => navigate(`/u/profile-views/${encodeURIComponent(type!)}?tab=data`)}

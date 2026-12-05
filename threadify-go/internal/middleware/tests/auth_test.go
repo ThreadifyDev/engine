@@ -25,9 +25,11 @@ func TestAuthMiddleware(t *testing.T) {
 
 		apiKey := "test-api-key"
 		userInfo := &domain.UserInfo{
-			OwnerID:   "user-123",
-			CompanyID: "comp-123",
-			Role:      "admin",
+			OwnerID:       "user-123",
+			CompanyID:     "comp-123",
+			Role:          "admin",
+			TeamID:        "default-team",
+			IsDefaultTeam: true,
 		}
 
 		mockAuthSvc.EXPECT().
@@ -39,6 +41,9 @@ func TestAuthMiddleware(t *testing.T) {
 		r.GET("/test", func(c *gin.Context) {
 			userID, _ := c.Get(sharedauth.CtxUserID)
 			assert.Equal(t, userInfo.OwnerID, userID)
+			assert.Equal(t, "default-team", c.GetString(sharedauth.CtxTeamID))
+			assert.True(t, c.GetBool(sharedauth.CtxIsDefaultTeam))
+			assert.True(t, c.GetBool(sharedauth.CtxSeesAllTeams))
 			c.Status(http.StatusOK)
 		})
 
@@ -57,9 +62,11 @@ func TestAuthMiddleware(t *testing.T) {
 
 		token := "valid-token"
 		claims := &sharedauth.TokenClaims{
-			UserID:    "user-123",
-			CompanyID: "comp-123",
-			Roles:     []string{"user"},
+			UserID:        "user-123",
+			CompanyID:     "comp-123",
+			Roles:         []string{"user"},
+			TeamID:        "team-payments",
+			IsDefaultTeam: false,
 		}
 
 		mockAuthSvc.EXPECT().
@@ -76,6 +83,9 @@ func TestAuthMiddleware(t *testing.T) {
 			assert.Equal(t, claims.UserID, userID)
 			roles, _ := c.Get(sharedauth.CtxRoles)
 			assert.Contains(t, roles, "admin")
+			assert.Equal(t, "team-payments", c.GetString(sharedauth.CtxTeamID))
+			assert.False(t, c.GetBool(sharedauth.CtxIsDefaultTeam))
+			assert.True(t, c.GetBool(sharedauth.CtxSeesAllTeams))
 			c.Status(http.StatusOK)
 		})
 

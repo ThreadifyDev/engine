@@ -38,10 +38,14 @@ func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, compan
 
 	// Inspect the existing binding without creating a thread. This covers explicit
 	// IDs, later batches without directives, workflow references, and cache expiry.
+	teamID, isDefault, err := s.callerTeam(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
 	id := attributeString(attrs, "threadify.thread_id")
 	if id == "" {
 		var err error
-		id, err = s.correlations.GetThreadID(ctx, company, traceID)
+		id, err = s.correlations.GetThreadID(ctx, company, scopedCorrelationKey(teamID, isDefault, traceID))
 		if err != nil {
 			return nil, err
 		}
@@ -50,7 +54,7 @@ func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, compan
 			if threadKey != "" {
 				correlationID = threadKeyCorrelationID(threadKey)
 			}
-			id = correlatedThreadID(company, correlationID)
+			id = correlatedThreadID(company, teamID, isDefault, correlationID)
 		}
 	}
 	thread, err := s.threads.LookupThreadForIngestion(ctx, id, owner, company)

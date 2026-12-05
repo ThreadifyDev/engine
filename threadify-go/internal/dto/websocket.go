@@ -34,6 +34,7 @@ type StartThreadRequest struct {
 type StartThreadResponse struct {
 	Action          string            `json:"action"`
 	Status          string            `json:"status"`
+	Code            string            `json:"code,omitempty"`
 	Message         string            `json:"message"`
 	ThreadID        string            `json:"threadId,omitempty"`
 	ThreadKey       string            `json:"threadKey,omitempty"`
@@ -83,6 +84,7 @@ type RecordEventResponse struct {
 	Validation  *domain.WaitResult `json:"validation,omitempty"`
 	Action      string             `json:"action"`
 	Status      string             `json:"status"`
+	Code        string             `json:"code,omitempty"`
 	Message     string             `json:"message"`
 	ThreadID    string             `json:"threadId,omitempty"`
 	ThreadKey   string             `json:"threadKey,omitempty"`
@@ -129,6 +131,7 @@ type CloseConnectionResponse struct {
 type ErrorResponse struct {
 	Action  string `json:"action"`
 	Status  string `json:"status"`
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 	Details string `json:"details,omitempty"`
 }

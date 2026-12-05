@@ -295,8 +295,8 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		// Do not ack — allow retry up to MaxDeliver.
 		return err
 	}
-	if !cancelled && domain.TimeoutType(model.Type) == domain.TimeoutTypeRuleAfter && model.ThreadID != "" {
-		cancelled, err = tm.isTimeoutCancelled(tm.ctx, ThreadTimeoutCancellationID(model.ThreadID))
+	if !cancelled && model.ThreadID != "" {
+		cancelled, err = tm.isThreadTimeoutCancelled(tm.ctx, model.ThreadID, model.ScheduledAt)
 		if err != nil {
 			tm.logger.Error("failed to check thread cancellation",
 				zap.Error(err),
@@ -424,6 +424,26 @@ func (tm *TimeoutMonitor) isTimeoutCancelled(ctx context.Context, timeoutID stri
 			return false, nil
 		}
 		return false, fmt.Errorf("get cancellation flag: %w", err)
+	}
+	return true, nil
+}
+
+func (tm *TimeoutMonitor) isThreadTimeoutCancelled(ctx context.Context, threadID string, scheduledAt time.Time) (bool, error) {
+	entry, err := tm.kv.Get(ctx, TimeoutCancellationKey(ThreadTimeoutCancellationID(threadID)))
+	if err != nil {
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("get thread cancellation flag: %w", err)
+	}
+	// Do not cancel timeouts scheduled for a new thread reusing the same threadKey after cancellation.
+	if entry != nil && len(entry.Value()) > 0 && !scheduledAt.IsZero() {
+		var meta struct {
+			CancelledAt time.Time `json:"cancelledAt"`
+		}
+		if json.Unmarshal(entry.Value(), &meta) == nil && !meta.CancelledAt.IsZero() && scheduledAt.After(meta.CancelledAt) {
+			return false, nil
+		}
 	}
 	return true, nil
 }

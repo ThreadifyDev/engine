@@ -93,6 +93,8 @@ type Thread {
   notifications(options: ThreadNotificationQueryOptions): [ThreadNotification!]!
   # Get thread chain starting from this thread, following linkedThread relationships
   threadChain(maxDepth: Int = 3): [Thread!]!
+  # Teams associated with this thread (recorded at start and join)
+  teams: [TeamRef!]!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -202,10 +204,14 @@ type Query {
     contractVersion: Int
     status: String
     tags: [String!]
+    refs: JSON
+    refKey: String
+    refValue: String
     startedAfter: String
     startedBefore: String
     completedAfter: String
     completedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -219,6 +225,7 @@ type Query {
     tags: [String!]
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -231,6 +238,7 @@ type Query {
     status: String
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): ThreadConnection!
@@ -334,8 +342,14 @@ type Query {
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
 
+  # Teams in the caller's company. Only admins can include deleted teams.
+  teams(includeDeleted: Boolean): [Team!]!
+
+  # One team by ID or slug.
+  team(id: ID, slug: String): Team
+
   # Rulebooks in the caller's company (limit defaults to 50, at most 200).
-  rulebooks(search: String, limit: Int, offset: Int): RulebookList!
+  rulebooks(search: String, team: String, limit: Int, offset: Int): RulebookList!
 
   # One version of a rulebook, by id or name. Without a version: the live one
   # when status is "live", otherwise the latest.
@@ -373,6 +387,7 @@ type Query {
     severity: [String!]
     startedAfter: String
     startedBefore: String
+    team: String
     limit: Int = 50
     offset: Int = 0
   ): [ThreadNotification!]!
@@ -534,6 +549,7 @@ type EntityProfileType {
   name: String!
   type: [String!]!
   description: String
+  team: TeamRef!
   createdAt: String!
   updatedAt: String!
   metricsConfig: [EntityTypeMetricConfig!]
@@ -755,6 +771,7 @@ type Rulebook {
   liveVersion: Int
   # False for a public rulebook from another company.
   isOwner: Boolean!
+  team: TeamRef!
   createdAt: String!
   updatedAt: String!
 }
@@ -833,6 +850,46 @@ type RulebookImporter {
 type RulebookReach {
   followingLatest: [RulebookImporter!]!
   pinned: [RulebookImporter!]!
+  hiddenImporters: Int!
+}
+
+# ---------- Teams ----------
+
+type TeamRef {
+  id: ID!
+  name: String!
+  slug: String!
+  isDefault: Boolean!
+  deleted: Boolean!
+}
+
+type TeamMember {
+  id: ID!
+  email: String!
+  fullName: String
+  status: String!
+  roles: [String!]!
+}
+
+type TeamServiceAccount {
+  id: ID!
+  name: String!
+  description: String
+  isActive: Boolean!
+}
+
+type Team {
+  id: ID!
+  name: String!
+  slug: String!
+  description: String
+  isDefault: Boolean!
+  deleted: Boolean!
+  deletedAt: String
+  members: [TeamMember!]!
+  serviceAccounts: [TeamServiceAccount!]!
+  rulebooks: [Rulebook!]!
+  profileTypes: [EntityProfileType!]!
 }
 
 # A local rulebook used in place of a published import while testing.

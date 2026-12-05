@@ -14,6 +14,7 @@ type ThreadInvitationClaims struct {
 
 type InvitePartyRequest struct {
 	Action      string `json:"action"`
+	ThreadID    string `json:"threadId,omitempty"`
 	Role        string `json:"role"`
 	AccessLevel string `json:"accessLevel"`
 	ExpiresIn   string `json:"expiresIn"`
@@ -39,6 +40,7 @@ type JoinThreadRequest struct {
 type JoinThreadResponse struct {
 	Action      string `json:"action"`
 	Status      string `json:"status"`
+	Code        string `json:"code,omitempty"`
 	ThreadID    string `json:"threadId"`
 	ContractID  string `json:"contractId"`
 	Role        string `json:"role"`

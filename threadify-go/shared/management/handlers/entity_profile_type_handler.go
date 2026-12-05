@@ -11,6 +11,7 @@ import (
 	"threadify-go/shared/management/ports"
 	"threadify-go/shared/management/validation"
 	"threadify-go/shared/slug"
+	"threadify-go/shared/teams"
 
 	"github.com/gin-gonic/gin"
 )
@@ -56,12 +57,16 @@ func (h *EntityProfileTypeHandler) ApplyEntityProfileType(c *gin.Context) {
 		})
 	}
 	result, err := h.entityProfileTypeService.ApplyEntityProfileType(
-		c.Request.Context(), companyID.(string), pathSlug,
-		&domain.ApplyEntityProfileTypeCmd{Name: req.Name, Type: req.Type, Description: req.Description, Metrics: metrics},
+		sharedauth.ContextFromGin(c), companyID.(string), pathSlug,
+		&domain.ApplyEntityProfileTypeCmd{Name: req.Name, Type: req.Type, Description: req.Description, Metrics: metrics, TeamID: req.TeamID},
 		dryRun,
 	)
 	if err != nil {
 		if respondValidationError(c, err) {
+			return
+		}
+		if code, ok := teams.HTTPStatus(err); ok {
+			c.JSON(code, gin.H{"error": err.Error()})
 			return
 		}
 		statusCode, message := authErrorResponse(err, http.StatusInternalServerError, "An internal error occurred.")
@@ -95,7 +100,7 @@ func (h *EntityProfileTypeHandler) RenameEntityProfileType(c *gin.Context) {
 		return
 	}
 	profile, err := h.entityProfileTypeService.RenameEntityProfileType(
-		c.Request.Context(), companyID.(string), c.Param("slug"), req.Name,
+		sharedauth.ContextFromGin(c), companyID.(string), c.Param("slug"), req.Name,
 	)
 	if err != nil {
 		statusCode, message := authErrorResponse(err, http.StatusInternalServerError, "An internal error occurred.")
@@ -141,7 +146,7 @@ func (h *EntityProfileTypeHandler) ArchiveEntityProfileType(c *gin.Context) {
 	compID := companyID.(string)
 	profileSlug := c.Param("slug")
 
-	err := h.entityProfileTypeService.ArchiveEntityProfileType(c.Request.Context(), compID, profileSlug)
+	err := h.entityProfileTypeService.ArchiveEntityProfileType(sharedauth.ContextFromGin(c), compID, profileSlug)
 	if err != nil {
 		statusCode, message := authErrorResponse(err, http.StatusInternalServerError, "An internal error occurred.")
 		c.JSON(statusCode, gin.H{"error": message})
@@ -186,6 +191,7 @@ func toEntityProfileTypeDTO(t *domain.EntityProfileType) *dto.EntityProfileType 
 	return &dto.EntityProfileType{
 		ID:          t.ID,
 		CompanyID:   t.CompanyID,
+		TeamID:      t.TeamID,
 		Name:        t.Name,
 		Slug:        t.Slug,
 		Type:        t.Type,

@@ -57,6 +57,7 @@ type EntityProfileType struct {
 	Name          string                    `json:"name"`
 	Type          []string                  `json:"type"`
 	Description   *string                   `json:"description,omitempty"`
+	Team          *TeamRef                  `json:"team"`
 	CreatedAt     string                    `json:"createdAt"`
 	UpdatedAt     string                    `json:"updatedAt"`
 	MetricsConfig []*EntityTypeMetricConfig `json:"metricsConfig,omitempty"`
@@ -77,14 +78,15 @@ type Query struct {
 }
 
 type Rulebook struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Description   *string `json:"description,omitempty"`
-	LatestVersion int     `json:"latestVersion"`
-	LiveVersion   *int    `json:"liveVersion,omitempty"`
-	IsOwner       bool    `json:"isOwner"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   *string  `json:"description,omitempty"`
+	LatestVersion int      `json:"latestVersion"`
+	LiveVersion   *int     `json:"liveVersion,omitempty"`
+	IsOwner       bool     `json:"isOwner"`
+	Team          *TeamRef `json:"team"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
 }
 
 type RulebookBacktest struct {
@@ -351,4 +353,41 @@ type RulebookWithVersions struct {
 type RulesSdk struct {
 	Etag  string `json:"etag"`
 	Types string `json:"types"`
+}
+
+type Team struct {
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Slug            string                `json:"slug"`
+	Description     *string               `json:"description,omitempty"`
+	IsDefault       bool                  `json:"isDefault"`
+	Deleted         bool                  `json:"deleted"`
+	DeletedAt       *string               `json:"deletedAt,omitempty"`
+	Members         []*TeamMember         `json:"members"`
+	ServiceAccounts []*TeamServiceAccount `json:"serviceAccounts"`
+	Rulebooks       []*Rulebook           `json:"rulebooks"`
+	ProfileTypes    []*EntityProfileType  `json:"profileTypes"`
+}
+
+type TeamMember struct {
+	ID       string   `json:"id"`
+	Email    string   `json:"email"`
+	FullName *string  `json:"fullName,omitempty"`
+	Status   string   `json:"status"`
+	Roles    []string `json:"roles"`
+}
+
+type TeamRef struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Slug      string `json:"slug"`
+	IsDefault bool   `json:"isDefault"`
+	Deleted   bool   `json:"deleted"`
+}
+
+type TeamServiceAccount struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description,omitempty"`
+	IsActive    bool    `json:"isActive"`
 }

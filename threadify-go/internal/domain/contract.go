@@ -41,12 +41,14 @@ type RulebookImporter struct {
 type RulebookReach struct {
 	FollowingLatest []RulebookImporter `json:"followingLatest"`
 	Pinned          []RulebookImporter `json:"pinned"`
+	HiddenImporters int                `json:"hiddenImporters"`
 }
 
 type Contract struct {
 	ID            string
 	Name          string
 	CompanyID     string
+	TeamID        string
 	Description   string
 	ContentHash   *string
 	LatestVersion int

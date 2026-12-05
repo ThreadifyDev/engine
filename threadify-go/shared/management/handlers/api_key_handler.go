@@ -9,6 +9,7 @@ import (
 	"threadify-go/shared/management/dto"
 	"threadify-go/shared/management/ports"
 	"threadify-go/shared/management/validation"
+	"threadify-go/shared/teams"
 
 	"github.com/gin-gonic/gin"
 )
@@ -45,17 +46,22 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 		return
 	}
 
-	response, err := h.apiKeyService.CreateAPIKey(c.Request.Context(), userID, companyID, &domain.CreateAPIKeyCmd{
+	response, err := h.apiKeyService.CreateAPIKey(sharedauth.ContextFromGin(c), userID, companyID, &domain.CreateAPIKeyCmd{
 		Name:                 req.Name,
 		ExpiresIn:            req.ExpiresIn,
 		ExpiresAt:            req.ExpiresAt,
 		ServiceAccountID:     req.ServiceAccountID,
 		CreateServiceAccount: req.CreateServiceAccount,
 		ServiceAccountRole:   req.ServiceAccountRole,
+		TeamID:               req.TeamID,
 	})
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
 			c.JSON(de.Code, gin.H{"error": de.Message})
+			return
+		}
+		if code, ok := teams.HTTPStatus(err); ok {
+			c.JSON(code, gin.H{"error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
@@ -120,7 +126,7 @@ func (h *APIKeyHandler) RevokeAPIKey(c *gin.Context) {
 		return
 	}
 
-	err := h.apiKeyService.RevokeAPIKey(c.Request.Context(), keyID, companyID)
+	err := h.apiKeyService.RevokeAPIKey(sharedauth.ContextFromGin(c), keyID, companyID)
 	if err != nil {
 		if de := serror.GetDomainError(err); de != nil {
 			c.JSON(de.Code, gin.H{"error": de.Message})

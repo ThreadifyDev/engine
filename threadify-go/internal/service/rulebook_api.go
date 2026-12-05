@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
 	"github.com/threadify/engine/internal/domain"
@@ -15,8 +16,18 @@ import (
 	"github.com/threadify/engine/internal/mapper"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 )
+
+type rulebookPoolProvider interface {
+	Pool() *pgxpool.Pool
+}
+
+type rulebookTeamResolver interface {
+	ResolveTeam(ctx context.Context, companyID, idOrSlug string) (*teams.Team, error)
+}
 
 // RulebookStore is the persistence interface required by RulebookAPIService.
 // *postgres.ContractRepository satisfies this interface directly.
@@ -84,6 +95,7 @@ type SyncRulebookRequest struct {
 	Publish     bool    `json:"publish,omitempty"`
 	Origin      string  `json:"origin,omitempty"`
 	GitCommit   *string `json:"gitCommit,omitempty"`
+	Team        string  `json:"team,omitempty"`
 }
 
 // SyncRulebookResponse is returned by POST /v1/rulebooks/sync.
@@ -192,6 +204,9 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 
 	var ver *domain.ContractVersion
 	switch {
@@ -226,11 +241,15 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 
 // GetReach returns all rulebooks importing targetName.
 func (s *RulebookAPIService) GetReach(ctx context.Context, companyID, name string) (int, any) {
-	if _, err := s.store.GetByNameAndCompany(ctx, name, companyID); err != nil {
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	reach, err := s.store.GetImporters(ctx, companyID, name)
 	if err != nil {
@@ -275,6 +294,9 @@ func (s *RulebookAPIService) GetResults(ctx context.Context, companyID, name str
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 	var ver *domain.ContractVersion
 	switch {
 	case version != nil && *version > 0:
@@ -314,9 +336,21 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	}
 	origin := normalizeOrigin(req.Origin)
 
-	// Validate imports exist and form no cycles.
+	existing, err := s.store.GetByNameAndCompany(ctx, compiled.Name, companyID)
+	if err != nil && !errors.Is(err, shderrors.ErrContractNotFound) {
+		return 500, map[string]string{"message": "Failed to look up rulebook"}
+	}
+	if existing != nil && !postgres.TeamScopeFromContext(ctx).AllowsTeam(existing.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+
+	// Validate imports exist, are team-accessible, and form no cycles.
 	if err := s.validateImports(ctx, companyID, compiled, req.Publish); err != nil {
-		return 400, map[string]any{
+		status := 400
+		if errors.Is(err, shderrors.ErrAccessDenied) {
+			status = 403
+		}
+		return status, map[string]any{
 			"message": "Rulebook imports are not valid",
 			"errors":  []string{err.Error()},
 		}
@@ -337,17 +371,16 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		pubBy = &actorID
 	}
 
-	existing, err := s.store.GetByNameAndCompany(ctx, compiled.Name, companyID)
-	if err != nil && !errors.Is(err, shderrors.ErrContractNotFound) {
-		return 500, map[string]string{"message": "Failed to look up rulebook"}
-	}
-
 	if existing == nil {
 		// Verify Registry license access before creating a new rulebook.
 		if s.planSvc != nil {
 			if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
 				return 500, map[string]string{"message": "Failed to verify Threadify license"}
 			}
+		}
+		teamID, teamStatus, teamErr := s.resolveNewRulebookTeamID(ctx, companyID, req.Team)
+		if teamStatus != 0 {
+			return teamStatus, teamErr
 		}
 		var liveVer *int
 		if req.Publish {
@@ -358,6 +391,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			ID:            uuid.New().String(),
 			Name:          compiled.Name,
 			CompanyID:     companyID,
+			TeamID:        teamID,
 			ContentHash:   &hash,
 			LatestVersion: 1,
 			LiveVersion:   liveVer,
@@ -386,6 +420,9 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		if err := s.store.CreateContractWithVersion(ctx, contractModel, versionModel); err != nil {
 			if errors.Is(err, shderrors.ErrContractAlreadyExists) {
 				return 409, map[string]string{"message": "A rulebook with this name already exists; pull and retry"}
+			}
+			if status, ok := teams.HTTPStatus(err); ok {
+				return status, map[string]string{"message": err.Error()}
 			}
 			s.logger.Error("create rulebook failed", zap.Error(err))
 			return 500, map[string]string{"message": "Failed to create rulebook"}
@@ -541,6 +578,9 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
 	ver, err := s.store.GetVersion(ctx, contract.ID, version)
 	if err != nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
@@ -565,7 +605,11 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 			return 400, map[string]string{"message": fmt.Sprintf("Cannot publish invalid rulebook: %v", err)}
 		}
 		if err := s.validateImports(ctx, companyID, compiled, true); err != nil {
-			return 400, map[string]string{"message": fmt.Sprintf("Cannot publish rulebook: %v", err)}
+			status := 400
+			if errors.Is(err, shderrors.ErrAccessDenied) {
+				status = 403
+			}
+			return status, map[string]string{"message": fmt.Sprintf("Cannot publish rulebook: %v", err)}
 		}
 		now := time.Now()
 		pubAt = &now
@@ -623,6 +667,14 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 		overridesUsed = append(overridesUsed, name)
 	}
 
+	scope := postgres.TeamScopeFromContext(ctx)
+	if err := validateImportTeamScope(ctx, s.store, companyID, candidate, overrides); err != nil {
+		return 403, map[string]any{
+			"message": "Failed to resolve candidate rulebook imports",
+			"errors":  []string{err.Error()},
+		}
+	}
+
 	candidateBundle, err := s.codeRulebooks.BuildBundleForCandidate(ctx, companyID, candidate, overrides)
 	if err != nil {
 		return 400, map[string]any{
@@ -631,19 +683,30 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 		}
 	}
 
-	// Resolve baseline bundle (live or requested againstVersion) if available.
+	// Resolve baseline bundle (live or requested againstVersion) if available and visible to caller's team.
 	var baselineBundle *rulebook.Bundle
 	var baselineVer *int
+	baselineAllowed := true
+	if !scope.All {
+		if existing, cErr := s.store.GetByNameAndCompany(ctx, candidate.Name, companyID); cErr == nil && existing != nil && !scope.AllowsTeam(existing.TeamID) {
+			baselineAllowed = false
+		}
+	}
 	if req.AgainstVersion > 0 {
+		if !baselineAllowed {
+			return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+		}
 		v, b, err := s.codeRulebooks.ResolveBundle(ctx, candidate.Name, req.AgainstVersion, companyID, nil)
 		if err != nil {
 			return 404, map[string]string{"message": fmt.Sprintf("Baseline version %d unavailable: %v", req.AgainstVersion, err)}
 		}
 		baselineBundle = b
 		baselineVer = &v
-	} else if v, b, err := s.codeRulebooks.ResolveBundle(ctx, candidate.Name, 0, companyID, nil); err == nil {
-		baselineBundle = b
-		baselineVer = &v
+	} else if baselineAllowed {
+		if v, b, err := s.codeRulebooks.ResolveBundle(ctx, candidate.Name, 0, companyID, nil); err == nil {
+			baselineBundle = b
+			baselineVer = &v
+		}
 	}
 
 	sel := req.Selectors
@@ -724,12 +787,17 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 		return nil
 	}
 	if requireLive {
+		if err := validateImportTeamScope(ctx, s.store, companyID, rb, nil); err != nil {
+			return err
+		}
 		_, err := s.codeRulebooks.BuildBundleForCandidate(ctx, companyID, rb, nil)
 		return err
 	}
-	// For draft syncs, check that every imported rulebook exists (at least as a draft) and contains no cycles.
+	scope := postgres.TeamScopeFromContext(ctx)
+	// For draft syncs, check existence, team access, and acyclicity in one walk.
 	stack := []string{rb.Name}
 	inStack := map[string]bool{rb.Name: true}
+	checked := map[string]bool{}
 	var walk func(imports []rulebook.ImportRef, depth int) error
 	walk = func(imports []rulebook.ImportRef, depth int) error {
 		if depth > rulebook.MaxImportDepth {
@@ -743,11 +811,18 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 			if err != nil {
 				return fmt.Errorf("imported rulebook %q was not found", imp.Name)
 			}
+			if !scope.AllowsTeam(c.TeamID) {
+				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
+			}
 			verNum := c.LatestVersion
 			if imp.Version != nil {
 				verNum = *imp.Version
 			} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
 				verNum = *c.LiveVersion
+			}
+			key := fmt.Sprintf("%s@%d", c.Name, verNum)
+			if checked[key] {
+				continue
 			}
 			ver, err := s.store.GetVersion(ctx, c.ID, verNum)
 			if err != nil {
@@ -769,6 +844,7 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 				delete(inStack, depRB.Name)
 				stack = stack[:len(stack)-1]
 			}
+			checked[key] = true
 		}
 		return nil
 	}
@@ -1092,4 +1168,63 @@ func diffViolations(base, cand []BacktestViolation) (added, resolved, unchanged 
 		}
 	}
 	return added, resolved, unchanged
+}
+
+func (s *RulebookAPIService) resolveNewRulebookTeamID(ctx context.Context, companyID, reqTeam string) (string, int, any) {
+	scope := postgres.TeamScopeFromContext(ctx)
+	if teamRef := strings.TrimSpace(reqTeam); teamRef != "" {
+		var (
+			team *teams.Team
+			err  error
+		)
+		switch store := s.store.(type) {
+		case rulebookPoolProvider:
+			if store.Pool() != nil {
+				team, err = teams.Get(ctx, store.Pool(), companyID, teamRef, true)
+			} else {
+				if !scope.AllowsTeam(teamRef) {
+					return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+				}
+				return teamRef, 0, nil
+			}
+		case rulebookTeamResolver:
+			team, err = store.ResolveTeam(ctx, companyID, teamRef)
+		default:
+			if !scope.AllowsTeam(teamRef) {
+				return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+			}
+			return teamRef, 0, nil
+		}
+		if err != nil {
+			if errors.Is(err, teams.ErrTeamDeleted) {
+				if !scope.All {
+					return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+				}
+				return "", 400, map[string]string{"message": err.Error()}
+			}
+			if errors.Is(err, teams.ErrNotFound) {
+				if !scope.All {
+					return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+				}
+				return "", 404, map[string]string{"message": err.Error()}
+			}
+			s.logger.Error("resolve rulebook team failed", zap.String("team", teamRef), zap.Error(err))
+			return "", 500, map[string]string{"message": "Failed to resolve team"}
+		}
+		if !scope.AllowsTeam(team.ID) {
+			return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+		}
+		if team.DeletedAt != nil {
+			return "", 400, map[string]string{"message": teams.ErrTeamDeleted.Error()}
+		}
+		return team.ID, 0, nil
+	}
+	callerTeamID, restricted := sharedauth.CallerTeamScope(ctx)
+	if restricted && callerTeamID == "" {
+		return "", 403, map[string]string{"message": "Access denied: caller has no assigned team"}
+	}
+	if !scope.All && !scope.AllowsTeam(callerTeamID) {
+		return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
+	}
+	return callerTeamID, 0, nil
 }

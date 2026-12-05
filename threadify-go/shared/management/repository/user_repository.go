@@ -10,6 +10,7 @@ import (
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/management/ports"
+	"threadify-go/shared/teams"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -27,13 +28,17 @@ func (r *userRepository) CreateTx(ctx context.Context, tx domain.ExecContext, us
 	if !ok {
 		return fmt.Errorf("invalid execer type: expected ports.SQLExecutor, got %T", tx)
 	}
+	defaultTeamID, err := teams.EnsureDefault(ctx, execer, user.CompanyID)
+	if err != nil {
+		return fmt.Errorf("ensure default team: %w", err)
+	}
 	const query = `
-        INSERT INTO users (id, company_id, email, auth_user_id, full_name, job_role,
+        INSERT INTO users (id, company_id, team_id, email, auth_user_id, full_name, job_role,
             email_verified, onboarding_completed, first_instrumentation_done, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
     `
-	_, err := execer.Exec(ctx, query,
-		user.ID, user.CompanyID, user.Email, user.AuthUserID,
+	_, err = execer.Exec(ctx, query,
+		user.ID, user.CompanyID, defaultTeamID, user.Email, user.AuthUserID,
 		user.FullName, user.JobRole, user.EmailVerified,
 		user.OnboardingCompleted, user.FirstInstrumentationDone,
 	)

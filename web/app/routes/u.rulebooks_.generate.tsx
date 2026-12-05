@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Check, Copy, Loader2, Route, TriangleAlert } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
+import { formatTeamError } from '~/lib/team-errors';
 import AppLayout from '~/components/AppLayout';
 import { usePermissions } from '~/components/SessionProvider';
+import { TeamSelect } from '~/components/TeamSelect';
+import { useTeams } from '~/hooks/useTeams';
 import CodeDiff from '~/components/contracts/CodeDiff';
 import ThreadSearchFilters, {
   threadFilterInputClass,
@@ -109,8 +112,15 @@ function PathCard({ path, decision, onDecide }: { path: GeneratedPath; decision?
 /** Generate a rulebook from threads: pick threads, settle which paths are right, draft, save. */
 export default function GenerateRulebook() {
   const navigate = useNavigate();
-  const { canAny } = usePermissions();
+  const queryClient = useQueryClient();
+  const { can, canAny } = usePermissions();
   const canSaveDraft = canAny(['contract.create', 'contract.update.*']);
+  const canAssignTeam = can('team.assign');
+  const { activeTeams, defaultTeam, isLoading: teamsLoading } = useTeams({
+    includeDeleted: false,
+    enabled: canAssignTeam,
+  });
+  const [selectedTeamSlug, setSelectedTeamSlug] = useState('');
   const [form, setForm] = useState<FilterForm>(emptyFilters);
   const [mapping, setMapping] = useState(false);
   const [mapError, setMapError] = useState('');
@@ -140,6 +150,12 @@ export default function GenerateRulebook() {
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');
   }, [navigate]);
+
+  useEffect(() => {
+    if (!selectedTeamSlug && defaultTeam?.slug) {
+      setSelectedTeamSlug(defaultTeam.slug);
+    }
+  }, [defaultTeam, selectedTeamSlug]);
 
   const set = (key: keyof FilterForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm(prev => ({ ...prev, [key]: event.target.value }));
@@ -221,16 +237,24 @@ export default function GenerateRulebook() {
 
   const save = async () => {
     if (!draft) return;
+    if (canAssignTeam && !draft.exists && teamsLoading) return;
     setSaving(true);
     setSaveError('');
     try {
-      const res = await api.syncRulebook({ source: draft.source, compiled: draft.compiled, origin: 'generated' }) as {
+      const team = canAssignTeam && !draft.exists ? (selectedTeamSlug || defaultTeam?.slug || undefined) : undefined;
+      const res = await api.syncRulebook({
+        source: draft.source,
+        compiled: draft.compiled,
+        origin: 'generated',
+        ...(team ? { team } : {}),
+      }) as {
         contract?: { id: string }; version?: { version: number };
       };
       if (!res.contract?.id || !res.version?.version) throw new Error('The Engine saved the draft but did not say where.');
+      await queryClient.invalidateQueries({ queryKey: ['teams'] });
       setSaved({ id: res.contract.id, version: res.version.version });
     } catch (cause) {
-      setSaveError(errorText(cause, 'Could not save the draft.'));
+      setSaveError(formatTeamError(cause, 'Could not save the draft.'));
     } finally {
       setSaving(false);
     }
@@ -288,6 +312,7 @@ export default function GenerateRulebook() {
                 contractPlaceholder="e.g., refunds (leave empty for any)"
                 includeActiveStatus={false}
                 include90d
+                showTeamFilter={false}
                 extraAdvancedFields={(
                   <>
                     <div>
@@ -450,7 +475,27 @@ export default function GenerateRulebook() {
                     </div>
                   ) : canSaveDraft ? (
                     <div className="flex flex-wrap items-center gap-3">
-                      <button type="button" className={primary} onClick={save} disabled={saving}>
+                      {canAssignTeam && !draft.exists && (
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-stone-700">
+                          <span>Team</span>
+                          <TeamSelect
+                            aria-label="Rulebook team"
+                            teams={activeTeams}
+                            valueKey="slug"
+                            value={selectedTeamSlug || defaultTeam?.slug || ''}
+                            onChange={setSelectedTeamSlug}
+                            loading={teamsLoading}
+                            disabled={saving}
+                            className="rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-medium text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:opacity-50"
+                          />
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        className={primary}
+                        onClick={save}
+                        disabled={saving || (canAssignTeam && !draft.exists && teamsLoading)}
+                      >
                         {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Save as draft
                       </button>
                       <span className="text-xs text-stone-500">Nothing goes live until someone publishes it.</span>

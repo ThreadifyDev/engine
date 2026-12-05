@@ -71,12 +71,12 @@ func TestAuthService_ValidateApiKey(t *testing.T) {
 				svc := service.NewAuthService(repo, 60)
 				repo.EXPECT().
 					ValidateAPIKey(gomock.Any(), gomock.Any()).
-					Return(&domain.AuthInfo{OwnerID: "o1", CompanyID: "c1", Role: "r1"}, nil).
+					Return(&domain.AuthInfo{OwnerID: "o1", CompanyID: "c1", Role: "r1", TeamID: "team-1", IsDefaultTeam: true}, nil).
 					Times(1)
 				return svc, func() { svc.Stop(); ctrl.Finish() }
 			},
 			key:      "k1",
-			wantInfo: &domain.UserInfo{OwnerID: "o1", CompanyID: "c1", Role: "r1"},
+			wantInfo: &domain.UserInfo{OwnerID: "o1", CompanyID: "c1", Role: "r1", TeamID: "team-1", IsDefaultTeam: true},
 		},
 	}
 

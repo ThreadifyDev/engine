@@ -140,6 +140,7 @@ type MetricsTemplate struct {
 type EntityProfileType struct {
 	ID          string
 	CompanyID   string
+	TeamID      string
 	Name        string
 	Slug        string
 	Type        []string

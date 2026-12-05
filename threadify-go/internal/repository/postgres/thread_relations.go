@@ -56,6 +56,7 @@ func (r *BacktestRepository) RelationResolver(companyID string, asOf time.Time) 
 		pool:      r.pool,
 		companyID: companyID,
 		asOf:      asOf.UTC(),
+		backtest:  true,
 	}
 }
 
@@ -64,23 +65,33 @@ type pgRelationResolver struct {
 	steps     RuleStepLister
 	companyID string
 	asOf      time.Time // zero means live state
+	backtest  bool
+}
+
+func (r *pgRelationResolver) enforceTeamScope() bool {
+	return r.backtest || !r.asOf.IsZero()
 }
 
 func (r *pgRelationResolver) Parent(ctx context.Context, threadID string, refs map[string]string) (*rulebook.Thread, error) {
 	parentID := strings.TrimSpace(refs["linkedThread:parent"])
 	if parentID == "" && threadID != "" {
-		var found string
-		err := r.pool.QueryRow(ctx, `
+		query := `
 			SELECT tr.thread_id
 			FROM thread_refs tr
 			JOIN threads t ON t.id = tr.thread_id
 			WHERE tr.ref_key = 'linkedThread:child'
 			  AND tr.ref_value = $1
-			  AND t.company_id = $2
-			ORDER BY t.created_at ASC
-			LIMIT 1`,
-			threadID, r.companyID,
-		).Scan(&found)
+			  AND t.company_id = $2`
+		args := []any{threadID, r.companyID}
+		if r.enforceTeamScope() {
+			if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
+				query += ` AND ` + clause
+				args = append(args, arg)
+			}
+		}
+		query += ` ORDER BY t.created_at ASC LIMIT 1`
+		var found string
+		err := r.pool.QueryRow(ctx, query, args...).Scan(&found)
 		if err == nil {
 			parentID = strings.TrimSpace(found)
 		}
@@ -122,8 +133,14 @@ func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs
 		  AND t.company_id = $2`
 	args := []any{threadID, r.companyID}
 	if contract != "" {
-		query += ` AND t.contract_name = $3`
+		query += fmt.Sprintf(` AND t.contract_name = $%d`, len(args)+1)
 		args = append(args, contract)
+	}
+	if r.enforceTeamScope() {
+		if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
+			query += ` AND ` + clause
+			args = append(args, arg)
+		}
 	}
 	query += fmt.Sprintf(` ORDER BY t.created_at ASC LIMIT %d`, maxRulebookChildren)
 
@@ -152,8 +169,14 @@ func (r *pgRelationResolver) loadThreads(ctx context.Context, ids []string, cont
 	query := `SELECT ` + threadSelectCols + ` FROM threads t WHERE t.id = ANY($1) AND t.company_id = $2`
 	args := []any{ids, r.companyID}
 	if contractFilter != "" {
-		query += ` AND t.contract_name = $3`
+		query += fmt.Sprintf(` AND t.contract_name = $%d`, len(args)+1)
 		args = append(args, contractFilter)
+	}
+	if r.enforceTeamScope() {
+		if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
+			query += ` AND ` + clause
+			args = append(args, arg)
+		}
 	}
 	query += ` ORDER BY t.created_at ASC`
 

@@ -34,6 +34,7 @@ type StartThreadCmd struct {
 type StartThreadResponse struct {
 	Action          string
 	Status          string
+	Code            string
 	Message         string
 	ThreadID        string
 	ThreadKey       string
@@ -65,6 +66,7 @@ type RecordEventCmd struct {
 type RecordEventResponse struct {
 	Action      string
 	Status      string
+	Code        string
 	Message     string
 	ThreadID    string
 	StepID      string
@@ -93,6 +95,7 @@ type CloseConnectionResponse struct {
 type ErrorResponse struct {
 	Action  string
 	Status  string
+	Code    string
 	Message string
 	Details string
 }

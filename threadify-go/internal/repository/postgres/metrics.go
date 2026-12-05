@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,7 +13,56 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
+
+	sharedauth "threadify-go/shared/auth"
+	"threadify-go/shared/metricbuilder"
 )
+
+type metricTeamIDsCtxKey struct{}
+
+// WithMetricTeamIDs scopes metric SQL evaluation (@team_ids), delivery trend queries,
+// and entity metric cache entries in ctx to the provided team IDs (typically the
+// profile type's owning team).
+func WithMetricTeamIDs(ctx context.Context, teamIDs []string) context.Context {
+	cp := make([]string, 0, len(teamIDs))
+	for _, id := range teamIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			cp = append(cp, trimmed)
+		}
+	}
+	return context.WithValue(ctx, metricTeamIDsCtxKey{}, cp)
+}
+
+func metricTeamIDsFromContext(ctx context.Context) ([]string, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	ids, ok := ctx.Value(metricTeamIDsCtxKey{}).([]string)
+	return ids, ok
+}
+
+func resolveMetricTeamIDs(ctx context.Context) []string {
+	if ids, ok := metricTeamIDsFromContext(ctx); ok {
+		return ids
+	}
+	if scope := TeamScopeFromContext(ctx); !scope.All {
+		return scope.TeamIDs
+	}
+	if teamID := sharedauth.CallerTeamID(ctx); teamID != "" {
+		return []string{teamID}
+	}
+	return []string{}
+}
+
+func metricCacheTeamPrefix(ctx context.Context) string {
+	ids := resolveMetricTeamIDs(ctx)
+	if len(ids) == 0 {
+		return "_none:"
+	}
+	cp := append([]string(nil), ids...)
+	sort.Strings(cp)
+	return strings.Join(cp, ",") + ":"
+}
 
 // maxConcurrentMetricQueries limits the number of metric SQL queries that can
 // execute simultaneously, preventing connection-pool exhaustion under load.
@@ -168,6 +218,21 @@ func (r *MetricsRepository) EvaluateEntityMetric(
 	endTime time.Time,
 	configuredParams map[string]any,
 ) ([]map[string]interface{}, error) {
+	if err := metricbuilder.ValidateSQLTeamScope(sqlQuery); err != nil {
+		return nil, err
+	}
+	return r.evaluateEntityMetric(ctx, sqlQuery, entityRefValue, entityRefKeys, startTime, endTime, configuredParams)
+}
+
+func (r *MetricsRepository) evaluateEntityMetric(
+	ctx context.Context,
+	sqlQuery string,
+	entityRefValue string,
+	entityRefKeys []string,
+	startTime time.Time,
+	endTime time.Time,
+	configuredParams map[string]any,
+) ([]map[string]interface{}, error) {
 	if startTime.After(endTime) {
 		return nil, fmt.Errorf("startTime cannot be after endTime")
 	}
@@ -190,6 +255,7 @@ func (r *MetricsRepository) EvaluateEntityMetric(
 		"end_time":   endTime,
 		"ref_value":  entityRefValue,
 		"ref_keys":   entityRefKeys,
+		"team_ids":   resolveMetricTeamIDs(ctx),
 	}
 
 	for k, v := range configuredParams {
@@ -245,8 +311,8 @@ func (r *MetricsRepository) EvaluateEntityMetric(
 	return results, nil
 }
 
-func (r *MetricsRepository) GetCachedEntityMetrics(_ context.Context, profileID, rangeVal, configVersion string) (map[string]any, bool) {
-	fieldKey := rangeVal + ":" + configVersion
+func (r *MetricsRepository) GetCachedEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string) (map[string]any, bool) {
+	fieldKey := metricCacheTeamPrefix(ctx) + rangeVal + ":" + configVersion
 
 	r.cacheMu.Lock()
 	profileCache := r.cache[profileID]
@@ -273,7 +339,7 @@ func (r *MetricsRepository) GetCachedEntityMetrics(_ context.Context, profileID,
 	return cachedMap, true
 }
 
-func (r *MetricsRepository) CacheEntityMetrics(_ context.Context, profileID, rangeVal, configVersion string, metrics map[string]any) {
+func (r *MetricsRepository) CacheEntityMetrics(ctx context.Context, profileID, rangeVal, configVersion string, metrics map[string]any) {
 	resultBytes, err := json.Marshal(metrics)
 	if err != nil {
 		r.logger.Warn("failed to marshal entity metrics for caching",
@@ -284,7 +350,7 @@ func (r *MetricsRepository) CacheEntityMetrics(_ context.Context, profileID, ran
 		return
 	}
 
-	fieldKey := rangeVal + ":" + configVersion
+	fieldKey := metricCacheTeamPrefix(ctx) + rangeVal + ":" + configVersion
 	r.cacheMu.Lock()
 	if r.cache == nil {
 		r.cache = make(map[string]map[string]cachedMetricEntry)
@@ -307,37 +373,9 @@ func (r *MetricsRepository) InvalidateEntityMetrics(_ context.Context, profileID
 	return nil
 }
 
-// ValidateTemplateSQL runs EXPLAIN on the template SQL with dummy parameters
-// to catch syntax errors at bind time rather than at dashboard render time.
-// This is a best-effort check — it validates SQL syntax and table/column
-// references but cannot guarantee runtime correctness with real data.
-func (r *MetricsRepository) ValidateTemplateSQL(ctx context.Context, sqlContent string, configuredParams map[string]any) error {
-	cleanQuery := strings.ReplaceAll(sqlContent, ";", "")
-	cleanQuery = strings.TrimSpace(cleanQuery)
-	if cleanQuery == "" {
-		return fmt.Errorf("template SQL content is empty")
-	}
-
-	// Build dummy args matching what EvaluateEntityMetric provides at runtime
-	args := pgx.NamedArgs{
-		"start_time": time.Now().Add(-7 * 24 * time.Hour),
-		"end_time":   time.Now(),
-		"ref_value":  "__validate_dummy__",
-		"ref_keys":   []string{"__validate_dummy__"},
-	}
-	for k, v := range configuredParams {
-		if _, exists := args[k]; !exists {
-			args[k] = v
-		}
-	}
-
-	explainQuery := fmt.Sprintf("EXPLAIN SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
-
-	validateCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	if _, err := r.db.Exec(validateCtx, explainQuery, args); err != nil {
-		return fmt.Errorf("invalid metrics template SQL: %w", err)
-	}
-	return nil
+// ClearCache clears all cached entity metrics entries (e.g. after team reassignment).
+func (r *MetricsRepository) ClearCache() {
+	r.cacheMu.Lock()
+	r.cache = make(map[string]map[string]cachedMetricEntry)
+	r.cacheMu.Unlock()
 }
