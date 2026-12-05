@@ -2038,7 +2038,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"].(scalars.JSON)), true
+		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"]), true
 	case "Query.checkCredits":
 		if e.ComplexityRoot.Query.CheckCredits == nil {
 			break
@@ -2429,7 +2429,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"].(scalars.JSON), args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"], args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByContract":
 		if e.ComplexityRoot.Query.ThreadsByContract == nil {
 			break
@@ -12047,7 +12047,8 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		ec.fieldContext_Query_threads,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"].(scalars.JSON), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			// JSON is an interface-backed scalar: omitted optional values are nil.
+			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"], fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -12379,7 +12380,8 @@ func (ec *executionContext) _Query_can(ctx context.Context, field graphql.Collec
 		ec.fieldContext_Query_can,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"].(scalars.JSON))
+			// JSON is an interface-backed scalar: omitted optional values are nil.
+			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"])
 		},
 		nil,
 		ec.marshalNCanDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision,
