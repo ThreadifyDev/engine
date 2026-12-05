@@ -807,50 +807,64 @@ func TestTeamsPhase4CLISDKDashboardLiveEngine(t *testing.T) {
 	require.NoError(t, err)
 
 	// 2. Build & run real threadify-cli binary against live Engine (`teams list` + `rule sync --team payments`).
-	cliBin := filepath.Join(t.TempDir(), "threadify")
-	buildCLI := exec.CommandContext(ctx, "go", "build", "-o", cliBin, "./cmd/threadify-cli")
-	buildCLI.Dir = filepath.Join(repoRoot, "threadify-cli")
-	out, err := buildCLI.CombinedOutput()
-	require.NoError(t, err, "build threadify-cli: %s", string(out))
+	t.Run("cli_teams_and_rule_sync", func(t *testing.T) {
+		cliBin := strings.TrimSpace(os.Getenv("THREADIFY_E2E_CLI_BINARY"))
+		if cliBin == "" {
+			cliDir := filepath.Join(repoRoot, "threadify-cli")
+			if st, err := os.Stat(cliDir); err != nil || !st.IsDir() {
+				t.Skip("threadify-cli checkout or THREADIFY_E2E_CLI_BINARY not available")
+			}
+			cliBin = filepath.Join(t.TempDir(), "threadify")
+			buildCLI := exec.CommandContext(ctx, "go", "build", "-o", cliBin, "./cmd/threadify-cli")
+			buildCLI.Dir = cliDir
+			out, err := buildCLI.CombinedOutput()
+			require.NoError(t, err, "build threadify-cli: %s", string(out))
+		}
 
-	// `threadify teams list --json`
-	teamsJSONCmd := exec.CommandContext(ctx, cliBin, "teams", "list", "--api-url", base, "--key", adminKey, "--json")
-	out, err = teamsJSONCmd.CombinedOutput()
-	require.NoError(t, err, "teams list --json: %s", string(out))
-	require.Contains(t, string(out), `"payments"`)
-	require.Contains(t, string(out), `"support"`)
+		// `threadify teams list --json`
+		teamsJSONCmd := exec.CommandContext(ctx, cliBin, "teams", "list", "--api-url", base, "--key", adminKey, "--json")
+		out, err := teamsJSONCmd.CombinedOutput()
+		require.NoError(t, err, "teams list --json: %s", string(out))
+		require.Contains(t, string(out), `"payments"`)
+		require.Contains(t, string(out), `"support"`)
 
-	// `threadify teams list` (human table)
-	teamsTableCmd := exec.CommandContext(ctx, cliBin, "teams", "list", "--api-url", base, "--key", adminKey)
-	out, err = teamsTableCmd.CombinedOutput()
-	require.NoError(t, err, "teams list: %s", string(out))
-	require.Contains(t, string(out), "Payments")
-	require.Contains(t, string(out), "Support")
+		// `threadify teams list` (human table)
+		teamsTableCmd := exec.CommandContext(ctx, cliBin, "teams", "list", "--api-url", base, "--key", adminKey)
+		out, err = teamsTableCmd.CombinedOutput()
+		require.NoError(t, err, "teams list: %s", string(out))
+		require.Contains(t, string(out), "Payments")
+		require.Contains(t, string(out), "Support")
 
-	// `threadify rule sync --team payments`
-	ruleDir := t.TempDir()
-	ruleFile := filepath.Join(ruleDir, "checkout.rulebook.ts")
-	require.NoError(t, writeTestFile(ruleFile, `import { rulebook, buildRule } from "@threadify/rules";
+		// `threadify rule sync --team payments`
+		ruleDir := t.TempDir()
+		ruleFile := filepath.Join(ruleDir, "checkout.rulebook.ts")
+		require.NoError(t, writeTestFile(ruleFile, `import { rulebook, buildRule } from "@threadify/rules";
 export default rulebook("cli_team_checkout", [
   buildRule("check_total", { on: "charge", check() {} }),
 ]);
 `))
-	syncCmd := exec.CommandContext(ctx, cliBin, "rule", "sync", "--api-url", base, "--key", adminKey, "--team", "payments", ruleFile)
-	syncCmd.Dir = ruleDir
-	out, err = syncCmd.CombinedOutput()
-	require.NoError(t, err, "rule sync --team payments: %s", string(out))
+		syncCmd := exec.CommandContext(ctx, cliBin, "rule", "sync", "--api-url", base, "--key", adminKey, "--team", "payments", ruleFile)
+		syncCmd.Dir = ruleDir
+		out, err = syncCmd.CombinedOutput()
+		require.NoError(t, err, "rule sync --team payments: %s", string(out))
 
-	code, rbOut := doJSON(http.MethodPost, "/graphql", adminKey, map[string]any{
-		"query": `{ rulebook(name: "cli_team_checkout") { rulebook { name team { slug } } } }`,
+		code, rbOut := doJSON(http.MethodPost, "/graphql", adminKey, map[string]any{
+			"query": `{ rulebook(name: "cli_team_checkout") { rulebook { name team { slug } } } }`,
+		})
+		require.Equal(t, http.StatusOK, code, rbOut)
+		require.Nil(t, rbOut["errors"], rbOut)
+		rbSlug := rbOut["data"].(map[string]any)["rulebook"].(map[string]any)["rulebook"].(map[string]any)["team"].(map[string]any)["slug"]
+		require.Equal(t, "payments", rbSlug)
 	})
-	require.Equal(t, http.StatusOK, code, rbOut)
-	require.Nil(t, rbOut["errors"], rbOut)
-	rbSlug := rbOut["data"].(map[string]any)["rulebook"].(map[string]any)["rulebook"].(map[string]any)["team"].(map[string]any)["slug"]
-	require.Equal(t, "payments", rbSlug)
 
 	// 3. Real JS SDK live WebSocket test: cross-team join(threadId) throws err.code === 'invite_required',
 	//    then inviteParty() -> join(token) succeeds!
-	jsScript := `
+	t.Run("js_sdk_invite_required_and_token_join", func(t *testing.T) {
+		jsDir := filepath.Join(repoRoot, "threadify-sdk")
+		if st, err := os.Stat(jsDir); err != nil || !st.IsDir() {
+			t.Skip("threadify-sdk checkout not available")
+		}
+		jsScript := `
 import Threadify from './src/index.js';
 const [engineUrl, payKey, supKey] = process.argv.slice(1);
 const payConn = await Threadify.connect(engineUrl, payKey);
@@ -875,15 +889,25 @@ try {
   await supConn.close();
 }
 `
-	jsCmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", jsScript, base, payKey, supKey)
-	jsCmd.Dir = filepath.Join(repoRoot, "threadify-sdk")
-	out, err = jsCmd.CombinedOutput()
-	require.NoError(t, err, "JS SDK live test failed: %s", string(out))
-	require.True(t, strings.Contains(string(out), "JS_SDK_TEAMS_OK:"), string(out))
+		jsCmd := exec.CommandContext(ctx, "node", "--input-type=module", "-e", jsScript, base, payKey, supKey)
+		jsCmd.Dir = jsDir
+		out, err := jsCmd.CombinedOutput()
+		require.NoError(t, err, "JS SDK live test failed: %s", string(out))
+		require.True(t, strings.Contains(string(out), "JS_SDK_TEAMS_OK:"), string(out))
+	})
 
 	// 4. Real Python SDK live WebSocket test: cross-team join(thread_id=...) raises ThreadifyError(code="invite_required"),
 	//    then invite_party() -> join(token=...) succeeds!
-	pyScript := `
+	t.Run("python_sdk_invite_required_and_token_join", func(t *testing.T) {
+		pyDir := filepath.Join(repoRoot, "threadify-sdk-python")
+		pyBin := strings.TrimSpace(os.Getenv("THREADIFY_E2E_PYTHON"))
+		if pyBin == "" {
+			pyBin = filepath.Join(pyDir, ".venv", "bin", "python")
+		}
+		if _, err := os.Stat(pyBin); err != nil {
+			t.Skip("threadify-sdk-python venv or THREADIFY_E2E_PYTHON not available")
+		}
+		pyScript := `
 import asyncio, sys
 from threadify import Threadify, ThreadifyError, InviteOptions, AccessLevel
 from threadify.models import ERROR_INVITE_REQUIRED
@@ -910,12 +934,14 @@ async def main():
 
 asyncio.run(main())
 `
-	pyBin := filepath.Join(repoRoot, "threadify-sdk-python", ".venv", "bin", "python")
-	pyCmd := exec.CommandContext(ctx, pyBin, "-c", pyScript, base, payKey, supKey)
-	pyCmd.Dir = filepath.Join(repoRoot, "threadify-sdk-python")
-	out, err = pyCmd.CombinedOutput()
-	require.NoError(t, err, "Python SDK live test failed: %s", string(out))
-	require.True(t, strings.Contains(string(out), "PY_SDK_TEAMS_OK:"), string(out))
+		pyCmd := exec.CommandContext(ctx, pyBin, "-c", pyScript, base, payKey, supKey)
+		if st, err := os.Stat(pyDir); err == nil && st.IsDir() {
+			pyCmd.Dir = pyDir
+		}
+		out, err := pyCmd.CombinedOutput()
+		require.NoError(t, err, "Python SDK live test failed: %s", string(out))
+		require.True(t, strings.Contains(string(out), "PY_SDK_TEAMS_OK:"), string(out))
+	})
 }
 
 func writeTestFile(path, content string) error {
