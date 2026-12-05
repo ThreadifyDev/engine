@@ -108,12 +108,9 @@ Real-time validation results delivered via WebSocket:
 # Start dependencies
 docker-compose up -d
 
-# Run server
+# Run server (includes embedded broker and persistence runtime)
 cd threadify-go
 go run ./cmd/server
-
-# Run archiver
-go run ./cmd/archiver
 ```
 
 ### Testing

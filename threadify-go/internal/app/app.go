@@ -115,6 +115,7 @@ type services struct {
 	plan         domain.PlanService
 	contract     *service.ContractService
 	rulebookAPI  *service.RulebookAPIService
+	profileCode  *service.ProfileCodeService
 	invitation   *service.InvitationTokenService
 	rbacLoader   *rbac.Loader
 }
@@ -122,9 +123,10 @@ type services struct {
 type appHandlers struct {
 	wsHandler       *handlers.WebSocketHandler
 	otlpTrace       *handlers.OTLPTraceHandler
-	contractHandler *handlers.ContractHandler
-	rulebookHandler *handlers.RulebookHandler
-	notifRouter     *handlers.NotificationRouter
+	contractHandler    *handlers.ContractHandler
+	rulebookHandler    *handlers.RulebookHandler
+	profileCodeHandler *handlers.ProfileCodeHandler
+	notifRouter        *handlers.NotificationRouter
 	graphqlResolver *graphql.Resolver
 }
 
@@ -512,6 +514,12 @@ func initServices(
 		postgres.NewBacktestRepository(inf.db.Pool),
 		logger,
 	)
+	svcs.profileCode = service.NewProfileCodeService(
+		inf.db.Pool,
+		repos.metrics,
+		repos.entityProfileType,
+		logger,
+	)
 
 	// --- thread ---
 	natsClient := inf.natsPool.GetClient()
@@ -560,6 +568,7 @@ func initHandlers(
 
 	h.contractHandler = handlers.NewContractHandler(svcs.contract, logger)
 	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
+	h.profileCodeHandler = handlers.NewProfileCodeHandler(svcs.profileCode, logger)
 
 	natsClient := inf.natsPool.GetClient()
 	notifRouter, err := handlers.NewNotificationRouter(natsClient.Conn(), &cfg.NATS, logger)
@@ -586,6 +595,7 @@ func initHandlers(
 		svcs.plan, logger,
 	)
 	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
+	h.graphqlResolver.SetProfileCode(svcs.profileCode, svcs.rbacLoader)
 	if cfg.Classifier.BaseURL != "" {
 		options := service.ClassifierOptions{
 			BaseURL: cfg.Classifier.BaseURL, Model: cfg.Classifier.Model,
@@ -679,12 +689,15 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)
 	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, repos.metrics, svcs.rbacLoader, logger)
-	v1.POST("/entity-profile-types", middleware.CreditUsageMiddleware(svcs.plan, logger),
-		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.create"),
-		handlers.CreateProfileType(repos.entityProfileType))
 	v1.PUT("/entity-profiles", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update"),
 		handlers.PutProfile(repos.entityProfileType, repos.entityProfile))
+	if ph := hdlrs.profileCodeHandler; ph != nil {
+		profiles := v1.Group("/profiles")
+		profileWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")
+		profiles.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), profileWriteGuard, ph.SyncProfile)
+		profiles.POST("/:slug/versions/:version/status", profileWriteGuard, ph.TransitionStatus)
+	}
 
 	return r
 }

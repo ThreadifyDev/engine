@@ -6,6 +6,8 @@ import { graphqlClient, type Thread, type StepStateInfo, type ThreadNotification
 import { formatTeamError } from '~/lib/team-errors';
 import { getConfig } from '~/config.client';
 import { usePermissions } from '~/components/SessionProvider';
+import Alert from '~/components/Alert';
+import { RefCard, Referee } from '~/components/Mascots';
 
 import {
   AlertTriangle,
@@ -14,7 +16,6 @@ import {
   Copy,
   Loader2,
   StopCircle,
-  Trash2,
   UserPlus,
   Users,
   X,
@@ -32,6 +33,7 @@ import { StepHistoryContent } from '~/components/thread/StepHistoryContent';
 import { SubStateSidebar } from '~/components/thread/SubStateSidebar';
 import { StepValidationResultsView } from '~/components/thread/StepValidationResultsView';
 import { NotificationDetailView } from '~/components/thread/NotificationDetailView';
+import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 
 type TabType = 'timeline' | 'gantt';
 type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' | 'step-violations' | null;
@@ -58,6 +60,8 @@ export default function ThreadDetailPage() {
   const [inviteResult, setInviteResult] = useState<ThreadInviteResponse | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [inviteCopyError, setInviteCopyError] = useState(false);
+  useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
+  useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
   const [activeTab, setActiveTab] = useState<TabType>('timeline');
   const [sidebarView, setSidebarView] = useState<SidebarView>(null);
   const [selectedStep, setSelectedStep] = useState<StepStateInfo | null>(null);
@@ -280,9 +284,7 @@ export default function ThreadDetailPage() {
       <AppLayout>
         <div className="min-h-screen w-full bg-gray-50 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto mt-12 max-w-lg rounded-2xl border-[3px] border-ink bg-white p-8 text-center shadow-md">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-red-100 text-red-700 shadow-sm">
-              <Trash2 className="h-6 w-6" />
-            </div>
+            <div className="mb-4 flex items-end justify-center gap-1"><Referee className="h-24 w-auto" /><RefCard color="yellow" className="mb-12 h-10 w-auto" /></div>
             <h1 className="font-display text-2xl text-ink">This thread was deleted</h1>
             <p className="mt-2 text-sm text-stone-600">
               This thread has been permanently deleted and is no longer available.
@@ -365,12 +367,12 @@ export default function ThreadDetailPage() {
 
   const handleCreateInvite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!thread) return;
+    if (!thread || !inviteRole.trim()) return;
     setInviting(true);
     setInviteError(null);
     try {
       const res = await api.createThreadInvite(thread.id, {
-        ...(inviteRole.trim() ? { role: inviteRole.trim() } : {}),
+        role: inviteRole.trim(),
         accessLevel: inviteAccessLevel,
         expiresIn: inviteExpiresIn,
       });
@@ -466,7 +468,7 @@ export default function ThreadDetailPage() {
                 <Users className="w-4 h-4" />
                 Participants
               </button>
-              {thread.status === 'active' && can('thread.write') && (
+              {thread.status === 'active' && thread.viewerCanInvite && (
                 <button
                   type="button"
                   onClick={handleOpenInviteModal}
@@ -748,7 +750,7 @@ export default function ThreadDetailPage() {
             <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
               <div className="mb-4 flex items-start justify-between gap-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-amber-200 text-ink">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-sun text-ink shadow-sm">
                     <StopCircle className="h-5 w-5" />
                   </div>
                   <div>
@@ -780,7 +782,7 @@ export default function ThreadDetailPage() {
                         key={statusOption}
                         className={`flex cursor-pointer items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-semibold capitalize transition ${
                           endStatus === statusOption
-                            ? 'border-ink bg-amber-100 text-ink shadow-sm'
+                            ? 'border-ink bg-sun-light text-ink shadow-sm'
                             : 'border-ink/25 bg-white text-stone-700 hover:border-ink'
                         }`}
                       >
@@ -791,7 +793,7 @@ export default function ThreadDetailPage() {
                           checked={endStatus === statusOption}
                           disabled={ending}
                           onChange={() => setEndStatus(statusOption)}
-                          className="h-4 w-4 accent-ink"
+                          className="h-4 w-4"
                         />
                         {statusOption}
                       </label>
@@ -816,8 +818,8 @@ export default function ThreadDetailPage() {
                 </div>
 
                 {endError && (
-                  <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
-                    {endError}
+                  <div role="alert">
+                    <Alert type="error" message={endError} />
                   </div>
                 )}
 
@@ -826,14 +828,14 @@ export default function ThreadDetailPage() {
                     type="button"
                     disabled={ending}
                     onClick={() => setShowEndModal(false)}
-                    className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 disabled:opacity-50 press"
+                    className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 disabled:opacity-50 press"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={ending}
-                    className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-amber-200 px-4 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-amber-300 disabled:opacity-50 press"
+                    className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-sun px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50 press"
                   >
                     {ending ? (
                       <>
@@ -851,7 +853,7 @@ export default function ThreadDetailPage() {
         )}
 
         {/* Invite a team / party Modal */}
-        {showInviteModal && thread.status === 'active' && can('thread.write') && (
+        {showInviteModal && thread.status === 'active' && thread.viewerCanInvite && (
           <div
             role="dialog"
             aria-modal="true"
@@ -864,7 +866,7 @@ export default function ThreadDetailPage() {
             <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
               <div className="mb-4 flex items-start justify-between gap-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint/40 text-ink">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint text-ink shadow-sm">
                     <UserPlus className="h-5 w-5" />
                   </div>
                   <div>
@@ -887,7 +889,7 @@ export default function ThreadDetailPage() {
 
               {inviteResult ? (
                 <div className="space-y-4">
-                  <div className="rounded-xl border-2 border-ink bg-mint/40 p-4">
+                  <div className="rounded-xl border-2 border-ink bg-cream p-4">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold uppercase tracking-wide text-stone-700">
                         Thread invite token
@@ -901,13 +903,13 @@ export default function ThreadDetailPage() {
                         {inviteCopied ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <code className="block max-h-28 overflow-y-auto break-all rounded-lg border border-ink/25 bg-white px-3 py-2 font-mono text-xs text-stone-900 select-all">
+                    <code className="block max-h-28 overflow-y-auto break-all rounded-lg border-2 border-ink bg-white px-3 py-2 font-mono text-xs text-stone-900 select-all">
                       {inviteResult.threadToken}
                     </code>
                     {inviteCopyError && (
-                      <p role="alert" className="mt-2 text-xs font-medium text-amber-900">
-                        Could not copy automatically. Select the token above and copy it manually.
-                      </p>
+                      <div role="alert" className="mt-2">
+                        <Alert type="error" message="Could not copy automatically. Select the token above and copy it manually." />
+                      </div>
                     )}
                     {inviteResult.expiresAt > 0 && (
                       <p className="mt-2 text-xs text-stone-600">
@@ -970,11 +972,13 @@ export default function ThreadDetailPage() {
                 <form onSubmit={handleCreateInvite} className="space-y-4">
                   <div>
                     <label htmlFor="invite-role" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
-                      Role
+                      Role <span className="text-red-600">*</span>
                     </label>
                     <input
                       id="invite-role"
                       type="text"
+                      required
+                      aria-describedby="invite-role-hint"
                       maxLength={100}
                       value={inviteRole}
                       disabled={inviting}
@@ -982,6 +986,9 @@ export default function ThreadDetailPage() {
                       placeholder="e.g. reviewer, support"
                       className="mt-2 block w-full rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark disabled:bg-stone-100"
                     />
+                    <p id="invite-role-hint" className="mt-1.5 text-xs text-stone-500">
+                      The role the invited party plays on this thread. Each role can be held by one party.
+                    </p>
                   </div>
 
                   <div>
@@ -1020,8 +1027,8 @@ export default function ThreadDetailPage() {
                   </div>
 
                   {inviteError && (
-                    <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
-                      {inviteError}
+                    <div role="alert">
+                      <Alert type="error" message={inviteError} />
                     </div>
                   )}
 
@@ -1036,7 +1043,7 @@ export default function ThreadDetailPage() {
                     </button>
                     <button
                       type="submit"
-                      disabled={inviting}
+                      disabled={inviting || !inviteRole.trim()}
                       className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50 press"
                     >
                       {inviting ? (

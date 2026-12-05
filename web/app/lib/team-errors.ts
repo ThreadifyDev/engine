@@ -20,6 +20,7 @@ const TEAM_ERROR_MESSAGES: Record<string, string> = {
   team_operation_failed: 'The team operation failed. Please try again.',
   invite_check_failed: 'Could not verify access to create an invite. Please try again.',
   invalid_json: 'The request was invalid. Refresh and try again.',
+  'role is required': 'Enter the role the invited party will play on this thread.',
 };
 
 const TEAM_ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [

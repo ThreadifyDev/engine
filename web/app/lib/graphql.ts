@@ -265,6 +265,8 @@ export interface Thread {
   refs?: Record<string, any>;
   tags?: string[];
   teams?: TeamRef[];
+  /** Whether the signed-in person can create an invite token for this thread. */
+  viewerCanInvite?: boolean;
   startedAt?: string;
   completedAt?: string;
   error?: string;
@@ -359,6 +361,7 @@ class GraphQLClient {
           refs
           tags
           teams { ${TEAM_REF_FIELDS} }
+          viewerCanInvite
           startedAt
           completedAt
           error
@@ -826,114 +829,6 @@ class GraphQLClient {
 
     const data = await this.request<{ threads: { threads: Thread[]; totalCount: number } }>(query, options);
     return { threads: data.threads.threads, totalCount: data.threads.totalCount };
-  }
-
-  async getThreadsByContract(options: {
-    contractName: string;
-    contractVersion?: number;
-    status?: string;
-    tags?: string[];
-    limit?: number;
-    offset?: number;
-    startedAfter?: string;
-    startedBefore?: string;
-    team?: string;
-  }): Promise<{ threads: Thread[]; totalCount: number }> {
-    const query = `
-      query GetThreadsByContract(
-        $contractName: String!
-        $contractVersion: Int
-        $status: String
-        $tags: [String!]
-        $team: String
-        $limit: Int
-        $offset: Int
-        $startedAfter: String
-        $startedBefore: String
-      ) {
-        threadsByContract(
-          contractName: $contractName
-          contractVersion: $contractVersion
-          status: $status
-          tags: $tags
-          team: $team
-          limit: $limit
-          offset: $offset
-          startedAfter: $startedAfter
-          startedBefore: $startedBefore
-        ) {
-          threads {
-            id
-            label
-            contractName
-            contractVersion
-            status
-            tags
-            teams { ${TEAM_REF_FIELDS} }
-            refs
-            startedAt
-            completedAt
-            error
-          }
-          totalCount
-        }
-      }
-    `;
-
-    const data = await this.request<{ threadsByContract: { threads: Thread[]; totalCount: number } }>(query, options);
-    return { threads: data.threadsByContract.threads, totalCount: data.threadsByContract.totalCount };
-  }
-
-  async getThreadsByRef(options: {
-    refKey?: string; // Optional - if omitted, searches across all ref keys
-    refValue: string;
-    status?: string;
-    limit?: number;
-    offset?: number;
-    startedAfter?: string;
-    startedBefore?: string;
-    team?: string;
-  }): Promise<{ threads: Thread[]; totalCount: number }> {
-    const query = `
-      query GetThreadsByRef(
-        $refKey: String
-        $refValue: String!
-        $status: String
-        $team: String
-        $limit: Int
-        $offset: Int
-        $startedAfter: String
-        $startedBefore: String
-      ) {
-        threadsByRef(
-          refKey: $refKey
-          refValue: $refValue
-          status: $status
-          team: $team
-          limit: $limit
-          offset: $offset
-          startedAfter: $startedAfter
-          startedBefore: $startedBefore
-        ) {
-          threads {
-            id
-            label
-            contractName
-            contractVersion
-            status
-            teams { ${TEAM_REF_FIELDS} }
-            refs
-            startedAt
-            completedAt
-            error
-          }
-          totalCount
-        }
-      }
-    `;
-
-    const data = await this.request<{ threadsByRef: { threads: Thread[]; totalCount: number } }>(query, options);
-    return { threads: data.threadsByRef.threads, totalCount: data.threadsByRef.totalCount };
   }
 
   async getEntityProfileHistory(options: {

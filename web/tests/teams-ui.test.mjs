@@ -142,7 +142,7 @@ test('TeamSelect filters deleted and excluded teams and supports all-option and 
   assert.ok(slugHtml.includes('Default (Default)'));
 });
 
-test('MoveToTeamModal excludes currentTeamId, explains source=rulebook threads, and disables submit without valid destination', () => {
+test('MoveToTeamModal excludes currentTeamId, explains moving past threads in plain words, and disables submit without valid destination', () => {
   const html = renderMoveModal({
     open: true,
     onClose: () => {},
@@ -156,7 +156,8 @@ test('MoveToTeamModal excludes currentTeamId, explains source=rulebook threads, 
   });
   assert.ok(!html.includes('value="t-default"'));
   assert.ok(html.includes('value="t-pay"'));
-  assert.ok(html.includes('source = &#x27;rulebook&#x27;'));
+  assert.ok(html.includes('Also move threads already run on this rulebook'));
+  assert.ok(!html.includes('source ='), 'no internal SQL in user-facing copy');
   assert.ok(!html.includes('type="submit" disabled=""'));
 
   const noOtherTeamHtml = renderMoveModal({
@@ -173,3 +174,25 @@ test('MoveToTeamModal excludes currentTeamId, explains source=rulebook threads, 
   assert.ok(noOtherTeamHtml.includes('No other active teams available'));
   assert.ok(noOtherTeamHtml.includes('type="submit" disabled=""'));
 });
+
+test('MoveToTeamModal preselects initialTargetTeamId and lists consequences naming both teams', () => {
+  const supportTeam = { id: 't-sup', name: 'Support', slug: 'support', isDefault: false, deleted: false };
+  const html = renderMoveModal({
+    open: true,
+    onClose: () => {},
+    resourceName: 'ana@example.com',
+    resourceLabel: 'member',
+    currentTeamId: 't-default',
+    initialTargetTeamId: 't-sup',
+    teams: [defaultTeam, paymentsTeam, supportTeam],
+    consequences: ({ target, current }) => [`Leaves ${current} for ${target}`],
+    onConfirm: async () => {},
+  });
+  assert.match(html, /<option value="t-sup" selected="">/);
+  assert.ok(html.includes('Leaves Default for Support'));
+});
+
+test('formatTeamError explains a missing invite role', () => {
+  assert.match(formatTeamError(new Error('role is required'), 'fallback'), /role the invited party/i);
+});
+

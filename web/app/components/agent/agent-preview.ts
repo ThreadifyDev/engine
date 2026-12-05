@@ -1,5 +1,4 @@
 import { matchPath } from 'react-router';
-import type { ProfileViewTarget } from '../profiles/view/profile-view';
 import { pages } from '~/routes';
 
 export type AgentContext = { title: string; path: string; detail?: string; resource?: Record<string, string | undefined> };
@@ -10,7 +9,6 @@ export function supportsAgent(pathname: string): boolean {
 export type PreviewTask = 'contract' | 'extraction' | 'investigation';
 export type AgentMessage = {
   id: string;
-  profileViewTarget?: ProfileViewTarget;
   role: 'user' | 'assistant';
   text: string;
   context?: AgentContext;

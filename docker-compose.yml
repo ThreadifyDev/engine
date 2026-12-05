@@ -78,35 +78,6 @@ services:
   #     start_period: 10s
   #     retries: 3
 
-  # Threadify Archiver (Archives events from NATS to PostgreSQL)
-  # th-archiver:
-  #   build:
-  #     context: ./threadify-go
-  #     dockerfile: Dockerfile.archiver
-  #   image: intelligence/th-archiver:latest
-  #   container_name: th-archiver
-  #   volumes:
-  #     - './threadify-go/config:/app/config:ro'
-  #   environment:
-  #     # Config defaults to Docker service names
-  #     # Only override if needed
-  #     POSTGRES_URL: "postgres://td_engine:tdtdtd@threadify_storage:5432/threadify?sslmode=disable"
-  #     NATS_URL: "nats://nats:4222"
-  #   depends_on:
-  #     threadify_storage:
-  #       condition: service_healthy
-  #     nats:
-  #       condition: service_healthy
-  #   networks:
-  #     - threadify-network
-  #   restart: unless-stopped
-  #   healthcheck:
-  #     test: ["CMD", "pgrep", "-x", "archiver"]
-  #     interval: 30s
-  #     timeout: 3s
-  #     start_period: 10s
-  #     retries: 3
-
 volumes:
   threadify-pg16:
     driver: local

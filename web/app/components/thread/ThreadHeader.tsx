@@ -169,7 +169,7 @@ export function ThreadHeader({
               <button
                 type="button"
                 onClick={onEndThread}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-amber-200 px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-amber-300 press"
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-sun px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press"
               >
                 <StopCircle className="h-3.5 w-3.5" />
                 End thread
@@ -179,7 +179,7 @@ export function ThreadHeader({
               <button
                 type="button"
                 onClick={onDeleteThread}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-100 px-3 py-1.5 text-xs font-extrabold text-red-800 shadow-sm transition hover:bg-red-200 press"
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete thread

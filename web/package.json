@@ -13,7 +13,7 @@
     "test:auth": "npm run build && node --test tests/browser-auth.test.mjs",
     "test:routes": "node --test tests/routes.test.mjs",
     "test:agent": "node --test tests/agent.test.mjs tests/agent-status.test.mjs",
-    "test:profile-views": "node --test tests/profile-view.test.mjs tests/profile-view-api.test.mjs"
+    "test:profile-views": "node --test tests/profile-view.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^5.3.0",

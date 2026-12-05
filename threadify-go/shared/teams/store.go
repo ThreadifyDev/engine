@@ -181,16 +181,6 @@ func DefaultID(ctx context.Context, q Querier, companyID string) (string, error)
 	return id, err
 }
 
-// ActiveExists reports whether teamID exists in companyID and is not soft-deleted.
-func ActiveExists(ctx context.Context, q Querier, companyID, teamID string) (bool, error) {
-	var ok bool
-	err := q.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM teams WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL)`,
-		teamID, companyID,
-	).Scan(&ok)
-	return ok, err
-}
-
 // Get resolves a team by ID or slug. When matching by slug and includeDeleted is true,
 // an active team takes precedence over an older soft-deleted team with the same slug.
 func Get(ctx context.Context, q Querier, companyID, idOrSlug string, includeDeleted bool) (*Team, error) {
@@ -484,7 +474,7 @@ func MoveUser(ctx context.Context, pool *pgxpool.Pool, companyID, userID, teamID
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Serialize with BrowserService.ChangeUser / CreateInvitedUser.
+	// Serialize with BrowserService.ChangeUser / CreateInvitedUserWithRoles.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, companyID+":browser-users"); err != nil {
 		return err
 	}

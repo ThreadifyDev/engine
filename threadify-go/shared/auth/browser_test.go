@@ -277,7 +277,7 @@ func TestBrowserManagedMembershipAndExpiry(t *testing.T) {
 	require.NoError(t, err)
 	owner, err := s.Authenticate(ctx, ownerToken)
 	require.NoError(t, err)
-	invited, created, err := s.CreateInvitedUser(ctx, owner, "stranger@example.test", "Stranger", "viewer", "")
+	invited, created, err := s.CreateInvitedUserWithRoles(ctx, owner, "stranger@example.test", "Stranger", []string{"viewer"}, "")
 	require.NoError(t, err)
 	require.True(t, created)
 	require.Equal(t, "invited", invited.Status)

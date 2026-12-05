@@ -88,32 +88,31 @@ func testEngineManagement(t *testing.T, base string, client *http.Client) {
 	request("POST", "/v1/user/profile", map[string]any{"full_name": "Engine Tester", "job_role": "Engineer", "industry": "Technology", "company_size": "small", "use_case": "Support"}, "", 200)
 	request("POST", "/v1/user/profile", map[string]any{"full_name": "Engine Tester", "job_role": "Engineer", "industry": "Technology", "company_size": "medium", "use_case": "Operations"}, "", 200)
 	name := "management_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	profile := map[string]any{"name": name, "type": []string{name + "_id"}, "description": "Engine UI test", "metrics": []any{}}
 	path := "/v1/entity-profile-types/" + name
-	dry := request("PUT", path+"?dry_run=true", profile, "", 200)
-	require.Equal(t, true, dry["dry_run"])
-	created := request("PUT", path, profile, "", 200)
-	require.Equal(t, "created", created["status"])
-	viewID := created["data"].(map[string]any)["id"].(string)
-	viewPath := "/v1/entity-profile-views/" + viewID
+	syncInitial := map[string]any{
+		"compiled": `const { profile } = require("@threadify/profiles"); module.exports = profile(` + `"` + name + `", { name: "` + name + `", description: "Engine UI test", refs: ["` + name + `_id"] });`,
+		"publish":  true,
+	}
+	created := request("POST", "/v1/profiles/sync", syncInitial, "", 201)
+	require.Equal(t, true, created["created"])
+	viewID := created["profile"].(map[string]any)["id"].(string)
 	emptyView := view(viewID, "", 200)
 	require.Nil(t, emptyView["data"].(map[string]any)["definition"])
 	require.Equal(t, true, emptyView["can_manage"])
-	viewDefinition := map[string]any{"schemaVersion": 1, "title": "Customer health", "description": "Live delivery health", "range": "30d", "columns": 2, "blocks": []any{map[string]any{"id": "health", "source": "deliveryHealth", "title": "Health"}}}
-	viewPayload := map[string]any{"expected_revision": 0, "definition": viewDefinition}
-	savedView := request("PUT", viewPath, viewPayload, "", 200)
-	require.EqualValues(t, 1, savedView["data"].(map[string]any)["revision"])
+
+	syncWithView := map[string]any{
+		"compiled": `const { profile, view } = require("@threadify/profiles"); module.exports = profile("` + name + `", { name: "` + name + `", description: "updated through Engine", refs: ["` + name + `_id"], overview: view({ title: "Customer health", description: "Live delivery health", range: "30d", columns: 2, blocks: [{ id: "health", source: "deliveryHealth", title: "Health" }] }) });`,
+		"publish":  true,
+	}
+	updated := request("POST", "/v1/profiles/sync", syncWithView, "", 200)
+	require.Equal(t, false, updated["unchanged"])
 	persistedView := view(viewID, "", 200)
-	require.Equal(t, savedView["data"], persistedView["data"])
-	require.Equal(t, "PROFILE_VIEW_CONFLICT", request("PUT", viewPath, viewPayload, "", 409)["code"])
-	forbiddenPlan := map[string]any{"expected_revision": 1, "definition": viewDefinition, "requests": []any{map[string]any{"operation": "arbitraryQuery"}}}
-	request("PUT", viewPath, forbiddenPlan, "", 400)
-	historyDefinition := map[string]any{"schemaVersion": 1, "title": "History", "description": "", "range": "30d", "columns": 1, "blocks": []any{map[string]any{"id": "history", "source": "history", "title": "History"}}}
-	request("PUT", viewPath, map[string]any{"expected_revision": 1, "definition": historyDefinition}, "", 400)
+	require.NotNil(t, persistedView["data"].(map[string]any)["definition"])
+
 	// A cookie-authenticated write must also carry the session CSRF value.
-	csrfBody, err := json.Marshal(map[string]any{"expected_revision": 1, "definition": viewDefinition})
+	csrfBody, err := json.Marshal(syncWithView)
 	require.NoError(t, err)
-	csrfRequest, err := http.NewRequest("PUT", base+viewPath, bytes.NewReader(csrfBody))
+	csrfRequest, err := http.NewRequest("POST", base+"/v1/profiles/sync", bytes.NewReader(csrfBody))
 	require.NoError(t, err)
 	csrfRequest.Header.Set("Content-Type", "application/json")
 	csrfRequest.Header.Set("Origin", base)
@@ -122,21 +121,19 @@ func testEngineManagement(t *testing.T, base string, client *http.Client) {
 	require.Equal(t, 403, csrfResponse.StatusCode)
 	csrfResponse.Body.Close()
 
-	repeat := request("PUT", path, profile, "", 200)
-	require.Equal(t, "unchanged", repeat["status"])
-	profile["description"] = "updated through Engine"
-	request("PUT", path, profile, "", 200)
+	repeat := request("POST", "/v1/profiles/sync", syncWithView, "", 200)
+	require.Equal(t, true, repeat["unchanged"])
+
 	account := request("POST", "/v1/service-accounts", map[string]any{"name": name, "description": "Test account", "role": "reader"}, "", 201)
 	id := account["service_account"].(map[string]any)["id"].(string)
 	credential := request("POST", "/v1/api-keys", map[string]any{"name": name, "service_account_id": id}, "", 201)
 	key := credential["key"].(string)
 	keyID := credential["api_key"].(map[string]any)["id"].(string)
 	profileTypes(key, 200)
-	request("PUT", path, profile, key, 403)
+	request("POST", "/v1/profiles/sync", syncWithView, key, 403)
 	readerView := view(viewID, key, 200)
 	require.Equal(t, false, readerView["can_manage"])
 	require.Equal(t, persistedView["data"], readerView["data"])
-	request("PUT", viewPath, map[string]any{"expected_revision": 1, "definition": viewDefinition}, key, 403)
 	read(`{ serviceAccounts }`, "serviceAccounts", nil, key, 403)
 	request("POST", "/v1/api-keys", map[string]any{"name": "forbidden"}, key, 403)
 	request("PUT", "/v1/service-accounts/"+id, map[string]any{"name": name, "description": "Disabled", "is_active": false}, "", 200)
@@ -148,5 +145,4 @@ func testEngineManagement(t *testing.T, base string, client *http.Client) {
 	request("DELETE", "/v1/service-accounts/"+id, nil, "", 200)
 	request("DELETE", path, nil, "", 200)
 	view(viewID, "", 404)
-	request("PUT", viewPath, map[string]any{"expected_revision": 1, "definition": viewDefinition}, "", 404)
 }

@@ -971,36 +971,67 @@ func (s *ThreadService) EndThreadByManagement(
 	})
 }
 
-// CancelRunningForDelete notifies connected subscribers and cancels timers for an active
-// thread before PurgeThreadsTx deletes its rows inside the caller's locked transaction.
-func (s *ThreadService) CancelRunningForDelete(ctx context.Context, threadID, deletedBy string) error {
+// RunningDeleteNotice is what PrepareRunningDelete resolves for a running thread that is
+// about to be deleted: the cancellation to send and who should receive it.
+type RunningDeleteNotice struct {
+	threadID     string
+	notification domain.ValidationNotification
+	recipients   []string
+}
+
+// PrepareRunningDelete resolves who should hear that a running thread was cancelled. Call it
+// inside the delete transaction, before PurgeThreadsTx removes the thread_access rows. It only
+// reads thread_access, never `threads`, so it can't block on the caller's FOR UPDATE locks.
+// Nothing is sent and no timer is touched until FinishRunningDelete runs after the commit.
+func (s *ThreadService) PrepareRunningDelete(ctx context.Context, threadID, deletedBy string) *RunningDeleteNotice {
 	reason := "deleted"
 	if deletedBy != "" {
 		reason = "deleted by " + deletedBy
 	}
-	now := time.Now().UTC()
-	if s.notificationService != nil {
-		// Dispatch synchronously while thread_access rows still exist before PurgeThreadsTx cascades them,
-		// without touching `threads` outside the caller's FOR UPDATE transaction.
-		if s.notificationService.natsPublisher != nil && s.notificationService.threadAccessService != nil {
-			s.notificationService.publishToAuthorizedMembers(ctx, domain.ValidationNotification{
-				ThreadID:         threadID,
-				StepName:         "global",
-				OwnerID:          deletedBy,
-				Timestamp:        now,
-				StepStatus:       ThreadStatusCancelled,
-				Status:           "none",
-				Severity:         "info",
-				Message:          "Thread cancelled: " + reason,
-				Source:           domain.NotificationSourceStep,
-				NotificationType: domain.NotificationTypeStepCancelled,
-			})
-		}
-		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
-		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread deleted")
-		cancelTimer()
+	notice := &RunningDeleteNotice{
+		threadID: threadID,
+		notification: domain.ValidationNotification{
+			ThreadID:         threadID,
+			StepName:         "global",
+			OwnerID:          deletedBy,
+			Timestamp:        time.Now().UTC(),
+			StepStatus:       ThreadStatusCancelled,
+			Status:           "none",
+			Severity:         "info",
+			Message:          "Thread cancelled: " + reason,
+			Source:           domain.NotificationSourceStep,
+			NotificationType: domain.NotificationTypeStepCancelled,
+		},
 	}
-	return nil
+	if s.notificationService != nil {
+		notice.recipients = s.notificationService.recipientsFor(ctx, notice.notification)
+	}
+	return notice
+}
+
+// FinishRunningDelete sends the prepared cancellations and cancels the threads' timers. Call it
+// only after the delete has committed, so a failed delete never leaves an active thread whose
+// members were told it was cancelled. Notices run in parallel under one shared deadline, so a
+// slow broker adds at most that deadline to the request rather than one timeout per thread.
+func (s *ThreadService) FinishRunningDelete(notices []*RunningDeleteNotice) {
+	if s.notificationService == nil || len(notices) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, notice := range notices {
+		if notice == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(n *RunningDeleteNotice) {
+			defer wg.Done()
+			s.notificationService.publishToRecipients(ctx, n.notification, n.recipients)
+			s.notificationService.CancelThreadAfterRules(ctx, n.threadID, "thread deleted")
+		}(notice)
+	}
+	wg.Wait()
 }
 
 // EvictThreadState clears in-memory caches, mirrors, and SSE listeners after a thread is deleted.

@@ -373,6 +373,54 @@ func (r *teamResolver) teamProfileTypes(ctx context.Context, obj *generated.Team
 	return out, rows.Err()
 }
 
+// viewerCanInvite mirrors the checks of POST /v1/threads/:id/invites for a
+// signed-in person, so the dashboard only offers invites that will succeed.
+func (r *threadResolver) viewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error) {
+	if obj == nil || obj.ID == "" || obj.Status != domain.ThreadStatusActive {
+		return false, nil
+	}
+	if err := r.requirePermission(ctx, "thread.write"); err != nil {
+		return false, nil
+	}
+	pool := r.dbPool()
+	if !callerIsPerson(ctx, pool) {
+		return false, nil
+	}
+	if sharedauth.CallerSeesAllTeams(ctx) {
+		return true, nil
+	}
+	if pool == nil {
+		return false, nil
+	}
+	return teams.ThreadHasWriteTeam(ctx, pool, obj.ID, sharedauth.CallerTeamID(ctx))
+}
+
+// callerIsPerson reports whether the caller is a person rather than a service
+// account, using the same signals as the invite REST handler.
+func callerIsPerson(ctx context.Context, pool *pgxpool.Pool) bool {
+	if claims, ok := ctx.Value(sharedauth.CtxClaims).(*sharedauth.TokenClaims); ok && claims != nil {
+		switch claims.PrincipalType {
+		case "user":
+			return true
+		case "service_account":
+			return false
+		}
+	}
+	if session, _ := ctx.Value(sharedauth.CtxSessionAuth).(bool); session {
+		return true
+	}
+	userID, _ := ctx.Value(sharedauth.CtxUserID).(string)
+	companyID, _ := ctx.Value(sharedauth.CtxCompanyID).(string)
+	if userID == "" || companyID == "" || pool == nil {
+		return false
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND company_id = $2)`, userID, companyID).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
 func (r *threadResolver) threadTeams(ctx context.Context, obj *domain.Thread) ([]*generated.TeamRef, error) {
 	if obj == nil || obj.ID == "" {
 		return []*generated.TeamRef{}, nil

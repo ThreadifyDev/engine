@@ -34,7 +34,6 @@ test('deep links preserve thread, contract version and decoded entity identifier
     ['/u/rulebooks/order-flow/compare?from=1&to=3', '/u/rulebooks/:id/compare', {id: 'order-flow'}],
     ['/u/connectors?tab=browser', '/u/connectors', {}],
     ['/u/profiles/E2E%20Customers/customer_123?tab=delivery-health', '/u/profiles/:type/:refKey', {type: 'E2E Customers', refKey: 'customer_123'}],
-    ['/u/profile-views/Customer%20Accounts?ref=ACME%2F42', '/u/profile-views/:type', {type: 'Customer Accounts'}],
     ['/u/settings?tab=engine', '/u/settings', {}],
     ['/u/settings?tab=api-keys', '/u/settings', {}],
     ['/u/account', '/u/account', {}],
@@ -46,6 +45,7 @@ test('deep links preserve thread, contract version and decoded entity identifier
   }
   assert.equal(matchRoutes(pages, '/u/unknown'), null);
   assert.equal(matchRoutes(pages, '/u/api-keys'), null);
+  assert.equal(matchRoutes(pages, '/u/profile-views/Customer%20Accounts'), null);
 });
 
 test('the four primary areas replace contracts, team and developer pages', () => {

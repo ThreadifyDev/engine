@@ -31,7 +31,6 @@ function sanitizeErrorMessage(raw: string): string {
   return raw;
 }
 
-export class ProfileViewConflictError extends Error {}
 export interface ProfileViewResponse {
   data: { profile_type_id: string; definition: ProfileView | null; requests: unknown[]; revision: number; updated_at: string | null; updated_by: string };
   can_manage: boolean;
@@ -210,8 +209,6 @@ class ApiClient {
     if (!response.ok) {
       // Prefer 'message' field for user-friendly errors, fallback to 'error' field
       let errorMessage = sanitizeErrorMessage(data.message || data.error || 'An error occurred');
-
-      if (response.status === 409 && data.code === 'PROFILE_VIEW_CONFLICT') throw new ProfileViewConflictError(errorMessage);
 
       // Cleanup internal billing error prefixes
       if (typeof errorMessage === 'string' && errorMessage.startsWith('payment required: insufficient credits: {')) {
@@ -587,23 +584,9 @@ class ApiClient {
     return graphqlClient.readDocument('query EntityProfileView($typeId: ID!) { entityProfileView(typeId: $typeId) }', 'entityProfileView', { typeId });
   }
 
-  saveProfileView(typeId: string, definition: ProfileView, expectedRevision: number): Promise<ProfileViewResponse> {
-    return this.request(`/entity-profile-views/${encodeURIComponent(typeId)}`, {
-      method: 'PUT', body: JSON.stringify({ definition, expected_revision: expectedRevision }),
-    });
-  }
-
   // --- Entity Profile Management ---
   async listEntityProfileTypes(): Promise<any> {
     return graphqlClient.readDocument('query EntityProfileTypeDefinitions { entityProfileTypeDefinitions }', 'entityProfileTypeDefinitions');
-  }
-
-  async applyEntityProfileType(slug: string, data: EntityProfileTypeDeclaration, dryRun = false): Promise<ApplyEntityProfileTypeResponse> {
-    const suffix = dryRun ? '?dry_run=true' : '';
-    return this.request(`/entity-profile-types/${encodeURIComponent(slug)}${suffix}`, {
-      method: 'PUT',
-      body: JSON.stringify(data)
-    });
   }
 
   async archiveEntityProfileType(slug: string): Promise<any> {
@@ -656,13 +639,6 @@ class ApiClient {
       body: JSON.stringify(data),
     });
   }
-
-  async listMetricsTemplates(): Promise<{ data: MetricsTemplateResponse[] }> {
-    return graphqlClient.readDocument('query MetricsTemplates { metricsTemplates }', 'metricsTemplates');
-  }
-
-
-
 }
 
 export interface CustomMetricFilter {
@@ -690,14 +666,6 @@ export interface EntityTypeMetric {
   custom_definition?: CustomMetricDefinition;
 }
 
-export interface EntityProfileTypeDeclaration {
-  name: string;
-  type: string[];
-  description?: string;
-  team_id?: string;
-  metrics: EntityTypeMetric[];
-}
-
 export interface TeamRecord {
   id: string;
   company_id: string;
@@ -718,22 +686,6 @@ export interface ThreadInviteResponse {
   message: string;
 }
 
-export interface ApplyEntityProfileTypeResponse {
-  status: 'created' | 'updated' | 'unchanged';
-  dry_run: boolean;
-  config_hash: string;
-  data: EntityProfileType;
-  changes: {
-    name_changed: boolean;
-    description_changed: boolean;
-    types_changed: boolean;
-    metrics_added: string[];
-    metrics_updated: string[];
-    metrics_removed: string[];
-  };
-  backfill: { supported: boolean; applied: boolean };
-}
-
 export interface EntityProfileType {
   id: string;
   company_id: string;
@@ -746,19 +698,6 @@ export interface EntityProfileType {
   created_at: string;
   updated_at: string;
   metrics?: EntityTypeMetric[];
-}
-
-export interface ParameterDefinition {
-  name: string;
-  type: string;
-  values?: string[];
-  description?: string;
-}
-
-export interface MetricsTemplateResponse {
-  id: string;
-  metrics_name: string;
-  parameter_definitions: ParameterDefinition[];
 }
 
 export interface EntityProfileMetrics {

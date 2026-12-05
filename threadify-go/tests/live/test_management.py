@@ -44,25 +44,25 @@ class ManagementLifecycle(unittest.TestCase):
     def test_profile_type_lifecycle(self):
         name = 'Lifecycle ' + uuid.uuid4().hex[:12]
         slug = name.lower().replace(' ', '_')
-        path = '/api/entity-profile-types/' + slug
-        declaration = {'name': name, 'type': [slug], 'metrics': []}
-        planned = self.request('PUT', path + '?dry_run=true', declaration)
-        self.assertTrue(planned['dry_run'])
-        self.assertNotIn(slug, [x['slug'] for x in self.request('GET', '/api/entity-profile-types')['data'] or []])
-        created = self.request('PUT', path, declaration)['data']
+        compiled = (
+            'const { profile } = require("@threadify/profiles"); '
+            f'module.exports = profile({json.dumps(slug)}, {{ name: {json.dumps(name)}, refs: [{json.dumps(slug)}] }});'
+        )
+        created = self.request('POST', '/v1/profiles/sync', {'compiled': compiled, 'publish': True}, status=201, engine=True)['profile']
         try:
             self.assertEqual(created.get('description', ''), '')
             listed = self.request('GET', '/api/entity-profile-types')['data']
             self.assertIn(created['id'], [x['id'] for x in listed])
-            declaration['description'] = 'Updated by the non-billing lifecycle test'
-            updated = self.request('PUT', path, declaration)['data']
+            updated_desc = 'Updated by the non-billing lifecycle test'
+            updated_compiled = (
+                'const { profile } = require("@threadify/profiles"); '
+                f'module.exports = profile({json.dumps(slug)}, {{ name: {json.dumps(name)}, description: {json.dumps(updated_desc)}, refs: [{json.dumps(slug)}] }});'
+            )
+            updated = self.request('POST', '/v1/profiles/sync', {'compiled': updated_compiled, 'publish': True}, status=200, engine=True)['profile']
             self.assertEqual(updated['id'], created['id'])
-            self.assertEqual(updated['description'], declaration['description'])
-            renamed = self.request('POST', path + '/rename', {'name': name + ' Renamed'})['data']
-            path = '/api/entity-profile-types/' + renamed['slug']
-            self.assertEqual(renamed['id'], created['id'])
+            self.assertEqual(updated['description'], updated_desc)
         finally:
-            self.request('DELETE', path)
+            self.request('DELETE', '/v1/entity-profile-types/' + slug, engine=True)
         self.assertNotIn(created['id'], [x['id'] for x in self.request('GET', '/api/entity-profile-types')['data'] or []])
 
     def test_service_account_lifecycle(self):

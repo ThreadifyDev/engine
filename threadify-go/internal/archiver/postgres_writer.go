@@ -629,7 +629,7 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
     WITH matched_types AS (
         SELECT id AS type_id, company_id, team_id, type
         FROM entity_profile_type
-        WHERE archived_at IS NULL
+        WHERE archived_at IS NULL AND COALESCE(status, 'live') = 'live'
     ),
     candidates AS (
         SELECT DISTINCT ON (t.company_id, mt.type_id, v.ref_value)

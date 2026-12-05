@@ -1,8 +1,8 @@
 .PHONY: help install generate-graphql \
-	build build-archiver \
+	build \
 	build-image build-docs \
-	run run-archiver run-docker \
-	push publish-engine push-archiver publish-archiver \
+	run run-docker \
+	push publish-engine \
 	push-docs \
 	test-engine-integration test-engine-coverage \
 	test-archiver test-archiver-coverage \
@@ -17,7 +17,6 @@ VERSION := $(shell git describe --tags --always --match "v*" 2>/dev/null || git 
 DOCKER_NAMESPACE ?= intelijence
 DOCKER_PLATFORMS ?= linux/amd64,linux/arm64
 ENGINE_IMAGE ?= $(DOCKER_NAMESPACE)/th-engine
-ARCHIVER_IMAGE ?= $(DOCKER_NAMESPACE)/th-archiver
 
 define publish-multiarch
 	docker buildx build --platform $(DOCKER_PLATFORMS) -f $(1) \
@@ -58,19 +57,9 @@ build: ## Build the combined Threadify binary (engine, broker, persistence)
 	GOMAXPROCS=$(BUILD_PROCS) CGO_ENABLED=0 $(GO) build -p $(BUILD_JOBS) -trimpath -ldflags="-s -w" -o bin/threadify ./cmd/server
 	@echo "✓ Binary created at bin/threadify"
 
-build-archiver-binary: ## Build the archiver binary
-	@echo "Building archiver..."
-	@mkdir -p bin
-	$(GO) build -o bin/archiver cmd/archiver/main.go
-	@echo "✓ Binary created at bin/archiver"
-
 run: build ## Build and run the server
 	@lsof -ti:8081 | xargs kill -9 2>/dev/null || true
 	./bin/threadify
-
-run-archiver: build-archiver-binary ## Build and run the archiver
-	@lsof -ti:8082 | xargs kill -9 2>/dev/null || true
-	./bin/archiver --config=config/config.yaml
 
 test-engine-integration: ## Run engine integration tests
 	@echo "Running engine integration tests..."
@@ -165,9 +154,6 @@ dev: docker-up ## Start dev environment and run server
 build-image: ## Build engine Docker image
 	docker build -t $(ENGINE_IMAGE):$(VERSION) .
 
-build-archiver: ## Build archiver Docker image
-	docker build -f Dockerfile.archiver -t $(ARCHIVER_IMAGE):$(VERSION) .
-
 build-docs: ## Build Documentation Docker image
 	cd ../documentation && docker build -t intelijence/th-docs:$(VERSION) .
 
@@ -176,12 +162,6 @@ push: ## Push engine Docker image
 
 publish-engine: ## Build and push multi-architecture engine images
 	$(call publish-multiarch,Dockerfile,$(ENGINE_IMAGE),.)
-
-push-archiver: ## Push archiver Docker image
-	docker push $(ARCHIVER_IMAGE):$(VERSION)
-
-publish-archiver: ## Build and push multi-architecture archiver images
-	$(call publish-multiarch,Dockerfile.archiver,$(ARCHIVER_IMAGE),.)
 
 push-docs: ## Push Documentation Docker image
 	docker push intelijence/th-docs:$(VERSION)

@@ -176,10 +176,15 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 				metricDisplayName = metricConfig.TemplateID
 			}
 
-			// Build param suffix from parameters and custom filter values
+			// Build param suffix from parameters and custom filter values.
+			// Code-defined QueryAST metrics (template IDs prefixed with "code_") bind
+			// compiler-generated @p1/@p2/... literals; omit those internal params so
+			// metric display names stay clean.
 			var paramStrs []string
-			for k, v := range params {
-				paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
+			if !strings.HasPrefix(metricConfig.TemplateID, "code_") {
+				for k, v := range params {
+					paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
+				}
 			}
 
 			var filterKey string
@@ -1360,6 +1365,31 @@ func (r *queryResolver) RulesSdk(ctx context.Context) (*generated.RulesSdk, erro
 	return r.rulesSdkTypes(ctx)
 }
 
+// ProfilesSdk is the resolver for the profilesSdk field.
+func (r *queryResolver) ProfilesSdk(ctx context.Context) (*generated.ProfilesSdk, error) {
+	return r.profilesSdkTypes(ctx)
+}
+
+// ProfileDefinitions is the resolver for the profileDefinitions field.
+func (r *queryResolver) ProfileDefinitions(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.ProfileDefinitionList, error) {
+	return r.profileDefinitionList(ctx, search, team, limit, offset)
+}
+
+// ProfileDefinition is the resolver for the profileDefinition field.
+func (r *queryResolver) ProfileDefinition(ctx context.Context, slug string, version *int, status *string) (*generated.ProfileDefinitionWithVersion, error) {
+	return r.profileDefinitionOne(ctx, slug, version, status)
+}
+
+// ProfileVersions is the resolver for the profileVersions field.
+func (r *queryResolver) ProfileVersions(ctx context.Context, slug string) (*generated.ProfileDefinitionWithVersions, error) {
+	return r.profileAllVersions(ctx, slug)
+}
+
+// ProfileTest is the resolver for the profileTest field.
+func (r *queryResolver) ProfileTest(ctx context.Context, input generated.ProfileTestInput) (*generated.ProfileBacktest, error) {
+	return r.profileBacktest(ctx, input)
+}
+
 // RulebookResults is the resolver for the rulebookResults field.
 func (r *queryResolver) RulebookResults(ctx context.Context, name string, version *int, days *int) (*generated.RulebookResults, error) {
 	return r.rulebookResults(ctx, name, version, days)
@@ -1423,14 +1453,6 @@ func (r *queryResolver) ContractViolations(ctx context.Context, contractName *st
 	}
 
 	return notifications, nil
-}
-
-// HiddenImporters is the resolver for the hiddenImporters field.
-func (r *rulebookReachResolver) HiddenImporters(ctx context.Context, obj *domain.RulebookReach) (int, error) {
-	if obj == nil {
-		return 0, nil
-	}
-	return obj.HiddenImporters, nil
 }
 
 // Error is the resolver for the error field on StepHistory.
@@ -1895,6 +1917,11 @@ func (r *threadResolver) Teams(ctx context.Context, obj *domain.Thread) ([]*gene
 	return r.threadTeams(ctx, obj)
 }
 
+// ViewerCanInvite is the resolver for the viewerCanInvite field.
+func (r *threadResolver) ViewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error) {
+	return r.viewerCanInvite(ctx, obj)
+}
+
 // HashChainVerified is the resolver for the hashChainVerified field.
 func (r *threadResolver) HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error) {
 	// Only compute when explicitly requested in GraphQL query
@@ -1964,9 +1991,6 @@ func (r *Resolver) NotificationConfig() generated.NotificationConfigResolver {
 // Query returns generated.QueryResolver implementation.
 func (r *Resolver) Query() generated.QueryResolver { return &queryResolver{r} }
 
-// RulebookReach returns generated.RulebookReachResolver implementation.
-func (r *Resolver) RulebookReach() generated.RulebookReachResolver { return &rulebookReachResolver{r} }
-
 // StepHistory returns generated.StepHistoryResolver implementation.
 func (r *Resolver) StepHistory() generated.StepHistoryResolver { return &stepHistoryResolver{r} }
 
@@ -1999,7 +2023,6 @@ type hashChainStatusResolver struct{ *Resolver }
 type mutationResolver struct{ *Resolver }
 type notificationConfigResolver struct{ *Resolver }
 type queryResolver struct{ *Resolver }
-type rulebookReachResolver struct{ *Resolver }
 type stepHistoryResolver struct{ *Resolver }
 type stepStateInfoResolver struct{ *Resolver }
 type subStepResolver struct{ *Resolver }

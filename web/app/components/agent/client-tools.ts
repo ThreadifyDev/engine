@@ -27,7 +27,6 @@ export function navigationPath(args: Record<string, unknown>): string {
   const page = typeof args.page === 'string' ? args.page : '';
   if (Object.hasOwn(routes, page)) return routes[page];
   if ((page === 'thread' || page === 'contract') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
-  if (page === 'profile_designer' && typeof args.profile_type === 'string' && args.profile_type.trim() && args.profile_type.length <= 500 && !['.', '..'].includes(args.profile_type)) return `/u/profile-views/${encodeURIComponent(args.profile_type)}`;
   if (page === 'entity_profile' && typeof args.profile_type === 'string' && typeof args.ref_key === 'string'
     && args.profile_type.trim() && args.ref_key.trim() && args.profile_type.length <= 500 && args.ref_key.length <= 500
     && !['.', '..'].includes(args.profile_type) && !['.', '..'].includes(args.ref_key)) {
@@ -43,7 +42,6 @@ const pagePermissions: Record<string, string> = {
   contract: 'contract.read.*',
   profiles: 'entity_profile_type.read',
   entity_profile: 'entity_profile_type.read',
-  profile_designer: 'entity_profile_type.update',
   trace_settings: 'ingestion_rules.read',
 };
 

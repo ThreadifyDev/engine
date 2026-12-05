@@ -16,6 +16,7 @@ import {
 import Alert from '~/components/Alert';
 import { usePermissions } from '~/components/SessionProvider';
 import { TeamSelect } from '~/components/TeamSelect';
+import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 import { useTeams } from '~/hooks/useTeams';
 import { api } from '~/lib/api';
 import type { TeamInfo } from '~/lib/graphql';
@@ -52,6 +53,7 @@ export function TeamsTab() {
   // Delete modal
   const [deletingTeam, setDeletingTeam] = useState<TeamInfo | null>(null);
   const [moveTo, setMoveTo] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
@@ -73,7 +75,13 @@ export function TeamsTab() {
     setDeletingTeam(team);
     setMoveTo(preferred);
     setDeleteError('');
+    setDeleteConfirmText('');
   };
+
+  useDialogDismiss(showCreateModal, () => setShowCreateModal(false), creating);
+  useDialogDismiss(Boolean(editingTeam), () => setEditingTeam(null), savingEdit);
+  useDialogDismiss(Boolean(deletingTeam), () => setDeletingTeam(null), deleting);
+  const deleteConfirmed = Boolean(deletingTeam) && deleteConfirmText.trim() === deletingTeam?.name.trim();
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
@@ -134,7 +142,7 @@ export function TeamsTab() {
 
   async function handleDelete(event: FormEvent) {
     event.preventDefault();
-    if (!deletingTeam || !moveTo) return;
+    if (!deletingTeam || !moveTo || !deleteConfirmed) return;
     setDeleting(true);
     setDeleteError('');
     setNotice('');
@@ -149,8 +157,6 @@ export function TeamsTab() {
         queryClient.invalidateQueries({ queryKey: ['contract'] }),
         queryClient.invalidateQueries({ queryKey: ['contracts'] }),
         queryClient.invalidateQueries({ queryKey: ['rulebook'] }),
-        queryClient.invalidateQueries({ queryKey: ['users'] }),
-        queryClient.invalidateQueries({ queryKey: ['engineUsers'] }),
         queryClient.invalidateQueries({ queryKey: ['auth-session'] }),
       ]);
       if (expandedId === deletedId) setExpandedId(null);
@@ -168,14 +174,14 @@ export function TeamsTab() {
     <>
       <div className="space-y-5">
         {(pageError || loadError) && (
-          <p role="alert" className="rounded-xl border-2 border-ink bg-red-50 px-4 py-3 text-sm text-red-800">
-            {pageError || formatTeamError(loadError, 'Could not load teams.')}
-          </p>
+          <div role="alert">
+            <Alert type="error" message={pageError || formatTeamError(loadError, 'Could not load teams.')} />
+          </div>
         )}
         {notice && (
-          <p role="status" className="rounded-xl border-2 border-ink bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-            {notice}
-          </p>
+          <div role="status">
+            <Alert type="success" message={notice} />
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -249,7 +255,7 @@ export function TeamsTab() {
                             {team.slug}
                           </code>
                           {team.isDefault && (
-                            <span className="inline-flex items-center rounded-full border-2 border-ink bg-mint/40 px-2.5 py-0.5 text-xs font-extrabold text-ink">
+                            <span className="inline-flex items-center rounded-full bg-sun px-2.5 py-0.5 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">
                               Default
                             </span>
                           )}
@@ -258,19 +264,19 @@ export function TeamsTab() {
                           <span className="mt-1 block text-sm text-stone-600">{team.description}</span>
                         )}
                         <span className="mt-2.5 flex flex-wrap items-center gap-2 text-xs font-medium text-stone-600">
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/25 bg-stone-50 px-2.5 py-0.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-cream px-2.5 py-0.5 ring-2 ring-inset ring-ink">
                             <Users className="h-3.5 w-3.5 text-stone-500" />
                             {members.length} {members.length === 1 ? 'member' : 'members'}
                           </span>
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/25 bg-stone-50 px-2.5 py-0.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-cream px-2.5 py-0.5 ring-2 ring-inset ring-ink">
                             <Bot className="h-3.5 w-3.5 text-stone-500" />
                             {serviceAccounts.length} {serviceAccounts.length === 1 ? 'service account' : 'service accounts'}
                           </span>
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/25 bg-stone-50 px-2.5 py-0.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-cream px-2.5 py-0.5 ring-2 ring-inset ring-ink">
                             <BookOpen className="h-3.5 w-3.5 text-stone-500" />
                             {rulebooks.length} {rulebooks.length === 1 ? 'rulebook' : 'rulebooks'}
                           </span>
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/25 bg-stone-50 px-2.5 py-0.5">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-cream px-2.5 py-0.5 ring-2 ring-inset ring-ink">
                             <Fingerprint className="h-3.5 w-3.5 text-stone-500" />
                             {profileTypes.length} {profileTypes.length === 1 ? 'profile type' : 'profile types'}
                           </span>
@@ -294,7 +300,7 @@ export function TeamsTab() {
                           <button
                             type="button"
                             onClick={() => openDeleteModal(team)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-red-700 transition hover:bg-red-50 shadow-sm press"
+                            className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink transition hover:bg-stone-50 shadow-sm press"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             Delete
@@ -444,6 +450,7 @@ export function TeamsTab() {
           aria-modal="true"
           aria-label="Create team"
           className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+          onClick={event => { if (event.target === event.currentTarget && !creating) setShowCreateModal(false); }}
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-start justify-between gap-4">
@@ -463,9 +470,9 @@ export function TeamsTab() {
             </div>
             <form onSubmit={handleCreate} className="space-y-4">
               {createError && (
-                <p role="alert" className="rounded-xl border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-800">
-                  {createError}
-                </p>
+                <div role="alert">
+                  <Alert type="error" message={createError} />
+                </div>
               )}
               <label className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
                 Name <span className="text-red-600">*</span>
@@ -521,6 +528,7 @@ export function TeamsTab() {
           aria-modal="true"
           aria-label={`Edit team ${editingTeam.name}`}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+          onClick={event => { if (event.target === event.currentTarget && !savingEdit) setEditingTeam(null); }}
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-start justify-between gap-4">
@@ -542,9 +550,9 @@ export function TeamsTab() {
             </div>
             <form onSubmit={handleEdit} className="space-y-4">
               {editError && (
-                <p role="alert" className="rounded-xl border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-800">
-                  {editError}
-                </p>
+                <div role="alert">
+                  <Alert type="error" message={editError} />
+                </div>
               )}
               <label className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
                 Name <span className="text-red-600">*</span>
@@ -599,6 +607,7 @@ export function TeamsTab() {
           aria-modal="true"
           aria-label={`Delete team ${deletingTeam.name}`}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+          onClick={event => { if (event.target === event.currentTarget && !deleting) setDeletingTeam(null); }}
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-start justify-between gap-4">
@@ -622,9 +631,9 @@ export function TeamsTab() {
             </div>
             <form onSubmit={handleDelete} className="space-y-4">
               {deleteError && (
-                <p role="alert" className="rounded-xl border-2 border-ink bg-red-50 px-3 py-2 text-sm text-red-800">
-                  {deleteError}
-                </p>
+                <div role="alert">
+                  <Alert type="error" message={deleteError} />
+                </div>
               )}
 
               <Alert
@@ -652,6 +661,38 @@ export function TeamsTab() {
                 />
               </div>
 
+              {(() => {
+                const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+                const moving = [
+                  plural(deletingTeam.members?.length ?? 0, 'person', 'people'),
+                  plural(deletingTeam.serviceAccounts?.length ?? 0, 'service account', 'service accounts'),
+                  plural(deletingTeam.rulebooks?.length ?? 0, 'rulebook', 'rulebooks'),
+                  plural(deletingTeam.profileTypes?.length ?? 0, 'profile type', 'profile types'),
+                ];
+                const targetName = activeTeams.find(t => t.id === moveTo)?.name ?? 'the selected team';
+                return (
+                  <p className="text-sm text-stone-700">
+                    Moving to <span className="font-semibold text-ink">{targetName}</span>: {moving.join(', ')}.
+                  </p>
+                );
+              })()}
+
+              <div>
+                <label htmlFor="delete-team-confirm" className="block text-xs font-semibold uppercase tracking-wide text-stone-600">
+                  Type <span className="font-mono normal-case text-ink">{deletingTeam.name}</span> to confirm
+                </label>
+                <input
+                  id="delete-team-confirm"
+                  type="text"
+                  autoComplete="off"
+                  value={deleteConfirmText}
+                  onChange={event => setDeleteConfirmText(event.target.value)}
+                  disabled={deleting}
+                  className={fieldClass}
+                />
+                <p className="mt-1.5 text-xs text-stone-500">Deleting a team can&apos;t be undone.</p>
+              </div>
+
               <div className="flex justify-end gap-3 border-t border-stone-100 pt-4">
                 <button
                   type="button"
@@ -663,8 +704,8 @@ export function TeamsTab() {
                 </button>
                 <button
                   type="submit"
-                  disabled={deleting || !moveTo || moveTo === deletingTeam.id}
-                  className="rounded-lg border-[2.5px] border-ink bg-red-600 px-4 py-2 text-sm font-extrabold text-white shadow-sm hover:bg-red-700 disabled:opacity-50 press"
+                  disabled={deleting || !moveTo || moveTo === deletingTeam.id || !deleteConfirmed}
+                  className="rounded-lg border-[2.5px] border-ink bg-coral px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:opacity-50 press"
                 >
                   {deleting ? 'Deleting…' : 'Delete team'}
                 </button>

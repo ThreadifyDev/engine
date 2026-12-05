@@ -168,31 +168,37 @@ func PurgeThreadsTx(ctx context.Context, tx pgx.Tx, companyID string, ids []stri
 	}
 
 	var result PurgeResult
-	profileRows, err := tx.Query(ctx, `
-		SELECT DISTINCT ep.id
-		FROM thread_refs tr
-		JOIN entity_profile_type ept ON ept.company_id = $2 AND tr.ref_key = ANY(ept.type)
-		JOIN thread_teams tt ON tt.thread_id = tr.thread_id AND tt.team_id = ept.team_id
-		JOIN entity_profile ep ON ep.company_id = $2 AND ep.entity_profile_type_id = ept.id AND ep.ref_key = tr.ref_value
-		WHERE tr.thread_id = ANY($1::text[])`,
-		ids, companyID,
-	)
-	if err != nil {
-		return result, fmt.Errorf("lookup affected entity profiles: %w", err)
-	}
-	for profileRows.Next() {
-		var pid string
-		if scanErr := profileRows.Scan(&pid); scanErr != nil {
-			profileRows.Close()
-			return result, scanErr
+	var err error
+	// Only a manual delete prunes entity profiles left with no threads, so only it needs to know
+	// which profiles the deleted threads touched. Retention keeps profiles: it runs unattended,
+	// and a profile can carry a name someone gave it by hand.
+	if opts.PruneOrphanedProfiles {
+		profileRows, queryErr := tx.Query(ctx, `
+			SELECT DISTINCT ep.id
+			FROM thread_refs tr
+			JOIN entity_profile_type ept ON ept.company_id = $2 AND tr.ref_key = ANY(ept.type)
+			JOIN thread_teams tt ON tt.thread_id = tr.thread_id AND tt.team_id = ept.team_id
+			JOIN entity_profile ep ON ep.company_id = $2 AND ep.entity_profile_type_id = ept.id AND ep.ref_key = tr.ref_value
+			WHERE tr.thread_id = ANY($1::text[])`,
+			ids, companyID,
+		)
+		if queryErr != nil {
+			return result, fmt.Errorf("lookup affected entity profiles: %w", queryErr)
 		}
-		result.AffectedProfileIDs = append(result.AffectedProfileIDs, pid)
-	}
-	if err := profileRows.Err(); err != nil {
+		for profileRows.Next() {
+			var pid string
+			if scanErr := profileRows.Scan(&pid); scanErr != nil {
+				profileRows.Close()
+				return result, scanErr
+			}
+			result.AffectedProfileIDs = append(result.AffectedProfileIDs, pid)
+		}
+		if rowsErr := profileRows.Err(); rowsErr != nil {
+			profileRows.Close()
+			return result, rowsErr
+		}
 		profileRows.Close()
-		return result, err
 	}
-	profileRows.Close()
 
 	wasRunning := make([]bool, len(ids))
 	for i, id := range ids {

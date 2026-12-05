@@ -23,7 +23,6 @@ export const pages: Page[] = [
   { path: '/u/contracts/:id', title: 'Rulebook', component: lazy(() => import('./routes/u.contracts_.$id')) },
   { path: '/u/contracts/:id/versions/:version', title: 'Rulebook Version', component: lazy(() => import('./routes/u.contracts_.$id_.versions.$version')) },
   { path: '/u/connectors', title: 'Connectors', component: lazy(() => import('./routes/u.connectors')) },
-  { path: '/u/profile-views/:type', title: params => `${params.type} · Profile configuration`, component: lazy(() => import('./routes/u.profile-views_.$type')) },
   { path: '/u/profiles', title: 'Entity Profiles', component: lazy(() => import('./routes/u.profiles')) },
   { path: '/u/profiles/:type', title: params => `${params.type} · Entity Profiles`, component: lazy(() => import('./routes/u.profiles_.$type')) },
   { path: '/u/profiles/:type/:refKey', title: params => `Profile ${params.refKey}`, component: lazy(() => import('./routes/u.profiles_.$type_.$refKey')) },

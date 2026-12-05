@@ -8,7 +8,7 @@ const { harnest, agentInput, connectedPageContext, pageContextForAgent, executeF
 const call = (name, args = {}, id = 'client-1') => ({ id, callId: 'call-1', name, arguments: args });
 
 test('navigation only targets supported local pages and encodes entity identifiers', () => {
-  for (const page of ['https://evil.test', '//evil.test', 'constructor', '__proto__']) assert.throws(() => navigationPath({ page }));
+  for (const page of ['https://evil.test', '//evil.test', 'constructor', '__proto__', 'profile_designer']) assert.throws(() => navigationPath({ page, profile_type: 'Customer' }));
   assert.throws(() => navigationPath({ page: 'contract', id: '../settings' }));
   assert.equal(navigationPath({ page: 'entity_profile', profile_type: 'Customer', ref_key: 'ACME/42' }), '/u/profiles/Customer/ACME%2F42');
 });
@@ -34,7 +34,7 @@ test('connected Engine page context reads saved settings and rejects a route cha
   const draft = { source: '', revision: 0, open: false };
   let reads = 0;
   const read = async () => { reads++; return { public_url: 'https://engine.example.test', config_public_url: '', source: 'ui' }; };
-  const result = await connectedPageContext(context, true, draft, undefined, read, () => true);
+  const result = await connectedPageContext(context, true, draft, read, () => true);
   assert.deepEqual(result.connectedPageData, {
     kind: 'engine_settings', read_from: 'engine_settings_api', public_url: 'https://engine.example.test',
     config_public_url: '', source: 'ui', unsaved_form_values_included: false,
@@ -42,14 +42,14 @@ test('connected Engine page context reads saved settings and rejects a route cha
   assert.equal(result.contractDraft, undefined);
   assert.equal(reads, 1);
   const toolResult = await executeFrontendTool(call('get_page_context'), {
-    getContext: () => connectedPageContext(context, true, draft, undefined, read, () => true),
+    getContext: () => connectedPageContext(context, true, draft, read, () => true),
   }, new AbortController().signal);
   assert.equal(toolResult.context.connectedPageData.public_url, 'https://engine.example.test');
-  assert.equal((await connectedPageContext(context, false, draft, undefined, read, () => true)).pageContextEnabled, false);
+  assert.equal((await connectedPageContext(context, false, draft, read, () => true)).pageContextEnabled, false);
   assert.equal(reads, 2);
-  const unavailable = await connectedPageContext(context, true, draft, undefined, async () => { throw new Error('network'); }, () => true);
+  const unavailable = await connectedPageContext(context, true, draft, async () => { throw new Error('network'); }, () => true);
   assert.deepEqual(unavailable.connectedPageData, { kind: 'engine_settings', status: 'unavailable' });
-  await assert.rejects(connectedPageContext(context, true, draft, undefined, read, () => false), /page changed/);
+  await assert.rejects(connectedPageContext(context, true, draft, read, () => false), /page changed/);
 });
 
 const codeRulebook = 'import { rulebook, buildRule } from "@threadify/rules";\nexport default rulebook("refund", [buildRule("x", { on: "a", check() {} })]);';

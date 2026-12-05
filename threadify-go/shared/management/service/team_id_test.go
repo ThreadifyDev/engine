@@ -103,23 +103,7 @@ func (r *stubAPIKeyRepo) Revoke(_ context.Context, id string) error {
 type stubProfileTypeRepo struct {
 	repository.EntityProfileTypeRepository
 	existing *domain.EntityProfileType
-	created  *domain.EntityProfileType
-	updated  *domain.EntityProfileType
 	archived string
-}
-
-func (r *stubProfileTypeRepo) CreateProfileType(_ context.Context, pt *domain.EntityProfileType) error {
-	cp := *pt
-	r.created = &cp
-	return nil
-}
-
-func (r *stubProfileTypeRepo) GetProfileTypeByID(_ context.Context, _ string) (*domain.EntityProfileType, error) {
-	if r.existing == nil {
-		return nil, serror.ErrEntityProfileTypeNotFound
-	}
-	cp := *r.existing
-	return &cp, nil
 }
 
 func (r *stubProfileTypeRepo) GetProfileTypeByType(_ context.Context, _, _ string) (*domain.EntityProfileType, error) {
@@ -130,19 +114,9 @@ func (r *stubProfileTypeRepo) GetProfileTypeByType(_ context.Context, _, _ strin
 	return &cp, nil
 }
 
-func (r *stubProfileTypeRepo) UpdateProfileType(_ context.Context, pt *domain.EntityProfileType) error {
-	cp := *pt
-	r.updated = &cp
-	return nil
-}
-
 func (r *stubProfileTypeRepo) ArchiveProfileType(_ context.Context, _, id string) error {
 	r.archived = id
 	return nil
-}
-
-func (r *stubProfileTypeRepo) ListMetricsTemplates(_ context.Context) ([]*domain.MetricsTemplate, error) {
-	return nil, nil
 }
 
 func adminCtx(teamID string) context.Context {
@@ -367,121 +341,22 @@ func TestAPIKeyNonAdminTeamEnforcement(t *testing.T) {
 	}
 }
 
-func TestEntityProfileTypeTeamIDCreateAndApply(t *testing.T) {
-	repo := &stubProfileTypeRepo{}
-	svc := NewEntityProfileTypeService(repo, zap.NewNop())
-
-	ctxAdmin := adminCtx("team-ctx")
-
-	// Admin: Create uses explicit TeamID over ctx.
-	pt, err := svc.CreateEntityProfileType(ctxAdmin, "co-1", &mgmtdomain.CreateEntityProfileTypeCmd{
-		Name:        "Customer",
-		Type:        []string{"customer_id"},
-		Description: "desc",
-		TeamID:      "team-req",
-	})
-	if err != nil {
-		t.Fatalf("create profile type: %v", err)
-	}
-	if pt.TeamID != "team-req" || repo.created.TeamID != "team-req" {
-		t.Fatalf("expected team-req, got pt=%q repo=%q", pt.TeamID, repo.created.TeamID)
-	}
-
-	// Apply (create path) falls back to CtxTeamID when req.TeamID is empty.
-	repo.created = nil
-	res, err := svc.ApplyEntityProfileType(ctxAdmin, "co-1", "order", &mgmtdomain.ApplyEntityProfileTypeCmd{
-		Name:        "Order",
-		Type:        []string{"order_id"},
-		Description: "desc",
-	}, false)
-	if err != nil {
-		t.Fatalf("apply create profile type: %v", err)
-	}
-	if res.Status != "created" || repo.created == nil || repo.created.TeamID != "team-ctx" {
-		t.Fatalf("expected created with team-ctx, got status=%q created=%+v", res.Status, repo.created)
-	}
-
-	// Admin: Apply (update path) preserves existing profile type's TeamID.
-	repo.existing = &domain.EntityProfileType{
-		ID:          "pt-1",
-		CompanyID:   "co-1",
-		TeamID:      "team-owner",
-		Name:        "Order",
-		Slug:        "order",
-		Type:        []string{"order_id"},
-		Description: "old",
-	}
-	res, err = svc.ApplyEntityProfileType(ctxAdmin, "co-1", "order", &mgmtdomain.ApplyEntityProfileTypeCmd{
-		Name:        "Order",
-		Type:        []string{"order_id"},
-		Description: "updated",
-		TeamID:      "team-other",
-	}, false)
-	if err != nil {
-		t.Fatalf("apply update profile type: %v", err)
-	}
-	if res.Status != "updated" || repo.updated == nil || repo.updated.TeamID != "team-owner" {
-		t.Fatalf("expected existing team-owner preserved on update, got status=%q updated=%+v", res.Status, repo.updated)
-	}
-}
-
 func TestEntityProfileTypeNonAdminTeamEnforcement(t *testing.T) {
 	repo := &stubProfileTypeRepo{}
 	svc := NewEntityProfileTypeService(repo, zap.NewNop())
 	ctxA := memberCtx("team-a")
 
-	// Non-admin cannot create profile type in another team.
-	if _, err := svc.CreateEntityProfileType(ctxA, "co-1", &mgmtdomain.CreateEntityProfileTypeCmd{
-		Name: "Customer", Type: []string{"customer_id"}, TeamID: "team-b",
-	}); err != ErrForbidden {
-		t.Fatalf("expected ErrForbidden creating profile type in other team, got %v", err)
-	}
-	if _, err := svc.ApplyEntityProfileType(ctxA, "co-1", "customer", &mgmtdomain.ApplyEntityProfileTypeCmd{
-		Name: "Customer", Type: []string{"customer_id"}, TeamID: "team-b",
-	}, false); err != ErrForbidden {
-		t.Fatalf("expected ErrForbidden applying new profile type in other team, got %v", err)
-	}
-
-	// Non-admin can create in own team.
-	pt, err := svc.CreateEntityProfileType(ctxA, "co-1", &mgmtdomain.CreateEntityProfileTypeCmd{
-		Name: "Customer", Type: []string{"customer_id"},
-	})
-	if err != nil || pt.TeamID != "team-a" {
-		t.Fatalf("expected own-team create to succeed, got pt=%+v err=%v", pt, err)
-	}
-
-	// Non-admin cannot update, apply, rename, or archive another team's profile type.
+	// Non-admin cannot archive another team's profile type.
 	repo.existing = &domain.EntityProfileType{
 		ID: "pt-b", CompanyID: "co-1", TeamID: "team-b", Name: "Order", Slug: "order", Type: []string{"order_id"},
-	}
-	if _, err := svc.ApplyEntityProfileType(ctxA, "co-1", "order", &mgmtdomain.ApplyEntityProfileTypeCmd{
-		Name: "Order", Type: []string{"order_id"}, Description: "hacked",
-	}, false); err != ErrForbidden {
-		t.Fatalf("expected ErrForbidden applying other team profile type, got %v", err)
-	}
-	if _, err := svc.UpdateEntityProfileType(ctxA, "co-1", "pt-b", &mgmtdomain.UpdateEntityProfileTypeCmd{
-		Name: "Order", Description: "hacked",
-	}); err != ErrForbidden {
-		t.Fatalf("expected ErrForbidden updating other team profile type, got %v", err)
-	}
-	if _, err := svc.RenameEntityProfileType(ctxA, "co-1", "order", "Hacked Order"); err != ErrForbidden {
-		t.Fatalf("expected ErrForbidden renaming other team profile type, got %v", err)
 	}
 	if err := svc.ArchiveEntityProfileType(ctxA, "co-1", "order"); err != ErrForbidden {
 		t.Fatalf("expected ErrForbidden archiving other team profile type, got %v", err)
 	}
 
-	// Non-admin can update, rename, and archive own team's profile type.
+	// Non-admin can archive own team's profile type.
 	repo.existing = &domain.EntityProfileType{
 		ID: "pt-a", CompanyID: "co-1", TeamID: "team-a", Name: "Order", Slug: "order", Type: []string{"order_id"},
-	}
-	if _, err := svc.UpdateEntityProfileType(ctxA, "co-1", "pt-a", &mgmtdomain.UpdateEntityProfileTypeCmd{
-		Name: "Order", Description: "updated",
-	}); err != nil {
-		t.Fatalf("expected own-team update to succeed, got %v", err)
-	}
-	if _, err := svc.RenameEntityProfileType(ctxA, "co-1", "order", "Order"); err != nil {
-		t.Fatalf("expected own-team rename to succeed, got %v", err)
 	}
 	if err := svc.ArchiveEntityProfileType(ctxA, "co-1", "order"); err != nil || repo.archived != "pt-a" {
 		t.Fatalf("expected own-team archive to succeed, got archived=%q err=%v", repo.archived, err)

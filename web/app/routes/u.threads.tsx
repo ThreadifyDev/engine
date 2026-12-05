@@ -1,4 +1,5 @@
 import { useNavigate, useSearchParams } from 'react-router';
+import Alert from '~/components/Alert';
 import { useState, useEffect, useRef } from 'react';
 import { Search, Calendar, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import WorkspacePage from '~/components/WorkspacePage';
@@ -367,18 +368,12 @@ export default function ThreadsPage() {
     <WorkspacePage eyebrow="Workspace / Activity" title="Threads" description="Find and inspect workflow execution across your workspace.">
       <div className="space-y-5">
         {deleteNotice && (
-          <div
-            role="status"
-            className="flex items-center justify-between gap-3 rounded-xl border-2 border-ink bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-          >
-            <span>{deleteNotice}</span>
-            <button
-              type="button"
-              onClick={() => setDeleteNotice(null)}
-              className="text-xs font-bold uppercase tracking-wide text-emerald-900 hover:underline"
-            >
-              Dismiss
-            </button>
+          <div role="status">
+            <Alert
+              type="success"
+              message={deleteNotice}
+              action={{ label: 'Dismiss', variant: 'secondary', onClick: () => setDeleteNotice(null) }}
+            />
           </div>
         )}
 
@@ -419,6 +414,7 @@ export default function ThreadsPage() {
                     onToggleSelectAll={toggleSelectAllOnPage}
                     onDeleteSelected={() => setDeleteModalMode('ids')}
                     onDeleteAllMatching={!isThreadIdLookup && totalResults > 0 ? () => setDeleteModalMode('filter') : undefined}
+                    filtersActive={hasActiveThreadFilters(lastExecutedFiltersRef.current)}
                     onClearFilters={hasActiveThreadFilters(lastExecutedFiltersRef.current) ? handleClearFilters : undefined}
                     onTagClick={(tag) => {
                       const newFilters = { ...filters, searchQuery: `tag:${tag}` };
@@ -512,6 +508,7 @@ function ThreadSearchResults({
   onToggleSelectAll,
   onDeleteSelected,
   onDeleteAllMatching,
+  filtersActive,
   onClearFilters,
   onTagClick,
 }: {
@@ -525,6 +522,8 @@ function ThreadSearchResults({
   onToggleSelectAll: () => void;
   onDeleteSelected: () => void;
   onDeleteAllMatching?: () => void;
+  /** Whether the results are filtered; without filters "all matching" means every visible thread. */
+  filtersActive: boolean;
   onClearFilters?: () => void;
   onTagClick?: (tag: string) => void;
 }) {
@@ -569,7 +568,7 @@ function ThreadSearchResults({
                 aria-label="Select all threads on page"
                 checked={allOnPageSelected}
                 onChange={onToggleSelectAll}
-                className="h-4 w-4 rounded border-2 border-ink accent-ink"
+                className="h-4 w-4 rounded border-2 border-ink"
               />
               <span>Select all on page</span>
             </label>
@@ -585,7 +584,7 @@ function ThreadSearchResults({
               type="button"
               disabled={selectedIds.size === 0}
               onClick={onDeleteSelected}
-              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-100 px-3 py-1.5 text-xs font-extrabold text-red-800 shadow-sm transition hover:bg-red-200 disabled:cursor-not-allowed disabled:opacity-50 press"
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 press"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Delete selected ({selectedIds.size})
@@ -594,10 +593,12 @@ function ThreadSearchResults({
               <button
                 type="button"
                 onClick={onDeleteAllMatching}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-red-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-red-700 press"
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-coral px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete all matching
+                {filtersActive
+                  ? `Delete all ${totalResults.toLocaleString()} matching`
+                  : `Delete all ${totalResults.toLocaleString()} threads`}
               </button>
             )}
           </div>
@@ -646,7 +647,7 @@ function ThreadSearchResults({
                     aria-label={`Select thread ${threadTitle}`}
                     checked={isSelected}
                     onChange={() => onToggleSelect(thread.id)}
-                    className="h-4 w-4 cursor-pointer rounded border-2 border-ink accent-ink"
+                    className="h-4 w-4 cursor-pointer rounded border-2 border-ink"
                   />
                 </div>
               )}

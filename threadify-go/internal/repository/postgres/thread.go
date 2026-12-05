@@ -453,7 +453,7 @@ func buildDeleteScope(ctx context.Context, companyID string, ids []string, filte
 // CountThreadsForDelete returns total matched threads and how many of them are currently running (status='active').
 func (r *ThreadRepository) CountThreadsForDelete(ctx context.Context, companyID string, ids []string, filter *ThreadFilter) (matched int, running int, err error) {
 	b := buildDeleteScope(ctx, companyID, ids, filter)
-	query := "SELECT COUNT(*), COUNT(*) FILTER (WHERE t.status = 'active') FROM threads t WHERE " + b.where
+	query := "SELECT COUNT(*), COUNT(*) FILTER (WHERE COALESCE(t.status, 'active') = 'active') FROM threads t WHERE " + b.where
 	if err := r.pool.QueryRow(ctx, query, b.args...).Scan(&matched, &running); err != nil {
 		return 0, 0, fmt.Errorf("count threads for delete: %w", err)
 	}

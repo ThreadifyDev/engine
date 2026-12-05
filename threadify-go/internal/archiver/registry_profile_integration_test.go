@@ -39,7 +39,7 @@ func TestRegistryProfileLimitPreservesThreadRefs(t *testing.T) {
  CREATE TABLE threads(id text PRIMARY KEY,company_id text,has_entity_refs boolean DEFAULT false);
  CREATE TABLE thread_teams(thread_id text NOT NULL,team_id text NOT NULL,source text NOT NULL DEFAULT 'starter',PRIMARY KEY(thread_id,team_id));
  CREATE TABLE thread_refs(thread_id text,ref_key text,ref_value text,updated_at timestamptz,UNIQUE(thread_id,ref_key));
- CREATE TABLE entity_profile_type(id text PRIMARY KEY,company_id text,team_id text NOT NULL,type text[],archived_at timestamptz);
+ CREATE TABLE entity_profile_type(id text PRIMARY KEY,company_id text,team_id text NOT NULL,type text[],status text DEFAULT 'live',archived_at timestamptz);
  CREATE TABLE entity_profile(id text PRIMARY KEY,company_id text,entity_profile_type_id text,name text,ref_key text,created_at timestamptz,last_active_at timestamptz,UNIQUE(entity_profile_type_id,ref_key));
  INSERT INTO threads(id,company_id) VALUES('thread-a','company'),('thread-b','company'),('thread-other-team','company');
  INSERT INTO thread_teams(thread_id,team_id) VALUES('thread-a','team-a'),('thread-b','team-a'),('thread-other-team','team-b');

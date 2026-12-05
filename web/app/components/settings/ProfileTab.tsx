@@ -1,4 +1,5 @@
 import { User } from '~/lib/api';
+import { TeamChip } from '~/components/TeamChip';
 
 interface ProfileTabProps {
   user: User | null;
@@ -30,6 +31,22 @@ export function ProfileTab({ user, profileForm, setProfileForm, loading, onSubmi
             />
             <p className="text-sm text-gray-600 mt-1">
               Email cannot be changed
+            </p>
+          </div>
+
+          <div>
+            <span className="mb-2 block text-sm font-medium text-stone-700">Team</span>
+            <div className="flex min-h-[46px] items-center">
+              {user?.team ? (
+                <TeamChip
+                  team={{ id: user.team.id, name: user.team.name, slug: user.team.slug, isDefault: user.team.is_default, deleted: false }}
+                />
+              ) : (
+                <span className="text-sm text-stone-500">Not assigned</span>
+              )}
+            </div>
+            <p className="text-sm text-gray-600 mt-1">
+              Threads, rulebooks and profiles are shared within your team. Only an admin can move you to another team.
             </p>
           </div>
 

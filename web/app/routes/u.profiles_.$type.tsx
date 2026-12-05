@@ -2,12 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router';
 import AppLayout from '~/components/AppLayout';
 import { api } from '~/lib/api';
-import type { EntityProfileType, MetricsTemplateResponse } from '~/lib/api';
+import type { EntityProfileType } from '~/lib/api';
 import { graphqlClient, type EntityProfileListItem } from '~/lib/graphql';
-import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Settings, Edit2, SlidersHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, UserCircle, Search, X, Activity, Loader2, Settings } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
-import { ProfileTypeModal } from '~/components/profiles/ProfileTypeModal';
-import { usePermissions } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
 
 
@@ -24,18 +22,11 @@ const metricBadgeStyles = [
 export default function EntityProfilesByType() {
   const { type } = useParams();
   const navigate = useNavigate();
-  const { can } = usePermissions();
-  const canUpdateProfileType = can('entity_profile_type.update');
-  const canReadTemplates = can('metrics_template.read');
 
   const [items, setItems] = useState<EntityProfileListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [profileType, setProfileType] = useState<EntityProfileType | null>(null);
-  
-  // Modal & Edit State
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [metricsTemplates, setMetricsTemplates] = useState<MetricsTemplateResponse[]>([]);
-  
+
   const [offset, setOffset] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,13 +40,6 @@ export default function EntityProfilesByType() {
     const token = api.isAuthenticated();
     if (!token) navigate('/login');
   }, [navigate]);
-
-  useEffect(() => {
-    if (!canReadTemplates) return;
-    api.listMetricsTemplates()
-      .then(res => setMetricsTemplates(res.data))
-      .catch(console.error);
-  }, [canReadTemplates]);
 
   // Only commit search when user triggers it
   const handleSearch = () => {
@@ -125,19 +109,6 @@ export default function EntityProfilesByType() {
     <AppLayout>
       <div className="min-h-screen overflow-hidden bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
         <div className="mx-auto max-w-6xl">
-        {/* Edit Modal */}
-        {profileType && (
-          <ProfileTypeModal
-            isOpen={isEditModalOpen}
-            onClose={() => setIsEditModalOpen(false)}
-            mode="edit"
-            initialData={profileType}
-            metricsTemplates={metricsTemplates}
-            onRefresh={fetchProfiles}
-            persistedTypes={profileType?.type || []}
-          />
-        )}
-
         {/* Back link */}
         <div className="mb-6">
           <Link
@@ -158,26 +129,6 @@ export default function EntityProfilesByType() {
                   {profileType?.name || type}
                 </h1>
                 {profileType?.team && <TeamChip team={profileType.team} />}
-                {profileType && canUpdateProfileType && (
-                  <button
-                    onClick={() => navigate(`/u/profile-views/${encodeURIComponent(type!)}?tab=data`)}
-                    className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:mt-0"
-                    title="Edit Profile Type"
-                    aria-label="Edit profile type"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                )}
-                {profileType && canUpdateProfileType && (
-                  <Link
-                    to={`/u/profile-views/${encodeURIComponent(type!)}`}
-                    className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark sm:mt-0"
-                    title="Customize view"
-                    aria-label="Customize view"
-                  >
-                    <SlidersHorizontal className="w-4 h-4" />
-                  </Link>
-                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-medium text-gray-400 uppercase tracking-wider">Refs:</span>

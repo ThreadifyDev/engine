@@ -2,12 +2,10 @@ package repository
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
-	serror "threadify-go/shared/errors"
 	"threadify-go/shared/metricbuilder"
 
 	"github.com/stretchr/testify/assert"
@@ -149,8 +147,6 @@ func TestExtractParameters(t *testing.T) {
 }
 
 func TestValidateMetricsSQLTeamScope(t *testing.T) {
-	repo := &EntityProfileTypeRepo{}
-
 	rejectCases := []struct {
 		name string
 		sql  string
@@ -165,11 +161,8 @@ func TestValidateMetricsSQLTeamScope(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := repo.ValidateMetricsSQL(context.Background(), tc.sql, nil)
+			err := metricbuilder.ValidateSQLTeamScope(tc.sql)
 			require.Error(t, err)
-			de := serror.GetDomainError(err)
-			require.NotNil(t, de)
-			require.Equal(t, http.StatusBadRequest, de.Code)
 			require.Contains(t, err.Error(), "@team_ids")
 		})
 	}
@@ -185,7 +178,6 @@ func TestValidateMetricsSQLTeamScope(t *testing.T) {
 	for _, tc := range allowCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.NoError(t, metricbuilder.ValidateSQLTeamScope(tc.sql))
-			require.NoError(t, repo.ValidateMetricsSQL(context.Background(), tc.sql, nil))
 		})
 	}
 }

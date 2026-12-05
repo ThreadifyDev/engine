@@ -696,6 +696,46 @@ func (s *NotificationService) publishToAuthorizedMembers(ctx context.Context, no
 	}
 }
 
+// recipientsFor returns the members who should receive notification, using the same
+// permission rules as publishToAuthorizedMembers. It only reads thread_access.
+func (s *NotificationService) recipientsFor(ctx context.Context, notification domain.ValidationNotification) []string {
+	if s.threadAccessService == nil {
+		return nil
+	}
+	requiredPerms := getRequiredPermissionsForNotification(
+		notification.Status, notification.StepStatus, notification.Severity, notification.ViolationType,
+	)
+	if len(requiredPerms) == 0 {
+		return nil
+	}
+	users, err := s.threadAccessService.GetUsersByPermissions(ctx, notification.ThreadID, requiredPerms)
+	if err != nil {
+		s.logger.Error("failed to get authorized users", zap.String("thread_id", notification.ThreadID), zap.Error(err))
+		return nil
+	}
+	recipients := make([]string, 0, len(users))
+	for _, user := range users {
+		if s.shouldReceiveNotification(user.Permissions, requiredPerms, user.UserID, notification.OwnerID) {
+			recipients = append(recipients, user.UserID)
+		}
+	}
+	return recipients
+}
+
+// publishToRecipients sends notification to members resolved earlier with recipientsFor.
+func (s *NotificationService) publishToRecipients(ctx context.Context, notification domain.ValidationNotification, recipients []string) {
+	if s.natsPublisher == nil {
+		return
+	}
+	for _, userID := range recipients {
+		n := notification
+		n.OwnerID = userID
+		if err := s.natsPublisher.PublishNotification(ctx, n); err != nil {
+			s.logger.Error("failed to publish to user", zap.String("user_id", userID), zap.Error(err))
+		}
+	}
+}
+
 // publishDualNotifications sends both execution and validation notifications in a single member query.
 func (s *NotificationService) publishDualNotifications(
 	ctx context.Context,

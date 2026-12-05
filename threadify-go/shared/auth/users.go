@@ -144,11 +144,6 @@ func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]E
 	return users, rows.Err()
 }
 
-// CreateInvitedUser reserves an email as a local invited principal; repeated identical invitations are idempotent.
-func (s *BrowserService) CreateInvitedUser(ctx context.Context, actor *TokenClaims, email, name, role, teamID string) (EngineUser, bool, error) {
-	return s.CreateInvitedUserWithRoles(ctx, actor, email, name, []string{role}, teamID)
-}
-
 // CreateInvitedUserWithRoles reserves an email with one or more app_level roles; repeated identical invitations are idempotent.
 func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *TokenClaims, email, name string, roles []string, teamID string) (EngineUser, bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))

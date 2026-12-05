@@ -62,17 +62,24 @@ Rule: Finish
  And step "refund" must have succeeded
  And this step is terminal
 `;
-const definition = { name: 'Refund Assistant Workload', type: ['agent_id'], description: 'Synthetic refund workload; generated from recorded executions.', metrics: [
-  { name: 'Runs', custom_definition: { name: 'Runs', target: 'thread', operation: 'COUNT', field: 'threads' } },
-  { name: 'Recorded steps', custom_definition: { name: 'Recorded steps', target: 'step', operation: 'COUNT', field: 'steps' } },
-  { name: 'Rule violations', custom_definition: { name: 'Rule violations', target: 'thread', operation: 'COUNT', field: 'violations' } },
-  { name: 'Failed refunds', custom_definition: { name: 'Failed refunds', target: 'step', operation: 'COUNT', field: 'steps', step_name: 'refund', filters: [{ key: 'step outcome', value: 'failed' }] } },
-] };
+const profileCompiled = `const { profile, query, col, agg } = require("@threadify/profiles");
+module.exports = profile("refund_assistant_workload", {
+  name: "Refund Assistant Workload",
+  description: "Synthetic refund workload; generated from recorded executions.",
+  refs: ["agent_id"],
+  metrics: {
+    runs: { label: "Runs", query: query.threads().select({ value: agg.count() }) },
+    recorded_steps: { label: "Recorded steps", query: query.steps().select({ value: agg.count() }) },
+    rule_violations: { label: "Rule violations", query: query.violations().select({ value: agg.count() }) },
+    failed_refunds: { label: "Failed refunds", query: query.steps("refund").where(col.status.eq("failed")).select({ value: agg.count() }) },
+  },
+});
+`;
 const connections = [];
 try {
   await request('/v1/contracts', source, 'POST', true);
-  const profileType = await request('/v1/entity-profile-types/refund_assistant_workload', definition, 'PUT');
-  result.profileDefinition = definition;
+  const profileType = await request('/v1/profiles/sync', { compiled: profileCompiled, publish: true }, 'POST');
+  result.profileDefinition = profileCompiled;
   result.contractSource = source;
   for (let n = 0; n < concurrency; n++) connections.push(await Threadify.connect(url, key, 'processor'));
   const report = (thread, step, status = 'success', context = { amount: 25, currency: 'GBP', reference: 'PAY-12345678' }) => timed('validation', () =>
@@ -166,14 +173,14 @@ try {
   const lookup = await gql('query($ref: String!) { entityProfile(refKey: $ref, type: "refund_assistant_workload") { id name refKey } }', { ref: runRef });
   assert(lookup.entityProfile, 'Matching references should materialize a profile');
   const profileID = lookup.entityProfile.id;
-  const named = await request('/v1/entity-profiles', { type_id: profileType.data.id, ref_value: runRef, name: 'Refund assistant — synthetic workload' }, 'PUT');
+  const named = await request('/v1/entity-profiles', { type_id: profileType.profile.id, ref_value: runRef, name: 'Refund assistant — synthetic workload' }, 'PUT');
   assert.equal(named.data.id, profileID, 'Naming an existing entity must retain its identity');
   const profileData = await gql('query($id: String!, $profile: ID!) { entityProfile(id: $id) { id name refKey createdAt lastActiveAt profileType { name type } computedMetrics(range: "7d") } entityProfileHistory(profileID: $profile, limit: 1) { totalCount } }', { id: profileID, profile: profileID });
   result.entityProfile = profileData.entityProfile;
   result.historyCount = profileData.entityProfileHistory.totalCount;
   console.log(JSON.stringify(profileData));
   assert.equal(result.historyCount, count, 'Exclude other entities');
-  const expected = { 'runs:value': count, 'recorded_steps:value': count * 19 / 4, 'rule_violations:value': count / 4, 'failed_refunds:value (step_name:refund)': count / 4 };
+  const expected = { 'runs:value': count, 'recorded_steps:value': count * 19 / 4, 'rule_violations:value': count / 4, 'failed_refunds:value': count / 4 };
   assert.deepEqual(result.entityProfile.computedMetrics, expected);
   const cached = await gql('query($id: String!) { entityProfile(id: $id) { computedMetrics(range: "7d") } }', { id: profileID });
   assert.deepEqual(cached.entityProfile.computedMetrics, expected, 'Cached reads must agree');

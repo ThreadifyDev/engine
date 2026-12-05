@@ -4,8 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({ entryPoints: [fileURLToPath(new URL('../app/components/profiles/view/profile-view.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { withMetricPresentations, defaultView, validateProfileView, compileProfileRequests, profileViewKey, saveProfileView, loadProfileView, applyProfileViewProposal, readProfileViewProposal } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
-const proposal = definition => `Here is the view.\n\`\`\`profile-view\n${JSON.stringify(definition)}\n\`\`\``;
+const { withMetricPresentations, defaultView, validateProfileView, compileProfileRequests } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 
 test('presentations reference distinct saved metrics without duplicating data definitions', () => {
   const a = { id: 'a', source: 'configuredMetric', title: 'Count', metricId: '11111111-1111-4111-8111-111111111111', display: 'card' };
@@ -16,15 +15,6 @@ test('presentations reference distinct saved metrics without duplicating data de
   assert.throws(() => validateProfileView({ ...definition, blocks: [{ ...a, display: 'script' }] }));
   assert.throws(() => validateProfileView({ ...definition, blocks: [{ ...a, metricId: 'invented' }] }));
   assert.throws(() => validateProfileView({ ...definition, blocks: [{ ...a, source: 'deliveryHealth' }] }));
-});
-
-test('metric proposals change only the data draft and require current draft revision', () => {
-  let metrics;
-  const text = '```profile-metrics\n[{"name":"Count","custom_definition":{"name":"Count","operation":"COUNT","field":"threads"}}]\n```';
-  const designer = { key: 'type', revision: 2, definition: defaultView(), apply: () => assert.fail('must not change presentation'), applyMetrics: value => { metrics = value; } };
-  assert.throws(() => applyProfileViewProposal(text, { key: 'type', revision: 1 }, designer), /changed/);
-  applyProfileViewProposal(text, { key: 'type', revision: 2 }, designer);
-  assert.equal(metrics[0].name, 'Count');
 });
 
 test('rejects arbitrary code, queries, unknown sources and invalid layouts', () => {
@@ -40,70 +30,23 @@ test('rejects arbitrary code, queries, unknown sources and invalid layouts', () 
   assert.deepEqual(validateProfileView(view), view);
 });
 
-test('persists the view and parameterized calls without storing entity data', () => {
-  const entries = new Map();
-  const storage = { getItem: key => entries.get(key) ?? null, setItem: (key, value) => entries.set(key, value) };
-  const key = profileViewKey('company', 'user', 'type');
-  const view = { ...defaultView(), blocks: [{ id: 'health', source: 'deliveryHealth', title: 'Health' }, { id: 'metrics', source: 'computedMetrics', title: 'Metrics' }] };
-  saveProfileView(storage, key, view);
-  assert.deepEqual(loadProfileView(storage, key), view);
-  assert.equal(loadProfileView(storage, profileViewKey('other-company', 'user', 'type')), null);
-  assert.equal(loadProfileView(storage, profileViewKey('company', 'other-user', 'type')), null);
-  assert.equal(loadProfileView(storage, profileViewKey('company', 'user', 'other-type')), null);
-  const saved = JSON.parse(entries.get(key));
-  assert.deepEqual(saved.requests[0].parameters, { refKey: '$entity.refKey', type: '$profileType.name', range: '30d' });
-  assert.deepEqual(saved.requests[1].parameters, { refKey: '$entity.refKey', type: '$profileType.name', range: '30d' });
-  assert.deepEqual(Object.keys(saved).sort(), ['definition', 'requests', 'savedAt']);
-  assert.throws(() => profileViewKey('', 'user', 'type'));
-});
-
-test('malformed or unsupported saved views fail explicitly', () => {
-  for (const value of ['invalid-json', '{}', JSON.stringify({ definition: { ...defaultView(), schemaVersion: 10 } })]) {
-    assert.throws(() => loadProfileView({ getItem: () => value }, 'key'));
-  }
-  assert.throws(() => saveProfileView({ setItem: () => { throw new Error('Storage is full'); } }, 'key', defaultView()), /Storage is full/);
-});
-
-test('agent proposals cannot overwrite a changed draft or another profile type', () => {
-  const definition = defaultView();
-  const text = proposal(definition);
-  let applied;
-  const designer = { key: 'customers', revision: 3, definition, apply: value => { applied = value; } };
-  assert.throws(() => applyProfileViewProposal(text, { key: 'customers', revision: 2 }, designer), /changed/);
-  assert.throws(() => applyProfileViewProposal(text, { key: 'agents', revision: 3 }, designer), /changed/);
-  assert.throws(() => applyProfileViewProposal(text, { key: 'customers', revision: 3 }, null), /changed/);
-  assert.equal(applied, undefined);
-  applyProfileViewProposal(text, { key: 'customers', revision: 3 }, designer);
-  assert.deepEqual(applied, definition);
-  assert.equal(readProfileViewProposal('An ordinary response'), null);
-  assert.throws(() => readProfileViewProposal(proposal({ ...definition, blocks: [] })));
-});
-
 test('date ranges affect only supported operations and calls follow block bindings', () => {
   const requests = compileProfileRequests({ ...defaultView(), range: '90d', blocks: [
     { id: 'summary', source: 'totalDeliveries', title: 'Volume' },
     { id: 'metrics', source: 'computedMetrics', title: 'Configured metrics' },
+    { id: 'rates', source: 'deliveryHealthChart', title: 'Delivery rates' },
   ] });
   assert.equal(requests[0].parameters.range, undefined);
   assert.equal(requests[0].field, 'metrics.totalDeliveries');
   assert.equal(requests[1].parameters.range, '90d');
   assert.equal(requests[1].operation, 'getComputedMetrics');
+  assert.deepEqual(requests[2], { blockId: 'rates', operation: 'getDeliveryHealthMetrics', field: 'deliveryHealth', parameters: { refKey: '$entity.refKey', type: '$profileType.name', range: '90d' } });
 });
 
-test('Overview rejects history in new proposals and migrates early saved views', () => {
+test('Overview rejects history in profile view definitions', () => {
   const history = { id: 'history', source: 'history', title: 'Thread history' };
   const definition = { ...defaultView(), blocks: [history, ...defaultView().blocks] };
   assert.throws(() => validateProfileView(definition), /supported Threadify data source/);
-  assert.throws(() => readProfileViewProposal(proposal(definition)), /supported Threadify data source/);
-  const storage = { getItem: () => JSON.stringify({ definition }) };
-  assert.deepEqual(loadProfileView(storage, 'key'), defaultView());
-  assert.equal(loadProfileView({ getItem: () => JSON.stringify({ definition: { ...definition, blocks: [history] } }) }, 'key'), null);
-});
-
-test('AI chart proposals bind the selected range to authenticated delivery health', () => {
-  const definition = { ...defaultView(), range: '90d', blocks: [{ id: 'rates', source: 'deliveryHealthChart', title: 'Delivery rates' }] };
-  const parsed = readProfileViewProposal(proposal(definition));
-  assert.deepEqual(compileProfileRequests(parsed), [{ blockId: 'rates', operation: 'getDeliveryHealthMetrics', field: 'deliveryHealth', parameters: { refKey: '$entity.refKey', type: '$profileType.name', range: '90d' } }]);
 });
 
 test('daily graph preserves zero failures and rejects missing or malformed daily data', async () => {
@@ -115,15 +58,6 @@ test('daily graph preserves zero failures and rejects missing or malformed daily
   const definition = validateProfileView({ ...defaultView(), blocks: [{ id: 'trend', source: 'deliveryTrendChart', title: 'Daily outcomes' }] });
   assert.equal(compileProfileRequests(definition)[0].parameters.range, '30d');
 });
-
-test('malformed AI metric definitions never enter the deterministic form', () => {
-  const valid = { name: 'Volume', custom_definition: { name: 'Volume', operation: 'COUNT', field: 'threads' } };
-  const designer = { key: 'type', revision: 1, definition: defaultView(), apply: () => assert.fail(), applyMetrics: () => assert.fail('invalid metric must not apply') };
-  for (const value of [null, {}, [{ name: 'Volume', operation: 'COUNT', field: 'threads' }], [{ ...valid, custom_definition: 'COUNT' }], [{ ...valid, custom_definition: { ...valid.custom_definition, filters: {} } }], [{ ...valid, custom_definition: { ...valid.custom_definition, filters: [{ key: 'outcome', value: {} }] } }], [{ ...valid, custom_definition: { ...valid.custom_definition, query: 'SELECT *' } }], [{ ...valid, parameters: [] }]]) {
-    assert.throws(() => applyProfileViewProposal('```profile-metrics\n' + JSON.stringify(value) + '\n```', { key: 'type', revision: 1 }, designer), /metric definitions/);
-  }
-});
-
 
 test('every saved metric receives an idempotent default presentation, preserving customization', () => {
   const metrics = [

@@ -208,14 +208,12 @@ module.exports = rulebook(%q, [
 	pollCount(t, `SELECT count(*) FROM contracts c JOIN contract_versions cv ON cv.contract_id = c.id WHERE c.company_id=$1 AND c.name=$2`, 1, companyID, contractName)
 
 	// Create entity profile type + exclusive and shared entity profiles.
-	code, ptDoc, ptRaw := doJSON(t, "PUT", "/v1/entity-profile-types/customers", adminKey, map[string]any{
-		"name":        "Customers",
-		"type":        []string{"customer_id"},
-		"description": "Delete E2E profile type",
-		"metrics":     []any{},
+	code, ptDoc, ptRaw := doJSON(t, "POST", "/v1/profiles/sync", adminKey, map[string]any{
+		"compiled": `const { profile } = require("@threadify/profiles"); module.exports = profile("customers", { name: "Customers", description: "Delete E2E profile type", refs: ["customer_id"] });`,
+		"publish":  true,
 	})
-	require.Equal(t, 200, code, string(ptRaw))
-	profileTypeID := ptDoc["data"].(map[string]any)["id"].(string)
+	require.Contains(t, []int{200, 201}, code, string(ptRaw))
+	profileTypeID := ptDoc["profile"].(map[string]any)["id"].(string)
 
 	for _, refVal := range []string{"cust-orphan", "cust-shared"} {
 		pCode, _, pRaw := doJSON(t, "PUT", "/v1/entity-profiles", adminKey, map[string]any{

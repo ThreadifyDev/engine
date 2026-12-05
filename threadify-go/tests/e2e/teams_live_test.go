@@ -604,17 +604,21 @@ module.exports = rulebook("billing_rules", [
 	require.NotNil(t, gql(payUserKey, `query($id: ID!) { thread(id: $id) { id } }`, map[string]any{"id": payThread2ID})["thread"])
 
 	// 9. Per-team entity profile metrics & history differ for the same ref_value ("cust-42").
-	code, ptPay := doJSON(http.MethodPost, "/v1/entity-profile-types", adminKey, map[string]any{
-		"name": "Payments Customers", "type": []string{"customer_id"}, "team_id": paymentsID,
+	code, ptPay := doJSON(http.MethodPost, "/v1/profiles/sync", adminKey, map[string]any{
+		"compiled": `const { profile } = require("@threadify/profiles"); module.exports = profile("payments_customers", { name: "Payments Customers", refs: ["customer_id"] });`,
+		"publish":  true,
+		"team":     paymentsID,
 	})
 	require.Equal(t, http.StatusCreated, code, ptPay)
-	payPTID := ptPay["data"].(map[string]any)["id"].(string)
+	payPTID := ptPay["profile"].(map[string]any)["id"].(string)
 
-	code, ptSup := doJSON(http.MethodPost, "/v1/entity-profile-types", adminKey, map[string]any{
-		"name": "Support Customers", "type": []string{"customer_id"}, "team_id": supportID,
+	code, ptSup := doJSON(http.MethodPost, "/v1/profiles/sync", adminKey, map[string]any{
+		"compiled": `const { profile } = require("@threadify/profiles"); module.exports = profile("support_customers", { name: "Support Customers", refs: ["customer_id"] });`,
+		"publish":  true,
+		"team":     supportID,
 	})
 	require.Equal(t, http.StatusCreated, code, ptSup)
-	supPTID := ptSup["data"].(map[string]any)["id"].(string)
+	supPTID := ptSup["profile"].(map[string]any)["id"].(string)
 
 	// Start 2 threads in Payments and 1 thread in Support all with customer_id="cust-42".
 	for i := 0; i < 2; i++ {

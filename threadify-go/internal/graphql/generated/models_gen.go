@@ -74,6 +74,116 @@ type EntityTypeMetricConfig struct {
 type Mutation struct {
 }
 
+type ProfileBacktest struct {
+	Slug                string                   `json:"slug"`
+	Name                string                   `json:"name"`
+	Refs                []string                 `json:"refs"`
+	Range               string                   `json:"range"`
+	LiveVersion         *int                     `json:"liveVersion,omitempty"`
+	EntitiesMatched     int                      `json:"entitiesMatched"`
+	ExistingProfiles    int                      `json:"existingProfiles"`
+	WouldCreateProfiles int                      `json:"wouldCreateProfiles"`
+	Metrics             []*ProfileBacktestMetric `json:"metrics"`
+	Entities            []*ProfileBacktestEntity `json:"entities"`
+	OverviewValid       bool                     `json:"overviewValid"`
+	Warnings            []string                 `json:"warnings"`
+}
+
+type ProfileBacktestEntity struct {
+	RefValue     string                         `json:"refValue"`
+	ProfileID    *string                        `json:"profileId,omitempty"`
+	ExistsInLive bool                           `json:"existsInLive"`
+	Name         *string                        `json:"name,omitempty"`
+	Metrics      []*ProfileBacktestEntityMetric `json:"metrics"`
+}
+
+type ProfileBacktestEntityMetric struct {
+	Key       string       `json:"key"`
+	Label     string       `json:"label"`
+	Value     scalars.JSON `json:"value,omitempty"`
+	LiveValue scalars.JSON `json:"liveValue,omitempty"`
+	Changed   bool         `json:"changed"`
+	Error     *string      `json:"error,omitempty"`
+}
+
+type ProfileBacktestMetric struct {
+	Key          string  `json:"key"`
+	Label        string  `json:"label"`
+	Unit         *string `json:"unit,omitempty"`
+	SQL          *string `json:"sql,omitempty"`
+	ExplainOk    bool    `json:"explainOk"`
+	ExplainError *string `json:"explainError,omitempty"`
+}
+
+type ProfileDefinition struct {
+	ID            string   `json:"id"`
+	Slug          string   `json:"slug"`
+	Name          string   `json:"name"`
+	Description   *string  `json:"description,omitempty"`
+	Refs          []string `json:"refs"`
+	Status        string   `json:"status"`
+	LatestVersion int      `json:"latestVersion"`
+	LiveVersion   *int     `json:"liveVersion,omitempty"`
+	Team          *TeamRef `json:"team"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+}
+
+type ProfileDefinitionList struct {
+	Items      []*ProfileDefinition `json:"items"`
+	TotalCount int                  `json:"totalCount"`
+}
+
+type ProfileDefinitionVersion struct {
+	ID          string              `json:"id"`
+	Slug        string              `json:"slug"`
+	Version     int                 `json:"version"`
+	Status      string              `json:"status"`
+	Origin      *string             `json:"origin,omitempty"`
+	GitCommit   *string             `json:"gitCommit,omitempty"`
+	Source      string              `json:"source"`
+	Compiled    string              `json:"compiled"`
+	ContentHash string              `json:"contentHash"`
+	Refs        []string            `json:"refs"`
+	Metrics     []*ProfileMetricDef `json:"metrics"`
+	Overview    scalars.JSON        `json:"overview,omitempty"`
+	CreatedAt   string              `json:"createdAt"`
+	CreatedBy   *string             `json:"createdBy,omitempty"`
+	PublishedAt *string             `json:"publishedAt,omitempty"`
+	PublishedBy *string             `json:"publishedBy,omitempty"`
+}
+
+type ProfileDefinitionWithVersion struct {
+	Profile *ProfileDefinition        `json:"profile"`
+	Version *ProfileDefinitionVersion `json:"version"`
+}
+
+type ProfileDefinitionWithVersions struct {
+	Profile  *ProfileDefinition          `json:"profile"`
+	Versions []*ProfileDefinitionVersion `json:"versions"`
+}
+
+type ProfileMetricDef struct {
+	Key      string       `json:"key"`
+	Label    string       `json:"label"`
+	Unit     *string      `json:"unit,omitempty"`
+	QueryAst scalars.JSON `json:"queryAst,omitempty"`
+}
+
+type ProfileTestInput struct {
+	Compiled   string  `json:"compiled"`
+	Source     *string `json:"source,omitempty"`
+	RefValue   *string `json:"refValue,omitempty"`
+	Range      *string `json:"range,omitempty"`
+	Limit      *int    `json:"limit,omitempty"`
+	IncludeSQL *bool   `json:"includeSql,omitempty"`
+}
+
+type ProfilesSdk struct {
+	Etag  string `json:"etag"`
+	Types string `json:"types"`
+}
+
 type Query struct {
 }
 

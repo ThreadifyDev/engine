@@ -52,9 +52,6 @@ func newManagementHandlers(inf *infra, repos *repositories, roles *rbac.Loader, 
 // egress are supplied by the parent router.
 func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *infra, roles *rbac.Loader) {
 	guard := func(permission string) gin.HandlerFunc { return managementPermission(roles, permission) }
-	v1.PUT("/entity-profile-views/:id", mgmt.profileView.Save)
-	v1.PUT("/entity-profile-types/:slug", guard("entity_profile_type.update"), mgmt.profile.ApplyEntityProfileType)
-	v1.POST("/entity-profile-types/:slug/rename", guard("entity_profile_type.update"), mgmt.profile.RenameEntityProfileType)
 	v1.DELETE("/entity-profile-types/:slug", guard("entity_profile_type.delete"), mgmt.profile.ArchiveEntityProfileType)
 	v1.POST("/api-keys", guard("apikey.create"), mgmt.key.CreateAPIKey)
 	v1.DELETE("/api-keys/:id", guard("apikey.delete"), mgmt.key.RevokeAPIKey)

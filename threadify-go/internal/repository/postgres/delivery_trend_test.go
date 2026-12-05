@@ -107,13 +107,13 @@ func TestDeliveryOutcomeTrendTeamScopePostgres(t *testing.T) {
 	repo := NewMetricsRepository(pool, zap.NewNop())
 	end := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
 
-	rowsA, err := repo.DeliveryOutcomeTrendForTeam(ctx, "co-1", "team-a", "cust-1", []string{"customer"}, 7, end)
+	rowsA, err := repo.DeliveryOutcomeTrend(WithMetricTeamIDs(ctx, []string{"team-a"}), "co-1", "cust-1", []string{"customer"}, 7, end)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, rowsA[6]["completed"])
 	require.EqualValues(t, 0, rowsA[6]["failed"])
 	require.EqualValues(t, 1, rowsA[6]["total"])
 
-	rowsB, err := repo.DeliveryOutcomeTrendForTeam(ctx, "co-1", "team-b", "cust-1", []string{"customer"}, 7, end)
+	rowsB, err := repo.DeliveryOutcomeTrend(WithMetricTeamIDs(ctx, []string{"team-b"}), "co-1", "cust-1", []string{"customer"}, 7, end)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, rowsB[6]["completed"])
 	require.EqualValues(t, 1, rowsB[6]["failed"])

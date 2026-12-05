@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
 import type { AgentContext, AgentMessage } from './agent-preview';
-import type { ProfileViewDesignerBridge } from '../profiles/view/profile-view';
 import type { ContractDraft } from './client-tools';
 import type { AgentStatus } from './agent-status';
 
@@ -9,8 +8,6 @@ type AgentState = {
   agentStatus: AgentStatus;
   checkingAgentStatus: boolean;
   refreshAgentStatus: () => void;
-  registerProfileDesigner: (designer: ProfileViewDesignerBridge) => () => void;
-  applyProfileProposal: (message: AgentMessage) => void;
   isOpen: boolean;
   isSupported: boolean;
   isCompact: boolean;

@@ -35,7 +35,6 @@ type ResolverRoot interface {
 	Mutation() MutationResolver
 	NotificationConfig() NotificationConfigResolver
 	Query() QueryResolver
-	RulebookReach() RulebookReachResolver
 	StepHistory() StepHistoryResolver
 	StepStateInfo() StepStateInfoResolver
 	SubStep() SubStepResolver
@@ -203,6 +202,107 @@ type ComplexityRoot struct {
 		WarningCount       func(childComplexity int) int
 	}
 
+	ProfileBacktest struct {
+		Entities            func(childComplexity int) int
+		EntitiesMatched     func(childComplexity int) int
+		ExistingProfiles    func(childComplexity int) int
+		LiveVersion         func(childComplexity int) int
+		Metrics             func(childComplexity int) int
+		Name                func(childComplexity int) int
+		OverviewValid       func(childComplexity int) int
+		Range               func(childComplexity int) int
+		Refs                func(childComplexity int) int
+		Slug                func(childComplexity int) int
+		Warnings            func(childComplexity int) int
+		WouldCreateProfiles func(childComplexity int) int
+	}
+
+	ProfileBacktestEntity struct {
+		ExistsInLive func(childComplexity int) int
+		Metrics      func(childComplexity int) int
+		Name         func(childComplexity int) int
+		ProfileID    func(childComplexity int) int
+		RefValue     func(childComplexity int) int
+	}
+
+	ProfileBacktestEntityMetric struct {
+		Changed   func(childComplexity int) int
+		Error     func(childComplexity int) int
+		Key       func(childComplexity int) int
+		Label     func(childComplexity int) int
+		LiveValue func(childComplexity int) int
+		Value     func(childComplexity int) int
+	}
+
+	ProfileBacktestMetric struct {
+		ExplainError func(childComplexity int) int
+		ExplainOk    func(childComplexity int) int
+		Key          func(childComplexity int) int
+		Label        func(childComplexity int) int
+		SQL          func(childComplexity int) int
+		Unit         func(childComplexity int) int
+	}
+
+	ProfileDefinition struct {
+		CreatedAt     func(childComplexity int) int
+		Description   func(childComplexity int) int
+		ID            func(childComplexity int) int
+		LatestVersion func(childComplexity int) int
+		LiveVersion   func(childComplexity int) int
+		Name          func(childComplexity int) int
+		Refs          func(childComplexity int) int
+		Slug          func(childComplexity int) int
+		Status        func(childComplexity int) int
+		Team          func(childComplexity int) int
+		UpdatedAt     func(childComplexity int) int
+	}
+
+	ProfileDefinitionList struct {
+		Items      func(childComplexity int) int
+		TotalCount func(childComplexity int) int
+	}
+
+	ProfileDefinitionVersion struct {
+		Compiled    func(childComplexity int) int
+		ContentHash func(childComplexity int) int
+		CreatedAt   func(childComplexity int) int
+		CreatedBy   func(childComplexity int) int
+		GitCommit   func(childComplexity int) int
+		ID          func(childComplexity int) int
+		Metrics     func(childComplexity int) int
+		Origin      func(childComplexity int) int
+		Overview    func(childComplexity int) int
+		PublishedAt func(childComplexity int) int
+		PublishedBy func(childComplexity int) int
+		Refs        func(childComplexity int) int
+		Slug        func(childComplexity int) int
+		Source      func(childComplexity int) int
+		Status      func(childComplexity int) int
+		Version     func(childComplexity int) int
+	}
+
+	ProfileDefinitionWithVersion struct {
+		Profile func(childComplexity int) int
+		Version func(childComplexity int) int
+	}
+
+	ProfileDefinitionWithVersions struct {
+		Profile  func(childComplexity int) int
+		Versions func(childComplexity int) int
+	}
+
+	ProfileMetricDef struct {
+		Key      func(childComplexity int) int
+		Label    func(childComplexity int) int
+		QueryAst func(childComplexity int) int
+		Unit     func(childComplexity int) int
+	}
+
+	ProfilesSdk struct {
+		Etag  func(childComplexity int) int
+		Types func(childComplexity int) int
+	}
+
 	Query struct {
 		APIKeys                      func(childComplexity int) int
 		AgentStatus                  func(childComplexity int) int
@@ -226,6 +326,11 @@ type ComplexityRoot struct {
 		MetricsTemplates             func(childComplexity int) int
 		Next                         func(childComplexity int, threadID string) int
 		ObservedBrowserActions       func(childComplexity int) int
+		ProfileDefinition            func(childComplexity int, slug string, version *int, status *string) int
+		ProfileDefinitions           func(childComplexity int, search *string, team *string, limit *int, offset *int) int
+		ProfileTest                  func(childComplexity int, input ProfileTestInput) int
+		ProfileVersions              func(childComplexity int, slug string) int
+		ProfilesSdk                  func(childComplexity int) int
 		ResolveActors                func(childComplexity int, ids []string) int
 		Roles                        func(childComplexity int, level string) int
 		Rulebook                     func(childComplexity int, id *string, name *string, version *int, status *string) int
@@ -619,6 +724,7 @@ type ComplexityRoot struct {
 		Teams               func(childComplexity int) int
 		ThreadChain         func(childComplexity int, maxDepth *int) int
 		ValidationResults   func(childComplexity int, options *domain.ValidationQueryOptions) int
+		ViewerCanInvite     func(childComplexity int) int
 	}
 
 	ThreadConnection struct {
@@ -748,13 +854,15 @@ type QueryResolver interface {
 	RulebookReach(ctx context.Context, name string) (*domain.RulebookReach, error)
 	RulebookTest(ctx context.Context, input RulebookTestInput) (*RulebookBacktest, error)
 	RulesSdk(ctx context.Context) (*RulesSdk, error)
+	ProfilesSdk(ctx context.Context) (*ProfilesSdk, error)
+	ProfileDefinitions(ctx context.Context, search *string, team *string, limit *int, offset *int) (*ProfileDefinitionList, error)
+	ProfileDefinition(ctx context.Context, slug string, version *int, status *string) (*ProfileDefinitionWithVersion, error)
+	ProfileVersions(ctx context.Context, slug string) (*ProfileDefinitionWithVersions, error)
+	ProfileTest(ctx context.Context, input ProfileTestInput) (*ProfileBacktest, error)
 	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
 	ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
-}
-type RulebookReachResolver interface {
-	HiddenImporters(ctx context.Context, obj *domain.RulebookReach) (int, error)
 }
 type StepHistoryResolver interface {
 	Error(ctx context.Context, obj *domain.StepHistory) (*string, error)
@@ -795,6 +903,7 @@ type ThreadResolver interface {
 	Notifications(ctx context.Context, obj *domain.Thread, options *domain.ThreadNotificationQueryOptions) ([]*domain.ThreadNotification, error)
 	ThreadChain(ctx context.Context, obj *domain.Thread, maxDepth *int) ([]*domain.Thread, error)
 	Teams(ctx context.Context, obj *domain.Thread) ([]*TeamRef, error)
+	ViewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error)
 	HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error)
 	HashChainStatus(ctx context.Context, obj *domain.Thread) (*domain.HashChainStatus, error)
 }
@@ -1470,6 +1579,425 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.NotificationSummary.WarningCount(childComplexity), true
 
+	case "ProfileBacktest.entities":
+		if e.ComplexityRoot.ProfileBacktest.Entities == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Entities(childComplexity), true
+	case "ProfileBacktest.entitiesMatched":
+		if e.ComplexityRoot.ProfileBacktest.EntitiesMatched == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.EntitiesMatched(childComplexity), true
+	case "ProfileBacktest.existingProfiles":
+		if e.ComplexityRoot.ProfileBacktest.ExistingProfiles == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.ExistingProfiles(childComplexity), true
+	case "ProfileBacktest.liveVersion":
+		if e.ComplexityRoot.ProfileBacktest.LiveVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.LiveVersion(childComplexity), true
+	case "ProfileBacktest.metrics":
+		if e.ComplexityRoot.ProfileBacktest.Metrics == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Metrics(childComplexity), true
+	case "ProfileBacktest.name":
+		if e.ComplexityRoot.ProfileBacktest.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Name(childComplexity), true
+	case "ProfileBacktest.overviewValid":
+		if e.ComplexityRoot.ProfileBacktest.OverviewValid == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.OverviewValid(childComplexity), true
+	case "ProfileBacktest.range":
+		if e.ComplexityRoot.ProfileBacktest.Range == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Range(childComplexity), true
+	case "ProfileBacktest.refs":
+		if e.ComplexityRoot.ProfileBacktest.Refs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Refs(childComplexity), true
+	case "ProfileBacktest.slug":
+		if e.ComplexityRoot.ProfileBacktest.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Slug(childComplexity), true
+	case "ProfileBacktest.warnings":
+		if e.ComplexityRoot.ProfileBacktest.Warnings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.Warnings(childComplexity), true
+	case "ProfileBacktest.wouldCreateProfiles":
+		if e.ComplexityRoot.ProfileBacktest.WouldCreateProfiles == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktest.WouldCreateProfiles(childComplexity), true
+
+	case "ProfileBacktestEntity.existsInLive":
+		if e.ComplexityRoot.ProfileBacktestEntity.ExistsInLive == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntity.ExistsInLive(childComplexity), true
+	case "ProfileBacktestEntity.metrics":
+		if e.ComplexityRoot.ProfileBacktestEntity.Metrics == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntity.Metrics(childComplexity), true
+	case "ProfileBacktestEntity.name":
+		if e.ComplexityRoot.ProfileBacktestEntity.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntity.Name(childComplexity), true
+	case "ProfileBacktestEntity.profileId":
+		if e.ComplexityRoot.ProfileBacktestEntity.ProfileID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntity.ProfileID(childComplexity), true
+	case "ProfileBacktestEntity.refValue":
+		if e.ComplexityRoot.ProfileBacktestEntity.RefValue == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntity.RefValue(childComplexity), true
+
+	case "ProfileBacktestEntityMetric.changed":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.Changed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.Changed(childComplexity), true
+	case "ProfileBacktestEntityMetric.error":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.Error == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.Error(childComplexity), true
+	case "ProfileBacktestEntityMetric.key":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.Key(childComplexity), true
+	case "ProfileBacktestEntityMetric.label":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.Label(childComplexity), true
+	case "ProfileBacktestEntityMetric.liveValue":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.LiveValue == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.LiveValue(childComplexity), true
+	case "ProfileBacktestEntityMetric.value":
+		if e.ComplexityRoot.ProfileBacktestEntityMetric.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestEntityMetric.Value(childComplexity), true
+
+	case "ProfileBacktestMetric.explainError":
+		if e.ComplexityRoot.ProfileBacktestMetric.ExplainError == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.ExplainError(childComplexity), true
+	case "ProfileBacktestMetric.explainOk":
+		if e.ComplexityRoot.ProfileBacktestMetric.ExplainOk == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.ExplainOk(childComplexity), true
+	case "ProfileBacktestMetric.key":
+		if e.ComplexityRoot.ProfileBacktestMetric.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.Key(childComplexity), true
+	case "ProfileBacktestMetric.label":
+		if e.ComplexityRoot.ProfileBacktestMetric.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.Label(childComplexity), true
+	case "ProfileBacktestMetric.sql":
+		if e.ComplexityRoot.ProfileBacktestMetric.SQL == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.SQL(childComplexity), true
+	case "ProfileBacktestMetric.unit":
+		if e.ComplexityRoot.ProfileBacktestMetric.Unit == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileBacktestMetric.Unit(childComplexity), true
+
+	case "ProfileDefinition.createdAt":
+		if e.ComplexityRoot.ProfileDefinition.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.CreatedAt(childComplexity), true
+	case "ProfileDefinition.description":
+		if e.ComplexityRoot.ProfileDefinition.Description == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Description(childComplexity), true
+	case "ProfileDefinition.id":
+		if e.ComplexityRoot.ProfileDefinition.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.ID(childComplexity), true
+	case "ProfileDefinition.latestVersion":
+		if e.ComplexityRoot.ProfileDefinition.LatestVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.LatestVersion(childComplexity), true
+	case "ProfileDefinition.liveVersion":
+		if e.ComplexityRoot.ProfileDefinition.LiveVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.LiveVersion(childComplexity), true
+	case "ProfileDefinition.name":
+		if e.ComplexityRoot.ProfileDefinition.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Name(childComplexity), true
+	case "ProfileDefinition.refs":
+		if e.ComplexityRoot.ProfileDefinition.Refs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Refs(childComplexity), true
+	case "ProfileDefinition.slug":
+		if e.ComplexityRoot.ProfileDefinition.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Slug(childComplexity), true
+	case "ProfileDefinition.status":
+		if e.ComplexityRoot.ProfileDefinition.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Status(childComplexity), true
+	case "ProfileDefinition.team":
+		if e.ComplexityRoot.ProfileDefinition.Team == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.Team(childComplexity), true
+	case "ProfileDefinition.updatedAt":
+		if e.ComplexityRoot.ProfileDefinition.UpdatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinition.UpdatedAt(childComplexity), true
+
+	case "ProfileDefinitionList.items":
+		if e.ComplexityRoot.ProfileDefinitionList.Items == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionList.Items(childComplexity), true
+	case "ProfileDefinitionList.totalCount":
+		if e.ComplexityRoot.ProfileDefinitionList.TotalCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionList.TotalCount(childComplexity), true
+
+	case "ProfileDefinitionVersion.compiled":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Compiled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Compiled(childComplexity), true
+	case "ProfileDefinitionVersion.contentHash":
+		if e.ComplexityRoot.ProfileDefinitionVersion.ContentHash == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.ContentHash(childComplexity), true
+	case "ProfileDefinitionVersion.createdAt":
+		if e.ComplexityRoot.ProfileDefinitionVersion.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.CreatedAt(childComplexity), true
+	case "ProfileDefinitionVersion.createdBy":
+		if e.ComplexityRoot.ProfileDefinitionVersion.CreatedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.CreatedBy(childComplexity), true
+	case "ProfileDefinitionVersion.gitCommit":
+		if e.ComplexityRoot.ProfileDefinitionVersion.GitCommit == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.GitCommit(childComplexity), true
+	case "ProfileDefinitionVersion.id":
+		if e.ComplexityRoot.ProfileDefinitionVersion.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.ID(childComplexity), true
+	case "ProfileDefinitionVersion.metrics":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Metrics == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Metrics(childComplexity), true
+	case "ProfileDefinitionVersion.origin":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Origin == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Origin(childComplexity), true
+	case "ProfileDefinitionVersion.overview":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Overview == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Overview(childComplexity), true
+	case "ProfileDefinitionVersion.publishedAt":
+		if e.ComplexityRoot.ProfileDefinitionVersion.PublishedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.PublishedAt(childComplexity), true
+	case "ProfileDefinitionVersion.publishedBy":
+		if e.ComplexityRoot.ProfileDefinitionVersion.PublishedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.PublishedBy(childComplexity), true
+	case "ProfileDefinitionVersion.refs":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Refs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Refs(childComplexity), true
+	case "ProfileDefinitionVersion.slug":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Slug(childComplexity), true
+	case "ProfileDefinitionVersion.source":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Source == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Source(childComplexity), true
+	case "ProfileDefinitionVersion.status":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Status(childComplexity), true
+	case "ProfileDefinitionVersion.version":
+		if e.ComplexityRoot.ProfileDefinitionVersion.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionVersion.Version(childComplexity), true
+
+	case "ProfileDefinitionWithVersion.profile":
+		if e.ComplexityRoot.ProfileDefinitionWithVersion.Profile == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionWithVersion.Profile(childComplexity), true
+	case "ProfileDefinitionWithVersion.version":
+		if e.ComplexityRoot.ProfileDefinitionWithVersion.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionWithVersion.Version(childComplexity), true
+
+	case "ProfileDefinitionWithVersions.profile":
+		if e.ComplexityRoot.ProfileDefinitionWithVersions.Profile == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionWithVersions.Profile(childComplexity), true
+	case "ProfileDefinitionWithVersions.versions":
+		if e.ComplexityRoot.ProfileDefinitionWithVersions.Versions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDefinitionWithVersions.Versions(childComplexity), true
+
+	case "ProfileMetricDef.key":
+		if e.ComplexityRoot.ProfileMetricDef.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricDef.Key(childComplexity), true
+	case "ProfileMetricDef.label":
+		if e.ComplexityRoot.ProfileMetricDef.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricDef.Label(childComplexity), true
+	case "ProfileMetricDef.queryAst":
+		if e.ComplexityRoot.ProfileMetricDef.QueryAst == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricDef.QueryAst(childComplexity), true
+	case "ProfileMetricDef.unit":
+		if e.ComplexityRoot.ProfileMetricDef.Unit == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricDef.Unit(childComplexity), true
+
+	case "ProfilesSdk.etag":
+		if e.ComplexityRoot.ProfilesSdk.Etag == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfilesSdk.Etag(childComplexity), true
+	case "ProfilesSdk.types":
+		if e.ComplexityRoot.ProfilesSdk.Types == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfilesSdk.Types(childComplexity), true
+
 	case "Query.apiKeys":
 		if e.ComplexityRoot.Query.APIKeys == nil {
 			break
@@ -1510,7 +2038,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"]), true
+		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"].(scalars.JSON)), true
 	case "Query.checkCredits":
 		if e.ComplexityRoot.Query.CheckCredits == nil {
 			break
@@ -1653,6 +2181,56 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ObservedBrowserActions(childComplexity), true
+	case "Query.profileDefinition":
+		if e.ComplexityRoot.Query.ProfileDefinition == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profileDefinition_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfileDefinition(childComplexity, args["slug"].(string), args["version"].(*int), args["status"].(*string)), true
+	case "Query.profileDefinitions":
+		if e.ComplexityRoot.Query.ProfileDefinitions == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profileDefinitions_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfileDefinitions(childComplexity, args["search"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.profileTest":
+		if e.ComplexityRoot.Query.ProfileTest == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profileTest_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfileTest(childComplexity, args["input"].(ProfileTestInput)), true
+	case "Query.profileVersions":
+		if e.ComplexityRoot.Query.ProfileVersions == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profileVersions_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfileVersions(childComplexity, args["slug"].(string)), true
+	case "Query.profilesSdk":
+		if e.ComplexityRoot.Query.ProfilesSdk == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.ProfilesSdk(childComplexity), true
 	case "Query.resolveActors":
 		if e.ComplexityRoot.Query.ResolveActors == nil {
 			break
@@ -1851,7 +2429,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"], args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"].(scalars.JSON), args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByContract":
 		if e.ComplexityRoot.Query.ThreadsByContract == nil {
 			break
@@ -3539,6 +4117,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.ValidationResults(childComplexity, args["options"].(*domain.ValidationQueryOptions)), true
+	case "Thread.viewerCanInvite":
+		if e.ComplexityRoot.Thread.ViewerCanInvite == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.ViewerCanInvite(childComplexity), true
 
 	case "ThreadConnection.threads":
 		if e.ComplexityRoot.ThreadConnection.Threads == nil {
@@ -3812,6 +4396,7 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	opCtx := graphql.GetOperationContext(ctx)
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalMap := graphql.BuildUnmarshalerMap(
+		ec.unmarshalInputProfileTestInput,
 		ec.unmarshalInputRulebookDraftInput,
 		ec.unmarshalInputRulebookPathDecision,
 		ec.unmarshalInputRulebookPathThresholds,
@@ -3993,6 +4578,12 @@ type Thread {
   threadChain(maxDepth: Int = 3): [Thread!]!
   # Teams associated with this thread (recorded at start and join)
   teams: [TeamRef!]!
+  # Whether the signed-in person can create an invite token for this thread
+  # (POST /v1/threads/:id/invites): the thread is active, they hold thread.write,
+  # and they see every team or their team is on the thread other than as an
+  # observer or external party. Always false for service accounts, which invite
+  # through the SDK.
+  viewerCanInvite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -4264,6 +4855,24 @@ type Query {
 
   # TypeScript types for the rules SDK that ships with this Engine.
   rulesSdk: RulesSdk!
+
+  # ---------- Code entity profiles ----------
+
+  # TypeScript types for the profiles SDK (@threadify/profiles) shipped with this Engine.
+  profilesSdk: ProfilesSdk!
+
+  # Code-defined and legacy entity profile definitions in the caller's company.
+  profileDefinitions(search: String, team: String, limit: Int, offset: Int): ProfileDefinitionList!
+
+  # One version of an entity profile definition by slug. Without a version: the live
+  # one when status is "live", otherwise the latest (or synthesized legacy v0).
+  profileDefinition(slug: String!, version: Int, status: String): ProfileDefinitionWithVersion!
+
+  # Every stored version of an entity profile definition, newest first.
+  profileVersions(slug: String!): ProfileDefinitionWithVersions!
+
+  # Backtest unsynced profile code read-only against historical entities.
+  profileTest(input: ProfileTestInput!): ProfileBacktest!
 
   # What one code rulebook version caught on real threads over the last ` + "`" + `days` + "`" + `
   # (default 30, up to 365). Without a version: the live one, else the latest.
@@ -4813,6 +5422,120 @@ type RulesSdk {
   # rules.d.ts
   types: String!
 }
+
+# ---------- Code entity profiles ----------
+
+type ProfilesSdk {
+  # Changes whenever profiles.d.ts changes.
+  etag: String!
+  # profiles.d.ts
+  types: String!
+}
+
+type ProfileDefinition {
+  id: ID!
+  slug: String!
+  name: String!
+  description: String
+  refs: [String!]!
+  status: String!
+  latestVersion: Int!
+  liveVersion: Int
+  team: TeamRef!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type ProfileDefinitionList {
+  items: [ProfileDefinition!]!
+  totalCount: Int!
+}
+
+type ProfileMetricDef {
+  key: String!
+  label: String!
+  unit: String
+  queryAst: JSON
+}
+
+type ProfileDefinitionVersion {
+  id: ID!
+  slug: String!
+  version: Int!
+  status: String!
+  origin: String
+  gitCommit: String
+  source: String!
+  compiled: String!
+  contentHash: String!
+  refs: [String!]!
+  metrics: [ProfileMetricDef!]!
+  overview: JSON
+  createdAt: String!
+  createdBy: String
+  publishedAt: String
+  publishedBy: String
+}
+
+type ProfileDefinitionWithVersion {
+  profile: ProfileDefinition!
+  version: ProfileDefinitionVersion!
+}
+
+type ProfileDefinitionWithVersions {
+  profile: ProfileDefinition!
+  versions: [ProfileDefinitionVersion!]!
+}
+
+input ProfileTestInput {
+  compiled: String!
+  source: String
+  refValue: String
+  range: String
+  limit: Int
+  includeSql: Boolean
+}
+
+type ProfileBacktestMetric {
+  key: String!
+  label: String!
+  unit: String
+  sql: String
+  explainOk: Boolean!
+  explainError: String
+}
+
+type ProfileBacktestEntityMetric {
+  key: String!
+  label: String!
+  value: JSON
+  liveValue: JSON
+  changed: Boolean!
+  error: String
+}
+
+type ProfileBacktestEntity {
+  refValue: String!
+  profileId: String
+  existsInLive: Boolean!
+  name: String
+  metrics: [ProfileBacktestEntityMetric!]!
+}
+
+type ProfileBacktest {
+  slug: String!
+  name: String!
+  refs: [String!]!
+  range: String!
+  liveVersion: Int
+  entitiesMatched: Int!
+  existingProfiles: Int!
+  wouldCreateProfiles: Int!
+  metrics: [ProfileBacktestMetric!]!
+  entities: [ProfileBacktestEntity!]!
+  overviewValid: Boolean!
+  warnings: [String!]!
+}
 `, BuiltIn: false},
 }
 var parsedSchema = gqlparser.MustLoadSchema(sources...)
@@ -5087,6 +5810,75 @@ func (ec *executionContext) field_Query_next_args(ctx context.Context, rawArgs m
 		return nil, err
 	}
 	args["threadId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_profileDefinition_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "slug", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["slug"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["version"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "status", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["status"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_profileDefinitions_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "search", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["search"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_profileTest_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input", ec.unmarshalNProfileTestInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileTestInput)
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_profileVersions_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "slug", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["slug"] = arg0
 	return args, nil
 }
 
@@ -8982,6 +9774,2180 @@ func (ec *executionContext) fieldContext_NotificationSummary_hasWarnings(_ conte
 	return fc, nil
 }
 
+func (ec *executionContext) _ProfileBacktest_slug(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_slug,
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_name(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_refs(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_refs,
+		func(ctx context.Context) (any, error) {
+			return obj.Refs, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_refs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_range(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_range,
+		func(ctx context.Context) (any, error) {
+			return obj.Range, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_range(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_liveVersion(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_liveVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LiveVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_liveVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_entitiesMatched(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_entitiesMatched,
+		func(ctx context.Context) (any, error) {
+			return obj.EntitiesMatched, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_entitiesMatched(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_existingProfiles(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_existingProfiles,
+		func(ctx context.Context) (any, error) {
+			return obj.ExistingProfiles, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_existingProfiles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_wouldCreateProfiles(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_wouldCreateProfiles,
+		func(ctx context.Context) (any, error) {
+			return obj.WouldCreateProfiles, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_wouldCreateProfiles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_metrics(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_metrics,
+		func(ctx context.Context) (any, error) {
+			return obj.Metrics, nil
+		},
+		nil,
+		ec.marshalNProfileBacktestMetric2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestMetricᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_metrics(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "key":
+				return ec.fieldContext_ProfileBacktestMetric_key(ctx, field)
+			case "label":
+				return ec.fieldContext_ProfileBacktestMetric_label(ctx, field)
+			case "unit":
+				return ec.fieldContext_ProfileBacktestMetric_unit(ctx, field)
+			case "sql":
+				return ec.fieldContext_ProfileBacktestMetric_sql(ctx, field)
+			case "explainOk":
+				return ec.fieldContext_ProfileBacktestMetric_explainOk(ctx, field)
+			case "explainError":
+				return ec.fieldContext_ProfileBacktestMetric_explainError(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileBacktestMetric", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_entities(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_entities,
+		func(ctx context.Context) (any, error) {
+			return obj.Entities, nil
+		},
+		nil,
+		ec.marshalNProfileBacktestEntity2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_entities(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "refValue":
+				return ec.fieldContext_ProfileBacktestEntity_refValue(ctx, field)
+			case "profileId":
+				return ec.fieldContext_ProfileBacktestEntity_profileId(ctx, field)
+			case "existsInLive":
+				return ec.fieldContext_ProfileBacktestEntity_existsInLive(ctx, field)
+			case "name":
+				return ec.fieldContext_ProfileBacktestEntity_name(ctx, field)
+			case "metrics":
+				return ec.fieldContext_ProfileBacktestEntity_metrics(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileBacktestEntity", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_overviewValid(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_overviewValid,
+		func(ctx context.Context) (any, error) {
+			return obj.OverviewValid, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_overviewValid(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktest_warnings(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktest) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktest_warnings,
+		func(ctx context.Context) (any, error) {
+			return obj.Warnings, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktest_warnings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktest",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntity_refValue(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntity_refValue,
+		func(ctx context.Context) (any, error) {
+			return obj.RefValue, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntity_refValue(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntity_profileId(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntity_profileId,
+		func(ctx context.Context) (any, error) {
+			return obj.ProfileID, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntity_profileId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntity_existsInLive(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntity_existsInLive,
+		func(ctx context.Context) (any, error) {
+			return obj.ExistsInLive, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntity_existsInLive(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntity_name(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntity_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntity_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntity_metrics(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntity) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntity_metrics,
+		func(ctx context.Context) (any, error) {
+			return obj.Metrics, nil
+		},
+		nil,
+		ec.marshalNProfileBacktestEntityMetric2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityMetricᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntity_metrics(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntity",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "key":
+				return ec.fieldContext_ProfileBacktestEntityMetric_key(ctx, field)
+			case "label":
+				return ec.fieldContext_ProfileBacktestEntityMetric_label(ctx, field)
+			case "value":
+				return ec.fieldContext_ProfileBacktestEntityMetric_value(ctx, field)
+			case "liveValue":
+				return ec.fieldContext_ProfileBacktestEntityMetric_liveValue(ctx, field)
+			case "changed":
+				return ec.fieldContext_ProfileBacktestEntityMetric_changed(ctx, field)
+			case "error":
+				return ec.fieldContext_ProfileBacktestEntityMetric_error(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileBacktestEntityMetric", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_key(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_key,
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_label(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_value(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_value,
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_liveValue(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_liveValue,
+		func(ctx context.Context) (any, error) {
+			return obj.LiveValue, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_liveValue(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_changed(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_changed,
+		func(ctx context.Context) (any, error) {
+			return obj.Changed, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_changed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric_error(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestEntityMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestEntityMetric_error,
+		func(ctx context.Context) (any, error) {
+			return obj.Error, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestEntityMetric_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestEntityMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_key(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_key,
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_label(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_unit(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_unit,
+		func(ctx context.Context) (any, error) {
+			return obj.Unit, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_unit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_sql(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_sql,
+		func(ctx context.Context) (any, error) {
+			return obj.SQL, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_sql(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_explainOk(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_explainOk,
+		func(ctx context.Context) (any, error) {
+			return obj.ExplainOk, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_explainOk(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileBacktestMetric_explainError(ctx context.Context, field graphql.CollectedField, obj *ProfileBacktestMetric) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileBacktestMetric_explainError,
+		func(ctx context.Context) (any, error) {
+			return obj.ExplainError, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileBacktestMetric_explainError(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileBacktestMetric",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_id(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_slug(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_slug,
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_name(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_description(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_description,
+		func(ctx context.Context) (any, error) {
+			return obj.Description, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_description(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_refs(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_refs,
+		func(ctx context.Context) (any, error) {
+			return obj.Refs, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_refs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_status(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_latestVersion(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_latestVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LatestVersion, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_latestVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_liveVersion(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_liveVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LiveVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_liveVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_team(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_team,
+		func(ctx context.Context) (any, error) {
+			return obj.Team, nil
+		},
+		nil,
+		ec.marshalNTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_team(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamRef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamRef_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_TeamRef_slug(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_TeamRef_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_TeamRef_deleted(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_createdAt(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinition_updatedAt(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinition_updatedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.UpdatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinition_updatedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinition",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionList_items(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionList) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionList_items,
+		func(ctx context.Context) (any, error) {
+			return obj.Items, nil
+		},
+		nil,
+		ec.marshalNProfileDefinition2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionList_items(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionList",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ProfileDefinition_id(ctx, field)
+			case "slug":
+				return ec.fieldContext_ProfileDefinition_slug(ctx, field)
+			case "name":
+				return ec.fieldContext_ProfileDefinition_name(ctx, field)
+			case "description":
+				return ec.fieldContext_ProfileDefinition_description(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileDefinition_refs(ctx, field)
+			case "status":
+				return ec.fieldContext_ProfileDefinition_status(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_ProfileDefinition_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_ProfileDefinition_liveVersion(ctx, field)
+			case "team":
+				return ec.fieldContext_ProfileDefinition_team(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_ProfileDefinition_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_ProfileDefinition_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinition", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionList_totalCount(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionList) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionList_totalCount,
+		func(ctx context.Context) (any, error) {
+			return obj.TotalCount, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionList_totalCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionList",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_id(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_slug(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_slug,
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_version(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_status(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_origin(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_origin,
+		func(ctx context.Context) (any, error) {
+			return obj.Origin, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_origin(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_gitCommit(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_gitCommit,
+		func(ctx context.Context) (any, error) {
+			return obj.GitCommit, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_gitCommit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_source(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_source,
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_compiled(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_compiled,
+		func(ctx context.Context) (any, error) {
+			return obj.Compiled, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_compiled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_contentHash(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_contentHash,
+		func(ctx context.Context) (any, error) {
+			return obj.ContentHash, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_contentHash(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_refs(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_refs,
+		func(ctx context.Context) (any, error) {
+			return obj.Refs, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_refs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_metrics(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_metrics,
+		func(ctx context.Context) (any, error) {
+			return obj.Metrics, nil
+		},
+		nil,
+		ec.marshalNProfileMetricDef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricDefᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_metrics(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "key":
+				return ec.fieldContext_ProfileMetricDef_key(ctx, field)
+			case "label":
+				return ec.fieldContext_ProfileMetricDef_label(ctx, field)
+			case "unit":
+				return ec.fieldContext_ProfileMetricDef_unit(ctx, field)
+			case "queryAst":
+				return ec.fieldContext_ProfileMetricDef_queryAst(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileMetricDef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_overview(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_overview,
+		func(ctx context.Context) (any, error) {
+			return obj.Overview, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_overview(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_createdAt(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_createdBy(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_createdBy,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedBy, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_createdBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_publishedAt(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_publishedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.PublishedAt, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_publishedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionVersion_publishedBy(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionVersion_publishedBy,
+		func(ctx context.Context) (any, error) {
+			return obj.PublishedBy, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionVersion_publishedBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionWithVersion_profile(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionWithVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionWithVersion_profile,
+		func(ctx context.Context) (any, error) {
+			return obj.Profile, nil
+		},
+		nil,
+		ec.marshalNProfileDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinition,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionWithVersion_profile(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionWithVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ProfileDefinition_id(ctx, field)
+			case "slug":
+				return ec.fieldContext_ProfileDefinition_slug(ctx, field)
+			case "name":
+				return ec.fieldContext_ProfileDefinition_name(ctx, field)
+			case "description":
+				return ec.fieldContext_ProfileDefinition_description(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileDefinition_refs(ctx, field)
+			case "status":
+				return ec.fieldContext_ProfileDefinition_status(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_ProfileDefinition_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_ProfileDefinition_liveVersion(ctx, field)
+			case "team":
+				return ec.fieldContext_ProfileDefinition_team(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_ProfileDefinition_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_ProfileDefinition_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinition", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionWithVersion_version(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionWithVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionWithVersion_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalNProfileDefinitionVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionVersion,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionWithVersion_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionWithVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ProfileDefinitionVersion_id(ctx, field)
+			case "slug":
+				return ec.fieldContext_ProfileDefinitionVersion_slug(ctx, field)
+			case "version":
+				return ec.fieldContext_ProfileDefinitionVersion_version(ctx, field)
+			case "status":
+				return ec.fieldContext_ProfileDefinitionVersion_status(ctx, field)
+			case "origin":
+				return ec.fieldContext_ProfileDefinitionVersion_origin(ctx, field)
+			case "gitCommit":
+				return ec.fieldContext_ProfileDefinitionVersion_gitCommit(ctx, field)
+			case "source":
+				return ec.fieldContext_ProfileDefinitionVersion_source(ctx, field)
+			case "compiled":
+				return ec.fieldContext_ProfileDefinitionVersion_compiled(ctx, field)
+			case "contentHash":
+				return ec.fieldContext_ProfileDefinitionVersion_contentHash(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileDefinitionVersion_refs(ctx, field)
+			case "metrics":
+				return ec.fieldContext_ProfileDefinitionVersion_metrics(ctx, field)
+			case "overview":
+				return ec.fieldContext_ProfileDefinitionVersion_overview(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_ProfileDefinitionVersion_createdAt(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_ProfileDefinitionVersion_createdBy(ctx, field)
+			case "publishedAt":
+				return ec.fieldContext_ProfileDefinitionVersion_publishedAt(ctx, field)
+			case "publishedBy":
+				return ec.fieldContext_ProfileDefinitionVersion_publishedBy(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinitionVersion", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionWithVersions_profile(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionWithVersions) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionWithVersions_profile,
+		func(ctx context.Context) (any, error) {
+			return obj.Profile, nil
+		},
+		nil,
+		ec.marshalNProfileDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinition,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionWithVersions_profile(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionWithVersions",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ProfileDefinition_id(ctx, field)
+			case "slug":
+				return ec.fieldContext_ProfileDefinition_slug(ctx, field)
+			case "name":
+				return ec.fieldContext_ProfileDefinition_name(ctx, field)
+			case "description":
+				return ec.fieldContext_ProfileDefinition_description(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileDefinition_refs(ctx, field)
+			case "status":
+				return ec.fieldContext_ProfileDefinition_status(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_ProfileDefinition_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_ProfileDefinition_liveVersion(ctx, field)
+			case "team":
+				return ec.fieldContext_ProfileDefinition_team(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_ProfileDefinition_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_ProfileDefinition_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinition", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDefinitionWithVersions_versions(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinitionWithVersions) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileDefinitionWithVersions_versions,
+		func(ctx context.Context) (any, error) {
+			return obj.Versions, nil
+		},
+		nil,
+		ec.marshalNProfileDefinitionVersion2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionVersionᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileDefinitionWithVersions_versions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDefinitionWithVersions",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_ProfileDefinitionVersion_id(ctx, field)
+			case "slug":
+				return ec.fieldContext_ProfileDefinitionVersion_slug(ctx, field)
+			case "version":
+				return ec.fieldContext_ProfileDefinitionVersion_version(ctx, field)
+			case "status":
+				return ec.fieldContext_ProfileDefinitionVersion_status(ctx, field)
+			case "origin":
+				return ec.fieldContext_ProfileDefinitionVersion_origin(ctx, field)
+			case "gitCommit":
+				return ec.fieldContext_ProfileDefinitionVersion_gitCommit(ctx, field)
+			case "source":
+				return ec.fieldContext_ProfileDefinitionVersion_source(ctx, field)
+			case "compiled":
+				return ec.fieldContext_ProfileDefinitionVersion_compiled(ctx, field)
+			case "contentHash":
+				return ec.fieldContext_ProfileDefinitionVersion_contentHash(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileDefinitionVersion_refs(ctx, field)
+			case "metrics":
+				return ec.fieldContext_ProfileDefinitionVersion_metrics(ctx, field)
+			case "overview":
+				return ec.fieldContext_ProfileDefinitionVersion_overview(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_ProfileDefinitionVersion_createdAt(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_ProfileDefinitionVersion_createdBy(ctx, field)
+			case "publishedAt":
+				return ec.fieldContext_ProfileDefinitionVersion_publishedAt(ctx, field)
+			case "publishedBy":
+				return ec.fieldContext_ProfileDefinitionVersion_publishedBy(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinitionVersion", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileMetricDef_key(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileMetricDef_key,
+		func(ctx context.Context) (any, error) {
+			return obj.Key, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileMetricDef_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileMetricDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileMetricDef_label(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileMetricDef_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileMetricDef_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileMetricDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileMetricDef_unit(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileMetricDef_unit,
+		func(ctx context.Context) (any, error) {
+			return obj.Unit, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileMetricDef_unit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileMetricDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileMetricDef_queryAst(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfileMetricDef_queryAst,
+		func(ctx context.Context) (any, error) {
+			return obj.QueryAst, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfileMetricDef_queryAst(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileMetricDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfilesSdk_etag(ctx context.Context, field graphql.CollectedField, obj *ProfilesSdk) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfilesSdk_etag,
+		func(ctx context.Context) (any, error) {
+			return obj.Etag, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfilesSdk_etag(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfilesSdk",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfilesSdk_types(ctx context.Context, field graphql.CollectedField, obj *ProfilesSdk) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_ProfilesSdk_types,
+		func(ctx context.Context) (any, error) {
+			return obj.Types, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_ProfilesSdk_types(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfilesSdk",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _Query_thread(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -9049,6 +12015,8 @@ func (ec *executionContext) fieldContext_Query_thread(ctx context.Context, field
 				return ec.fieldContext_Thread_threadChain(ctx, field)
 			case "teams":
 				return ec.fieldContext_Thread_teams(ctx, field)
+			case "viewerCanInvite":
+				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -9079,8 +12047,7 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		ec.fieldContext_Query_threads,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			// JSON is an interface-backed scalar: omitted optional values are nil.
-			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"], fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"].(scalars.JSON), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -9327,6 +12294,8 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 				return ec.fieldContext_Thread_threadChain(ctx, field)
 			case "teams":
 				return ec.fieldContext_Thread_teams(ctx, field)
+			case "viewerCanInvite":
+				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -9410,9 +12379,7 @@ func (ec *executionContext) _Query_can(ctx context.Context, field graphql.Collec
 		ec.fieldContext_Query_can,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			// JSON is an interface-backed scalar: omitted optional values are nil,
-			// which cannot be asserted to an interface type.
-			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"])
+			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"].(scalars.JSON))
 		},
 		nil,
 		ec.marshalNCanDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision,
@@ -11004,6 +13971,249 @@ func (ec *executionContext) fieldContext_Query_rulesSdk(_ context.Context, field
 			}
 			return nil, fmt.Errorf("no field named %q was found under type RulesSdk", field.Name)
 		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profilesSdk(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_profilesSdk,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().ProfilesSdk(ctx)
+		},
+		nil,
+		ec.marshalNProfilesSdk2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfilesSdk,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_profilesSdk(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "etag":
+				return ec.fieldContext_ProfilesSdk_etag(ctx, field)
+			case "types":
+				return ec.fieldContext_ProfilesSdk_types(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfilesSdk", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profileDefinitions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_profileDefinitions,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfileDefinitions(ctx, fc.Args["search"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+		},
+		nil,
+		ec.marshalNProfileDefinitionList2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionList,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_profileDefinitions(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "items":
+				return ec.fieldContext_ProfileDefinitionList_items(ctx, field)
+			case "totalCount":
+				return ec.fieldContext_ProfileDefinitionList_totalCount(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinitionList", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profileDefinitions_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profileDefinition(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_profileDefinition,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfileDefinition(ctx, fc.Args["slug"].(string), fc.Args["version"].(*int), fc.Args["status"].(*string))
+		},
+		nil,
+		ec.marshalNProfileDefinitionWithVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersion,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_profileDefinition(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "profile":
+				return ec.fieldContext_ProfileDefinitionWithVersion_profile(ctx, field)
+			case "version":
+				return ec.fieldContext_ProfileDefinitionWithVersion_version(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinitionWithVersion", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profileDefinition_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profileVersions(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_profileVersions,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfileVersions(ctx, fc.Args["slug"].(string))
+		},
+		nil,
+		ec.marshalNProfileDefinitionWithVersions2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersions,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_profileVersions(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "profile":
+				return ec.fieldContext_ProfileDefinitionWithVersions_profile(ctx, field)
+			case "versions":
+				return ec.fieldContext_ProfileDefinitionWithVersions_versions(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileDefinitionWithVersions", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profileVersions_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profileTest(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_profileTest,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfileTest(ctx, fc.Args["input"].(ProfileTestInput))
+		},
+		nil,
+		ec.marshalNProfileBacktest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktest,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_profileTest(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "slug":
+				return ec.fieldContext_ProfileBacktest_slug(ctx, field)
+			case "name":
+				return ec.fieldContext_ProfileBacktest_name(ctx, field)
+			case "refs":
+				return ec.fieldContext_ProfileBacktest_refs(ctx, field)
+			case "range":
+				return ec.fieldContext_ProfileBacktest_range(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_ProfileBacktest_liveVersion(ctx, field)
+			case "entitiesMatched":
+				return ec.fieldContext_ProfileBacktest_entitiesMatched(ctx, field)
+			case "existingProfiles":
+				return ec.fieldContext_ProfileBacktest_existingProfiles(ctx, field)
+			case "wouldCreateProfiles":
+				return ec.fieldContext_ProfileBacktest_wouldCreateProfiles(ctx, field)
+			case "metrics":
+				return ec.fieldContext_ProfileBacktest_metrics(ctx, field)
+			case "entities":
+				return ec.fieldContext_ProfileBacktest_entities(ctx, field)
+			case "overviewValid":
+				return ec.fieldContext_ProfileBacktest_overviewValid(ctx, field)
+			case "warnings":
+				return ec.fieldContext_ProfileBacktest_warnings(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type ProfileBacktest", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profileTest_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
 	}
 	return fc, nil
 }
@@ -14505,7 +17715,7 @@ func (ec *executionContext) _RulebookReach_hiddenImporters(ctx context.Context, 
 		field,
 		ec.fieldContext_RulebookReach_hiddenImporters,
 		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.RulebookReach().HiddenImporters(ctx, obj)
+			return obj.HiddenImporters, nil
 		},
 		nil,
 		ec.marshalNInt2int,
@@ -14518,8 +17728,8 @@ func (ec *executionContext) fieldContext_RulebookReach_hiddenImporters(_ context
 	fc = &graphql.FieldContext{
 		Object:     "RulebookReach",
 		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
+		IsMethod:   false,
+		IsResolver: false,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 			return nil, errors.New("field of type Int does not have child fields")
 		},
@@ -19571,6 +22781,8 @@ func (ec *executionContext) fieldContext_Thread_threadChain(ctx context.Context,
 				return ec.fieldContext_Thread_threadChain(ctx, field)
 			case "teams":
 				return ec.fieldContext_Thread_teams(ctx, field)
+			case "viewerCanInvite":
+				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -19629,6 +22841,35 @@ func (ec *executionContext) fieldContext_Thread_teams(_ context.Context, field g
 				return ec.fieldContext_TeamRef_deleted(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Thread_viewerCanInvite(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Thread_viewerCanInvite,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Thread().ViewerCanInvite(ctx, obj)
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Thread_viewerCanInvite(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Thread",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
 		},
 	}
 	return fc, nil
@@ -19770,6 +23011,8 @@ func (ec *executionContext) fieldContext_ThreadConnection_threads(_ context.Cont
 				return ec.fieldContext_Thread_threadChain(ctx, field)
 			case "teams":
 				return ec.fieldContext_Thread_teams(ctx, field)
+			case "viewerCanInvite":
+				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -22459,6 +25702,67 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** input.gotpl *****************************
 
+func (ec *executionContext) unmarshalInputProfileTestInput(ctx context.Context, obj any) (ProfileTestInput, error) {
+	var it ProfileTestInput
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"compiled", "source", "refValue", "range", "limit", "includeSql"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "compiled":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("compiled"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Compiled = data
+		case "source":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("source"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Source = data
+		case "refValue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("refValue"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RefValue = data
+		case "range":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("range"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Range = data
+		case "limit":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("limit"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Limit = data
+		case "includeSql":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("includeSql"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.IncludeSQL = data
+		}
+	}
+	return it, nil
+}
+
 func (ec *executionContext) unmarshalInputRulebookDraftInput(ctx context.Context, obj any) (RulebookDraftInput, error) {
 	var it RulebookDraftInput
 	asMap := map[string]any{}
@@ -24158,6 +27462,663 @@ func (ec *executionContext) _NotificationSummary(ctx context.Context, sel ast.Se
 	return out
 }
 
+var profileBacktestImplementors = []string{"ProfileBacktest"}
+
+func (ec *executionContext) _ProfileBacktest(ctx context.Context, sel ast.SelectionSet, obj *ProfileBacktest) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileBacktestImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileBacktest")
+		case "slug":
+			out.Values[i] = ec._ProfileBacktest_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._ProfileBacktest_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "refs":
+			out.Values[i] = ec._ProfileBacktest_refs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "range":
+			out.Values[i] = ec._ProfileBacktest_range(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "liveVersion":
+			out.Values[i] = ec._ProfileBacktest_liveVersion(ctx, field, obj)
+		case "entitiesMatched":
+			out.Values[i] = ec._ProfileBacktest_entitiesMatched(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "existingProfiles":
+			out.Values[i] = ec._ProfileBacktest_existingProfiles(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wouldCreateProfiles":
+			out.Values[i] = ec._ProfileBacktest_wouldCreateProfiles(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "metrics":
+			out.Values[i] = ec._ProfileBacktest_metrics(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "entities":
+			out.Values[i] = ec._ProfileBacktest_entities(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "overviewValid":
+			out.Values[i] = ec._ProfileBacktest_overviewValid(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "warnings":
+			out.Values[i] = ec._ProfileBacktest_warnings(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileBacktestEntityImplementors = []string{"ProfileBacktestEntity"}
+
+func (ec *executionContext) _ProfileBacktestEntity(ctx context.Context, sel ast.SelectionSet, obj *ProfileBacktestEntity) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileBacktestEntityImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileBacktestEntity")
+		case "refValue":
+			out.Values[i] = ec._ProfileBacktestEntity_refValue(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "profileId":
+			out.Values[i] = ec._ProfileBacktestEntity_profileId(ctx, field, obj)
+		case "existsInLive":
+			out.Values[i] = ec._ProfileBacktestEntity_existsInLive(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._ProfileBacktestEntity_name(ctx, field, obj)
+		case "metrics":
+			out.Values[i] = ec._ProfileBacktestEntity_metrics(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileBacktestEntityMetricImplementors = []string{"ProfileBacktestEntityMetric"}
+
+func (ec *executionContext) _ProfileBacktestEntityMetric(ctx context.Context, sel ast.SelectionSet, obj *ProfileBacktestEntityMetric) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileBacktestEntityMetricImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileBacktestEntityMetric")
+		case "key":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_value(ctx, field, obj)
+		case "liveValue":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_liveValue(ctx, field, obj)
+		case "changed":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_changed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "error":
+			out.Values[i] = ec._ProfileBacktestEntityMetric_error(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileBacktestMetricImplementors = []string{"ProfileBacktestMetric"}
+
+func (ec *executionContext) _ProfileBacktestMetric(ctx context.Context, sel ast.SelectionSet, obj *ProfileBacktestMetric) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileBacktestMetricImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileBacktestMetric")
+		case "key":
+			out.Values[i] = ec._ProfileBacktestMetric_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._ProfileBacktestMetric_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unit":
+			out.Values[i] = ec._ProfileBacktestMetric_unit(ctx, field, obj)
+		case "sql":
+			out.Values[i] = ec._ProfileBacktestMetric_sql(ctx, field, obj)
+		case "explainOk":
+			out.Values[i] = ec._ProfileBacktestMetric_explainOk(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "explainError":
+			out.Values[i] = ec._ProfileBacktestMetric_explainError(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileDefinitionImplementors = []string{"ProfileDefinition"}
+
+func (ec *executionContext) _ProfileDefinition(ctx context.Context, sel ast.SelectionSet, obj *ProfileDefinition) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDefinitionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDefinition")
+		case "id":
+			out.Values[i] = ec._ProfileDefinition_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "slug":
+			out.Values[i] = ec._ProfileDefinition_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._ProfileDefinition_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "description":
+			out.Values[i] = ec._ProfileDefinition_description(ctx, field, obj)
+		case "refs":
+			out.Values[i] = ec._ProfileDefinition_refs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ProfileDefinition_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "latestVersion":
+			out.Values[i] = ec._ProfileDefinition_latestVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "liveVersion":
+			out.Values[i] = ec._ProfileDefinition_liveVersion(ctx, field, obj)
+		case "team":
+			out.Values[i] = ec._ProfileDefinition_team(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._ProfileDefinition_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "updatedAt":
+			out.Values[i] = ec._ProfileDefinition_updatedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileDefinitionListImplementors = []string{"ProfileDefinitionList"}
+
+func (ec *executionContext) _ProfileDefinitionList(ctx context.Context, sel ast.SelectionSet, obj *ProfileDefinitionList) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDefinitionListImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDefinitionList")
+		case "items":
+			out.Values[i] = ec._ProfileDefinitionList_items(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalCount":
+			out.Values[i] = ec._ProfileDefinitionList_totalCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileDefinitionVersionImplementors = []string{"ProfileDefinitionVersion"}
+
+func (ec *executionContext) _ProfileDefinitionVersion(ctx context.Context, sel ast.SelectionSet, obj *ProfileDefinitionVersion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDefinitionVersionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDefinitionVersion")
+		case "id":
+			out.Values[i] = ec._ProfileDefinitionVersion_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "slug":
+			out.Values[i] = ec._ProfileDefinitionVersion_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._ProfileDefinitionVersion_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ProfileDefinitionVersion_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "origin":
+			out.Values[i] = ec._ProfileDefinitionVersion_origin(ctx, field, obj)
+		case "gitCommit":
+			out.Values[i] = ec._ProfileDefinitionVersion_gitCommit(ctx, field, obj)
+		case "source":
+			out.Values[i] = ec._ProfileDefinitionVersion_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "compiled":
+			out.Values[i] = ec._ProfileDefinitionVersion_compiled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contentHash":
+			out.Values[i] = ec._ProfileDefinitionVersion_contentHash(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "refs":
+			out.Values[i] = ec._ProfileDefinitionVersion_refs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "metrics":
+			out.Values[i] = ec._ProfileDefinitionVersion_metrics(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "overview":
+			out.Values[i] = ec._ProfileDefinitionVersion_overview(ctx, field, obj)
+		case "createdAt":
+			out.Values[i] = ec._ProfileDefinitionVersion_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdBy":
+			out.Values[i] = ec._ProfileDefinitionVersion_createdBy(ctx, field, obj)
+		case "publishedAt":
+			out.Values[i] = ec._ProfileDefinitionVersion_publishedAt(ctx, field, obj)
+		case "publishedBy":
+			out.Values[i] = ec._ProfileDefinitionVersion_publishedBy(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileDefinitionWithVersionImplementors = []string{"ProfileDefinitionWithVersion"}
+
+func (ec *executionContext) _ProfileDefinitionWithVersion(ctx context.Context, sel ast.SelectionSet, obj *ProfileDefinitionWithVersion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDefinitionWithVersionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDefinitionWithVersion")
+		case "profile":
+			out.Values[i] = ec._ProfileDefinitionWithVersion_profile(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._ProfileDefinitionWithVersion_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileDefinitionWithVersionsImplementors = []string{"ProfileDefinitionWithVersions"}
+
+func (ec *executionContext) _ProfileDefinitionWithVersions(ctx context.Context, sel ast.SelectionSet, obj *ProfileDefinitionWithVersions) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDefinitionWithVersionsImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDefinitionWithVersions")
+		case "profile":
+			out.Values[i] = ec._ProfileDefinitionWithVersions_profile(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "versions":
+			out.Values[i] = ec._ProfileDefinitionWithVersions_versions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profileMetricDefImplementors = []string{"ProfileMetricDef"}
+
+func (ec *executionContext) _ProfileMetricDef(ctx context.Context, sel ast.SelectionSet, obj *ProfileMetricDef) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileMetricDefImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileMetricDef")
+		case "key":
+			out.Values[i] = ec._ProfileMetricDef_key(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._ProfileMetricDef_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unit":
+			out.Values[i] = ec._ProfileMetricDef_unit(ctx, field, obj)
+		case "queryAst":
+			out.Values[i] = ec._ProfileMetricDef_queryAst(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var profilesSdkImplementors = []string{"ProfilesSdk"}
+
+func (ec *executionContext) _ProfilesSdk(ctx context.Context, sel ast.SelectionSet, obj *ProfilesSdk) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profilesSdkImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfilesSdk")
+		case "etag":
+			out.Values[i] = ec._ProfilesSdk_etag(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "types":
+			out.Values[i] = ec._ProfilesSdk_types(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var queryImplementors = []string{"Query"}
 
 func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) graphql.Marshaler {
@@ -25102,6 +29063,116 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_rulesSdk(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "profilesSdk":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_profilesSdk(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "profileDefinitions":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_profileDefinitions(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "profileDefinition":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_profileDefinition(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "profileVersions":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_profileVersions(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "profileTest":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_profileTest(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -26208,49 +30279,18 @@ func (ec *executionContext) _RulebookReach(ctx context.Context, sel ast.Selectio
 		case "followingLatest":
 			out.Values[i] = ec._RulebookReach_followingLatest(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
+				out.Invalids++
 			}
 		case "pinned":
 			out.Values[i] = ec._RulebookReach_pinned(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
+				out.Invalids++
 			}
 		case "hiddenImporters":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._RulebookReach_hiddenImporters(ctx, field, obj)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
+			out.Values[i] = ec._RulebookReach_hiddenImporters(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
 			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -28384,6 +32424,42 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 			}
 
 			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "viewerCanInvite":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Thread_viewerCanInvite(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
 		case "hashChainVerified":
 			field := field
 
@@ -29593,6 +33669,237 @@ func (ec *executionContext) marshalNNotificationSummary2ᚖgithubᚗcomᚋthread
 		return graphql.Null
 	}
 	return ec._NotificationSummary(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileBacktest2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktest(ctx context.Context, sel ast.SelectionSet, v ProfileBacktest) graphql.Marshaler {
+	return ec._ProfileBacktest(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProfileBacktest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktest(ctx context.Context, sel ast.SelectionSet, v *ProfileBacktest) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileBacktest(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileBacktestEntity2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileBacktestEntity) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileBacktestEntity2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntity(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileBacktestEntity2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntity(ctx context.Context, sel ast.SelectionSet, v *ProfileBacktestEntity) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileBacktestEntity(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileBacktestEntityMetric2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityMetricᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileBacktestEntityMetric) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileBacktestEntityMetric2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityMetric(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileBacktestEntityMetric2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestEntityMetric(ctx context.Context, sel ast.SelectionSet, v *ProfileBacktestEntityMetric) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileBacktestEntityMetric(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileBacktestMetric2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestMetricᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileBacktestMetric) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileBacktestMetric2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestMetric(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileBacktestMetric2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileBacktestMetric(ctx context.Context, sel ast.SelectionSet, v *ProfileBacktestMetric) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileBacktestMetric(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDefinition2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileDefinition) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinition(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinition(ctx context.Context, sel ast.SelectionSet, v *ProfileDefinition) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileDefinition(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionList2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionList(ctx context.Context, sel ast.SelectionSet, v ProfileDefinitionList) graphql.Marshaler {
+	return ec._ProfileDefinitionList(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionList2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionList(ctx context.Context, sel ast.SelectionSet, v *ProfileDefinitionList) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileDefinitionList(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionVersion2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionVersionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileDefinitionVersion) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileDefinitionVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionVersion(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileDefinitionVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionVersion(ctx context.Context, sel ast.SelectionSet, v *ProfileDefinitionVersion) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileDefinitionVersion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionWithVersion2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersion(ctx context.Context, sel ast.SelectionSet, v ProfileDefinitionWithVersion) graphql.Marshaler {
+	return ec._ProfileDefinitionWithVersion(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionWithVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersion(ctx context.Context, sel ast.SelectionSet, v *ProfileDefinitionWithVersion) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileDefinitionWithVersion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionWithVersions2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersions(ctx context.Context, sel ast.SelectionSet, v ProfileDefinitionWithVersions) graphql.Marshaler {
+	return ec._ProfileDefinitionWithVersions(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProfileDefinitionWithVersions2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionWithVersions(ctx context.Context, sel ast.SelectionSet, v *ProfileDefinitionWithVersions) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileDefinitionWithVersions(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileMetricDef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricDefᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileMetricDef) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileMetricDef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricDef(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileMetricDef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricDef(ctx context.Context, sel ast.SelectionSet, v *ProfileMetricDef) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfileMetricDef(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNProfileTestInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileTestInput(ctx context.Context, v any) (ProfileTestInput, error) {
+	res, err := ec.unmarshalInputProfileTestInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProfilesSdk2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfilesSdk(ctx context.Context, sel ast.SelectionSet, v ProfilesSdk) graphql.Marshaler {
+	return ec._ProfilesSdk(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNProfilesSdk2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfilesSdk(ctx context.Context, sel ast.SelectionSet, v *ProfilesSdk) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._ProfilesSdk(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNRulebook2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookᚄ(ctx context.Context, sel ast.SelectionSet, v []*Rulebook) graphql.Marshaler {

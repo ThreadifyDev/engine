@@ -1,10 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { EntityProfileType, MetricsTemplateResponse } from '~/lib/api';
-import { Database, Plus, Edit2, Trash2, ArrowRight, ArrowRightLeft, Settings, Copy } from 'lucide-react';
+import type { EntityProfileType } from '~/lib/api';
+import { Database, Trash2, ArrowRight, ArrowRightLeft, Settings, Terminal } from 'lucide-react';
 import { api } from '~/lib/api';
 import { formatTeamError } from '~/lib/team-errors';
-import { ProfileTypeModal } from './ProfileTypeModal';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { useSession } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
@@ -20,27 +19,12 @@ interface ProfileTypesTabProps {
 export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefresh }: ProfileTypesTabProps) {
   const navigate = useNavigate();
   const { user, can } = useSession();
-  const canCreate = can('entity_profile_type.create');
-  const canUpdate = can('entity_profile_type.update');
   const canDelete = can('entity_profile_type.delete');
-  const canReadTemplates = can('metrics_template.read');
   const canAssignTeam = can('team.assign');
   const { activeTeams, teamById, isLoading: teamsLoading, invalidate: invalidateTeams } = useTeams({
     includeDeleted: false,
     enabled: can('team.read') || canAssignTeam,
   });
-  const [metricsTemplates, setMetricsTemplates] = useState<MetricsTemplateResponse[]>([]);
-
-  useEffect(() => {
-    if (!canReadTemplates) return;
-    api.listMetricsTemplates()
-      .then(res => setMetricsTemplates(res.data))
-      .catch(console.error);
-  }, [canReadTemplates]);
-
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editData, setEditData] = useState<EntityProfileType | null>(null);
 
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteData, setDeleteData] = useState<EntityProfileType | null>(null);
@@ -69,32 +53,6 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
     }
   };
 
-  const handleDuplicate = (pt: EntityProfileType) => {
-    const clone: Partial<EntityProfileType> = JSON.parse(JSON.stringify(pt));
-    delete clone.id;
-    delete clone.slug;
-    // @ts-ignore
-    delete clone.created_at;
-    // @ts-ignore
-    delete clone.updated_at;
-    // @ts-ignore
-    delete clone.company_id;
-    
-    clone.name = `Copy of ${clone.name}`;
-    if (clone.metrics) {
-      clone.metrics = clone.metrics.map(m => {
-        const mClone = { ...m };
-        delete mClone.id;
-        return mClone;
-      });
-    }
-    
-    setEditData(clone as EntityProfileType);
-    setIsCreateModalOpen(true);
-  };
-
-  const persistedTypes = editData?.type || [];
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-[3px] border-ink bg-white px-6 py-5 shadow-md">
@@ -102,14 +60,15 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
           <h2 className="text-lg font-semibold tracking-tight text-stone-900">Profile types <span className="ml-2 rounded-full bg-cream px-2.5 py-1 text-xs font-extrabold text-ink ring-2 ring-inset ring-ink">{profileTypes.length}</span></h2>
           <p className="mt-1 text-sm text-stone-500">Define the entities and metrics tracked across your threads.</p>
         </div>
-        {canCreate && (
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-          >
-            <Plus className="h-4 w-4" /> New profile type
-          </button>
-        )}
+        <div className="flex items-start gap-2.5 rounded-xl border-2 border-ink bg-cream px-4 py-2.5 text-xs text-stone-700">
+          <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-ink" />
+          <p className="leading-5">
+            Profile types are managed as code in your repo. Scaffold with{' '}
+            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">threadify profile init</code>{' '}
+            and upload changes with{' '}
+            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink">threadify profile sync</code>.
+          </p>
+        </div>
       </div>
 
       {/* Content */}
@@ -129,17 +88,12 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
               <Database className="h-7 w-7 text-ink" strokeWidth={2.2} />
             </div>
             <h3 className="font-display mb-2 text-xl text-ink">No profile types yet</h3>
-            <p className="mx-auto mb-6 max-w-md text-sm text-stone-500">
-              Create a profile type to start tracking entity metrics (like customers, couriers, or vendors) across your threads.
+            <p className="mx-auto mb-4 max-w-md text-sm text-stone-500">
+              Define a profile type in your repo to start tracking entity metrics (like customers, couriers, or vendors) across your threads.
             </p>
-            {canCreate && (
-              <button
-                onClick={() => setIsCreateModalOpen(true)}
-                className="rounded-lg bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink border-[2.5px] border-ink shadow-sm press"
-              >
-                Create Your First Profile Type
-              </button>
-            )}
+            <p className="rounded-lg border-2 border-ink bg-cream px-4 py-2 font-mono text-xs text-ink">
+              threadify profile init &lt;name&gt; &amp;&amp; threadify profile sync
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
@@ -171,24 +125,6 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                         <ArrowRightLeft className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    {canCreate && (
-                      <button
-                        title="Duplicate"
-                        onClick={() => handleDuplicate(pt)}
-                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {canUpdate && (
-                      <button
-                        title="Edit"
-                        onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
-                        className="rounded-md p-1.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                     {canDelete && (
                       <button
                         title="Archive"
@@ -217,20 +153,16 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
                     {pt.metrics.map((m, i) => {
                       if (m.custom_definition) {
                         return (
-                          <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-purple-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded group cursor-pointer hover:bg-purple-100 transition-colors"
-                            onClick={() => navigate(`/u/profile-views/${encodeURIComponent(pt.name)}?tab=data`)}
-                            title="Click to edit this metric"
-                          >
+                          <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-purple-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
                             <Settings className="w-2.5 h-2.5" />
-                            {m.custom_definition.name || 'Custom Metric'}
+                            {m.name || m.custom_definition.name || 'Custom Metric'}
                           </span>
                         );
                       }
-                      const tmpl = metricsTemplates.find(t => t.id === m.template_id);
                       return (
                         <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
                           <Settings className="w-2.5 h-2.5" />
-                          {tmpl?.metrics_name ?? m.template_id}
+                          {m.name || m.template_id}
                         </span>
                       );
                     })}
@@ -253,31 +185,6 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
         )}
       </div>
 
-      <ProfileTypeModal
-        isOpen={isCreateModalOpen}
-        mode="create"
-        initialData={editData}
-        onClose={() => {
-          setIsCreateModalOpen(false);
-          setEditData(null);
-        }}
-        metricsTemplates={metricsTemplates}
-        onRefresh={onRefresh}
-      />
-
-      <ProfileTypeModal
-        isOpen={isEditModalOpen}
-        mode="edit"
-        initialData={editData}
-        onClose={() => {
-          setIsEditModalOpen(false);
-          setEditData(null);
-        }}
-        metricsTemplates={metricsTemplates}
-        onRefresh={onRefresh}
-        persistedTypes={persistedTypes}
-      />
-
       {/* Move to Team Modal */}
       <MoveToTeamModal
         open={Boolean(moveData) && canAssignTeam}
@@ -288,6 +195,11 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
         currentTeamId={moveData?.team_id || moveData?.team?.id}
         teams={activeTeams}
         teamsLoading={teamsLoading}
+        consequences={({ target, current }) => [
+          <>Only {target} members (and admins) see this profile type and its profiles from now on.</>,
+          <>Its metrics are recalculated from {target}&apos;s threads only, so the numbers can change.</>,
+          <>{current} members lose access to it.</>,
+        ]}
         onConfirm={handleMove}
       />
 

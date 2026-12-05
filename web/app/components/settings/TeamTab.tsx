@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import Alert from '~/components/Alert';
 import { api, type EngineUser } from '~/lib/api';
 import { Copy, Lock, Mail, Pencil, Users, X } from 'lucide-react';
 import { useSession } from '~/components/SessionProvider';
+import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { TeamChip } from '~/components/TeamChip';
 import { TeamSelect } from '~/components/TeamSelect';
+import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 import { useRoles } from '~/hooks/useRoles';
 import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
 import { formatTeamError } from '~/lib/team-errors';
@@ -66,7 +69,7 @@ function RoleMultiSelect({
             title={isLastSelected ? 'At least one role is required' : undefined}
             className={`flex cursor-pointer items-start gap-2.5 rounded-xl border-2 px-3 py-2.5 transition ${
               checked
-                ? 'border-ink bg-mint/40 shadow-sm'
+                ? 'border-ink bg-mint shadow-sm'
                 : 'border-ink/25 bg-white hover:border-ink'
             } ${disabled || isLastSelected ? 'cursor-not-allowed' : ''} ${disabled ? 'opacity-60' : ''}`}
           >
@@ -75,7 +78,7 @@ function RoleMultiSelect({
               checked={checked}
               disabled={disabled || isLastSelected}
               onChange={() => toggleRole(role.key)}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink accent-ink"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink"
             />
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-stone-900">{role.name}</span>
@@ -133,6 +136,8 @@ export function TeamTab() {
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('all');
   const [movingUserId, setMovingUserId] = useState<string | null>(null);
+  // A team picked in a row's select; the move only happens once confirmed.
+  const [pendingMove, setPendingMove] = useState<{ user: EngineUser; teamId: string } | null>(null);
   const [form, setForm] = useState<{ email: string; full_name: string; roles: string[]; team_id: string }>({
     email: '',
     full_name: '',
@@ -200,6 +205,7 @@ export function TeamTab() {
       await Promise.all([refresh(), invalidateTeams()]);
     } catch (e) { showError(e); } finally { setBusy(false); }
   }
+  // Errors are rethrown so the confirmation dialog can show them in place.
   async function moveTeam(user: EngineUser, newTeamId: string) {
     if (!newTeamId || newTeamId === user.team_id) return;
     setMovingUserId(user.id); setBusy(true); setError(''); setNotice('');
@@ -208,7 +214,7 @@ export function TeamTab() {
       await Promise.all([refresh(), invalidateTeams()]);
       const targetName = teamById[newTeamId]?.name ?? 'selected team';
       setNotice(`${user.email} moved to ${targetName}.`);
-    } catch (e) { showError(e); } finally { setMovingUserId(null); setBusy(false); }
+    } finally { setMovingUserId(null); setBusy(false); }
   }
   async function change(user: EngineUser, data: { roles?: string[]; status?: EngineUser['status'] }) {
     setBusy(true); setError(''); setNotice('');
@@ -233,6 +239,8 @@ export function TeamTab() {
     try { await navigator.clipboard.writeText(loginUrl); setNotice('Sign-in link copied.'); }
     catch { setError('Copy the sign-in link from the field below.'); }
   }
+  const closeRoleEditor = () => { setEditingUser(null); setEditingRoles([]); };
+  useDialogDismiss(Boolean(editingUser), closeRoleEditor, busy);
   const shown = users.filter(user => filter === 'all' || user.status === filter);
   const fieldClass = 'mt-2 block w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm text-stone-900 outline-none transition focus:border-ink focus:ring-[3px] focus:ring-cloud-dark';
   const statusClass: Record<string, string> = {
@@ -297,7 +305,7 @@ export function TeamTab() {
                 </div>
               </form>
               <div className="rounded-xl border-2 border-ink bg-stone-50 p-4">
-                <label htmlFor="team-sign-in-link" className="text-xs font-semibold uppercase tracking-wide text-stone-500">Team sign-in link</label>
+                <label htmlFor="team-sign-in-link" className="text-xs font-semibold uppercase tracking-wide text-stone-500">Sign-in link</label>
                 <div className="mt-2 flex flex-col gap-2 sm:flex-row">
                   <input id="team-sign-in-link" aria-label="Sign-in link" readOnly value={loginUrl} className="min-w-0 flex-1 rounded-lg border-2 border-ink bg-white px-3 py-2.5 font-mono text-xs text-stone-600" />
                   <button type="button" onClick={copyLink} disabled={!loginUrl} className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink transition hover:bg-stone-100 disabled:opacity-50 shadow-sm press"><Copy className="h-4 w-4" />Copy link</button>
@@ -336,7 +344,7 @@ export function TeamTab() {
                         {adminTeam ? (
                           <TeamChip team={adminTeam} compact />
                         ) : (
-                          <span className="inline-flex items-center rounded-full border border-ink/25 bg-mint/30 px-2 py-0.5 text-[11px] font-medium text-stone-800">
+                          <span className="inline-flex items-center rounded-full bg-mint px-2 py-0.5 text-[11px] font-semibold text-ink ring-2 ring-inset ring-ink">
                             Default
                           </span>
                         )}
@@ -348,7 +356,7 @@ export function TeamTab() {
                         teams={activeTeams}
                         value={user.team_id!}
                         disabled={busy || movingUserId === user.id}
-                        onChange={teamId => void moveTeam(user, teamId)}
+                        onChange={teamId => { if (teamId && teamId !== user.team_id) setPendingMove({ user, teamId }); }}
                         className="rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 outline-none transition focus:border-ink focus:ring-2 focus:ring-cloud-dark disabled:opacity-50"
                       />
                     ) : userTeam ? (
@@ -409,6 +417,7 @@ export function TeamTab() {
             aria-modal="true"
             aria-label={`Edit roles for ${editingUser.email}`}
             className="fixed inset-0 z-[100] flex items-center justify-center bg-stone-950/50 p-4"
+            onClick={event => { if (event.target === event.currentTarget && !busy) closeRoleEditor(); }}
           >
             <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
               <div className="mb-4 flex items-start justify-between gap-4">
@@ -438,18 +447,22 @@ export function TeamTab() {
                   ariaLabel={`Roles for ${editingUser.email}`}
                 />
                 {promotingNonDefaultToAdmin && (
-                  <p
-                    role="note"
-                    className="rounded-xl border-2 border-ink bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
-                  >
-                    Promoting this member to Administrator will move them{' '}
-                    {editingUserTeam ? (
-                      <>
-                        from <span className="font-semibold">{editingUserTeam.name}</span>{' '}
-                      </>
-                    ) : null}
-                    to the <span className="font-semibold">{defaultTeam?.name ?? 'Default'}</span> team.
-                  </p>
+                  <div role="note">
+                    <Alert
+                      type="warning"
+                      message={
+                        <>
+                          Promoting this member to Administrator will move them{' '}
+                          {editingUserTeam ? (
+                            <>
+                              from <span className="font-semibold">{editingUserTeam.name}</span>{' '}
+                            </>
+                          ) : null}
+                          to the <span className="font-semibold">{defaultTeam?.name ?? 'Default'}</span> team.
+                        </>
+                      }
+                    />
+                  </div>
                 )}
                 <div className="flex flex-wrap justify-end gap-3 border-t border-stone-100 pt-4">
                   <button
@@ -473,8 +486,27 @@ export function TeamTab() {
           </div>
         );
       })()}
+
+      <MoveToTeamModal
+        open={pendingMove !== null}
+        onClose={() => setPendingMove(null)}
+        title="Move member to another team"
+        resourceName={pendingMove?.user.email ?? ''}
+        resourceLabel="member"
+        submitLabel="Move member"
+        currentTeamId={pendingMove?.user.team_id}
+        initialTargetTeamId={pendingMove?.teamId}
+        teams={activeTeams}
+        teamsLoading={teamsLoading}
+        consequences={({ target, current }) => [
+          <>They lose access to {current}&apos;s threads straight away and see {target}&apos;s threads instead.</>,
+          <>Threads they started stay with {current}. Threads belong to teams, not people.</>,
+          <>Threads started with their own API keys from now on belong to {target}.</>,
+        ]}
+        onConfirm={async targetTeamId => {
+          if (pendingMove) await moveTeam(pendingMove.user, targetTeamId);
+        }}
+      />
     </>
   );
 }
-
-export { TeamTab as MembersTab };

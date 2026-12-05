@@ -64,28 +64,14 @@ func (s *stubAPIKeyService) CreateAPIKey(ctx context.Context, _, companyID strin
 type stubEntityProfileTypeService struct {
 	ports.EntityProfileTypeService
 	gotCtxTeamID string
-	gotCmd       *domain.ApplyEntityProfileTypeCmd
+	gotSlug      string
 	err          error
 }
 
-func (s *stubEntityProfileTypeService) ApplyEntityProfileType(ctx context.Context, companyID, profileSlug string, req *domain.ApplyEntityProfileTypeCmd, dryRun bool) (*domain.ApplyEntityProfileTypeResult, error) {
+func (s *stubEntityProfileTypeService) ArchiveEntityProfileType(ctx context.Context, _, profileSlug string) error {
 	s.gotCtxTeamID, _ = ctx.Value(sharedauth.CtxTeamID).(string)
-	s.gotCmd = req
-	if s.err != nil {
-		return nil, s.err
-	}
-	return &domain.ApplyEntityProfileTypeResult{
-		Status: "created",
-		DryRun: dryRun,
-		Profile: &domain.EntityProfileType{
-			ID:        "pt-1",
-			CompanyID: companyID,
-			TeamID:    req.TeamID,
-			Name:      req.Name,
-			Slug:      profileSlug,
-			Type:      req.Type,
-		},
-	}, nil
+	s.gotSlug = profileSlug
+	return s.err
 }
 
 func TestServiceAccountHandlerTeamContextAndErrors(t *testing.T) {
@@ -160,7 +146,7 @@ func TestAPIKeyAndProfileTypeHandlersTeamContextAndErrors(t *testing.T) {
 		c.Set(sharedauth.CtxTeamID, "team-from-gin")
 	})
 	r.POST("/api-keys", apiH.CreateAPIKey)
-	r.PUT("/profile-types/:slug", ptH.ApplyEntityProfileType)
+	r.DELETE("/profile-types/:slug", ptH.ArchiveEntityProfileType)
 
 	// CreateAPIKey propagates Gin teamID and request team_id.
 	w := httptest.NewRecorder()
@@ -186,23 +172,13 @@ func TestAPIKeyAndProfileTypeHandlersTeamContextAndErrors(t *testing.T) {
 		t.Fatalf("expected 404 for missing team, got %d", w.Code)
 	}
 
-	// ApplyEntityProfileType propagates Gin teamID and request team_id.
+	// ArchiveEntityProfileType propagates Gin teamID into request ctx.
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/profile-types/customer", strings.NewReader(`{"name":"Customer","type":["customer_id"],"description":"d","metrics":[],"team_id":"team-pt"}`)))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/profile-types/customer", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if ptSvc.gotCtxTeamID != "team-from-gin" || ptSvc.gotCmd.TeamID != "team-pt" {
-		t.Fatalf("unexpected profile type propagation: ctx=%q cmd=%+v", ptSvc.gotCtxTeamID, ptSvc.gotCmd)
-	}
-	if !strings.Contains(w.Body.String(), `"team_id":"team-pt"`) {
-		t.Fatalf("expected team_id in profile type response, got %s", w.Body.String())
-	}
-
-	ptSvc.err = teams.ErrTeamDeleted
-	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/profile-types/customer", strings.NewReader(`{"name":"Customer","type":["customer_id"],"description":"d","metrics":[],"team_id":"deleted"}`)))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for deleted team on profile type, got %d", w.Code)
+	if ptSvc.gotCtxTeamID != "team-from-gin" || ptSvc.gotSlug != "customer" {
+		t.Fatalf("unexpected profile type archive propagation: ctx=%q slug=%q", ptSvc.gotCtxTeamID, ptSvc.gotSlug)
 	}
 }

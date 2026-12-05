@@ -260,7 +260,7 @@ func (r *MetricsRepository) evaluateEntityMetric(
 
 	for k, v := range configuredParams {
 		if _, exists := args[k]; !exists {
-			args[k] = v
+			args[k] = normalizeMetricParam(v)
 		}
 	}
 
@@ -378,4 +378,22 @@ func (r *MetricsRepository) ClearCache() {
 	r.cacheMu.Lock()
 	r.cache = make(map[string]map[string]cachedMetricEntry)
 	r.cacheMu.Unlock()
+}
+
+// normalizeMetricParam converts JSON-unmarshaled string slices ([]any) into []string
+// so pgx can bind them to PostgreSQL text[] parameters (e.g. JSONB #>> @pN).
+func normalizeMetricParam(v any) any {
+	slice, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	strs := make([]string, len(slice))
+	for i, item := range slice {
+		s, ok := item.(string)
+		if !ok {
+			return v
+		}
+		strs[i] = s
+	}
+	return strs
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import Alert from '~/components/Alert';
 import { Check } from 'lucide-react';
 import { api } from '~/lib/api';
 import { useServiceAccountRoles } from '~/hooks/useRoles';
@@ -10,7 +11,9 @@ import {
   useDeleteServiceAccount,
 } from '~/hooks/useServiceAccounts';
 import { resolveTeamRef, useTeams } from '~/hooks/useTeams';
+import type { ServiceAccount } from '~/hooks/useServiceAccounts';
 import { useSession } from '~/components/SessionProvider';
+import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { TeamChip } from '~/components/TeamChip';
 import { TeamSelect } from '~/components/TeamSelect';
 import { formatTeamError } from '~/lib/team-errors';
@@ -46,6 +49,8 @@ export function ServiceAccountsTab() {
   const [error, setError] = useState('');
   const [createError, setCreateError] = useState('');
   const [updatingTeamId, setUpdatingTeamId] = useState<string | null>(null);
+  // A team picked in a row's select; the move only happens once confirmed.
+  const [pendingTeamMove, setPendingTeamMove] = useState<{ account: ServiceAccount; teamId: string } | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [selectedRole, setSelectedRole] = useState<string>('');
@@ -125,21 +130,16 @@ export function ServiceAccountsTab() {
     );
   };
 
-  const handleChangeTeam = (id: string, teamId: string) => {
+  // Errors are rethrown so the confirmation dialog can show them in place.
+  const handleChangeTeam = async (id: string, teamId: string) => {
     if (!teamId) return;
     setError('');
     setUpdatingTeamId(id);
-    updateTeamMutation.mutate(
-      { id, team_id: teamId },
-      {
-        onError: (err) => {
-          setError(formatTeamError(err, 'Failed to update service account team'));
-        },
-        onSettled: () => {
-          setUpdatingTeamId(null);
-        },
-      },
-    );
+    try {
+      await updateTeamMutation.mutateAsync({ id, team_id: teamId });
+    } finally {
+      setUpdatingTeamId(null);
+    }
   };
 
   const handleToggleActive = async (id: string, isActive: boolean) => {
@@ -303,7 +303,7 @@ export function ServiceAccountsTab() {
                         teams={activeTeams}
                         value={sa.team_id!}
                         disabled={updatingTeamId === sa.id}
-                        onChange={(teamId) => handleChangeTeam(sa.id, teamId)}
+                        onChange={(teamId) => { if (teamId && teamId !== sa.team_id) setPendingTeamMove({ account: sa, teamId }); }}
                         className="rounded-lg border-2 border-ink bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 outline-none transition focus:border-ink focus:ring-2 focus:ring-cloud-dark disabled:opacity-50"
                       />
                     ) : saTeam ? (
@@ -374,8 +374,8 @@ export function ServiceAccountsTab() {
 
             <form onSubmit={handleCreateServiceAccount}>
               {createError && (
-                <div role="alert" className="mb-4 rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
-                  {createError}
+                <div role="alert" className="mb-4">
+                  <Alert type="error" message={createError} />
                 </div>
               )}
               <div className="mb-4">
@@ -627,6 +627,29 @@ export function ServiceAccountsTab() {
           </div>
         </div>
       )}
+
+      <MoveToTeamModal
+        open={pendingTeamMove !== null}
+        onClose={() => setPendingTeamMove(null)}
+        title="Move service account to another team"
+        resourceName={pendingTeamMove?.account.name ?? ''}
+        resourceLabel="service account"
+        submitLabel="Move service account"
+        currentTeamId={pendingTeamMove?.account.team_id}
+        initialTargetTeamId={pendingTeamMove?.teamId}
+        teams={activeTeams}
+        teamsLoading={teamsLoading}
+        consequences={({ target, current }) => [
+          <>New threads it starts or joins belong to {target}. Threads it already touched stay with {current}.</>,
+          <>
+            Thread keys and trace IDs are per team. If this service resumes a key or OTel trace it used before, it
+            starts a new thread in {target} instead of continuing the old one. Move it when no work is in flight.
+          </>,
+        ]}
+        onConfirm={async targetTeamId => {
+          if (pendingTeamMove) await handleChangeTeam(pendingTeamMove.account.id, targetTeamId);
+        }}
+      />
     </div>
   );
 }

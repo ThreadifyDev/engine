@@ -1172,6 +1172,13 @@ END $$;
 	SET slug = LOWER(REPLACE(TRIM(name), ' ', '-'))
 	WHERE slug IS NULL;
 
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'live';
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS latest_version INT NOT NULL DEFAULT 0;
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS live_version INT;
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS source TEXT;
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS compiled TEXT;
+	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64);
+
 
 	CREATE TABLE IF NOT EXISTS entity_profile (
 		id VARCHAR(255) PRIMARY KEY,
@@ -1219,6 +1226,31 @@ END $$;
 
 	-- Migration: Add custom_definition column for storing sentence-builder metric config
 	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS custom_definition JSONB;
+	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS metric_key VARCHAR(120);
+	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS query_ast JSONB;
+	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS unit VARCHAR(64);
+
+	CREATE TABLE IF NOT EXISTS entity_profile_type_versions (
+		id VARCHAR(255) PRIMARY KEY,
+		profile_type_id VARCHAR(255) NOT NULL REFERENCES entity_profile_type(id) ON DELETE CASCADE,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		slug VARCHAR(255) NOT NULL,
+		version INT NOT NULL,
+		status VARCHAR(32) NOT NULL DEFAULT 'draft',
+		origin VARCHAR(32) NOT NULL DEFAULT 'cli',
+		git_commit VARCHAR(64),
+		source TEXT NOT NULL DEFAULT '',
+		compiled TEXT NOT NULL DEFAULT '',
+		content_hash VARCHAR(64) NOT NULL,
+		manifest JSONB NOT NULL,
+		created_by VARCHAR(255),
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		published_by VARCHAR(255),
+		published_at TIMESTAMPTZ,
+		UNIQUE(profile_type_id, version)
+	);
+	CREATE INDEX IF NOT EXISTS idx_entity_profile_type_versions_company_slug
+		ON entity_profile_type_versions(company_id, slug, version DESC);
 
 	-- Migration: if the table was created with the old composite PK, upgrade it
 	DO $$ BEGIN

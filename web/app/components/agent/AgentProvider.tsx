@@ -8,7 +8,6 @@ import { AgentStateContext } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
 import { executeFrontendTool, type ContractDraft } from './client-tools';
-import { applyProfileViewProposal, profileViewInstructions, type ProfileViewDesignerBridge } from '../profiles/view/profile-view';
 import { updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
 import { agentError } from './agent-error';
@@ -33,14 +32,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState('');
   const [contractDraft, setContractDraft] = useState<ContractDraft>({ source: '', revision: 0, open: false });
   const draftRef = useRef(contractDraft);
-  const profileDesigner = useRef<ProfileViewDesignerBridge | null>(null);
-  const registerProfileDesigner = useCallback((designer: ProfileViewDesignerBridge) => {
-    profileDesigner.current = designer;
-    return () => { if (profileDesigner.current === designer) profileDesigner.current = null; };
-  }, []);
-  const applyProfileProposal = (message: AgentMessage) => {
-    applyProfileViewProposal(message.text, message.profileViewTarget, profileDesigner.current);
-  };
   const sessionRef = useRef<string | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -142,9 +133,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     setIsSending(true);
     setError('');
     const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: request, context: includeContext ? context : undefined };
-    const designer = includeContext ? profileDesigner.current : null;
-    const profileViewTarget = designer ? { key: designer.key, revision: designer.revision } : undefined;
-    const reply: AgentMessage = { profileViewTarget, role: 'assistant', text: '', id: crypto.randomUUID(), tools: [] };
+    const reply: AgentMessage = { role: 'assistant', text: '', id: crypto.randomUUID(), tools: [] };
     setMessages(previous => [...previous, user, reply]);
     setComposer('');
     const update = (change: (message: AgentMessage) => AgentMessage) => {
@@ -167,7 +156,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       const session = sessionRef.current ?? (await harnest.createSession(request.slice(0, 70), controller.signal)).id;
       controller.signal.throwIfAborted();
       sessionRef.current = session;
-      const input = agentInput(designer ? `${request}\n\n${profileViewInstructions(designer)}` : request, includeContext ? context : undefined);
+      const input = agentInput(request, includeContext ? context : undefined);
       await harnest.streamResponse(input, session, onEvent, controller.signal, async call => {
         controller.signal.throwIfAborted();
         toolStatus(`client:${call.id}`, call.name, 'running', true);
@@ -179,7 +168,6 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
               snapshot.context,
               snapshot.includeContext,
               draftRef.current,
-              profileDesigner.current ? { definition: profileDesigner.current.definition, revision: profileDesigner.current.revision, authoringInstructions: profileViewInstructions(profileDesigner.current) } : undefined,
               can('engine_settings.read') ? () => api.getEngineSettings() : undefined,
               () => current.current.includeContext && current.current.context.path === snapshot.context.path,
             );
@@ -216,7 +204,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const newConversation = () => { stop(); setMessages([]); setComposer(''); setError(''); };
 
   return (
-    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, registerProfileDesigner, applyProfileProposal, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, contractDraft, editContractDraft, setContractEditorOpen }}>
+    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, contractDraft, editContractDraft, setContractEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

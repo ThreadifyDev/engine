@@ -86,12 +86,18 @@ Rule: Receive work
 	require.NoError(t, err)
 	_, err = run("", "contracts", "list", "--key", "invalid-test-key")
 	require.Error(t, err, "invalid keys must fail")
-	profileYAML := fmt.Sprintf("name: %s\ntype: [%s]\n", typName, refKey)
-	result, err = run(profileYAML, "profile-types", "create", "--file", "-")
+	profileFile := filepath.Join(dir, strings.ToLower(typName)+".profile.ts")
+	profileTS := fmt.Sprintf(`import { profile } from "@threadify/profiles";
+export default profile(%q, {
+  name: %q,
+  description: "CLI e2e profile",
+  refs: [%q],
+});
+`, strings.ToLower(typName), typName, refKey)
+	require.NoError(t, os.WriteFile(profileFile, []byte(profileTS), 0644))
+	result, err = run("", "profile", "sync", profileFile, "--publish", "--yes", "--json")
 	require.NoError(t, err)
-	typeID := result["data"].(map[string]any)["id"].(string)
-	_, err = run("", "profile-types", "list")
-	require.NoError(t, err)
+	typeID := result["profile"].(map[string]any)["id"].(string)
 	result, err = run("", "profiles", "create", "--type-id", typeID, "--ref-value", "explicit", "--name", "CLI Customer")
 	require.NoError(t, err)
 	profileID := result["data"].(map[string]any)["id"]

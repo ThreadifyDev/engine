@@ -26,15 +26,15 @@ func TestEngineInvitationsAreLocalUsers(t *testing.T) {
 	s, f := browserFixture(t)
 	ctx := context.Background()
 	owner, _ := userTestOwner(t, s)
-	u, created, err := s.CreateInvitedUser(ctx, owner, "Invited@Example.test", "Person", "member", "")
+	u, created, err := s.CreateInvitedUserWithRoles(ctx, owner, "Invited@Example.test", "Person", []string{"member"}, "")
 	require.NoError(t, err)
 	require.True(t, created)
 	require.Equal(t, "invited", u.Status)
-	again, created, err := s.CreateInvitedUser(ctx, owner, "invited@example.test", "Person", "member", "")
+	again, created, err := s.CreateInvitedUserWithRoles(ctx, owner, "invited@example.test", "Person", []string{"member"}, "")
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, u.ID, again.ID)
-	_, _, err = s.CreateInvitedUser(ctx, owner, u.Email, "Changed", "admin", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, u.Email, "Changed", []string{"admin"}, "")
 	require.ErrorIs(t, err, ErrUserConflict)
 	users, err := s.ListUsers(ctx, owner)
 	require.NoError(t, err)
@@ -56,9 +56,9 @@ func TestEngineInvitationsAreLocalUsers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, u.ID, member.UserID)
 	require.Equal(t, []string{"member"}, member.Roles)
-	_, _, err = s.CreateInvitedUser(ctx, member, "forbidden@example.test", "", "admin", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, member, "forbidden@example.test", "", []string{"admin"}, "")
 	require.ErrorIs(t, err, ErrUserDenied)
-	_, _, err = s.CreateInvitedUser(ctx, owner, u.Email, "Person", "member", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, u.Email, "Person", []string{"member"}, "")
 	require.ErrorIs(t, err, ErrUserConflict)
 	var legacyRows int
 	require.NoError(t, s.pool.QueryRow(ctx, `SELECT count(*) FROM team_invitations`).Scan(&legacyRows))
@@ -68,7 +68,7 @@ func TestEngineUserSuspensionArchiveAndKeyAccess(t *testing.T) {
 	s, f := browserFixture(t)
 	ctx := context.Background()
 	owner, _ := userTestOwner(t, s)
-	u, _, err := s.CreateInvitedUser(ctx, owner, "member@example.test", "Member", "viewer", "")
+	u, _, err := s.CreateInvitedUserWithRoles(ctx, owner, "member@example.test", "Member", []string{"viewer"}, "")
 	require.NoError(t, err)
 	// An invited principal cannot use a key to skip the verified sign-in transition.
 	_, err = s.pool.Exec(ctx, `INSERT INTO api_keys(id,company_id,user_id,key_hash) VALUES('human-key','company',$1,$2)`, u.ID, browserHash("human-key"))
@@ -112,7 +112,7 @@ func TestEngineUserSuspensionArchiveAndKeyAccess(t *testing.T) {
 	state = "active"
 	_, err = s.ChangeUser(ctx, owner, u.ID, UserChange{Status: &state})
 	require.ErrorIs(t, err, ErrUserConflict)
-	_, _, err = s.CreateInvitedUser(ctx, owner, u.Email, "Member", "viewer", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, u.Email, "Member", []string{"viewer"}, "")
 	require.ErrorIs(t, err, ErrUserConflict)
 	_, err = s.AuthenticateAPIKey(ctx, "human-key")
 	require.Error(t, err)
@@ -129,7 +129,7 @@ func TestEngineUserLastAdminAndCompanyIsolation(t *testing.T) {
 	require.ErrorIs(t, err, ErrLastAdmin)
 	other := *owner
 	other.CompanyID = "other"
-	_, _, err = s.CreateInvitedUser(ctx, &other, "alien@example.test", "", "member", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, &other, "alien@example.test", "", []string{"member"}, "")
 	require.ErrorIs(t, err, ErrUserDenied)
 	_, err = s.pool.Exec(ctx, `INSERT INTO users(id,email,company_id,status) VALUES('alien','alien@example.test','other','active')`)
 	require.NoError(t, err)
@@ -328,23 +328,23 @@ func TestEngineUserTeamInvitesAdminDefaultInvariantAndSessionTeam(t *testing.T) 
 	require.NoError(t, err)
 
 	// Invite admin into non-default team is rejected.
-	_, _, err = s.CreateInvitedUser(ctx, owner, "badadmin@example.test", "Bad Admin", "admin", payments.ID)
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, "badadmin@example.test", "Bad Admin", []string{"admin"}, payments.ID)
 	require.ErrorIs(t, err, teams.ErrAdminMustBeDefault)
 
 	// Invite into deleted or missing team is rejected.
-	_, _, err = s.CreateInvitedUser(ctx, owner, "del@example.test", "Del", "member", deleted.ID)
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, "del@example.test", "Del", []string{"member"}, deleted.ID)
 	require.ErrorIs(t, err, teams.ErrTeamDeleted)
-	_, _, err = s.CreateInvitedUser(ctx, owner, "missing@example.test", "Missing", "member", "no-such-team")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, "missing@example.test", "Missing", []string{"member"}, "no-such-team")
 	require.ErrorIs(t, err, teams.ErrNotFound)
 
 	// Invite member into Payments team succeeds and stores team_id.
-	u, created, err := s.CreateInvitedUser(ctx, owner, "pay@example.test", "Pay User", "member", payments.ID)
+	u, created, err := s.CreateInvitedUserWithRoles(ctx, owner, "pay@example.test", "Pay User", []string{"member"}, payments.ID)
 	require.NoError(t, err)
 	require.True(t, created)
 	require.Equal(t, payments.ID, u.TeamID)
 
 	// Re-inviting with different team conflicts.
-	_, _, err = s.CreateInvitedUser(ctx, owner, "pay@example.test", "Pay User", "member", "")
+	_, _, err = s.CreateInvitedUserWithRoles(ctx, owner, "pay@example.test", "Pay User", []string{"member"}, "")
 	require.ErrorIs(t, err, ErrUserConflict)
 
 	// ListUsers returns team_id for admin (all teams) and filters to own team for non-admins.

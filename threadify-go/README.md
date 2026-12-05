@@ -66,7 +66,6 @@ for profiles, thread queries and automation with service-account keys.
 
 ```text
 cmd/server/          Combined executable entry point
-cmd/archiver/        Legacy standalone writer entry point
 config/              Engine configuration templates
 internal/app/        Application assembly and HTTP routing
 internal/archiver/   Persistence consumers and batching

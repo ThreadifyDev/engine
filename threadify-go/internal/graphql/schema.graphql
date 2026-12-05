@@ -95,6 +95,12 @@ type Thread {
   threadChain(maxDepth: Int = 3): [Thread!]!
   # Teams associated with this thread (recorded at start and join)
   teams: [TeamRef!]!
+  # Whether the signed-in person can create an invite token for this thread
+  # (POST /v1/threads/:id/invites): the thread is active, they hold thread.write,
+  # and they see every team or their team is on the thread other than as an
+  # observer or external party. Always false for service accounts, which invite
+  # through the SDK.
+  viewerCanInvite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -366,6 +372,24 @@ type Query {
 
   # TypeScript types for the rules SDK that ships with this Engine.
   rulesSdk: RulesSdk!
+
+  # ---------- Code entity profiles ----------
+
+  # TypeScript types for the profiles SDK (@threadify/profiles) shipped with this Engine.
+  profilesSdk: ProfilesSdk!
+
+  # Code-defined and legacy entity profile definitions in the caller's company.
+  profileDefinitions(search: String, team: String, limit: Int, offset: Int): ProfileDefinitionList!
+
+  # One version of an entity profile definition by slug. Without a version: the live
+  # one when status is "live", otherwise the latest (or synthesized legacy v0).
+  profileDefinition(slug: String!, version: Int, status: String): ProfileDefinitionWithVersion!
+
+  # Every stored version of an entity profile definition, newest first.
+  profileVersions(slug: String!): ProfileDefinitionWithVersions!
+
+  # Backtest unsynced profile code read-only against historical entities.
+  profileTest(input: ProfileTestInput!): ProfileBacktest!
 
   # What one code rulebook version caught on real threads over the last `days`
   # (default 30, up to 365). Without a version: the live one, else the latest.
@@ -914,4 +938,118 @@ type RulesSdk {
   etag: String!
   # rules.d.ts
   types: String!
+}
+
+# ---------- Code entity profiles ----------
+
+type ProfilesSdk {
+  # Changes whenever profiles.d.ts changes.
+  etag: String!
+  # profiles.d.ts
+  types: String!
+}
+
+type ProfileDefinition {
+  id: ID!
+  slug: String!
+  name: String!
+  description: String
+  refs: [String!]!
+  status: String!
+  latestVersion: Int!
+  liveVersion: Int
+  team: TeamRef!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type ProfileDefinitionList {
+  items: [ProfileDefinition!]!
+  totalCount: Int!
+}
+
+type ProfileMetricDef {
+  key: String!
+  label: String!
+  unit: String
+  queryAst: JSON
+}
+
+type ProfileDefinitionVersion {
+  id: ID!
+  slug: String!
+  version: Int!
+  status: String!
+  origin: String
+  gitCommit: String
+  source: String!
+  compiled: String!
+  contentHash: String!
+  refs: [String!]!
+  metrics: [ProfileMetricDef!]!
+  overview: JSON
+  createdAt: String!
+  createdBy: String
+  publishedAt: String
+  publishedBy: String
+}
+
+type ProfileDefinitionWithVersion {
+  profile: ProfileDefinition!
+  version: ProfileDefinitionVersion!
+}
+
+type ProfileDefinitionWithVersions {
+  profile: ProfileDefinition!
+  versions: [ProfileDefinitionVersion!]!
+}
+
+input ProfileTestInput {
+  compiled: String!
+  source: String
+  refValue: String
+  range: String
+  limit: Int
+  includeSql: Boolean
+}
+
+type ProfileBacktestMetric {
+  key: String!
+  label: String!
+  unit: String
+  sql: String
+  explainOk: Boolean!
+  explainError: String
+}
+
+type ProfileBacktestEntityMetric {
+  key: String!
+  label: String!
+  value: JSON
+  liveValue: JSON
+  changed: Boolean!
+  error: String
+}
+
+type ProfileBacktestEntity {
+  refValue: String!
+  profileId: String
+  existsInLive: Boolean!
+  name: String
+  metrics: [ProfileBacktestEntityMetric!]!
+}
+
+type ProfileBacktest {
+  slug: String!
+  name: String!
+  refs: [String!]!
+  range: String!
+  liveVersion: Int
+  entitiesMatched: Int!
+  existingProfiles: Int!
+  wouldCreateProfiles: Int!
+  metrics: [ProfileBacktestMetric!]!
+  entities: [ProfileBacktestEntity!]!
+  overviewValid: Boolean!
+  warnings: [String!]!
 }

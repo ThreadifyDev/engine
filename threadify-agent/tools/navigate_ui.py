@@ -7,9 +7,9 @@ def navigate_ui(page: str, id: str = "", profile_type: str = "", ref_key: str = 
     """Navigate the connected Threadify UI to an allowlisted workspace page.
 
     Args:
-        page: One of dashboard, threads, thread, contracts, contract, profiles, entity_profile, profile_designer, trace_settings.
+        page: One of dashboard, threads, thread, contracts, contract, profiles, entity_profile, trace_settings.
         id: Exact thread or contract UUID, required for thread and contract pages.
-        profile_type: Exact entity profile type name, required for entity_profile and profile_designer.
+        profile_type: Exact entity profile type name, required for entity_profile.
         ref_key: Entity identifier value (not field name), required for entity_profile.
     """
     ...

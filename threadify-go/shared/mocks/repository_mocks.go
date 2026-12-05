@@ -49,20 +49,6 @@ func (mr *MockEntityProfileTypeRepositoryMockRecorder) ArchiveProfileType(ctx, c
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveProfileType", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ArchiveProfileType), ctx, companyID, profileTypeID)
 }
 
-// CreateProfileType mocks base method.
-func (m *MockEntityProfileTypeRepository) CreateProfileType(ctx context.Context, profileType *domain.EntityProfileType) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateProfileType", ctx, profileType)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateProfileType indicates an expected call of CreateProfileType.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) CreateProfileType(ctx, profileType interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProfileType", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).CreateProfileType), ctx, profileType)
-}
-
 // GetMetricsTemplate mocks base method.
 func (m *MockEntityProfileTypeRepository) GetMetricsTemplate(ctx context.Context, templateID string) (*domain.MetricsTemplate, error) {
 	m.ctrl.T.Helper()
@@ -136,62 +122,6 @@ func (m *MockEntityProfileTypeRepository) ListMetricsTemplates(ctx context.Conte
 func (mr *MockEntityProfileTypeRepositoryMockRecorder) ListMetricsTemplates(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMetricsTemplates", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ListMetricsTemplates), ctx)
-}
-
-// CreateMetricsTemplate mocks base method.
-func (m *MockEntityProfileTypeRepository) CreateMetricsTemplate(ctx context.Context, companyID, id, name, sqlContent string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateMetricsTemplate", ctx, companyID, id, name, sqlContent)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateMetricsTemplate indicates an expected call of CreateMetricsTemplate.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) CreateMetricsTemplate(ctx, companyID, id, name, sqlContent interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateMetricsTemplate", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).CreateMetricsTemplate), ctx, companyID, id, name, sqlContent)
-}
-
-// UpdateMetricsTemplate mocks base method.
-func (m *MockEntityProfileTypeRepository) UpdateMetricsTemplate(ctx context.Context, id, name, sqlContent string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateMetricsTemplate", ctx, id, name, sqlContent)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateMetricsTemplate indicates an expected call of UpdateMetricsTemplate.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) UpdateMetricsTemplate(ctx, id, name, sqlContent interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateMetricsTemplate", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).UpdateMetricsTemplate), ctx, id, name, sqlContent)
-}
-
-// UpdateProfileType mocks base method.
-func (m *MockEntityProfileTypeRepository) UpdateProfileType(ctx context.Context, profileType *domain.EntityProfileType) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateProfileType", ctx, profileType)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// UpdateProfileType indicates an expected call of UpdateProfileType.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) UpdateProfileType(ctx, profileType interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateProfileType", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).UpdateProfileType), ctx, profileType)
-}
-
-// ValidateMetricsSQL mocks base method.
-func (m *MockEntityProfileTypeRepository) ValidateMetricsSQL(ctx context.Context, sql string, params map[string]any) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ValidateMetricsSQL", ctx, sql, params)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ValidateMetricsSQL indicates an expected call of ValidateMetricsSQL.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) ValidateMetricsSQL(ctx, sql, params interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ValidateMetricsSQL", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ValidateMetricsSQL), ctx, sql, params)
 }
 
 // MockEntityProfileRepository is a mock of EntityProfileRepository interface.

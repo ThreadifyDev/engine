@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, type FormEvent } from 'react';
 import { ArrowUp, Check, ChevronRight, FileCode2, GitBranch, Loader2, MapPin, Plus, ScanLine, Square, Wrench, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { useNavigate } from 'react-router';
@@ -13,15 +13,13 @@ const taskIcons = { contract: FileCode2, extraction: ScanLine, investigation: Gi
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
-  const { agentStatus, checkingAgentStatus, refreshAgentStatus, applyProfileProposal, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
+  const { agentStatus, checkingAgentStatus, refreshAgentStatus, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
   const { can, canAny } = usePermissions();
   const navigate = useNavigate();
   const creditError = isFusedAICreditError(error);
   const canViewBilling = canAny(['engine_settings.read', 'company.update']);
   const visibleTasks = previewTasks.filter(task => can(task.requiredPermission));
-  const canApplyProfile = can('entity_profile_type.update');
   const isReady = agentStatus.status === 'ready';
-  const [proposalStatus, setProposalStatus] = useState<Record<string, { error: boolean; text: string }>>({});
   const panel = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
@@ -112,14 +110,6 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
                     {tool.status === 'running' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : tool.status === 'completed' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Wrench className="h-3.5 w-3.5" />}
                     <span className="min-w-0 flex-1 truncate">{tool.name.replaceAll('_', ' ')}</span><span>{tool.status}</span>
                   </div>)}</div> : null}
-                  {canApplyProfile && message.profileViewTarget && (message.text.includes('```profile-view') || message.text.includes('```profile-metrics')) && <div className="mb-3 rounded-xl border-2 border-ink bg-emerald-50 p-3">
-                    <p className="mb-2 text-xs text-emerald-900">Review these changes in the profile configuration before saving.</p>
-                    <button disabled={!isReady || isSending || proposalStatus[message.id]?.error === false} onClick={() => {
-                      try { applyProfileProposal(message); setProposalStatus(previous => ({ ...previous, [message.id]: { error: false, text: message.text.includes('```profile-metrics') ? 'Applied to data draft. Review and save Data & metrics when ready.' : 'Applied to preview. Save the presentation when ready.' } })); if (isCompact) closeAgent(); }
-                      catch (cause) { setProposalStatus(previous => ({ ...previous, [message.id]: { error: true, text: cause instanceof Error ? cause.message : 'Could not apply this view.' } })); }
-                    }} className="press rounded-lg border-2 border-ink bg-pitch px-3 py-2 text-xs font-extrabold text-ink shadow-sm disabled:opacity-40">{message.text.includes('```profile-metrics') ? 'Apply to data draft' : 'Apply to preview'}</button>
-                    {proposalStatus[message.id] && <p role={proposalStatus[message.id].error ? 'alert' : 'status'} className="mt-2 text-xs">{proposalStatus[message.id].text}</p>}
-                  </div>}
                   {message.text ? <div className="break-words text-[13px] leading-[1.75] text-stone-600 [&_p]:mb-3 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-stone-100 [&_pre]:p-3 [&_pre]:text-[11px] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:underline"><ReactMarkdown>{message.text}</ReactMarkdown></div>
                     : <p role="status" className="flex items-center gap-2 text-xs text-stone-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Working…</p>}
                 </div>

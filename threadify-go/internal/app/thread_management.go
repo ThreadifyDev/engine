@@ -184,8 +184,16 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 	for {
 		batchDeleted, batchRunning, batchCount, err := h.deleteBatch(ctx, companyID, ids, pgFilter, req.IncludeRunning, actorLabel)
 		if err != nil {
-			h.logger.Error("bulk thread delete batch failed", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete threads"})
+			h.logger.Error("bulk thread delete batch failed", zap.Int("deleted_before_error", totalDeleted), zap.Error(err))
+			msg := "failed to delete threads"
+			if totalDeleted > 0 {
+				msg = fmt.Sprintf("failed to delete threads after deleting %d", totalDeleted)
+			}
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error":          msg,
+				"deleted":        totalDeleted,
+				"deletedRunning": totalDeletedRunning,
+			})
 			return
 		}
 		totalDeleted += batchDeleted
@@ -198,7 +206,11 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 	remMatched, remRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
 	if err != nil {
 		h.logger.Error("failed to count remaining threads after delete", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to count remaining threads"})
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":          fmt.Sprintf("deleted %d threads but failed to count the remaining ones", totalDeleted),
+			"deleted":        totalDeleted,
+			"deletedRunning": totalDeletedRunning,
+		})
 		return
 	}
 	remaining := remMatched
@@ -245,14 +257,14 @@ func (h *threadManagementHandler) deleteBatch(
 
 	batchIDs := make([]string, 0, len(targets))
 	wasRunning := make(map[string]bool)
+	// Running threads: resolve who to tell now, while thread_access rows still exist,
+	// but send nothing and cancel no timers until the delete has committed.
+	var notices []*service.RunningDeleteNotice
 	for _, tgt := range targets {
 		batchIDs = append(batchIDs, tgt.ID)
 		if tgt.Status == string(domain.ThreadStatusActive) {
 			if h.threadService != nil {
-				if err := h.threadService.CancelRunningForDelete(ctx, tgt.ID, actorLabel); err != nil {
-					h.logger.Warn("failed to notify subscribers before deleting running thread",
-						zap.String("thread_id", tgt.ID), zap.Error(err))
-				}
+				notices = append(notices, h.threadService.PrepareRunningDelete(ctx, tgt.ID, actorLabel))
 			}
 			wasRunning[tgt.ID] = true
 			deletedRunning++
@@ -278,6 +290,7 @@ func (h *threadManagementHandler) deleteBatch(
 		for _, id := range batchIDs {
 			h.threadService.EvictThreadState(postCtx, id)
 		}
+		h.threadService.FinishRunningDelete(notices)
 	}
 	if h.metricsRepo != nil {
 		for _, pid := range purgeRes.AffectedProfileIDs {

@@ -64,10 +64,6 @@ test('AI client tools enforce caller permissions', async () => {
   assert.match(navTraceRes.error, /ingestion_rules\.read/);
   assert.equal(navigated, '');
 
-  const navDesignerRes = await executeFrontendTool({ id: '3', callId: 'c3', name: 'navigate_ui', arguments: { page: 'profile_designer', profile_type: 'Customers' } }, host, signal);
-  assert.equal(navDesignerRes.ok, false);
-  assert.match(navDesignerRes.error, /entity_profile_type\.update/);
-
   const draftRes = await executeFrontendTool({
     id: '4', callId: 'c4', name: 'open_contract_draft',
     arguments: { expected_revision: 0, source: 'import { rulebook } from "@threadify/rules"; export default rulebook("x", []);' },

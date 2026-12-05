@@ -3,18 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 )
-
-// DeliveryOutcomeTrendForTeam counts current outcomes by UTC creation day scoped
-// to teamID when non-empty.
-func (r *MetricsRepository) DeliveryOutcomeTrendForTeam(ctx context.Context, companyID, teamID, ref string, keys []string, days int, end time.Time) ([]map[string]interface{}, error) {
-	if trimmed := strings.TrimSpace(teamID); trimmed != "" {
-		ctx = WithMetricTeamIDs(ctx, []string{trimmed})
-	}
-	return r.DeliveryOutcomeTrend(ctx, companyID, ref, keys, days, end)
-}
 
 // DeliveryOutcomeTrend counts current outcomes by UTC creation day. EXISTS avoids
 // Archived timestamps are stored as UTC TIMESTAMP WITHOUT TIME ZONE.

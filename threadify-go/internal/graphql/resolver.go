@@ -51,9 +51,17 @@ type Resolver struct {
 	planService           domain.PlanService
 	classifier            service.DecisionClassifier
 	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
+	profileCode           *service.ProfileCodeService // Code entity profiles (reads, backtest)
 	settings              SettingsReads               // Settings and account queries
 	rbac                  domain.RBACLoader
 	logger                *zap.Logger
+}
+
+func (r *Resolver) SetProfileCode(svc *service.ProfileCodeService, rbacLoader domain.RBACLoader) {
+	r.profileCode = svc
+	if rbacLoader != nil {
+		r.rbac = rbacLoader
+	}
 }
 
 func (r *Resolver) SetDecisionClassifier(classifier service.DecisionClassifier) {

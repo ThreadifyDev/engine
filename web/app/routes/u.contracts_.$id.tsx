@@ -152,6 +152,11 @@ export default function ContractDetail() {
         teams={activeTeams}
         teamsLoading={teamsLoading}
         showMoveThreadsOption
+        consequences={({ target, current }) => [
+          <>New threads that use this rulebook belong to {target}, and only {target} (and admins) can edit or publish it.</>,
+          <>Threads already run on it stay with {current} unless you tick the box above.</>,
+          <>{current} members stop seeing the rulebook.</>,
+        ]}
         onConfirm={handleMoveTeam}
       />
     </AppLayout>

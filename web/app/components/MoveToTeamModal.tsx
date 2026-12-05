@@ -1,6 +1,8 @@
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowRightLeft, Loader2, X } from 'lucide-react';
+import Alert from '~/components/Alert';
 import { TeamSelect } from '~/components/TeamSelect';
+import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 import type { TeamRef } from '~/lib/graphql';
 import { formatTeamError } from '~/lib/team-errors';
 
@@ -15,6 +17,13 @@ export interface MoveToTeamModalProps {
   teams: readonly TeamRef[];
   teamsLoading?: boolean;
   showMoveThreadsOption?: boolean;
+  /** Destination to preselect when the dialog opens (for example, picked in a table row). */
+  initialTargetTeamId?: string;
+  /**
+   * What the move will do, shown before confirming. Receives the destination
+   * and current team names so the text can name them.
+   */
+  consequences?: (names: { target: string; current: string }) => ReactNode[];
   onConfirm: (targetTeamId: string, options: { moveThreads: boolean }) => Promise<void>;
 }
 
@@ -29,6 +38,8 @@ export function MoveToTeamModal({
   teams,
   teamsLoading = false,
   showMoveThreadsOption = false,
+  initialTargetTeamId,
+  consequences,
   onConfirm,
 }: MoveToTeamModalProps) {
   const selectId = useId();
@@ -36,7 +47,11 @@ export function MoveToTeamModal({
     () => teams.filter(team => !team.deleted && team.id !== currentTeamId),
     [teams, currentTeamId],
   );
-  const [targetTeamId, setTargetTeamId] = useState(() => (open ? (eligibleTeams[0]?.id ?? '') : ''));
+  const pickInitialTarget = () =>
+    initialTargetTeamId && eligibleTeams.some(team => team.id === initialTargetTeamId)
+      ? initialTargetTeamId
+      : (eligibleTeams[0]?.id ?? '');
+  const [targetTeamId, setTargetTeamId] = useState(() => (open ? pickInitialTarget() : ''));
   const [moveThreads, setMoveThreads] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +66,9 @@ export function MoveToTeamModal({
     }
     setError('');
     setMoveThreads(false);
-  }, [open, resourceName, currentTeamId]);
+    // The resync effect below falls back to the first eligible team if this one isn't.
+    if (initialTargetTeamId) setTargetTeamId(initialTargetTeamId);
+  }, [open, resourceName, currentTeamId, initialTargetTeamId]);
 
   // Initialize or resync destination team once activeTeams finishes loading (excluding currentTeamId).
   useEffect(() => {
@@ -62,8 +79,13 @@ export function MoveToTeamModal({
     });
   }, [open, eligibleTeams]);
 
+  useDialogDismiss(open, onClose, submitting);
+
   if (!open) return null;
 
+  const targetName = teams.find(team => team.id === targetTeamId)?.name ?? 'the new team';
+  const currentName = teams.find(team => team.id === currentTeamId)?.name ?? 'its current team';
+  const consequenceItems = consequences && targetTeamId ? consequences({ target: targetName, current: currentName }) : [];
   const isSameTeam = Boolean(currentTeamId) && targetTeamId === currentTeamId;
   const submitDisabled = submitting || teamsLoading || !targetTeamId || isSameTeam;
   const resolvedSubmitLabel = submitLabel ?? `Move ${resourceLabel}`;
@@ -96,7 +118,7 @@ export function MoveToTeamModal({
       <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint/40 text-ink">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-mint text-ink shadow-sm">
               <ArrowRightLeft className="h-5 w-5" />
             </div>
             <div>
@@ -141,28 +163,40 @@ export function MoveToTeamModal({
           </div>
 
           {showMoveThreadsOption && (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border-2 border-ink bg-mint/40 p-3 text-sm">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border-2 border-ink bg-cream p-3 text-sm">
               <input
                 type="checkbox"
                 checked={moveThreads}
                 disabled={submitting}
                 onChange={event => setMoveThreads(event.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink accent-ink"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink"
               />
               <span>
-                <span className="block font-semibold text-stone-900">Also move rulebook threads</span>
+                <span className="block font-semibold text-stone-900">Also move threads already run on this rulebook</span>
                 <span className="block text-xs text-stone-600">
-                  Reassigns threads attached via this rulebook (
-                  <code className="rounded bg-white/70 px-1 font-mono text-[11px]">source = &apos;rulebook&apos;</code>
-                  ) to the destination team.
+                  Past threads that belong to {currentName} because of this rulebook move to {targetName}. Teams that
+                  started or joined those threads keep their access.
                 </span>
               </span>
             </label>
           )}
 
+          {consequenceItems.length > 0 && (
+            <Alert
+              type="info"
+              message={
+                <ul className="list-disc space-y-1 pl-4">
+                  {consequenceItems.map((item, index) => (
+                    <li key={index}>{item}</li>
+                  ))}
+                </ul>
+              }
+            />
+          )}
+
           {error && (
-            <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
-              {error}
+            <div role="alert">
+              <Alert type="error" message={error} />
             </div>
           )}
 

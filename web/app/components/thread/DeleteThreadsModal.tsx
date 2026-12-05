@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Loader2, Trash2, X } from 'lucide-react';
+import { Loader2, Trash2, X } from 'lucide-react';
+import Alert from '~/components/Alert';
 import {
   api,
   type DeleteThreadsFilter,
   type DeleteThreadsResponse,
 } from '~/lib/api';
 import { usePermissions } from '~/components/SessionProvider';
+import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 
 export interface DeleteThreadsModalProps {
   open: boolean;
@@ -50,6 +52,7 @@ function DeleteThreadsModalContent({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [progress, setProgress] = useState<DeleteProgress | null>(null);
+  useDialogDismiss(true, onClose, deleting);
 
   const targetPayloadKey = JSON.stringify(mode === 'ids' ? { ids: ids ?? [] } : { filter: filter ?? {} });
 
@@ -201,7 +204,7 @@ function DeleteThreadsModalContent({
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border-[3px] border-ink bg-white p-6 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-red-100 text-red-700">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-coral text-ink shadow-sm">
               <Trash2 className="h-5 w-5" />
             </div>
             <div>
@@ -231,8 +234,8 @@ function DeleteThreadsModalContent({
               <span>Calculating affected threads…</span>
             </div>
           ) : previewError ? (
-            <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-4 text-sm text-red-800">
-              {previewError}
+            <div role="alert">
+              <Alert type="error" message={previewError} />
             </div>
           ) : preview ? (
             <div className="space-y-3">
@@ -241,14 +244,14 @@ function DeleteThreadsModalContent({
                   <div className="text-xs font-semibold uppercase tracking-wide text-stone-500">Matched</div>
                   <div className="mt-1 text-xl font-extrabold text-ink">{preview.matched.toLocaleString()}</div>
                 </div>
-                <div className="rounded-xl border-2 border-ink bg-red-50 p-3">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-red-700">To delete</div>
-                  <div className="mt-1 text-xl font-extrabold text-red-800">{preview.remaining.toLocaleString()}</div>
+                <div className="rounded-xl border-2 border-ink bg-[#FFE3E3] p-3">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-stone-600">To delete</div>
+                  <div className="mt-1 text-xl font-extrabold text-ink">{preview.remaining.toLocaleString()}</div>
                 </div>
                 {!includeRunning && (
-                  <div className="col-span-2 rounded-xl border-2 border-ink bg-amber-50 p-3 sm:col-span-1">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-amber-800">Skipped running</div>
-                    <div className="mt-1 text-xl font-extrabold text-amber-900">{preview.skippedRunning.toLocaleString()}</div>
+                  <div className="col-span-2 rounded-xl border-2 border-ink bg-sun-light p-3 sm:col-span-1">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-stone-600">Skipped running</div>
+                    <div className="mt-1 text-xl font-extrabold text-ink">{preview.skippedRunning.toLocaleString()}</div>
                   </div>
                 )}
               </div>
@@ -260,14 +263,14 @@ function DeleteThreadsModalContent({
               )}
 
               {includeRunning && (preview.running === undefined || preview.running > 0) && (
-                <div className="flex items-start gap-2.5 rounded-xl border-2 border-ink bg-amber-100 p-3 text-xs font-medium text-ink">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
-                  <span>
-                    {preview.running !== undefined && preview.running > 0
+                <Alert
+                  type="warning"
+                  message={
+                    preview.running !== undefined && preview.running > 0
                       ? `${preview.running.toLocaleString()} running thread${preview.running === 1 ? '' : 's'} matching this selection will be cancelled first and then permanently deleted.`
-                      : 'Running threads matching this selection will be cancelled first and then permanently deleted.'}
-                  </span>
-                </div>
+                      : 'Running threads matching this selection will be cancelled first and then permanently deleted.'
+                  }
+                />
               )}
 
               {preview.remaining === 0 && (
@@ -285,7 +288,7 @@ function DeleteThreadsModalContent({
                 checked={includeRunning}
                 disabled={deleting}
                 onChange={(e) => setIncludeRunning(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink accent-ink"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-2 border-ink"
               />
               <span>
                 <span className="block font-semibold text-stone-900">Include running threads</span>
@@ -326,9 +329,9 @@ function DeleteThreadsModalContent({
                   {progress.remaining > 0 ? ` (${progress.remaining.toLocaleString()} remaining)` : ''}
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full border border-ink bg-white">
+              <div className="h-3 w-full overflow-hidden rounded-full border-2 border-ink bg-white">
                 <div
-                  className="h-full bg-red-600 transition-all duration-200"
+                  className="h-full bg-coral transition-all duration-200"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -336,8 +339,8 @@ function DeleteThreadsModalContent({
           )}
 
           {deleteError && (
-            <div role="alert" className="rounded-xl border-2 border-ink bg-red-50 p-3 text-sm text-red-800">
-              {deleteError}
+            <div role="alert">
+              <Alert type="error" message={deleteError} />
             </div>
           )}
         </div>
@@ -347,7 +350,7 @@ function DeleteThreadsModalContent({
             type="button"
             disabled={deleting}
             onClick={onClose}
-            className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink hover:bg-stone-100 disabled:opacity-50 press"
+            className="rounded-lg border-2 border-ink bg-white px-4 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 disabled:opacity-50 press"
           >
             Cancel
           </button>
@@ -355,7 +358,7 @@ function DeleteThreadsModalContent({
             type="button"
             disabled={!canSubmit}
             onClick={handleConfirm}
-            className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-red-600 px-4 py-2 text-sm font-extrabold text-white shadow-sm hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 press"
+            className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-coral px-4 py-2 text-sm font-extrabold text-ink shadow-sm disabled:cursor-not-allowed disabled:opacity-50 press"
           >
             {deleting ? (
               <>
