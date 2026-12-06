@@ -1,13 +1,16 @@
 package graphql
 
 import (
-	"github.com/jackc/pgx/v5/pgtype"
+	"os"
 	"strconv"
+	"strings"
 	"testing"
-	shareddomain "threadify-go/shared/domain"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	shareddomain "threadify-go/shared/domain"
 )
 
 func TestToGraphQLProfileType(t *testing.T) {
@@ -70,3 +73,11 @@ func TestHealthScorePostgresNumericRates(t *testing.T) {
 	assert.Equal(t, 44.75, low["value"])
 	assert.Equal(t, "Degraded", low["status"])
 }
+
+func TestGeneratedResolversAvoidNilScalarJSONAssertions(t *testing.T) {
+	raw, err := os.ReadFile("generated/generated.go")
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(string(raw), ".(scalars.JSON)"),
+		"generated/generated.go contains .(scalars.JSON) which panics when optional JSON arguments are omitted (nil)")
+}
+
