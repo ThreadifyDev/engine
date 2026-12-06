@@ -40,8 +40,35 @@ declare module "@threadify/rules" {
    */
   export type ThreadEvent = "$thread.completed" | "$thread.cancelled" | "$thread.closed" | "$thread.*";
 
-  /** A step name, or a thread event. */
-  export type OnTrigger = ThreadEvent | (string & {});
+  /**
+   * Workflow events. A hosted workflow started by `ctx.triggerWorkflow(...)` on
+   * this thread finished for good:
+   * - `"$workflow.completed"`: every step succeeded.
+   * - `"$workflow.failed"`: the run failed after its last automatic retry.
+   * - `"$workflow.*"`: either.
+   *
+   * `ctx.workflow` says which workflow and run; check `ctx.workflow.name` to
+   * react to one workflow only.
+   */
+  export type WorkflowEvent = "$workflow.completed" | "$workflow.failed" | "$workflow.*";
+
+  /** A finished workflow run, available as `ctx.workflow` in `$workflow.*` rules. */
+  export interface WorkflowOutcome {
+    readonly name: string;
+    readonly runId: string;
+    readonly version: number;
+    readonly status: "completed" | "failed";
+    /** The last error, for failed runs. */
+    readonly error?: string;
+    readonly attempts: number;
+    /** The rule and rulebook whose `ctx.triggerWorkflow(...)` started the run. */
+    readonly rule?: string;
+    readonly rulebook?: string;
+    readonly input: Readonly<Record<string, Json>>;
+  }
+
+  /** A step name, a thread event, or a workflow event. */
+  export type OnTrigger = ThreadEvent | WorkflowEvent | (string & {});
 
   /** Duration string using ms, s, m, h or d (100ms–7d), e.g. "30s", "15m", "1h30m", "2d". */
   export type Duration = string;
@@ -122,8 +149,13 @@ declare module "@threadify/rules" {
      * timer. Null for thread events (`$thread.*`) and thread-start `after` rules.
      */
     readonly step: Step | null;
-    /** `"thread_end"` for thread events; check `thread.status` to see how it ended. */
-    readonly trigger: "step" | "before" | "thread_end" | "after";
+    /**
+     * `"thread_end"` for thread events (check `thread.status` to see how it ended);
+     * `"workflow"` for workflow events (check `workflow`).
+     */
+    readonly trigger: "step" | "before" | "thread_end" | "after" | "workflow";
+    /** For `$workflow.*` rules, the finished run. Null otherwise. */
+    readonly workflow: WorkflowOutcome | null;
     /** For `after` rules, the ISO 8601 timestamp when the timer expired. Null otherwise. */
     readonly deadlineAt: string | null;
     /**
@@ -137,17 +169,26 @@ declare module "@threadify/rules" {
     /**
      * Close the thread from an `on` (step) or `after` (timer) rule.
      * Defaults to status `"closed"`; can be combined with `violate(...)`.
-     * Cannot be called in `before` or `$thread.*` rules.
+     * Cannot be called in `before`, `$thread.*` or `$workflow.*` rules.
      */
     closeThread(reason?: string, options?: CloseThreadOptions): void;
+    /**
+     * Trigger a hosted `@threadify/workflows` workflow asynchronously (non-blocking).
+     * Allowed in `on` (step), `after` (timer), `$thread.*` and `$workflow.*` rules on
+     * both passing and violating paths; disallowed in `before` rules. The run is
+     * recorded with the ruling, retried with backoff when it fails, and resumes
+     * after an Engine restart without repeating steps already on the ledger.
+     */
+    triggerWorkflow(workflow: string, input?: Record<string, Json>): void;
   }
 
   export interface RuleOptions {
     /** Plain-English summary, shown with the rule. */
     description?: string;
     /**
-     * Run when one of these steps lands, or on a thread event:
-     * `"$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (ended either way).
+     * Run when one of these steps lands, on a thread event
+     * (`"$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"`), or on a
+     * workflow event (`"$workflow.completed"`, `"$workflow.failed"` or `"$workflow.*"`).
      */
     on?: OnTrigger | OnTrigger[];
     /** Run before one of these steps runs, to answer `waitFor`. */

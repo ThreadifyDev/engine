@@ -425,6 +425,21 @@ func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *ruleboo
 	})
 }
 
+// EvaluateWorkflowEvent runs rules `on` "$workflow.completed", "$workflow.failed"
+// or "$workflow.*" for a finished workflow run triggered on thread.
+func (s *CodeRulebookService) EvaluateWorkflowEvent(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, outcome rulebook.WorkflowOutcome) (*rulebook.Result, error) {
+	history, err := s.steps.List(ctx, thread.ID)
+	if err != nil {
+		return nil, err
+	}
+	return rb.Evaluate(ctx, rulebook.Input{
+		Trigger:   rulebook.TriggerWorkflow,
+		Thread:    ruleThread(thread, history),
+		Relations: s.relationResolverFor(thread),
+		Workflow:  &outcome,
+	})
+}
+
 // EvaluateAfter runs a single `after` rule when its deadline expires.
 func (s *CodeRulebookService) EvaluateAfter(
 	ctx context.Context,

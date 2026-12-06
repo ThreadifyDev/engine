@@ -1408,6 +1408,31 @@ func (r *queryResolver) ProfileTest(ctx context.Context, input generated.Profile
 	return r.profileBacktest(ctx, input)
 }
 
+// WorkflowsSdk is the resolver for the workflowsSdk field.
+func (r *queryResolver) WorkflowsSdk(ctx context.Context) (*generated.WorkflowsSdk, error) {
+	return r.workflowsSdkTypes(ctx)
+}
+
+// Workflows is the resolver for the workflows field.
+func (r *queryResolver) Workflows(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.WorkflowList, error) {
+	return r.workflowList(ctx, search, team, limit, offset)
+}
+
+// Workflow is the resolver for the workflow field.
+func (r *queryResolver) Workflow(ctx context.Context, name string, version *int, status *string) (*generated.WorkflowWithVersion, error) {
+	return r.workflowOne(ctx, name, version, status)
+}
+
+// WorkflowRuns is the resolver for the workflowRuns field.
+func (r *queryResolver) WorkflowRuns(ctx context.Context, workflow *string, threadID *string, status *string, limit *int) ([]*generated.WorkflowRunInfo, error) {
+	return r.workflowRunList(ctx, workflow, threadID, status, limit)
+}
+
+// WorkflowFlowGraph is the resolver for the workflowFlowGraph field.
+func (r *queryResolver) WorkflowFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*generated.WorkflowFlowGraph, error) {
+	return r.workflowFlowGraphQuery(ctx, contract, includeDrafts)
+}
+
 // RulebookResults is the resolver for the rulebookResults field.
 func (r *queryResolver) RulebookResults(ctx context.Context, name string, version *int, days *int) (*generated.RulebookResults, error) {
 	return r.rulebookResults(ctx, name, version, days)

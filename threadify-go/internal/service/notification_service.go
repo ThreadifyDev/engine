@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"threadify-go/shared/rbac"
@@ -16,6 +17,7 @@ import (
 	"github.com/threadify/engine/internal/perf"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/workerpool"
+	"github.com/threadify/engine/pkg/rulebook"
 	"go.uber.org/zap"
 )
 
@@ -38,13 +40,114 @@ type NotificationService struct {
 	notificationPool      *workerpool.Pool
 	timeoutMonitor        domain.TimeoutMonitor
 	threadCloser          func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)
+	workflowTrigger       func(ctx context.Context, event domain.WorkflowTriggerEvent)
+	workflowDispatcher    WorkflowDispatcher
+	stepCausation         sync.Map // stepID -> int
+	threadValMu           sync.Mutex
+	threadValQueues       map[string]*threadValidationQueue
 	logger                *zap.Logger
+}
+
+type threadValidationQueue struct {
+	running bool
+	jobs    []func(context.Context)
+}
+
+// submitThreadValidation serializes rulebook evaluations per threadID in FIFO
+// arrival order while running distinct threads concurrently on validationPool.
+func (s *NotificationService) submitThreadValidation(threadID string, job func(context.Context)) bool {
+	if s.validationPool == nil {
+		return false
+	}
+	if threadID == "" {
+		return s.validationPool.Submit(job)
+	}
+	s.threadValMu.Lock()
+	if s.threadValQueues == nil {
+		s.threadValQueues = make(map[string]*threadValidationQueue)
+	}
+	if q, exists := s.threadValQueues[threadID]; exists && q.running {
+		q.jobs = append(q.jobs, job)
+		s.threadValMu.Unlock()
+		return true
+	}
+	q := &threadValidationQueue{running: true, jobs: []func(context.Context){job}}
+	s.threadValQueues[threadID] = q
+	s.threadValMu.Unlock()
+
+	submitted := s.validationPool.Submit(func(ctx context.Context) {
+		for {
+			s.threadValMu.Lock()
+			if len(q.jobs) == 0 {
+				q.running = false
+				if s.threadValQueues[threadID] == q {
+					delete(s.threadValQueues, threadID)
+				}
+				s.threadValMu.Unlock()
+				return
+			}
+			next := q.jobs[0]
+			q.jobs[0] = nil
+			q.jobs = q.jobs[1:]
+			s.threadValMu.Unlock()
+
+			next(ctx)
+		}
+	})
+	if !submitted {
+		s.threadValMu.Lock()
+		q.running = false
+		if s.threadValQueues[threadID] == q {
+			delete(s.threadValQueues, threadID)
+		}
+		s.threadValMu.Unlock()
+	}
+	return submitted
 }
 
 // SetThreadCloser registers the callback used by rulebook actions (e.g. ctx.closeThread)
 // to atomically close and seal an active thread.
 func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)) {
 	s.threadCloser = fn
+}
+
+// SetWorkflowTrigger registers the callback used to dispatch hosted workflows
+// invoked by rulebooks via ctx.triggerWorkflow(...).
+func (s *NotificationService) SetWorkflowTrigger(fn func(ctx context.Context, event domain.WorkflowTriggerEvent)) {
+	s.workflowTrigger = fn
+}
+
+// WorkflowDispatcher turns rule triggers into durable workflow runs. On the
+// step path, prepared runs are written in the same transaction as the ruling
+// and started after it commits.
+type WorkflowDispatcher interface {
+	PrepareRuns(ctx context.Context, events []domain.WorkflowTriggerEvent) []domain.WorkflowRun
+	KickRuns(runs []domain.WorkflowRun)
+	ThreadCausationDepth(ctx context.Context, threadID string) int
+}
+
+// SetWorkflowDispatcher registers the durable workflow dispatcher.
+func (s *NotificationService) SetWorkflowDispatcher(d WorkflowDispatcher) {
+	s.workflowDispatcher = d
+}
+
+// threadCausationDepth is the causation depth for thread-level events (thread
+// end): one more than the deepest workflow run that wrote to the thread.
+func (s *NotificationService) threadCausationDepth(ctx context.Context, threadID string) int {
+	if s == nil || s.workflowDispatcher == nil {
+		return 0
+	}
+	return s.workflowDispatcher.ThreadCausationDepth(ctx, threadID)
+}
+
+// RecordStepCausation records the causation depth for a workflow-recorded step.
+func (s *NotificationService) RecordStepCausation(stepID string, depth int) {
+	if s == nil {
+		return
+	}
+	if stepID != "" && depth > 0 {
+		s.stepCausation.Store(stepID, depth)
+	}
 }
 
 // ShouldReceiveNotification exports shouldReceiveNotification for use in tests and other packages.
@@ -565,6 +668,7 @@ func (s *NotificationService) processValidationNotifications(
 	_ = contextJSON // used inside buildStepStateSnapshot via req
 
 	s.cacheManager.ClearThreadCache(threadID)
+
 	return !hasCriticalViolation
 }
 
@@ -608,6 +712,9 @@ func getRequiredPermissionsForNotification(status, stepStatus, severity, violati
 
 // submitNotificationJob submits a notification publishing job to the notification worker pool.
 func (s *NotificationService) submitNotificationJob(notification domain.ValidationNotification) {
+	if s.notificationPool == nil || s.natsPublisher == nil {
+		return
+	}
 	s.notificationPool.Submit(func(ctx context.Context) {
 		s.publishToAuthorizedMembers(ctx, notification)
 	})
@@ -1215,4 +1322,126 @@ func highestViolationSeverity(violations []map[string]interface{}) string {
 		}
 	}
 	return highest
+}
+
+// ruleTriggerEvents turns a rule evaluation's ctx.triggerWorkflow(...) calls into
+// trigger events with deterministic IDs, so re-evaluating the same step never
+// dispatches a workflow twice.
+func ruleTriggerEvents(
+	thread *domain.Thread,
+	evalKey string,
+	triggerType string,
+	stepID string,
+	stepName string,
+	causationDepth int,
+	triggers []rulebook.TriggerAction,
+	at time.Time,
+) []domain.WorkflowTriggerEvent {
+	if thread == nil || thread.CompanyID == "" || len(triggers) == 0 {
+		return nil
+	}
+	events := make([]domain.WorkflowTriggerEvent, 0, len(triggers))
+	for idx, tr := range triggers {
+		wfName := strings.TrimSpace(tr.Workflow)
+		if wfName == "" {
+			continue
+		}
+		eventID := fmt.Sprintf("rule-trigger:%s:%s:%s:%s:%s:%d",
+			thread.ID, evalKey, tr.SourceRulebook, tr.Rule, wfName, idx,
+		)
+		events = append(events, domain.WorkflowTriggerEvent{
+			CompanyID:             thread.CompanyID,
+			ThreadID:              thread.ID,
+			ContractName:          thread.ContractName,
+			WorkflowName:          wfName,
+			TriggerType:           triggerType,
+			EventID:               eventID,
+			StepID:                stepID,
+			StepName:              stepName,
+			RulebookName:          tr.SourceRulebook,
+			RulebookVersion:       tr.SourceVersion,
+			Rule:                  tr.Rule,
+			Input:                 tr.Input,
+			CausationDepth:        causationDepth,
+			TriggerThreadWritable: triggerType != string(rulebook.TriggerThreadEnd) && writableThread(thread) == nil,
+			OccurredAt:            at,
+		})
+	}
+	return events
+}
+
+// dispatchRuleTriggers forwards explicit rulebook `ctx.triggerWorkflow(...)` actions
+// to the registered hosted workflow dispatcher.
+func (s *NotificationService) dispatchRuleTriggers(
+	ctx context.Context,
+	thread *domain.Thread,
+	evalKey string,
+	triggerType string,
+	stepID string,
+	stepName string,
+	causationDepth int,
+	triggers []rulebook.TriggerAction,
+	at time.Time,
+) {
+	if s == nil || s.workflowTrigger == nil {
+		return
+	}
+	for _, ev := range ruleTriggerEvents(thread, evalKey, triggerType, stepID, stepName, causationDepth, triggers, at) {
+		s.workflowTrigger(ctx, ev)
+	}
+}
+
+// prepareStepWorkflowRuns prepares the runs a step's rule evaluation triggers,
+// to be inserted by the step-commit transaction.
+func (s *NotificationService) prepareStepWorkflowRuns(
+	ctx context.Context,
+	thread *domain.Thread,
+	evalKey, stepID, stepName string,
+	causationDepth int,
+	triggers []rulebook.TriggerAction,
+	threadClosing bool,
+	at time.Time,
+) []domain.WorkflowRun {
+	if s == nil || s.workflowDispatcher == nil || len(triggers) == 0 {
+		return nil
+	}
+	events := ruleTriggerEvents(thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, causationDepth, triggers, at)
+	if len(events) == 0 {
+		return nil
+	}
+	if threadClosing {
+		for i := range events {
+			events[i].TriggerThreadWritable = false
+		}
+	}
+	return s.workflowDispatcher.PrepareRuns(ctx, events)
+}
+
+func (s *NotificationService) causationDepthForStep(stepID string, req *domain.RecordEventCmd) int {
+	if req != nil && req.ThreadifyMetadata != nil {
+		if d := parseDepthValue(req.ThreadifyMetadata["causation_depth"]); d > 0 {
+			return d
+		}
+	}
+	if stepID != "" {
+		if v, ok := s.stepCausation.Load(stepID); ok {
+			if d, ok := v.(int); ok {
+				return d
+			}
+		}
+	}
+	return 0
+}
+
+func parseDepthValue(v any) int {
+	switch t := v.(type) {
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case float64:
+		return int(t)
+	default:
+		return 0
+	}
 }

@@ -1360,6 +1360,92 @@ END $$;
 			END LOOP;
 		END IF;
 	END $$;
+
+	-- ========================================
+	-- HOSTED WORKFLOWS (@threadify/workflows)
+	-- ========================================
+	CREATE TABLE IF NOT EXISTS workflows (
+		id UUID PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id),
+		name VARCHAR(255) NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		latest_version INT NOT NULL DEFAULT 1,
+		live_version INT,
+		is_deleted BOOLEAN NOT NULL DEFAULT false,
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_workflows_name_active ON workflows(company_id, name) WHERE is_deleted = false;
+	CREATE INDEX IF NOT EXISTS idx_workflows_team_id ON workflows(team_id) WHERE is_deleted = false;
+
+	CREATE TABLE IF NOT EXISTS workflow_versions (
+		id UUID PRIMARY KEY,
+		workflow_id UUID NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+		version INT NOT NULL,
+		status VARCHAR(32) NOT NULL DEFAULT 'draft',
+		source_ts TEXT NOT NULL DEFAULT '',
+		compiled_js TEXT NOT NULL DEFAULT '',
+		content_hash VARCHAR(64) NOT NULL DEFAULT '',
+		origin VARCHAR(32) NOT NULL DEFAULT 'cli',
+		git_commit VARCHAR(64),
+		declared_steps_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		published_by VARCHAR(255),
+		published_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(workflow_id, version)
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_versions_wf_status ON workflow_versions(workflow_id, status);
+
+	CREATE TABLE IF NOT EXISTS workflow_runs (
+		id UUID PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id),
+		workflow_id UUID NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+		workflow_name VARCHAR(255) NOT NULL,
+		workflow_version INT NOT NULL,
+		trigger_thread_id VARCHAR(255) NOT NULL,
+		target_thread_id VARCHAR(255),
+		trigger_type VARCHAR(64) NOT NULL,
+		trigger_event_id VARCHAR(512) NOT NULL,
+		trigger_payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+		causation_depth INT NOT NULL DEFAULT 0,
+		status VARCHAR(32) NOT NULL DEFAULT 'queued',
+		attempt_count INT NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		started_at TIMESTAMPTZ,
+		completed_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(workflow_id, trigger_event_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_company_created ON workflow_runs(company_id, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_thread ON workflow_runs(trigger_thread_id, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf_name ON workflow_runs(workflow_name, created_at DESC);
+	-- Skipped runs for unknown workflows have no workflow_id; runs are keyed by
+	-- (company, workflow name, trigger event) so every trigger records one row.
+	ALTER TABLE workflow_runs ALTER COLUMN workflow_id DROP NOT NULL;
+	ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS trigger_context_json JSONB NOT NULL DEFAULT '{}'::jsonb;
+	ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
+	ALTER TABLE workflow_runs ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_trigger_event ON workflow_runs(company_id, workflow_name, trigger_event_id);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_due ON workflow_runs(status, next_attempt_at) WHERE status IN ('queued', 'running');
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_target_thread ON workflow_runs(target_thread_id) WHERE target_thread_id IS NOT NULL;
+
+	CREATE TABLE IF NOT EXISTS workflow_run_steps (
+		run_id UUID NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+		seq INT NOT NULL,
+		step_name VARCHAR(255) NOT NULL,
+		idempotency_key VARCHAR(512) NOT NULL,
+		status VARCHAR(32) NOT NULL,
+		output_json JSONB,
+		context_json JSONB,
+		refs_json JSONB,
+		error TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (run_id, seq)
+	);
 	`
 	if _, err = conn.Exec(ctx, schema+shareddb.ProfileViewSchema); err != nil {
 		return err

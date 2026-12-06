@@ -139,7 +139,7 @@ func partitionThreadEvents(events []StreamEvent) (insert, completion, ref []Stre
 			completion = append(completion, e)
 		case e.Data["action"] == "ref_added":
 			ref = append(ref, e)
-		case e.Data["status"] == "completed" || e.Data["status"] == "cancelled":
+		case isTerminalStatus(e.Data["status"]):
 			completion = append(completion, e)
 		default:
 			insert = append(insert, e)

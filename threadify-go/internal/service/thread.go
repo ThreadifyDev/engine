@@ -628,6 +628,13 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	}
 
 	if req.Status == StepStatusSuccess || req.Status == StepStatusFailed || req.Status == StepStatusError {
+		if s.notificationService != nil {
+			depth := 0
+			if req.ThreadifyMetadata != nil {
+				depth = parseDepthValue(req.ThreadifyMetadata["causation_depth"])
+			}
+			s.notificationService.RecordStepCausation(stepID, depth)
+		}
 		s.notificationService.PerformCodeRulebookValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread)
 	} else if needsWaitBarrier {
 		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unvalidated", Message: "This status does not trigger contract validation"}, true)
@@ -1194,6 +1201,7 @@ func (s *ThreadService) endThreadInternal(
 			ThreadID:         threadID,
 			StepName:         "global",
 			OwnerID:          actorID,
+			ContractName:     thread.ContractName,
 			Timestamp:        recordedAt,
 			StepStatus:       status,
 			Status:           "none",
@@ -1447,6 +1455,21 @@ func (s *ThreadService) resolveRoleFromService(ownerID string, _ *domain.Thread)
 // GetCodeRulebooks returns the code rulebook evaluation service.
 func (s *ThreadService) GetCodeRulebooks() *CodeRulebookService {
 	return s.codeRulebooks
+}
+
+// SetWorkflowTrigger wires workflow event dispatch onto the thread notification service.
+func (s *ThreadService) SetWorkflowTrigger(fn func(ctx context.Context, event domain.WorkflowTriggerEvent)) {
+	if s != nil && s.notificationService != nil {
+		s.notificationService.SetWorkflowTrigger(fn)
+	}
+}
+
+// SetWorkflowDispatcher wires durable workflow dispatch (runs committed with
+// the step's ruling) onto the thread notification service.
+func (s *ThreadService) SetWorkflowDispatcher(d WorkflowDispatcher) {
+	if s != nil && s.notificationService != nil {
+		s.notificationService.SetWorkflowDispatcher(d)
+	}
 }
 
 // publishThreadInitialArchivalAsync orchestrates the initial archival of thread metadata, access, and activity logs.

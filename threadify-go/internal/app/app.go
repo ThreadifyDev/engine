@@ -118,18 +118,20 @@ type services struct {
 	contract     *service.ContractService
 	rulebookAPI  *service.RulebookAPIService
 	profileCode  *service.ProfileCodeService
+	workflow     *service.WorkflowService
 	invitation   *service.InvitationTokenService
 	rbacLoader   *rbac.Loader
 }
 
 type appHandlers struct {
-	wsHandler       *handlers.WebSocketHandler
-	otlpTrace       *handlers.OTLPTraceHandler
+	wsHandler          *handlers.WebSocketHandler
+	otlpTrace          *handlers.OTLPTraceHandler
 	contractHandler    *handlers.ContractHandler
 	rulebookHandler    *handlers.RulebookHandler
 	profileCodeHandler *handlers.ProfileCodeHandler
+	workflowHandler    *handlers.WorkflowHandler
 	notifRouter        *handlers.NotificationRouter
-	graphqlResolver *graphql.Resolver
+	graphqlResolver    *graphql.Resolver
 }
 
 func (s *services) stopAll(ctx context.Context) error {
@@ -137,6 +139,10 @@ func (s *services) stopAll(ctx context.Context) error {
 		return nil
 	}
 	var result error
+	if s.workflow != nil {
+		// Stop claiming new runs first; in-flight runs finish on the workflow pool.
+		result = errors.Join(result, s.workflow.Stop(ctx))
+	}
 	if s.thread != nil {
 		result = errors.Join(result, s.thread.StopContext(ctx), s.thread.WaitBackground(ctx))
 	}
@@ -228,6 +234,9 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	hdlrs.otlpTrace.WithIngestionRules(ingestionRules)
 	svcs.thread.SetBrowserActionMappings(actionMappings)
 	svcs.contract.SetActionMappings(actionMappings)
+	if svcs.workflow != nil {
+		svcs.workflow.SetActionMappings(actionMappings)
+	}
 	agent := newAgentConnection(cfg, logger)
 	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
 	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
@@ -302,8 +311,10 @@ func (a *App) Close(ctx context.Context) error {
 		// Producers finish while the broker and persistence consumers are still live.
 		if a.infra.workerPools != nil {
 			pools := a.infra.workerPools
-			for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack} {
-				a.closeErr = errors.Join(a.closeErr, pool.Shutdown(ctx))
+			for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack, pools.Workflow} {
+				if pool != nil {
+					a.closeErr = errors.Join(a.closeErr, pool.Shutdown(ctx))
+				}
 			}
 		}
 		if a.infra.persistence != nil {
@@ -401,6 +412,7 @@ type repositories struct {
 	entityProfileType sharedrepo.EntityProfileTypeRepository
 	metrics           *postgres.MetricsRepository
 	signingKeys       *postgres.SigningKeyRepository
+	workflow          *postgres.WorkflowRepository
 
 	// live-state repositories (PostgreSQL-direct with local in-memory cache)
 	threadCache     liveThreadRepo
@@ -458,6 +470,7 @@ func initRepositories(
 	r.entityProfile = sharedrepo.NewEntityProfileRepo(inf.db.Pool)
 	r.entityProfileType = sharedrepo.NewEntityProfileTypeRepository(inf.db.Pool)
 	r.metrics = postgres.NewMetricsRepository(inf.db.Pool, logger)
+	r.workflow = postgres.NewWorkflowRepository(inf.db.Pool)
 
 	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
 	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
@@ -568,11 +581,29 @@ func initServices(
 	}
 	svcs.otelTrace = service.NewOTelTraceService(svcs.thread, repos.otelTrace, logger)
 
+	wfLedger := service.NewThreadWorkflowLedger(svcs.thread, repos.workflow, repos.ruleSteps)
+	svcs.workflow = service.NewWorkflowService(
+		repos.workflow,
+		wfLedger,
+		repos.contract,
+		nil,
+		planSvc,
+		inf.workerPools.Workflow,
+		cfg.Workflows,
+		logger,
+	)
+	svcs.thread.SetWorkflowTrigger(svcs.workflow.HandleTrigger)
+	svcs.thread.SetWorkflowDispatcher(svcs.workflow)
+	svcs.workflow.SetOutcomeHandler(svcs.thread.PublishWorkflowOutcome)
+
 	svcs.invitation = service.NewInvitationTokenService(cfg.JWT.Secret, cfg.JWT.Issuer)
 
 	if err := sm.StartAll(); err != nil {
 		return nil, fmt.Errorf("start background services: %w", err)
 	}
+	// Resumes queued, retrying and orphaned workflow runs (including any left
+	// behind by a previous process).
+	svcs.workflow.Start()
 
 	return svcs, nil
 }
@@ -589,6 +620,7 @@ func initHandlers(
 	h.contractHandler = handlers.NewContractHandler(svcs.contract, logger)
 	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
 	h.profileCodeHandler = handlers.NewProfileCodeHandler(svcs.profileCode, logger)
+	h.workflowHandler = handlers.NewWorkflowHandler(svcs.workflow, logger)
 
 	natsClient := inf.natsPool.GetClient()
 	notifRouter, err := handlers.NewNotificationRouter(natsClient.Conn(), &cfg.NATS, logger)
@@ -616,6 +648,7 @@ func initHandlers(
 	)
 	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
 	h.graphqlResolver.SetProfileCode(svcs.profileCode, svcs.rbacLoader)
+	h.graphqlResolver.SetWorkflows(svcs.workflow, svcs.rbacLoader)
 	if cfg.Classifier.BaseURL != "" {
 		options := service.ClassifierOptions{
 			BaseURL: cfg.Classifier.BaseURL, Model: cfg.Classifier.Model,
@@ -702,6 +735,9 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Public v1.
 	v1Public := r.Group("/v1")
 	v1Public.GET("/pricing", pricingHandler(cfg))
+	if wh := hdlrs.workflowHandler; wh != nil {
+		r.GET("/workflows/sdk", wh.WorkflowsSDK)
+	}
 
 	// Authenticated v1.
 	v1 := r.Group("/v1")
@@ -718,6 +754,15 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		profileWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")
 		profiles.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), profileWriteGuard, ph.SyncProfile)
 		profiles.POST("/:slug/versions/:version/status", profileWriteGuard, ph.TransitionStatus)
+	}
+	if wh := hdlrs.workflowHandler; wh != nil {
+		wf := v1.Group("/workflows")
+		wfReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.read.*")
+		wfWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.update.*")
+		wf.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), wfWriteGuard, wh.SyncWorkflow)
+		wf.POST("/:name/versions/:version/status", wfWriteGuard, wh.TransitionStatus)
+		wf.POST("/test", wfReadGuard, wh.TestWorkflow)
+		wf.POST("/runs/:id/retry", wfWriteGuard, wh.RetryRun)
 	}
 
 	return r

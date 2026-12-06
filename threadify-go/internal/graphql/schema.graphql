@@ -396,6 +396,23 @@ type Query {
   # Backtest unsynced profile code read-only against historical entities.
   profileTest(input: ProfileTestInput!): ProfileBacktest!
 
+  # ---------- Hosted workflows ----------
+
+  # TypeScript types for the workflows SDK (@threadify/workflows) shipped with this Engine.
+  workflowsSdk: WorkflowsSdk!
+
+  # Hosted workflows in the caller's company.
+  workflows(search: String, team: String, limit: Int, offset: Int): WorkflowList!
+
+  # One version of a hosted workflow by name. Without a version: the live one when status is "live", else latest.
+  workflow(name: String!, version: Int, status: String): WorkflowWithVersion!
+
+  # Recent workflow runs and checkpointed steps.
+  workflowRuns(workflow: String, threadId: String, status: String, limit: Int): [WorkflowRunInfo!]!
+
+  # Dynamic topology graph stitching inputs, rulebooks/rules, workflows, HTTP hosts, and workflow steps.
+  workflowFlowGraph(contract: String, includeDrafts: Boolean): WorkflowFlowGraph!
+
   # What one code rulebook version caught on real threads over the last `days`
   # (default 30, up to 365). Without a version: the live one, else the latest.
   rulebookResults(name: String!, version: Int, days: Int): RulebookResults!
@@ -1057,4 +1074,126 @@ type ProfileBacktest {
   entities: [ProfileBacktestEntity!]!
   overviewValid: Boolean!
   warnings: [String!]!
+}
+
+# ---------- Hosted workflows ----------
+
+type WorkflowsSdk {
+  etag: String!
+  types: String!
+}
+
+type WorkflowDef {
+  id: ID!
+  name: String!
+  description: String
+  latestVersion: Int!
+  liveVersion: Int
+  team: TeamRef
+  createdBy: String!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type WorkflowList {
+  items: [WorkflowDef!]!
+  totalCount: Int!
+}
+
+type WorkflowDefVersion {
+  id: ID!
+  workflowId: ID!
+  name: String!
+  version: Int!
+  status: String!
+  origin: String
+  gitCommit: String
+  source: String!
+  compiled: String!
+  contentHash: String!
+  declaredSteps: [String!]!
+  createdBy: String!
+  publishedAt: String
+  publishedBy: String
+  createdAt: String!
+}
+
+type WorkflowWithVersion {
+  workflow: WorkflowDef!
+  version: WorkflowDefVersion!
+}
+
+type WorkflowRunStepInfo {
+  runId: ID!
+  seq: Int!
+  stepName: String!
+  idempotencyKey: String!
+  status: String!
+  output: JSON
+  context: JSON
+  refs: JSON
+  error: String
+  createdAt: String!
+}
+
+type WorkflowRunInfo {
+  id: ID!
+  workflowId: ID!
+  workflowName: String!
+  workflowVersion: Int!
+  triggerThreadId: String!
+  targetThreadId: String
+  triggerType: String!
+  triggerEventId: String!
+  triggerPayload: JSON
+  causationDepth: Int!
+  status: String!
+  attemptCount: Int!
+  error: String
+  startedAt: String
+  completedAt: String
+  createdAt: String!
+  steps: [WorkflowRunStepInfo!]!
+}
+
+type FlowGraphNode {
+  id: ID!
+  kind: String!
+  label: String!
+  contract: String
+  status: String
+  version: Int
+  metadata: JSON
+}
+
+type FlowGraphEdge {
+  from: String!
+  to: String!
+  kind: String!
+  label: String
+  contract: String
+}
+
+type FlowGraphWarning {
+  code: String!
+  severity: String!
+  message: String!
+  nodes: [String!]!
+}
+
+type FlowGraphSummary {
+  rulebooks: Int!
+  rules: Int!
+  workflows: Int!
+  inputs: Int!
+  steps: Int!
+}
+
+type WorkflowFlowGraph {
+  contract: String
+  includeDrafts: Boolean!
+  nodes: [FlowGraphNode!]!
+  edges: [FlowGraphEdge!]!
+  warnings: [FlowGraphWarning!]!
+  summary: FlowGraphSummary!
 }

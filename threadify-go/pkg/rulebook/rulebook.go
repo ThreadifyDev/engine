@@ -55,6 +55,7 @@ const (
 	TriggerBefore    Trigger = "before"     // a step asks to run; runs `before` rules
 	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs rules `on` "$thread.completed", "$thread.cancelled" or "$thread.*" (Thread.Status says which)
 	TriggerAfter     Trigger = "after"      // a timer expired; runs `after` rules
+	TriggerWorkflow  Trigger = "workflow"   // a triggered workflow run finished; runs rules `on` "$workflow.completed", "$workflow.failed" or "$workflow.*"
 )
 
 // Verdict outcomes.
@@ -131,10 +132,11 @@ func (a *AfterSpec) MatchesStep(stepName, status string) bool {
 type Rule struct {
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
-	On          []string   `json:"on"` // step names and thread events ("$thread.completed", "$thread.cancelled", "$thread.*")
+	On          []string   `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and workflow events ("$workflow.completed", "$workflow.failed", "$workflow.*")
 	Before      []string   `json:"before"`
 	After       *AfterSpec `json:"after,omitempty"`
 	Severity    string     `json:"severity"`
+	Triggers    []string   `json:"triggers,omitempty"`
 }
 
 // Step is a recorded step as rules see it.
@@ -177,6 +179,21 @@ type Input struct {
 	Relations RelationResolver `json:"-"`
 	// PrivateKeys are context keys whose values checks may read but never report.
 	PrivateKeys []string `json:"-"`
+	// Workflow describes the finished run for TriggerWorkflow evaluations (ctx.workflow).
+	Workflow *WorkflowOutcome `json:"workflow,omitempty"`
+}
+
+// WorkflowOutcome is a finished hosted workflow run, exposed to rules as ctx.workflow.
+type WorkflowOutcome struct {
+	Name     string         `json:"name"`
+	RunID    string         `json:"runId"`
+	Version  int            `json:"version"`
+	Status   string         `json:"status"` // "completed" | "failed"
+	Error    string         `json:"error,omitempty"`
+	Attempts int            `json:"attempts"`
+	Rule     string         `json:"rule,omitempty"`     // rule that triggered the run
+	Rulebook string         `json:"rulebook,omitempty"` // rulebook that triggered the run
+	Input    map[string]any `json:"input"`
 }
 
 // CloseThreadAction requests closing the thread when a rule check finishes.
@@ -188,6 +205,15 @@ type CloseThreadAction struct {
 	SourceVersion  int    `json:"sourceVersion,omitempty"`
 }
 
+// TriggerAction requests dispatching a hosted workflow asynchronously when a rule check finishes.
+type TriggerAction struct {
+	Workflow       string         `json:"workflow"`
+	Input          map[string]any `json:"input,omitempty"`
+	Rule           string         `json:"rule,omitempty"`
+	SourceRulebook string         `json:"sourceRulebook,omitempty"`
+	SourceVersion  int            `json:"sourceVersion,omitempty"`
+}
+
 // Verdict is one rule's result.
 type Verdict struct {
 	Rule           string             `json:"rule"`
@@ -196,6 +222,7 @@ type Verdict struct {
 	Message        string             `json:"message,omitempty"`
 	Evidence       any                `json:"evidence,omitempty"`
 	CloseThread    *CloseThreadAction `json:"closeThread,omitempty"`
+	Triggers       []TriggerAction    `json:"triggers,omitempty"`
 	SourceRulebook string             `json:"sourceRulebook,omitempty"`
 	SourceVersion  int                `json:"sourceVersion,omitempty"`
 }
@@ -209,6 +236,8 @@ type Result struct {
 	// CloseThread is set when any rule called ctx.closeThread(...) during
 	// TriggerStep or TriggerAfter evaluation (first rule wins).
 	CloseThread *CloseThreadAction
+	// Triggers lists all workflow dispatch actions emitted via ctx.triggerWorkflow(...).
+	Triggers []TriggerAction
 }
 
 // Rulebook is compiled rulebook code, safe to evaluate from many goroutines.
@@ -281,7 +310,17 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 					combined.CloseThread = &cp
 				}
 			}
+			for j := range v.Triggers {
+				v.Triggers[j].Rule = v.Rule
+				v.Triggers[j].SourceRulebook = m.Rulebook.Name
+				v.Triggers[j].SourceVersion = m.Version
+			}
 			combined.Verdicts = append(combined.Verdicts, v)
+		}
+		for _, tr := range res.Triggers {
+			tr.SourceRulebook = m.Rulebook.Name
+			tr.SourceVersion = m.Version
+			combined.Triggers = append(combined.Triggers, tr)
 		}
 	}
 	if in.Trigger == TriggerBefore {
@@ -319,23 +358,13 @@ func wrap(code string) string {
 		"\n})(__threadifyModule, __threadifyModule.exports, __threadifyRequire);"
 }
 
-// newVM returns a sandboxed VM with the SDK loaded.
-func newVM(limits Limits) (*quickjs.VM, error) {
-	sdk, err := compiledSDK()
-	if err != nil {
-		return nil, fmt.Errorf("load rules SDK: %w", err)
-	}
-	vm, err := quickjs.NewVM()
-	if err != nil {
-		return nil, err
-	}
-	vm.SetMemoryLimit(limits.Memory)
-	vm.SetMaxStackSize(limits.Stack)
-	if _, err := vm.EvalBytecode(sdk); err != nil {
-		vm.Close()
-		return nil, fmt.Errorf("load rules SDK: %w", err)
-	}
-	return vm, nil
+// acquireVM returns a single-use sandboxed VM with the SDK pre-loaded.
+func acquireVM(limits Limits) (*quickjs.VM, error) {
+	return defaultVMPool.acquire(limits)
+}
+
+func releaseVM(vm *quickjs.VM) {
+	defaultVMPool.release(vm)
 }
 
 // Compile checks rulebook code and prepares it for evaluation. The code is
@@ -344,11 +373,11 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 	if strings.TrimSpace(code) == "" {
 		return nil, fmt.Errorf("%w: the file is empty", ErrInvalidRulebook)
 	}
-	vm, err := newVM(limits)
+	vm, err := acquireVM(limits)
 	if err != nil {
 		return nil, err
 	}
-	defer vm.Close()
+	defer releaseVM(vm)
 
 	script := wrap(code)
 	bytecode, err := vm.Compile(script, quickjs.EvalGlobal)
@@ -396,6 +425,10 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
 		}
 	case TriggerThreadEnd, TriggerAfter:
+	case TriggerWorkflow:
+		if in.Workflow == nil {
+			return nil, fmt.Errorf("rulebook: %s evaluation needs a workflow outcome", in.Trigger)
+		}
 	default:
 		return nil, fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)
 	}
@@ -404,11 +437,11 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		return nil, fmt.Errorf("rulebook: encode input: %w", err)
 	}
 
-	vm, err := newVM(rb.limits)
+	vm, err := acquireVM(rb.limits)
 	if err != nil {
 		return nil, err
 	}
-	defer vm.Close()
+	defer releaseVM(vm)
 	loadedRelated, err := registerRelationHostFuncs(ctx, vm, in)
 	if err != nil {
 		return nil, fmt.Errorf("rulebook %q: relations: %w", rb.Name, err)
@@ -441,6 +474,11 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 				cp := *v.CloseThread
 				result.CloseThread = &cp
 			}
+		}
+		for j := range v.Triggers {
+			v.Triggers[j].Rule = v.Rule
+			v.Triggers[j].SourceRulebook = rb.Name
+			result.Triggers = append(result.Triggers, cloneTriggerAction(v.Triggers[j]))
 		}
 		result.Verdicts = append(result.Verdicts, v)
 	}
@@ -644,7 +682,28 @@ func scrubPrivate(verdicts []Verdict, in Input, related []Thread) {
 	for i := range verdicts {
 		verdicts[i].Message = hide(verdicts[i].Message)
 		verdicts[i].Evidence = scrubValue(verdicts[i].Evidence, hide)
+		for j := range verdicts[i].Triggers {
+			if verdicts[i].Triggers[j].Input != nil {
+				if scrubbed, ok := scrubValue(verdicts[i].Triggers[j].Input, hide).(map[string]any); ok {
+					verdicts[i].Triggers[j].Input = scrubbed
+				}
+			}
+		}
 	}
+}
+
+func cloneTriggerAction(t TriggerAction) TriggerAction {
+	cp := t
+	if t.Input != nil {
+		raw, err := json.Marshal(t.Input)
+		if err == nil {
+			var m map[string]any
+			if json.Unmarshal(raw, &m) == nil {
+				cp.Input = m
+			}
+		}
+	}
+	return cp
 }
 
 func scrubValue(v any, hide func(string) string) any {

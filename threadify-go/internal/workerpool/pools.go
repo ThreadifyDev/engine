@@ -113,6 +113,26 @@ func ActivityPoolConfig() Config {
 	}
 }
 
+// WorkflowPoolConfig returns configuration for async hosted workflow execution.
+// Characteristics:
+//   - Network I/O-bound (outbound HTTP calls hold zero Postgres connections while waiting)
+//   - Separate lane so rule evaluation and step ingestion never block on HTTP I/O
+//   - Low ScaleUpThreshold so HTTP bursts fan out immediately instead of queueing deep
+func WorkflowPoolConfig() Config {
+	numCPU := runtime.NumCPU()
+	return Config{
+		Name:             "workflow",
+		MinWorkers:       max(16, numCPU*2),
+		MaxWorkers:       max(128, numCPU*10),
+		QueueSize:        4096,
+		ScaleUpThreshold: 16,
+		ScaleDownAfter:   60 * time.Second,
+		JobTimeout:       120 * time.Second,
+		SubmitRetryWait:  50 * time.Millisecond,
+		Metrics:          NoOpMetrics{},
+	}
+}
+
 // Pools holds all worker pools for the application.
 // This provides a single point of access and lifecycle management.
 type Pools struct {
@@ -121,6 +141,7 @@ type Pools struct {
 	WriteBack    *Pool
 	Archival     *Pool
 	Activity     *Pool
+	Workflow     *Pool
 }
 
 // NewPools creates all worker pools with default configurations.
@@ -145,12 +166,16 @@ func NewPools(metrics PoolMetrics) *Pools {
 	activityCfg := ActivityPoolConfig()
 	activityCfg.Metrics = metrics
 
+	workflowCfg := WorkflowPoolConfig()
+	workflowCfg.Metrics = metrics
+
 	return &Pools{
 		Validation:   New(validationCfg),
 		Notification: New(notificationCfg),
 		WriteBack:    New(writeBackCfg),
 		Archival:     New(archivalCfg),
 		Activity:     New(activityCfg),
+		Workflow:     New(workflowCfg),
 	}
 }
 
@@ -184,12 +209,14 @@ func NewPoolsWithConfig(
 		activityCfg = &cfg
 	}
 
+	workflowCfg := WorkflowPoolConfig()
 	return &Pools{
 		Validation:   New(*validationCfg),
 		Notification: New(*notificationCfg),
 		WriteBack:    New(*writeBackCfg),
 		Archival:     New(*archivalCfg),
 		Activity:     New(*activityCfg),
+		Workflow:     New(workflowCfg),
 	}
 }
 
@@ -201,6 +228,7 @@ func (p *Pools) Stats() map[string]Stats {
 		"writeback":    p.WriteBack.Stats(),
 		"archival":     p.Archival.Stats(),
 		"activity":     p.Activity.Stats(),
+		"workflow":     p.Workflow.Stats(),
 	}
 }
 
@@ -210,7 +238,8 @@ func (p *Pools) IsHealthy() bool {
 		p.Notification.IsHealthy() &&
 		p.WriteBack.IsHealthy() &&
 		p.Archival.IsHealthy() &&
-		p.Activity.IsHealthy()
+		p.Activity.IsHealthy() &&
+		(p.Workflow == nil || p.Workflow.IsHealthy())
 }
 
 // Shutdown gracefully shuts down all pools.
@@ -238,6 +267,11 @@ func (p *Pools) Shutdown(timeout time.Duration) error {
 	if err := p.Validation.Shutdown(ctx); err != nil && firstErr == nil {
 		firstErr = err
 	}
+	if p.Workflow != nil {
+		if err := p.Workflow.Shutdown(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 
 	return firstErr
 }
@@ -249,6 +283,9 @@ func (p *Pools) ShutdownNow() {
 	p.Archival.ShutdownNow()
 	p.Notification.ShutdownNow()
 	p.Validation.ShutdownNow()
+	if p.Workflow != nil {
+		p.Workflow.ShutdownNow()
+	}
 }
 
 // PoolConfigToWorkerConfig converts a config.PoolConfig to workerpool.Config
@@ -290,6 +327,10 @@ func PoolConfigToWorkerConfig(name string, cfg interface{}, metrics PoolMetrics)
 		return cfg
 	case "activity":
 		cfg := ActivityPoolConfig()
+		cfg.Metrics = metrics
+		return cfg
+	case "workflow":
+		cfg := WorkflowPoolConfig()
 		cfg.Metrics = metrics
 		return cfg
 	default:

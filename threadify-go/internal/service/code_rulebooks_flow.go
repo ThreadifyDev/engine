@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
@@ -37,7 +38,7 @@ type codeRulebookStepCommitter interface {
 // + pg_notify execute in one atomic round-trip; unit-test mocks without
 // CommitCodeRulebookStep fall back to the multi-call path.
 func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, stepName, ownerID string, req *domain.RecordEventCmd, thread *domain.Thread) {
-	submitted := s.validationPool.Submit(func(ctx context.Context) {
+	submitted := s.submitThreadValidation(threadID, func(ctx context.Context) {
 		if thread == nil || thread.ContractName == "" || s.codeRulebooks == nil {
 			s.handleNoContractStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
 			return
@@ -83,21 +84,41 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			zap.Int("rules", len(result.Verdicts)),
 			zap.Int("violations", len(notifications)),
 		)
-		if canMergeCommit {
-			s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req)
+		depth := s.causationDepthForStep(stepID, req)
+		evalKey := stepID
+		if evalKey == "" {
+			evalKey = stepName + ":" + at.UTC().Format(time.RFC3339Nano)
+		}
+		if canMergeCommit && s.workflowDispatcher != nil {
+			// Outbox: triggered workflow runs commit with the ruling, then start.
+			runs := s.prepareStepWorkflowRuns(ctx, thread, evalKey, stepID, stepName, depth, result.Triggers, result.CloseThread != nil, at)
+			if s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, runs) {
+				s.workflowDispatcher.KickRuns(runs)
+			}
 			if result.CloseThread != nil {
 				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
-				return
+			} else {
+				s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
 			}
-			s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
+			return
+		}
+		if canMergeCommit {
+			s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil)
+			if result.CloseThread != nil {
+				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
+			} else {
+				s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
+			}
+			s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
 			return
 		}
 		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openContractGraph(), thread, req.Status, req)
 		if result.CloseThread != nil {
 			s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
-			return
+		} else {
+			s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
 		}
-		s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
+		s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
 	})
 	if !submitted {
 		s.finishWait(context.Background(), req, stepID, "unavailable", "Validation queue is full; event has not been validated", nil, false)
@@ -116,7 +137,8 @@ func (s *NotificationService) processCodeRulebookCommit(
 	thread *domain.Thread,
 	originalStatus string,
 	req *domain.RecordEventCmd,
-) {
+	workflowRuns []domain.WorkflowRun,
+) (committed bool) {
 	hasCriticalViolation := false
 	var existingViolations []domain.Violation
 	allViolations := make([]map[string]interface{}, 0, len(notifications))
@@ -163,6 +185,13 @@ func (s *NotificationService) processCodeRulebookCommit(
 	eventTimestamp := recordEventTimestamp(req)
 	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, existingViolations, openContractGraph(), eventTimestamp)
 	params.InvocationID = req.InvocationID
+	if len(workflowRuns) > 0 {
+		raw, err := postgres.WorkflowRunInsertRows(workflowRuns)
+		if err != nil {
+			s.logger.Error("failed to encode triggered workflow runs", zap.String("thread_id", threadID), zap.Error(err))
+		}
+		params.WorkflowRunsJSON = raw
+	}
 
 	waitResult := domain.WaitResult{
 		ThreadID:     threadID,
@@ -178,14 +207,15 @@ func (s *NotificationService) processCodeRulebookCommit(
 	if err != nil {
 		s.finishWait(ctx, req, stepID, "unavailable", "Validation storage unavailable", nil, false)
 		s.logger.Error("error committing code rulebook step", zap.Error(err))
-		return
+		return false
 	}
 	for _, violation := range result.Violations {
 		if violation.Type == "thread_already_terminal" {
 			s.finishWait(ctx, req, stepID, "violated", violation.Message, result.Violations, true)
-			return
+			return false
 		}
 	}
+	committed = true
 
 	finalDetails["idempotencyKey"] = idempotencyKey
 	executionNotif := domain.ValidationNotification{
@@ -248,6 +278,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		s.logger.Error("failed to archive step state", zap.Error(err))
 	}
 	s.cacheManager.ClearThreadCache(threadID)
+	return committed
 }
 
 // handleCodeWaitFor answers a permission request with the thread's `before`
@@ -323,6 +354,8 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 		s.logger.Error("thread end rules failed", zap.String("thread_id", thread.ID), zap.Error(err))
 		return
 	}
+	depth := s.notificationService.threadCausationDepth(ctx, thread.ID)
+	s.notificationService.dispatchRuleTriggers(ctx, thread, "thread_end:"+string(thread.Status), string(rulebook.TriggerThreadEnd), "", "", depth, result.Triggers, at)
 	if len(result.Verdicts) == 0 {
 		return
 	}
@@ -364,6 +397,107 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 	if s.notificationService.activityRepo != nil && len(archived) > 0 {
 		if err := s.notificationService.activityRepo.ArchiveValidationResults(ctx, thread.ID, "global", "global", "", archived, ValidationStatusViolated, hasCritical); err != nil {
 			s.logger.Error("failed to archive thread-end validation results", zap.String("thread_id", thread.ID), zap.Error(err))
+		}
+	}
+}
+
+// PublishWorkflowOutcome runs `$workflow.*` rules on the thread whose rule
+// triggered run, once the run has completed or failed for good. Violations are
+// published and archived like thread-end verdicts; workflows these rules
+// trigger carry the run's causation depth + 1.
+func (s *ThreadService) PublishWorkflowOutcome(ctx context.Context, run domain.WorkflowRun) {
+	if s == nil || s.notificationService == nil || s.codeRulebooks == nil || run.TriggerThreadID == "" {
+		return
+	}
+	thread, err := s.GetThread(run.TriggerThreadID)
+	if err != nil || thread == nil || thread.ContractName == "" {
+		return
+	}
+	rb, err := s.codeRulebooks.ForThread(ctx, thread)
+	if err != nil {
+		s.logger.Warn("rulebook unavailable for workflow outcome", zap.String("thread_id", thread.ID), zap.Error(err))
+		return
+	}
+	var trig struct {
+		Rulebook string `json:"rulebook"`
+		Rule     string `json:"rule"`
+	}
+	if len(run.TriggerContextJSON) > 0 {
+		_ = json.Unmarshal(run.TriggerContextJSON, &trig)
+	}
+	input := map[string]any{}
+	if len(run.TriggerPayloadJSON) > 0 {
+		_ = json.Unmarshal(run.TriggerPayloadJSON, &input)
+	}
+	outcome := rulebook.WorkflowOutcome{
+		Name:     run.WorkflowName,
+		RunID:    run.ID,
+		Version:  run.WorkflowVersion,
+		Status:   run.Status,
+		Error:    run.Error,
+		Attempts: run.AttemptCount,
+		Rule:     trig.Rule,
+		Rulebook: trig.Rulebook,
+		Input:    input,
+	}
+	result, err := s.codeRulebooks.EvaluateWorkflowEvent(ctx, rb, thread, outcome)
+	if err != nil {
+		s.logger.Error("workflow outcome rules failed", zap.String("thread_id", thread.ID), zap.String("run_id", run.ID), zap.Error(err))
+		return
+	}
+	at := time.Now().UTC()
+	eventName := "$workflow." + run.Status
+	s.notificationService.dispatchRuleTriggers(ctx, thread, "workflow:"+run.ID+":"+run.Status, string(rulebook.TriggerWorkflow), "", eventName, run.CausationDepth+1, result.Triggers, at)
+	if len(result.Verdicts) == 0 {
+		return
+	}
+	workflowDetails := map[string]interface{}{"workflow": run.WorkflowName, "runId": run.ID, "event": eventName}
+	base := domain.ValidationNotification{
+		ThreadID:     thread.ID,
+		StepName:     "global",
+		OwnerID:      "workflow:" + run.WorkflowName,
+		ContractName: thread.ContractName,
+		StepStatus:   string(thread.Status),
+		Timestamp:    at,
+		Source:       domain.NotificationSourceRule,
+	}
+	violations := ruleViolations(rb.Name(), result.Verdicts)
+	if len(violations) == 0 {
+		n := base
+		n.NotificationID = uuid.New().String()
+		n.Status = ValidationStatusPassed
+		n.NotificationType = domain.NotificationTypeRulePassed
+		n.Severity = string(domain.SeverityInfo)
+		n.Message = fmt.Sprintf("Workflow %s %s: all %s rules passed", run.WorkflowName, run.Status, eventName)
+		n.Details = map[string]interface{}{"rulebook": rb.Name(), "workflow": run.WorkflowName, "runId": run.ID}
+		s.notificationService.submitNotificationJob(n)
+		return
+	}
+	archived := make([]domain.ValidationNotification, 0, len(violations))
+	hasCritical := false
+	for _, v := range violations {
+		n := base
+		n.NotificationID = uuid.New().String()
+		n.Status = ValidationStatusViolated
+		n.NotificationType = domain.NotificationTypeRuleViolated
+		n.ViolationType, n.Severity, n.Message = v.ViolationType, v.Severity, v.Message
+		details := map[string]interface{}{}
+		for k, val := range v.Details {
+			details[k] = val
+		}
+		for k, val := range workflowDetails {
+			details[k] = val
+		}
+		n.Details = details
+		if n.Severity == string(domain.SeverityCritical) {
+			hasCritical = true
+		}
+		archived = append(archived, n)
+		s.notificationService.submitNotificationJob(n)
+	}
+	if s.notificationService.activityRepo != nil && len(archived) > 0 {
+		if err := s.notificationService.activityRepo.ArchiveValidationResults(ctx, thread.ID, "global", "global", "", archived, ValidationStatusViolated, hasCritical); err != nil {
+			s.logger.Error("failed to archive workflow outcome results", zap.String("thread_id", thread.ID), zap.Error(err))
 		}
 	}
 }
@@ -544,11 +678,13 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	if err != nil {
 		return false, fmt.Errorf("evaluate after rule %q: %w", ruleName, err)
 	}
+	depth := s.causationDepthForStep(triggerStepID, nil)
 	violations := ruleViolations(rb.Name(), result.Verdicts)
 	if len(violations) == 0 {
 		if result.CloseThread != nil {
 			s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
 		}
+		s.dispatchRuleTriggers(ctx, thread, event.ID, string(rulebook.TriggerAfter), triggerStepID, event.FromStep, depth, result.Triggers, event.DeadlineAt.UTC())
 		return false, nil
 	}
 
@@ -599,6 +735,7 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	if result.CloseThread != nil {
 		s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
 	}
+	s.dispatchRuleTriggers(ctx, thread, event.ID, string(rulebook.TriggerAfter), triggerStepID, event.FromStep, depth, result.Triggers, event.DeadlineAt.UTC())
 	if s.cacheManager != nil {
 		s.cacheManager.ClearThreadCache(thread.ID)
 	}

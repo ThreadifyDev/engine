@@ -3,6 +3,7 @@ package rulebook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -975,3 +976,266 @@ func TestRulebookMaxDurationAndCloseThread(t *testing.T) {
 		}
 	})
 }
+
+func TestRulebookTriggerWorkflows(t *testing.T) {
+	t.Run("happy path, violation+close, after, thread_end, before error, and static extraction", func(t *testing.T) {
+		code := `
+			const { rulebook, buildRule } = require("@threadify/rules");
+			module.exports = rulebook("orders", [
+				buildRule("notify_on_paid", {
+					on: "order_paid",
+					check(ctx) {
+						ctx.triggerWorkflow("send_receipt", { orderId: ctx.step.context.orderId, secretToken: ctx.step.context.apiKey });
+						ctx.triggerWorkflow("analytics_sync");
+					},
+				}),
+				buildRule("escalate_fraud", {
+					on: "fraud_check",
+					check({ violate, triggerWorkflow, closeThread }) {
+						violate("Fraud detected");
+						triggerWorkflow("freeze_account", { severity: "high" });
+						closeThread("Fraud block", { status: "cancelled" });
+					},
+				}),
+				buildRule("sla_breach_wf", {
+					after: "5m",
+					check(ctx) {
+						ctx.triggerWorkflow("page_oncall", { threadId: ctx.thread.id });
+					},
+				}),
+				buildRule("cleanup_on_end", {
+					on: "$thread.*",
+					check(ctx) {
+						ctx.triggerWorkflow("archive_thread", { status: ctx.thread.status });
+					},
+				}),
+				buildRule("no_trigger_in_before", {
+					before: "guarded_step",
+					check(ctx) {
+						ctx.triggerWorkflow("should_fail");
+					},
+				}),
+			]);
+		`
+		rb, err := Compile(code, DefaultLimits)
+		if err != nil {
+			t.Fatalf("compile failed: %v", err)
+		}
+
+		// Verify static trigger extraction across rules.
+		expectedStatic := map[string][]string{
+			"notify_on_paid":       {"send_receipt", "analytics_sync"},
+			"escalate_fraud":       {"freeze_account"},
+			"sla_breach_wf":        {"page_oncall"},
+			"cleanup_on_end":       {"archive_thread"},
+			"no_trigger_in_before": {"should_fail"},
+		}
+		for _, r := range rb.Rules {
+			want := expectedStatic[r.Name]
+			if fmt.Sprintf("%v", r.Triggers) != fmt.Sprintf("%v", want) {
+				t.Fatalf("rule %s static triggers = %v, want %v", r.Name, r.Triggers, want)
+			}
+		}
+
+		// 1. Happy path on step + PrivateKeys scrubbing.
+		sPaid := step("order_paid", "success", map[string]any{"orderId": "ord-1", "apiKey": "tok-super-secret"})
+		res, err := rb.Evaluate(context.Background(), Input{
+			Trigger:     TriggerStep,
+			Step:        sPaid,
+			Thread:      thread(sPaid),
+			PrivateKeys: []string{"apiKey"},
+		})
+		if err != nil {
+			t.Fatalf("eval order_paid failed: %v", err)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomePassed {
+			t.Fatalf("expected passed verdict, got %+v", res.Verdicts)
+		}
+		if len(res.Triggers) != 2 {
+			t.Fatalf("expected 2 triggers, got %+v", res.Triggers)
+		}
+		if res.Triggers[0].Workflow != "send_receipt" || res.Triggers[0].Input["orderId"] != "ord-1" || res.Triggers[0].Rule != "notify_on_paid" {
+			t.Fatalf("unexpected first trigger: %+v", res.Triggers[0])
+		}
+		// Raw Result.Triggers preserves actual value for workflow input, while Verdict.Triggers is scrubbed.
+		if res.Triggers[0].Input["secretToken"] != "tok-super-secret" {
+			t.Fatalf("expected unscrubbed Result.Triggers input for runtime execution, got %+v", res.Triggers[0].Input)
+		}
+		if len(res.Verdicts[0].Triggers) != 2 || res.Verdicts[0].Triggers[0].Input["secretToken"] != "[private]" {
+			t.Fatalf("expected scrubbed Verdict.Triggers input, got %+v", res.Verdicts[0].Triggers)
+		}
+		if res.Triggers[1].Workflow != "analytics_sync" || len(res.Triggers[1].Input) != 0 {
+			t.Fatalf("unexpected second trigger: %+v", res.Triggers[1])
+		}
+
+		// 2. Violation + trigger + closeThread.
+		sFraud := step("fraud_check", "success", nil)
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerStep, Step: sFraud, Thread: thread(sFraud)})
+		if err != nil {
+			t.Fatalf("eval fraud_check failed: %v", err)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeViolated {
+			t.Fatalf("expected violated verdict, got %+v", res.Verdicts)
+		}
+		if res.CloseThread == nil || res.CloseThread.Status != "cancelled" {
+			t.Fatalf("expected closeThread cancelled, got %+v", res.CloseThread)
+		}
+		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "freeze_account" || res.Triggers[0].Input["severity"] != "high" {
+			t.Fatalf("unexpected fraud triggers: %+v", res.Triggers)
+		}
+
+		// 3. After rule trigger.
+		th := thread()
+		th.ID = "th-sla-1"
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerAfter, RuleName: "sla_breach_wf", Thread: th})
+		if err != nil {
+			t.Fatalf("eval after failed: %v", err)
+		}
+		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "page_oncall" || res.Triggers[0].Input["threadId"] != "th-sla-1" {
+			t.Fatalf("unexpected after triggers: %+v", res.Triggers)
+		}
+
+		// 4. Thread end trigger.
+		th.Status = "completed"
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerThreadEnd, Thread: th})
+		if err != nil {
+			t.Fatalf("eval thread_end failed: %v", err)
+		}
+		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "archive_thread" || res.Triggers[0].Input["status"] != "completed" {
+			t.Fatalf("unexpected thread_end triggers: %+v", res.Triggers)
+		}
+
+		// 5. Before rule disallows ctx.trigger -> OutcomeError, no triggers.
+		sGuard := step("guarded_step", "pending", nil)
+		res, err = rb.Evaluate(context.Background(), Input{Trigger: TriggerBefore, Step: sGuard, Thread: thread()})
+		if err != nil {
+			t.Fatalf("eval before failed: %v", err)
+		}
+		if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeError {
+			t.Fatalf("expected error verdict in before rule, got %+v", res.Verdicts)
+		}
+		if len(res.Triggers) != 0 {
+			t.Fatalf("expected zero triggers in before rule, got %+v", res.Triggers)
+		}
+	})
+
+	t.Run("validates workflow name, plain object input, max triggers, and bundle tagging", func(t *testing.T) {
+		code := `
+			const { rulebook, buildRule } = require("@threadify/rules");
+			module.exports = rulebook("validation", [
+				buildRule("empty_wf", { on: "s1", check(ctx) { ctx.triggerWorkflow("   "); } }),
+				buildRule("bad_input", { on: "s2", check(ctx) { ctx.triggerWorkflow("wf", ["not-object"]); } }),
+				buildRule("too_many", {
+					on: "s3",
+					check(ctx) {
+						for (let i = 0; i < 17; i++) {
+							ctx.triggerWorkflow("wf_" + i);
+						}
+					},
+				}),
+				buildRule("good", { on: "s4", check(ctx) { ctx.triggerWorkflow("wf_ok", { a: 1 }); } }),
+			]);
+		`
+		rb, err := Compile(code, DefaultLimits)
+		if err != nil {
+			t.Fatalf("compile failed: %v", err)
+		}
+		for _, name := range []string{"s1", "s2", "s3"} {
+			s := step(name, "success", nil)
+			res, err := rb.Evaluate(context.Background(), Input{Trigger: TriggerStep, Step: s, Thread: thread(s)})
+			if err != nil {
+				t.Fatalf("eval %s failed: %v", name, err)
+			}
+			if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeError {
+				t.Fatalf("expected OutcomeError for %s, got %+v", name, res.Verdicts)
+			}
+			if len(res.Triggers) != 0 {
+				t.Fatalf("expected no triggers when %s errors, got %+v", name, res.Triggers)
+			}
+		}
+
+		bundle := &Bundle{
+			Root:    VersionedRulebook{Version: 3, Rulebook: rb},
+			Members: []VersionedRulebook{{Version: 3, Rulebook: rb}},
+		}
+		s4 := step("s4", "success", nil)
+		res, err := bundle.Evaluate(context.Background(), Input{Trigger: TriggerStep, Step: s4, Thread: thread(s4)})
+		if err != nil {
+			t.Fatalf("bundle eval s4 failed: %v", err)
+		}
+		if len(res.Triggers) != 1 || res.Triggers[0].SourceRulebook != "validation" || res.Triggers[0].SourceVersion != 3 || res.Triggers[0].Rule != "good" {
+			t.Fatalf("unexpected bundle trigger metadata: %+v", res.Triggers)
+		}
+	})
+}
+
+func TestConcurrentPreWarmedPoolIsolationAndStackLimit(t *testing.T) {
+	code := `const { rulebook, buildRule } = require("@threadify/rules");
+let moduleRuns = 0;
+module.exports = rulebook("pool_check", [
+  buildRule("isolated", {
+    on: "check_pool",
+    check(ctx) {
+      moduleRuns++;
+      if (moduleRuns !== 1 || globalThis.__leakedFlag) {
+        ctx.violate("state leaked across evaluations: " + moduleRuns);
+      }
+      globalThis.__leakedFlag = true;
+      if (ctx.step.context && ctx.step.context.recurse) {
+        function deep(n) { return deep(n + 1) + 1; }
+        deep(0);
+      }
+      ctx.triggerWorkflow("wf_pool", { worker: ctx.step.context.worker });
+    }
+  })
+]);`
+	rb, err := Compile(code, DefaultLimits)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	// Let background warmers populate part of the pool so workers hit both warm and cold paths.
+	time.Sleep(15 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 24)
+	for g := range 24 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for iter := range 8 {
+				recurse := iter == 7
+				s := step("check_pool", "success", map[string]any{"worker": worker, "recurse": recurse})
+				res, evalErr := rb.Evaluate(context.Background(), Input{
+					Trigger: TriggerStep,
+					Step:    s,
+					Thread:  thread(s),
+				})
+				if evalErr != nil {
+					errCh <- evalErr
+					return
+				}
+				if recurse {
+					if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomeError {
+						errCh <- fmt.Errorf("expected recursion OutcomeError, got %+v", res.Verdicts)
+						return
+					}
+					continue
+				}
+				if len(res.Verdicts) != 1 || res.Verdicts[0].Outcome != OutcomePassed {
+					errCh <- fmt.Errorf("unexpected verdict: %+v", res.Verdicts)
+					return
+				}
+				if len(res.Triggers) != 1 || res.Triggers[0].Input["worker"] != float64(worker) {
+					errCh <- fmt.Errorf("unexpected triggers: %+v", res.Triggers)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatal(e)
+	}
+}
+

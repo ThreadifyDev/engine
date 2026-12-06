@@ -140,6 +140,39 @@ type ComplexityRoot struct {
 		TemplateID       func(childComplexity int) int
 	}
 
+	FlowGraphEdge struct {
+		Contract func(childComplexity int) int
+		From     func(childComplexity int) int
+		Kind     func(childComplexity int) int
+		Label    func(childComplexity int) int
+		To       func(childComplexity int) int
+	}
+
+	FlowGraphNode struct {
+		Contract func(childComplexity int) int
+		ID       func(childComplexity int) int
+		Kind     func(childComplexity int) int
+		Label    func(childComplexity int) int
+		Metadata func(childComplexity int) int
+		Status   func(childComplexity int) int
+		Version  func(childComplexity int) int
+	}
+
+	FlowGraphSummary struct {
+		Inputs    func(childComplexity int) int
+		Rulebooks func(childComplexity int) int
+		Rules     func(childComplexity int) int
+		Steps     func(childComplexity int) int
+		Workflows func(childComplexity int) int
+	}
+
+	FlowGraphWarning struct {
+		Code     func(childComplexity int) int
+		Message  func(childComplexity int) int
+		Nodes    func(childComplexity int) int
+		Severity func(childComplexity int) int
+	}
+
 	Graph struct {
 		EntryPoints   func(childComplexity int) int
 		Nodes         func(childComplexity int) int
@@ -361,6 +394,11 @@ type ComplexityRoot struct {
 		ValidationResults            func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyStepIntegrity          func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyThreadIntegrity        func(childComplexity int, threadID string) int
+		Workflow                     func(childComplexity int, name string, version *int, status *string) int
+		WorkflowFlowGraph            func(childComplexity int, contract *string, includeDrafts *bool) int
+		WorkflowRuns                 func(childComplexity int, workflow *string, threadID *string, status *string, limit *int) int
+		Workflows                    func(childComplexity int, search *string, team *string, limit *int, offset *int) int
+		WorkflowsSdk                 func(childComplexity int) int
 	}
 
 	Rulebook struct {
@@ -792,6 +830,93 @@ type ComplexityRoot struct {
 		Validations          func(childComplexity int) int
 		WarningCount         func(childComplexity int) int
 	}
+
+	WorkflowDef struct {
+		CreatedAt     func(childComplexity int) int
+		CreatedBy     func(childComplexity int) int
+		Description   func(childComplexity int) int
+		ID            func(childComplexity int) int
+		LatestVersion func(childComplexity int) int
+		LiveVersion   func(childComplexity int) int
+		Name          func(childComplexity int) int
+		Team          func(childComplexity int) int
+		UpdatedAt     func(childComplexity int) int
+	}
+
+	WorkflowDefVersion struct {
+		Compiled      func(childComplexity int) int
+		ContentHash   func(childComplexity int) int
+		CreatedAt     func(childComplexity int) int
+		CreatedBy     func(childComplexity int) int
+		DeclaredSteps func(childComplexity int) int
+		GitCommit     func(childComplexity int) int
+		ID            func(childComplexity int) int
+		Name          func(childComplexity int) int
+		Origin        func(childComplexity int) int
+		PublishedAt   func(childComplexity int) int
+		PublishedBy   func(childComplexity int) int
+		Source        func(childComplexity int) int
+		Status        func(childComplexity int) int
+		Version       func(childComplexity int) int
+		WorkflowID    func(childComplexity int) int
+	}
+
+	WorkflowFlowGraph struct {
+		Contract      func(childComplexity int) int
+		Edges         func(childComplexity int) int
+		IncludeDrafts func(childComplexity int) int
+		Nodes         func(childComplexity int) int
+		Summary       func(childComplexity int) int
+		Warnings      func(childComplexity int) int
+	}
+
+	WorkflowList struct {
+		Items      func(childComplexity int) int
+		TotalCount func(childComplexity int) int
+	}
+
+	WorkflowRunInfo struct {
+		AttemptCount    func(childComplexity int) int
+		CausationDepth  func(childComplexity int) int
+		CompletedAt     func(childComplexity int) int
+		CreatedAt       func(childComplexity int) int
+		Error           func(childComplexity int) int
+		ID              func(childComplexity int) int
+		StartedAt       func(childComplexity int) int
+		Status          func(childComplexity int) int
+		Steps           func(childComplexity int) int
+		TargetThreadID  func(childComplexity int) int
+		TriggerEventID  func(childComplexity int) int
+		TriggerPayload  func(childComplexity int) int
+		TriggerThreadID func(childComplexity int) int
+		TriggerType     func(childComplexity int) int
+		WorkflowID      func(childComplexity int) int
+		WorkflowName    func(childComplexity int) int
+		WorkflowVersion func(childComplexity int) int
+	}
+
+	WorkflowRunStepInfo struct {
+		Context        func(childComplexity int) int
+		CreatedAt      func(childComplexity int) int
+		Error          func(childComplexity int) int
+		IdempotencyKey func(childComplexity int) int
+		Output         func(childComplexity int) int
+		Refs           func(childComplexity int) int
+		RunID          func(childComplexity int) int
+		Seq            func(childComplexity int) int
+		Status         func(childComplexity int) int
+		StepName       func(childComplexity int) int
+	}
+
+	WorkflowWithVersion struct {
+		Version  func(childComplexity int) int
+		Workflow func(childComplexity int) int
+	}
+
+	WorkflowsSdk struct {
+		Etag  func(childComplexity int) int
+		Types func(childComplexity int) int
+	}
 }
 
 type EntityProfileResolver interface {
@@ -867,6 +992,11 @@ type QueryResolver interface {
 	ProfileDefinition(ctx context.Context, slug string, version *int, status *string) (*ProfileDefinitionWithVersion, error)
 	ProfileVersions(ctx context.Context, slug string) (*ProfileDefinitionWithVersions, error)
 	ProfileTest(ctx context.Context, input ProfileTestInput) (*ProfileBacktest, error)
+	WorkflowsSdk(ctx context.Context) (*WorkflowsSdk, error)
+	Workflows(ctx context.Context, search *string, team *string, limit *int, offset *int) (*WorkflowList, error)
+	Workflow(ctx context.Context, name string, version *int, status *string) (*WorkflowWithVersion, error)
+	WorkflowRuns(ctx context.Context, workflow *string, threadID *string, status *string, limit *int) ([]*WorkflowRunInfo, error)
+	WorkflowFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*WorkflowFlowGraph, error)
 	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
@@ -1345,6 +1475,136 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.EntityTypeMetricConfig.TemplateID(childComplexity), true
+
+	case "FlowGraphEdge.contract":
+		if e.ComplexityRoot.FlowGraphEdge.Contract == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.Contract(childComplexity), true
+	case "FlowGraphEdge.from":
+		if e.ComplexityRoot.FlowGraphEdge.From == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.From(childComplexity), true
+	case "FlowGraphEdge.kind":
+		if e.ComplexityRoot.FlowGraphEdge.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.Kind(childComplexity), true
+	case "FlowGraphEdge.label":
+		if e.ComplexityRoot.FlowGraphEdge.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.Label(childComplexity), true
+	case "FlowGraphEdge.to":
+		if e.ComplexityRoot.FlowGraphEdge.To == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.To(childComplexity), true
+
+	case "FlowGraphNode.contract":
+		if e.ComplexityRoot.FlowGraphNode.Contract == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Contract(childComplexity), true
+	case "FlowGraphNode.id":
+		if e.ComplexityRoot.FlowGraphNode.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.ID(childComplexity), true
+	case "FlowGraphNode.kind":
+		if e.ComplexityRoot.FlowGraphNode.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Kind(childComplexity), true
+	case "FlowGraphNode.label":
+		if e.ComplexityRoot.FlowGraphNode.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Label(childComplexity), true
+	case "FlowGraphNode.metadata":
+		if e.ComplexityRoot.FlowGraphNode.Metadata == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Metadata(childComplexity), true
+	case "FlowGraphNode.status":
+		if e.ComplexityRoot.FlowGraphNode.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Status(childComplexity), true
+	case "FlowGraphNode.version":
+		if e.ComplexityRoot.FlowGraphNode.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Version(childComplexity), true
+
+	case "FlowGraphSummary.inputs":
+		if e.ComplexityRoot.FlowGraphSummary.Inputs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphSummary.Inputs(childComplexity), true
+	case "FlowGraphSummary.rulebooks":
+		if e.ComplexityRoot.FlowGraphSummary.Rulebooks == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphSummary.Rulebooks(childComplexity), true
+	case "FlowGraphSummary.rules":
+		if e.ComplexityRoot.FlowGraphSummary.Rules == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphSummary.Rules(childComplexity), true
+	case "FlowGraphSummary.steps":
+		if e.ComplexityRoot.FlowGraphSummary.Steps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphSummary.Steps(childComplexity), true
+	case "FlowGraphSummary.workflows":
+		if e.ComplexityRoot.FlowGraphSummary.Workflows == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphSummary.Workflows(childComplexity), true
+
+	case "FlowGraphWarning.code":
+		if e.ComplexityRoot.FlowGraphWarning.Code == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphWarning.Code(childComplexity), true
+	case "FlowGraphWarning.message":
+		if e.ComplexityRoot.FlowGraphWarning.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphWarning.Message(childComplexity), true
+	case "FlowGraphWarning.nodes":
+		if e.ComplexityRoot.FlowGraphWarning.Nodes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphWarning.Nodes(childComplexity), true
+	case "FlowGraphWarning.severity":
+		if e.ComplexityRoot.FlowGraphWarning.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphWarning.Severity(childComplexity), true
 
 	case "Graph.entryPoints":
 		if e.ComplexityRoot.Graph.EntryPoints == nil {
@@ -2076,7 +2336,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"]), true
+		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"].(scalars.JSON)), true
 	case "Query.checkCredits":
 		if e.ComplexityRoot.Query.CheckCredits == nil {
 			break
@@ -2467,7 +2727,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"], args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"].(scalars.JSON), args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByContract":
 		if e.ComplexityRoot.Query.ThreadsByContract == nil {
 			break
@@ -2534,6 +2794,56 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.VerifyThreadIntegrity(childComplexity, args["threadId"].(string)), true
+	case "Query.workflow":
+		if e.ComplexityRoot.Query.Workflow == nil {
+			break
+		}
+
+		args, err := ec.field_Query_workflow_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Workflow(childComplexity, args["name"].(string), args["version"].(*int), args["status"].(*string)), true
+	case "Query.workflowFlowGraph":
+		if e.ComplexityRoot.Query.WorkflowFlowGraph == nil {
+			break
+		}
+
+		args, err := ec.field_Query_workflowFlowGraph_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.WorkflowFlowGraph(childComplexity, args["contract"].(*string), args["includeDrafts"].(*bool)), true
+	case "Query.workflowRuns":
+		if e.ComplexityRoot.Query.WorkflowRuns == nil {
+			break
+		}
+
+		args, err := ec.field_Query_workflowRuns_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.WorkflowRuns(childComplexity, args["workflow"].(*string), args["threadId"].(*string), args["status"].(*string), args["limit"].(*int)), true
+	case "Query.workflows":
+		if e.ComplexityRoot.Query.Workflows == nil {
+			break
+		}
+
+		args, err := ec.field_Query_workflows_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Workflows(childComplexity, args["search"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.workflowsSdk":
+		if e.ComplexityRoot.Query.WorkflowsSdk == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Query.WorkflowsSdk(childComplexity), true
 
 	case "Rulebook.createdAt":
 		if e.ComplexityRoot.Rulebook.CreatedAt == nil {
@@ -4426,6 +4736,392 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ValidationResultInfo.WarningCount(childComplexity), true
 
+	case "WorkflowDef.createdAt":
+		if e.ComplexityRoot.WorkflowDef.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.CreatedAt(childComplexity), true
+	case "WorkflowDef.createdBy":
+		if e.ComplexityRoot.WorkflowDef.CreatedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.CreatedBy(childComplexity), true
+	case "WorkflowDef.description":
+		if e.ComplexityRoot.WorkflowDef.Description == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.Description(childComplexity), true
+	case "WorkflowDef.id":
+		if e.ComplexityRoot.WorkflowDef.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.ID(childComplexity), true
+	case "WorkflowDef.latestVersion":
+		if e.ComplexityRoot.WorkflowDef.LatestVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.LatestVersion(childComplexity), true
+	case "WorkflowDef.liveVersion":
+		if e.ComplexityRoot.WorkflowDef.LiveVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.LiveVersion(childComplexity), true
+	case "WorkflowDef.name":
+		if e.ComplexityRoot.WorkflowDef.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.Name(childComplexity), true
+	case "WorkflowDef.team":
+		if e.ComplexityRoot.WorkflowDef.Team == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.Team(childComplexity), true
+	case "WorkflowDef.updatedAt":
+		if e.ComplexityRoot.WorkflowDef.UpdatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDef.UpdatedAt(childComplexity), true
+
+	case "WorkflowDefVersion.compiled":
+		if e.ComplexityRoot.WorkflowDefVersion.Compiled == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Compiled(childComplexity), true
+	case "WorkflowDefVersion.contentHash":
+		if e.ComplexityRoot.WorkflowDefVersion.ContentHash == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.ContentHash(childComplexity), true
+	case "WorkflowDefVersion.createdAt":
+		if e.ComplexityRoot.WorkflowDefVersion.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.CreatedAt(childComplexity), true
+	case "WorkflowDefVersion.createdBy":
+		if e.ComplexityRoot.WorkflowDefVersion.CreatedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.CreatedBy(childComplexity), true
+	case "WorkflowDefVersion.declaredSteps":
+		if e.ComplexityRoot.WorkflowDefVersion.DeclaredSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.DeclaredSteps(childComplexity), true
+	case "WorkflowDefVersion.gitCommit":
+		if e.ComplexityRoot.WorkflowDefVersion.GitCommit == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.GitCommit(childComplexity), true
+	case "WorkflowDefVersion.id":
+		if e.ComplexityRoot.WorkflowDefVersion.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.ID(childComplexity), true
+	case "WorkflowDefVersion.name":
+		if e.ComplexityRoot.WorkflowDefVersion.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Name(childComplexity), true
+	case "WorkflowDefVersion.origin":
+		if e.ComplexityRoot.WorkflowDefVersion.Origin == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Origin(childComplexity), true
+	case "WorkflowDefVersion.publishedAt":
+		if e.ComplexityRoot.WorkflowDefVersion.PublishedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.PublishedAt(childComplexity), true
+	case "WorkflowDefVersion.publishedBy":
+		if e.ComplexityRoot.WorkflowDefVersion.PublishedBy == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.PublishedBy(childComplexity), true
+	case "WorkflowDefVersion.source":
+		if e.ComplexityRoot.WorkflowDefVersion.Source == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Source(childComplexity), true
+	case "WorkflowDefVersion.status":
+		if e.ComplexityRoot.WorkflowDefVersion.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Status(childComplexity), true
+	case "WorkflowDefVersion.version":
+		if e.ComplexityRoot.WorkflowDefVersion.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.Version(childComplexity), true
+	case "WorkflowDefVersion.workflowId":
+		if e.ComplexityRoot.WorkflowDefVersion.WorkflowID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowDefVersion.WorkflowID(childComplexity), true
+
+	case "WorkflowFlowGraph.contract":
+		if e.ComplexityRoot.WorkflowFlowGraph.Contract == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.Contract(childComplexity), true
+	case "WorkflowFlowGraph.edges":
+		if e.ComplexityRoot.WorkflowFlowGraph.Edges == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.Edges(childComplexity), true
+	case "WorkflowFlowGraph.includeDrafts":
+		if e.ComplexityRoot.WorkflowFlowGraph.IncludeDrafts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.IncludeDrafts(childComplexity), true
+	case "WorkflowFlowGraph.nodes":
+		if e.ComplexityRoot.WorkflowFlowGraph.Nodes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.Nodes(childComplexity), true
+	case "WorkflowFlowGraph.summary":
+		if e.ComplexityRoot.WorkflowFlowGraph.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.Summary(childComplexity), true
+	case "WorkflowFlowGraph.warnings":
+		if e.ComplexityRoot.WorkflowFlowGraph.Warnings == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowFlowGraph.Warnings(childComplexity), true
+
+	case "WorkflowList.items":
+		if e.ComplexityRoot.WorkflowList.Items == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowList.Items(childComplexity), true
+	case "WorkflowList.totalCount":
+		if e.ComplexityRoot.WorkflowList.TotalCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowList.TotalCount(childComplexity), true
+
+	case "WorkflowRunInfo.attemptCount":
+		if e.ComplexityRoot.WorkflowRunInfo.AttemptCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.AttemptCount(childComplexity), true
+	case "WorkflowRunInfo.causationDepth":
+		if e.ComplexityRoot.WorkflowRunInfo.CausationDepth == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.CausationDepth(childComplexity), true
+	case "WorkflowRunInfo.completedAt":
+		if e.ComplexityRoot.WorkflowRunInfo.CompletedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.CompletedAt(childComplexity), true
+	case "WorkflowRunInfo.createdAt":
+		if e.ComplexityRoot.WorkflowRunInfo.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.CreatedAt(childComplexity), true
+	case "WorkflowRunInfo.error":
+		if e.ComplexityRoot.WorkflowRunInfo.Error == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.Error(childComplexity), true
+	case "WorkflowRunInfo.id":
+		if e.ComplexityRoot.WorkflowRunInfo.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.ID(childComplexity), true
+	case "WorkflowRunInfo.startedAt":
+		if e.ComplexityRoot.WorkflowRunInfo.StartedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.StartedAt(childComplexity), true
+	case "WorkflowRunInfo.status":
+		if e.ComplexityRoot.WorkflowRunInfo.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.Status(childComplexity), true
+	case "WorkflowRunInfo.steps":
+		if e.ComplexityRoot.WorkflowRunInfo.Steps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.Steps(childComplexity), true
+	case "WorkflowRunInfo.targetThreadId":
+		if e.ComplexityRoot.WorkflowRunInfo.TargetThreadID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.TargetThreadID(childComplexity), true
+	case "WorkflowRunInfo.triggerEventId":
+		if e.ComplexityRoot.WorkflowRunInfo.TriggerEventID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.TriggerEventID(childComplexity), true
+	case "WorkflowRunInfo.triggerPayload":
+		if e.ComplexityRoot.WorkflowRunInfo.TriggerPayload == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.TriggerPayload(childComplexity), true
+	case "WorkflowRunInfo.triggerThreadId":
+		if e.ComplexityRoot.WorkflowRunInfo.TriggerThreadID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.TriggerThreadID(childComplexity), true
+	case "WorkflowRunInfo.triggerType":
+		if e.ComplexityRoot.WorkflowRunInfo.TriggerType == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.TriggerType(childComplexity), true
+	case "WorkflowRunInfo.workflowId":
+		if e.ComplexityRoot.WorkflowRunInfo.WorkflowID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.WorkflowID(childComplexity), true
+	case "WorkflowRunInfo.workflowName":
+		if e.ComplexityRoot.WorkflowRunInfo.WorkflowName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.WorkflowName(childComplexity), true
+	case "WorkflowRunInfo.workflowVersion":
+		if e.ComplexityRoot.WorkflowRunInfo.WorkflowVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunInfo.WorkflowVersion(childComplexity), true
+
+	case "WorkflowRunStepInfo.context":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Context == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Context(childComplexity), true
+	case "WorkflowRunStepInfo.createdAt":
+		if e.ComplexityRoot.WorkflowRunStepInfo.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.CreatedAt(childComplexity), true
+	case "WorkflowRunStepInfo.error":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Error == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Error(childComplexity), true
+	case "WorkflowRunStepInfo.idempotencyKey":
+		if e.ComplexityRoot.WorkflowRunStepInfo.IdempotencyKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.IdempotencyKey(childComplexity), true
+	case "WorkflowRunStepInfo.output":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Output == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Output(childComplexity), true
+	case "WorkflowRunStepInfo.refs":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Refs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Refs(childComplexity), true
+	case "WorkflowRunStepInfo.runId":
+		if e.ComplexityRoot.WorkflowRunStepInfo.RunID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.RunID(childComplexity), true
+	case "WorkflowRunStepInfo.seq":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Seq == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Seq(childComplexity), true
+	case "WorkflowRunStepInfo.status":
+		if e.ComplexityRoot.WorkflowRunStepInfo.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.Status(childComplexity), true
+	case "WorkflowRunStepInfo.stepName":
+		if e.ComplexityRoot.WorkflowRunStepInfo.StepName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowRunStepInfo.StepName(childComplexity), true
+
+	case "WorkflowWithVersion.version":
+		if e.ComplexityRoot.WorkflowWithVersion.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowWithVersion.Version(childComplexity), true
+	case "WorkflowWithVersion.workflow":
+		if e.ComplexityRoot.WorkflowWithVersion.Workflow == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowWithVersion.Workflow(childComplexity), true
+
+	case "WorkflowsSdk.etag":
+		if e.ComplexityRoot.WorkflowsSdk.Etag == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowsSdk.Etag(childComplexity), true
+	case "WorkflowsSdk.types":
+		if e.ComplexityRoot.WorkflowsSdk.Types == nil {
+			break
+		}
+
+		return e.ComplexityRoot.WorkflowsSdk.Types(childComplexity), true
+
 	}
 	return 0, false
 }
@@ -4916,6 +5612,23 @@ type Query {
 
   # Backtest unsynced profile code read-only against historical entities.
   profileTest(input: ProfileTestInput!): ProfileBacktest!
+
+  # ---------- Hosted workflows ----------
+
+  # TypeScript types for the workflows SDK (@threadify/workflows) shipped with this Engine.
+  workflowsSdk: WorkflowsSdk!
+
+  # Hosted workflows in the caller's company.
+  workflows(search: String, team: String, limit: Int, offset: Int): WorkflowList!
+
+  # One version of a hosted workflow by name. Without a version: the live one when status is "live", else latest.
+  workflow(name: String!, version: Int, status: String): WorkflowWithVersion!
+
+  # Recent workflow runs and checkpointed steps.
+  workflowRuns(workflow: String, threadId: String, status: String, limit: Int): [WorkflowRunInfo!]!
+
+  # Dynamic topology graph stitching inputs, rulebooks/rules, workflows, HTTP hosts, and workflow steps.
+  workflowFlowGraph(contract: String, includeDrafts: Boolean): WorkflowFlowGraph!
 
   # What one code rulebook version caught on real threads over the last ` + "`" + `days` + "`" + `
   # (default 30, up to 365). Without a version: the live one, else the latest.
@@ -5578,6 +6291,128 @@ type ProfileBacktest {
   entities: [ProfileBacktestEntity!]!
   overviewValid: Boolean!
   warnings: [String!]!
+}
+
+# ---------- Hosted workflows ----------
+
+type WorkflowsSdk {
+  etag: String!
+  types: String!
+}
+
+type WorkflowDef {
+  id: ID!
+  name: String!
+  description: String
+  latestVersion: Int!
+  liveVersion: Int
+  team: TeamRef
+  createdBy: String!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type WorkflowList {
+  items: [WorkflowDef!]!
+  totalCount: Int!
+}
+
+type WorkflowDefVersion {
+  id: ID!
+  workflowId: ID!
+  name: String!
+  version: Int!
+  status: String!
+  origin: String
+  gitCommit: String
+  source: String!
+  compiled: String!
+  contentHash: String!
+  declaredSteps: [String!]!
+  createdBy: String!
+  publishedAt: String
+  publishedBy: String
+  createdAt: String!
+}
+
+type WorkflowWithVersion {
+  workflow: WorkflowDef!
+  version: WorkflowDefVersion!
+}
+
+type WorkflowRunStepInfo {
+  runId: ID!
+  seq: Int!
+  stepName: String!
+  idempotencyKey: String!
+  status: String!
+  output: JSON
+  context: JSON
+  refs: JSON
+  error: String
+  createdAt: String!
+}
+
+type WorkflowRunInfo {
+  id: ID!
+  workflowId: ID!
+  workflowName: String!
+  workflowVersion: Int!
+  triggerThreadId: String!
+  targetThreadId: String
+  triggerType: String!
+  triggerEventId: String!
+  triggerPayload: JSON
+  causationDepth: Int!
+  status: String!
+  attemptCount: Int!
+  error: String
+  startedAt: String
+  completedAt: String
+  createdAt: String!
+  steps: [WorkflowRunStepInfo!]!
+}
+
+type FlowGraphNode {
+  id: ID!
+  kind: String!
+  label: String!
+  contract: String
+  status: String
+  version: Int
+  metadata: JSON
+}
+
+type FlowGraphEdge {
+  from: String!
+  to: String!
+  kind: String!
+  label: String
+  contract: String
+}
+
+type FlowGraphWarning {
+  code: String!
+  severity: String!
+  message: String!
+  nodes: [String!]!
+}
+
+type FlowGraphSummary {
+  rulebooks: Int!
+  rules: Int!
+  workflows: Int!
+  inputs: Int!
+  steps: Int!
+}
+
+type WorkflowFlowGraph {
+  contract: String
+  includeDrafts: Boolean!
+  nodes: [FlowGraphNode!]!
+  edges: [FlowGraphEdge!]!
+  warnings: [FlowGraphWarning!]!
+  summary: FlowGraphSummary!
 }
 `, BuiltIn: false},
 }
@@ -6455,6 +7290,95 @@ func (ec *executionContext) field_Query_verifyThreadIntegrity_args(ctx context.C
 		return nil, err
 	}
 	args["threadId"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_workflowFlowGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "contract", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["contract"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "includeDrafts", ec.unmarshalOBoolean2ᚖbool)
+	if err != nil {
+		return nil, err
+	}
+	args["includeDrafts"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_workflowRuns_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "workflow", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["workflow"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "threadId", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["threadId"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "status", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["status"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_workflow_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name", ec.unmarshalNString2string)
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["version"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "status", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["status"] = arg2
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_workflows_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "search", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["search"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "team", ec.unmarshalOString2ᚖstring)
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "limit", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "offset", ec.unmarshalOInt2ᚖint)
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg3
 	return args, nil
 }
 
@@ -8664,6 +9588,615 @@ func (ec *executionContext) fieldContext_EntityTypeMetricConfig_customDefinition
 				return ec.fieldContext_CustomMetricDefinition_visualisation(ctx, field)
 			}
 			return nil, fmt.Errorf("no field named %q was found under type CustomMetricDefinition", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphEdge_from(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphEdge_from,
+		func(ctx context.Context) (any, error) {
+			return obj.From, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphEdge_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphEdge_to(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphEdge_to,
+		func(ctx context.Context) (any, error) {
+			return obj.To, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphEdge_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphEdge_kind(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphEdge_kind,
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphEdge_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphEdge_label(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphEdge_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphEdge_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphEdge_contract(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphEdge_contract,
+		func(ctx context.Context) (any, error) {
+			return obj.Contract, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphEdge_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_id(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_kind(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_kind,
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_label(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_label,
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_contract(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_contract,
+		func(ctx context.Context) (any, error) {
+			return obj.Contract, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_status(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_version(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphNode_metadata(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphNode_metadata,
+		func(ctx context.Context) (any, error) {
+			return obj.Metadata, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphNode_metadata(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphNode",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphSummary_rulebooks(ctx context.Context, field graphql.CollectedField, obj *FlowGraphSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphSummary_rulebooks,
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebooks, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphSummary_rulebooks(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphSummary_rules(ctx context.Context, field graphql.CollectedField, obj *FlowGraphSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphSummary_rules,
+		func(ctx context.Context) (any, error) {
+			return obj.Rules, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphSummary_rules(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphSummary_workflows(ctx context.Context, field graphql.CollectedField, obj *FlowGraphSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphSummary_workflows,
+		func(ctx context.Context) (any, error) {
+			return obj.Workflows, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphSummary_workflows(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphSummary_inputs(ctx context.Context, field graphql.CollectedField, obj *FlowGraphSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphSummary_inputs,
+		func(ctx context.Context) (any, error) {
+			return obj.Inputs, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphSummary_inputs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphSummary_steps(ctx context.Context, field graphql.CollectedField, obj *FlowGraphSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphSummary_steps,
+		func(ctx context.Context) (any, error) {
+			return obj.Steps, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphSummary_steps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphSummary",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphWarning_code(ctx context.Context, field graphql.CollectedField, obj *FlowGraphWarning) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphWarning_code,
+		func(ctx context.Context) (any, error) {
+			return obj.Code, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphWarning_code(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphWarning",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphWarning_severity(ctx context.Context, field graphql.CollectedField, obj *FlowGraphWarning) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphWarning_severity,
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphWarning_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphWarning",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphWarning_message(ctx context.Context, field graphql.CollectedField, obj *FlowGraphWarning) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphWarning_message,
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphWarning_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphWarning",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _FlowGraphWarning_nodes(ctx context.Context, field graphql.CollectedField, obj *FlowGraphWarning) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_FlowGraphWarning_nodes,
+		func(ctx context.Context) (any, error) {
+			return obj.Nodes, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_FlowGraphWarning_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "FlowGraphWarning",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
 		},
 	}
 	return fc, nil
@@ -12235,7 +13768,7 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		ec.fieldContext_Query_threads,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"], fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"].(scalars.JSON), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		ec.marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection,
@@ -12567,7 +14100,7 @@ func (ec *executionContext) _Query_can(ctx context.Context, field graphql.Collec
 		ec.fieldContext_Query_can,
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"])
+			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"].(scalars.JSON))
 		},
 		nil,
 		ec.marshalNCanDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision,
@@ -14410,6 +15943,267 @@ func (ec *executionContext) fieldContext_Query_profileTest(ctx context.Context, 
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_profileTest_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_workflowsSdk(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_workflowsSdk,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Query().WorkflowsSdk(ctx)
+		},
+		nil,
+		ec.marshalNWorkflowsSdk2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowsSdk,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_workflowsSdk(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "etag":
+				return ec.fieldContext_WorkflowsSdk_etag(ctx, field)
+			case "types":
+				return ec.fieldContext_WorkflowsSdk_types(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowsSdk", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_workflows(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_workflows,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Workflows(ctx, fc.Args["search"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+		},
+		nil,
+		ec.marshalNWorkflowList2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowList,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_workflows(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "items":
+				return ec.fieldContext_WorkflowList_items(ctx, field)
+			case "totalCount":
+				return ec.fieldContext_WorkflowList_totalCount(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowList", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_workflows_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_workflow(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_workflow,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Workflow(ctx, fc.Args["name"].(string), fc.Args["version"].(*int), fc.Args["status"].(*string))
+		},
+		nil,
+		ec.marshalNWorkflowWithVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowWithVersion,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_workflow(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "workflow":
+				return ec.fieldContext_WorkflowWithVersion_workflow(ctx, field)
+			case "version":
+				return ec.fieldContext_WorkflowWithVersion_version(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowWithVersion", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_workflow_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_workflowRuns(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_workflowRuns,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().WorkflowRuns(ctx, fc.Args["workflow"].(*string), fc.Args["threadId"].(*string), fc.Args["status"].(*string), fc.Args["limit"].(*int))
+		},
+		nil,
+		ec.marshalNWorkflowRunInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunInfoᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_workflowRuns(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_WorkflowRunInfo_id(ctx, field)
+			case "workflowId":
+				return ec.fieldContext_WorkflowRunInfo_workflowId(ctx, field)
+			case "workflowName":
+				return ec.fieldContext_WorkflowRunInfo_workflowName(ctx, field)
+			case "workflowVersion":
+				return ec.fieldContext_WorkflowRunInfo_workflowVersion(ctx, field)
+			case "triggerThreadId":
+				return ec.fieldContext_WorkflowRunInfo_triggerThreadId(ctx, field)
+			case "targetThreadId":
+				return ec.fieldContext_WorkflowRunInfo_targetThreadId(ctx, field)
+			case "triggerType":
+				return ec.fieldContext_WorkflowRunInfo_triggerType(ctx, field)
+			case "triggerEventId":
+				return ec.fieldContext_WorkflowRunInfo_triggerEventId(ctx, field)
+			case "triggerPayload":
+				return ec.fieldContext_WorkflowRunInfo_triggerPayload(ctx, field)
+			case "causationDepth":
+				return ec.fieldContext_WorkflowRunInfo_causationDepth(ctx, field)
+			case "status":
+				return ec.fieldContext_WorkflowRunInfo_status(ctx, field)
+			case "attemptCount":
+				return ec.fieldContext_WorkflowRunInfo_attemptCount(ctx, field)
+			case "error":
+				return ec.fieldContext_WorkflowRunInfo_error(ctx, field)
+			case "startedAt":
+				return ec.fieldContext_WorkflowRunInfo_startedAt(ctx, field)
+			case "completedAt":
+				return ec.fieldContext_WorkflowRunInfo_completedAt(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_WorkflowRunInfo_createdAt(ctx, field)
+			case "steps":
+				return ec.fieldContext_WorkflowRunInfo_steps(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowRunInfo", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_workflowRuns_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_workflowFlowGraph(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Query_workflowFlowGraph,
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().WorkflowFlowGraph(ctx, fc.Args["contract"].(*string), fc.Args["includeDrafts"].(*bool))
+		},
+		nil,
+		ec.marshalNWorkflowFlowGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowFlowGraph,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Query_workflowFlowGraph(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "contract":
+				return ec.fieldContext_WorkflowFlowGraph_contract(ctx, field)
+			case "includeDrafts":
+				return ec.fieldContext_WorkflowFlowGraph_includeDrafts(ctx, field)
+			case "nodes":
+				return ec.fieldContext_WorkflowFlowGraph_nodes(ctx, field)
+			case "edges":
+				return ec.fieldContext_WorkflowFlowGraph_edges(ctx, field)
+			case "warnings":
+				return ec.fieldContext_WorkflowFlowGraph_warnings(ctx, field)
+			case "summary":
+				return ec.fieldContext_WorkflowFlowGraph_summary(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowFlowGraph", field.Name)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_workflowFlowGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -24464,6 +26258,1989 @@ func (ec *executionContext) fieldContext_ValidationResultInfo_totalValidations(_
 	return fc, nil
 }
 
+func (ec *executionContext) _WorkflowDef_id(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_name(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_description(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_description,
+		func(ctx context.Context) (any, error) {
+			return obj.Description, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_description(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_latestVersion(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_latestVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LatestVersion, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_latestVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_liveVersion(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_liveVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.LiveVersion, nil
+		},
+		nil,
+		ec.marshalOInt2ᚖint,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_liveVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_team(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_team,
+		func(ctx context.Context) (any, error) {
+			return obj.Team, nil
+		},
+		nil,
+		ec.marshalOTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_team(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_TeamRef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_TeamRef_name(ctx, field)
+			case "slug":
+				return ec.fieldContext_TeamRef_slug(ctx, field)
+			case "isDefault":
+				return ec.fieldContext_TeamRef_isDefault(ctx, field)
+			case "deleted":
+				return ec.fieldContext_TeamRef_deleted(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type TeamRef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_createdBy(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_createdBy,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedBy, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_createdBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_createdAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDef_updatedAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDef_updatedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.UpdatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDef_updatedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDef",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_id(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_workflowId(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_workflowId,
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_workflowId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_name(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_name,
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_version(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_status(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_origin(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_origin,
+		func(ctx context.Context) (any, error) {
+			return obj.Origin, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_origin(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_gitCommit(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_gitCommit,
+		func(ctx context.Context) (any, error) {
+			return obj.GitCommit, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_gitCommit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_source(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_source,
+		func(ctx context.Context) (any, error) {
+			return obj.Source, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_source(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_compiled(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_compiled,
+		func(ctx context.Context) (any, error) {
+			return obj.Compiled, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_compiled(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_contentHash(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_contentHash,
+		func(ctx context.Context) (any, error) {
+			return obj.ContentHash, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_contentHash(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_declaredSteps(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_declaredSteps,
+		func(ctx context.Context) (any, error) {
+			return obj.DeclaredSteps, nil
+		},
+		nil,
+		ec.marshalNString2ᚕstringᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_declaredSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_createdBy(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_createdBy,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedBy, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_createdBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_publishedAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_publishedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.PublishedAt, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_publishedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_publishedBy(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_publishedBy,
+		func(ctx context.Context) (any, error) {
+			return obj.PublishedBy, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_publishedBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowDefVersion_createdAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowDefVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowDefVersion_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowDefVersion_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowDefVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_contract(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_contract,
+		func(ctx context.Context) (any, error) {
+			return obj.Contract, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_includeDrafts(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_includeDrafts,
+		func(ctx context.Context) (any, error) {
+			return obj.IncludeDrafts, nil
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_includeDrafts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_nodes(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_nodes,
+		func(ctx context.Context) (any, error) {
+			return obj.Nodes, nil
+		},
+		nil,
+		ec.marshalNFlowGraphNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphNodeᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_FlowGraphNode_id(ctx, field)
+			case "kind":
+				return ec.fieldContext_FlowGraphNode_kind(ctx, field)
+			case "label":
+				return ec.fieldContext_FlowGraphNode_label(ctx, field)
+			case "contract":
+				return ec.fieldContext_FlowGraphNode_contract(ctx, field)
+			case "status":
+				return ec.fieldContext_FlowGraphNode_status(ctx, field)
+			case "version":
+				return ec.fieldContext_FlowGraphNode_version(ctx, field)
+			case "metadata":
+				return ec.fieldContext_FlowGraphNode_metadata(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FlowGraphNode", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_edges(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_edges,
+		func(ctx context.Context) (any, error) {
+			return obj.Edges, nil
+		},
+		nil,
+		ec.marshalNFlowGraphEdge2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphEdgeᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_edges(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "from":
+				return ec.fieldContext_FlowGraphEdge_from(ctx, field)
+			case "to":
+				return ec.fieldContext_FlowGraphEdge_to(ctx, field)
+			case "kind":
+				return ec.fieldContext_FlowGraphEdge_kind(ctx, field)
+			case "label":
+				return ec.fieldContext_FlowGraphEdge_label(ctx, field)
+			case "contract":
+				return ec.fieldContext_FlowGraphEdge_contract(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FlowGraphEdge", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_warnings(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_warnings,
+		func(ctx context.Context) (any, error) {
+			return obj.Warnings, nil
+		},
+		nil,
+		ec.marshalNFlowGraphWarning2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphWarningᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_warnings(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "code":
+				return ec.fieldContext_FlowGraphWarning_code(ctx, field)
+			case "severity":
+				return ec.fieldContext_FlowGraphWarning_severity(ctx, field)
+			case "message":
+				return ec.fieldContext_FlowGraphWarning_message(ctx, field)
+			case "nodes":
+				return ec.fieldContext_FlowGraphWarning_nodes(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FlowGraphWarning", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowFlowGraph_summary(ctx context.Context, field graphql.CollectedField, obj *WorkflowFlowGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowFlowGraph_summary,
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		ec.marshalNFlowGraphSummary2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphSummary,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowFlowGraph_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowFlowGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "rulebooks":
+				return ec.fieldContext_FlowGraphSummary_rulebooks(ctx, field)
+			case "rules":
+				return ec.fieldContext_FlowGraphSummary_rules(ctx, field)
+			case "workflows":
+				return ec.fieldContext_FlowGraphSummary_workflows(ctx, field)
+			case "inputs":
+				return ec.fieldContext_FlowGraphSummary_inputs(ctx, field)
+			case "steps":
+				return ec.fieldContext_FlowGraphSummary_steps(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type FlowGraphSummary", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowList_items(ctx context.Context, field graphql.CollectedField, obj *WorkflowList) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowList_items,
+		func(ctx context.Context) (any, error) {
+			return obj.Items, nil
+		},
+		nil,
+		ec.marshalNWorkflowDef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDefᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowList_items(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowList",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_WorkflowDef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_WorkflowDef_name(ctx, field)
+			case "description":
+				return ec.fieldContext_WorkflowDef_description(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_WorkflowDef_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_WorkflowDef_liveVersion(ctx, field)
+			case "team":
+				return ec.fieldContext_WorkflowDef_team(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_WorkflowDef_createdBy(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_WorkflowDef_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_WorkflowDef_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowDef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowList_totalCount(ctx context.Context, field graphql.CollectedField, obj *WorkflowList) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowList_totalCount,
+		func(ctx context.Context) (any, error) {
+			return obj.TotalCount, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowList_totalCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowList",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_id(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_id,
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_workflowId(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_workflowId,
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_workflowId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_workflowName(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_workflowName,
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_workflowName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_workflowVersion(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_workflowVersion,
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowVersion, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_workflowVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_triggerThreadId(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_triggerThreadId,
+		func(ctx context.Context) (any, error) {
+			return obj.TriggerThreadID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_triggerThreadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_targetThreadId(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_targetThreadId,
+		func(ctx context.Context) (any, error) {
+			return obj.TargetThreadID, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_targetThreadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_triggerType(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_triggerType,
+		func(ctx context.Context) (any, error) {
+			return obj.TriggerType, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_triggerType(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_triggerEventId(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_triggerEventId,
+		func(ctx context.Context) (any, error) {
+			return obj.TriggerEventID, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_triggerEventId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_triggerPayload(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_triggerPayload,
+		func(ctx context.Context) (any, error) {
+			return obj.TriggerPayload, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_triggerPayload(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_causationDepth(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_causationDepth,
+		func(ctx context.Context) (any, error) {
+			return obj.CausationDepth, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_causationDepth(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_status(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_attemptCount(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_attemptCount,
+		func(ctx context.Context) (any, error) {
+			return obj.AttemptCount, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_attemptCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_error(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_error,
+		func(ctx context.Context) (any, error) {
+			return obj.Error, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_startedAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_startedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.StartedAt, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_startedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_completedAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_completedAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CompletedAt, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_completedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_createdAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunInfo_steps(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunInfo_steps,
+		func(ctx context.Context) (any, error) {
+			return obj.Steps, nil
+		},
+		nil,
+		ec.marshalNWorkflowRunStepInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunStepInfoᚄ,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunInfo_steps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "runId":
+				return ec.fieldContext_WorkflowRunStepInfo_runId(ctx, field)
+			case "seq":
+				return ec.fieldContext_WorkflowRunStepInfo_seq(ctx, field)
+			case "stepName":
+				return ec.fieldContext_WorkflowRunStepInfo_stepName(ctx, field)
+			case "idempotencyKey":
+				return ec.fieldContext_WorkflowRunStepInfo_idempotencyKey(ctx, field)
+			case "status":
+				return ec.fieldContext_WorkflowRunStepInfo_status(ctx, field)
+			case "output":
+				return ec.fieldContext_WorkflowRunStepInfo_output(ctx, field)
+			case "context":
+				return ec.fieldContext_WorkflowRunStepInfo_context(ctx, field)
+			case "refs":
+				return ec.fieldContext_WorkflowRunStepInfo_refs(ctx, field)
+			case "error":
+				return ec.fieldContext_WorkflowRunStepInfo_error(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_WorkflowRunStepInfo_createdAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowRunStepInfo", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_runId(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_runId,
+		func(ctx context.Context) (any, error) {
+			return obj.RunID, nil
+		},
+		nil,
+		ec.marshalNID2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_runId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type ID does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_seq(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_seq,
+		func(ctx context.Context) (any, error) {
+			return obj.Seq, nil
+		},
+		nil,
+		ec.marshalNInt2int,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_seq(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Int does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_stepName(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_stepName,
+		func(ctx context.Context) (any, error) {
+			return obj.StepName, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_idempotencyKey(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_idempotencyKey,
+		func(ctx context.Context) (any, error) {
+			return obj.IdempotencyKey, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_idempotencyKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_status(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_status,
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_output(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_output,
+		func(ctx context.Context) (any, error) {
+			return obj.Output, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_output(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_context(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_context,
+		func(ctx context.Context) (any, error) {
+			return obj.Context, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_context(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_refs(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_refs,
+		func(ctx context.Context) (any, error) {
+			return obj.Refs, nil
+		},
+		nil,
+		ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_refs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_error(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_error,
+		func(ctx context.Context) (any, error) {
+			return obj.Error, nil
+		},
+		nil,
+		ec.marshalOString2ᚖstring,
+		true,
+		false,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowRunStepInfo_createdAt(ctx context.Context, field graphql.CollectedField, obj *WorkflowRunStepInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowRunStepInfo_createdAt,
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowRunStepInfo_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowRunStepInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowWithVersion_workflow(ctx context.Context, field graphql.CollectedField, obj *WorkflowWithVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowWithVersion_workflow,
+		func(ctx context.Context) (any, error) {
+			return obj.Workflow, nil
+		},
+		nil,
+		ec.marshalNWorkflowDef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDef,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowWithVersion_workflow(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowWithVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_WorkflowDef_id(ctx, field)
+			case "name":
+				return ec.fieldContext_WorkflowDef_name(ctx, field)
+			case "description":
+				return ec.fieldContext_WorkflowDef_description(ctx, field)
+			case "latestVersion":
+				return ec.fieldContext_WorkflowDef_latestVersion(ctx, field)
+			case "liveVersion":
+				return ec.fieldContext_WorkflowDef_liveVersion(ctx, field)
+			case "team":
+				return ec.fieldContext_WorkflowDef_team(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_WorkflowDef_createdBy(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_WorkflowDef_createdAt(ctx, field)
+			case "updatedAt":
+				return ec.fieldContext_WorkflowDef_updatedAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowDef", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowWithVersion_version(ctx context.Context, field graphql.CollectedField, obj *WorkflowWithVersion) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowWithVersion_version,
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		ec.marshalNWorkflowDefVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDefVersion,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowWithVersion_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowWithVersion",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			switch field.Name {
+			case "id":
+				return ec.fieldContext_WorkflowDefVersion_id(ctx, field)
+			case "workflowId":
+				return ec.fieldContext_WorkflowDefVersion_workflowId(ctx, field)
+			case "name":
+				return ec.fieldContext_WorkflowDefVersion_name(ctx, field)
+			case "version":
+				return ec.fieldContext_WorkflowDefVersion_version(ctx, field)
+			case "status":
+				return ec.fieldContext_WorkflowDefVersion_status(ctx, field)
+			case "origin":
+				return ec.fieldContext_WorkflowDefVersion_origin(ctx, field)
+			case "gitCommit":
+				return ec.fieldContext_WorkflowDefVersion_gitCommit(ctx, field)
+			case "source":
+				return ec.fieldContext_WorkflowDefVersion_source(ctx, field)
+			case "compiled":
+				return ec.fieldContext_WorkflowDefVersion_compiled(ctx, field)
+			case "contentHash":
+				return ec.fieldContext_WorkflowDefVersion_contentHash(ctx, field)
+			case "declaredSteps":
+				return ec.fieldContext_WorkflowDefVersion_declaredSteps(ctx, field)
+			case "createdBy":
+				return ec.fieldContext_WorkflowDefVersion_createdBy(ctx, field)
+			case "publishedAt":
+				return ec.fieldContext_WorkflowDefVersion_publishedAt(ctx, field)
+			case "publishedBy":
+				return ec.fieldContext_WorkflowDefVersion_publishedBy(ctx, field)
+			case "createdAt":
+				return ec.fieldContext_WorkflowDefVersion_createdAt(ctx, field)
+			}
+			return nil, fmt.Errorf("no field named %q was found under type WorkflowDefVersion", field.Name)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowsSdk_etag(ctx context.Context, field graphql.CollectedField, obj *WorkflowsSdk) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowsSdk_etag,
+		func(ctx context.Context) (any, error) {
+			return obj.Etag, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowsSdk_etag(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowsSdk",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _WorkflowsSdk_types(ctx context.Context, field graphql.CollectedField, obj *WorkflowsSdk) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_WorkflowsSdk_types,
+		func(ctx context.Context) (any, error) {
+			return obj.Types, nil
+		},
+		nil,
+		ec.marshalNString2string,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_WorkflowsSdk_types(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "WorkflowsSdk",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type String does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) ___Directive_name(ctx context.Context, field graphql.CollectedField, obj *introspection.Directive) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -27079,6 +30856,229 @@ func (ec *executionContext) _EntityTypeMetricConfig(ctx context.Context, sel ast
 	return out
 }
 
+var flowGraphEdgeImplementors = []string{"FlowGraphEdge"}
+
+func (ec *executionContext) _FlowGraphEdge(ctx context.Context, sel ast.SelectionSet, obj *FlowGraphEdge) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, flowGraphEdgeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FlowGraphEdge")
+		case "from":
+			out.Values[i] = ec._FlowGraphEdge_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._FlowGraphEdge_to(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._FlowGraphEdge_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._FlowGraphEdge_label(ctx, field, obj)
+		case "contract":
+			out.Values[i] = ec._FlowGraphEdge_contract(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var flowGraphNodeImplementors = []string{"FlowGraphNode"}
+
+func (ec *executionContext) _FlowGraphNode(ctx context.Context, sel ast.SelectionSet, obj *FlowGraphNode) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, flowGraphNodeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FlowGraphNode")
+		case "id":
+			out.Values[i] = ec._FlowGraphNode_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._FlowGraphNode_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._FlowGraphNode_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contract":
+			out.Values[i] = ec._FlowGraphNode_contract(ctx, field, obj)
+		case "status":
+			out.Values[i] = ec._FlowGraphNode_status(ctx, field, obj)
+		case "version":
+			out.Values[i] = ec._FlowGraphNode_version(ctx, field, obj)
+		case "metadata":
+			out.Values[i] = ec._FlowGraphNode_metadata(ctx, field, obj)
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var flowGraphSummaryImplementors = []string{"FlowGraphSummary"}
+
+func (ec *executionContext) _FlowGraphSummary(ctx context.Context, sel ast.SelectionSet, obj *FlowGraphSummary) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, flowGraphSummaryImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FlowGraphSummary")
+		case "rulebooks":
+			out.Values[i] = ec._FlowGraphSummary_rulebooks(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rules":
+			out.Values[i] = ec._FlowGraphSummary_rules(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflows":
+			out.Values[i] = ec._FlowGraphSummary_workflows(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "inputs":
+			out.Values[i] = ec._FlowGraphSummary_inputs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "steps":
+			out.Values[i] = ec._FlowGraphSummary_steps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var flowGraphWarningImplementors = []string{"FlowGraphWarning"}
+
+func (ec *executionContext) _FlowGraphWarning(ctx context.Context, sel ast.SelectionSet, obj *FlowGraphWarning) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, flowGraphWarningImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("FlowGraphWarning")
+		case "code":
+			out.Values[i] = ec._FlowGraphWarning_code(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "severity":
+			out.Values[i] = ec._FlowGraphWarning_severity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "message":
+			out.Values[i] = ec._FlowGraphWarning_message(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nodes":
+			out.Values[i] = ec._FlowGraphWarning_nodes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var graphImplementors = []string{"Graph"}
 
 func (ec *executionContext) _Graph(ctx context.Context, sel ast.SelectionSet, obj *domain.Graph) graphql.Marshaler {
@@ -29456,6 +33456,116 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_profileTest(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "workflowsSdk":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_workflowsSdk(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "workflows":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_workflows(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "workflow":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_workflow(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "workflowRuns":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_workflowRuns(ctx, field)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			rrm := func(ctx context.Context) graphql.Marshaler {
+				return ec.OperationContext.RootResolverMiddleware(ctx,
+					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
+		case "workflowFlowGraph":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Query_workflowFlowGraph(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -33305,6 +37415,542 @@ func (ec *executionContext) _ValidationResultInfo(ctx context.Context, sel ast.S
 	return out
 }
 
+var workflowDefImplementors = []string{"WorkflowDef"}
+
+func (ec *executionContext) _WorkflowDef(ctx context.Context, sel ast.SelectionSet, obj *WorkflowDef) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowDefImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowDef")
+		case "id":
+			out.Values[i] = ec._WorkflowDef_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._WorkflowDef_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "description":
+			out.Values[i] = ec._WorkflowDef_description(ctx, field, obj)
+		case "latestVersion":
+			out.Values[i] = ec._WorkflowDef_latestVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "liveVersion":
+			out.Values[i] = ec._WorkflowDef_liveVersion(ctx, field, obj)
+		case "team":
+			out.Values[i] = ec._WorkflowDef_team(ctx, field, obj)
+		case "createdBy":
+			out.Values[i] = ec._WorkflowDef_createdBy(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._WorkflowDef_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "updatedAt":
+			out.Values[i] = ec._WorkflowDef_updatedAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowDefVersionImplementors = []string{"WorkflowDefVersion"}
+
+func (ec *executionContext) _WorkflowDefVersion(ctx context.Context, sel ast.SelectionSet, obj *WorkflowDefVersion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowDefVersionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowDefVersion")
+		case "id":
+			out.Values[i] = ec._WorkflowDefVersion_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowId":
+			out.Values[i] = ec._WorkflowDefVersion_workflowId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "name":
+			out.Values[i] = ec._WorkflowDefVersion_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._WorkflowDefVersion_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._WorkflowDefVersion_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "origin":
+			out.Values[i] = ec._WorkflowDefVersion_origin(ctx, field, obj)
+		case "gitCommit":
+			out.Values[i] = ec._WorkflowDefVersion_gitCommit(ctx, field, obj)
+		case "source":
+			out.Values[i] = ec._WorkflowDefVersion_source(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "compiled":
+			out.Values[i] = ec._WorkflowDefVersion_compiled(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contentHash":
+			out.Values[i] = ec._WorkflowDefVersion_contentHash(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "declaredSteps":
+			out.Values[i] = ec._WorkflowDefVersion_declaredSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdBy":
+			out.Values[i] = ec._WorkflowDefVersion_createdBy(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "publishedAt":
+			out.Values[i] = ec._WorkflowDefVersion_publishedAt(ctx, field, obj)
+		case "publishedBy":
+			out.Values[i] = ec._WorkflowDefVersion_publishedBy(ctx, field, obj)
+		case "createdAt":
+			out.Values[i] = ec._WorkflowDefVersion_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowFlowGraphImplementors = []string{"WorkflowFlowGraph"}
+
+func (ec *executionContext) _WorkflowFlowGraph(ctx context.Context, sel ast.SelectionSet, obj *WorkflowFlowGraph) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowFlowGraphImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowFlowGraph")
+		case "contract":
+			out.Values[i] = ec._WorkflowFlowGraph_contract(ctx, field, obj)
+		case "includeDrafts":
+			out.Values[i] = ec._WorkflowFlowGraph_includeDrafts(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nodes":
+			out.Values[i] = ec._WorkflowFlowGraph_nodes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "edges":
+			out.Values[i] = ec._WorkflowFlowGraph_edges(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "warnings":
+			out.Values[i] = ec._WorkflowFlowGraph_warnings(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._WorkflowFlowGraph_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowListImplementors = []string{"WorkflowList"}
+
+func (ec *executionContext) _WorkflowList(ctx context.Context, sel ast.SelectionSet, obj *WorkflowList) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowListImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowList")
+		case "items":
+			out.Values[i] = ec._WorkflowList_items(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "totalCount":
+			out.Values[i] = ec._WorkflowList_totalCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowRunInfoImplementors = []string{"WorkflowRunInfo"}
+
+func (ec *executionContext) _WorkflowRunInfo(ctx context.Context, sel ast.SelectionSet, obj *WorkflowRunInfo) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowRunInfoImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowRunInfo")
+		case "id":
+			out.Values[i] = ec._WorkflowRunInfo_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowId":
+			out.Values[i] = ec._WorkflowRunInfo_workflowId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowName":
+			out.Values[i] = ec._WorkflowRunInfo_workflowName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowVersion":
+			out.Values[i] = ec._WorkflowRunInfo_workflowVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "triggerThreadId":
+			out.Values[i] = ec._WorkflowRunInfo_triggerThreadId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "targetThreadId":
+			out.Values[i] = ec._WorkflowRunInfo_targetThreadId(ctx, field, obj)
+		case "triggerType":
+			out.Values[i] = ec._WorkflowRunInfo_triggerType(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "triggerEventId":
+			out.Values[i] = ec._WorkflowRunInfo_triggerEventId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "triggerPayload":
+			out.Values[i] = ec._WorkflowRunInfo_triggerPayload(ctx, field, obj)
+		case "causationDepth":
+			out.Values[i] = ec._WorkflowRunInfo_causationDepth(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._WorkflowRunInfo_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "attemptCount":
+			out.Values[i] = ec._WorkflowRunInfo_attemptCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "error":
+			out.Values[i] = ec._WorkflowRunInfo_error(ctx, field, obj)
+		case "startedAt":
+			out.Values[i] = ec._WorkflowRunInfo_startedAt(ctx, field, obj)
+		case "completedAt":
+			out.Values[i] = ec._WorkflowRunInfo_completedAt(ctx, field, obj)
+		case "createdAt":
+			out.Values[i] = ec._WorkflowRunInfo_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "steps":
+			out.Values[i] = ec._WorkflowRunInfo_steps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowRunStepInfoImplementors = []string{"WorkflowRunStepInfo"}
+
+func (ec *executionContext) _WorkflowRunStepInfo(ctx context.Context, sel ast.SelectionSet, obj *WorkflowRunStepInfo) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowRunStepInfoImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowRunStepInfo")
+		case "runId":
+			out.Values[i] = ec._WorkflowRunStepInfo_runId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "seq":
+			out.Values[i] = ec._WorkflowRunStepInfo_seq(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "stepName":
+			out.Values[i] = ec._WorkflowRunStepInfo_stepName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "idempotencyKey":
+			out.Values[i] = ec._WorkflowRunStepInfo_idempotencyKey(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._WorkflowRunStepInfo_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "output":
+			out.Values[i] = ec._WorkflowRunStepInfo_output(ctx, field, obj)
+		case "context":
+			out.Values[i] = ec._WorkflowRunStepInfo_context(ctx, field, obj)
+		case "refs":
+			out.Values[i] = ec._WorkflowRunStepInfo_refs(ctx, field, obj)
+		case "error":
+			out.Values[i] = ec._WorkflowRunStepInfo_error(ctx, field, obj)
+		case "createdAt":
+			out.Values[i] = ec._WorkflowRunStepInfo_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowWithVersionImplementors = []string{"WorkflowWithVersion"}
+
+func (ec *executionContext) _WorkflowWithVersion(ctx context.Context, sel ast.SelectionSet, obj *WorkflowWithVersion) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowWithVersionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowWithVersion")
+		case "workflow":
+			out.Values[i] = ec._WorkflowWithVersion_workflow(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._WorkflowWithVersion_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
+var workflowsSdkImplementors = []string{"WorkflowsSdk"}
+
+func (ec *executionContext) _WorkflowsSdk(ctx context.Context, sel ast.SelectionSet, obj *WorkflowsSdk) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, workflowsSdkImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := make(map[string]*graphql.FieldSet)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("WorkflowsSdk")
+		case "etag":
+			out.Values[i] = ec._WorkflowsSdk_etag(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "types":
+			out.Values[i] = ec._WorkflowsSdk_types(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
+
+	for label, dfs := range deferred {
+		ec.ProcessDeferredGroup(graphql.DeferredGroup{
+			Label:    label,
+			Path:     graphql.GetPath(ctx),
+			FieldSet: dfs,
+			Context:  ctx,
+		})
+	}
+
+	return out
+}
+
 var __DirectiveImplementors = []string{"__Directive"}
 
 func (ec *executionContext) ___Directive(ctx context.Context, sel ast.SelectionSet, obj *introspection.Directive) graphql.Marshaler {
@@ -33800,6 +38446,94 @@ func (ec *executionContext) marshalNFloat2float64(ctx context.Context, sel ast.S
 		}
 	}
 	return graphql.WrapContextMarshaler(ctx, res)
+}
+
+func (ec *executionContext) marshalNFlowGraphEdge2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphEdgeᚄ(ctx context.Context, sel ast.SelectionSet, v []*FlowGraphEdge) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNFlowGraphEdge2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphEdge(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNFlowGraphEdge2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphEdge(ctx context.Context, sel ast.SelectionSet, v *FlowGraphEdge) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._FlowGraphEdge(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNFlowGraphNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphNodeᚄ(ctx context.Context, sel ast.SelectionSet, v []*FlowGraphNode) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNFlowGraphNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphNode(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNFlowGraphNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphNode(ctx context.Context, sel ast.SelectionSet, v *FlowGraphNode) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._FlowGraphNode(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNFlowGraphSummary2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphSummary(ctx context.Context, sel ast.SelectionSet, v *FlowGraphSummary) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._FlowGraphSummary(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNFlowGraphWarning2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphWarningᚄ(ctx context.Context, sel ast.SelectionSet, v []*FlowGraphWarning) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNFlowGraphWarning2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphWarning(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNFlowGraphWarning2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐFlowGraphWarning(ctx context.Context, sel ast.SelectionSet, v *FlowGraphWarning) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._FlowGraphWarning(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx context.Context, sel ast.SelectionSet, v domain.Graph) graphql.Marshaler {
@@ -35110,6 +39844,150 @@ func (ec *executionContext) marshalNValidationResultInfo2ᚖgithubᚗcomᚋthrea
 	return ec._ValidationResultInfo(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNWorkflowDef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDefᚄ(ctx context.Context, sel ast.SelectionSet, v []*WorkflowDef) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNWorkflowDef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDef(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNWorkflowDef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDef(ctx context.Context, sel ast.SelectionSet, v *WorkflowDef) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowDef(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowDefVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowDefVersion(ctx context.Context, sel ast.SelectionSet, v *WorkflowDefVersion) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowDefVersion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowFlowGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowFlowGraph(ctx context.Context, sel ast.SelectionSet, v WorkflowFlowGraph) graphql.Marshaler {
+	return ec._WorkflowFlowGraph(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNWorkflowFlowGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowFlowGraph(ctx context.Context, sel ast.SelectionSet, v *WorkflowFlowGraph) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowFlowGraph(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowList2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowList(ctx context.Context, sel ast.SelectionSet, v WorkflowList) graphql.Marshaler {
+	return ec._WorkflowList(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNWorkflowList2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowList(ctx context.Context, sel ast.SelectionSet, v *WorkflowList) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowList(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowRunInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunInfoᚄ(ctx context.Context, sel ast.SelectionSet, v []*WorkflowRunInfo) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNWorkflowRunInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunInfo(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNWorkflowRunInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunInfo(ctx context.Context, sel ast.SelectionSet, v *WorkflowRunInfo) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowRunInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowRunStepInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunStepInfoᚄ(ctx context.Context, sel ast.SelectionSet, v []*WorkflowRunStepInfo) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNWorkflowRunStepInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunStepInfo(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNWorkflowRunStepInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunStepInfo(ctx context.Context, sel ast.SelectionSet, v *WorkflowRunStepInfo) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowRunStepInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowWithVersion2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowWithVersion(ctx context.Context, sel ast.SelectionSet, v WorkflowWithVersion) graphql.Marshaler {
+	return ec._WorkflowWithVersion(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNWorkflowWithVersion2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowWithVersion(ctx context.Context, sel ast.SelectionSet, v *WorkflowWithVersion) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowWithVersion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNWorkflowsSdk2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowsSdk(ctx context.Context, sel ast.SelectionSet, v WorkflowsSdk) graphql.Marshaler {
+	return ec._WorkflowsSdk(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNWorkflowsSdk2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowsSdk(ctx context.Context, sel ast.SelectionSet, v *WorkflowsSdk) graphql.Marshaler {
+	if v == nil {
+		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
+			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
+		}
+		return graphql.Null
+	}
+	return ec._WorkflowsSdk(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalN__Directive2githubᚗcomᚋ99designsᚋgqlgenᚋgraphqlᚋintrospectionᚐDirective(ctx context.Context, sel ast.SelectionSet, v introspection.Directive) graphql.Marshaler {
 	return ec.___Directive(ctx, sel, &v)
 }
@@ -35580,6 +40458,13 @@ func (ec *executionContext) marshalOTeam2ᚖgithubᚗcomᚋthreadifyᚋengineᚋ
 		return graphql.Null
 	}
 	return ec._Team(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalOTeamRef2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐTeamRef(ctx context.Context, sel ast.SelectionSet, v *TeamRef) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._TeamRef(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOThread2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThread(ctx context.Context, sel ast.SelectionSet, v *domain.Thread) graphql.Marshaler {

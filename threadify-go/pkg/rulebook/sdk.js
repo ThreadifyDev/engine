@@ -44,7 +44,39 @@
   // with a "$", so they can't be mistaken for step names: names starting with "$"
   // in `on` are always events, never steps.
   var THREAD_EVENTS = ["$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
+  // Hosted workflow outcomes: a run triggered by ctx.triggerWorkflow(...) on this
+  // thread finished for good (completed, or failed after its last retry).
+  var WORKFLOW_EVENTS = ["$workflow.completed", "$workflow.failed", "$workflow.*"];
+  var ON_EVENTS = THREAD_EVENTS.concat(WORKFLOW_EVENTS);
   var CLOSE_STATUSES = ["closed", "completed", "cancelled"];
+  var MAX_TRIGGERS_PER_RULE = 16;
+
+  function isPlainObject(v) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    var proto = Object.getPrototypeOf(v);
+    return proto === Object.prototype || proto === null;
+  }
+
+  function extractRuleTriggers(fn) {
+    var src = "";
+    try { src = String(fn || ""); } catch (_) { return []; }
+    // Strip // and /* */ comments while preserving string literals.
+    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
+      return lit || " ";
+    });
+    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerWorkflow\s*\(\s*["']([^"']+)["']/g;
+    var out = [];
+    var seen = {};
+    var m;
+    while ((m = re.exec(stripped)) !== null) {
+      var name = m[1].trim();
+      if (name && !seen[name]) {
+        seen[name] = true;
+        out.push(name);
+      }
+    }
+    return out;
+  }
 
   function parseDuration(raw, label) {
     if (typeof raw !== "string" || !raw.trim()) {
@@ -122,8 +154,8 @@
     // which ran on any end. Read it as on: "$thread.*" so they keep working.
     if (options.atThreadEnd === true && on.indexOf("$thread.*") < 0) on.push("$thread.*");
     on.forEach(function (event) {
-      if (event.charAt(0) === "$" && THREAD_EVENTS.indexOf(event) < 0) {
-        throw new TypeError('Rule "' + name + '": unknown event "' + event + '" (use ' + THREAD_EVENTS.join(", ") + ')');
+      if (event.charAt(0) === "$" && ON_EVENTS.indexOf(event) < 0) {
+        throw new TypeError('Rule "' + name + '": unknown event "' + event + '" (use ' + ON_EVENTS.join(", ") + ')');
       }
     });
     var before = list(options.before, "before", name);
@@ -144,6 +176,7 @@
       before: Object.freeze(before),
       after: after,
       severity: checkSeverity(options.severity || "major", name),
+      triggers: Object.freeze(extractRuleTriggers(options.check)),
       check: options.check
     });
   }
@@ -340,6 +373,10 @@
       return rule.on.indexOf("$thread.*") >= 0 ||
         (trigger.status !== "" && rule.on.indexOf("$thread." + trigger.status) >= 0);
     }
+    if (trigger.kind === "workflow") {
+      return rule.on.indexOf("$workflow.*") >= 0 ||
+        (trigger.workflowStatus !== "" && rule.on.indexOf("$workflow." + trigger.workflowStatus) >= 0);
+    }
     if (trigger.kind === "after") {
       if (!rule.after) return false;
       if (trigger.ruleName && rule.name !== trigger.ruleName) return false;
@@ -362,6 +399,7 @@
           severity: rule.severity
         };
         if (rule.after) r.after = rule.after;
+        if (rule.triggers && rule.triggers.length) r.triggers = rule.triggers;
         return r;
       })
     };
@@ -379,6 +417,7 @@
       kind: input.trigger,
       step: input.step ? input.step.name : "",
       status: input.thread && input.thread.status ? String(input.thread.status) : "",
+      workflowStatus: input.workflow && input.workflow.status ? String(input.workflow.status) : "",
       ruleName: input.ruleName || ""
     };
     current = {
@@ -386,6 +425,7 @@
       kind: input.trigger,
       step: input.step ? deepFreeze(input.step) : null,
       deadlineAt: input.deadlineAt || null,
+      workflow: input.workflow ? deepFreeze(input.workflow) : null,
       thread: threadView(input.thread || {})
     };
     var indexes = [];
@@ -397,11 +437,13 @@
     var rule = current.book.rules[index];
     var isBefore = current.kind === "before";
     var verdict = { rule: rule.name, outcome: "passed", severity: rule.severity };
+    var verdictTriggers = [];
     var ctx = Object.freeze({
       thread: current.thread,
       step: current.step,
       trigger: current.kind,
       deadlineAt: current.deadlineAt,
+      workflow: current.workflow,
       violate: function (text, options) {
         if (verdict.outcome !== "passed") return;
         verdict.outcome = "violated";
@@ -433,12 +475,34 @@
         }
         var reasonText = reason === undefined || reason === null ? "" : message(reason);
         verdict.closeThread = { status: closeStatus, reason: reasonText };
+      },
+      triggerWorkflow: function (workflowName, input) {
+        if (isBefore) {
+          throw new Error("triggerWorkflow() cannot be called in a before rule.");
+        }
+        if (typeof workflowName !== "string" || !workflowName.trim()) {
+          throw new TypeError("triggerWorkflow(workflow, input?) requires a non-empty workflow name");
+        }
+        if (verdictTriggers.length >= MAX_TRIGGERS_PER_RULE) {
+          throw new Error('Rule "' + rule.name + '" exceeded maximum of ' + MAX_TRIGGERS_PER_RULE + ' triggerWorkflow() calls');
+        }
+        var clonedInput = {};
+        if (input !== undefined && input !== null) {
+          if (!isPlainObject(input)) {
+            throw new TypeError("triggerWorkflow(workflow, input?) input must be a plain JSON object");
+          }
+          clonedInput = parse(stringify(input));
+        }
+        verdictTriggers.push({ workflow: workflowName.trim(), input: clonedInput });
       }
     });
     try {
       var returned = rule.check(ctx);
       if (returned && typeof returned.then === "function") {
         throw new Error("Checks must be synchronous: they can't await anything.");
+      }
+      if (verdictTriggers.length > 0) {
+        verdict.triggers = verdictTriggers;
       }
     } catch (err) {
       verdict = {

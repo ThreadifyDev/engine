@@ -71,6 +71,39 @@ type EntityTypeMetricConfig struct {
 	CustomDefinition *CustomMetricDefinition `json:"customDefinition,omitempty"`
 }
 
+type FlowGraphEdge struct {
+	From     string  `json:"from"`
+	To       string  `json:"to"`
+	Kind     string  `json:"kind"`
+	Label    *string `json:"label,omitempty"`
+	Contract *string `json:"contract,omitempty"`
+}
+
+type FlowGraphNode struct {
+	ID       string       `json:"id"`
+	Kind     string       `json:"kind"`
+	Label    string       `json:"label"`
+	Contract *string      `json:"contract,omitempty"`
+	Status   *string      `json:"status,omitempty"`
+	Version  *int         `json:"version,omitempty"`
+	Metadata scalars.JSON `json:"metadata,omitempty"`
+}
+
+type FlowGraphSummary struct {
+	Rulebooks int `json:"rulebooks"`
+	Rules     int `json:"rules"`
+	Workflows int `json:"workflows"`
+	Inputs    int `json:"inputs"`
+	Steps     int `json:"steps"`
+}
+
+type FlowGraphWarning struct {
+	Code     string   `json:"code"`
+	Severity string   `json:"severity"`
+	Message  string   `json:"message"`
+	Nodes    []string `json:"nodes"`
+}
+
 type Mutation struct {
 }
 
@@ -500,4 +533,91 @@ type TeamServiceAccount struct {
 	Name        string  `json:"name"`
 	Description *string `json:"description,omitempty"`
 	IsActive    bool    `json:"isActive"`
+}
+
+type WorkflowDef struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   *string  `json:"description,omitempty"`
+	LatestVersion int      `json:"latestVersion"`
+	LiveVersion   *int     `json:"liveVersion,omitempty"`
+	Team          *TeamRef `json:"team,omitempty"`
+	CreatedBy     string   `json:"createdBy"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+}
+
+type WorkflowDefVersion struct {
+	ID            string   `json:"id"`
+	WorkflowID    string   `json:"workflowId"`
+	Name          string   `json:"name"`
+	Version       int      `json:"version"`
+	Status        string   `json:"status"`
+	Origin        *string  `json:"origin,omitempty"`
+	GitCommit     *string  `json:"gitCommit,omitempty"`
+	Source        string   `json:"source"`
+	Compiled      string   `json:"compiled"`
+	ContentHash   string   `json:"contentHash"`
+	DeclaredSteps []string `json:"declaredSteps"`
+	CreatedBy     string   `json:"createdBy"`
+	PublishedAt   *string  `json:"publishedAt,omitempty"`
+	PublishedBy   *string  `json:"publishedBy,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
+}
+
+type WorkflowFlowGraph struct {
+	Contract      *string             `json:"contract,omitempty"`
+	IncludeDrafts bool                `json:"includeDrafts"`
+	Nodes         []*FlowGraphNode    `json:"nodes"`
+	Edges         []*FlowGraphEdge    `json:"edges"`
+	Warnings      []*FlowGraphWarning `json:"warnings"`
+	Summary       *FlowGraphSummary   `json:"summary"`
+}
+
+type WorkflowList struct {
+	Items      []*WorkflowDef `json:"items"`
+	TotalCount int            `json:"totalCount"`
+}
+
+type WorkflowRunInfo struct {
+	ID              string                 `json:"id"`
+	WorkflowID      string                 `json:"workflowId"`
+	WorkflowName    string                 `json:"workflowName"`
+	WorkflowVersion int                    `json:"workflowVersion"`
+	TriggerThreadID string                 `json:"triggerThreadId"`
+	TargetThreadID  *string                `json:"targetThreadId,omitempty"`
+	TriggerType     string                 `json:"triggerType"`
+	TriggerEventID  string                 `json:"triggerEventId"`
+	TriggerPayload  scalars.JSON           `json:"triggerPayload,omitempty"`
+	CausationDepth  int                    `json:"causationDepth"`
+	Status          string                 `json:"status"`
+	AttemptCount    int                    `json:"attemptCount"`
+	Error           *string                `json:"error,omitempty"`
+	StartedAt       *string                `json:"startedAt,omitempty"`
+	CompletedAt     *string                `json:"completedAt,omitempty"`
+	CreatedAt       string                 `json:"createdAt"`
+	Steps           []*WorkflowRunStepInfo `json:"steps"`
+}
+
+type WorkflowRunStepInfo struct {
+	RunID          string       `json:"runId"`
+	Seq            int          `json:"seq"`
+	StepName       string       `json:"stepName"`
+	IdempotencyKey string       `json:"idempotencyKey"`
+	Status         string       `json:"status"`
+	Output         scalars.JSON `json:"output,omitempty"`
+	Context        scalars.JSON `json:"context,omitempty"`
+	Refs           scalars.JSON `json:"refs,omitempty"`
+	Error          *string      `json:"error,omitempty"`
+	CreatedAt      string       `json:"createdAt"`
+}
+
+type WorkflowWithVersion struct {
+	Workflow *WorkflowDef        `json:"workflow"`
+	Version  *WorkflowDefVersion `json:"version"`
+}
+
+type WorkflowsSdk struct {
+	Etag  string `json:"etag"`
+	Types string `json:"types"`
 }

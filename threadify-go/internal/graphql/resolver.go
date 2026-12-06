@@ -52,6 +52,7 @@ type Resolver struct {
 	classifier            service.DecisionClassifier
 	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
 	profileCode           *service.ProfileCodeService // Code entity profiles (reads, backtest)
+	workflows             *service.WorkflowService    // Hosted workflows (reads, runs, flow graph)
 	settings              SettingsReads               // Settings and account queries
 	rbac                  domain.RBACLoader
 	logger                *zap.Logger
@@ -59,6 +60,13 @@ type Resolver struct {
 
 func (r *Resolver) SetProfileCode(svc *service.ProfileCodeService, rbacLoader domain.RBACLoader) {
 	r.profileCode = svc
+	if rbacLoader != nil {
+		r.rbac = rbacLoader
+	}
+}
+
+func (r *Resolver) SetWorkflows(svc *service.WorkflowService, rbacLoader domain.RBACLoader) {
+	r.workflows = svc
 	if rbacLoader != nil {
 		r.rbac = rbacLoader
 	}

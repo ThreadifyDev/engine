@@ -297,6 +297,23 @@ func TestNotificationPoolConfig(t *testing.T) {
 	}
 }
 
+func TestWorkflowPoolConfig(t *testing.T) {
+	cfg := WorkflowPoolConfig()
+
+	if cfg.Name != "workflow" {
+		t.Errorf("Expected name 'workflow', got '%s'", cfg.Name)
+	}
+	if cfg.MinWorkers < 16 || cfg.MinWorkers < ValidationPoolConfig().MinWorkers*2 {
+		t.Errorf("Workflow pool should be sized for HTTP I/O, got MinWorkers=%d", cfg.MinWorkers)
+	}
+	if cfg.MaxWorkers < 128 || cfg.MaxWorkers < cfg.MinWorkers {
+		t.Errorf("Unexpected MaxWorkers=%d", cfg.MaxWorkers)
+	}
+	if cfg.ScaleUpThreshold > 32 {
+		t.Errorf("Expected low ScaleUpThreshold for HTTP I/O, got %d", cfg.ScaleUpThreshold)
+	}
+}
+
 func TestNewPools(t *testing.T) {
 	pools := NewPools(nil)
 	defer pools.Shutdown(1 * time.Second)
@@ -316,13 +333,16 @@ func TestNewPools(t *testing.T) {
 	if pools.Activity == nil {
 		t.Error("Activity pool should not be nil")
 	}
+	if pools.Workflow == nil {
+		t.Error("Workflow pool should not be nil")
+	}
 
 	if !pools.IsHealthy() {
 		t.Error("All pools should be healthy initially")
 	}
 
 	stats := pools.Stats()
-	if len(stats) != 5 {
-		t.Errorf("Expected 5 pool stats, got %d", len(stats))
+	if len(stats) != 6 {
+		t.Errorf("Expected 6 pool stats, got %d", len(stats))
 	}
 }
