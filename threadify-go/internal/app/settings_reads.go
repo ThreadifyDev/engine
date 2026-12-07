@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/threadify/engine/internal/graphql"
+	"github.com/threadify/engine/internal/service"
 	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/ingestion"
@@ -30,6 +31,7 @@ type settingsReads struct {
 	aiDefaults sharedauth.AIGatewayDefaults
 	ingestion  ingestion.Store
 	mappings   actionmapping.Store
+	fused      *service.FusedService
 }
 
 var _ graphql.SettingsReads = (*settingsReads)(nil)
@@ -268,4 +270,51 @@ func (s *settingsReads) AgentStatus(ctx context.Context) (any, error) {
 		return nil, sharedauth.NewReadError(http.StatusUnauthorized, "Authorization header required")
 	}
 	return s.agent.snapshot(), nil
+}
+
+func fusedServiceReadResult(code int, body any) (any, error) {
+	if code >= 200 && code < 300 {
+		return body, nil
+	}
+	if fields, ok := body.(map[string]any); ok {
+		return nil, &sharedauth.ReadError{Status: code, Fields: fields}
+	}
+	return nil, sharedauth.NewReadError(code, "fused_read_failed")
+}
+
+func (s *settingsReads) FusedConnector(ctx context.Context, team string) (any, error) {
+	who, err := s.permitted(ctx, "fused_connector.read")
+	if err != nil {
+		return nil, err
+	}
+	if s.fused == nil {
+		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "fused_unavailable")
+	}
+	canManage := s.roles == nil || s.roles.HasPermission(who.roles, "fused_connector.update")
+	code, body := s.fused.GetConnectionStatus(ctx, who.companyID, team, canManage, graphql.RequestOriginFrom(ctx))
+	return fusedServiceReadResult(code, body)
+}
+
+func (s *settingsReads) FusedOpenAPI(ctx context.Context, team string) (any, error) {
+	who, err := s.permitted(ctx, "fused_connector.read")
+	if err != nil {
+		return nil, err
+	}
+	if s.fused == nil {
+		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "fused_unavailable")
+	}
+	code, body := s.fused.GetOpenAPIAndTypes(ctx, who.companyID, team)
+	return fusedServiceReadResult(code, body)
+}
+
+func (s *settingsReads) FusedEventMappings(ctx context.Context, team string) (any, error) {
+	who, err := s.permitted(ctx, "fused_connector.read")
+	if err != nil {
+		return nil, err
+	}
+	if s.fused == nil {
+		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "fused_unavailable")
+	}
+	code, body := s.fused.ListEventMappings(ctx, who.companyID, team)
+	return fusedServiceReadResult(code, body)
 }

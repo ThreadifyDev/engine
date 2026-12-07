@@ -338,3 +338,176 @@ module.exports = workflow("pool_wf", {
 	}
 }
 
+func TestCtxFusedPhysicalUnifiedDryRunAndStepGuard(t *testing.T) {
+	var receivedRequests []struct {
+		Path           string
+		Auth           string
+		IdempotencyKey string
+		Body           map[string]any
+	}
+	var mu sync.Mutex
+	fusedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		receivedRequests = append(receivedRequests, struct {
+			Path           string
+			Auth           string
+			IdempotencyKey string
+			Body           map[string]any
+		}{
+			Path:           r.URL.Path,
+			Auth:           r.Header.Get("Authorization"),
+			IdempotencyKey: r.Header.Get("Idempotency-Key"),
+			Body:           body,
+		})
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch body["operation"] {
+		case "stripe.createRefund":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"app_id":      "11111111-1111-1111-1111-111111111111",
+				"operation":   "stripe.createRefund",
+				"kind":        "physical",
+				"status_code": 201,
+				"results":     []any{map[string]any{"refundId": "re_999", "amount": 4200}},
+			})
+		case "research.createTicket":
+			// Unified Operation with root output (no wrapper)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issueKey": "SUP-77",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"code": "operation_not_found", "message": "unknown op"},
+			})
+		}
+	}))
+	defer fusedSrv.Close()
+
+	// 1. Guard: ctx.fused() outside ctx.step() must fail immediately.
+	badCode := `const { workflow } = require("@threadify/workflows");
+module.exports = workflow("bad_fused", {
+  async run(ctx) {
+    await ctx.fused("stripe.createRefund", { amount: 100 });
+  }
+});`
+	wfBad, err := Compile(badCode, DefaultLimits)
+	require.NoError(t, err)
+	require.Equal(t, []string{"stripe.createRefund"}, wfBad.DeclaredFusedOps)
+	_, err = wfBad.Run(context.Background(), RunInput{RunID: "r-bad"}, RunDeps{})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ctx.fused() must only be called inside ctx.step(...)")
+
+	// 2. Live execution: physical envelope unwrap + Unified payload + multi-call idempotency keys.
+	goodCode := `const { workflow } = require("@threadify/workflows");
+module.exports = workflow("refund_and_ticket", {
+  async run(ctx) {
+    // comment ctx.fused("ignored.in.comment")
+    const refund = await ctx.step("issue_refund", async () => {
+      const r1 = await ctx.fused("stripe.createRefund", { chargeId: ctx.input.chargeId }, {
+        selector: { endUserRef: "cust-42", authType: "oauth" },
+        pagination: { maxPages: 2 }
+      });
+      if (!r1.ok || r1.status !== 201 || r1.kind !== "physical") {
+        throw new Error("unexpected physical response: " + JSON.stringify(r1));
+      }
+      const r2 = await ctx.fused("research.createTicket", { summary: "Refunded " + r1.data.refundId }, {
+        targets: ["jira_projects", "jira"],
+        selectors: { jira: { endUserRef: "cust-42" } },
+        targetPagination: { jira_projects: { maxPages: 3 } }
+      });
+      if (!r2.ok || r2.data.issueKey !== "SUP-77") {
+        throw new Error("unexpected unified response: " + JSON.stringify(r2));
+      }
+      return { refundId: r1.data.refundId, issueKey: r2.data.issueKey };
+    }, {
+      refs: (res) => ({ refund_id: res.refundId, issue_key: res.issueKey })
+    });
+  }
+});`
+	wfGood, err := Compile(goodCode, DefaultLimits)
+	require.NoError(t, err)
+	require.Equal(t, []string{"issue_refund"}, wfGood.DeclaredSteps)
+	require.Equal(t, []string{"stripe.createRefund", "research.createTicket"}, wfGood.DeclaredFusedOps)
+
+	// 2a. Dry-run without mocks never hits live Fused server.
+	drySimRes, err := wfGood.Run(context.Background(), RunInput{
+		RunID:  "r-dry-sim",
+		Input:  map[string]any{"chargeId": "ch_1"},
+		DryRun: true,
+		MockFused: map[string]MockFusedResponse{
+			"stripe.createRefund":   {Status: 201, Kind: "physical", Data: map[string]any{"refundId": "re_mock", "amount": 100}},
+			"research.createTicket": {Status: 200, Kind: "unified", Data: map[string]any{"issueKey": "SUP-77"}},
+		},
+	}, RunDeps{})
+	require.NoError(t, err)
+	require.Empty(t, receivedRequests)
+	require.Len(t, drySimRes.FusedCalls, 2)
+	require.True(t, drySimRes.FusedCalls[0].Mocked)
+	require.Equal(t, "re_mock", drySimRes.ExtractedRefs["refund_id"])
+
+	// 2b. Live execution against mock Fused HTTP server.
+	liveRes, err := wfGood.Run(context.Background(), RunInput{
+		RunID: "r-live-1",
+		Input: map[string]any{"chargeId": "ch_live"},
+	}, RunDeps{
+		ResolveFused: func(context.Context) (FusedTargetConfig, error) {
+			return FusedTargetConfig{
+				EngineURL:       fusedSrv.URL,
+				ActiveVersionID: "11111111-1111-1111-1111-111111111111",
+				ExecutionToken:  "fsk_secret_token",
+			}, nil
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "re_999", liveRes.ExtractedRefs["refund_id"])
+	require.Equal(t, "SUP-77", liveRes.ExtractedRefs["issue_key"])
+	require.Len(t, receivedRequests, 2)
+
+	require.Equal(t, "/v1/apps/11111111-1111-1111-1111-111111111111/executions", receivedRequests[0].Path)
+	require.Equal(t, "Bearer fsk_secret_token", receivedRequests[0].Auth)
+	require.Equal(t, "wf:r-live-1:1:issue_refund", receivedRequests[0].IdempotencyKey)
+	require.Equal(t, map[string]any{
+		"end_user_ref": "cust-42",
+		"auth_type":    "oauth",
+	}, receivedRequests[0].Body["selector"])
+	require.Equal(t, map[string]any{"max_pages": float64(2)}, receivedRequests[0].Body["pagination"])
+
+	require.Equal(t, "wf:r-live-1:1:issue_refund:1", receivedRequests[1].IdempotencyKey)
+	require.Equal(t, []any{"jira_projects", "jira"}, receivedRequests[1].Body["targets"])
+	require.Equal(t, map[string]any{
+		"jira": map[string]any{"end_user_ref": "cust-42"},
+	}, receivedRequests[1].Body["selectors"])
+	require.Equal(t, map[string]any{
+		"jira_projects": map[string]any{"max_pages": float64(3)},
+	}, receivedRequests[1].Body["target_pagination"])
+}
+
+func TestWorkflowRejectsReservedRefPrefixes(t *testing.T) {
+	for _, refKey := range []string{"threadify.thread_key", "Threadify.internal", "linkedThread:parent", "linkedthread:child"} {
+		t.Run(refKey, func(t *testing.T) {
+			wf, err := Compile(`
+const { workflow } = require("@threadify/workflows");
+module.exports.default = workflow("reserved_ref_bad", {
+  async run(ctx) {
+    await ctx.step("s1", async () => ({ id: "123" }), {
+      refs: () => ({ "`+refKey+`": "spoofed" }),
+    });
+  },
+});
+`, DefaultLimits)
+			require.NoError(t, err)
+
+			_, err = wf.Run(context.Background(), RunInput{
+				RunID: "r-reserved",
+			}, RunDeps{})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "cannot set reserved ref")
+		})
+	}
+}
+
+

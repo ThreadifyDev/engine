@@ -10,6 +10,7 @@ import (
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
+	"github.com/threadify/engine/pkg/workflow"
 )
 
 type FlowGraphNode struct {
@@ -237,7 +238,7 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 		}
 	}
 
-	// 2. Load Input Mappings (Browser / OTel Action Mappings)
+	// 2. Load Input Mappings (Browser / OTel Action Mappings + Fused Event Mappings)
 	if s.actionMappings != nil {
 		if settings, err := s.actionMappings.Load(ctx, companyID); err == nil {
 			for _, m := range settings.Rules {
@@ -255,6 +256,64 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 				})
 				addNode(FlowGraphNode{ID: stID, Kind: "step", Label: m.Step, Contract: m.Contract})
 				addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "maps_to", Contract: m.Contract})
+			}
+		}
+	}
+	if s.fusedSvc != nil && s.fusedSvc.store != nil {
+		if fusedMappings, err := s.fusedSvc.store.ListAllEventMappingsByCompany(ctx, companyID); err == nil {
+			for _, m := range fusedMappings {
+				if !m.Enabled || !scope.AllowsTeam(m.TeamID) {
+					continue
+				}
+				if contractFilter != "" && m.ContractName != contractFilter {
+					continue
+				}
+				label := "fused:" + m.ServiceSlug + "." + m.EventName
+				inID := "input:fused:" + m.TeamID + ":" + m.Name
+				addNode(FlowGraphNode{
+					ID:       inID,
+					Kind:     "input",
+					Label:    label,
+					Contract: m.ContractName,
+					Metadata: map[string]any{
+						"source":  "fused",
+						"mapping": m.Name,
+						"service": m.ServiceSlug,
+						"event":   m.EventName,
+					},
+				})
+				if m.StepName != "" {
+					stID := stepNodeID(m.ContractName, m.StepName)
+					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: m.StepName, Contract: m.ContractName})
+					addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "fused_webhook", Contract: m.ContractName})
+				}
+			}
+		}
+		if s.fusedSvc.webhookSvc != nil && contractFilter == "" {
+			if whList, err := s.fusedSvc.webhookSvc.ListAllByCompany(ctx, companyID); err == nil {
+				for _, wh := range whList {
+					if !wh.Enabled || !scope.AllowsTeam(wh.TeamID) {
+						continue
+					}
+					if !includeDrafts && (wh.LiveVersion == nil || *wh.LiveVersion <= 0) {
+						continue
+					}
+					inID := "input:webhook:" + wh.Name
+					addNode(FlowGraphNode{
+						ID:    inID,
+						Kind:  "input",
+						Label: "webhook:" + wh.Name,
+						Metadata: map[string]any{
+							"source": "threadify_webhooks",
+							"events": wh.Events,
+						},
+					})
+					for _, st := range wh.DeclaredSteps {
+						stID := stepNodeID("", st)
+						addNode(FlowGraphNode{ID: stID, Kind: "step", Label: st})
+						addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "webhook"})
+					}
+				}
 			}
 		}
 	}
@@ -292,19 +351,46 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 
 		var declaredSteps []string
 		_ = json.Unmarshal(rec.Version.DeclaredStepsJSON, &declaredSteps)
+		fusedOps := workflow.ExtractDeclaredFusedOps(rec.Version.CompiledJS)
+		if len(fusedOps) == 0 && rec.Version.SourceTS != "" {
+			fusedOps = workflow.ExtractDeclaredFusedOps(rec.Version.SourceTS)
+		}
+
+		wfMeta := map[string]any{
+			"description":   rec.Workflow.Description,
+			"declaredSteps": declaredSteps,
+		}
+		if len(fusedOps) > 0 {
+			wfMeta["fusedOperations"] = fusedOps
+		}
 
 		wfNodeID := "workflow:" + rec.Workflow.Name
 		addNode(FlowGraphNode{
-			ID:      wfNodeID,
-			Kind:    "workflow",
-			Label:   rec.Workflow.Name,
-			Status:  rec.Version.Status,
-			Version: rec.Version.Version,
-			Metadata: map[string]any{
-				"description":   rec.Workflow.Description,
-				"declaredSteps": declaredSteps,
-			},
+			ID:       wfNodeID,
+			Kind:     "workflow",
+			Label:    rec.Workflow.Name,
+			Status:   rec.Version.Status,
+			Version:  rec.Version.Version,
+			Metadata: wfMeta,
 		})
+
+		for _, opName := range fusedOps {
+			opNodeID := "fused:" + opName
+			addNode(FlowGraphNode{
+				ID:    opNodeID,
+				Kind:  "fused_operation",
+				Label: "fused:" + opName,
+				Metadata: map[string]any{
+					"operation": opName,
+				},
+			})
+			addEdge(FlowGraphEdge{
+				From:  wfNodeID,
+				To:    opNodeID,
+				Kind:  "calls_fused",
+				Label: "ctx.fused",
+			})
+		}
 
 		// Workflow -> Declared Steps written back onto the thread ledger.
 		for _, ds := range declaredSteps {

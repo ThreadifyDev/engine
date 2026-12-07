@@ -1446,6 +1446,131 @@ END $$;
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		PRIMARY KEY (run_id, seq)
 	);
+
+	CREATE TABLE IF NOT EXISTS fused_connections (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+		engine_url TEXT NOT NULL,
+		grpc_url TEXT NOT NULL DEFAULT '',
+		app_family_id VARCHAR(255) NOT NULL DEFAULT '',
+		app_name VARCHAR(255) NOT NULL DEFAULT '',
+		active_version_id VARCHAR(255) NOT NULL DEFAULT '',
+		active_version_label VARCHAR(255) NOT NULL DEFAULT '',
+		execution_token_ciphertext TEXT NOT NULL DEFAULT '',
+		execution_token_preview VARCHAR(64) NOT NULL DEFAULT '',
+		oauth_client_id TEXT NOT NULL DEFAULT '',
+		oauth_client_secret_ciphertext TEXT NOT NULL DEFAULT '',
+		oauth_access_token_ciphertext TEXT NOT NULL DEFAULT '',
+		oauth_refresh_token_ciphertext TEXT NOT NULL DEFAULT '',
+		oauth_token_expires_at TIMESTAMPTZ,
+		webhook_secret_ciphertext TEXT NOT NULL DEFAULT '',
+		webhooks_enabled BOOLEAN NOT NULL DEFAULT false,
+		cached_openapi_json JSONB,
+		cached_webhooks_json JSONB,
+		last_health_status VARCHAR(32) NOT NULL DEFAULT '',
+		last_health_error TEXT NOT NULL DEFAULT '',
+		last_health_checked_at TIMESTAMPTZ,
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		updated_by VARCHAR(255) NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(company_id, team_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_fused_connections_company ON fused_connections(company_id);
+
+	CREATE TABLE IF NOT EXISTS fused_oauth_sessions (
+		state VARCHAR(128) PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+		user_id VARCHAR(255) NOT NULL,
+		engine_url TEXT NOT NULL,
+		client_id TEXT NOT NULL,
+		client_secret_ciphertext TEXT NOT NULL DEFAULT '',
+		redirect_uri TEXT NOT NULL,
+		code_verifier_ciphertext TEXT NOT NULL,
+		expires_at TIMESTAMPTZ NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	);
+	CREATE INDEX IF NOT EXISTS idx_fused_oauth_sessions_expires ON fused_oauth_sessions(expires_at);
+
+	CREATE TABLE IF NOT EXISTS fused_event_mappings (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+		name VARCHAR(255) NOT NULL,
+		service_slug VARCHAR(255) NOT NULL,
+		event_name VARCHAR(255) NOT NULL,
+		contract_name VARCHAR(255) NOT NULL DEFAULT '',
+		step_name VARCHAR(255) NOT NULL DEFAULT '',
+		thread_ref_key VARCHAR(255) NOT NULL DEFAULT '',
+		thread_key_path TEXT NOT NULL DEFAULT '',
+		ref_mappings JSONB NOT NULL DEFAULT '{}'::jsonb,
+		context_mappings JSONB NOT NULL DEFAULT '{}'::jsonb,
+		status VARCHAR(32) NOT NULL DEFAULT 'success',
+		enabled BOOLEAN NOT NULL DEFAULT true,
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		updated_by VARCHAR(255) NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(company_id, team_id, name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_fused_event_mappings_lookup ON fused_event_mappings(company_id, team_id, service_slug, event_name);
+
+	CREATE TABLE IF NOT EXISTS fused_webhook_deliveries (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+		delivery_id VARCHAR(512) NOT NULL,
+		service_slug VARCHAR(255) NOT NULL DEFAULT '',
+		event_name VARCHAR(255) NOT NULL DEFAULT '',
+		source VARCHAR(32) NOT NULL DEFAULT 'http',
+		matched_mappings INT NOT NULL DEFAULT 0,
+		thread_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+		received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(company_id, team_id, delivery_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_fused_webhook_deliveries_team_received ON fused_webhook_deliveries(company_id, team_id, received_at DESC);
+
+	ALTER TABLE fused_connections ADD COLUMN IF NOT EXISTS cached_webhooks_json JSONB;
+	ALTER TABLE fused_event_mappings ADD COLUMN IF NOT EXISTS thread_ref_key VARCHAR(255) NOT NULL DEFAULT '';
+
+	CREATE TABLE IF NOT EXISTS webhook_handlers (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+		name VARCHAR(255) NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		enabled BOOLEAN NOT NULL DEFAULT true,
+		latest_version INT NOT NULL DEFAULT 0,
+		live_version INT,
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		updated_by VARCHAR(255) NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(company_id, name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_webhook_handlers_company_team ON webhook_handlers(company_id, team_id);
+
+	CREATE TABLE IF NOT EXISTS webhook_handler_versions (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		handler_id UUID NOT NULL REFERENCES webhook_handlers(id) ON DELETE CASCADE,
+		version INT NOT NULL,
+		status VARCHAR(32) NOT NULL DEFAULT 'draft',
+		events JSONB NOT NULL DEFAULT '[]'::jsonb,
+		declared_steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+		source_ts TEXT NOT NULL DEFAULT '',
+		compiled_js TEXT NOT NULL,
+		content_hash VARCHAR(128) NOT NULL DEFAULT '',
+		origin VARCHAR(64) NOT NULL DEFAULT 'cli',
+		git_commit VARCHAR(128),
+		created_by VARCHAR(255) NOT NULL DEFAULT '',
+		published_by VARCHAR(255),
+		published_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE(handler_id, version)
+	);
+	CREATE INDEX IF NOT EXISTS idx_webhook_handler_versions_handler ON webhook_handler_versions(handler_id, version DESC);
 	`
 	if _, err = conn.Exec(ctx, schema+shareddb.ProfileViewSchema); err != nil {
 		return err

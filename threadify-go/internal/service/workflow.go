@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -172,6 +173,7 @@ type WorkflowService struct {
 	ledger         WorkflowLedger
 	contracts      domain.ContractRepository
 	actionMappings actionmapping.Store
+	fusedSvc       *FusedService
 	planSvc        domain.PlanService
 	pool           *workerpool.Pool
 	cfg            config.WorkflowsConfig
@@ -234,6 +236,12 @@ func NewWorkflowService(
 func (s *WorkflowService) SetActionMappings(store actionmapping.Store) {
 	if s != nil {
 		s.actionMappings = store
+	}
+}
+
+func (s *WorkflowService) SetFusedService(fusedSvc *FusedService) {
+	if s != nil {
+		s.fusedSvc = fusedSvc
 	}
 }
 
@@ -322,26 +330,30 @@ type TransitionWorkflowStatusRequest struct {
 }
 
 type TestWorkflowRequest struct {
-	Compiled    string                               `json:"compiled"`
-	Source      string                               `json:"source,omitempty"`
-	ThreadID    string                               `json:"threadId,omitempty"`
-	Input       map[string]any                       `json:"input,omitempty"`
-	Rulebook    string                               `json:"rulebook,omitempty"`
-	Rule        string                               `json:"rule,omitempty"`
-	TriggerType string                               `json:"triggerType,omitempty"`
-	StepName    string                               `json:"stepName,omitempty"`
-	MockHTTP    map[string]workflow.MockHTTPResponse `json:"mockHttp,omitempty"`
-	LiveHTTP    bool                                 `json:"liveHttp,omitempty"`
+	Compiled    string                                `json:"compiled"`
+	Source      string                                `json:"source,omitempty"`
+	ThreadID    string                                `json:"threadId,omitempty"`
+	Input       map[string]any                        `json:"input,omitempty"`
+	Rulebook    string                                `json:"rulebook,omitempty"`
+	Rule        string                                `json:"rule,omitempty"`
+	TriggerType string                                `json:"triggerType,omitempty"`
+	StepName    string                                `json:"stepName,omitempty"`
+	MockHTTP    map[string]workflow.MockHTTPResponse  `json:"mockHttp,omitempty"`
+	LiveHTTP    bool                                  `json:"liveHttp,omitempty"`
+	MockFused   map[string]workflow.MockFusedResponse `json:"mockFused,omitempty"`
+	LiveFused   bool                                  `json:"liveFused,omitempty"`
 }
 
 type TestWorkflowResponse struct {
-	Workflow      string                    `json:"workflow"`
-	DeclaredSteps []string                  `json:"declaredSteps"`
-	Steps         []workflow.StepRecord     `json:"steps"`
-	HTTPCalls     []workflow.HTTPCallRecord `json:"httpCalls"`
-	ExtractedRefs map[string]string         `json:"extractedRefs,omitempty"`
-	DurationMs    int64                     `json:"durationMs"`
-	Error         string                    `json:"error,omitempty"`
+	Workflow         string                     `json:"workflow"`
+	DeclaredSteps    []string                   `json:"declaredSteps"`
+	DeclaredFusedOps []string                   `json:"declaredFusedOps,omitempty"`
+	Steps            []workflow.StepRecord      `json:"steps"`
+	HTTPCalls        []workflow.HTTPCallRecord  `json:"httpCalls"`
+	FusedCalls       []workflow.FusedCallRecord `json:"fusedCalls"`
+	ExtractedRefs    map[string]string          `json:"extractedRefs,omitempty"`
+	DurationMs       int64                      `json:"durationMs"`
+	Error            string                     `json:"error,omitempty"`
 }
 
 // --- Management APIs ---
@@ -754,18 +766,23 @@ func (s *WorkflowService) TestWorkflow(ctx context.Context, companyID string, re
 		DryRun:     true,
 		LiveHTTP:   req.LiveHTTP,
 		MockHTTP:   req.MockHTTP,
+		LiveFused:  req.LiveFused,
+		MockFused:  req.MockFused,
 		HTTPConfig: s.httpConfig(team),
 	}, workflow.RunDeps{
-		Secret: s.secretResolver(team),
+		Secret:       s.secretResolver(team),
+		ResolveFused: s.fusedResolver(companyID, team),
 	})
 
 	resp := TestWorkflowResponse{
-		Workflow:      wf.Name,
-		DeclaredSteps: wf.DeclaredSteps,
+		Workflow:         wf.Name,
+		DeclaredSteps:    wf.DeclaredSteps,
+		DeclaredFusedOps: wf.DeclaredFusedOps,
 	}
 	if res != nil {
 		resp.Steps = res.Steps
 		resp.HTTPCalls = res.HTTPCalls
+		resp.FusedCalls = res.FusedCalls
 		resp.ExtractedRefs = res.ExtractedRefs
 		resp.DurationMs = res.DurationMs
 	}
@@ -1127,7 +1144,8 @@ func (s *WorkflowService) runWorkflow(ctx context.Context, wf *workflow.Workflow
 	team := s.teamForRun(ctx, run)
 
 	deps := workflow.RunDeps{
-		Secret: s.secretResolver(team),
+		Secret:       s.secretResolver(team),
+		ResolveFused: s.fusedResolver(run.CompanyID, team),
 		LoadStep: func(stepCtx context.Context, seq int, stepName, idempKey string) (bool, json.RawMessage, error) {
 			if run.FirstStart {
 				return false, nil, nil
@@ -1475,6 +1493,39 @@ func (s *WorkflowService) httpConfig(team workflowTeam) workflow.HTTPConfig {
 			AllowedHosts:         hosts,
 			AllowPrivateNetworks: s.cfg.HTTP.AllowPrivateNetworks,
 		},
+	}
+}
+
+func (s *WorkflowService) fusedResolver(companyID string, team workflowTeam) func(context.Context) (workflow.FusedTargetConfig, error) {
+	return func(ctx context.Context) (workflow.FusedTargetConfig, error) {
+		if s.fusedSvc == nil {
+			return workflow.FusedTargetConfig{}, errors.New("Fused connector service is not configured")
+		}
+		teamID := team.ID
+		if teamID == "-" {
+			teamID = ""
+		}
+		creds, err := s.fusedSvc.ResolveRuntimeCredentials(ctx, companyID, teamID)
+		if err != nil {
+			return workflow.FusedTargetConfig{}, err
+		}
+		var allowed []string
+		if parsed, pErr := url.Parse(creds.EngineURL); pErr == nil && parsed.Hostname() != "" {
+			// Explicitly allowlist the admin-configured Fused Engine host while enforcing
+			// DNS-rebinding and cloud-metadata SSRF protections via EgressPolicy.
+			allowed = []string{parsed.Hostname()}
+		}
+		return workflow.FusedTargetConfig{
+			EngineURL:       creds.EngineURL,
+			ActiveVersionID: creds.ActiveVersionID,
+			ExecutionToken:  creds.ExecutionToken,
+			HTTPConfig: workflow.HTTPConfig{
+				Egress: &workflow.EgressPolicy{
+					AllowedHosts:         allowed,
+					AllowPrivateNetworks: s.cfg.HTTP.AllowPrivateNetworks,
+				},
+			},
+		}, nil
 	}
 }
 

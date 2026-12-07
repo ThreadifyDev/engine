@@ -5,13 +5,26 @@ import (
 	"strings"
 )
 
-var reStepCall = regexp.MustCompile(`\.step\s*(?:<[^>{}()]*>)?\s*\(\s*["']([^"']+)["']`)
+var (
+	reStepCall  = regexp.MustCompile(`\.step\s*(?:<[^>{}()]*>)?\s*\(\s*["']([^"']+)["']`)
+	reFusedCall = regexp.MustCompile(`\.fused\s*(?:<[^>{}()]*>)?\s*\(\s*["']([^"']+)["']`)
+)
 
 // ExtractDeclaredSteps statically scans compiled JS (or TS source) for literal
 // `ctx.step("...", ...)` calls and returns unique step names in order of appearance.
 func ExtractDeclaredSteps(code string) []string {
+	return extractUniqueLiteralArg(code, reStepCall)
+}
+
+// ExtractDeclaredFusedOps statically scans compiled JS (or TS source) for literal
+// `ctx.fused("...", ...)` calls and returns unique operation names in order of appearance.
+func ExtractDeclaredFusedOps(code string) []string {
+	return extractUniqueLiteralArg(code, reFusedCall)
+}
+
+func extractUniqueLiteralArg(code string, re *regexp.Regexp) []string {
 	stripped := stripJSComments(code)
-	matches := reStepCall.FindAllStringSubmatch(stripped, -1)
+	matches := re.FindAllStringSubmatch(stripped, -1)
 	seen := make(map[string]bool, len(matches))
 	out := make([]string, 0, len(matches))
 	for _, m := range matches {

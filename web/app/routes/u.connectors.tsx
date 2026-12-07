@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '~/lib/api';
 import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
 import WorkspacePage from '~/components/WorkspacePage';
 import { TabBar } from '~/components/TabBar';
 import { TraceIngestionTab } from '~/components/settings/TraceIngestionTab';
+import { ConnectorProvidersTab } from '~/components/settings/ConnectorProvidersTab';
+import { WebhookHandlersTab } from '~/components/settings/WebhookHandlersTab';
 import { BrowserActionMappings } from '~/components/contracts/BrowserActionMappings';
 import { rulebookSteps } from '~/components/contracts/rulebook';
 import { usePermissions } from '~/components/SessionProvider';
 
-const tabs = ['opentelemetry', 'browser'] as const;
+const tabs = ['opentelemetry', 'browser', 'providers', 'webhooks'] as const;
 type ConnectorTab = typeof tabs[number];
 
 /** Browser actions map onto the steps of one rulebook version. */
@@ -51,14 +53,20 @@ function BrowserConnector() {
 /** Connectors: how steps get into Threadify from outside your code. */
 export default function Connectors() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { can, loading: permsLoading } = usePermissions();
   const canOTel = can('ingestion_rules.read');
   const canBrowser = can('action_mappings.read');
+  const canProviders = can('fused_connector.read');
+  const canWebhooks = can('fused_connector.read') || can('contract.read.*');
   const visibleTabs = [
     ...(canOTel ? [{ value: 'opentelemetry' as const, label: 'OpenTelemetry' }] : []),
     ...(canBrowser ? [{ value: 'browser' as const, label: 'Browser' }] : []),
+    ...(canProviders ? [{ value: 'providers' as const, label: 'Providers' }] : []),
+    ...(canWebhooks ? [{ value: 'webhooks' as const, label: 'Webhooks' }] : []),
   ];
+  const hasOAuthReturn = Boolean((searchParams.get('code') || searchParams.get('error')) && searchParams.get('state'));
   const requested = searchParams.get('tab');
   const active: ConnectorTab | null =
     visibleTabs.find(t => t.value === requested)?.value ?? visibleTabs[0]?.value ?? null;
@@ -66,6 +74,18 @@ export default function Connectors() {
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');
   }, [navigate]);
+
+  // Preserve bookmarks and OAuth callbacks aimed at `/u/connectors?tab=fused` or `/u/connectors?code=...&state=...`.
+  useEffect(() => {
+    if (hasOAuthReturn) {
+      navigate(`/u/connectors/providers/fused${location.search}`, { replace: true });
+      return;
+    }
+    if (requested === 'fused') {
+      const team = searchParams.get('team');
+      navigate(`/u/connectors/providers/fused${team ? `?team=${encodeURIComponent(team)}` : ''}`, { replace: true });
+    }
+  }, [hasOAuthReturn, location.search, navigate, requested, searchParams]);
 
   return (
     <WorkspacePage eyebrow="Workspace / Connectors" title="Connectors"
@@ -83,6 +103,8 @@ export default function Connectors() {
           <div id="connectors-panel" role="tabpanel" aria-label="Connectors content">
             {active === 'opentelemetry' && <TraceIngestionTab />}
             {active === 'browser' && <BrowserConnector />}
+            {active === 'providers' && <ConnectorProvidersTab />}
+            {active === 'webhooks' && <WebhookHandlersTab />}
           </div>
         </>
       )}
