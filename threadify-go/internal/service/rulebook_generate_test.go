@@ -183,10 +183,16 @@ func TestGenerateDraftWritesRulesEveryRightPathObeys(t *testing.T) {
 	require.NotContains(t, draft.Source, "atThreadEnd")
 	require.NotContains(t, draft.Source, `thread.status !== "completed"`)
 
-	// Timing shows up as a SOON suggestion, not as code.
-	require.NotEmpty(t, draft.Suggestions)
-	require.True(t, draft.Suggestions[0].Soon)
-	require.Contains(t, draft.Suggestions[0].Text, "within 10m")
+	// Timing rules are now emitted as real `after: { step, wait }` rules for
+	// unconditional step pairs, and NOT emitted for optional branches like manual_review.
+	require.True(t, names["take_payment within 10m of create_order"])
+	require.True(t, names["issue_refund within 20m of take_payment"])
+	require.True(t, names["send_receipt within 10m of issue_refund"])
+	require.False(t, names["manual_review within 10m of take_payment"])
+	require.Contains(t, draft.Source, `after: { step: "create_order", wait: "10m" }`)
+	require.Contains(t, draft.Source, `after: { step: "take_payment", wait: "20m" }`)
+	require.Contains(t, draft.Source, `after: { step: "issue_refund", wait: "10m" }`)
+	require.Empty(t, draft.Suggestions)
 
 	// The draft passes every right thread and flags the others.
 	require.NotNil(t, draft.Backtest)
@@ -249,4 +255,30 @@ module.exports = rulebook("refunds", [
 	main := pathByFirstThread(t, paths, "main", threads)
 	require.Equal(t, 0, *main.BreaksLive)
 	require.Equal(t, PathScoreRight, main.Score)
+}
+
+func TestGenerateDraftTimingRuleExceedingSevenDaysFallsBackToSuggestion(t *testing.T) {
+	base := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	var threads []postgres.BacktestThreadData
+	for i := 0; i < 20; i++ {
+		start := base.Add(time.Duration(i) * time.Hour)
+		threads = append(threads, postgres.BacktestThreadData{
+			Thread: &domain.Thread{ID: fmt.Sprintf("slow-%02d", i), ContractName: "onboarding", Status: domain.ThreadStatusCompleted},
+			Steps: []rulebook.Step{
+				{Name: "sign_up", Status: "success", At: start.Format(time.RFC3339Nano)},
+				{Name: "first_invoice", Status: "success", At: start.Add(10 * 24 * time.Hour).Format(time.RFC3339Nano)},
+			},
+		})
+	}
+	api := newGenerateAPI(threads)
+	status, raw := api.GenerateDraft(context.Background(), "co", GenerateDraftRequest{
+		Name:      "onboarding",
+		Selectors: postgres.BacktestThreadSelector{Contract: "onboarding"},
+	})
+	require.Equal(t, 200, status, "%v", raw)
+	draft := raw.(GenerateDraftResponse)
+	require.NotContains(t, draft.Source, "after:")
+	require.Len(t, draft.Suggestions, 1)
+	require.False(t, draft.Suggestions[0].Soon)
+	require.Contains(t, draft.Suggestions[0].Text, "exceeds the 7d maximum for after rules")
 }

@@ -764,7 +764,9 @@ func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, priv
 			}
 			g.rule(r.Name, r.Description, "on: "+jsString(b), "{ thread, violate }", lines)
 			rules = append(rules, r)
-			suggestions = append(suggestions, timingSuggestions(b, preds, runs)...)
+			tRules, tSuggestions := appendTimingRules(g, b, preds, runs)
+			rules = append(rules, tRules...)
+			suggestions = append(suggestions, tSuggestions...)
 		}
 
 		if len(f.occurrences) >= 5 {
@@ -991,44 +993,129 @@ func detailChecks(stepName string, occ []rulebook.Step, private map[string]bool)
 	return lines, "When " + stepName + " lands, " + andList(descs) + "."
 }
 
-// timingSuggestions reports how soon each required step came before b, for
-// when timing rules ship. They aren't written into the draft.
-func timingSuggestions(b string, preds []string, runs []*threadRun) []DraftSuggestion {
-	var out []DraftSuggestion
+// appendTimingRules emits real `after: { step, wait }` rules whenever every
+// right thread where predecessor `a` succeeded was followed by `b` within the
+// supported 100ms–7d window, and emits a suggestion if the observed gap exceeds 7d.
+func appendTimingRules(g *codeGen, b string, preds []string, runs []*threadRun) ([]DraftRule, []DraftSuggestion) {
+	var outRules []DraftRule
+	var outSuggestions []DraftSuggestion
 	for _, a := range preds {
 		var longest time.Duration
-		samples := 0
+		aSuccessThreads := 0
+		allFollowed := true
+		allBSucceeded := true
 		for _, r := range runs {
-			var aAt, bAt time.Time
-			for _, st := range r.data.Steps {
-				t, err := time.Parse(time.RFC3339Nano, st.At)
-				if err != nil {
+			hasASuccess := false
+			for i, st := range r.data.Steps {
+				if st.Name != a || !strings.EqualFold(st.Status, "success") {
 					continue
 				}
-				if st.Name == b {
-					bAt = t
+				aAt, err := time.Parse(time.RFC3339Nano, st.At)
+				if err != nil {
+					allFollowed = false
 					break
 				}
-				if st.Name == a {
-					aAt = t
+				hasASuccess = true
+				foundB := false
+				for _, later := range r.data.Steps[i+1:] {
+					if later.Name != b {
+						continue
+					}
+					bAt, err := time.Parse(time.RFC3339Nano, later.At)
+					if err != nil || bAt.Before(aAt) {
+						continue
+					}
+					foundB = true
+					if gap := bAt.Sub(aAt); gap > longest {
+						longest = gap
+					}
+					if !strings.EqualFold(later.Status, "success") && !strings.EqualFold(later.Status, "completed") {
+						allBSucceeded = false
+					}
+					break
+				}
+				if !foundB {
+					allFollowed = false
+					break
 				}
 			}
-			if aAt.IsZero() || bAt.IsZero() {
-				continue
+			if hasASuccess {
+				aSuccessThreads++
 			}
-			if gap := bAt.Sub(aAt); gap > longest {
-				longest = gap
-			}
-			samples++
 		}
-		if samples >= 5 && longest > 0 {
-			out = append(out, DraftSuggestion{
-				Text: fmt.Sprintf("%s came within %s of %s in every right thread. Timing rules can't check this yet.", b, roundUp(longest), a),
-				Soon: true,
+		if aSuccessThreads < 5 || !allFollowed || longest <= 0 {
+			continue
+		}
+		waitStr, ok := formatAfterWait(longest)
+		if !ok {
+			outSuggestions = append(outSuggestions, DraftSuggestion{
+				Text: fmt.Sprintf("%s came within %s of %s in all %s (exceeds the 7d maximum for after rules).", b, roundUp(longest), a, plural(aSuccessThreads, "right thread", "right threads")),
+				Soon: false,
 			})
+			continue
 		}
+		checkFn := "thread.has"
+		verb := "land"
+		descVerb := "lands"
+		if allBSucceeded {
+			checkFn = "thread.succeeded"
+			verb = "succeed"
+			descVerb = "succeeds"
+		}
+		ruleName := fmt.Sprintf("%s within %s of %s", b, waitStr, a)
+		desc := fmt.Sprintf("%s %s within %s of %s.", b, descVerb, waitStr, a)
+		trigger := fmt.Sprintf("after: { step: %s, wait: %s }", jsString(a), jsString(waitStr))
+		g.rule(ruleName, desc, trigger, "{ thread, violate }", []string{
+			fmt.Sprintf("if (!%s(%s)) {", checkFn, jsString(b)),
+			fmt.Sprintf("  violate(%s);", jsString(fmt.Sprintf("%s did not %s within %s of %s", b, verb, waitStr, a))),
+			"}",
+		})
+		outRules = append(outRules, DraftRule{
+			Name:        ruleName,
+			Description: desc,
+			Kind:        "timing",
+			Step:        b,
+			Trigger:     "after",
+			Evidence:    fmt.Sprintf("True in all %s with %s (max observed %s)", plural(aSuccessThreads, "right thread", "right threads"), a, roundUp(longest)),
+		})
 	}
-	return out
+	return outRules, outSuggestions
+}
+
+// formatAfterWait rounds an observed gap up into a valid `@threadify/rules`
+// `after` duration (100ms–7d). Returns ok=false when the rounded duration exceeds 7d.
+func formatAfterWait(d time.Duration) (string, bool) {
+	if d <= 0 {
+		return "", false
+	}
+	if d < 100*time.Millisecond {
+		return "100ms", true
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", int(math.Ceil(float64(d)/float64(time.Millisecond)))), true
+	}
+	if d <= time.Minute {
+		secs := int(math.Ceil(d.Seconds()))
+		if secs == 60 {
+			return "1m", true
+		}
+		return fmt.Sprintf("%ds", secs), true
+	}
+	if d <= time.Hour {
+		mins := int(math.Ceil(d.Minutes()))
+		if mins == 60 {
+			return "1h", true
+		}
+		return fmt.Sprintf("%dm", mins), true
+	}
+	if d <= 48*time.Hour {
+		return fmt.Sprintf("%dh", int(math.Ceil(d.Hours()))), true
+	}
+	days := int(math.Ceil(d.Hours() / 24))
+	if days > 7 {
+		return "", false
+	}
+	return fmt.Sprintf("%dd", days), true
 }
 
 func roundUp(d time.Duration) string {
