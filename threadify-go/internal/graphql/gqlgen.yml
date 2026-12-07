@@ -35,6 +35,12 @@ models:
         resolver: true
       profileTypes:
         resolver: true
+  Thread:
+    fields:
+      viewerCanInvite:
+        resolver: true
+      viewerCanWrite:
+        resolver: true
   EntityProfile:
     fields:
       computedMetrics:

@@ -154,13 +154,13 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 		}
 		callerTeamID := sharedauth.CallerTeamID(ctx)
 		var (
-			userDTO                                 mgmtdto.User
-			compName                                string
-			compIndustry, compSize, compUseCase     *string
-			compRetention                           int
-			tmID, tmName, tmSlug                    *string
-			tmDefault                               *bool
-			lastLoginAt                             *time.Time
+			userDTO                             mgmtdto.User
+			compName                            string
+			compIndustry, compSize, compUseCase *string
+			compRetention                       int
+			tmID, tmName, tmSlug                *string
+			tmDefault                           *bool
+			lastLoginAt                         *time.Time
 		)
 		qErr := s.inf.db.Pool.QueryRow(ctx, `
 			SELECT u.id, u.email, u.full_name, u.job_role,

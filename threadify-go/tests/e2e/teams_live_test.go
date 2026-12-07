@@ -193,12 +193,11 @@ func TestTeamsPhase1LiveEngine(t *testing.T) {
 	require.True(t, slugs["payments"], "expected payments team on thread, got %v", slugs)
 	require.True(t, slugs["support"], "expected support team on thread, got %v", slugs)
 
-	// Verify hand-patched nil guard on Query.can works when context arg is omitted!
-	canCode, canOut := doJSON(http.MethodPost, "/graphql", adminKey, map[string]any{
-		"query":     `query($id: ID!) { can(threadId: $id, action: "ship") { threadId allowed status } }`,
-		"variables": map[string]any{"id": threadID},
+	// Verify the hand-patched nil guard on optional JSON args (Query.threads refs) when the arg is omitted.
+	threadsCode, threadsOut := doJSON(http.MethodPost, "/graphql", adminKey, map[string]any{
+		"query": `query { threads(limit: 1) { totalCount } }`,
 	})
-	require.Equal(t, http.StatusOK, canCode, canOut)
+	require.Equal(t, http.StatusOK, threadsCode, threadsOut)
 	// No panic / HTTP 500!
 
 	// 8. Delete Support team -> moves support-svc to Core (default), keeps thread_teams row intact as deleted.

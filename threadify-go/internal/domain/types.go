@@ -127,7 +127,6 @@ type PermissionCheckResult struct {
 
 // ValidateStepParams contains all parameters for step validation and update
 type ValidateStepParams struct {
-	FreshRequiredSteps     []string
 	InvocationID           string
 	RawContext             string
 	ThreadID               string

@@ -21,12 +21,12 @@ type deferredWaitService struct {
 	releaseOnRecord bool
 }
 
-func (s *deferredWaitService) HandleWaitFor(_ context.Context, req domain.WaitRequest, _, _ string) *domain.WaitResult {
-	return &domain.WaitResult{Action: "waitFor", Status: "success", Decision: "pending", ThreadID: req.ThreadID, StepName: req.StepName}
+func (s *deferredWaitService) HandleWait(_ context.Context, req domain.WaitRequest, _, _ string) *domain.WaitResult {
+	return &domain.WaitResult{Action: req.Action, Status: "success", Decision: "pending", ThreadID: req.ThreadID, StepName: req.StepName}
 }
-func (s *deferredWaitService) AwaitWaitFor(ctx context.Context, req domain.WaitRequest, _, _ string) *domain.WaitResult {
+func (s *deferredWaitService) AwaitWait(ctx context.Context, req domain.WaitRequest, _, _ string) *domain.WaitResult {
 	s.entered <- req
-	result := &domain.WaitResult{Action: "waitFor", Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID}
+	result := &domain.WaitResult{Action: req.Action, Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID}
 	select {
 	case <-ctx.Done():
 		result.Decision = "cancelled"
@@ -35,7 +35,7 @@ func (s *deferredWaitService) AwaitWaitFor(ctx context.Context, req domain.WaitR
 		}
 	case <-s.release:
 		result.Decision = "allowed"
-		if req.StepID != "" {
+		if req.Action != domain.WaitActionCan {
 			result.Decision = "passed"
 		}
 	}
@@ -80,7 +80,7 @@ func readWaitResponse(t *testing.T, conn *websocket.Conn) map[string]any {
 func TestSynchronousWaitAllowsPrerequisiteOnSameSocket(t *testing.T) {
 	_, svc, conn := deferredFixture(t)
 	svc.releaseOnRecord = true
-	require.NoError(t, conn.WriteJSON(map[string]any{"action": "waitFor", "threadId": "thread", "stepName": "charge", "invocationId": "invocation", "await": true, "requestId": "permission"}))
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "can", "threadId": "thread", "stepName": "charge", "invocationId": "invocation", "await": true, "requestId": "permission"}))
 	awaitEntered(t, svc)
 	require.NoError(t, conn.WriteJSON(map[string]any{"action": "recordThreadEvent", "threadId": "thread", "stepName": "approval", "requestId": "record"}))
 	responses := map[string]map[string]any{}
@@ -109,18 +109,18 @@ func TestSynchronousReportReturnsValidationInOriginalResponse(t *testing.T) {
 }
 func TestCancelAndDisconnectReleaseServerWaits(t *testing.T) {
 	h, svc, conn := deferredFixture(t)
-	require.NoError(t, conn.WriteJSON(map[string]any{"action": "waitFor", "threadId": "thread", "stepName": "charge", "await": true, "requestId": "permission"}))
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "can", "threadId": "thread", "stepName": "charge", "await": true, "requestId": "permission"}))
 	awaitEntered(t, svc)
 	require.NoError(t, conn.WriteJSON(map[string]any{"action": "cancelWait", "targetRequestId": "permission"}))
 	var decision any
 	for i := 0; i < 2; i++ {
 		r := readWaitResponse(t, conn)
-		if r["action"] == "waitFor" {
+		if r["action"] == "can" {
 			decision = r["decision"]
 		}
 	}
 	require.Equal(t, "cancelled", decision)
-	require.NoError(t, conn.WriteJSON(map[string]any{"action": "waitFor", "threadId": "thread", "stepName": "charge", "await": true, "requestId": "second"}))
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "waitFor", "threadId": "thread", "stepName": "funds_settled", "await": true, "requestId": "second"}))
 	awaitEntered(t, svc)
 	conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -174,4 +174,52 @@ func TestWaitDeadlineIncludesInputAccountingTime(t *testing.T) {
 	slot.finish()
 	waits.stop()
 	require.Zero(t, h.activeWaits)
+}
+
+func TestWaitActionsReachTheServiceWithTheirAction(t *testing.T) {
+	_, svc, conn := deferredFixture(t)
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "can", "threadId": "thread", "stepName": "issue_refund", "invocationId": "invocation", "context": map[string]any{"amount": 250}, "await": true, "requestId": "can"}))
+	var canReq domain.WaitRequest
+	select {
+	case canReq = <-svc.entered:
+	case <-time.After(time.Second):
+		t.Fatal("can never reached the service")
+	}
+	require.Equal(t, domain.WaitActionCan, canReq.Action)
+	require.Equal(t, float64(250), canReq.Context["amount"])
+
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "waitFor", "threadId": "thread", "stepName": "funds_settled", "await": true, "requestId": "look"}))
+	var lookReq domain.WaitRequest
+	select {
+	case lookReq = <-svc.entered:
+	case <-time.After(time.Second):
+		t.Fatal("waitFor never reached the service")
+	}
+	require.Equal(t, domain.WaitActionWaitFor, lookReq.Action)
+	require.Empty(t, lookReq.InvocationID)
+
+	close(svc.release)
+	responses := map[string]map[string]any{}
+	for i := 0; i < 2; i++ {
+		r := readWaitResponse(t, conn)
+		responses[r["requestId"].(string)] = r
+	}
+	require.Equal(t, "allowed", responses["can"]["decision"])
+	require.Equal(t, "can", responses["can"]["action"])
+	require.Equal(t, "passed", responses["look"]["decision"])
+	require.Equal(t, "waitFor", responses["look"]["action"])
+}
+
+func TestReportVerdictWaitUsesReportAction(t *testing.T) {
+	_, svc, conn := deferredFixture(t)
+	require.NoError(t, conn.WriteJSON(map[string]any{"action": "recordThreadEvent", "threadId": "thread", "stepName": "charge", "waitFor": true, "requestId": "report"}))
+	select {
+	case req := <-svc.entered:
+		require.Equal(t, domain.WaitActionReport, req.Action)
+		require.Equal(t, "event-charge", req.StepID)
+	case <-time.After(time.Second):
+		t.Fatal("report wait never reached the service")
+	}
+	close(svc.release)
+	readWaitResponse(t, conn)
 }

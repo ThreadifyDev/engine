@@ -101,6 +101,9 @@ type Thread {
   # observer or external party. Always false for service accounts, which invite
   # through the SDK.
   viewerCanInvite: Boolean!
+  # Whether the caller may record steps on this thread: it is active and the
+  # caller has thread.write access to it (the check WebSocket writes and `can` use).
+  viewerCanWrite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -152,38 +155,6 @@ type GraphNode {
   maxDuration: String
   businessContext: JSON
   parentGroup: String
-}
-
-type CanDecision {
-  threadId: ID!
-  stepName: String!
-  allowed: Boolean!
-  status: String!
-  matchedBy: String!
-  requiredSteps: [String!]!
-  satisfiedSteps: [String!]!
-  missingSteps: [String!]!
-  previousStep: String
-  reason: String!
-}
-
-type ShouldDecision {
-  threadId: ID!
-  stepName: String!
-  eligible: Boolean!
-  recommendation: String!
-  reason: String!
-}
-
-type NextPath {
-  actions: [String!]!
-  status: String!
-  reason: String!
-}
-
-type NextDecision {
-  threadId: ID!
-  paths: [NextPath!]!
 }
 
 type Transition {
@@ -270,12 +241,6 @@ type Query {
   # Get contract graph by name and version (version defaults to latest if not provided)
   contractGraph(name: String!, version: Int): ContractGraph!
 
-  # Read-only Contract eligibility. A goal is mapped only to authored actions.
-  can(threadId: ID!, action: String, goal: String, context: JSON): CanDecision!
-  # Advisory judgement on an already specified candidate action.
-  should(threadId: ID!, action: String, goal: String): ShouldDecision!
-  # All currently eligible starts, with bounded conditional paths.
-  next(threadId: ID!): NextDecision!
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
     threadId: String!

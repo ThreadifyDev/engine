@@ -259,7 +259,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.Equal(t, "success", t1Reply["status"], "%v", t1Reply)
 	t1ID := t1Reply["threadId"].(string)
 
-	waitDenied := wsSend(map[string]any{"action": "waitFor", "threadId": t1ID, "stepName": "ship_order", "invocationId": uuid.NewString(), "timeoutMs": 500})
+	waitDenied := wsSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": uuid.NewString(), "timeoutMs": 500})
 	require.Equal(t, "denied", waitDenied["decision"], "imported payments rulebook must deny ship_order before payment: %v", waitDenied)
 
 	nowISO := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -274,7 +274,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	shipInv := uuid.NewString()
 	var lastWait map[string]any
 	require.Eventually(t, func() bool {
-		lastWait = wsSend(map[string]any{"action": "waitFor", "threadId": t1ID, "stepName": "ship_order", "invocationId": shipInv, "timeoutMs": 500})
+		lastWait = wsSend(map[string]any{"action": "can", "threadId": t1ID, "stepName": "ship_order", "invocationId": shipInv, "timeoutMs": 500})
 		return lastWait["decision"] == "allowed"
 	}, 10*time.Second, 150*time.Millisecond, "ship_order should be allowed once take_payment succeeds; last reply: %v", lastWait)
 

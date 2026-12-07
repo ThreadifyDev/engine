@@ -111,7 +111,8 @@ func (h *WebSocketHandler) beginSocketWait(ctx context.Context, action string, m
 	await, _ := msg["await"].(bool)
 	reportWait, _ := msg["waitFor"].(bool)
 	cancel, _ := msg["cancel"].(bool)
-	if !(action == "waitFor" && await && !cancel || action == ActionRecordThreadEvent && reportWait) {
+	isWaitAction := action == domain.WaitActionCan || action == domain.WaitActionWaitFor
+	if !(isWaitAction && await && !cancel || action == ActionRecordThreadEvent && reportWait) {
 		return nil, nil
 	}
 	if _, ok := h.threadService.(domain.AwaitService); !ok {
@@ -134,7 +135,7 @@ func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg ma
 	var req domain.WaitRequest
 	var report *dto.RecordEventResponse
 	switch action {
-	case "waitFor":
+	case domain.WaitActionCan, domain.WaitActionWaitFor:
 		result, ok := response.(*domain.WaitResult)
 		if !ok || result.Decision != "pending" {
 			return false
@@ -142,6 +143,7 @@ func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg ma
 		if json.Unmarshal(raw, &req) != nil {
 			return false
 		}
+		req.Action = action
 	case ActionRecordThreadEvent:
 		var ok bool
 		report, ok = response.(*dto.RecordEventResponse)
@@ -156,7 +158,7 @@ func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg ma
 		if threadID == "" {
 			threadID = report.ThreadID // Key-addressed writes resolve the thread in the handler.
 		}
-		req = domain.WaitRequest{ThreadID: threadID, StepName: event.StepName, StepID: report.StepID, InvocationID: event.InvocationID, Await: true}
+		req = domain.WaitRequest{Action: domain.WaitActionReport, ThreadID: threadID, StepName: event.StepName, StepID: report.StepID, InvocationID: event.InvocationID, Await: true}
 	default:
 		return false
 	}
@@ -164,7 +166,7 @@ func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg ma
 	waiter := h.threadService.(domain.AwaitService)
 	go func() {
 		defer slot.finish()
-		result := waiter.AwaitWaitFor(slot.ctx, req, owner, company)
+		result := waiter.AwaitWait(slot.ctx, req, owner, company)
 		var final interface{} = result
 		if report != nil {
 			report.Validation = result

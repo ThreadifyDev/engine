@@ -49,7 +49,6 @@ type Resolver struct {
 	entityProfileTypeRepo sharedrepo.EntityProfileTypeRepository
 	metricsRepo           *postgres.MetricsRepository
 	planService           domain.PlanService
-	classifier            service.DecisionClassifier
 	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
 	profileCode           *service.ProfileCodeService // Code entity profiles (reads, backtest)
 	workflows             *service.WorkflowService    // Hosted workflows (reads, runs, flow graph)
@@ -70,10 +69,6 @@ func (r *Resolver) SetWorkflows(svc *service.WorkflowService, rbacLoader domain.
 	if rbacLoader != nil {
 		r.rbac = rbacLoader
 	}
-}
-
-func (r *Resolver) SetDecisionClassifier(classifier service.DecisionClassifier) {
-	r.classifier = classifier
 }
 
 func NewResolver(

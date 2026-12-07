@@ -24,7 +24,7 @@ The Deploy button prompts for the required variables; you can also manage them i
 | `THREADIFY_BROWSER_ORIGIN` | Recommended | Exact browser sign-in origin (`https://threadify-engine.vercel.app`). |
 | `POSTGRES_MAX_CONNECTIONS` | Optional | Connection pool ceiling (default: `10`). |
 | `POSTGRES_MAX_IDLE_CONNECTIONS` | Optional | Idle connection ceiling (default: `2`). |
-| `THREADIFY_WITH_AGENT` | Optional | Set `true` with `THREADIFY_AI_GATEWAY_AUTH=threadify_license` (and optional `THREADIFY_CLASSIFIER_AUTH=threadify_license`) to use Fused Registry's `/api/ai/v1` gateway with your license key. |
+| `THREADIFY_WITH_AGENT` | Optional | Set `true` with `THREADIFY_AI_GATEWAY_AUTH=threadify_license` to use Fused Registry's `/api/ai/v1` gateway with your license key. |
 
 Threadify Engine automatically binds to Vercel's injected `$PORT`.
 

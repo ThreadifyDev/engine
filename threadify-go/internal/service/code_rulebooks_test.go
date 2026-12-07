@@ -164,13 +164,37 @@ func TestEvaluateBeforeDecides(t *testing.T) {
 	thread := codeThread()
 	rb, _ := svc.ForThread(context.Background(), thread)
 
-	res, err := svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner")
+	res, err := svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner", nil)
 	require.NoError(t, err)
 	require.Equal(t, rulebook.DecisionDeny, res.Decision)
 
 	_, err = svc.EvaluateStep(context.Background(), rb, thread, &domain.RecordEventCmd{StepName: "take_payment", Status: "success"}, "owner")
 	require.NoError(t, err)
-	res, err = svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner")
+	res, err = svc.EvaluateBefore(context.Background(), rb, thread, "ship_order", "owner", nil)
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionAllow, res.Decision)
+}
+
+func TestEvaluateBeforeSeesCanContext(t *testing.T) {
+	const limits = `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("refunds", [
+  buildRule("Refunds over 200 need review", {
+    before: "issue_refund",
+    check({ step, deny }) { if (Number(step.context.amount) > 200) deny("Refund over 200 needs review"); },
+  }),
+]);`
+	contracts := &fakeContracts{latest: 2, versions: map[int]*domain.ContractVersion{2: codeVersion(t, limits)}}
+	svc := NewCodeRulebookService(contracts, memoryStepLog{}, zap.NewNop())
+	thread := codeThread()
+	rb, err := svc.ForThread(context.Background(), thread)
+	require.NoError(t, err)
+
+	res, err := svc.EvaluateBefore(context.Background(), rb, thread, "issue_refund", "owner", map[string]any{"amount": 250})
+	require.NoError(t, err)
+	require.Equal(t, rulebook.DecisionDeny, res.Decision)
+
+	res, err = svc.EvaluateBefore(context.Background(), rb, thread, "issue_refund", "owner", map[string]any{"amount": 50})
 	require.NoError(t, err)
 	require.Equal(t, rulebook.DecisionAllow, res.Decision)
 }
@@ -228,20 +252,12 @@ func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
 
 	require.Empty(t, got.TransitionsMap)
 	require.Empty(t, got.RequiredSteps)
-	require.Empty(t, got.FreshRequiredSteps)
 	require.Empty(t, got.TerminalSteps)
 	require.False(t, got.IsTerminalStep)
 	require.Zero(t, got.MaxRetries)
 	require.Len(t, got.ExistingViolations, 1)
 	require.Equal(t, ViolationRuleViolated, got.ExistingViolations[0].Type)
 	require.Equal(t, "Too much", got.ExistingViolations[0].Message)
-}
-
-func TestOpenWaitGraphAllowsAnyFirstStep(t *testing.T) {
-	g := openWaitGraph("ship_order")
-	require.Equal(t, []string{"ship_order"}, g.Graph.EntryPoints)
-	require.Empty(t, g.Transitions)
-	require.Empty(t, g.Graph.Nodes["ship_order"].DependsOn)
 }
 
 func TestCodeRulebookUploads(t *testing.T) {

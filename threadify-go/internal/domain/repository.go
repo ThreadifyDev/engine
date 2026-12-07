@@ -78,7 +78,8 @@ type WaitRepository interface {
 	Begin(ctx context.Context, req *RecordEventCmd, stepID, owner string) error
 	Complete(ctx context.Context, result WaitResult, clearBarrier bool) error
 	Result(ctx context.Context, threadID, stepID string) (*WaitResult, error)
-	Claim(ctx context.Context, req WaitRequest, owner string, graph *ContractGraph) (*WaitResult, error)
+	Latest(ctx context.Context, threadID, stepName string) (*WaitResult, error)
+	Claim(ctx context.Context, req WaitRequest, owner string) (*WaitResult, error)
 	Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error)
 }
 

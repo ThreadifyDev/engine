@@ -16,7 +16,7 @@ command arguments.
 ## Code rulebooks (`@threadify/rules`)
 
 ```sh
-threadify rule setup                                  # Download .threadify/rules.d.ts
+threadify rule setup                                  # Download .threadify/rules.d.ts & rulebook-workflows.d.ts
 threadify rule pull [name] [--version N]              # Pull rulebooks into threadify/rulebooks/
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on new-violations>0
 threadify rule diff threadify/rulebooks/refunds.rulebook.ts
@@ -24,6 +24,31 @@ threadify rule sync threadify/rulebooks/refunds.rulebook.ts            # Uploads
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --team payments # Admins: assign new rulebook to a team slug
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --publish  # Promotes Live
 threadify rule sync threadify/rulebooks --y                              # Syncs every changed rulebook in the folder
+```
+
+## Hosted workflows (`@threadify/workflows`)
+
+```sh
+threadify workflow init refund_notify                 # Scaffold threadify/workflows/refund_notify.workflow.ts & install types
+threadify workflow pull [name] [--version N]          # Pull workflows into threadify/workflows/
+threadify workflow test threadify/workflows/refund_notify.workflow.ts [--payload JSON] [--mock-fused mocks.json]
+threadify workflow diff threadify/workflows/refund_notify.workflow.ts [--against N]
+threadify workflow sync threadify/workflows/refund_notify.workflow.ts [--team <slug>] [--publish]
+threadify workflow publish refund_notify --version 1
+threadify workflow runs [name] [--thread-id ID] [--status STATUS]
+threadify workflow graph [--contract <name>] [--include-drafts]
+```
+
+## Inbound webhooks (`@threadify/webhooks`)
+
+```sh
+threadify webhook init stripe-charges                 # Scaffold threadify/webhooks/stripe-charges.webhook.ts & webhook-events.d.ts
+threadify webhook pull [name] [--version N]           # Pull webhook handlers into threadify/webhooks/
+threadify webhook test threadify/webhooks/stripe-charges.webhook.ts --event stripe.charge.disputed --payload '{"id":"ch_1"}'
+threadify webhook diff threadify/webhooks/stripe-charges.webhook.ts [--against N]
+threadify webhook sync threadify/webhooks/stripe-charges.webhook.ts [--team <slug>] [--publish]
+threadify webhook publish stripe-charges --version 1
+threadify webhook list [--team <slug>]
 ```
 
 ## Code entity profiles (`@threadify/profiles`)

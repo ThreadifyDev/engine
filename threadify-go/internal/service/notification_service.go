@@ -1047,7 +1047,6 @@ func buildValidateStepParams(
 ) domain.ValidateStepParams {
 	maxRetries := 0
 	transitionsMap := make(map[string][]string)
-	freshSteps := []string{}
 	requiredSteps := []string{}
 	terminalSteps := []string{}
 	allowMultipleTerminals := false
@@ -1061,7 +1060,6 @@ func buildValidateStepParams(
 		}
 		if node, ok := graph.Graph.Nodes[stepName]; ok {
 			requiredSteps = slices.Clone(node.DependsOn)
-			freshSteps = slices.Clone(node.FreshDependsOn)
 		}
 		terminalSteps = graph.Graph.TerminalSteps
 		if graph.Validation != nil {
@@ -1081,7 +1079,6 @@ func buildValidateStepParams(
 		MaxRetries:             maxRetries,
 		TransitionsMap:         transitionsMap,
 		RequiredSteps:          requiredSteps,
-		FreshRequiredSteps:     freshSteps,
 		TerminalSteps:          terminalSteps,
 		AllowMultipleTerminals: allowMultipleTerminals,
 		Actor:                  ownerID,
@@ -1334,7 +1331,7 @@ func (s *NotificationService) finishWait(ctx context.Context, req *domain.Record
 	if s.waitRepo == nil {
 		return
 	}
-	err := s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepName: req.StepName, StepID: stepID, InvocationID: req.InvocationID, Decision: decision, Message: message, Violations: violations}, clear)
+	err := s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepName: req.StepName, StepID: stepID, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: decision, Message: message, Violations: violations}, clear)
 	if err != nil {
 		s.logger.Error("failed to publish invocation validation result", zap.Error(err), zap.String("step_id", stepID))
 	}

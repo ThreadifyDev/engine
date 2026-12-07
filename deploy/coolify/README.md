@@ -16,7 +16,7 @@ Coolify is self-hosted, so deployments start from your own Coolify dashboard usi
    - `THREADIFY_LICENSE_KEY`: Your Threadify license key.
    - *(Optional)* `THREADIFY_SIGNING_MASTER_KEY`: Encrypts auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in PostgreSQL (`openssl rand -hex 32`).
    - *(Optional)* `THREADIFY_ENGINE_VERSION`: Pin a release tag instead of `latest`.
-   - *(Optional)* Enable the built-in AI assistant and classifier with your license key by setting `THREADIFY_WITH_AGENT=true`, `THREADIFY_AI_GATEWAY_AUTH=threadify_license`, and `THREADIFY_CLASSIFIER_AUTH=threadify_license` (automatically resolves to `https://registry.usefused.com/api/ai/v1`).
+   - *(Optional)* Enable the built-in AI assistant with your license key by setting `THREADIFY_WITH_AGENT=true` and `THREADIFY_AI_GATEWAY_AUTH=threadify_license` (automatically resolves to `https://registry.usefused.com/api/ai/v1`).
 5. Click **Deploy**. Coolify starts PostgreSQL, waits for it to become healthy, starts Threadify Engine, and provisions HTTPS on your domain.
 
 ## Deploy by Pasting Compose

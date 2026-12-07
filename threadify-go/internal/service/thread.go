@@ -61,7 +61,6 @@ type ThreadService struct {
 	cacheManager          domain.CacheManager
 	connectionMgr         domain.ConnectionManager
 	codeRulebooks         *CodeRulebookService
-	browserClassifier     DecisionClassifier
 	browserActionMappings actionmapping.Store
 	authService           *AuthService
 	accessService         *ThreadAccessService
@@ -631,6 +630,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 				StepName:         req.StepName,
 				InvocationID:     req.InvocationID,
 				OwnerID:          ownerID,
+				StepStatus:       req.Status,
 				Refs:             req.Refs,
 			}
 		}
@@ -653,7 +653,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		}
 		if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
 			if needsWaitBarrier {
-				_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Event recording failed"}, true)
+				_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: "unavailable", Message: "Event recording failed"}, true)
 			}
 			return errResp("failed to process step event")
 		}
@@ -682,7 +682,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		}
 		s.notificationService.PerformCodeRulebookValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread)
 	} else if needsWaitBarrier {
-		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unvalidated", Message: "This status does not trigger contract validation"}, true)
+		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: "unvalidated", Message: "This status does not trigger contract validation"}, true)
 	}
 
 	perf.LogStructured("HandleRecordEvent COMPLETE", zap.Duration("duration", perf.Since(start)), zap.Bool("success", true))

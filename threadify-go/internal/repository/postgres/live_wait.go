@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +31,7 @@ func (r *LiveWaitRepository) Begin(ctx context.Context, req *domain.RecordEventC
 		StepName:     req.StepName,
 		StepID:       stepID,
 		InvocationID: req.InvocationID,
+		StepStatus:   req.Status,
 		Decision:     "pending",
 	}
 	raw, err := json.Marshal(result)
@@ -168,10 +168,37 @@ func (r *LiveWaitRepository) Result(ctx context.Context, threadID, stepID string
 	return &result, nil
 }
 
-func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string, graph *domain.ContractGraph) (*domain.WaitResult, error) {
+// Claim answers a `can` request after its `before` rules allowed it: it reserves
+// the step for this invocation once earlier events have finished validating and
+// no other invocation of the step is outstanding. Recording the step uses it up.
+// Latest returns the validation record of the most recent event of stepName on
+// the thread, or nil when the step hasn't been reported yet.
+func (r *LiveWaitRepository) Latest(ctx context.Context, threadID, stepName string) (*domain.WaitResult, error) {
+	var raw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT payload FROM thread_step_validations
+		WHERE thread_id = $1 AND step_name = $2
+		ORDER BY created_at DESC, step_id DESC
+		LIMIT 1`,
+		threadID, stepName,
+	).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var result domain.WaitResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
 	reply := func(decision, message string) *domain.WaitResult {
 		return &domain.WaitResult{
-			Action:       "waitFor",
+			Action:       domain.WaitActionCan,
 			Status:       "success",
 			ThreadID:     req.ThreadID,
 			StepName:     req.StepName,
@@ -181,15 +208,7 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 		}
 	}
 
-	var node domain.GraphNode
-	if graph != nil {
-		node = graph.Graph.Nodes[req.StepName]
-	}
-	strict := graph != nil && len(graph.Transitions) > 0
-	needsGraphChecks := strict || len(node.DependsOn) > 0 || len(node.FreshDependsOn) > 0 ||
-		(graph != nil && !slices.Contains(graph.Graph.EntryPoints, req.StepName))
-
-	// Fast single-round-trip CTE path for Cancel requests (never depends on graph state).
+	// Cancel: one round trip.
 	if req.Cancel {
 		notifyPayload := ""
 		if r.notifier != nil {
@@ -258,163 +277,29 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			if r.notifier != nil {
 				r.notifier.NotifyLocal(req.ThreadID)
 			}
-			return reply("cancelled", "Invocation closed; consumed prerequisites are not restored"), nil
+			return reply("cancelled", "Invocation closed"), nil
 		}
-		return reply(egDecision, "Invocation closed; consumed prerequisites are not restored"), nil
+		return reply(egDecision, "Invocation closed"), nil
 	}
 
-	// Fast single-round-trip CTE path for open graphs (code rulebooks) on non-cancel claims.
-	if !needsGraphChecks {
-		var (
-			threadExists   bool
-			threadDeleted  bool
-			threadStatus   string
-			existingGrant  bool
-			egOwner        string
-			egStep         string
-			egDecision     string
-			egBoundStepID  string
-			hasUnavailable bool
-			hasPending     bool
-			stepActive     bool
-			inserted       bool
-		)
-		err := r.pool.QueryRow(ctx, `
-			WITH t AS (
-				SELECT id, status, success_order
-				FROM threads
-				WHERE id = $1
-				FOR NO KEY UPDATE
-			),
-			eg AS (
-				SELECT owner_id, step_name, decision, COALESCE(bound_step_id, '') AS bound_step_id
-				FROM thread_step_grants
-				WHERE thread_id = $1 AND invocation_id = $2
-			),
-			pv AS (
-				SELECT
-					COALESCE(bool_or(pending_state = 'unavailable'), false) AS has_unavail,
-					COUNT(*) > 0 AS has_pend
-				FROM thread_step_validations
-				WHERE thread_id = $1 AND pending_state IS NOT NULL
-			),
-			ag AS (
-				SELECT 1 AS hit FROM thread_step_grants
-				WHERE thread_id = $1 AND step_name = $3 AND decision = 'allowed'
-				LIMIT 1
-			),
-			ins AS (
-				INSERT INTO thread_step_grants (
-					thread_id, invocation_id, step_name, owner_id, decision, grant_order, created_at, updated_at
-				)
-				SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), NOW(), NOW()
-				FROM t, pv
-				WHERE t.status = 'active'
-					AND NOT EXISTS (SELECT 1 FROM eg)
-					AND NOT pv.has_pend
-					AND NOT EXISTS (SELECT 1 FROM ag)
-				ON CONFLICT DO NOTHING
-				RETURNING invocation_id
-			)
-			SELECT
-				EXISTS (SELECT 1 FROM t),
-				CASE WHEN NOT EXISTS (SELECT 1 FROM t)
-				     THEN EXISTS (SELECT 1 FROM thread_retention_tombstones WHERE thread_id = $1)
-				     ELSE false
-				END,
-				COALESCE(t.status, ''),
-				EXISTS (SELECT 1 FROM eg),
-				COALESCE((SELECT owner_id FROM eg), ''),
-				COALESCE((SELECT step_name FROM eg), ''),
-				COALESCE((SELECT decision FROM eg), ''),
-				COALESCE((SELECT bound_step_id FROM eg), ''),
-				(SELECT has_unavail FROM pv),
-				(SELECT has_pend FROM pv),
-				EXISTS (SELECT 1 FROM ag),
-				EXISTS (SELECT 1 FROM ins)
-			FROM (SELECT 1) dummy
-			LEFT JOIN t ON true`,
-			req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro(),
-		).Scan(
-			&threadExists, &threadDeleted, &threadStatus, &existingGrant, &egOwner, &egStep, &egDecision, &egBoundStepID,
-			&hasUnavailable, &hasPending, &stepActive, &inserted,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if !threadExists {
-			if threadDeleted {
-				return reply("denied", "thread_deleted: Thread deleted"), nil
-			}
-			return reply("unavailable", "Live thread state is unavailable"), nil
-		}
-		if inserted {
-			return reply("allowed", "Flow prerequisites satisfied; invocation claimed"), nil
-		}
-		if existingGrant {
-			if egOwner != owner || egStep != req.StepName {
-				return reply("denied", "Invocation belongs to another caller or step"), nil
-			}
-			if egDecision != "allowed" {
-				return reply("denied", "Invocation has already been consumed or cancelled"), nil
-			}
-			if egBoundStepID != "" {
-				return reply("denied", "Invocation has already been reported"), nil
-			}
-			if threadStatus != "active" {
-				return reply("denied", "Thread is not active"), nil
-			}
-			return reply("allowed", "Permission already granted to this invocation"), nil
-		}
-		if threadStatus != "active" {
-			return reply("denied", "Thread is "+threadStatus), nil
-		}
-		if hasUnavailable {
-			return reply("unavailable", "A recorded event could not be validated; reconcile it before requesting permission"), nil
-		}
-		if hasPending {
-			return reply("pending", "Waiting for recorded events to finish validation"), nil
-		}
-		if stepActive {
-			return reply("pending", "Another invocation of this step is outstanding"), nil
-		}
-		return reply("pending", "Another invocation of this step is outstanding"), nil
-	}
-
-	// Single-round-trip CTE path for graph-constrained non-cancel claims (req.Cancel already handled above).
-	isEntryPoint := graph == nil || slices.Contains(graph.Graph.EntryPoints, req.StepName)
-	var allowedFromSteps []string
-	if strict && graph != nil {
-		for _, tr := range graph.Transitions {
-			if slices.Contains(tr.To, req.StepName) {
-				allowedFromSteps = append(allowedFromSteps, tr.From)
-			}
-		}
-	}
-
+	// Claim: one round trip.
 	var (
-		threadExists         bool
-		threadDeleted        bool
-		threadStatus         string
-		lastValidatedSuccess int64
-		existingGrant        bool
-		egOwner              string
-		egStep               string
-		egDecision           string
-		egBoundStepID        string
-		hasUnavailable       bool
-		hasPending           bool
-		stepActive           bool
-		activeCount          int
-		latestStep           string
-		latestOrder          int64
-		missingDep           string
-		missingFreshDep      string
-		inserted             bool
+		threadExists   bool
+		threadDeleted  bool
+		threadStatus   string
+		existingGrant  bool
+		egOwner        string
+		egStep         string
+		egDecision     string
+		egBoundStepID  string
+		hasUnavailable bool
+		hasPending     bool
+		stepActive     bool
+		inserted       bool
 	)
 	err := r.pool.QueryRow(ctx, `
 		WITH t AS (
-			SELECT id, status, success_order, last_validated_success
+			SELECT id, status, success_order
 			FROM threads
 			WHERE id = $1
 			FOR NO KEY UPDATE
@@ -432,79 +317,20 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			WHERE thread_id = $1 AND pending_state IS NOT NULL
 		),
 		ag AS (
-			SELECT
-				COALESCE(bool_or(step_name = $3), false) AS step_active,
-				COUNT(*)::int AS active_cnt
-			FROM thread_step_grants
-			WHERE thread_id = $1 AND decision = 'allowed'
-		),
-		sc AS MATERIALIZED (
-			SELECT step_name, validation_order
-			FROM thread_successful_contexts
-			WHERE thread_id = $1
-		),
-		sc_max AS (
-			SELECT
-				COALESCE((SELECT step_name FROM sc ORDER BY validation_order DESC LIMIT 1), '') AS latest_step,
-				COALESCE((SELECT MAX(validation_order) FROM sc), 0) AS latest_ord
-		),
-		io AS (
-			SELECT COALESCE((
-				SELECT last_order FROM thread_step_invocation_order
-				WHERE thread_id = $1 AND step_name = $3
-			), 0) AS last_step_ord
-		),
-		missing_dep AS (
-			SELECT d.dep
-			FROM unnest($6::text[]) WITH ORDINALITY AS d(dep, ord)
-			WHERE COALESCE((SELECT sc.validation_order FROM sc WHERE sc.step_name = d.dep), 0) <= 0
-			ORDER BY d.ord
+			SELECT 1 AS hit FROM thread_step_grants
+			WHERE thread_id = $1 AND step_name = $3 AND decision = 'allowed'
 			LIMIT 1
 		),
-		missing_fresh AS (
-			SELECT d.dep
-			FROM unnest($7::text[]) WITH ORDINALITY AS d(dep, ord), io
-			WHERE COALESCE((SELECT sc.validation_order FROM sc WHERE sc.step_name = d.dep), 0) <= io.last_step_ord
-			ORDER BY d.ord
-			LIMIT 1
-		),
-		eligible AS (
-			SELECT t.id,
-			       GREATEST($5::bigint, sc_max.latest_ord + 1, io.last_step_ord + 1, t.success_order + 1) AS next_ord
-			FROM t, pv, ag, sc_max, io
-			WHERE t.status = 'active'
-			  AND NOT EXISTS (SELECT 1 FROM eg)
-			  AND NOT pv.has_unavail
-			  AND NOT pv.has_pend
-			  AND NOT ag.step_active
-			  AND (NOT $8::boolean OR ag.active_cnt = 0)
-			  AND t.last_validated_success <= sc_max.latest_ord
-			  AND (CASE
-			           WHEN sc_max.latest_step = '' THEN $9::boolean
-			           WHEN $8::boolean THEN sc_max.latest_step = ANY($10::text[])
-			           ELSE true
-			       END)
-			  AND NOT EXISTS (SELECT 1 FROM missing_dep)
-			  AND NOT EXISTS (SELECT 1 FROM missing_fresh)
-		),
-		upd_t AS (
-			UPDATE threads
-			SET success_order = e.next_ord
-			FROM eligible e
-			WHERE threads.id = e.id
-		),
-		ins_io AS (
-			INSERT INTO thread_step_invocation_order (thread_id, step_name, last_order)
-			SELECT e.id, $3::varchar, e.next_ord
-			FROM eligible e
-			ON CONFLICT (thread_id, step_name) DO UPDATE SET last_order = EXCLUDED.last_order
-		),
-		ins_gr AS (
+		ins AS (
 			INSERT INTO thread_step_grants (
 				thread_id, invocation_id, step_name, owner_id, decision, grant_order, created_at, updated_at
 			)
-			SELECT e.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', e.next_ord, NOW(), NOW()
-			FROM eligible e
+			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), NOW(), NOW()
+			FROM t, pv
+			WHERE t.status = 'active'
+				AND NOT EXISTS (SELECT 1 FROM eg)
+				AND NOT pv.has_pend
+				AND NOT EXISTS (SELECT 1 FROM ag)
 			ON CONFLICT DO NOTHING
 			RETURNING invocation_id
 		)
@@ -515,7 +341,6 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			     ELSE false
 			END,
 			COALESCE(t.status, ''),
-			COALESCE(t.last_validated_success, 0),
 			EXISTS (SELECT 1 FROM eg),
 			COALESCE((SELECT owner_id FROM eg), ''),
 			COALESCE((SELECT step_name FROM eg), ''),
@@ -523,22 +348,14 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			COALESCE((SELECT bound_step_id FROM eg), ''),
 			(SELECT has_unavail FROM pv),
 			(SELECT has_pend FROM pv),
-			(SELECT step_active FROM ag),
-			(SELECT active_cnt FROM ag),
-			(SELECT latest_step FROM sc_max),
-			(SELECT latest_ord FROM sc_max),
-			COALESCE((SELECT dep FROM missing_dep), ''),
-			COALESCE((SELECT dep FROM missing_fresh), ''),
-			EXISTS (SELECT 1 FROM ins_gr)
+			EXISTS (SELECT 1 FROM ag),
+			EXISTS (SELECT 1 FROM ins)
 		FROM (SELECT 1) dummy
 		LEFT JOIN t ON true`,
 		req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro(),
-		node.DependsOn, node.FreshDependsOn, strict, isEntryPoint, allowedFromSteps,
 	).Scan(
-		&threadExists, &threadDeleted, &threadStatus, &lastValidatedSuccess,
-		&existingGrant, &egOwner, &egStep, &egDecision, &egBoundStepID,
-		&hasUnavailable, &hasPending, &stepActive, &activeCount,
-		&latestStep, &latestOrder, &missingDep, &missingFreshDep, &inserted,
+		&threadExists, &threadDeleted, &threadStatus, &existingGrant, &egOwner, &egStep, &egDecision, &egBoundStepID,
+		&hasUnavailable, &hasPending, &stepActive, &inserted,
 	)
 	if err != nil {
 		return nil, err
@@ -550,7 +367,7 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 		return reply("unavailable", "Live thread state is unavailable"), nil
 	}
 	if inserted {
-		return reply("allowed", "Flow prerequisites satisfied; invocation claimed"), nil
+		return reply("allowed", "Allowed; step reserved for this invocation"), nil
 	}
 	if existingGrant {
 		if egOwner != owner || egStep != req.StepName {
@@ -578,25 +395,6 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 	}
 	if stepActive {
 		return reply("pending", "Another invocation of this step is outstanding"), nil
-	}
-	if strict && activeCount > 0 {
-		return reply("pending", "Another guarded transition is outstanding"), nil
-	}
-	if lastValidatedSuccess > latestOrder {
-		return reply("unavailable", "Successful validation snapshots are incomplete"), nil
-	}
-	if latestStep == "" {
-		if !isEntryPoint {
-			return reply("pending", "Waiting for an entry step"), nil
-		}
-	} else if strict && !slices.Contains(allowedFromSteps, latestStep) {
-		return reply("pending", "Waiting for a permitted preceding step"), nil
-	}
-	if missingDep != "" {
-		return reply("pending", "Waiting for successful step "+missingDep), nil
-	}
-	if missingFreshDep != "" {
-		return reply("pending", "Waiting for a fresh successful invocation of "+missingFreshDep), nil
 	}
 	return reply("pending", "Another invocation of this step is outstanding"), nil
 }

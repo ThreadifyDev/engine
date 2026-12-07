@@ -614,6 +614,7 @@ type LiveStepAdvanceExtras struct {
 	StepName         string
 	InvocationID     string
 	OwnerID          string
+	StepStatus       string
 	Refs             map[string]string
 }
 
@@ -666,6 +667,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 				StepName:     stepName,
 				StepID:       stepID,
 				InvocationID: invocationID,
+				StepStatus:   extras.StepStatus,
 				Decision:     "pending",
 			})
 			if err != nil {

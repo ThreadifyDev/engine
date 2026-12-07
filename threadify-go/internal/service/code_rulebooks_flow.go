@@ -198,6 +198,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		StepID:       stepID,
 		StepName:     stepName,
 		InvocationID: req.InvocationID,
+		StepStatus:   originalStatus,
 		Decision:     finalStatus,
 		Message:      fmt.Sprintf("Contract validation %s (reported execution: %s)", finalStatus, originalStatus),
 		Violations:   existingViolations,
@@ -281,9 +282,9 @@ func (s *NotificationService) processCodeRulebookCommit(
 	return committed
 }
 
-// handleCodeWaitFor answers a permission request with the thread's `before`
-// rules, then claims the invocation in PostgreSQL.
-func (s *ThreadService) handleCodeWaitFor(ctx context.Context, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) *domain.WaitResult {
+// handleCodeCan answers a `can` request with the thread's `before` rules (judging
+// the step data in req.Context), then reserves the step for the invocation.
+func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) *domain.WaitResult {
 	deny := func(message string) *domain.WaitResult { reply.Message = message; return reply }
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
 	if err != nil {
@@ -294,7 +295,7 @@ func (s *ThreadService) handleCodeWaitFor(ctx context.Context, req domain.WaitRe
 		if thread.Status != domain.ThreadStatusActive {
 			return deny("Thread is not active")
 		}
-		result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner)
+		result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner, req.Context)
 		if err != nil {
 			reply.Decision = "unavailable"
 			return deny("Rules couldn't be checked")
@@ -327,7 +328,7 @@ func (s *ThreadService) handleCodeWaitFor(ctx context.Context, req domain.WaitRe
 			return deny("Rules couldn't be checked")
 		}
 	}
-	result, err := s.waitRepo.Claim(ctx, req, owner, openWaitGraph(req.StepName))
+	result, err := s.waitRepo.Claim(ctx, req, owner)
 	if err != nil {
 		reply.Decision = "unavailable"
 		return deny("Live validation state unavailable")

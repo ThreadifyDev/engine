@@ -27,11 +27,10 @@ env:
   NATS_DLQ_MAX_BYTES: "33554432"
   POSTGRES_MAX_CONNECTIONS: "10"
   POSTGRES_MAX_IDLE_CONNECTIONS: "2"
-  # Optional: enable the bundled AI agent and systemone classifier using your Threadify license
+  # Optional: enable the bundled AI agent using your Threadify license
   # (defaults to https://registry.usefused.com/api/ai/v1).
   # THREADIFY_WITH_AGENT: "true"
   # THREADIFY_AI_GATEWAY_AUTH: threadify_license
-  # THREADIFY_CLASSIFIER_AUTH: threadify_license
 secrets:
   THREADIFY_LICENSE_KEY: secret://threadify-license-key
   # Optional: encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in Postgres.

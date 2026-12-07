@@ -163,7 +163,7 @@ declare module "@threadify/rules" {
     readonly thread: Thread;
     /**
      * For `on` rules, the step that just landed. For `before` rules, the step
-     * asking to run. For step-based `after` rules, the step that started the
+     * asking to run via `can` (status "pending", context = the data sent with `can`). For step-based `after` rules, the step that started the
      * timer. Null for thread events (`$thread.*`) and thread-start `after` rules.
      */
     readonly step: Step | null;
@@ -182,7 +182,7 @@ declare module "@threadify/rules" {
      * separate `buildRule(...)` definitions.
      */
     violate(message: string, options?: ViolationOptions): void;
-    /** Before rules only: stop the step from running (`waitFor` rejects). */
+    /** Before rules only: stop the step from running (`can` rejects with THREADIFY_PERMISSION_DENIED). */
     deny(message: string): void;
     /**
      * Close the thread from an `on` (step) or `after` (timer) rule.
@@ -209,7 +209,7 @@ declare module "@threadify/rules" {
      * workflow event (`"$workflow.completed"`, `"$workflow.failed"` or `"$workflow.*"`).
      */
     on?: OnTrigger | OnTrigger[];
-    /** Run before one of these steps runs, to answer `waitFor`. */
+    /** Run before one of these steps runs, to answer `can`. `step.context` is the data sent with `can`. */
     before?: string | string[];
     /** Run after a period of time from thread start or from a step landing. */
     after?: AfterTrigger;

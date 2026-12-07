@@ -66,13 +66,11 @@ func TestAIGatewayEnvDefaultsToCustomAndAllowsCloudOverride(t *testing.T) {
 	}
 }
 
-func TestThreadifyLicenseUsesRegistryDomainForAgentAndSystemone(t *testing.T) {
+func TestThreadifyLicenseUsesRegistryDomainForAgent(t *testing.T) {
 	cfg, err := runtimeConfig(t, `license_key: fk_threadify_live
 ai:
   gateway:
     auth: threadify_license
-classifier:
-  auth: threadify_license
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -80,28 +78,19 @@ classifier:
 	if cfg.AI == nil || cfg.AI.Gateway.Auth != "threadify_license" || cfg.AI.Gateway.BaseURL != "https://registry.usefused.com/api/ai/v1" || cfg.AI.Gateway.Model != "threadify-agent" {
 		t.Fatalf("unexpected default threadify_license AI config: %+v", cfg.AI)
 	}
-	if cfg.Classifier.Auth != "threadify_license" || cfg.Classifier.BaseURL != "https://registry.usefused.com/api/ai/v1" || cfg.Classifier.Model != "threadify-classifier" {
-		t.Fatalf("unexpected default threadify_license classifier config: %+v", cfg.Classifier)
-	}
-
-	// Custom registry.url must propagate into both agent and systemone classifier gateways.
+	// A custom registry.url must propagate into the agent gateway.
 	customCfg, err := runtimeConfig(t, `license_key: fk_threadify_staging
 registry:
   url: https://staging-registry.usefused.com/
 ai:
   gateway:
     auth: threadify_license
-classifier:
-  auth: threadify_license
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if customCfg.AI.Gateway.BaseURL != "https://staging-registry.usefused.com/api/ai/v1" {
 		t.Fatalf("AI gateway did not inherit registry.url: %q", customCfg.AI.Gateway.BaseURL)
-	}
-	if customCfg.Classifier.BaseURL != "https://staging-registry.usefused.com/api/ai/v1" {
-		t.Fatalf("classifier did not inherit registry.url: %q", customCfg.Classifier.BaseURL)
 	}
 }
 

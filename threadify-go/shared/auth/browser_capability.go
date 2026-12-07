@@ -31,7 +31,7 @@ type BrowserCapability struct {
 }
 
 var browserCapabilityActions = []string{
-	"startThread", "recordThreadEvent", "recordBrowserAction", "waitFor", "addRefs", "closeThread", "threadEnd",
+	"startThread", "recordThreadEvent", "recordBrowserAction", "can", "waitFor", "addRefs", "closeThread", "threadEnd",
 }
 
 func (c *BrowserCapability) Allows(action, threadID, threadKey string, created []string) bool {

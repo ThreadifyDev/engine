@@ -542,13 +542,13 @@ module.exports = rulebook("shipment", [
 	require.NoError(t, err)
 
 	// Before parent is approved, waitFor (`before`) denies.
-	res, err := codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1")
+	res, err := codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, rulebook.DecisionDeny, res.Decision)
 
 	// Once parent approves, `before` allows.
 	unapprovedParent.Steps = append(unapprovedParent.Steps, rulebook.Step{Name: "approved", Status: "success"})
-	res, err = codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1")
+	res, err = codeSvc.EvaluateBefore(ctx, bundle, child, "ship", "owner-1", nil)
 	require.NoError(t, err)
 	require.Equal(t, rulebook.DecisionAllow, res.Decision)
 

@@ -701,22 +701,6 @@ func initHandlers(
 	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
 	h.graphqlResolver.SetProfileCode(svcs.profileCode, svcs.rbacLoader)
 	h.graphqlResolver.SetWorkflows(svcs.workflow, svcs.rbacLoader)
-	if cfg.Classifier.BaseURL != "" {
-		options := service.ClassifierOptions{
-			BaseURL: cfg.Classifier.BaseURL, Model: cfg.Classifier.Model,
-			APIKeyEnv: cfg.Classifier.APIKeyEnv, TimeoutMs: cfg.Classifier.TimeoutMs,
-		}
-		if cfg.Classifier.Auth == "threadify_license" {
-			options.BearerToken = cfg.Registry.LicenseKey
-			options.InstallationID = cfg.Registry.InstallationID
-		}
-		classifier, err := service.NewHTTPClassifier(options)
-		if err != nil {
-			return nil, err
-		}
-		h.graphqlResolver.SetDecisionClassifier(classifier)
-		svcs.thread.SetBrowserActionClassifier(classifier)
-	}
 
 	return h, nil
 }

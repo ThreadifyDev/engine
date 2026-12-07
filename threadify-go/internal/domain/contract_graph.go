@@ -32,7 +32,6 @@ type GraphNode struct {
 	Type            string
 	Mode            string
 	Required        bool
-	FreshDependsOn  []string `json:"fresh_depends_on,omitempty"`
 	DependsOn       []string
 	Next            []string
 	Steps           []string
@@ -64,7 +63,6 @@ type Step struct {
 	Description     string `json:"description,omitempty"`
 	Owner           string
 	Role            string
-	FreshDependsOn  []string `json:"fresh_depends_on,omitempty"`
 	DependsOn       []string
 	Timeout         string
 	BusinessContext *BusinessContext

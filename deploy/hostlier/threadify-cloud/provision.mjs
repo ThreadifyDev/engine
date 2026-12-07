@@ -69,7 +69,6 @@ export async function provisionThreadify({
   tier = 'starter',
   aiGatewayUrl = process.env.THREADIFY_CLOUD_AI_GATEWAY_URL || 'https://registry.usefused.com/api/ai/v1',
   aiGatewayModel = process.env.THREADIFY_CLOUD_AI_GATEWAY_MODEL || 'threadify-agent',
-  classifierModel = process.env.THREADIFY_CLOUD_CLASSIFIER_MODEL || 'threadify-classifier',
   nats = {},
   postgres = {},
   resources,
@@ -105,9 +104,6 @@ export async function provisionThreadify({
     THREADIFY_AI_GATEWAY_AUTH: 'threadify_license',
     THREADIFY_AI_GATEWAY_URL: aiGatewayUrl,
     THREADIFY_AI_GATEWAY_MODEL: aiGatewayModel,
-    THREADIFY_CLASSIFIER_AUTH: 'threadify_license',
-    THREADIFY_CLASSIFIER_URL: aiGatewayUrl,
-    THREADIFY_CLASSIFIER_MODEL: classifierModel,
   };
   const optionalEnv = [
     ['NATS_MAX_MEMORY_BYTES', resolvedNats.maxMemoryBytes],

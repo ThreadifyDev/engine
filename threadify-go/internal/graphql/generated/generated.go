@@ -55,19 +55,6 @@ type ComplexityRoot struct {
 		Type        func(childComplexity int) int
 	}
 
-	CanDecision struct {
-		Allowed        func(childComplexity int) int
-		MatchedBy      func(childComplexity int) int
-		MissingSteps   func(childComplexity int) int
-		PreviousStep   func(childComplexity int) int
-		Reason         func(childComplexity int) int
-		RequiredSteps  func(childComplexity int) int
-		SatisfiedSteps func(childComplexity int) int
-		Status         func(childComplexity int) int
-		StepName       func(childComplexity int) int
-		ThreadID       func(childComplexity int) int
-	}
-
 	ContractGraph struct {
 		Graph              func(childComplexity int) int
 		NotificationConfig func(childComplexity int) int
@@ -211,17 +198,6 @@ type ComplexityRoot struct {
 		RecordLLMUsage func(childComplexity int, tokens int) int
 	}
 
-	NextDecision struct {
-		Paths    func(childComplexity int) int
-		ThreadID func(childComplexity int) int
-	}
-
-	NextPath struct {
-		Actions func(childComplexity int) int
-		Reason  func(childComplexity int) int
-		Status  func(childComplexity int) int
-	}
-
 	NotificationConfig struct {
 		DefaultScope func(childComplexity int) int
 		RoleDefaults func(childComplexity int) int
@@ -347,7 +323,6 @@ type ComplexityRoot struct {
 		AiSettings                   func(childComplexity int) int
 		BillingPlan                  func(childComplexity int) int
 		BrowserActionMappings        func(childComplexity int) int
-		Can                          func(childComplexity int, threadID string, action *string, goal *string, context scalars.JSON) int
 		CheckCredits                 func(childComplexity int, meter *string, amount *int) int
 		CodeSamples                  func(childComplexity int, codeType *string) int
 		ContractGraph                func(childComplexity int, name string, version *int) int
@@ -365,7 +340,6 @@ type ComplexityRoot struct {
 		FusedOpenAPI                 func(childComplexity int, team *string) int
 		IngestionRules               func(childComplexity int) int
 		MetricsTemplates             func(childComplexity int) int
-		Next                         func(childComplexity int, threadID string) int
 		ObservedBrowserActions       func(childComplexity int) int
 		ProfileDefinition            func(childComplexity int, slug string, version *int, status *string) int
 		ProfileDefinitions           func(childComplexity int, search *string, team *string, limit *int, offset *int) int
@@ -384,7 +358,6 @@ type ComplexityRoot struct {
 		Rulebooks                    func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		RulesSdk                     func(childComplexity int) int
 		ServiceAccounts              func(childComplexity int) int
-		Should                       func(childComplexity int, threadID string, action *string, goal *string) int
 		StepHistory                  func(childComplexity int, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) int
 		Team                         func(childComplexity int, id *string, slug *string) int
 		Teams                        func(childComplexity int, includeDeleted *bool) int
@@ -642,14 +615,6 @@ type ComplexityRoot struct {
 		Types func(childComplexity int) int
 	}
 
-	ShouldDecision struct {
-		Eligible       func(childComplexity int) int
-		Reason         func(childComplexity int) int
-		Recommendation func(childComplexity int) int
-		StepName       func(childComplexity int) int
-		ThreadID       func(childComplexity int) int
-	}
-
 	StepHistory struct {
 		Actor        func(childComplexity int) int
 		ActorService func(childComplexity int) int
@@ -771,6 +736,7 @@ type ComplexityRoot struct {
 		ThreadChain         func(childComplexity int, maxDepth *int) int
 		ValidationResults   func(childComplexity int, options *domain.ValidationQueryOptions) int
 		ViewerCanInvite     func(childComplexity int) int
+		ViewerCanWrite      func(childComplexity int) int
 	}
 
 	ThreadConnection struct {
@@ -954,9 +920,6 @@ type QueryResolver interface {
 	EntityProfileHistory(ctx context.Context, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	ThreadChain(ctx context.Context, rootID string, maxDepth *int) ([]*domain.Thread, error)
 	ContractGraph(ctx context.Context, name string, version *int) (*domain.ContractGraph, error)
-	Can(ctx context.Context, threadID string, action *string, goal *string, context scalars.JSON) (*domain.CanDecision, error)
-	Should(ctx context.Context, threadID string, action *string, goal *string) (*domain.ShouldDecision, error)
-	Next(ctx context.Context, threadID string) (*domain.NextDecision, error)
 	StepHistory(ctx context.Context, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) ([]*domain.StepHistory, error)
 	ValidationResults(ctx context.Context, threadID string, stepName string, idempotencyKey string) ([]*domain.ValidationResultInfo, error)
 	ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error)
@@ -1048,6 +1011,7 @@ type ThreadResolver interface {
 	ThreadChain(ctx context.Context, obj *domain.Thread, maxDepth *int) ([]*domain.Thread, error)
 	Teams(ctx context.Context, obj *domain.Thread) ([]*TeamRef, error)
 	ViewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error)
+	ViewerCanWrite(ctx context.Context, obj *domain.Thread) (bool, error)
 	HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error)
 	HashChainStatus(ctx context.Context, obj *domain.Thread) (*domain.HashChainStatus, error)
 }
@@ -1097,67 +1061,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ActorInfo.Type(childComplexity), true
-
-	case "CanDecision.allowed":
-		if e.ComplexityRoot.CanDecision.Allowed == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.Allowed(childComplexity), true
-	case "CanDecision.matchedBy":
-		if e.ComplexityRoot.CanDecision.MatchedBy == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.MatchedBy(childComplexity), true
-	case "CanDecision.missingSteps":
-		if e.ComplexityRoot.CanDecision.MissingSteps == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.MissingSteps(childComplexity), true
-	case "CanDecision.previousStep":
-		if e.ComplexityRoot.CanDecision.PreviousStep == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.PreviousStep(childComplexity), true
-	case "CanDecision.reason":
-		if e.ComplexityRoot.CanDecision.Reason == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.Reason(childComplexity), true
-	case "CanDecision.requiredSteps":
-		if e.ComplexityRoot.CanDecision.RequiredSteps == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.RequiredSteps(childComplexity), true
-	case "CanDecision.satisfiedSteps":
-		if e.ComplexityRoot.CanDecision.SatisfiedSteps == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.SatisfiedSteps(childComplexity), true
-	case "CanDecision.status":
-		if e.ComplexityRoot.CanDecision.Status == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.Status(childComplexity), true
-	case "CanDecision.stepName":
-		if e.ComplexityRoot.CanDecision.StepName == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.StepName(childComplexity), true
-	case "CanDecision.threadId":
-		if e.ComplexityRoot.CanDecision.ThreadID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CanDecision.ThreadID(childComplexity), true
 
 	case "ContractGraph.graph":
 		if e.ComplexityRoot.ContractGraph.Graph == nil {
@@ -1777,38 +1680,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Mutation.RecordLLMUsage(childComplexity, args["tokens"].(int)), true
 
-	case "NextDecision.paths":
-		if e.ComplexityRoot.NextDecision.Paths == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NextDecision.Paths(childComplexity), true
-	case "NextDecision.threadId":
-		if e.ComplexityRoot.NextDecision.ThreadID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NextDecision.ThreadID(childComplexity), true
-
-	case "NextPath.actions":
-		if e.ComplexityRoot.NextPath.Actions == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NextPath.Actions(childComplexity), true
-	case "NextPath.reason":
-		if e.ComplexityRoot.NextPath.Reason == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NextPath.Reason(childComplexity), true
-	case "NextPath.status":
-		if e.ComplexityRoot.NextPath.Status == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NextPath.Status(childComplexity), true
-
 	case "NotificationConfig.defaultScope":
 		if e.ComplexityRoot.NotificationConfig.DefaultScope == nil {
 			break
@@ -2332,17 +2203,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.BrowserActionMappings(childComplexity), true
-	case "Query.can":
-		if e.ComplexityRoot.Query.Can == nil {
-			break
-		}
-
-		args, err := ec.field_Query_can_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.Can(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string), args["context"]), true
 	case "Query.checkCredits":
 		if e.ComplexityRoot.Query.CheckCredits == nil {
 			break
@@ -2501,17 +2361,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.MetricsTemplates(childComplexity), true
-	case "Query.next":
-		if e.ComplexityRoot.Query.Next == nil {
-			break
-		}
-
-		args, err := ec.field_Query_next_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.Next(childComplexity, args["threadId"].(string)), true
 	case "Query.observedBrowserActions":
 		if e.ComplexityRoot.Query.ObservedBrowserActions == nil {
 			break
@@ -2690,17 +2539,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ServiceAccounts(childComplexity), true
-	case "Query.should":
-		if e.ComplexityRoot.Query.Should == nil {
-			break
-		}
-
-		args, err := ec.field_Query_should_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.Should(childComplexity, args["threadId"].(string), args["action"].(*string), args["goal"].(*string)), true
 	case "Query.stepHistory":
 		if e.ComplexityRoot.Query.StepHistory == nil {
 			break
@@ -3870,37 +3708,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.RulesSdk.Types(childComplexity), true
 
-	case "ShouldDecision.eligible":
-		if e.ComplexityRoot.ShouldDecision.Eligible == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ShouldDecision.Eligible(childComplexity), true
-	case "ShouldDecision.reason":
-		if e.ComplexityRoot.ShouldDecision.Reason == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ShouldDecision.Reason(childComplexity), true
-	case "ShouldDecision.recommendation":
-		if e.ComplexityRoot.ShouldDecision.Recommendation == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ShouldDecision.Recommendation(childComplexity), true
-	case "ShouldDecision.stepName":
-		if e.ComplexityRoot.ShouldDecision.StepName == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ShouldDecision.StepName(childComplexity), true
-	case "ShouldDecision.threadId":
-		if e.ComplexityRoot.ShouldDecision.ThreadID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ShouldDecision.ThreadID(childComplexity), true
-
 	case "StepHistory.actor":
 		if e.ComplexityRoot.StepHistory.Actor == nil {
 			break
@@ -4510,6 +4317,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.ViewerCanInvite(childComplexity), true
+	case "Thread.viewerCanWrite":
+		if e.ComplexityRoot.Thread.ViewerCanWrite == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.ViewerCanWrite(childComplexity), true
 
 	case "ThreadConnection.threads":
 		if e.ComplexityRoot.ThreadConnection.Threads == nil {
@@ -5357,6 +5170,9 @@ type Thread {
   # observer or external party. Always false for service accounts, which invite
   # through the SDK.
   viewerCanInvite: Boolean!
+  # Whether the caller may record steps on this thread: it is active and the
+  # caller has thread.write access to it (the check WebSocket writes and ` + "`" + `can` + "`" + ` use).
+  viewerCanWrite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -5408,38 +5224,6 @@ type GraphNode {
   maxDuration: String
   businessContext: JSON
   parentGroup: String
-}
-
-type CanDecision {
-  threadId: ID!
-  stepName: String!
-  allowed: Boolean!
-  status: String!
-  matchedBy: String!
-  requiredSteps: [String!]!
-  satisfiedSteps: [String!]!
-  missingSteps: [String!]!
-  previousStep: String
-  reason: String!
-}
-
-type ShouldDecision {
-  threadId: ID!
-  stepName: String!
-  eligible: Boolean!
-  recommendation: String!
-  reason: String!
-}
-
-type NextPath {
-  actions: [String!]!
-  status: String!
-  reason: String!
-}
-
-type NextDecision {
-  threadId: ID!
-  paths: [NextPath!]!
 }
 
 type Transition {
@@ -5526,12 +5310,6 @@ type Query {
   # Get contract graph by name and version (version defaults to latest if not provided)
   contractGraph(name: String!, version: Int): ContractGraph!
 
-  # Read-only Contract eligibility. A goal is mapped only to authored actions.
-  can(threadId: ID!, action: String, goal: String, context: JSON): CanDecision!
-  # Advisory judgement on an already specified candidate action.
-  should(threadId: ID!, action: String, goal: String): ShouldDecision!
-  # All currently eligible starts, with bounded conditional paths.
-  next(threadId: ID!): NextDecision!
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
     threadId: String!
@@ -6511,32 +6289,6 @@ func (ec *executionContext) field_Query___type_args(ctx context.Context, rawArgs
 	return args, nil
 }
 
-func (ec *executionContext) field_Query_can_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "threadId", ec.unmarshalNID2string)
-	if err != nil {
-		return nil, err
-	}
-	args["threadId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "action", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["action"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "goal", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["goal"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "context", ec.unmarshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON)
-	if err != nil {
-		return nil, err
-	}
-	args["context"] = arg3
-	return args, nil
-}
-
 func (ec *executionContext) field_Query_checkCredits_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -6755,17 +6507,6 @@ func (ec *executionContext) field_Query_fusedOpenApi_args(ctx context.Context, r
 		return nil, err
 	}
 	args["team"] = arg0
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_next_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "threadId", ec.unmarshalNID2string)
-	if err != nil {
-		return nil, err
-	}
-	args["threadId"] = arg0
 	return args, nil
 }
 
@@ -6995,27 +6736,6 @@ func (ec *executionContext) field_Query_rulebooks_args(ctx context.Context, rawA
 		return nil, err
 	}
 	args["offset"] = arg3
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_should_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "threadId", ec.unmarshalNID2string)
-	if err != nil {
-		return nil, err
-	}
-	args["threadId"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "action", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["action"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "goal", ec.unmarshalOString2ᚖstring)
-	if err != nil {
-		return nil, err
-	}
-	args["goal"] = arg2
 	return args, nil
 }
 
@@ -7708,296 +7428,6 @@ func (ec *executionContext) _ActorInfo_companyName(ctx context.Context, field gr
 func (ec *executionContext) fieldContext_ActorInfo_companyName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "ActorInfo",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_threadId(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_threadId,
-		func(ctx context.Context) (any, error) {
-			return obj.ThreadID, nil
-		},
-		nil,
-		ec.marshalNID2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type ID does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_stepName(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_stepName,
-		func(ctx context.Context) (any, error) {
-			return obj.StepName, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_allowed(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_allowed,
-		func(ctx context.Context) (any, error) {
-			return obj.Allowed, nil
-		},
-		nil,
-		ec.marshalNBoolean2bool,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_allowed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_status(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_status,
-		func(ctx context.Context) (any, error) {
-			return obj.Status, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_matchedBy(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_matchedBy,
-		func(ctx context.Context) (any, error) {
-			return obj.MatchedBy, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_matchedBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_requiredSteps(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_requiredSteps,
-		func(ctx context.Context) (any, error) {
-			return obj.RequiredSteps, nil
-		},
-		nil,
-		ec.marshalNString2ᚕstringᚄ,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_requiredSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_satisfiedSteps(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_satisfiedSteps,
-		func(ctx context.Context) (any, error) {
-			return obj.SatisfiedSteps, nil
-		},
-		nil,
-		ec.marshalNString2ᚕstringᚄ,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_satisfiedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_missingSteps(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_missingSteps,
-		func(ctx context.Context) (any, error) {
-			return obj.MissingSteps, nil
-		},
-		nil,
-		ec.marshalNString2ᚕstringᚄ,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_missingSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_previousStep(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_previousStep,
-		func(ctx context.Context) (any, error) {
-			return obj.PreviousStep, nil
-		},
-		nil,
-		ec.marshalOString2ᚖstring,
-		true,
-		false,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_previousStep(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _CanDecision_reason(ctx context.Context, field graphql.CollectedField, obj *domain.CanDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_CanDecision_reason,
-		func(ctx context.Context) (any, error) {
-			return obj.Reason, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_CanDecision_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "CanDecision",
 		Field:      field,
 		IsMethod:   false,
 		IsResolver: false,
@@ -11072,159 +10502,6 @@ func (ec *executionContext) fieldContext_Mutation_recordLLMUsage(ctx context.Con
 	return fc, nil
 }
 
-func (ec *executionContext) _NextDecision_threadId(ctx context.Context, field graphql.CollectedField, obj *domain.NextDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_NextDecision_threadId,
-		func(ctx context.Context) (any, error) {
-			return obj.ThreadID, nil
-		},
-		nil,
-		ec.marshalNID2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_NextDecision_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "NextDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type ID does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _NextDecision_paths(ctx context.Context, field graphql.CollectedField, obj *domain.NextDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_NextDecision_paths,
-		func(ctx context.Context) (any, error) {
-			return obj.Paths, nil
-		},
-		nil,
-		ec.marshalNNextPath2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextPathᚄ,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_NextDecision_paths(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "NextDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "actions":
-				return ec.fieldContext_NextPath_actions(ctx, field)
-			case "status":
-				return ec.fieldContext_NextPath_status(ctx, field)
-			case "reason":
-				return ec.fieldContext_NextPath_reason(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type NextPath", field.Name)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _NextPath_actions(ctx context.Context, field graphql.CollectedField, obj *domain.NextPath) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_NextPath_actions,
-		func(ctx context.Context) (any, error) {
-			return obj.Actions, nil
-		},
-		nil,
-		ec.marshalNString2ᚕstringᚄ,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_NextPath_actions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "NextPath",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _NextPath_status(ctx context.Context, field graphql.CollectedField, obj *domain.NextPath) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_NextPath_status,
-		func(ctx context.Context) (any, error) {
-			return obj.Status, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_NextPath_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "NextPath",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _NextPath_reason(ctx context.Context, field graphql.CollectedField, obj *domain.NextPath) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_NextPath_reason,
-		func(ctx context.Context) (any, error) {
-			return obj.Reason, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_NextPath_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "NextPath",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _NotificationConfig_defaultScope(ctx context.Context, field graphql.CollectedField, obj *domain.NotificationConfig) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -13816,6 +13093,8 @@ func (ec *executionContext) fieldContext_Query_thread(ctx context.Context, field
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
+			case "viewerCanWrite":
+				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -14095,6 +13374,8 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
+			case "viewerCanWrite":
+				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -14164,169 +13445,6 @@ func (ec *executionContext) fieldContext_Query_contractGraph(ctx context.Context
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_contractGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_can(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_can,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Can(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string), fc.Args["context"])
-		},
-		nil,
-		ec.marshalNCanDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_can(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "threadId":
-				return ec.fieldContext_CanDecision_threadId(ctx, field)
-			case "stepName":
-				return ec.fieldContext_CanDecision_stepName(ctx, field)
-			case "allowed":
-				return ec.fieldContext_CanDecision_allowed(ctx, field)
-			case "status":
-				return ec.fieldContext_CanDecision_status(ctx, field)
-			case "matchedBy":
-				return ec.fieldContext_CanDecision_matchedBy(ctx, field)
-			case "requiredSteps":
-				return ec.fieldContext_CanDecision_requiredSteps(ctx, field)
-			case "satisfiedSteps":
-				return ec.fieldContext_CanDecision_satisfiedSteps(ctx, field)
-			case "missingSteps":
-				return ec.fieldContext_CanDecision_missingSteps(ctx, field)
-			case "previousStep":
-				return ec.fieldContext_CanDecision_previousStep(ctx, field)
-			case "reason":
-				return ec.fieldContext_CanDecision_reason(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type CanDecision", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_can_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_should(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_should,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Should(ctx, fc.Args["threadId"].(string), fc.Args["action"].(*string), fc.Args["goal"].(*string))
-		},
-		nil,
-		ec.marshalNShouldDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐShouldDecision,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_should(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "threadId":
-				return ec.fieldContext_ShouldDecision_threadId(ctx, field)
-			case "stepName":
-				return ec.fieldContext_ShouldDecision_stepName(ctx, field)
-			case "eligible":
-				return ec.fieldContext_ShouldDecision_eligible(ctx, field)
-			case "recommendation":
-				return ec.fieldContext_ShouldDecision_recommendation(ctx, field)
-			case "reason":
-				return ec.fieldContext_ShouldDecision_reason(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type ShouldDecision", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_should_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_next(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Query_next,
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Next(ctx, fc.Args["threadId"].(string))
-		},
-		nil,
-		ec.marshalNNextDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextDecision,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Query_next(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			switch field.Name {
-			case "threadId":
-				return ec.fieldContext_NextDecision_threadId(ctx, field)
-			case "paths":
-				return ec.fieldContext_NextDecision_paths(ctx, field)
-			}
-			return nil, fmt.Errorf("no field named %q was found under type NextDecision", field.Name)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_next_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -21839,151 +20957,6 @@ func (ec *executionContext) fieldContext_RulesSdk_types(_ context.Context, field
 	return fc, nil
 }
 
-func (ec *executionContext) _ShouldDecision_threadId(ctx context.Context, field graphql.CollectedField, obj *domain.ShouldDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_ShouldDecision_threadId,
-		func(ctx context.Context) (any, error) {
-			return obj.ThreadID, nil
-		},
-		nil,
-		ec.marshalNID2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_ShouldDecision_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ShouldDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type ID does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ShouldDecision_stepName(ctx context.Context, field graphql.CollectedField, obj *domain.ShouldDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_ShouldDecision_stepName,
-		func(ctx context.Context) (any, error) {
-			return obj.StepName, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_ShouldDecision_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ShouldDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ShouldDecision_eligible(ctx context.Context, field graphql.CollectedField, obj *domain.ShouldDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_ShouldDecision_eligible,
-		func(ctx context.Context) (any, error) {
-			return obj.Eligible, nil
-		},
-		nil,
-		ec.marshalNBoolean2bool,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_ShouldDecision_eligible(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ShouldDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ShouldDecision_recommendation(ctx context.Context, field graphql.CollectedField, obj *domain.ShouldDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_ShouldDecision_recommendation,
-		func(ctx context.Context) (any, error) {
-			return obj.Recommendation, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_ShouldDecision_recommendation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ShouldDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ShouldDecision_reason(ctx context.Context, field graphql.CollectedField, obj *domain.ShouldDecision) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_ShouldDecision_reason,
-		func(ctx context.Context) (any, error) {
-			return obj.Reason, nil
-		},
-		nil,
-		ec.marshalNString2string,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_ShouldDecision_reason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ShouldDecision",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type String does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _StepHistory_attempt(ctx context.Context, field graphql.CollectedField, obj *domain.StepHistory) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -24976,6 +23949,8 @@ func (ec *executionContext) fieldContext_Thread_threadChain(ctx context.Context,
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
+			case "viewerCanWrite":
+				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -25056,6 +24031,35 @@ func (ec *executionContext) _Thread_viewerCanInvite(ctx context.Context, field g
 }
 
 func (ec *executionContext) fieldContext_Thread_viewerCanInvite(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Thread",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type Boolean does not have child fields")
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Thread_viewerCanWrite(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		ec.fieldContext_Thread_viewerCanWrite,
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Thread().ViewerCanWrite(ctx, obj)
+		},
+		nil,
+		ec.marshalNBoolean2bool,
+		true,
+		true,
+	)
+}
+
+func (ec *executionContext) fieldContext_Thread_viewerCanWrite(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Thread",
 		Field:      field,
@@ -25216,6 +24220,8 @@ func (ec *executionContext) fieldContext_ThreadConnection_threads(_ context.Cont
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
+			case "viewerCanWrite":
+				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -30508,87 +29514,6 @@ func (ec *executionContext) _ActorInfo(ctx context.Context, sel ast.SelectionSet
 	return out
 }
 
-var canDecisionImplementors = []string{"CanDecision"}
-
-func (ec *executionContext) _CanDecision(ctx context.Context, sel ast.SelectionSet, obj *domain.CanDecision) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, canDecisionImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := make(map[string]*graphql.FieldSet)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("CanDecision")
-		case "threadId":
-			out.Values[i] = ec._CanDecision_threadId(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "stepName":
-			out.Values[i] = ec._CanDecision_stepName(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "allowed":
-			out.Values[i] = ec._CanDecision_allowed(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "status":
-			out.Values[i] = ec._CanDecision_status(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "matchedBy":
-			out.Values[i] = ec._CanDecision_matchedBy(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "requiredSteps":
-			out.Values[i] = ec._CanDecision_requiredSteps(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "satisfiedSteps":
-			out.Values[i] = ec._CanDecision_satisfiedSteps(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "missingSteps":
-			out.Values[i] = ec._CanDecision_missingSteps(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "previousStep":
-			out.Values[i] = ec._CanDecision_previousStep(ctx, field, obj)
-		case "reason":
-			out.Values[i] = ec._CanDecision_reason(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
-
-	for label, dfs := range deferred {
-		ec.ProcessDeferredGroup(graphql.DeferredGroup{
-			Label:    label,
-			Path:     graphql.GetPath(ctx),
-			FieldSet: dfs,
-			Context:  ctx,
-		})
-	}
-
-	return out
-}
-
 var contractGraphImplementors = []string{"ContractGraph"}
 
 func (ec *executionContext) _ContractGraph(ctx context.Context, sel ast.SelectionSet, obj *domain.ContractGraph) graphql.Marshaler {
@@ -31700,99 +30625,6 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 	return out
 }
 
-var nextDecisionImplementors = []string{"NextDecision"}
-
-func (ec *executionContext) _NextDecision(ctx context.Context, sel ast.SelectionSet, obj *domain.NextDecision) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, nextDecisionImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := make(map[string]*graphql.FieldSet)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("NextDecision")
-		case "threadId":
-			out.Values[i] = ec._NextDecision_threadId(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "paths":
-			out.Values[i] = ec._NextDecision_paths(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
-
-	for label, dfs := range deferred {
-		ec.ProcessDeferredGroup(graphql.DeferredGroup{
-			Label:    label,
-			Path:     graphql.GetPath(ctx),
-			FieldSet: dfs,
-			Context:  ctx,
-		})
-	}
-
-	return out
-}
-
-var nextPathImplementors = []string{"NextPath"}
-
-func (ec *executionContext) _NextPath(ctx context.Context, sel ast.SelectionSet, obj *domain.NextPath) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, nextPathImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := make(map[string]*graphql.FieldSet)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("NextPath")
-		case "actions":
-			out.Values[i] = ec._NextPath_actions(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "status":
-			out.Values[i] = ec._NextPath_status(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "reason":
-			out.Values[i] = ec._NextPath_reason(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
-
-	for label, dfs := range deferred {
-		ec.ProcessDeferredGroup(graphql.DeferredGroup{
-			Label:    label,
-			Path:     graphql.GetPath(ctx),
-			FieldSet: dfs,
-			Context:  ctx,
-		})
-	}
-
-	return out
-}
-
 var notificationConfigImplementors = []string{"NotificationConfig"}
 
 func (ec *executionContext) _NotificationConfig(ctx context.Context, sel ast.SelectionSet, obj *domain.NotificationConfig) graphql.Marshaler {
@@ -32761,72 +31593,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 					}
 				}()
 				res = ec._Query_contractGraph(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "can":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_can(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "should":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_should(ctx, field)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			rrm := func(ctx context.Context) graphql.Marshaler {
-				return ec.OperationContext.RootResolverMiddleware(ctx,
-					func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return rrm(innerCtx) })
-		case "next":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Query_next(ctx, field)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -35576,65 +34342,6 @@ func (ec *executionContext) _RulesSdk(ctx context.Context, sel ast.SelectionSet,
 	return out
 }
 
-var shouldDecisionImplementors = []string{"ShouldDecision"}
-
-func (ec *executionContext) _ShouldDecision(ctx context.Context, sel ast.SelectionSet, obj *domain.ShouldDecision) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, shouldDecisionImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := make(map[string]*graphql.FieldSet)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("ShouldDecision")
-		case "threadId":
-			out.Values[i] = ec._ShouldDecision_threadId(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "stepName":
-			out.Values[i] = ec._ShouldDecision_stepName(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "eligible":
-			out.Values[i] = ec._ShouldDecision_eligible(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "recommendation":
-			out.Values[i] = ec._ShouldDecision_recommendation(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "reason":
-			out.Values[i] = ec._ShouldDecision_reason(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	atomic.AddInt32(&ec.Deferred, int32(len(deferred)))
-
-	for label, dfs := range deferred {
-		ec.ProcessDeferredGroup(graphql.DeferredGroup{
-			Label:    label,
-			Path:     graphql.GetPath(ctx),
-			FieldSet: dfs,
-			Context:  ctx,
-		})
-	}
-
-	return out
-}
-
 var stepHistoryImplementors = []string{"StepHistory"}
 
 func (ec *executionContext) _StepHistory(ctx context.Context, sel ast.SelectionSet, obj *domain.StepHistory) graphql.Marshaler {
@@ -37094,6 +35801,42 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 					}
 				}()
 				res = ec._Thread_viewerCanInvite(ctx, field, obj)
+				if res == graphql.Null {
+					atomic.AddUint32(&fs.Invalids, 1)
+				}
+				return res
+			}
+
+			if field.Deferrable != nil {
+				dfs, ok := deferred[field.Deferrable.Label]
+				di := 0
+				if ok {
+					dfs.AddField(field)
+					di = len(dfs.Values) - 1
+				} else {
+					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
+					deferred[field.Deferrable.Label] = dfs
+				}
+				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
+					return innerFunc(ctx, dfs)
+				})
+
+				// don't run the out.Concurrently() call below
+				out.Values[i] = graphql.Null
+				continue
+			}
+
+			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
+		case "viewerCanWrite":
+			field := field
+
+			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
+				defer func() {
+					if r := recover(); r != nil {
+						ec.Error(ctx, ec.Recover(ctx, r))
+					}
+				}()
+				res = ec._Thread_viewerCanWrite(ctx, field, obj)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}
@@ -38595,20 +37338,6 @@ func (ec *executionContext) marshalNBoolean2bool(ctx context.Context, sel ast.Se
 	return res
 }
 
-func (ec *executionContext) marshalNCanDecision2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision(ctx context.Context, sel ast.SelectionSet, v domain.CanDecision) graphql.Marshaler {
-	return ec._CanDecision(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNCanDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐCanDecision(ctx context.Context, sel ast.SelectionSet, v *domain.CanDecision) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._CanDecision(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNContractGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐContractGraph(ctx context.Context, sel ast.SelectionSet, v domain.ContractGraph) graphql.Marshaler {
 	return ec._ContractGraph(ctx, sel, &v)
 }
@@ -38899,46 +37628,6 @@ func (ec *executionContext) marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋint
 		}
 	}
 	return res
-}
-
-func (ec *executionContext) marshalNNextDecision2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextDecision(ctx context.Context, sel ast.SelectionSet, v domain.NextDecision) graphql.Marshaler {
-	return ec._NextDecision(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNNextDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextDecision(ctx context.Context, sel ast.SelectionSet, v *domain.NextDecision) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._NextDecision(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNNextPath2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextPathᚄ(ctx context.Context, sel ast.SelectionSet, v []*domain.NextPath) graphql.Marshaler {
-	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
-		fc := graphql.GetFieldContext(ctx)
-		fc.Result = &v[i]
-		return ec.marshalNNextPath2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextPath(ctx, sel, v[i])
-	})
-
-	for _, e := range ret {
-		if e == graphql.Null {
-			return graphql.Null
-		}
-	}
-
-	return ret
-}
-
-func (ec *executionContext) marshalNNextPath2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNextPath(ctx context.Context, sel ast.SelectionSet, v *domain.NextPath) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._NextPath(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNNotificationSummary2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNotificationSummary(ctx context.Context, sel ast.SelectionSet, v domain.NotificationSummary) graphql.Marshaler {
@@ -39707,20 +38396,6 @@ func (ec *executionContext) marshalNRulesSdk2ᚖgithubᚗcomᚋthreadifyᚋengin
 		return graphql.Null
 	}
 	return ec._RulesSdk(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNShouldDecision2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐShouldDecision(ctx context.Context, sel ast.SelectionSet, v domain.ShouldDecision) graphql.Marshaler {
-	return ec._ShouldDecision(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNShouldDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐShouldDecision(ctx context.Context, sel ast.SelectionSet, v *domain.ShouldDecision) graphql.Marshaler {
-	if v == nil {
-		if !graphql.HasFieldError(ctx, graphql.GetFieldContext(ctx)) {
-			graphql.AddErrorf(ctx, "the requested element is null which the schema does not allow")
-		}
-		return graphql.Null
-	}
-	return ec._ShouldDecision(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNStepHistory2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐStepHistoryᚄ(ctx context.Context, sel ast.SelectionSet, v []*domain.StepHistory) graphql.Marshaler {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestBrowserCapabilityAllows(t *testing.T) {
-	grant := &BrowserCapability{Actions: []string{"startThread", "recordThreadEvent", "recordBrowserAction", "waitFor"}, ThreadIDs: []string{"existing"}, ThreadKeys: []string{"order:1"}}
+	grant := &BrowserCapability{Actions: []string{"startThread", "recordThreadEvent", "recordBrowserAction", "can", "waitFor"}, ThreadIDs: []string{"existing"}, ThreadKeys: []string{"order:1"}}
 	tests := []struct {
 		action, thread, key string
 		created             []string
@@ -25,6 +25,8 @@ func TestBrowserCapabilityAllows(t *testing.T) {
 		{"recordBrowserAction", "existing", "", nil, true},
 		{"recordBrowserAction", "other", "", nil, false},
 		{"waitFor", "created", "", []string{"created"}, true},
+		{"can", "existing", "", nil, true},
+		{"can", "other", "", nil, false},
 		{"recordThreadEvent", "other", "", nil, false},
 		{"addRefs", "existing", "", nil, false},
 		{"waitFor", "", "", nil, false},

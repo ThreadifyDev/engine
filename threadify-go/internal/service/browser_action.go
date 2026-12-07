@@ -17,12 +17,6 @@ import (
 	"github.com/threadify/engine/internal/dto"
 )
 
-// SetBrowserActionClassifier enables advisory matching of captured action names.
-// Matching never completes a contract step or grants permission to perform one.
-func (s *ThreadService) SetBrowserActionClassifier(classifier DecisionClassifier) {
-	s.browserClassifier = classifier
-}
-
 func (s *ThreadService) SetBrowserActionMappings(store actionmapping.Store) {
 	s.browserActionMappings = store
 }
@@ -116,8 +110,6 @@ func (s *ThreadService) RecordBrowserAction(ctx context.Context, req *dto.Browse
 			}
 		case "mapping_rejected":
 			result.MappedStep, result.Message = match.step, match.message
-		case "step_candidate":
-			matchedStep = match.step
 		case "substep":
 			if latest, err := s.latestCompletedStep(ctx, req.ThreadID); err == nil && latest != "" {
 				parentStep, _, _ = strings.Cut(latest, ":")

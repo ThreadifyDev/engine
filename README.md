@@ -92,15 +92,18 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 
 - **Watch every player.** Record steps from your services with the JavaScript,
   Python or Go SDK, send the OpenTelemetry traces you already produce, capture
-  actions from your web app, or invite a partner into the same thread.
+  actions from your web app, map external provider webhooks with
+  `@threadify/webhooks`, or invite a partner into the same thread.
 - **Know the rules.** Write rulebooks in TypeScript (`@threadify/rules`): which
-  steps a process needs, in what order, what data they must carry, and what must
-  succeed before acting. Every step is checked against them, the same way every time.
+  steps a process needs, in what order, what data they must carry, SLA `after`
+  timers, and what must succeed before acting. Every step is checked against
+  them, the same way every time.
 - **Stop the foul.** Before an action you can't undo, your code asks Threadify
   and only continues if the contract allows it. Agents can ask what they're
   allowed to do next, and human approvals are part of the contract.
-- **Blow the whistle.** Subscribe to broken rules, outcomes and finished threads,
-  and have your own services pause an account, halt a process or alert a team.
+- **Blow the whistle—and act.** Subscribe to broken rules, outcomes and finished
+  threads, or trigger durable hosted TypeScript workflows (`@threadify/workflows`)
+  directly from rulebooks to run checkpointed HTTP or Fused (`ctx.fused`) actions.
 - **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
   the threads that share a customer, partner or agent, with custom metrics and
   delivery health.
@@ -120,6 +123,9 @@ tells you when something breaks.
 | Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-contracts) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
+| Run hosted workflows | [Hosted workflows](https://docs.threadify.dev/core-concepts/hosted-workflows) |
+| Connect Fused & providers | [Connectors & Fused](https://docs.threadify.dev/connectors) |
+| Map inbound webhooks | [Inbound webhooks](https://docs.threadify.dev/core-concepts/webhooks) |
 | Follow a customer, partner or agent | [Entity profiles](https://docs.threadify.dev/entity-profiles/overview) |
 | Record from a web app | [Browser SDK](https://docs.threadify.dev/core-concepts/browser) |
 | Give an assistant access | [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |

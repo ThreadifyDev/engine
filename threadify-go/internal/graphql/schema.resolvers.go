@@ -897,21 +897,6 @@ func (r *queryResolver) ContractGraph(ctx context.Context, name string, version 
 	return nil, service.ErrNotCodeRulebookGraph
 }
 
-// Can is the resolver for the can field.
-func (r *queryResolver) Can(ctx context.Context, threadID string, action *string, goal *string, context scalars.JSON) (*domain.CanDecision, error) {
-	return r.evaluateCan(ctx, threadID, action, goal, context)
-}
-
-// Should is the resolver for the should field.
-func (r *queryResolver) Should(ctx context.Context, threadID string, action *string, goal *string) (*domain.ShouldDecision, error) {
-	return r.evaluateShould(ctx, threadID, action, goal)
-}
-
-// Next is the resolver for the next field.
-func (r *queryResolver) Next(ctx context.Context, threadID string) (*domain.NextDecision, error) {
-	return r.evaluateNext(ctx, threadID)
-}
-
 // StepHistory is the resolver for the stepHistory field.
 func (r *queryResolver) StepHistory(ctx context.Context, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) ([]*domain.StepHistory, error) {
 	// Get user info from context
@@ -1908,6 +1893,11 @@ func (r *threadResolver) Teams(ctx context.Context, obj *domain.Thread) ([]*gene
 // ViewerCanInvite is the resolver for the viewerCanInvite field.
 func (r *threadResolver) ViewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error) {
 	return r.viewerCanInvite(ctx, obj)
+}
+
+// ViewerCanWrite is the resolver for the viewerCanWrite field.
+func (r *threadResolver) ViewerCanWrite(ctx context.Context, obj *domain.Thread) (bool, error) {
+	return r.viewerCanWrite(ctx, obj)
 }
 
 // HashChainVerified is the resolver for the hashChainVerified field.

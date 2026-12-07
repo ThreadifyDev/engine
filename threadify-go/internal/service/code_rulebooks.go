@@ -497,13 +497,17 @@ func (s *CodeRulebookService) EvaluateStep(ctx context.Context, rb *rulebook.Bun
 	return result, nil
 }
 
-// EvaluateBefore runs `before` rules for a step that asks to run.
-func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, stepName, ownerID string) (*rulebook.Result, error) {
+// EvaluateBefore runs `before` rules for a step that asks to run (`can`).
+// stepContext is the data the step will be reported with.
+func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, stepName, ownerID string, stepContext map[string]any) (*rulebook.Result, error) {
 	history, err := s.steps.List(ctx, thread.ID)
 	if err != nil {
 		return nil, err
 	}
-	step := rulebook.Step{Name: stepName, Status: "pending", Context: map[string]any{}, Actor: ownerID}
+	if stepContext == nil {
+		stepContext = map[string]any{}
+	}
+	step := rulebook.Step{Name: stepName, Status: "pending", Context: stepContext, Actor: ownerID}
 	return rb.Evaluate(ctx, rulebook.Input{
 		Trigger:   rulebook.TriggerBefore,
 		Step:      &step,
@@ -602,10 +606,3 @@ func ruleViolations(rulebookName string, verdicts []rulebook.Verdict) []domain.V
 // static graph constraints: no transitions, prerequisites, terminal steps or retry
 // limits. Code rulebook verdicts are passed in alongside it.
 func openContractGraph() *domain.ContractGraph { return &domain.ContractGraph{} }
-
-// openWaitGraph lets a waitFor claim through once `before` rules allowed it.
-func openWaitGraph(stepName string) *domain.ContractGraph {
-	g := openContractGraph()
-	g.Graph.EntryPoints = []string{stepName}
-	return g
-}

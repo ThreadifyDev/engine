@@ -77,7 +77,9 @@ export default rulebook(
   `after` runs after a duration (`after: "10m"` from thread start or
   `after: { step: "approval", wait: "30m" }` after a step lands, `trigger === "after"`,
   with `deadlineAt`); `on: "$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (either)
-  runs when the thread ends (`trigger === "thread_end"`). Use `$thread.completed` for "did it do
+  runs when the thread ends (`trigger === "thread_end"`); `on: "$workflow.completed"`,
+  `"$workflow.failed"` or `"$workflow.*"` runs when a triggered hosted workflow finishes
+  (`trigger === "workflow"`, with `ctx.workflow`). Use `$thread.completed` for "did it do
   the right things" and `$thread.cancelled` for "did it clean up" (e.g. payment taken, no refund).
   Names in `on` starting with `$` are always events, never steps.
 - **`thread`**: `id`, `contract`, `status`, `startedAt`, `refs`, `tags`, `steps` (oldest first),
@@ -87,10 +89,14 @@ export default rulebook(
   **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
   service name or human user ID); use `step.service` for the SDK `serviceName`, and
   read human/business user IDs from `step.context` when enforcing separation of duties.
-- **Verdicts**: `violate(message, { severity, evidence })` records a violation —
+- **Verdicts & actions**: `violate(message, { severity, evidence })` records a violation —
   **only the first call in a check is recorded**, so aggregate multiple issues into
   one message or split them into separate `buildRule(...)` definitions. `deny(message)`
-  blocks the step and only works in `before` rules. A check that does neither passes.
+  blocks the step and only works in `before` rules. `closeThread(reason?, { status? })`
+  ends the thread in `on` (step) and `after` rules. `triggerWorkflow(name, input?)`
+  launches a hosted `@threadify/workflows` workflow asynchronously (allowed in `on`,
+  `after`, `$thread.*`, and `$workflow.*` rules; disallowed in `before` rules). A check
+  that calls neither `violate` nor `deny` passes.
 - **Composition**: Pass `{ imports: ["payments", "fraud@3"] }` as the third
   argument to `rulebook(...)` to reuse shared rulebooks without duplicating rules.
   Unpinned imports follow the latest published `live` version (publish shared rulebooks

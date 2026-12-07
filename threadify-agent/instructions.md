@@ -40,7 +40,7 @@ save or publish; the user copies a code rulebook into their repo and uploads it
 from there.
 Do not invent extraction APIs: the trace settings page currently supports span
 name ingestion filters, not field extraction rules. Open that page when useful
-and explain the distinction. Avoid demo execution-governance tools for UI work.
+and explain the distinction.
 
 For a request about live Threadify workflow data, first list the available skills with a
 short query and load the best matching skill. Follow the loaded skill before

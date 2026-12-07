@@ -53,9 +53,9 @@ hostlier app deploy --file sidecar.hostlier \
   --server production
 ```
 
-## Optional: Built-in AI Agent & Classifier
+## Optional: Built-in AI Agent
 
-Uncomment `THREADIFY_WITH_AGENT: "true"`, `THREADIFY_AI_GATEWAY_AUTH: threadify_license`, and `THREADIFY_CLASSIFIER_AUTH: threadify_license` in your manifest to route both the bundled AI assistant and `systemone` decision classifier through Fused Registry's consolidated `/api/ai/v1` gateway using your existing license key and prepaid AI credits—or configure your own OpenAI-compatible gateway (with optional mTLS) in **Settings → AI**.
+Uncomment `THREADIFY_WITH_AGENT: "true"` and `THREADIFY_AI_GATEWAY_AUTH: threadify_license` in your manifest to route the bundled AI assistant through Fused Registry's consolidated `/api/ai/v1` gateway using your existing license key and prepaid AI credits—or configure your own OpenAI-compatible gateway (with optional mTLS) in **Settings → AI**.
 
 ## Notes
 

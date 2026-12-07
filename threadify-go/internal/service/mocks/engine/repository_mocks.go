@@ -749,18 +749,18 @@ func (mr *MockWaitRepositoryMockRecorder) Begin(ctx, req, stepID, owner interfac
 }
 
 // Claim mocks base method.
-func (m *MockWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string, graph *domain.ContractGraph) (*domain.WaitResult, error) {
+func (m *MockWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Claim", ctx, req, owner, graph)
+	ret := m.ctrl.Call(m, "Claim", ctx, req, owner)
 	ret0, _ := ret[0].(*domain.WaitResult)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Claim indicates an expected call of Claim.
-func (mr *MockWaitRepositoryMockRecorder) Claim(ctx, req, owner, graph interface{}) *gomock.Call {
+func (mr *MockWaitRepositoryMockRecorder) Claim(ctx, req, owner interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Claim", reflect.TypeOf((*MockWaitRepository)(nil).Claim), ctx, req, owner, graph)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Claim", reflect.TypeOf((*MockWaitRepository)(nil).Claim), ctx, req, owner)
 }
 
 // Complete mocks base method.
@@ -775,6 +775,21 @@ func (m *MockWaitRepository) Complete(ctx context.Context, result domain.WaitRes
 func (mr *MockWaitRepositoryMockRecorder) Complete(ctx, result, clearBarrier interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Complete", reflect.TypeOf((*MockWaitRepository)(nil).Complete), ctx, result, clearBarrier)
+}
+
+// Latest mocks base method.
+func (m *MockWaitRepository) Latest(ctx context.Context, threadID, stepName string) (*domain.WaitResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Latest", ctx, threadID, stepName)
+	ret0, _ := ret[0].(*domain.WaitResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Latest indicates an expected call of Latest.
+func (mr *MockWaitRepositoryMockRecorder) Latest(ctx, threadID, stepName interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Latest", reflect.TypeOf((*MockWaitRepository)(nil).Latest), ctx, threadID, stepName)
 }
 
 // Result mocks base method.

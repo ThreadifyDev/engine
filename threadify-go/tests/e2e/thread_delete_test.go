@@ -420,12 +420,12 @@ module.exports = rulebook(%q, [
 		require.Equal(t, true, vKeep["verifyThreadIntegrity"].(map[string]any)["verified"])
 	})
 
-	// 4. Deleting a running thread: wakes pending waitFor, sends cancel notice, skips $thread.cancelled, rejects late writes.
+	// 4. Deleting a running thread: wakes a pending can, sends cancel notice, skips $thread.cancelled, rejects late writes.
 	t.Run("delete_running_thread_and_waitfor_wakeup", func(t *testing.T) {
-		// Claim step grant with inv1 so inv2 waitFor blocks in AwaitWaitFor.
+		// Claim step grant with inv1 so inv2 can blocks in AwaitWait.
 		inv1 := uuid.NewString()
 		w1 := sendWS(t, ws, map[string]any{
-			"action": "waitFor", "threadId": tActiveSkip, "stepName": "guarded", "invocationId": inv1, "timeoutMs": 5000,
+			"action": "can", "threadId": tActiveSkip, "stepName": "guarded", "invocationId": inv1, "timeoutMs": 5000,
 		})
 		require.Equal(t, "allowed", w1["decision"], "%v", w1)
 
@@ -445,7 +445,7 @@ module.exports = rulebook(%q, [
 		go func() {
 			inv2 := uuid.NewString()
 			_ = wsWait.WriteJSON(map[string]any{
-				"action":       "waitFor",
+				"action":       "can",
 				"threadId":     tActiveSkip,
 				"stepName":     "guarded",
 				"invocationId": inv2,
@@ -459,14 +459,14 @@ module.exports = rulebook(%q, [
 					waitErrCh <- map[string]any{"readError": err.Error()}
 					return
 				}
-				if msg["action"] == "waitFor" {
+				if msg["action"] == "can" {
 					waitErrCh <- msg
 					return
 				}
 			}
 		}()
 
-		// Give AwaitWaitFor a moment to enter wait watch.
+		// Give AwaitWait a moment to enter wait watch.
 		time.Sleep(250 * time.Millisecond)
 
 		startDel := time.Now()

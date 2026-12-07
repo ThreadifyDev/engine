@@ -8,6 +8,8 @@ dependencies = [
   "PyJWT[crypto]>=2.10,<3",
   "PyYAML>=6,<7",
   "openai>=2,<3",
+  # 0.7.0 is the release with the reserving `can` and looking-back `wait_for`.
+  "threadify-sdk>=0.7.0,<0.8",
 ]
 
 [dependency-groups]

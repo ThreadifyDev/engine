@@ -40,20 +40,7 @@ queries or mutations. Frontend tools use an allowlist of shared handlers, not DO
 selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agent
 writes and preview results. Saving uses the existing user-operated contract button.
 
-### Action tools and approval
-
-The model calls a normal business action tool. Its implementation can query
-Threadify's `next` and `can` decisions internally; those decisions are not
-model-facing tools. An action with a Contract approval prerequisite needs a
-host-managed reviewer prompt, a validated approval step recorded by an
-authorized reviewer, and an atomic `waitFor` claim before an external side
-effect. Threadify does not open the Harnest prompt itself.
-
-`delete_test_record` is a disposable in-memory demo. It calls `next` and `can`
-inside one action-tool call, then uses a hardcoded Harnest approval gate when
-the mock Engine allows deletion. The mock does not record a Contract approval
-step or grant a `waitFor` claim, so this demo must not be read as a test of
-Contract-driven approval. See [Contract decisions](../threadify-go/docs/DECISION_APIS.md#contract-driven-human-approval).
+### Rulebook design
 
 Rulebook design drafts TypeScript `@threadify/rules` rulebooks for the user to
 copy into their repository and upload via CLI. Trace ingestion filters can be
@@ -162,8 +149,8 @@ a compatible agent service, not another Engine.
 cannot be combined. See [Engine agent setup](../threadify-go/docs/AGENT.md) for
 persistent caches, offline installation, Docker, and startup diagnostics.
 
-The production artifact excludes `extensions/threadify` and
-`extensions/threadify_guard`: they are SDK/governance demonstrations. Production
+The production artifact excludes `extensions/threadify`: it is an SDK
+demonstration. Production
 workspace tools authenticate as the signed-in caller and need no SDK service key.
 The proxy exposes only conversation/session/client-tool routes and the Engine
 provides `/v1/agent/identity` for caller verification.
@@ -171,7 +158,7 @@ provides `/v1/agent/identity` for caller verification.
 ### Manual development and SDK examples
 
 The following workflow launches the source tree, including its demonstration
-extensions. Use a CLI compatible with the pinned runtime snapshot. Its default uses
+extension. Use a CLI compatible with the pinned runtime snapshot. Its default uses
 Qwen through Ollama; `qwen3.5:cloud` is cloud-backed and requires Ollama sign-in.
 Set `LITELLM_MODEL=ollama_chat/<model>` for another installed tool-capable model:
 
@@ -182,17 +169,13 @@ export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
 export THREADIFY_AUTH_MODE=engine
 export THREADIFY_GRAPHQL_URL=http://127.0.0.1:8081/graphql
 export THREADIFY_API_KEY=... # Existing SDK extension's service credential.
-export THREADIFY_OTLP_ENDPOINT=http://127.0.0.1:8081/v1/traces
-export THREADIFY_OTLP_API_KEY=... # Optional separate telemetry credential.
 ```
 
 Existing `.env` configuration can supply these values. Do not place secrets in
 `config.yaml`. Connection settings are inherited from the process environment;
 literal `spec.environment` entries can override exported values.
 The retained SDK extension opens its service websocket on startup;
-its service credential is separate from each caller's authorization. The retained
-execution-governance extension exports completed tool spans and enforces authored
-guards on its demonstration tools. Those tools do not publish workspace contracts.
+its service credential is separate from each caller's authorization.
 
 For deployments using externally issued JWTs, explicitly set
 `THREADIFY_AUTH_MODE=jwks` and configure `THREADIFY_JWKS_URL`,

@@ -16,9 +16,9 @@ func (deadlineBeforeCancellation) Deadline() (time.Time, bool) {
 }
 func TestWaitDeadlineIsTimeoutBeforeContextTimerRuns(t *testing.T) {
 	ctx := deadlineBeforeCancellation{context.Background()}
-	req := domain.WaitRequest{ThreadID: "thread", StepName: "charge", StepID: "event"}
-	result := (&ThreadService{}).HandleWaitFor(ctx, req, "owner", "company")
+	req := domain.WaitRequest{Action: domain.WaitActionWaitFor, ThreadID: "thread", StepName: "charge", StepID: "event"}
+	result := (&ThreadService{}).HandleWait(ctx, req, "owner", "company")
 	require.Equal(t, "timed_out", result.Decision)
 	require.Equal(t, "event", result.StepID)
-	require.Equal(t, "timed_out", (&ThreadService{}).AwaitWaitFor(ctx, req, "owner", "company").Decision)
+	require.Equal(t, "timed_out", (&ThreadService{}).AwaitWait(ctx, req, "owner", "company").Decision)
 }

@@ -286,7 +286,7 @@ module.exports = rulebook("parity_flow", [
 
 		// Claim inv1 on Engine A.
 		inv1 := uuid.NewString()
-		w1, err := wsA.send("waitFor", map[string]any{
+		w1, err := wsA.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "timeoutMs": 500,
 		})
 		if err != nil || w1["decision"] != "allowed" {
@@ -294,7 +294,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Idempotent re-claim of inv1 on Engine B -> allowed.
-		w1b, err := wsB.send("waitFor", map[string]any{
+		w1b, err := wsB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "timeoutMs": 500,
 		})
 		if err != nil || w1b["decision"] != "allowed" {
@@ -303,7 +303,7 @@ module.exports = rulebook("parity_flow", [
 
 		// Competing claim inv2 while inv1 is outstanding must NOT be allowed (times out while pending).
 		inv2 := uuid.NewString()
-		w2Blocked, err := wsB.send("waitFor", map[string]any{
+		w2Blocked, err := wsB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv2, "timeoutMs": 150,
 		})
 		if err != nil || w2Blocked["decision"] == "allowed" {
@@ -311,7 +311,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Cancel inv1 on Engine B -> must free the slot for inv2 on Engine A!
-		wCancel, err := wsB.send("waitFor", map[string]any{
+		wCancel, err := wsB.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv1, "cancel": true, "timeoutMs": 500,
 		})
 		if err != nil || wCancel["decision"] != "cancelled" {
@@ -319,7 +319,7 @@ module.exports = rulebook("parity_flow", [
 		}
 
 		// Now inv2 succeeds on Engine A!
-		w2, err := wsA.send("waitFor", map[string]any{
+		w2, err := wsA.send("can", map[string]any{
 			"threadId": tid, "stepName": "ship_order", "invocationId": inv2, "timeoutMs": 500,
 		})
 		if err != nil || w2["decision"] != "allowed" {
@@ -371,6 +371,92 @@ module.exports = rulebook("parity_flow", [
 	})
 
 	// 2. Multi-party inviteParty + joinThread + unique role enforcement across Engine A <-> B.
+	// 1b. Looking-back waitFor: waits on the latest report of a step from another
+	// Engine/connection, and only passes once it succeeded and every rule passed.
+	t.Run("LookBackWaitFor", func(t *testing.T) {
+		wsA := dialPerfWS(t, engineA, ownerKey, "look-a")
+		defer wsA.Close()
+		wsB := dialPerfWS(t, engineB, ownerKey, "look-b")
+		defer wsB.Close()
+
+		st, err := wsA.send("startThread", map[string]any{"label": "look-back", "contractName": "parity_flow", "role": "merchant"})
+		if err != nil || st["status"] != "success" {
+			t.Fatalf("startThread: %v %v", err, st)
+		}
+		tid := st["threadId"].(string)
+
+		notYet, err := wsB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
+		if err != nil || notYet["decision"] != "pending" {
+			t.Fatalf("waitFor before the step happened should be pending: %v %v", err, notYet)
+		}
+		if _, ok := notYet["invocationId"]; ok {
+			t.Fatalf("waitFor must not hand out a grant: %v", notYet)
+		}
+
+		record := func(status, amount string) {
+			t.Helper()
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			rec, err := wsA.send("recordThreadEvent", map[string]any{
+				"threadId": tid, "stepName": "take_payment", "status": status,
+				"type": "managed", "actor": "merchant", "startedAt": now, "finishedAt": now,
+				"idempotencyKey": uuid.NewString(), "context": map[string]string{"amount": amount},
+			})
+			if err != nil || rec["status"] != "success" {
+				t.Fatalf("record take_payment %s: %v %v", status, err, rec)
+			}
+		}
+		latest := func(want string) map[string]any {
+			t.Helper()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				res, err := wsB.send("waitFor", map[string]any{"threadId": tid, "stepName": "take_payment"})
+				if err != nil {
+					t.Fatalf("waitFor: %v", err)
+				}
+				if res["decision"] == want {
+					return res
+				}
+				if res["decision"] != "pending" || time.Now().After(deadline) {
+					t.Fatalf("waitFor latest take_payment: want %s, got %v", want, res)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+
+		// A blocked wait on Engine B wakes when Engine A records the step. The
+		// step was reported as failed, so it isn't correct even though rules passed.
+		blocked := make(chan map[string]any, 1)
+		go func() {
+			res, err := wsB.send("waitFor", map[string]any{
+				"threadId": tid, "stepName": "take_payment", "await": true, "timeoutMs": 5000, "requestId": "look-blocked",
+			})
+			if err != nil {
+				res = map[string]any{"error": err.Error()}
+			}
+			blocked <- res
+		}()
+		time.Sleep(100 * time.Millisecond)
+		record("failed", "10")
+		select {
+		case res := <-blocked:
+			if res["decision"] != "failed" || res["stepId"] == "" {
+				t.Fatalf("blocked waitFor on a failed step: %v", res)
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatal("blocked waitFor never woke")
+		}
+
+		record("success", "10")
+		passed := latest("passed")
+		if passed["action"] != "waitFor" {
+			t.Fatalf("waitFor reply action: %v", passed)
+		}
+
+		// The latest report decides: a later report that breaks a rule is not correct.
+		record("success", "-5")
+		latest("violated")
+	})
+
 	t.Run("MultiPartyJoinAndRoleConflict", func(t *testing.T) {
 		wsOwner := dialPerfWS(t, engineA, ownerKey, "owner-svc")
 		defer wsOwner.Close()
@@ -435,7 +521,7 @@ module.exports = rulebook("parity_flow", [
 		tid := st["threadId"].(string)
 
 		// Engine B checks expedite -> denied because priority != high (caches mirror on B).
-		wd, err := wsB.send("waitFor", map[string]any{
+		wd, err := wsB.send("can", map[string]any{
 			"threadId": tid, "stepName": "expedite", "invocationId": uuid.NewString(), "timeoutMs": 500,
 		})
 		if err != nil || wd["decision"] != "denied" {

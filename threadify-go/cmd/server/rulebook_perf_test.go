@@ -177,7 +177,7 @@ func (p *perfWS) waitForAllowed(threadID, stepName string) (time.Duration, error
 	invID := uuid.NewString()
 	deadline := start.Add(10 * time.Second)
 	for {
-		resp, err := p.send("waitFor", map[string]any{
+		resp, err := p.send("can", map[string]any{
 			"threadId":     threadID,
 			"stepName":     stepName,
 			"invocationId": invID,
@@ -470,7 +470,7 @@ module.exports = rulebook("refunds", [
 
 					// 1. waitFor ship_order -> denied by imported `payments`
 					t0 = time.Now()
-					wd, err := pick(1).send("waitFor", map[string]any{
+					wd, err := pick(1).send("can", map[string]any{
 						"threadId":     tid,
 						"stepName":     "ship_order",
 						"invocationId": uuid.NewString(),

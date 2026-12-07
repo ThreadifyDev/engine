@@ -345,3 +345,10 @@ func calculateHealthScore(metrics map[string]interface{}) map[string]interface{}
 		"description": "Overall delivery health score based on success rate, failure patterns, and recovery capability.",
 	}
 }
+
+func optionalString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}

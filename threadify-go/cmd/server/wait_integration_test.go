@@ -62,7 +62,7 @@ Rule: Finish
 	id := uuid.NewString()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		reply := referenceSmokeSend(t, peer, "waitFor", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": id}, "success")
+		reply := referenceSmokeSend(t, peer, "can", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": id}, "success")
 		if reply["decision"] == "allowed" {
 			break
 		}
@@ -71,7 +71,7 @@ Rule: Finish
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	competing := referenceSmokeSend(t, ws, "waitFor", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": uuid.NewString()}, "success")
+	competing := referenceSmokeSend(t, ws, "can", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": uuid.NewString()}, "success")
 	if competing["decision"] != "pending" {
 		t.Fatalf("another Engine reused the consumed approval: %v", competing)
 	}
@@ -80,11 +80,11 @@ Rule: Finish
 		ws := connect()
 		defer ws.Close()
 		referenceSmokeSend(t, ws, "joinThread", map[string]any{"threadId": thread, "role": "processor"}, "success")
-		reply := referenceSmokeSend(t, ws, "waitFor", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": uuid.NewString()}, "success")
+		reply := referenceSmokeSend(t, ws, "can", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": uuid.NewString()}, "success")
 		if reply["decision"] != "pending" {
 			t.Fatalf("outstanding grant was lost across restart: %v", reply)
 		}
-		reply = referenceSmokeSend(t, ws, "waitFor", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": id}, "success")
+		reply = referenceSmokeSend(t, ws, "can", map[string]any{"threadId": thread, "stepName": "charge", "invocationId": id}, "success")
 		if reply["decision"] != "allowed" {
 			t.Fatalf("could not recover outstanding grant: %v", reply)
 		}

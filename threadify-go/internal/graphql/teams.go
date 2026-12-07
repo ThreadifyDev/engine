@@ -699,6 +699,25 @@ func (r *threadResolver) viewerCanInvite(ctx context.Context, obj *domain.Thread
 	return teams.ThreadHasWriteTeam(ctx, pool, obj.ID, sharedauth.CallerTeamID(ctx))
 }
 
+// viewerCanWrite reports whether the caller may record steps on this thread:
+// it is active and the caller passes the thread.write access check that
+// WebSocket writes and `can` use. Agents ask with the end user's credential
+// before acting on the user's behalf with a service key.
+func (r *threadResolver) viewerCanWrite(ctx context.Context, obj *domain.Thread) (bool, error) {
+	if obj == nil || obj.ID == "" || obj.Status != domain.ThreadStatusActive || r.threadAccessService == nil {
+		return false, nil
+	}
+	auth, err := getUserInfoFromContext(ctx)
+	if err != nil || auth == nil || auth.OwnerID == "" {
+		return false, nil
+	}
+	ok, err := r.threadAccessService.CheckThreadAccess(ctx, obj.ID, auth.OwnerID, "thread.write.*", obj)
+	if err != nil {
+		return false, nil
+	}
+	return ok, nil
+}
+
 // callerIsPerson reports whether the caller is a person rather than a service
 // account, using the same signals as the invite REST handler, memoized per GraphQL request.
 func callerIsPerson(ctx context.Context, pool *pgxpool.Pool) bool {

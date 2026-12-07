@@ -4,7 +4,7 @@ Rulebooks are moving from Gherkin contracts to TypeScript code. Teams write a
 rulebook with the rules SDK (`@threadify/rules`), keep it in their repo, and
 ship it with `threadify rule sync`. The Engine runs it in a sandbox and turns
 its results into the same verdicts as today (`rule.passed`, `rule.violated`
-and `waitFor` decisions).
+and `can` decisions).
 
 Code rulebooks are now the default path. The Gherkin checks are disconnected
 but their code is kept, and `rules.engine: gherkin` switches back to them.
@@ -24,7 +24,7 @@ export default rulebook("refunds", [
     },
   }),
   buildRule("Ship only after payment", {
-    before: "ship_order",          // answers waitFor before the step runs
+    before: "ship_order",          // answers can before the step runs
     check({ thread, deny }) {
       if (!thread.succeeded("authorize_payment")) deny("Payment not authorised yet");
     },
@@ -118,7 +118,7 @@ Gherkin checks, so existing tests still cover the old path.
 | Storage | A contract version holds the JavaScript in `content` and `source`, and `graph` holds `{"format":"code", ...}` with the rule list. Version DTOs report `sourceFormat: "code"` | `contract_code_rulebooks.go`, `mapper/contract.go` |
 | Thread start | The contract name resolves to a code rulebook and the version is pinned. A Gherkin-only version is rejected with a clear message | `ThreadService.startThread` |
 | Step lands | The Gherkin checks (entry points, owner role, step context) are skipped. `on` rules run, and their failures become the step's violations. The existing step-state script still records the step, with an open contract (no transitions, prerequisites, terminal steps or retry limits), so history, snapshots, `waitFor` results and notifications work as before | `NotificationService.PerformCodeRulebookValidation` |
-| `waitFor` | `before` rules run. `deny` makes the decision `denied` with the rule's message; a rule that can't run makes it `unavailable`; otherwise the invocation is claimed with no Gherkin flow checks | `ThreadService.handleCodeWaitFor` |
+| `can` | `before` rules run with the request's `context` as the step's context. `deny` makes the decision `denied` with the rule's message; a rule that can't run makes it `unavailable`; otherwise the step is reserved for the invocation | `ThreadService.handleCodeCan` |
 | Thread ends | Rules `on` `"$thread." + status` or `"$thread.*"` run and publish `rule.violated` per failing rule, or one `rule.passed`. Threads linked to a rulebook can be completed manually, since rulebooks have no terminal steps | `ThreadService.publishThreadEndVerdicts`, `EndThread` |
 | Editor types | `GET /rules/sdk` (under the API group, contract read permission) returns `rules.d.ts`; the ETag changes when the SDK does | `handlers.RulesSDKTypes` |
 

@@ -712,16 +712,17 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 		return dtoStartThreadResponseFromDomain(resp)
 
-	case "waitFor":
+	case domain.WaitActionCan, domain.WaitActionWaitFor:
 		var req domain.WaitRequest
 		if err := json.Unmarshal(msgBytes, &req); err != nil {
-			return h.newErrorResponse("waitFor", "Invalid request", "")
+			return h.newErrorResponse(action, "Invalid request", "")
 		}
+		req.Action = action
 		waiter, ok := h.threadService.(domain.WaitService)
 		if !ok {
-			return h.newErrorResponse("waitFor", "Wait service unavailable", "")
+			return h.newErrorResponse(action, "Wait service unavailable", "")
 		}
-		return waiter.HandleWaitFor(ctx, req, session.ownerID, session.companyID)
+		return waiter.HandleWait(ctx, req, session.ownerID, session.companyID)
 	case ActionRecordThreadEvent:
 		if !session.canWrite() {
 			return h.newErrorResponse(ActionRecordThreadEvent, "Insufficient permissions: thread.write required", "")
