@@ -9,13 +9,15 @@ import (
 	"strings"
 	"time"
 
+	sharedauth "threadify-go/shared/auth"
+	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/ingestion"
+	"threadify-go/shared/teams"
+
 	"github.com/google/uuid"
 	"github.com/threadify/engine/internal/domain"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
-	sharedauth "threadify-go/shared/auth"
-	shderrors "threadify-go/shared/errors"
-	"threadify-go/shared/teams"
 )
 
 type otelWorkflowOption struct{}
@@ -56,11 +58,112 @@ func scopedCorrelationKey(teamID string, defaultTeam bool, correlationID string)
 	return "team:" + teamID + ":" + correlationID
 }
 
+type otelResolvedTeamCtxKey struct{}
+
+type otelResolvedTeam struct {
+	ownerID   string
+	teamID    string
+	isDefault bool
+}
+
+func withOTelCallerTeam(ctx context.Context, ownerID, teamID string, isDefault bool) context.Context {
+	return context.WithValue(ctx, otelResolvedTeamCtxKey{}, otelResolvedTeam{
+		ownerID:   ownerID,
+		teamID:    teamID,
+		isDefault: isDefault,
+	})
+}
+
+// otelFlushBatchState memoizes correlations, validated threads, and compiled ingestion matchers
+// across all traces flushed together from the size+time OTLP trace buffer.
+type otelFlushBatchState struct {
+	corrs      map[[2]string]domain.OTelCorrelationState
+	corrsKnown map[[2]string]bool
+	threads    map[[3]string]*domain.Thread
+	threadErrs map[[3]string]error
+	matchers   map[string]*ingestion.Matcher
+	teams      map[string]otelResolvedTeam
+}
+
+func newOTelFlushBatchState() *otelFlushBatchState {
+	return &otelFlushBatchState{
+		corrs:      make(map[[2]string]domain.OTelCorrelationState),
+		corrsKnown: make(map[[2]string]bool),
+		threads:    make(map[[3]string]*domain.Thread),
+		threadErrs: make(map[[3]string]error),
+		matchers:   make(map[string]*ingestion.Matcher),
+		teams:      make(map[string]otelResolvedTeam),
+	}
+}
+
+func (s *OTelTraceService) batchGetTraceCorrelation(ctx context.Context, companyID, scopedKey string, bs *otelFlushBatchState) (string, bool, error) {
+	k := [2]string{companyID, scopedKey}
+	if bs != nil && bs.corrsKnown[k] {
+		st := bs.corrs[k]
+		return st.ThreadID, st.Completed, nil
+	}
+	tid, completed, err := s.correlations.GetTraceCorrelation(ctx, companyID, scopedKey)
+	if err != nil {
+		return "", false, err
+	}
+	if bs != nil {
+		bs.corrs[k] = domain.OTelCorrelationState{ThreadID: tid, Completed: completed}
+		bs.corrsKnown[k] = true
+	}
+	return tid, completed, nil
+}
+
+func (s *OTelTraceService) batchRecordBoundCorrelation(companyID, scopedKey, threadID string, bs *otelFlushBatchState) {
+	if bs == nil {
+		return
+	}
+	k := [2]string{companyID, scopedKey}
+	cur := bs.corrs[k]
+	cur.ThreadID = threadID
+	bs.corrs[k] = cur
+	bs.corrsKnown[k] = true
+}
+
+func (s *OTelTraceService) batchLookupThread(ctx context.Context, threadID, ownerID, companyID string, bs *otelFlushBatchState) (*domain.Thread, error) {
+	k := [3]string{companyID, ownerID, threadID}
+	if bs != nil {
+		if th, ok := bs.threads[k]; ok {
+			return th, nil
+		}
+		if cachedErr, ok := bs.threadErrs[k]; ok {
+			return nil, cachedErr
+		}
+	}
+	th, err := s.threads.LookupThreadForIngestion(ctx, threadID, ownerID, companyID)
+	if bs != nil {
+		if err == nil && th != nil {
+			bs.threads[k] = th
+		} else if errors.Is(err, shderrors.ErrThreadNotFound) || isPermanentOTelError(err) {
+			bs.threadErrs[k] = err
+		}
+	}
+	return th, err
+}
+
+func (s *OTelTraceService) batchStoreThread(companyID, ownerID, threadID string, th *domain.Thread, bs *otelFlushBatchState) {
+	if bs == nil || th == nil {
+		return
+	}
+	k := [3]string{companyID, ownerID, threadID}
+	bs.threads[k] = th
+	delete(bs.threadErrs, k)
+}
+
 // callerTeamWithQuerier resolves the caller's active team from auth context or
 // DB lookup. Legacy callers and unit tests without team context default to
 // Default team when no team row exists (teams.ErrNotFound), while unexpected DB
 // errors are propagated rather than failing open.
 func callerTeamWithQuerier(ctx context.Context, q teams.Querier, ownerID string) (teamID string, isDefault bool, err error) {
+	if ctx != nil {
+		if cached, ok := ctx.Value(otelResolvedTeamCtxKey{}).(otelResolvedTeam); ok && cached.ownerID == ownerID {
+			return cached.teamID, cached.isDefault, nil
+		}
+	}
 	if tid := sharedauth.CallerTeamID(ctx); tid != "" {
 		isDef, _ := ctx.Value(sharedauth.CtxIsDefaultTeam).(bool)
 		return tid, isDef, nil
@@ -135,37 +238,34 @@ func threadKeyForTrace(spans []otelSpanEnvelope, useWorkflow bool) (string, erro
 
 // bindTrace never silently moves an already accepted trace to another thread.
 func (s *OTelTraceService) bindTrace(ctx context.Context, companyID, scopedKey, threadID string) (string, error) {
-	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, threadID)
+	winning, err := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, threadID)
 	if err != nil {
 		return "", err
 	}
-	if !set {
-		existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
-		if err != nil {
-			return "", err
-		}
-		if existing != threadID {
-			return "", &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
-		}
+	if winning != threadID {
+		return "", &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
 	}
 	return threadID, nil
 }
 
-// validateCorrelation checks authorization and the persisted contract, including after restarts.
-// Writability is enforced by the write paths (recordEvent, HandleAddRefs) so that
-// idempotent span replays can still be recognized on terminal threads.
-func (s *OTelTraceService) validateCorrelation(ctx context.Context, id, owner, company, contract string) error {
-	thread, err := s.threads.LookupThreadForIngestion(ctx, id, owner, company)
+// validateCorrelation checks authorization and the persisted contract, including after restarts,
+// and returns the loaded thread so callers never need a duplicate LookupThreadForIngestion call.
+func (s *OTelTraceService) validateCorrelation(ctx context.Context, id, owner, company, contract string) (*domain.Thread, error) {
+	return s.validateCorrelationWithBatch(ctx, id, owner, company, contract, nil)
+}
+
+func (s *OTelTraceService) validateCorrelationWithBatch(ctx context.Context, id, owner, company, contract string, bs *otelFlushBatchState) (*domain.Thread, error) {
+	thread, err := s.batchLookupThread(ctx, id, owner, company, bs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if contract != "" {
 		name, version := parseContractIdentifier(contract)
 		if thread.ContractName != name || (version > 0 && (thread.ContractVersion == nil || *thread.ContractVersion != version)) {
-			return &permanentOTelError{err: errors.New("contract conflicts with the existing thread binding")}
+			return nil, &permanentOTelError{err: errors.New("contract conflicts with the existing thread binding")}
 		}
 	}
-	return nil
+	return thread, nil
 }
 
 // Terminal threads retain their key permanently and never accept further steps.
@@ -234,6 +334,51 @@ func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner,
 		}
 		if checked && !inTeam {
 			return nil, &permanentOTelError{err: ErrInviteRequired}
+		}
+		return thread, nil
+	}
+
+	// Fast single-query check when !allowed and backed directly by PostgreSQL without test hooks:
+	// checks raw thread_access presence AND write-eligible team membership in 1 SQL query instead of 3.
+	if s.dbPool != nil && s.threadHasWriteTeamFn == nil && s.threadHasTeamFn == nil && owner != "" {
+		var hasAccessRow bool
+		var resolvedTeam string
+		var inWriteTeam bool
+		qErr := s.dbPool.QueryRow(ctx, `
+			WITH p AS (
+				SELECT threadify_principal_team($2::text) AS team_id
+			)
+			SELECT EXISTS (SELECT 1 FROM thread_access WHERE thread_id = $1 AND user_id = $2),
+			       COALESCE(p.team_id, ''),
+			       CASE
+			           WHEN p.team_id IS NULL THEN false
+			           ELSE EXISTS (
+			               SELECT 1 FROM thread_teams tt
+			                WHERE tt.thread_id = $1
+			                  AND tt.team_id = p.team_id
+			                  AND tt.source NOT IN ('joined_observer', 'joined_external')
+			           )
+			       END
+			  FROM p`,
+			id, owner,
+		).Scan(&hasAccessRow, &resolvedTeam, &inWriteTeam)
+		if qErr != nil {
+			return nil, qErr
+		}
+		if hasAccessRow {
+			return nil, &permanentOTelError{err: shderrors.ErrAccessDenied}
+		}
+		if resolvedTeam == "" {
+			return nil, &permanentOTelError{err: shderrors.ErrAccessDenied}
+		}
+		if !inWriteTeam {
+			return nil, &permanentOTelError{err: ErrInviteRequired}
+		}
+		if err := writableThread(thread); err != nil {
+			return nil, &permanentOTelError{err: err}
+		}
+		if err := s.autoGrantTeamParticipant(ctx, id, owner, company); err != nil {
+			return nil, err
 		}
 		return thread, nil
 	}
@@ -334,35 +479,38 @@ func (s *OTelTraceService) startSDKThread(ctx context.Context, req *domain.Start
 	if err != nil {
 		return fail(err)
 	}
+	ctx = withOTelCallerTeam(ctx, owner, teamID, isDefault)
 	traceID := req.Refs["otel_trace_id"]
-	var id string
+	var (
+		id        string
+		thread    *domain.Thread
+		completed bool
+	)
 	if traceID == "" && ref != "" {
-		id, err = s.resolveCorrelation(ctx, owner, company, threadKeyCorrelationID(ref), envelope, uint64(time.Now().UnixNano()))
+		id, thread, err = s.resolveCorrelationWithBatch(ctx, owner, company, threadKeyCorrelationID(ref), envelope, uint64(time.Now().UnixNano()), nil)
 	} else {
 		raw, decodeErr := hex.DecodeString(traceID)
 		if decodeErr != nil || !validOTelID(raw, 16) {
 			return fail(errors.New("correlated SDK start requires a threadKey or valid otel_trace_id"))
 		}
-		id, err = s.resolveThread(ctx, owner, company, traceID, envelope, uint64(time.Now().UnixNano()))
+		id, thread, completed, err = s.resolveThreadWithBatch(ctx, owner, company, traceID, envelope, uint64(time.Now().UnixNano()), nil)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	if traceID != "" {
-		completed, err := s.correlations.IsTraceCompleted(ctx, company, scopedCorrelationKey(teamID, isDefault, traceID))
+	if completed {
+		return fail(errors.New("Cannot add steps to completed thread"))
+	}
+	if thread == nil {
+		thread, err = s.validateCorrelation(ctx, id, owner, company, req.ContractName)
 		if err != nil {
 			return fail(err)
 		}
-		if completed {
-			return fail(errors.New("Cannot add steps to completed thread"))
+	} else if req.ContractName != "" {
+		name, version := parseContractIdentifier(req.ContractName)
+		if thread.ContractName != name || (version > 0 && (thread.ContractVersion == nil || *thread.ContractVersion != version)) {
+			return fail(errors.New("contract conflicts with the existing thread binding"))
 		}
-	}
-	if err := s.validateCorrelation(ctx, id, owner, company, req.ContractName); err != nil {
-		return fail(err)
-	}
-	thread, err := s.threads.LookupThreadForIngestion(ctx, id, owner, company)
-	if err != nil {
-		return fail(err)
 	}
 	if err := writableThread(thread); err != nil {
 		return fail(err)

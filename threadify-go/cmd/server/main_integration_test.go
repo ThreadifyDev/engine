@@ -71,7 +71,7 @@ func runStandalone(t *testing.T, shared bool) {
 	httpPort := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	for key, value := range map[string]any{
-		"registry.license_key": registryfixture.License, "registry.company_id": company,
+		"license_key": registryfixture.License, "registry.company_id": company,
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": pgURL,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
 		"archiver.streams.step_state_flush_interval_ms": 100,
@@ -240,7 +240,8 @@ func runStandalone(t *testing.T, shared bool) {
 		args []any
 	}{
 		{"INSERT INTO companies(id,name) VALUES($1,'Standalone test') ON CONFLICT(id) DO NOTHING", []any{company}},
-		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Test service')", []any{account, company}},
+		{"INSERT INTO teams(id,company_id,name,slug,is_default) VALUES(gen_random_uuid()::text,$1,'Default','default',true) ON CONFLICT DO NOTHING", []any{company}},
+		{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2::varchar,(SELECT id FROM teams WHERE company_id=$2::varchar AND is_default=true LIMIT 1),'Test service')", []any{account, company}},
 		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix,name) VALUES($1,$2,$3,$4,'tf_','Smoke key')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{account}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1)", []any{account}},

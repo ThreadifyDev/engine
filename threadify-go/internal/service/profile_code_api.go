@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"sort"
 	"strings"
 	"time"
 
@@ -21,13 +20,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
-	"github.com/threadify/engine/internal/repository/postgres"
-	"github.com/threadify/engine/pkg/profiledef"
 	sharedauth "threadify-go/shared/auth"
 	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/metricbuilder"
 	sharedrepo "threadify-go/shared/repository"
 	"threadify-go/shared/teams"
+
+	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/pkg/profiledef"
 )
 
 const (
@@ -51,9 +51,11 @@ var (
 
 // ProfileTeamDTO identifies the team owning a profile definition.
 type ProfileTeamDTO struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Slug      string `json:"slug"`
+	IsDefault bool   `json:"isDefault,omitempty"`
+	Deleted   bool   `json:"deleted,omitempty"`
 }
 
 // ProfileDefinitionDTO is the summary view of a profile definition.
@@ -220,6 +222,8 @@ type profileRecord struct {
 	TeamID        string
 	TeamName      string
 	TeamSlug      string
+	TeamIsDefault bool
+	TeamDeleted   bool
 	Slug          string
 	Name          string
 	Description   string
@@ -342,11 +346,10 @@ type liveMetricQuery struct {
 }
 
 type profileCodeStore interface {
-	GetProfileBySlug(ctx context.Context, companyID, slug string) (*profileRecord, error)
+	// versionSelector: > 0 loads that exact version; 0 loads live_version; -1 loads latest_version; -2 loads profile only.
+	GetProfileAndVersionBySlug(ctx context.Context, companyID, slug string, versionSelector int) (*profileRecord, *profileVersionRecord, error)
+	GetProfileWithAllVersionsBySlug(ctx context.Context, companyID, slug string) (*profileRecord, []*profileVersionRecord, error)
 	ListProfiles(ctx context.Context, companyID, search string, scope postgres.TeamScope, limit, offset int) ([]*profileRecord, int, error)
-	GetVersion(ctx context.Context, profileTypeID string, version int) (*profileVersionRecord, error)
-	GetLatestVersion(ctx context.Context, profileTypeID string) (*profileVersionRecord, error)
-	ListVersions(ctx context.Context, profileTypeID string) ([]*profileVersionRecord, error)
 	GetLegacyProfileState(ctx context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error)
 	CreateProfileVersion(ctx context.Context, p createProfileParams) (*profileRecord, *profileVersionRecord, error)
 	AppendProfileVersion(ctx context.Context, p appendProfileVersionParams) (*profileRecord, *profileVersionRecord, error)
@@ -354,11 +357,11 @@ type profileCodeStore interface {
 	ResolveTeam(ctx context.Context, companyID, idOrSlug string) (*teams.Team, error)
 	ResolveDefaultTeam(ctx context.Context, companyID string) (*teams.Team, error)
 	ListActiveTeamIDs(ctx context.Context, companyID string) ([]string, error)
-	GetTemplateSQL(ctx context.Context, templateID string) (string, bool, error)
+	GetTemplatesSQL(ctx context.Context, templateIDs []string) (map[string]string, error)
 	ExplainSQL(ctx context.Context, sqlQuery string, params map[string]any) error
 	DiscoverBacktestEntities(ctx context.Context, companyID, profileTypeID string, refs, teamIDs []string, startTime, endTime time.Time, explicitRef string, limit int) (backtestDiscovery, error)
 	LoadLiveMetricsForBacktest(ctx context.Context, profileTypeID string) ([]liveMetricQuery, error)
-	EvaluateMetric(ctx context.Context, sqlQuery, refValue string, refKeys []string, startTime, endTime time.Time, params map[string]any) ([]map[string]any, error)
+	EvaluateMetricsBatch(ctx context.Context, refValue string, refKeys []string, queries []postgres.MetricBatchQuery) (map[string][]map[string]any, map[string]error)
 	ClearMetricCache()
 }
 
@@ -446,7 +449,7 @@ func (s *ProfileCodeService) SyncProfile(ctx context.Context, actorID, companyID
 		return 500, map[string]string{"message": "Failed to serialize profile manifest"}
 	}
 
-	existing, err := s.store.GetProfileBySlug(ctx, companyID, manifest.Slug)
+	existing, latest, err := s.store.GetProfileAndVersionBySlug(ctx, companyID, manifest.Slug, -1)
 	if err != nil {
 		s.logger.Error("lookup profile by slug failed", zap.String("slug", manifest.Slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to look up profile definition"}
@@ -508,15 +511,6 @@ func (s *ProfileCodeService) SyncProfile(ctx context.Context, actorID, companyID
 			Version:   toProfileVersionDTO(verRec),
 			Created:   true,
 			Unchanged: false,
-		}
-	}
-
-	var latest *profileVersionRecord
-	if existing.LatestVersion > 0 {
-		latest, err = s.store.GetLatestVersion(ctx, existing.ID)
-		if err != nil {
-			s.logger.Error("load latest profile version failed", zap.String("slug", existing.Slug), zap.Error(err))
-			return 500, map[string]string{"message": "Failed to load latest profile version"}
 		}
 	}
 
@@ -630,7 +624,7 @@ func (s *ProfileCodeService) TransitionVersionStatus(ctx context.Context, actorI
 		return 400, map[string]string{"message": "version must be a positive integer"}
 	}
 
-	rec, err := s.store.GetProfileBySlug(ctx, companyID, strings.TrimSpace(slug))
+	rec, verRec, err := s.store.GetProfileAndVersionBySlug(ctx, companyID, strings.TrimSpace(slug), version)
 	if err != nil {
 		s.logger.Error("lookup profile for status transition failed", zap.String("slug", slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to load profile definition"}
@@ -642,11 +636,6 @@ func (s *ProfileCodeService) TransitionVersionStatus(ctx context.Context, actorI
 		return 403, map[string]string{"message": "Access denied: profile belongs to another team"}
 	}
 
-	verRec, err := s.store.GetVersion(ctx, rec.ID, version)
-	if err != nil {
-		s.logger.Error("load profile version failed", zap.String("slug", slug), zap.Int("version", version), zap.Error(err))
-		return 500, map[string]string{"message": "Failed to load profile version"}
-	}
 	if verRec == nil {
 		return 404, map[string]string{"message": fmt.Sprintf("Profile %q version %d not found", slug, version)}
 	}
@@ -777,7 +766,18 @@ func (s *ProfileCodeService) GetProfileDefinition(ctx context.Context, companyID
 		return 400, map[string]string{"message": "profile slug is required"}
 	}
 
-	rec, err := s.store.GetProfileBySlug(ctx, companyID, slug)
+	trimmedStatus := strings.TrimSpace(status)
+	versionSelector := -1
+	switch {
+	case version != nil && *version > 0:
+		versionSelector = *version
+	case strings.EqualFold(trimmedStatus, ProfileVersionStatusLive):
+		versionSelector = 0
+	case trimmedStatus != "":
+		versionSelector = -2
+	}
+
+	rec, verRec, err := s.store.GetProfileAndVersionBySlug(ctx, companyID, slug, versionSelector)
 	if err != nil {
 		s.logger.Error("get profile definition failed", zap.String("slug", slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to load profile definition"}
@@ -789,23 +789,13 @@ func (s *ProfileCodeService) GetProfileDefinition(ctx context.Context, companyID
 		return 403, map[string]string{"message": "Access denied: profile belongs to another team"}
 	}
 
-	trimmedStatus := strings.TrimSpace(status)
-	var verRec *profileVersionRecord
 	switch {
 	case version != nil && *version > 0:
-		verRec, err = s.store.GetVersion(ctx, rec.ID, *version)
-		if err != nil {
-			return 500, map[string]string{"message": "Failed to load profile version"}
-		}
 		if verRec == nil {
 			return 404, map[string]string{"message": fmt.Sprintf("Profile %q version %d not found", slug, *version)}
 		}
 	case strings.EqualFold(trimmedStatus, ProfileVersionStatusLive):
 		if rec.LiveVersion != nil && *rec.LiveVersion > 0 {
-			verRec, err = s.store.GetVersion(ctx, rec.ID, *rec.LiveVersion)
-			if err != nil {
-				return 500, map[string]string{"message": "Failed to load live profile version"}
-			}
 			if verRec == nil {
 				return 404, map[string]string{"message": fmt.Sprintf("Profile %q has no live published version", slug)}
 			}
@@ -820,12 +810,6 @@ func (s *ProfileCodeService) GetProfileDefinition(ctx context.Context, companyID
 	case trimmedStatus != "":
 		return 400, map[string]string{"message": `status can only be "live"`}
 	default:
-		if rec.LatestVersion > 0 {
-			verRec, err = s.store.GetLatestVersion(ctx, rec.ID)
-			if err != nil {
-				return 500, map[string]string{"message": "Failed to load latest profile version"}
-			}
-		}
 		if verRec == nil {
 			return 200, ProfileDetailDTO{
 				Profile: toProfileDefinitionDTO(rec),
@@ -849,7 +833,7 @@ func (s *ProfileCodeService) ListProfileVersions(ctx context.Context, companyID,
 	if slug == "" {
 		return 400, map[string]string{"message": "profile slug is required"}
 	}
-	rec, err := s.store.GetProfileBySlug(ctx, companyID, slug)
+	rec, versions, err := s.store.GetProfileWithAllVersionsBySlug(ctx, companyID, slug)
 	if err != nil {
 		s.logger.Error("lookup profile for versions failed", zap.String("slug", slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to load profile definition"}
@@ -861,16 +845,10 @@ func (s *ProfileCodeService) ListProfileVersions(ctx context.Context, companyID,
 		return 403, map[string]string{"message": "Access denied: profile belongs to another team"}
 	}
 
-	versions, err := s.store.ListVersions(ctx, rec.ID)
-	if err != nil {
-		s.logger.Error("list profile versions failed", zap.String("slug", slug), zap.Error(err))
-		return 500, map[string]string{"message": "Failed to list profile versions"}
-	}
 	out := make([]ProfileDefinitionVersionDTO, 0, len(versions))
 	for _, v := range versions {
 		out = append(out, toProfileVersionDTO(v))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
 	return 200, ProfileVersionsDTO{
 		Profile:  toProfileDefinitionDTO(rec),
 		Versions: out,
@@ -933,6 +911,7 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 		errMsg   string
 	}
 	candidates := make([]candidateExec, 0, len(manifest.Metrics))
+	tmplSQLMap, tmplBatchErr := s.resolveTemplateSQLMap(ctx, manifest.Metrics)
 
 	for _, m := range manifest.Metrics {
 		rep := ProfileBacktestMetric{
@@ -971,7 +950,7 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 				}
 			}
 		} else if m.TemplateID != "" {
-			sqlContent, found, err := s.store.GetTemplateSQL(ctx, m.TemplateID)
+			sqlContent, found, err := s.lookupTemplateSQL(ctx, m.TemplateID, tmplSQLMap, tmplBatchErr)
 			if err != nil {
 				rep.ExplainOk = false
 				rep.ExplainError = fmt.Sprintf("template lookup failed: %v", err)
@@ -1014,7 +993,7 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 	}
 
 	// Check if profile already exists (for live version comparison & team scope).
-	existing, err := s.store.GetProfileBySlug(ctx, companyID, manifest.Slug)
+	existing, _, err := s.store.GetProfileAndVersionBySlug(ctx, companyID, manifest.Slug, -2)
 	if err != nil {
 		s.logger.Error("backtest lookup profile failed", zap.String("slug", manifest.Slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to look up existing profile"}
@@ -1078,6 +1057,12 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 	evalCtx := postgres.WithMetricTeamIDs(ctx, evalTeamIDs)
 	entitiesOut := make([]ProfileBacktestEntity, 0, len(discovery.Sampled))
 
+	refsForLive := liveRefs
+	if len(refsForLive) == 0 {
+		refsForLive = manifest.Refs
+	}
+	sameLiveRefs := stringSlicesEqual(refsForLive, manifest.Refs)
+
 	for _, ent := range discovery.Sampled {
 		if err := ctx.Err(); err != nil {
 			return 499, map[string]string{"message": "Backtest cancelled"}
@@ -1089,7 +1074,59 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 			Name:         ent.Name,
 			Metrics:      make([]ProfileBacktestEntityMetric, 0, len(candidates)),
 		}
-		for _, cm := range candidates {
+		candBatch := make([]postgres.MetricBatchQuery, 0, len(candidates)*2)
+		var liveBatch []postgres.MetricBatchQuery
+		matchedLive := make([]liveMetricQuery, len(candidates))
+		hasMatchedLive := make([]bool, len(candidates))
+
+		for idx, cm := range candidates {
+			if !cm.ok {
+				continue
+			}
+			candBatch = append(candBatch, postgres.MetricBatchQuery{
+				Key:                     fmt.Sprintf("cand:%d", idx),
+				SQL:                     cm.sql,
+				StartTime:               startTime,
+				EndTime:                 endTime,
+				Params:                  cm.params,
+				SkipTeamScopeValidation: true,
+			})
+			if hasLiveBaseline {
+				lm, matched := liveByKey[cm.spec.Key]
+				if !matched {
+					lm, matched = liveByName[strings.ToLower(strings.TrimSpace(cm.spec.Label))]
+				}
+				if matched {
+					matchedLive[idx] = lm
+					hasMatchedLive[idx] = true
+					lq := postgres.MetricBatchQuery{
+						Key:       fmt.Sprintf("live:%d", idx),
+						SQL:       lm.SQL,
+						StartTime: startTime,
+						EndTime:   endTime,
+						Params:    lm.Params,
+					}
+					if sameLiveRefs {
+						candBatch = append(candBatch, lq)
+					} else {
+						liveBatch = append(liveBatch, lq)
+					}
+				}
+			}
+		}
+
+		batchRows, batchErrs := s.store.EvaluateMetricsBatch(evalCtx, ent.RefValue, manifest.Refs, candBatch)
+		if len(liveBatch) > 0 {
+			lRows, lErrs := s.store.EvaluateMetricsBatch(evalCtx, ent.RefValue, refsForLive, liveBatch)
+			for k, v := range lRows {
+				batchRows[k] = v
+			}
+			for k, v := range lErrs {
+				batchErrs[k] = v
+			}
+		}
+
+		for idx, cm := range candidates {
 			em := ProfileBacktestEntityMetric{
 				Key:   cm.spec.Key,
 				Label: cm.spec.Label,
@@ -1099,28 +1136,20 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 				entRes.Metrics = append(entRes.Metrics, em)
 				continue
 			}
-			rows, evalErr := s.store.EvaluateMetric(evalCtx, cm.sql, ent.RefValue, manifest.Refs, startTime, endTime, cm.params)
-			if evalErr != nil {
+			candKey := fmt.Sprintf("cand:%d", idx)
+			if evalErr, failed := batchErrs[candKey]; failed && evalErr != nil {
 				em.Error = evalErr.Error()
 				entRes.Metrics = append(entRes.Metrics, em)
 				continue
 			}
-			candVal := normalizeMetricRows(rows, cm.hasGroup)
+			candVal := normalizeMetricRows(batchRows[candKey], cm.hasGroup)
 			em.Value = candVal
 
 			if hasLiveBaseline {
-				lm, matched := liveByKey[cm.spec.Key]
-				if !matched {
-					lm, matched = liveByName[strings.ToLower(strings.TrimSpace(cm.spec.Label))]
-				}
-				if matched {
-					refsForLive := liveRefs
-					if len(refsForLive) == 0 {
-						refsForLive = manifest.Refs
-					}
-					liveRows, liveErr := s.store.EvaluateMetric(evalCtx, lm.SQL, ent.RefValue, refsForLive, startTime, endTime, lm.Params)
-					if liveErr == nil {
-						liveVal := normalizeMetricRows(liveRows, lm.HasGroupBy)
+				if hasMatchedLive[idx] {
+					liveKey := fmt.Sprintf("live:%d", idx)
+					if liveErr, failed := batchErrs[liveKey]; !failed || liveErr == nil {
+						liveVal := normalizeMetricRows(batchRows[liveKey], matchedLive[idx].HasGroupBy)
 						em.LiveValue = liveVal
 						em.Changed = !jsonValuesEqual(candVal, liveVal)
 					} else {
@@ -1130,7 +1159,6 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 					em.Changed = true
 				}
 			}
-
 			entRes.Metrics = append(entRes.Metrics, em)
 		}
 		entitiesOut = append(entitiesOut, entRes)
@@ -1155,6 +1183,7 @@ func (s *ProfileCodeService) TestProfile(ctx context.Context, companyID string, 
 func (s *ProfileCodeService) compileAndValidateManifest(ctx context.Context, manifest *profiledef.Manifest, runExplain bool) ([]compiledProfileMetric, []string) {
 	var errs []string
 	compiled := make([]compiledProfileMetric, 0, len(manifest.Metrics))
+	tmplSQLMap, tmplBatchErr := s.resolveTemplateSQLMap(ctx, manifest.Metrics)
 
 	for _, m := range manifest.Metrics {
 		item := compiledProfileMetric{Spec: m}
@@ -1180,7 +1209,7 @@ func (s *ProfileCodeService) compileAndValidateManifest(ctx context.Context, man
 			item.HasGroup = len(ast.GroupBy) > 0
 		} else if m.TemplateID != "" {
 			if s.store != nil {
-				sqlContent, found, err := s.store.GetTemplateSQL(ctx, m.TemplateID)
+				sqlContent, found, err := s.lookupTemplateSQL(ctx, m.TemplateID, tmplSQLMap, tmplBatchErr)
 				if err != nil {
 					errs = append(errs, fmt.Sprintf("metric %q: failed to look up template %q: %v", m.Key, m.TemplateID, err))
 					continue
@@ -1780,9 +1809,11 @@ func toProfileDefinitionDTO(rec *profileRecord) ProfileDefinitionDTO {
 	var team *ProfileTeamDTO
 	if rec.TeamID != "" {
 		team = &ProfileTeamDTO{
-			ID:   rec.TeamID,
-			Name: rec.TeamName,
-			Slug: rec.TeamSlug,
+			ID:        rec.TeamID,
+			Name:      rec.TeamName,
+			Slug:      rec.TeamSlug,
+			IsDefault: rec.TeamIsDefault,
+			Deleted:   rec.TeamDeleted,
 		}
 	}
 	return ProfileDefinitionDTO{
@@ -1946,6 +1977,7 @@ func isUniqueViolation(err error) bool {
 
 const selectProfileRecordCols = `
 	ept.id, ept.company_id, ept.team_id, COALESCE(tm.name, ''), COALESCE(tm.slug, ''),
+	COALESCE(tm.is_default, false), (tm.id IS NOT NULL AND tm.deleted_at IS NOT NULL),
 	COALESCE(ept.slug, ''), ept.name, COALESCE(ept.description, ''), COALESCE(ept.type, '{}'),
 	COALESCE(ept.status, 'live'), COALESCE(ept.latest_version, 0), ept.live_version,
 	COALESCE(ept.source, ''), COALESCE(ept.compiled, ''), COALESCE(ept.content_hash, ''),
@@ -1956,6 +1988,7 @@ func scanProfileRecord(row pgx.Row) (*profileRecord, error) {
 	var rec profileRecord
 	err := row.Scan(
 		&rec.ID, &rec.CompanyID, &rec.TeamID, &rec.TeamName, &rec.TeamSlug,
+		&rec.TeamIsDefault, &rec.TeamDeleted,
 		&rec.Slug, &rec.Name, &rec.Description, &rec.Refs,
 		&rec.Status, &rec.LatestVersion, &rec.LiveVersion,
 		&rec.Source, &rec.Compiled, &rec.ContentHash,
@@ -1992,17 +2025,142 @@ func scanProfileVersionRecord(row pgx.Row) (*profileVersionRecord, error) {
 	return &v, nil
 }
 
-func (s *pgProfileCodeStore) GetProfileBySlug(ctx context.Context, companyID, slug string) (*profileRecord, error) {
+const selectJoinedProfileVersionCols = `
+	v.id, COALESCE(v.profile_type_id, ''), COALESCE(v.company_id, ''), COALESCE(v.slug, ''),
+	COALESCE(v.version, 0), COALESCE(v.status, ''), COALESCE(v.origin, 'cli'),
+	v.git_commit, COALESCE(v.source, ''), COALESCE(v.compiled, ''), COALESCE(v.content_hash, ''),
+	v.manifest, COALESCE(v.created_by, ''), v.created_at, v.published_by, v.published_at
+`
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func scanProfileAndOptionalVersion(row pgx.Row) (*profileRecord, *profileVersionRecord, error) {
+	var (
+		rec        profileRecord
+		vID        *string
+		v          profileVersionRecord
+		vManifest  []byte
+		vCreatedAt *time.Time
+	)
+	err := row.Scan(
+		&rec.ID, &rec.CompanyID, &rec.TeamID, &rec.TeamName, &rec.TeamSlug,
+		&rec.TeamIsDefault, &rec.TeamDeleted,
+		&rec.Slug, &rec.Name, &rec.Description, &rec.Refs,
+		&rec.Status, &rec.LatestVersion, &rec.LiveVersion,
+		&rec.Source, &rec.Compiled, &rec.ContentHash,
+		&rec.CreatedAt, &rec.UpdatedAt,
+		&vID, &v.ProfileTypeID, &v.CompanyID, &v.Slug,
+		&v.Version, &v.Status, &v.Origin,
+		&v.GitCommit, &v.Source, &v.Compiled, &v.ContentHash,
+		&vManifest, &v.CreatedBy, &vCreatedAt, &v.PublishedBy, &v.PublishedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	if vID == nil {
+		return &rec, nil, nil
+	}
+	v.ID = *vID
+	if vManifest != nil {
+		v.Manifest = json.RawMessage(vManifest)
+	}
+	if vCreatedAt != nil {
+		v.CreatedAt = *vCreatedAt
+	}
+	return &rec, &v, nil
+}
+
+func (s *pgProfileCodeStore) GetProfileAndVersionBySlug(
+	ctx context.Context,
+	companyID, slug string,
+	versionSelector int,
+) (*profileRecord, *profileVersionRecord, error) {
 	if s.pool == nil {
-		return nil, errors.New("postgres pool not configured")
+		return nil, nil, errors.New("postgres pool not configured")
+	}
+	var (
+		joinClause string
+		args       = []any{companyID, slug}
+	)
+	switch {
+	case versionSelector > 0:
+		joinClause = `LEFT JOIN entity_profile_type_versions v ON v.profile_type_id = ept.id AND v.version = $3`
+		args = append(args, versionSelector)
+	case versionSelector == 0:
+		joinClause = `LEFT JOIN entity_profile_type_versions v ON v.profile_type_id = ept.id AND ept.live_version IS NOT NULL AND ept.live_version > 0 AND v.version = ept.live_version`
+	case versionSelector == -1:
+		joinClause = `LEFT JOIN LATERAL (
+			SELECT * FROM entity_profile_type_versions
+			WHERE profile_type_id = ept.id
+			ORDER BY version DESC
+			LIMIT 1
+		) v ON COALESCE(ept.latest_version, 0) > 0`
+	default:
+		joinClause = `LEFT JOIN entity_profile_type_versions v ON FALSE`
 	}
 	query := `
-		SELECT ` + selectProfileRecordCols + `
+		SELECT ` + selectProfileRecordCols + `, ` + selectJoinedProfileVersionCols + `
 		FROM entity_profile_type ept
 		LEFT JOIN teams tm ON tm.id = ept.team_id
+		` + joinClause + `
 		WHERE ept.company_id = $1 AND ept.slug = $2 AND ept.archived_at IS NULL
 	`
-	return scanProfileRecord(s.pool.QueryRow(ctx, query, companyID, slug))
+	return scanProfileAndOptionalVersion(s.pool.QueryRow(ctx, query, args...))
+}
+
+func (s *pgProfileCodeStore) GetProfileWithAllVersionsBySlug(
+	ctx context.Context,
+	companyID, slug string,
+) (*profileRecord, []*profileVersionRecord, error) {
+	if s.pool == nil {
+		return nil, nil, errors.New("postgres pool not configured")
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+		FROM entity_profile_type ept
+		LEFT JOIN teams tm ON tm.id = ept.team_id
+		LEFT JOIN entity_profile_type_versions v ON v.profile_type_id = ept.id
+		WHERE ept.company_id = $1 AND ept.slug = $2 AND ept.archived_at IS NULL
+		ORDER BY v.version DESC NULLS LAST
+	`, companyID, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	var (
+		profile  *profileRecord
+		versions []*profileVersionRecord
+	)
+	for rows.Next() {
+		rec, ver, scanErr := scanProfileAndOptionalVersion(rows)
+		if scanErr != nil {
+			return nil, nil, scanErr
+		}
+		if profile == nil && rec != nil {
+			profile = rec
+		}
+		if ver != nil {
+			versions = append(versions, ver)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return profile, versions, nil
 }
 
 func (s *pgProfileCodeStore) ListProfiles(ctx context.Context, companyID, search string, scope postgres.TeamScope, limit, offset int) ([]*profileRecord, int, error) {
@@ -2025,13 +2183,8 @@ func (s *pgProfileCodeStore) ListProfiles(ctx context.Context, companyID, search
 	}
 	whereSQL := strings.Join(where, " AND ")
 
-	var total int
-	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM entity_profile_type ept WHERE "+whereSQL, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-
 	listSQL := fmt.Sprintf(`
-		SELECT %s
+		SELECT %s, COUNT(*) OVER() AS total_count
 		FROM entity_profile_type ept
 		LEFT JOIN teams tm ON tm.id = ept.team_id
 		WHERE %s
@@ -2046,57 +2199,34 @@ func (s *pgProfileCodeStore) ListProfiles(ctx context.Context, companyID, search
 	}
 	defer rows.Close()
 
+	var total int
 	items := make([]*profileRecord, 0)
 	for rows.Next() {
-		rec, err := scanProfileRecord(rows)
-		if err != nil {
+		var rec profileRecord
+		var rowTotal int
+		if err := rows.Scan(
+			&rec.ID, &rec.CompanyID, &rec.TeamID, &rec.TeamName, &rec.TeamSlug,
+			&rec.TeamIsDefault, &rec.TeamDeleted,
+			&rec.Slug, &rec.Name, &rec.Description, &rec.Refs,
+			&rec.Status, &rec.LatestVersion, &rec.LiveVersion,
+			&rec.Source, &rec.Compiled, &rec.ContentHash,
+			&rec.CreatedAt, &rec.UpdatedAt,
+			&rowTotal,
+		); err != nil {
 			return nil, 0, err
 		}
-		if rec != nil {
-			items = append(items, rec)
+		total = rowTotal
+		items = append(items, &rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(items) == 0 && offset > 0 {
+		if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM entity_profile_type ept WHERE "+whereSQL, args...).Scan(&total); err != nil {
+			return nil, 0, err
 		}
 	}
-	return items, total, rows.Err()
-}
-
-func (s *pgProfileCodeStore) GetVersion(ctx context.Context, profileTypeID string, version int) (*profileVersionRecord, error) {
-	if s.pool == nil {
-		return nil, errors.New("postgres pool not configured")
-	}
-	query := `SELECT ` + selectProfileVersionCols + ` FROM entity_profile_type_versions WHERE profile_type_id = $1 AND version = $2`
-	return scanProfileVersionRecord(s.pool.QueryRow(ctx, query, profileTypeID, version))
-}
-
-func (s *pgProfileCodeStore) GetLatestVersion(ctx context.Context, profileTypeID string) (*profileVersionRecord, error) {
-	if s.pool == nil {
-		return nil, errors.New("postgres pool not configured")
-	}
-	query := `SELECT ` + selectProfileVersionCols + ` FROM entity_profile_type_versions WHERE profile_type_id = $1 ORDER BY version DESC LIMIT 1`
-	return scanProfileVersionRecord(s.pool.QueryRow(ctx, query, profileTypeID))
-}
-
-func (s *pgProfileCodeStore) ListVersions(ctx context.Context, profileTypeID string) ([]*profileVersionRecord, error) {
-	if s.pool == nil {
-		return nil, errors.New("postgres pool not configured")
-	}
-	query := `SELECT ` + selectProfileVersionCols + ` FROM entity_profile_type_versions WHERE profile_type_id = $1 ORDER BY version DESC`
-	rows, err := s.pool.Query(ctx, query, profileTypeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []*profileVersionRecord
-	for rows.Next() {
-		v, err := scanProfileVersionRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		if v != nil {
-			out = append(out, v)
-		}
-	}
-	return out, rows.Err()
+	return items, total, nil
 }
 
 func (s *pgProfileCodeStore) GetLegacyProfileState(ctx context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error) {
@@ -2104,12 +2234,14 @@ func (s *pgProfileCodeStore) GetLegacyProfileState(ctx context.Context, profileT
 		return nil, nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT m.id::text, COALESCE(m.metrics_template_id, ''), COALESCE(m.metric_key, ''),
+		SELECT ept.view_definition,
+		       m.id::text, COALESCE(m.metrics_template_id, ''), COALESCE(m.metric_key, ''),
 		       COALESCE(NULLIF(m.name, ''), COALESCE(t.metrics_name, '')), COALESCE(m.unit, ''),
 		       m.parameters, m.custom_definition, m.query_ast
-		FROM entity_profile_type_metrics m
+		FROM entity_profile_type ept
+		LEFT JOIN entity_profile_type_metrics m ON m.entity_profile_type_id = ept.id
 		LEFT JOIN metrics_template t ON t.id = m.metrics_template_id
-		WHERE m.entity_profile_type_id = $1
+		WHERE ept.id = $1
 		ORDER BY m.created_at ASC
 	`, profileTypeID)
 	if err != nil {
@@ -2117,13 +2249,34 @@ func (s *pgProfileCodeStore) GetLegacyProfileState(ctx context.Context, profileT
 	}
 	defer rows.Close()
 
-	var metrics []legacyMetricRecord
+	var (
+		metrics    []legacyMetricRecord
+		viewDef    *shareddomain.ProfileViewDefinition
+		parsedView bool
+	)
 	for rows.Next() {
-		var m legacyMetricRecord
-		var customRaw, astRaw []byte
-		if err := rows.Scan(&m.ID, &m.TemplateID, &m.MetricKey, &m.Name, &m.Unit, &m.Parameters, &customRaw, &astRaw); err != nil {
+		var (
+			viewRaw           []byte
+			metricID          *string
+			m                 legacyMetricRecord
+			customRaw, astRaw []byte
+		)
+		if err := rows.Scan(&viewRaw, &metricID, &m.TemplateID, &m.MetricKey, &m.Name, &m.Unit, &m.Parameters, &customRaw, &astRaw); err != nil {
 			return nil, nil, err
 		}
+		if !parsedView {
+			parsedView = true
+			if len(viewRaw) > 0 {
+				var vd shareddomain.ProfileViewDefinition
+				if json.Unmarshal(viewRaw, &vd) == nil {
+					viewDef = &vd
+				}
+			}
+		}
+		if metricID == nil {
+			continue
+		}
+		m.ID = *metricID
 		if len(customRaw) > 0 {
 			var cd shareddomain.MetricDefinition
 			if json.Unmarshal(customRaw, &cd) == nil {
@@ -2137,18 +2290,6 @@ func (s *pgProfileCodeStore) GetLegacyProfileState(ctx context.Context, profileT
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
-	}
-
-	var viewRaw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT view_definition FROM entity_profile_type WHERE id = $1`, profileTypeID).Scan(&viewRaw); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return metrics, nil, err
-	}
-	var viewDef *shareddomain.ProfileViewDefinition
-	if len(viewRaw) > 0 {
-		var vd shareddomain.ProfileViewDefinition
-		if json.Unmarshal(viewRaw, &vd) == nil {
-			viewDef = &vd
-		}
 	}
 	return metrics, viewDef, nil
 }
@@ -2199,15 +2340,23 @@ func (s *pgProfileCodeStore) CreateProfileVersion(ctx context.Context, p createP
 	}
 
 	verID := uuid.NewString()
-	_, err = tx.Exec(ctx, `
-		INSERT INTO entity_profile_type_versions (
-			id, profile_type_id, company_id, slug, version, status, origin, git_commit,
-			source, compiled, content_hash, manifest, created_by, created_at, published_by, published_at
-		) VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+	rec, verRec, err := scanProfileAndOptionalVersion(tx.QueryRow(ctx, `
+		WITH ins_ver AS (
+			INSERT INTO entity_profile_type_versions (
+				id, profile_type_id, company_id, slug, version, status, origin, git_commit,
+				source, compiled, content_hash, manifest, created_by, created_at, published_by, published_at
+			) VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
+			RETURNING *
+		)
+		SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+		FROM entity_profile_type ept
+		LEFT JOIN teams tm ON tm.id = ept.team_id
+		CROSS JOIN ins_ver v
+		WHERE ept.id = $2
 	`,
 		verID, p.ProfileID, p.CompanyID, p.Manifest.Slug, versionStatus, p.Origin, p.GitCommit,
 		p.Source, p.Compiled, p.ContentHash, p.ManifestJSON, p.ActorID, p.Now, pubBy, pubAt,
-	)
+	))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, nil, errProfileSlugConflict
@@ -2221,24 +2370,6 @@ func (s *pgProfileCodeStore) CreateProfileVersion(ctx context.Context, p createP
 		}
 	}
 
-	rec, err := scanProfileRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileRecordCols+`
-		FROM entity_profile_type ept
-		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ept.id = $1
-	`, p.ProfileID))
-	if err != nil {
-		return nil, nil, err
-	}
-	verRec, err := scanProfileVersionRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileVersionCols+`
-		FROM entity_profile_type_versions
-		WHERE id = $1
-	`, verID))
-	if err != nil {
-		return nil, nil, err
-	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -2249,31 +2380,76 @@ func (s *pgProfileCodeStore) AppendProfileVersion(ctx context.Context, p appendP
 	if s.pool == nil {
 		return nil, nil, errors.New("postgres pool not configured")
 	}
+
+	verID := uuid.NewString()
+	if !p.Publish {
+		rec, verRec, err := scanProfileAndOptionalVersion(s.pool.QueryRow(ctx, `
+			WITH ins_ver AS (
+				INSERT INTO entity_profile_type_versions (
+					id, profile_type_id, company_id, slug, version, status, origin, git_commit,
+					source, compiled, content_hash, manifest, created_by, created_at, published_by, published_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, NULL, NULL)
+				RETURNING *
+			),
+			upd_ept AS (
+				UPDATE entity_profile_type
+				SET latest_version = $5, updated_at = $14
+				WHERE id = $2
+				RETURNING *
+			)
+			SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+			FROM upd_ept ept
+			LEFT JOIN teams tm ON tm.id = ept.team_id
+			CROSS JOIN ins_ver v
+		`,
+			verID, p.ProfileTypeID, p.CompanyID, p.Manifest.Slug, p.NextVersion, ProfileVersionStatusDraft, p.Origin, p.GitCommit,
+			p.Source, p.Compiled, p.ContentHash, p.ManifestJSON, p.ActorID, p.Now,
+		))
+		if err != nil {
+			if isUniqueViolation(err) {
+				return nil, nil, errProfileSlugConflict
+			}
+			return nil, nil, err
+		}
+		return rec, verRec, nil
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 
-	versionStatus := ProfileVersionStatusDraft
-	var pubBy *string
-	var pubAt *time.Time
-	if p.Publish {
-		versionStatus = ProfileVersionStatusLive
-		pubBy = &p.ActorID
-		pubAt = &p.Now
-	}
-
-	verID := uuid.NewString()
-	_, err = tx.Exec(ctx, `
-		INSERT INTO entity_profile_type_versions (
-			id, profile_type_id, company_id, slug, version, status, origin, git_commit,
-			source, compiled, content_hash, manifest, created_by, created_at, published_by, published_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16)
+	rec, verRec, err := scanProfileAndOptionalVersion(tx.QueryRow(ctx, `
+		WITH rep_prev AS (
+			UPDATE entity_profile_type_versions
+			SET status = $15
+			WHERE profile_type_id = $2 AND status = $6 AND version <> $5
+		),
+		ins_ver AS (
+			INSERT INTO entity_profile_type_versions (
+				id, profile_type_id, company_id, slug, version, status, origin, git_commit,
+				source, compiled, content_hash, manifest, created_by, created_at, published_by, published_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $13, $14)
+			RETURNING *
+		),
+		upd_ept AS (
+			UPDATE entity_profile_type
+			SET name = $16, description = $17, type = $18, status = $6,
+			    latest_version = $5, live_version = $5,
+			    source = $9, compiled = $10, content_hash = $11, updated_at = $14
+			WHERE id = $2
+			RETURNING *
+		)
+		SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+		FROM upd_ept ept
+		LEFT JOIN teams tm ON tm.id = ept.team_id
+		CROSS JOIN ins_ver v
 	`,
-		verID, p.ProfileTypeID, p.CompanyID, p.Manifest.Slug, p.NextVersion, versionStatus, p.Origin, p.GitCommit,
-		p.Source, p.Compiled, p.ContentHash, p.ManifestJSON, p.ActorID, p.Now, pubBy, pubAt,
-	)
+		verID, p.ProfileTypeID, p.CompanyID, p.Manifest.Slug, p.NextVersion, ProfileVersionStatusLive, p.Origin, p.GitCommit,
+		p.Source, p.Compiled, p.ContentHash, p.ManifestJSON, p.ActorID, p.Now,
+		ProfileVersionStatusReplaced, p.Manifest.Name, p.Manifest.Description, p.Manifest.Refs,
+	))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, nil, errProfileSlugConflict
@@ -2281,55 +2457,7 @@ func (s *pgProfileCodeStore) AppendProfileVersion(ctx context.Context, p appendP
 		return nil, nil, err
 	}
 
-	if p.Publish {
-		if _, err := tx.Exec(ctx, `
-			UPDATE entity_profile_type_versions
-			SET status = $1
-			WHERE profile_type_id = $2 AND status = $3 AND version <> $4
-		`, ProfileVersionStatusReplaced, p.ProfileTypeID, ProfileVersionStatusLive, p.NextVersion); err != nil {
-			return nil, nil, err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE entity_profile_type
-			SET name = $1, description = $2, type = $3, status = $4,
-			    latest_version = $5, live_version = $5,
-			    source = $6, compiled = $7, content_hash = $8, updated_at = $9
-			WHERE id = $10
-		`, p.Manifest.Name, p.Manifest.Description, p.Manifest.Refs, ProfileVersionStatusLive,
-			p.NextVersion, p.Source, p.Compiled, p.ContentHash, p.Now, p.ProfileTypeID); err != nil {
-			if isUniqueViolation(err) {
-				return nil, nil, errProfileSlugConflict
-			}
-			return nil, nil, err
-		}
-		if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
-			return nil, nil, err
-		}
-	} else {
-		if _, err := tx.Exec(ctx, `
-			UPDATE entity_profile_type
-			SET latest_version = $1, updated_at = $2
-			WHERE id = $3
-		`, p.NextVersion, p.Now, p.ProfileTypeID); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	rec, err := scanProfileRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileRecordCols+`
-		FROM entity_profile_type ept
-		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ept.id = $1
-	`, p.ProfileTypeID))
-	if err != nil {
-		return nil, nil, err
-	}
-	verRec, err := scanProfileVersionRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileVersionCols+`
-		FROM entity_profile_type_versions
-		WHERE id = $1
-	`, verID))
-	if err != nil {
+	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
 		return nil, nil, err
 	}
 
@@ -2343,67 +2471,69 @@ func (s *pgProfileCodeStore) TransitionVersionStatus(ctx context.Context, p tran
 	if s.pool == nil {
 		return nil, nil, errors.New("postgres pool not configured")
 	}
+
+	if p.TargetStatus != ProfileVersionStatusLive {
+		rec, verRec, err := scanProfileAndOptionalVersion(s.pool.QueryRow(ctx, `
+			WITH upd_ver AS (
+				UPDATE entity_profile_type_versions
+				SET status = $1
+				WHERE profile_type_id = $2 AND version = $3
+				RETURNING *
+			)
+			SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+			FROM entity_profile_type ept
+			LEFT JOIN teams tm ON tm.id = ept.team_id
+			CROSS JOIN upd_ver v
+			WHERE ept.id = $2
+		`, p.TargetStatus, p.ProfileTypeID, p.Version))
+		if err != nil {
+			return nil, nil, err
+		}
+		return rec, verRec, nil
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
 
-	if p.TargetStatus == ProfileVersionStatusLive {
-		if _, err := tx.Exec(ctx, `
+	rec, verRec, err := scanProfileAndOptionalVersion(tx.QueryRow(ctx, `
+		WITH rep_prev AS (
 			UPDATE entity_profile_type_versions
 			SET status = $1
 			WHERE profile_type_id = $2 AND status = $3 AND version <> $4
-		`, ProfileVersionStatusReplaced, p.ProfileTypeID, ProfileVersionStatusLive, p.Version); err != nil {
-			return nil, nil, err
-		}
-		if _, err := tx.Exec(ctx, `
+		),
+		upd_ver AS (
 			UPDATE entity_profile_type_versions
-			SET status = $1, published_by = $2, published_at = $3
-			WHERE profile_type_id = $4 AND version = $5
-		`, ProfileVersionStatusLive, p.ActorID, p.Now, p.ProfileTypeID, p.Version); err != nil {
-			return nil, nil, err
-		}
-		if _, err := tx.Exec(ctx, `
+			SET status = $3, published_by = $5, published_at = $6
+			WHERE profile_type_id = $2 AND version = $4
+			RETURNING *
+		),
+		upd_ept AS (
 			UPDATE entity_profile_type
-			SET name = $1, description = $2, type = $3, status = $4,
-			    live_version = $5, source = $6, compiled = $7, content_hash = $8, updated_at = $9
-			WHERE id = $10
-		`, p.Manifest.Name, p.Manifest.Description, p.Manifest.Refs, ProfileVersionStatusLive,
-			p.Version, p.Source, p.Compiled, p.ContentHash, p.Now, p.ProfileTypeID); err != nil {
-			if isUniqueViolation(err) {
-				return nil, nil, errProfileSlugConflict
-			}
-			return nil, nil, err
-		}
-		if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
-			return nil, nil, err
-		}
-	} else {
-		if _, err := tx.Exec(ctx, `
-			UPDATE entity_profile_type_versions
-			SET status = $1
-			WHERE profile_type_id = $2 AND version = $3
-		`, p.TargetStatus, p.ProfileTypeID, p.Version); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	rec, err := scanProfileRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileRecordCols+`
-		FROM entity_profile_type ept
+			SET name = $7, description = $8, type = $9, status = $3,
+			    live_version = $4, source = $10, compiled = $11, content_hash = $12, updated_at = $6
+			WHERE id = $2
+			RETURNING *
+		)
+		SELECT `+selectProfileRecordCols+`, `+selectJoinedProfileVersionCols+`
+		FROM upd_ept ept
 		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ept.id = $1
-	`, p.ProfileTypeID))
+		CROSS JOIN upd_ver v
+	`,
+		ProfileVersionStatusReplaced, p.ProfileTypeID, ProfileVersionStatusLive, p.Version,
+		p.ActorID, p.Now, p.Manifest.Name, p.Manifest.Description, p.Manifest.Refs,
+		p.Source, p.Compiled, p.ContentHash,
+	))
 	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, nil, errProfileSlugConflict
+		}
 		return nil, nil, err
 	}
-	verRec, err := scanProfileVersionRecord(tx.QueryRow(ctx, `
-		SELECT `+selectProfileVersionCols+`
-		FROM entity_profile_type_versions
-		WHERE profile_type_id = $1 AND version = $2
-	`, p.ProfileTypeID, p.Version))
-	if err != nil {
+
+	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
 		return nil, nil, err
 	}
 
@@ -2420,64 +2550,37 @@ func applyManifestMetricsAndOverviewTx(
 	manifest *profiledef.Manifest,
 	compiledMetrics []compiledProfileMetric,
 ) error {
-	// 1. Collect old generated templates so orphaned ones can be cleaned up.
-	var oldTemplateIDs []string
-	rows, err := tx.Query(ctx, `
-		SELECT metrics_template_id
-		FROM entity_profile_type_metrics
-		WHERE entity_profile_type_id = $1
-		  AND (metrics_template_id LIKE 'code_%' OR metrics_template_id LIKE 'custom_%')
-	`, profileTypeID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var tid string
-		if err := rows.Scan(&tid); err != nil {
-			rows.Close()
-			return err
-		}
-		oldTemplateIDs = append(oldTemplateIDs, tid)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	// 2. Replace entity_profile_type_metrics bindings.
-	if _, err := tx.Exec(ctx, `DELETE FROM entity_profile_type_metrics WHERE entity_profile_type_id = $1`, profileTypeID); err != nil {
-		return err
-	}
-	if len(oldTemplateIDs) > 0 {
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM metrics_template
-			WHERE id = ANY($1)
-			  AND NOT EXISTS (
-				SELECT 1 FROM entity_profile_type_metrics m WHERE m.metrics_template_id = metrics_template.id
-			  )
-		`, oldTemplateIDs); err != nil {
-			return err
-		}
-	}
-
-	// 3. Insert new metrics_template (for Query AST metrics) and entity_profile_type_metrics rows.
 	metricKeyToID := make(map[string]string, len(compiledMetrics))
+
+	var (
+		newTplIDs   []string
+		newTplNames []string
+		newTplSQLs  []string
+		newTplDescs []string
+
+		metricRowIDs []string
+		bindTplIDs   []string
+		bindNames    []string
+		bindParams   []string
+		bindKeys     []string
+		bindASTs     []string
+		bindUnits    []string
+	)
+
 	for _, cm := range compiledMetrics {
 		metricRowID := uuid.NewString()
 		var templateID string
 		var params map[string]any
-		var queryASTArg any
+		var queryASTStr string
 
 		if len(cm.Spec.Query) > 0 {
 			templateID = "code_" + uuid.NewString()
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO metrics_template (id, company_id, metrics_name, sql_content, description, is_system, created_at, updated_at)
-				VALUES ($1, $2, $3, $4, $5, true, NOW(), NOW())
-			`, templateID, companyID, cm.Spec.Label, cm.SQL, cm.Spec.Description); err != nil {
-				return err
-			}
+			newTplIDs = append(newTplIDs, templateID)
+			newTplNames = append(newTplNames, cm.Spec.Label)
+			newTplSQLs = append(newTplSQLs, cm.SQL)
+			newTplDescs = append(newTplDescs, cm.Spec.Description)
 			params = cm.Params
-			queryASTArg = []byte(cm.Spec.Query)
+			queryASTStr = string(cm.Spec.Query)
 		} else {
 			templateID = cm.Spec.TemplateID
 			params = cm.Spec.Parameters
@@ -2489,59 +2592,91 @@ func applyManifestMetricsAndOverviewTx(
 		if err != nil {
 			return err
 		}
-		var unitPtr *string
-		if cm.Spec.Unit != "" {
-			u := cm.Spec.Unit
-			unitPtr = &u
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO entity_profile_type_metrics (
-				id, entity_profile_type_id, metrics_template_id, name,
-				parameters, metric_key, query_ast, unit, created_at
-			) VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, NOW())
-		`, metricRowID, profileTypeID, templateID, cm.Spec.Label, paramsJSON, cm.Spec.Key, queryASTArg, unitPtr); err != nil {
-			return err
-		}
+		metricRowIDs = append(metricRowIDs, metricRowID)
+		bindTplIDs = append(bindTplIDs, templateID)
+		bindNames = append(bindNames, cm.Spec.Label)
+		bindParams = append(bindParams, string(paramsJSON))
+		bindKeys = append(bindKeys, cm.Spec.Key)
+		bindASTs = append(bindASTs, queryASTStr)
+		bindUnits = append(bindUnits, cm.Spec.Unit)
 		metricKeyToID[cm.Spec.Key] = metricRowID
 	}
 
-	// 4. Compile and save (or clear) Overview view_definition + view_requests.
-	if manifest.Overview == nil {
-		if _, err := tx.Exec(ctx, `
-			UPDATE entity_profile_type
-			SET view_definition = NULL, view_requests = NULL,
-			    view_revision = view_revision + 1,
-			    view_updated_at = NOW(), view_updated_by = $2
-			WHERE id = $1
-		`, profileTypeID, actorID); err != nil {
+	var defJSON, reqJSON []byte
+	if manifest.Overview != nil {
+		viewDef, err := buildProfileViewDefinition(manifest.Overview, metricKeyToID)
+		if err != nil {
 			return err
 		}
-		return nil
+		normalizedDef, requests, err := shareddomain.CompileProfileView(viewDef)
+		if err != nil {
+			return err
+		}
+		defJSON, err = json.Marshal(normalizedDef)
+		if err != nil {
+			return err
+		}
+		reqJSON, err = json.Marshal(requests)
+		if err != nil {
+			return err
+		}
 	}
 
-	viewDef, err := buildProfileViewDefinition(manifest.Overview, metricKeyToID)
-	if err != nil {
+	// Statement 1: Delete previous bindings, prune unreferenced generated templates,
+	// and batch-insert all newly generated metrics_template rows so Statement 2's FK checks see them.
+	if _, err := tx.Exec(ctx, `
+		WITH del_bindings AS (
+			DELETE FROM entity_profile_type_metrics
+			WHERE entity_profile_type_id = $1
+			RETURNING metrics_template_id
+		),
+		del_templates AS (
+			DELETE FROM metrics_template mt
+			USING (
+				SELECT DISTINCT metrics_template_id
+				FROM del_bindings
+				WHERE metrics_template_id LIKE 'code_%' OR metrics_template_id LIKE 'custom_%'
+			) old_tpl
+			WHERE mt.id = old_tpl.metrics_template_id
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM entity_profile_type_metrics m
+				WHERE m.metrics_template_id = mt.id
+				  AND m.entity_profile_type_id <> $1
+			  )
+		)
+		INSERT INTO metrics_template (id, company_id, metrics_name, sql_content, description, is_system, created_at, updated_at)
+		SELECT u.id, $2, u.name, u.sql_content, u.description, true, NOW(), NOW()
+		FROM UNNEST($3::text[], $4::text[], $5::text[], $6::text[]) AS u(id, name, sql_content, description)
+	`, profileTypeID, companyID, newTplIDs, newTplNames, newTplSQLs, newTplDescs); err != nil {
 		return err
 	}
-	normalizedDef, requests, err := shareddomain.CompileProfileView(viewDef)
-	if err != nil {
-		return err
-	}
-	defJSON, err := json.Marshal(normalizedDef)
-	if err != nil {
-		return err
-	}
-	reqJSON, err := json.Marshal(requests)
-	if err != nil {
-		return err
+
+	// Statement 2: Batch-insert all entity_profile_type_metrics bindings and update overview view columns in 1 CTE.
+	var defArg, reqArg any
+	if manifest.Overview != nil {
+		defArg = defJSON
+		reqArg = reqJSON
 	}
 	if _, err := tx.Exec(ctx, `
+		WITH ins_bindings AS (
+			INSERT INTO entity_profile_type_metrics (
+				id, entity_profile_type_id, metrics_template_id, name,
+				parameters, metric_key, query_ast, unit, created_at
+			)
+			SELECT u.id::uuid, $1, u.tpl_id, u.name,
+			       u.params::jsonb, u.mkey, NULLIF(u.qast, '')::jsonb, NULLIF(u.unit, ''), NOW()
+			FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
+				AS u(id, tpl_id, name, params, mkey, qast, unit)
+		)
 		UPDATE entity_profile_type
-		SET view_definition = $2::jsonb, view_requests = $3::jsonb,
+		SET view_definition = $9::jsonb,
+		    view_requests = $10::jsonb,
 		    view_revision = view_revision + 1,
-		    view_updated_at = NOW(), view_updated_by = $4
+		    view_updated_at = NOW(),
+		    view_updated_by = $11
 		WHERE id = $1
-	`, profileTypeID, defJSON, reqJSON, actorID); err != nil {
+	`, profileTypeID, metricRowIDs, bindTplIDs, bindNames, bindParams, bindKeys, bindASTs, bindUnits, defArg, reqArg, actorID); err != nil {
 		return err
 	}
 	return nil
@@ -2576,31 +2711,71 @@ func (s *pgProfileCodeStore) ListActiveTeamIDs(ctx context.Context, companyID st
 	return ids, nil
 }
 
-func (s *pgProfileCodeStore) GetTemplateSQL(ctx context.Context, templateID string) (string, bool, error) {
-	if s.metricsRepo != nil && s.pool != nil {
-		tmpl, err := s.metricsRepo.GetMetricsTemplate(ctx, templateID)
-		if err != nil {
-			return "", false, err
+func (s *ProfileCodeService) resolveTemplateSQLMap(ctx context.Context, specs []profiledef.MetricSpec) (map[string]string, error) {
+	seen := make(map[string]struct{})
+	ids := make([]string, 0)
+	for _, m := range specs {
+		if len(m.Query) == 0 && m.TemplateID != "" {
+			if _, exists := seen[m.TemplateID]; !exists {
+				seen[m.TemplateID] = struct{}{}
+				ids = append(ids, m.TemplateID)
+			}
 		}
-		if tmpl == nil {
-			return "", false, nil
-		}
-		return tmpl.SQLContent, true, nil
 	}
-	if s.profileTypeRepo != nil {
-		tmpl, err := s.profileTypeRepo.GetMetricsTemplate(ctx, templateID)
+	if len(ids) == 0 {
+		return map[string]string{}, nil
+	}
+	return s.store.GetTemplatesSQL(ctx, ids)
+}
+
+func (s *ProfileCodeService) lookupTemplateSQL(ctx context.Context, templateID string, preloaded map[string]string, batchErr error) (string, bool, error) {
+	if batchErr != nil {
+		return "", false, batchErr
+	}
+	if preloaded != nil {
+		sqlContent, ok := preloaded[templateID]
+		return sqlContent, ok, nil
+	}
+	m, err := s.store.GetTemplatesSQL(ctx, []string{templateID})
+	if err != nil {
+		return "", false, err
+	}
+	sqlContent, ok := m[templateID]
+	return sqlContent, ok, nil
+}
+
+func (s *pgProfileCodeStore) GetTemplatesSQL(ctx context.Context, templateIDs []string) (map[string]string, error) {
+	if len(templateIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	if s.metricsRepo != nil && s.pool != nil {
+		tmpls, err := s.metricsRepo.GetMetricsTemplatesByIDs(ctx, templateIDs)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]string, len(tmpls))
+		for _, t := range tmpls {
+			out[t.ID] = t.SQLContent
+		}
+		return out, nil
+	}
+	out := make(map[string]string, len(templateIDs))
+	if s.profileTypeRepo == nil {
+		return out, nil
+	}
+	for _, id := range templateIDs {
+		tmpl, err := s.profileTypeRepo.GetMetricsTemplate(ctx, id)
 		if err != nil {
 			if strings.Contains(strings.ToLower(err.Error()), "not found") {
-				return "", false, nil
+				continue
 			}
-			return "", false, err
+			return nil, err
 		}
-		if tmpl == nil {
-			return "", false, nil
+		if tmpl != nil {
+			out[id] = tmpl.SQLContent
 		}
-		return tmpl.SQLContent, true, nil
 	}
-	return "", false, nil
+	return out, nil
 }
 
 func (s *pgProfileCodeStore) ExplainSQL(ctx context.Context, sqlQuery string, params map[string]any) error {
@@ -2656,11 +2831,20 @@ func (s *pgProfileCodeStore) DiscoverBacktestEntities(
 	}
 
 	var matched, existing int
+	var sampledRaw []byte
 	err := s.pool.QueryRow(ctx, `
 		WITH matched_refs AS (
-			SELECT tr.ref_value
+			SELECT
+				tr.ref_value,
+				MAX(t.created_at) AS last_seen,
+				ep.id AS profile_id,
+				COALESCE(ep.name, '') AS profile_name
 			FROM thread_refs tr
 			JOIN threads t ON t.id = tr.thread_id
+			LEFT JOIN entity_profile ep
+				ON ep.company_id = $1
+				AND ep.entity_profile_type_id = $6
+				AND ep.ref_key = tr.ref_value
 			WHERE t.company_id = $1
 			  AND tr.ref_key = ANY($2)
 			  AND t.created_at >= $3
@@ -2669,61 +2853,59 @@ func (s *pgProfileCodeStore) DiscoverBacktestEntities(
 				SELECT 1 FROM thread_teams _tt
 				WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($5)
 			  )
-			GROUP BY tr.ref_value
+			GROUP BY tr.ref_value, ep.id, ep.name
+		),
+		counts AS (
+			SELECT
+				COUNT(*)::int AS matched_count,
+				COUNT(profile_id)::int AS existing_count
+			FROM matched_refs
+		),
+		sampled AS (
+			SELECT COALESCE(
+				jsonb_agg(
+					jsonb_build_object(
+						'refValue', s.ref_value,
+						'profileId', COALESCE(s.profile_id, ''),
+						'name', s.profile_name,
+						'existsInLive', (s.profile_id IS NOT NULL)
+					) ORDER BY s.last_seen DESC, s.ref_value ASC
+				),
+				'[]'::jsonb
+			) AS items
+			FROM (
+				SELECT ref_value, last_seen, profile_id, profile_name
+				FROM matched_refs
+				ORDER BY last_seen DESC, ref_value ASC
+				LIMIT $7
+			) s
 		)
-		SELECT
-			COUNT(*) AS matched_count,
-			COUNT(ep.id) AS existing_count
-		FROM matched_refs mr
-		LEFT JOIN entity_profile ep
-			ON ep.company_id = $1
-			AND ep.entity_profile_type_id = $6
-			AND ep.ref_key = mr.ref_value
-	`, companyID, refs, startTime, endTime, teamIDs, profileTypeID).Scan(&matched, &existing)
+		SELECT c.matched_count, c.existing_count, s.items
+		FROM counts c, sampled s
+	`, companyID, refs, startTime, endTime, teamIDs, profileTypeID, limit).Scan(&matched, &existing, &sampledRaw)
 	if err != nil {
 		return backtestDiscovery{}, err
 	}
 
-	rows, err := s.pool.Query(ctx, `
-		WITH matched_refs AS (
-			SELECT tr.ref_value, MAX(t.created_at) AS last_seen
-			FROM thread_refs tr
-			JOIN threads t ON t.id = tr.thread_id
-			WHERE t.company_id = $1
-			  AND tr.ref_key = ANY($2)
-			  AND t.created_at >= $3
-			  AND t.created_at <= $4
-			  AND EXISTS (
-				SELECT 1 FROM thread_teams _tt
-				WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($5)
-			  )
-			GROUP BY tr.ref_value
-			ORDER BY last_seen DESC, tr.ref_value ASC
-			LIMIT $7
-		)
-		SELECT mr.ref_value, COALESCE(ep.id, ''), COALESCE(ep.name, ''), (ep.id IS NOT NULL)
-		FROM matched_refs mr
-		LEFT JOIN entity_profile ep
-			ON ep.company_id = $1
-			AND ep.entity_profile_type_id = $6
-			AND ep.ref_key = mr.ref_value
-		ORDER BY mr.last_seen DESC, mr.ref_value ASC
-	`, companyID, refs, startTime, endTime, teamIDs, profileTypeID, limit)
-	if err != nil {
-		return backtestDiscovery{}, err
+	var sampledJSON []struct {
+		RefValue     string `json:"refValue"`
+		ProfileID    string `json:"profileId"`
+		Name         string `json:"name"`
+		ExistsInLive bool   `json:"existsInLive"`
 	}
-	defer rows.Close()
-
-	sampled := make([]backtestEntityCandidate, 0, limit)
-	for rows.Next() {
-		var c backtestEntityCandidate
-		if err := rows.Scan(&c.RefValue, &c.ProfileID, &c.Name, &c.ExistsInLive); err != nil {
+	if len(sampledRaw) > 0 {
+		if err := json.Unmarshal(sampledRaw, &sampledJSON); err != nil {
 			return backtestDiscovery{}, err
 		}
-		sampled = append(sampled, c)
 	}
-	if err := rows.Err(); err != nil {
-		return backtestDiscovery{}, err
+	sampled := make([]backtestEntityCandidate, 0, len(sampledJSON))
+	for _, item := range sampledJSON {
+		sampled = append(sampled, backtestEntityCandidate{
+			RefValue:     item.RefValue,
+			ProfileID:    item.ProfileID,
+			Name:         item.Name,
+			ExistsInLive: item.ExistsInLive,
+		})
 	}
 
 	wouldCreate := matched - existing
@@ -2777,17 +2959,20 @@ func (s *pgProfileCodeStore) LoadLiveMetricsForBacktest(ctx context.Context, pro
 	return out, rows.Err()
 }
 
-func (s *pgProfileCodeStore) EvaluateMetric(
+func (s *pgProfileCodeStore) EvaluateMetricsBatch(
 	ctx context.Context,
-	sqlQuery, refValue string,
+	refValue string,
 	refKeys []string,
-	startTime, endTime time.Time,
-	params map[string]any,
-) ([]map[string]any, error) {
+	queries []postgres.MetricBatchQuery,
+) (map[string][]map[string]any, map[string]error) {
 	if s.metricsRepo == nil {
-		return nil, errors.New("metrics repository not configured")
+		errs := make(map[string]error, len(queries))
+		for _, q := range queries {
+			errs[q.Key] = errors.New("metrics repository not configured")
+		}
+		return map[string][]map[string]any{}, errs
 	}
-	return s.metricsRepo.EvaluateEntityMetric(ctx, sqlQuery, refValue, refKeys, startTime, endTime, params)
+	return s.metricsRepo.EvaluateEntityMetricsBatch(ctx, refValue, refKeys, queries)
 }
 
 func (s *pgProfileCodeStore) ClearMetricCache() {

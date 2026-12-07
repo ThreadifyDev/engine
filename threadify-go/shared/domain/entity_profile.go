@@ -59,6 +59,11 @@ type EntityProfileType struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 
+	TeamName      string
+	TeamSlug      string
+	TeamIsDefault bool
+	TeamDeleted   bool
+
 	Metrics []EntityTypeMetric
 }
 

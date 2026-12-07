@@ -9,12 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"go.uber.org/zap"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/rbac"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/repository/postgres"
@@ -141,7 +142,7 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 		if h.threadRepo != nil {
 			pool = h.threadRepo.GetPool()
 		}
-		ctx, err = postgres.ApplyTeamFilter(ctx, pool, companyID, req.Filter.Team)
+		ctx, err = postgres.ApplyThreadTeamFilter(ctx, pool, companyID, req.Filter.Team)
 		if err != nil {
 			h.logger.Error("failed to resolve team filter for delete", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to query threads for deletion"})
@@ -181,6 +182,7 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 	totalDeleted := 0
 	totalDeletedRunning := 0
 
+	stoppedByBudget := false
 	for {
 		batchDeleted, batchRunning, batchCount, err := h.deleteBatch(ctx, companyID, ids, pgFilter, req.IncludeRunning, actorLabel)
 		if err != nil {
@@ -198,24 +200,31 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 		}
 		totalDeleted += batchDeleted
 		totalDeletedRunning += batchRunning
-		if batchCount < deleteBatchSize || time.Since(startedAt) >= deleteRequestBudget {
+		if batchCount < deleteBatchSize {
+			break
+		}
+		if time.Since(startedAt) >= deleteRequestBudget {
+			stoppedByBudget = true
 			break
 		}
 	}
 
-	remMatched, remRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
-	if err != nil {
-		h.logger.Error("failed to count remaining threads after delete", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":          fmt.Sprintf("deleted %d threads but failed to count the remaining ones", totalDeleted),
-			"deleted":        totalDeleted,
-			"deletedRunning": totalDeletedRunning,
-		})
-		return
-	}
-	remaining := remMatched
-	if !req.IncludeRunning {
-		remaining = max(0, remMatched-remRunning)
+	remaining := 0
+	if stoppedByBudget {
+		remMatched, remRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
+		if err != nil {
+			h.logger.Error("failed to count remaining threads after delete", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error":          fmt.Sprintf("deleted %d threads but failed to count the remaining ones", totalDeleted),
+				"deleted":        totalDeleted,
+				"deletedRunning": totalDeletedRunning,
+			})
+			return
+		}
+		remaining = remMatched
+		if !req.IncludeRunning {
+			remaining = max(0, remMatched-remRunning)
+		}
 	}
 
 	c.JSON(http.StatusOK, deleteThreadsResponse{
@@ -256,19 +265,21 @@ func (h *threadManagementHandler) deleteBatch(
 	}
 
 	batchIDs := make([]string, 0, len(targets))
+	runningIDs := make([]string, 0)
 	wasRunning := make(map[string]bool)
 	// Running threads: resolve who to tell now, while thread_access rows still exist,
 	// but send nothing and cancel no timers until the delete has committed.
-	var notices []*service.RunningDeleteNotice
 	for _, tgt := range targets {
 		batchIDs = append(batchIDs, tgt.ID)
 		if tgt.Status == string(domain.ThreadStatusActive) {
-			if h.threadService != nil {
-				notices = append(notices, h.threadService.PrepareRunningDelete(ctx, tgt.ID, actorLabel))
-			}
+			runningIDs = append(runningIDs, tgt.ID)
 			wasRunning[tgt.ID] = true
 			deletedRunning++
 		}
+	}
+	var notices []*service.RunningDeleteNotice
+	if h.threadService != nil && len(runningIDs) > 0 {
+		notices = h.threadService.PrepareRunningDeletesBatch(ctx, runningIDs, actorLabel)
 	}
 
 	purgeRes, err := retention.PurgeThreadsTx(ctx, tx, companyID, batchIDs, retention.PurgeOptions{
@@ -287,9 +298,7 @@ func (h *threadManagementHandler) deleteBatch(
 	postCtx, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelPost()
 	if h.threadService != nil {
-		for _, id := range batchIDs {
-			h.threadService.EvictThreadState(postCtx, id)
-		}
+		h.threadService.EvictThreadStatesBatch(postCtx, batchIDs)
 		h.threadService.FinishRunningDelete(notices)
 	}
 	if h.metricsRepo != nil {
@@ -328,21 +337,23 @@ func (h *threadManagementHandler) EndThread(c *gin.Context) {
 	}
 
 	ctx := sharedauth.ContextFromGin(c)
-	scope := postgres.TeamScopeFromContext(ctx)
-	if !scope.All {
-		var pool *pgxpool.Pool
-		if h.threadRepo != nil {
-			pool = h.threadRepo.GetPool()
-		}
-		visible, visErr := scope.ThreadVisible(ctx, pool, threadID)
-		if visErr != nil {
-			h.logger.Error("failed to check thread team visibility", zap.String("thread_id", threadID), zap.Error(visErr))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify thread access"})
-			return
-		}
-		if !visible {
-			c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
-			return
+	if h.threadService == nil {
+		scope := postgres.TeamScopeFromContext(ctx)
+		if !scope.All {
+			var pool *pgxpool.Pool
+			if h.threadRepo != nil {
+				pool = h.threadRepo.GetPool()
+			}
+			visible, visErr := scope.ThreadVisible(ctx, pool, threadID)
+			if visErr != nil {
+				h.logger.Error("failed to check thread team visibility", zap.String("thread_id", threadID), zap.Error(visErr))
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify thread access"})
+				return
+			}
+			if !visible {
+				c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
+				return
+			}
 		}
 	}
 

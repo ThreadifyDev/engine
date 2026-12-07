@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
@@ -113,9 +112,20 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 	options *domain.ValidationQueryOptions,
 ) ([]*domain.ValidationResultInfo, error) {
 
-	// Build query with company-level permission filtering
-	// Users can view validation results if they have access to the thread
-	query := `
+	args := []interface{}{threadID, companyID}
+	argIndex := 3
+
+	validationsExpr := "v.validations::text"
+	if options != nil && options.ValidationType != "" {
+		validationsExpr = fmt.Sprintf(
+			"COALESCE((SELECT jsonb_agg(elem) FROM jsonb_array_elements(v.validations) elem WHERE lower(elem->>'type') = lower($%d)), '[]'::jsonb)::text",
+			argIndex,
+		)
+		args = append(args, options.ValidationType)
+		argIndex++
+	}
+
+	query := fmt.Sprintf(`
 		SELECT 
 			v.validation_id,
 			v.thread_id,
@@ -123,7 +133,7 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 			v.step_name,
 			v.idempotency_key,
 			v.timestamp,
-			v.validations,
+			%s,
 			v.overall_status,
 			v.has_critical_violation,
 			v.critical_count,
@@ -135,15 +145,17 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 		INNER JOIN threads t ON v.thread_id = t.id
 		WHERE v.thread_id = $1
 		  AND t.company_id = $2
-	`
+	`, validationsExpr)
 
-	args := []interface{}{threadID, companyID}
-	argIndex := 3
+	if options != nil && options.ValidationType != "" {
+		// $3 was bound above for options.ValidationType.
+		query += " AND EXISTS (SELECT 1 FROM jsonb_array_elements(v.validations) elem WHERE lower(elem->>'type') = lower($3))"
+	}
 
-	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", argIndex); ok {
+	if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses("t", argIndex); ok {
 		query += " AND " + clause
-		args = append(args, arg)
-		argIndex++
+		args = append(args, scopeArgs...)
+		argIndex += len(scopeArgs)
 	}
 
 	// Add optional filters
@@ -213,17 +225,6 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 		// Parse validations JSON array
 		if err := json.Unmarshal([]byte(validationsJSON), &result.Validations); err != nil {
 			return nil, fmt.Errorf("failed to parse validations JSON: %w", err)
-		}
-
-		// Filter by validation type if specified
-		if options != nil && options.ValidationType != "" {
-			var filteredValidations []domain.ValidationIssue
-			for _, validation := range result.Validations {
-				if strings.EqualFold(validation.Type, options.ValidationType) {
-					filteredValidations = append(filteredValidations, validation)
-				}
-			}
-			result.Validations = filteredValidations
 		}
 
 		results = append(results, &result)

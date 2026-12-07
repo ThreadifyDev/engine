@@ -181,18 +181,22 @@ func TestThreadManagementHandlerValidation(t *testing.T) {
 func TestApplyDeleteTeamFilter(t *testing.T) {
 	teamB := "team-b"
 	adminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, true)
-	scopedAdmin, err := postgres.ApplyTeamFilter(adminCtx, nil, "comp-1", &teamB)
+	scopedAdmin, err := postgres.ApplyThreadTeamFilter(adminCtx, nil, "comp-1", &teamB)
 	require.NoError(t, err)
 	require.Equal(t, postgres.TeamScope{All: false, TeamIDs: []string{"team-b"}}, postgres.TeamScopeFromContext(scopedAdmin))
 
 	nonAdminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
 	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxTeamID, "team-a")
-	scopedCrossTeam, err := postgres.ApplyTeamFilter(nonAdminCtx, nil, "comp-1", &teamB)
+	scopedCrossTeam, err := postgres.ApplyThreadTeamFilter(nonAdminCtx, nil, "comp-1", &teamB)
 	require.NoError(t, err)
-	require.Equal(t, postgres.TeamScope{All: false, TeamIDs: []string{}}, postgres.TeamScopeFromContext(scopedCrossTeam))
+	require.Equal(t, postgres.TeamScope{
+		All:             false,
+		TeamIDs:         []string{"team-a"},
+		RequiredTeamIDs: []string{"team-b"},
+	}, postgres.TeamScopeFromContext(scopedCrossTeam))
 
 	teamA := "team-a"
-	scopedSameTeam, err := postgres.ApplyTeamFilter(nonAdminCtx, nil, "comp-1", &teamA)
+	scopedSameTeam, err := postgres.ApplyThreadTeamFilter(nonAdminCtx, nil, "comp-1", &teamA)
 	require.NoError(t, err)
 	require.Equal(t, postgres.TeamScope{All: false, TeamIDs: []string{"team-a"}}, postgres.TeamScopeFromContext(scopedSameTeam))
 }

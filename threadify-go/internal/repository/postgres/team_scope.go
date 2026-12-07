@@ -20,10 +20,14 @@ const (
 )
 
 // TeamScope describes which teams a read or bulk-delete query may access.
-// When All is true, no team predicate is added (admin without team filter, or internal call).
+// When All is true, no visibility team predicate is added (admin without team filter, or internal call).
+// RequiredTeamIDs, when non-empty, adds a second thread_teams membership predicate that threads
+// must ALSO satisfy (for example, when a non-admin in Team A filters threads by Team B, only
+// threads shared between Team A and Team B are returned).
 type TeamScope struct {
-	All     bool
-	TeamIDs []string
+	All             bool
+	TeamIDs         []string
+	RequiredTeamIDs []string
 }
 
 // WithTeamFilter narrows an admin query to one specific team ID (active or deleted).
@@ -86,6 +90,65 @@ func ApplyTeamFilter(ctx context.Context, pool *pgxpool.Pool, companyID string, 
 	return WithTeamScope(ctx, empty), nil
 }
 
+// ApplyThreadTeamFilter resolves an optional thread team filter argument (ID, slug, or name)
+// into the context's TeamScope.
+//   - Admins may filter to any team (active or deleted).
+//   - Non-admins remain visibility-scoped to their own team (including threads their team was
+//     invited to); filtering by another team intersects their own team with the requested team
+//     so they only see threads where both teams participate.
+func ApplyThreadTeamFilter(ctx context.Context, pool *pgxpool.Pool, companyID string, teamArg *string) (context.Context, error) {
+	if teamArg == nil {
+		return ctx, nil
+	}
+	lookup := strings.TrimSpace(*teamArg)
+	if lookup == "" {
+		return ctx, nil
+	}
+	empty := TeamScope{All: false, TeamIDs: []string{}}
+	if sharedauth.CallerSeesAllTeams(ctx) {
+		if pool == nil {
+			return WithTeamFilter(ctx, lookup), nil
+		}
+		t, err := teams.Lookup(ctx, pool, companyID, lookup, true)
+		if errors.Is(err, teams.ErrNotFound) {
+			return WithTeamScope(ctx, empty), nil
+		}
+		if err != nil {
+			return ctx, err
+		}
+		return WithTeamFilter(ctx, t.ID), nil
+	}
+	callerTeam := sharedauth.CallerTeamID(ctx)
+	if callerTeam == "" {
+		return WithTeamScope(ctx, empty), nil
+	}
+	if pool == nil {
+		if lookup == callerTeam {
+			return ctx, nil
+		}
+		return WithTeamScope(ctx, TeamScope{
+			All:             false,
+			TeamIDs:         []string{callerTeam},
+			RequiredTeamIDs: []string{lookup},
+		}), nil
+	}
+	t, err := teams.Lookup(ctx, pool, companyID, lookup, true)
+	if errors.Is(err, teams.ErrNotFound) {
+		return WithTeamScope(ctx, empty), nil
+	}
+	if err != nil {
+		return ctx, err
+	}
+	if t.ID == callerTeam {
+		return ctx, nil
+	}
+	return WithTeamScope(ctx, TeamScope{
+		All:             false,
+		TeamIDs:         []string{callerTeam},
+		RequiredTeamIDs: []string{t.ID},
+	}), nil
+}
+
 // TeamScopeFromContext derives the caller's TeamScope from auth context values.
 func TeamScopeFromContext(ctx context.Context) TeamScope {
 	if ctx == nil {
@@ -123,6 +186,28 @@ func (s TeamScope) ThreadClause(alias string, argIdx int) (string, any, bool) {
 	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = %s.id AND _tt.team_id = ANY($%d))", alias, argIdx), s.TeamIDs, true
 }
 
+// ThreadClauses returns one or more inline EXISTS semi-join predicates for threads
+// aliased as `alias` (e.g. "t") starting at placeholder `$argIdx`, along with the
+// arguments to bind. It enforces both caller visibility (TeamIDs) and any additional
+// cross-team filter (RequiredTeamIDs).
+func (s TeamScope) ThreadClauses(alias string, argIdx int) (string, []any, bool) {
+	var parts []string
+	var args []any
+	if !s.All {
+		parts = append(parts, fmt.Sprintf("EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = %s.id AND _tt.team_id = ANY($%d))", alias, argIdx))
+		args = append(args, s.TeamIDs)
+		argIdx++
+	}
+	if len(s.RequiredTeamIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("EXISTS (SELECT 1 FROM thread_teams _ttf WHERE _ttf.thread_id = %s.id AND _ttf.team_id = ANY($%d))", alias, argIdx))
+		args = append(args, s.RequiredTeamIDs)
+	}
+	if len(parts) == 0 {
+		return "", nil, false
+	}
+	return strings.Join(parts, " AND "), args, true
+}
+
 // ContractClause returns a SQL predicate for contracts aliased as `alias` (e.g. "c")
 // using placeholder `$argIdx`, along with the arg to bind.
 func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) {
@@ -135,17 +220,36 @@ func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) 
 	return fmt.Sprintf("%s.team_id = ANY($%d)", alias, argIdx), s.TeamIDs, true
 }
 
-// ThreadVisible checks whether threadID is visible to this TeamScope via a single SQL query.
+// ThreadVisible checks whether threadID is visible to this TeamScope in a single SQL query.
 func (s TeamScope) ThreadVisible(ctx context.Context, pool *pgxpool.Pool, threadID string) (bool, error) {
-	if s.All {
-		return true, nil
+	if !s.All && len(s.RequiredTeamIDs) > 0 {
+		if len(s.TeamIDs) == 0 || pool == nil {
+			return false, nil
+		}
+		var ok bool
+		err := pool.QueryRow(ctx,
+			`SELECT threadify_thread_in_teams($1, $2) AND threadify_thread_in_teams($1, $3)`,
+			threadID, s.TeamIDs, s.RequiredTeamIDs,
+		).Scan(&ok)
+		return err == nil && ok, err
 	}
-	if len(s.TeamIDs) == 0 || pool == nil {
-		return false, nil
+	if !s.All {
+		if len(s.TeamIDs) == 0 || pool == nil {
+			return false, nil
+		}
+		var ok bool
+		err := pool.QueryRow(ctx, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.TeamIDs).Scan(&ok)
+		return err == nil && ok, err
 	}
-	var ok bool
-	err := pool.QueryRow(ctx, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.TeamIDs).Scan(&ok)
-	return ok, err
+	if len(s.RequiredTeamIDs) > 0 {
+		if pool == nil {
+			return false, nil
+		}
+		var ok bool
+		err := pool.QueryRow(ctx, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.RequiredTeamIDs).Scan(&ok)
+		return err == nil && ok, err
+	}
+	return true, nil
 }
 
 // AllowsTeam reports whether a resource owned by resourceTeamID is visible/writable under this scope.

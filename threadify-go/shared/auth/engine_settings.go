@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	sharedconfig "threadify-go/shared/config"
 )
 
@@ -19,85 +18,208 @@ type EngineSettings struct {
 	Endpoints           map[string]string `json:"endpoints"`
 }
 
-// engineSettings reads the installation override on each request so changes apply across replicas.
-func (s *BrowserService) engineSettings(ctx context.Context, actor *TokenClaims, configured string) (EngineSettings, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "engine_settings.read") {
-		return EngineSettings{}, ErrUserDenied
+func buildEngineSettingsResult(actor *TokenClaims, configured string, retentionDays int, override *string) EngineSettings {
+	result := EngineSettings{
+		PublicURL:           configured,
+		ConfigPublicURL:     configured,
+		Source:              "config",
+		CanManage:           actorHasPermission(actor, "engine_settings.update"),
+		ThreadRetentionDays: retentionDays,
+		Endpoints:           map[string]string{},
 	}
-	result := EngineSettings{PublicURL: configured, ConfigPublicURL: configured, Source: "config", CanManage: actorHasPermission(actor, "engine_settings.update"), Endpoints: map[string]string{}}
 	if configured == "" {
 		result.Source = "unset"
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT thread_retention_days FROM companies WHERE id=$1`, actor.CompanyID).Scan(&result.ThreadRetentionDays); err != nil {
-		return EngineSettings{}, err
-	}
-	var override string
-	err := s.pool.QueryRow(ctx, `SELECT public_url FROM threadify_engine_settings WHERE company_id=$1 AND installation_id=$2`, actor.CompanyID, s.registry.InstallationID()).Scan(&override)
-	if err == nil {
-		result.PublicURL = override
+	if override != nil {
+		result.PublicURL = *override
 		result.Source = "ui"
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return EngineSettings{}, err
 	}
 	if result.PublicURL != "" {
 		base := result.PublicURL
 		ws := strings.Replace(strings.Replace(base, "https://", "wss://", 1), "http://", "ws://", 1)
 		result.Endpoints = map[string]string{"http": base, "websocket": ws + "/threads", "graphql": base + "/graphql", "otel": base + "/v1/traces", "mcp": base + "/mcp"}
 	}
-	return result, nil
+	return result
+}
+
+// engineSettings reads the installation override on each request so changes apply across replicas.
+func (s *BrowserService) engineSettings(ctx context.Context, actor *TokenClaims, configured string) (EngineSettings, error) {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "engine_settings.read") {
+		return EngineSettings{}, ErrUserDenied
+	}
+	var (
+		retentionDays int
+		override      *string
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT c.thread_retention_days, es.public_url
+		  FROM companies c
+		  LEFT JOIN threadify_engine_settings es
+		         ON es.company_id = c.id AND es.installation_id = $2
+		 WHERE c.id = $1`,
+		actor.CompanyID, s.registry.InstallationID(),
+	).Scan(&retentionDays, &override)
+	if err != nil {
+		return EngineSettings{}, err
+	}
+	return buildEngineSettingsResult(actor, configured, retentionDays, override), nil
+}
+
+func (s *BrowserService) changeThreadRetentionAndRead(ctx context.Context, actor *TokenClaims, days int, configured string) (EngineSettings, error) {
+	if days < 0 || days > 36500 {
+		return EngineSettings{}, ErrInvalidUser
+	}
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EngineSettings{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("engine_settings.update")
+	if len(permittedRoles) == 0 {
+		return EngineSettings{}, ErrUserDenied
+	}
+	var (
+		authOK        bool
+		updated       bool
+		retentionDays int
+		override      *string
+	)
+	err := s.pool.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		auth_ok AS (
+			SELECT 1
+			  FROM _lock
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+			        AND (
+			            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+			            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+			        )
+			 )
+		),
+		upd AS (
+			UPDATE companies
+			   SET thread_retention_days = $6, updated_at = NOW()
+			 WHERE id = $5 AND EXISTS (SELECT 1 FROM auth_ok)
+			RETURNING thread_retention_days
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok),
+		       EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT thread_retention_days FROM upd), 0),
+		       (SELECT es.public_url FROM threadify_engine_settings es WHERE es.company_id = $5 AND es.installation_id = $7)`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, days, s.registry.InstallationID(),
+	).Scan(&authOK, &updated, &retentionDays, &override)
+	if err != nil {
+		return EngineSettings{}, err
+	}
+	if !authOK || !updated {
+		return EngineSettings{}, ErrUserDenied
+	}
+	return buildEngineSettingsResult(actor, configured, retentionDays, override), nil
 }
 
 func (s *BrowserService) changeThreadRetention(ctx context.Context, actor *TokenClaims, days int) error {
-	if days < 0 || days > 36500 {
-		return ErrInvalidUser
+	_, err := s.changeThreadRetentionAndRead(ctx, actor, days, "")
+	return err
+}
+
+// changeEngineURLAndRead persists an advertised address only and returns the updated settings in 1 round-trip.
+func (s *BrowserService) changeEngineURLAndRead(ctx context.Context, actor *TokenClaims, value string, reset bool, configured string) (EngineSettings, error) {
+	normalized, err := sharedconfig.NormalizePublicURL(value)
+	if err != nil || (!reset && normalized == "") {
+		return EngineSettings{}, ErrInvalidUser
 	}
-	tx, err := s.pool.Begin(ctx)
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EngineSettings{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("engine_settings.update")
+	if len(permittedRoles) == 0 {
+		return EngineSettings{}, ErrUserDenied
+	}
+	var (
+		authOK        bool
+		companyFound  bool
+		retentionDays int
+		override      *string
+	)
+	if reset {
+		err = s.pool.QueryRow(ctx, `
+			WITH _lock AS (
+				SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+			),
+			auth_ok AS (
+				SELECT 1
+				  FROM _lock
+				 WHERE EXISTS (
+				     SELECT 1 FROM user_roles r
+				      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+				        AND (
+				            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+				            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+				        )
+				 )
+			),
+			del AS (
+				DELETE FROM threadify_engine_settings
+				 WHERE company_id = $5 AND installation_id = $6 AND EXISTS (SELECT 1 FROM auth_ok)
+			)
+			SELECT EXISTS(SELECT 1 FROM auth_ok),
+			       EXISTS(SELECT 1 FROM companies WHERE id = $5),
+			       COALESCE((SELECT thread_retention_days FROM companies WHERE id = $5), 0)`,
+			s.registry.CompanyID()+":browser-users",
+			actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, s.registry.InstallationID(),
+		).Scan(&authOK, &companyFound, &retentionDays)
+	} else {
+		err = s.pool.QueryRow(ctx, `
+			WITH _lock AS (
+				SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+			),
+			auth_ok AS (
+				SELECT 1
+				  FROM _lock
+				 WHERE EXISTS (
+				     SELECT 1 FROM user_roles r
+				      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+				        AND (
+				            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+				            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+				        )
+				 )
+			),
+			up AS (
+				INSERT INTO threadify_engine_settings(company_id,installation_id,public_url,updated_by,updated_at)
+				SELECT $5, $6, $7, $2, $8
+				  FROM auth_ok
+				ON CONFLICT(installation_id) DO UPDATE
+				   SET public_url = EXCLUDED.public_url,
+				       updated_by = EXCLUDED.updated_by,
+				       updated_at = EXCLUDED.updated_at
+				RETURNING public_url
+			)
+			SELECT EXISTS(SELECT 1 FROM auth_ok),
+			       EXISTS(SELECT 1 FROM companies WHERE id = $5),
+			       COALESCE((SELECT thread_retention_days FROM companies WHERE id = $5), 0),
+			       (SELECT public_url FROM up)`,
+			s.registry.CompanyID()+":browser-users",
+			actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, s.registry.InstallationID(),
+			normalized, s.now().UTC(),
+		).Scan(&authOK, &companyFound, &retentionDays, &override)
+	}
 	if err != nil {
-		return err
+		return EngineSettings{}, err
 	}
-	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return err
+	if !authOK || !companyFound {
+		return EngineSettings{}, ErrUserDenied
 	}
-	if err = s.authorizePermission(ctx, tx, actor, "engine_settings.update"); err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `UPDATE companies SET thread_retention_days=$1,updated_at=NOW() WHERE id=$2`, days, actor.CompanyID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return ErrUserDenied
-	}
-	return tx.Commit(ctx)
+	return buildEngineSettingsResult(actor, configured, retentionDays, override), nil
 }
 
 // changeEngineURL persists an advertised address only; it never redirects credentials or changes the listener.
 func (s *BrowserService) changeEngineURL(ctx context.Context, actor *TokenClaims, value string, reset bool) error {
-	normalized, err := sharedconfig.NormalizePublicURL(value)
-	if err != nil || (!reset && normalized == "") {
-		return ErrInvalidUser
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return err
-	}
-	if err = s.authorizePermission(ctx, tx, actor, "engine_settings.update"); err != nil {
-		return err
-	}
-	if reset {
-		_, err = tx.Exec(ctx, `DELETE FROM threadify_engine_settings WHERE company_id=$1 AND installation_id=$2`, actor.CompanyID, s.registry.InstallationID())
-	} else {
-		_, err = tx.Exec(ctx, `INSERT INTO threadify_engine_settings(company_id,installation_id,public_url,updated_by,updated_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(installation_id) DO UPDATE SET public_url=EXCLUDED.public_url,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`, actor.CompanyID, s.registry.InstallationID(), normalized, actor.UserID, s.now().UTC())
-	}
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	_, err := s.changeEngineURLAndRead(ctx, actor, value, reset, "")
+	return err
 }
 
 // EngineSettingsHandler is mounted by the Engine inside browser CSRF and Registry authorization middleware.
@@ -125,7 +247,8 @@ func (s *BrowserService) EngineSettingsHandler(configured string, next http.Hand
 				browserError(w, 400, "invalid_retention_days")
 				return
 			}
-			if err = s.changeThreadRetention(r.Context(), actor, *body.Days); err != nil {
+			result, err := s.changeThreadRetentionAndRead(r.Context(), actor, *body.Days, configured)
+			if err != nil {
 				if errors.Is(err, ErrInvalidUser) {
 					browserError(w, 400, "invalid_retention_days")
 				} else {
@@ -133,15 +256,15 @@ func (s *BrowserService) EngineSettingsHandler(configured string, next http.Hand
 				}
 				return
 			}
-			result, err := s.engineSettings(r.Context(), actor, configured)
-			if err != nil {
-				s.userError(w, err)
+			if !actorHasPermission(actor, "engine_settings.read") {
+				s.userError(w, ErrUserDenied)
 				return
 			}
 			browserJSON(w, 200, result)
 			return
 		}
 		// Reads are the engineSettings GraphQL query.
+		var result EngineSettings
 		switch r.Method {
 		case http.MethodPut:
 			var body struct {
@@ -151,9 +274,9 @@ func (s *BrowserService) EngineSettingsHandler(configured string, next http.Hand
 				browserError(w, 400, "invalid_request")
 				return
 			}
-			err = s.changeEngineURL(r.Context(), actor, body.PublicURL, false)
+			result, err = s.changeEngineURLAndRead(r.Context(), actor, body.PublicURL, false, configured)
 		case http.MethodDelete:
-			err = s.changeEngineURL(r.Context(), actor, "", true)
+			result, err = s.changeEngineURLAndRead(r.Context(), actor, "", true, configured)
 		default:
 			browserError(w, 405, "method_not_allowed")
 			return
@@ -166,9 +289,8 @@ func (s *BrowserService) EngineSettingsHandler(configured string, next http.Hand
 			s.userError(w, err)
 			return
 		}
-		result, err := s.engineSettings(r.Context(), actor, configured)
-		if err != nil {
-			s.userError(w, err)
+		if !actorHasPermission(actor, "engine_settings.read") {
+			s.userError(w, ErrUserDenied)
 			return
 		}
 		browserJSON(w, 200, result)

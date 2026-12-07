@@ -7,9 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"threadify-go/shared/teams"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"threadify-go/shared/teams"
 )
 
 func (r *Runtime) initializeStore(ctx context.Context) error {
@@ -59,6 +60,7 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 		return fmt.Errorf("check teams table: %w", err)
 	}
 	if hasTeams {
+		r.hasTeamsTable.Store(true)
 		if _, err = teams.EnsureDefault(ctx, tx, r.cfg.CompanyID); err != nil {
 			return fmt.Errorf("reconcile Registry default team: %w", err)
 		}
@@ -104,6 +106,27 @@ func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
 	snapshot := r.snapshot
 	r.mu.RUnlock()
 	name, placeholder := companyNames(snapshot)
+	if r.hasTeamsTable.Load() {
+		trimmed := strings.TrimSpace(name)
+		candidates := make([]string, 0, 2)
+		for _, prev := range []string{"Default", placeholder} {
+			if p := strings.TrimSpace(prev); p != "" && p != trimmed {
+				candidates = append(candidates, p)
+			}
+		}
+		_, err := r.pool.Exec(ctx, `
+			WITH upd_c AS (
+				UPDATE companies
+				   SET name = $2, updated_at = NOW()
+				 WHERE $2 <> $3 AND id = $1 AND name = $3
+			)
+			UPDATE teams
+			   SET name = $4, updated_at = NOW()
+			 WHERE $4 <> '' AND company_id = $1 AND is_default = true AND name = ANY($5)`,
+			r.cfg.CompanyID, name, placeholder, trimmed, candidates,
+		)
+		return err
+	}
 	if err := renamePlaceholderCompany(ctx, r.pool, r.cfg.CompanyID, name, placeholder); err != nil {
 		return err
 	}
@@ -111,6 +134,7 @@ func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
 	if err := r.pool.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil || !hasTeams {
 		return err
 	}
+	r.hasTeamsTable.Store(true)
 	return teams.SyncDefaultName(ctx, r.pool, r.cfg.CompanyID, name, "Default", placeholder)
 }
 
@@ -197,10 +221,12 @@ func (r *Runtime) flushUsageBatch(ctx context.Context) error {
 	if response.Status != "ok" || response.Accepted == nil || *response.Accepted < 0 || *response.Accepted > int64(len(reports)) {
 		return errors.New("Registry did not acknowledge usage")
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM threadify_registry_outbox WHERE report_id=ANY($1)`, ids); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM threadify_registry_usage WHERE bucket_seconds=1 AND bucket_start < NOW()-interval '1 minute'`); err != nil {
+	if _, err = tx.Exec(ctx, `
+		WITH del_outbox AS (
+			DELETE FROM threadify_registry_outbox WHERE report_id = ANY($1)
+		)
+		DELETE FROM threadify_registry_usage
+		 WHERE bucket_seconds = 1 AND bucket_start < NOW() - interval '1 minute'`, ids); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -217,19 +243,35 @@ func GuardProfileCreation(ctx context.Context, tx pgx.Tx, companyID string, newC
 	if err := r.CheckCompany(companyID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "threadify:profiles:"+companyID); err != nil {
-		return err
-	}
-	s, err := r.Snapshot()
-	if err != nil {
-		return err
+	s, snapErr := r.Snapshot()
+	if snapErr != nil {
+		// Still acquire the advisory lock before returning the snapshot error to match prior lock behavior.
+		_, _ = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "threadify:profiles:"+companyID)
+		return snapErr
 	}
 	if newCount <= 0 || s.Entitlements.EntityProfileLimit == -1 {
-		return nil
-	}
-	var count int64
-	if err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM entity_profile WHERE company_id=$1`, companyID).Scan(&count); err != nil {
+		_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "threadify:profiles:"+companyID)
 		return err
+	}
+
+	// Pipeline the advisory lock and COUNT(*) in 1 network round-trip while keeping them as
+	// 2 protocol Execute messages so COUNT(*) takes its snapshot AFTER the advisory lock is acquired.
+	batch := &pgx.Batch{}
+	batch.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "threadify:profiles:"+companyID)
+	batch.Queue(`SELECT COUNT(*) FROM entity_profile WHERE company_id=$1`, companyID)
+	br := tx.SendBatch(ctx, batch)
+	_, lockErr := br.Exec()
+	var count int64
+	cntErr := br.QueryRow().Scan(&count)
+	closeErr := br.Close()
+	if lockErr != nil {
+		return lockErr
+	}
+	if cntErr != nil {
+		return cntErr
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	limit := s.Entitlements.EntityProfileLimit
 	if newCount > limit || count > limit-newCount {

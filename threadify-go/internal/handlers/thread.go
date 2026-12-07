@@ -627,6 +627,8 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			resp = connector.HandleBrowserConnect(ctx, capability.OwnerID, capability.CompanyID, req.ServiceName)
 			if resp.Status == StatusSuccess {
 				session.browserToken = req.BrowserToken
+				resp.TeamID = capability.TeamID
+				resp.IsDefaultTeam = capability.IsDefaultTeam
 			}
 		} else {
 			resp = h.threadService.HandleConnect(ctx, &domain.ConnectCmd{
@@ -639,9 +641,9 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 
 		if resp.Status == StatusSuccess {
-			var teamID string
-			var isDefaultTeam bool
-			if req.BrowserToken == "" && req.ApiKey != "" && sharedauth.BrowserSessionsEnabled() {
+			teamID := resp.TeamID
+			isDefaultTeam := resp.IsDefaultTeam
+			if teamID == "" && req.BrowserToken == "" && req.ApiKey != "" && sharedauth.BrowserSessionsEnabled() {
 				if claims, err := sharedauth.VerifyLocalAPIKey(ctx, req.ApiKey); err == nil && claims != nil {
 					teamID = claims.TeamID
 					isDefaultTeam = claims.IsDefaultTeam

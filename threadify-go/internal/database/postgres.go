@@ -20,6 +20,12 @@ func NewPostgresDB(connString string, maxConns int) (*PostgresDB, error) {
 	}
 
 	config.MaxConns = int32(maxConns)
+	if minConns := maxConns / 4; minConns > 0 {
+		if minConns > 10 {
+			minConns = 10
+		}
+		config.MinConns = int32(minConns)
+	}
 
 	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
@@ -384,6 +390,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_service ON thread_activities(actor_service, recorded_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_payload_gin ON thread_activities USING gin(payload);
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_prev_hash ON thread_activities(prev_hash);
+	CREATE INDEX IF NOT EXISTS idx_thread_activities_hash ON thread_activities(hash) WHERE hash IS NOT NULL AND hash <> '';
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_content_hash ON thread_activities(content_hash) WHERE content_hash IS NOT NULL;
 	CREATE INDEX IF NOT EXISTS idx_thread_activities_status ON thread_activities(status);
 	
@@ -1285,6 +1292,7 @@ END $$;
 			ALTER TABLE entity_profile_type_metrics ADD PRIMARY KEY (id);
 		END IF;
 	END $$;
+	CREATE INDEX IF NOT EXISTS idx_ept_metrics_type_id ON entity_profile_type_metrics(entity_profile_type_id);
 
 	-- ========================================
 	-- TEAMS: THREAD MEMBERSHIP, HELPERS, BACKFILL

@@ -10,12 +10,13 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
-	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/mapper"
-	"github.com/threadify/engine/internal/repository/postgres"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/teams"
+
+	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/mapper"
+	"github.com/threadify/engine/internal/repository/postgres"
 
 	"github.com/threadify/engine/pkg/rulebook"
 )
@@ -23,7 +24,7 @@ import (
 // validateImportTeamScope rejects importing any non-overridden rulebook
 // (directly or transitively, including through local overrides) owned by a
 // team outside the caller's TeamScope.
-func validateImportTeamScope(ctx context.Context, repo contractRepo, companyID string, rb *rulebook.Rulebook, overrides map[string]*rulebook.Rulebook) error {
+func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository, companyID string, rb *rulebook.Rulebook, overrides map[string]*rulebook.Rulebook) error {
 	if rb == nil || len(rb.Imports) == 0 || repo == nil {
 		return nil
 	}
@@ -37,6 +38,27 @@ func validateImportTeamScope(ctx context.Context, repo contractRepo, companyID s
 		if depth > rulebook.MaxImportDepth {
 			return nil
 		}
+		var batchItems map[string]domain.ContractWithSelectedVersion
+		var batchContracts map[string]*domain.Contract
+		if len(imports) > 0 {
+			bNames := make([]string, 0, len(imports))
+			bVers := make([]int, 0, len(imports))
+			for _, imp := range imports {
+				if overrides[imp.Name] != nil {
+					continue
+				}
+				reqVer := 0
+				if imp.Version != nil {
+					reqVer = *imp.Version
+				}
+				bNames = append(bNames, imp.Name)
+				bVers = append(bVers, reqVer)
+			}
+			if len(bNames) > 0 {
+				batchItems, batchContracts, _ = repo.GetContractsAndVersionsBatch(ctx, companyID, bNames, bVers)
+			}
+		}
+
 		for _, imp := range imports {
 			if ov := overrides[imp.Name]; ov != nil {
 				key := ov.Name + "@override"
@@ -51,16 +73,18 @@ func validateImportTeamScope(ctx context.Context, repo contractRepo, companyID s
 				}
 				continue
 			}
-			c, err := repo.GetByNameAndCompany(ctx, imp.Name, companyID)
-			if err != nil || c == nil {
+			c := batchContracts[imp.Name]
+			if c == nil {
 				continue
 			}
 			if !scope.AllowsTeam(c.TeamID) {
 				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
 			}
 			verNum := c.LatestVersion
+			reqVer := 0
 			if imp.Version != nil {
 				verNum = *imp.Version
+				reqVer = *imp.Version
 			} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
 				verNum = *c.LiveVersion
 			}
@@ -69,11 +93,15 @@ func validateImportTeamScope(ctx context.Context, repo contractRepo, companyID s
 				continue
 			}
 			visited[key] = true
-			ver, err := repo.GetVersion(ctx, c.ID, verNum)
-			if err != nil || !isCodeRulebookVersion(ver) {
+			item, ok := batchItems[fmt.Sprintf("%s@%d", imp.Name, reqVer)]
+			if !ok {
 				continue
 			}
-			depRB, err := rulebook.Compile(ver.Content, rulebook.DefaultLimits)
+			vCopy := item.Version
+			if !isCodeRulebookVersion(&vCopy) {
+				continue
+			}
+			depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits)
 			if err != nil || len(depRB.Imports) == 0 {
 				continue
 			}
@@ -200,21 +228,6 @@ func (s *ContractService) updateCodeRulebook(ctx context.Context, contractID, co
 
 	next := existing.LatestVersion + 1
 	now := time.Now()
-	updated, err := s.repo.Update(ctx, domain.UpdateContractParams{
-		ContractID:      contractID,
-		Description:     existing.Description,
-		ContentHash:     hash,
-		LatestVersion:   next,
-		LiveVersion:     &next,
-		ExpectedVersion: existing.LatestVersion,
-		UpdatedAt:       now,
-	})
-	if err != nil {
-		if strings.Contains(err.Error(), "concurrent update detected") {
-			return 409, map[string]string{"message": "The contract was updated by another process. Please refresh and try again."}
-		}
-		return 500, map[string]string{"message": "Failed to update contract"}
-	}
 	version := &domain.ContractVersion{
 		ID:          uuid.New().String(),
 		Version:     next,
@@ -232,8 +245,20 @@ func (s *ContractService) updateCodeRulebook(ctx context.Context, contractID, co
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if err := s.repo.CreateVersion(ctx, version); err != nil {
-		return 500, map[string]string{"message": "Failed to create new version"}
+	updated, err := s.repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
+		ContractID:      contractID,
+		Description:     existing.Description,
+		ContentHash:     hash,
+		LatestVersion:   next,
+		LiveVersion:     &next,
+		ExpectedVersion: existing.LatestVersion,
+		UpdatedAt:       now,
+	}, version, true)
+	if err != nil {
+		if strings.Contains(err.Error(), "concurrent update detected") {
+			return 409, map[string]string{"message": "The contract was updated by another process. Please refresh and try again."}
+		}
+		return 500, map[string]string{"message": "Failed to update contract"}
 	}
 	versionDTO, err := mapper.ToContractVersionDTO(version, updated.Name)
 	if err != nil {

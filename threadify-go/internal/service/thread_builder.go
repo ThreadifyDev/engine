@@ -162,6 +162,7 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	}
 	pgLiveAccess := postgres.NewLiveAccessRepository(b.db.Pool, postgresAccessRepo, mirror, b.logger)
 	pgLiveAccess.SetRBACLoader(rbacLoader)
+	pgLiveAccess.SetNotifier(b.liveNotifier)
 
 	stepStateRepo := postgres.NewLiveStepStateRepository(b.db.Pool, postgres.NewStepStateRepository(b.db.Pool), mirror, b.liveNotifier, b.logger)
 	waitRepo := postgres.NewLiveWaitRepository(b.db.Pool, b.liveNotifier)

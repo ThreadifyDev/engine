@@ -152,31 +152,31 @@ func TestWorkflowRunsOutboxAndLeasesPostgres(t *testing.T) {
 
 	// 5. Failed runs can be re-queued with a fresh budget; others can't.
 	require.NoError(t, repo.MarkRunCompleted(ctx, run.ID, domain.WorkflowRunStatusFailed, "gave up"))
-	requeued, err := repo.RequeueFailedRun(ctx, "co-1", run.ID)
+	requeued, _, err := repo.RequeueFailedRunScoped(ctx, "co-1", run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WorkflowRunStatusQueued, requeued.Status)
 	require.Equal(t, 0, requeued.AttemptCount)
-	_, err = repo.RequeueFailedRun(ctx, "co-1", run.ID)
+	_, _, err = repo.RequeueFailedRunScoped(ctx, "co-1", run.ID)
 	require.ErrorIs(t, err, domain.ErrWorkflowRunNotFailed)
-	_, err = repo.RequeueFailedRun(ctx, "co-2", run.ID)
+	_, _, err = repo.RequeueFailedRunScoped(ctx, "co-2", run.ID)
 	require.ErrorIs(t, err, domain.ErrWorkflowRunNotFound)
 
 	// 6. Skipped runs for unknown workflows are recorded without a workflow_id.
 	skipped := newRun("th-1", "ev-missing")
 	skipped.WorkflowID, skipped.WorkflowName, skipped.WorkflowVersion = "", "no_such_workflow", 0
 	skipped.Status, skipped.Error = domain.WorkflowRunStatusSkipped, `workflow "no_such_workflow" does not exist`
-	created, err := repo.CreateRunIfAbsent(ctx, &skipped)
+	createdSet, err := repo.CreateRunsIfAbsentBatch(ctx, []domain.WorkflowRun{skipped})
 	require.NoError(t, err)
-	require.True(t, created)
-	created, err = repo.CreateRunIfAbsent(ctx, &skipped)
+	require.True(t, createdSet[skipped.ID])
+	createdSet, err = repo.CreateRunsIfAbsentBatch(ctx, []domain.WorkflowRun{skipped})
 	require.NoError(t, err)
-	require.False(t, created)
+	require.False(t, createdSet[skipped.ID])
 	runs, err := repo.ListRuns(ctx, "co-1", domain.WorkflowRunFilter{Status: domain.WorkflowRunStatusSkipped})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, "", runs[0].WorkflowID)
 	require.NotNil(t, runs[0].CompletedAt)
-	_, err = repo.RequeueFailedRun(ctx, "co-1", skipped.ID)
+	_, _, err = repo.RequeueFailedRunScoped(ctx, "co-1", skipped.ID)
 	require.ErrorIs(t, err, domain.ErrWorkflowRunNotFailed)
 
 	// 7. Causation depth of runs that wrote to a thread.

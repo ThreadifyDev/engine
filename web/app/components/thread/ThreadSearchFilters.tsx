@@ -10,9 +10,6 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { usePermissions } from '~/components/SessionProvider';
-import { TeamSelect } from '~/components/TeamSelect';
-import { useTeams } from '~/hooks/useTeams';
 
 export interface RefFilter {
   key: string;
@@ -68,8 +65,6 @@ export interface ThreadSearchFiltersProps {
   includeActiveStatus?: boolean;
   include90d?: boolean;
   defaultShowAdvanced?: boolean;
-  /** Show the admin Team filter dropdown (defaults to true). */
-  showTeamFilter?: boolean;
   /** Optional extra fields appended inside the Advanced Filters grid. */
   extraAdvancedFields?: ReactNode;
 }
@@ -85,7 +80,7 @@ export default function ThreadSearchFilters({
   isLoading = false,
   embedded = false,
   label = 'Search Threads',
-  placeholder = 'Search by thread ID, contract, tag, or reference value...',
+  placeholder = 'Search by thread ID, contract, tag, team, or reference value...',
   tip,
   submitLabel = 'Search',
   loadingLabel = 'Searching...',
@@ -95,16 +90,9 @@ export default function ThreadSearchFilters({
   includeActiveStatus = true,
   include90d = false,
   defaultShowAdvanced = false,
-  showTeamFilter = true,
   extraAdvancedFields,
 }: ThreadSearchFiltersProps) {
   const [showAdvanced, setShowAdvanced] = useState(defaultShowAdvanced);
-  const { can } = usePermissions();
-  const canAssignTeam = can('team.assign');
-  const { teams } = useTeams({ includeDeleted: true, enabled: showTeamFilter && canAssignTeam });
-  const selectedTeamValue = filters.team
-    ? (teams.find((t) => t.id === filters.team || t.slug === filters.team)?.id ?? filters.team)
-    : '';
 
   const refs = filters.refs.length > 0 ? filters.refs : [{ key: '', value: '' }];
 
@@ -155,18 +143,6 @@ export default function ThreadSearchFilters({
             onKeyDown={handleKeyDown}
             className="min-w-0 flex-1 rounded-lg border-2 border-ink bg-white px-4 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark"
           />
-          {showTeamFilter && canAssignTeam && (
-            <TeamSelect
-              aria-label="Team"
-              teams={teams}
-              includeDeleted
-              includeAllOption
-              allLabel="All teams"
-              value={selectedTeamValue}
-              onChange={(team) => onChange({ ...filters, team: team || undefined })}
-              className="rounded-lg border-2 border-ink bg-white px-3 py-3 text-sm outline-none focus:border-ink focus:ring-[3px] focus:ring-cloud-dark sm:w-52"
-            />
-          )}
           <button
             type="button"
             onClick={onSubmit}
@@ -191,8 +167,9 @@ export default function ThreadSearchFilters({
             <>
               <b>Tip</b>: Use{' '}
               <code className="break-all rounded bg-gray-100 px-1 py-0.5">contract:order_fulfillment</code>,{' '}
-              <code className="break-all rounded bg-gray-100 px-1 py-0.5">ref:customer@example.com</code> or{' '}
-              <code className="break-all rounded bg-gray-100 px-1 py-0.5">tag:vip</code> for specific searches
+              <code className="break-all rounded bg-gray-100 px-1 py-0.5">ref:customer@example.com</code>,{' '}
+              <code className="break-all rounded bg-gray-100 px-1 py-0.5">tag:vip</code> or{' '}
+              <code className="break-all rounded bg-gray-100 px-1 py-0.5">team:payments</code> for specific searches
             </>
           )}
         </p>

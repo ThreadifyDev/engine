@@ -85,12 +85,22 @@ type stubContractsForAfter struct {
 	versions  map[string]*domain.ContractVersion
 }
 
-func (m *stubContractsForAfter) GetByNameAndCompany(_ context.Context, name, _ string) (*domain.Contract, error) {
-	return m.contracts[name], nil
-}
-
-func (m *stubContractsForAfter) GetVersion(_ context.Context, contractID string, version int) (*domain.ContractVersion, error) {
-	return m.versions[contractID+":"+string(rune('0'+version))], nil
+func (m *stubContractsForAfter) GetContractAndVersionByName(_ context.Context, name, _ string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	c := m.contracts[name]
+	if c == nil {
+		return nil, nil, nil
+	}
+	vNum := version
+	if vNum == -1 {
+		vNum = c.LatestVersion
+	} else if vNum == 0 {
+		if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			vNum = *c.LiveVersion
+		} else {
+			vNum = c.LatestVersion
+		}
+	}
+	return c, m.versions[c.ID+":"+string(rune('0'+vNum))], nil
 }
 
 type stubStepLogForAfter struct {

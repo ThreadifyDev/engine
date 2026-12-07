@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,40 +21,35 @@ func NewThreadRefsRepository(pool *pgxpool.Pool) *ThreadRefsRepository {
 	}
 }
 
-// AddRefs inserts or updates refs for a thread (upsert)
+// AddRefs inserts or updates refs for a thread in a single atomic UNNEST upsert.
 func (r *ThreadRefsRepository) AddRefs(ctx context.Context, threadID string, refs map[string]string) error {
 	if len(refs) == 0 {
 		return nil
 	}
 
-	query := `
-		INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (thread_id, ref_key) DO UPDATE SET
-			ref_value = EXCLUDED.ref_value,
-			updated_at = EXCLUDED.updated_at
-	`
+	keys := make([]string, 0, len(refs))
+	for key := range refs {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	vals := make([]string, len(keys))
+	for i, key := range keys {
+		vals[i] = refs[key]
+	}
 
 	now := time.Now()
-
-	// Use a transaction for atomic batch insert
-	tx, err := r.pool.Begin(ctx)
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
+		SELECT $1, u.k, u.v, $4, $4
+		FROM unnest($2::text[], $3::text[]) AS u(k, v)
+		ON CONFLICT (thread_id, ref_key) DO UPDATE SET
+			ref_value = EXCLUDED.ref_value,
+			updated_at = EXCLUDED.updated_at`,
+		threadID, keys, vals, now,
+	)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return fmt.Errorf("failed to upsert thread refs: %w", err)
 	}
-	defer tx.Rollback(ctx)
-
-	for key, value := range refs {
-		_, err := tx.Exec(ctx, query, threadID, key, value, now, now)
-		if err != nil {
-			return fmt.Errorf("failed to insert ref %s: %w", key, err)
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
 	return nil
 }
 

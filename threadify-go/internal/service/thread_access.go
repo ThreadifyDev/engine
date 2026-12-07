@@ -78,8 +78,19 @@ func (s *ThreadAccessService) GrantOrUpdateAccess(
 	roles []string,
 	runtimeRole, invitedBy string,
 ) error {
+	_, err := s.GrantOrUpdateAccessReturning(ctx, threadID, userID, roles, runtimeRole, invitedBy)
+	return err
+}
+
+// GrantOrUpdateAccessReturning grants or updates user access and returns the updated UserAccess row.
+func (s *ThreadAccessService) GrantOrUpdateAccessReturning(
+	ctx context.Context,
+	threadID, userID string,
+	roles []string,
+	runtimeRole, invitedBy string,
+) (*domain.UserAccess, error) {
 	if len(roles) == 0 {
-		return fmt.Errorf("at least one role is required")
+		return nil, fmt.Errorf("at least one role is required")
 	}
 	role := roles[0]
 
@@ -88,19 +99,20 @@ func (s *ThreadAccessService) GrantOrUpdateAccess(
 	timeoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	if _, err := s.accessRepo.GrantOrUpdateAccess(timeoutCtx, domain.GrantAccessParams{
+	access, err := s.accessRepo.GrantOrUpdateAccess(timeoutCtx, domain.GrantAccessParams{
 		ThreadID:    threadID,
 		UserID:      userID,
 		Role:        role,
 		RuntimeRole: runtimeRole,
 		Permissions: permissions,
 		InvitedBy:   invitedBy,
-	}); err != nil {
-		return fmt.Errorf("failed to grant/update access: %w", err)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to grant/update access: %w", err)
 	}
 
 	s.cacheManager.SetUserRole(threadID, userID, role)
-	return nil
+	return access, nil
 }
 
 // GrantAccessWithThreadCreation atomically creates a thread and grants creator access.
@@ -184,6 +196,24 @@ func (s *ThreadAccessService) CheckThreadAccess(ctx context.Context, threadID, u
 	return slices.Contains(permissions, requiredPermission), nil
 }
 
+// HasRuntimeRolePermission checks whether a pre-fetched runtime_role holds requiredPermission
+// using the in-memory runtime_role permission cache / RBAC loader (0 DB queries).
+func (s *ThreadAccessService) HasRuntimeRolePermission(runtimeRole, requiredPermission string) bool {
+	if s == nil || runtimeRole == "" {
+		return false
+	}
+	if s.cacheManager != nil {
+		if perms, exists := s.cacheManager.GetRuntimeRolePermissions(runtimeRole); exists {
+			return slices.Contains(perms, requiredPermission)
+		}
+	}
+	perms, err := s.resolveAndCachePermissions(runtimeRole)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(perms, requiredPermission)
+}
+
 // BatchCheckThreadAccess checks access for multiple threads in a single pass.
 // Returns a map of threadID → hasAccess.
 func (s *ThreadAccessService) BatchCheckThreadAccess(ctx context.Context, threads []*domain.Thread, userID, requiredPermission string) (map[string]bool, error) {
@@ -200,16 +230,33 @@ func (s *ThreadAccessService) BatchCheckThreadAccess(ctx context.Context, thread
 			nonOwned = append(nonOwned, thread)
 		}
 	}
-
-	for _, thread := range nonOwned {
-		permissions, err := s.GetUserPermissions(ctx, thread.ID, userID)
-		if err != nil {
-			result[thread.ID] = false
-			continue
-		}
-		result[thread.ID] = slices.Contains(permissions, requiredPermission)
+	if len(nonOwned) == 0 {
+		return result, nil
 	}
 
+	ids := make([]string, len(nonOwned))
+	for i, th := range nonOwned {
+		ids[i] = th.ID
+	}
+	accessMap, err := s.accessRepo.GetUserAccessBatch(ctx, ids, userID)
+	if err != nil {
+		for _, th := range nonOwned {
+			result[th.ID] = false
+		}
+		return result, nil
+	}
+	for _, th := range nonOwned {
+		acc := accessMap[th.ID]
+		if acc == nil {
+			result[th.ID] = false
+			continue
+		}
+		perms, exists := s.cacheManager.GetRuntimeRolePermissions(acc.RuntimeRole)
+		if !exists {
+			perms, _ = s.resolveAndCachePermissions(acc.RuntimeRole)
+		}
+		result[th.ID] = slices.Contains(perms, requiredPermission)
+	}
 	return result, nil
 }
 
@@ -229,8 +276,7 @@ func (s *ThreadAccessService) ClearThreadCache(threadID string) {
 	s.cacheManager.ClearThreadRoles(threadID)
 }
 
-// GetUserIDsByRuntimeRoles retrieves user IDs for the given runtime_roles,
-// falling back to PostgreSQL on a live-store miss.
+// GetUserIDsByRuntimeRoles retrieves user IDs for the given runtime_roles.
 func (s *ThreadAccessService) GetUserIDsByRuntimeRoles(
 	ctx context.Context,
 	threadID string,
@@ -239,9 +285,6 @@ func (s *ThreadAccessService) GetUserIDsByRuntimeRoles(
 	userIDs, err := s.accessRepo.GetUserIDsByRuntimeRoles(ctx, threadID, runtimeRoles)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get users by runtime role: %w", err)
-	}
-	if len(userIDs) == 0 {
-		return s.accessRepo.PopulateRoleSetsFromPostgres(ctx, threadID, runtimeRoles)
 	}
 	return userIDs, nil
 }
@@ -255,6 +298,18 @@ func (s *ThreadAccessService) GetUsersByPermissions(
 	requiredPermissions []string,
 ) ([]domain.UserPermissionInfo, error) {
 	return s.accessRepo.GetUsersByPermissions(ctx, threadID, requiredPermissions)
+}
+
+// GetUsersByPermissionsBatch returns users holding any of requiredPermissions for multiple threads in a single query.
+func (s *ThreadAccessService) GetUsersByPermissionsBatch(
+	ctx context.Context,
+	threadIDs []string,
+	requiredPermissions []string,
+) (map[string][]domain.UserPermissionInfo, error) {
+	if len(threadIDs) == 0 {
+		return map[string][]domain.UserPermissionInfo{}, nil
+	}
+	return s.accessRepo.GetUsersByPermissionsBatch(ctx, threadIDs, requiredPermissions)
 }
 
 // resolveAndCachePermissions resolves permissions for a runtime_role via the RBAC loader

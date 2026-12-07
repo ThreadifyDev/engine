@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
-	"github.com/threadify/engine/internal/retention"
 	"go.uber.org/zap"
 )
 
@@ -210,40 +211,35 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 	if len(events) == 0 {
 		return nil
 	}
-	if c.retentionEnabled {
-		ids := make([]string, 0, len(events))
-		for _, event := range events {
-			ids = append(ids, event.ThreadID)
+
+	// Validate and deduplicate newest successful attempts before mutable state deduplication
+	// can discard a success followed by a failed retry in the same message batch.
+	type successKey struct{ thread, step string }
+	type successEntry struct {
+		stepID  string
+		order   int64
+		context string
+	}
+	newestSuccesses := make(map[successKey]successEntry)
+	for _, e := range events {
+		if e.SuccessOrder == "" {
+			continue
 		}
-		deleted, err := retention.DeletedIDs(ctx, c.db, ids)
-		if err != nil {
-			return err
+		order, err := strconv.ParseInt(e.SuccessOrder, 10, 64)
+		if err != nil || order <= 0 || e.Status != "success" {
+			return fmt.Errorf("invalid successful context order/status")
 		}
-		kept := events[:0]
-		for _, event := range events {
-			if !deleted[event.ThreadID] {
-				kept = append(kept, event)
-			}
+		var parsedCtx map[string]string
+		if err := json.Unmarshal([]byte(e.SuccessContext), &parsedCtx); err != nil {
+			return fmt.Errorf("invalid successful context: %w", err)
 		}
-		events = kept
-		if len(events) == 0 {
-			return nil
+		k := successKey{e.ThreadID, e.StepName}
+		prior, ok := newestSuccesses[k]
+		if !ok || order > prior.order || (order == prior.order && e.StepID > prior.stepID) {
+			newestSuccesses[k] = successEntry{stepID: e.StepID, order: order, context: e.SuccessContext}
 		}
 	}
 
-	// Persist successful attempts before mutable state deduplication can discard
-	// a success followed by a failed retry in the same message batch.
-	successes := make([]StreamEvent, 0, len(events))
-	for _, e := range events {
-		if e.SuccessOrder != "" {
-			successes = append(successes, StreamEvent{Data: map[string]string{
-				"threadId": e.ThreadID, "stepName": e.StepName, "stepId": e.StepID, "status": e.Status, "successOrder": e.SuccessOrder, "successContext": e.SuccessContext,
-			}})
-		}
-	}
-	if err := NewPostgresWriter(c.db, c.logger).writeSuccessfulContexts(ctx, successes); err != nil {
-		return err
-	}
 	type key struct{ thread, step, idempotency string }
 	seen := map[key]int{}
 	deduped := make([]stepStateEvent, 0, len(events))
@@ -257,10 +253,19 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 		}
 	}
 	events = deduped
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].ThreadID != events[j].ThreadID {
+			return events[i].ThreadID < events[j].ThreadID
+		}
+		if events[i].StepName != events[j].StepName {
+			return events[i].StepName < events[j].StepName
+		}
+		return events[i].IdempotencyKey < events[j].IdempotencyKey
+	})
 
 	const numCols = 14
 	placeholderRows := make([]string, 0, len(events))
-	args := make([]interface{}, 0, len(events)*numCols)
+	args := make([]interface{}, 0, len(events)*numCols+len(newestSuccesses)*5)
 
 	for i, e := range events {
 		base := i * numCols
@@ -268,7 +273,12 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 		for j := range cols {
 			cols[j] = fmt.Sprintf("$%d", base+j+1)
 		}
-		placeholderRows = append(placeholderRows, "("+strings.Join(cols, ", ")+", NOW())")
+		if !c.retentionEnabled && len(newestSuccesses) == 0 {
+			placeholderRows = append(placeholderRows, "("+strings.Join(cols, ", ")+", NOW())")
+		} else {
+			cols[5] = fmt.Sprintf("$%d::integer", base+6)
+			placeholderRows = append(placeholderRows, "("+strings.Join(cols, ", ")+")")
+		}
 
 		args = append(args,
 			e.StepID,
@@ -288,11 +298,87 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 		)
 	}
 
-	query := `INSERT INTO thread_step_states (
+	// Fast path when neither retention tombstones nor successful contexts apply (14 args per row).
+	if !c.retentionEnabled && len(newestSuccesses) == 0 {
+		query := `INSERT INTO thread_step_states (
+			id, thread_id, step_name, idempotency_key, status,
+			retry_count, first_seen_at, last_updated_at, started_at, finished_at,
+			previous_step, actor, actor_service, latest_context, created_at
+		) VALUES ` + strings.Join(placeholderRows, ", ") + `
+		ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
+			status          = EXCLUDED.status,
+			retry_count     = EXCLUDED.retry_count,
+			last_updated_at = EXCLUDED.last_updated_at,
+			started_at      = EXCLUDED.started_at,
+			finished_at     = EXCLUDED.finished_at,
+			previous_step   = EXCLUDED.previous_step,
+			actor           = EXCLUDED.actor,
+			actor_service   = EXCLUDED.actor_service,
+			latest_context  = EXCLUDED.latest_context`
+
+		if _, err := c.db.Exec(ctx, query, args...); err != nil {
+			return fmt.Errorf("insert step states: %w", err)
+		}
+		return nil
+	}
+
+	// Combined single-CTE path: inline tombstone filter + thread_successful_contexts + thread_step_states in 1 query.
+	var ctes []string
+	tombstoneWhere := ""
+	if c.retentionEnabled {
+		tombstoneWhere = ` WHERE NOT EXISTS (SELECT 1 FROM thread_retention_tombstones trt WHERE trt.thread_id = v.thread_id)`
+	}
+
+	if len(newestSuccesses) > 0 {
+		sKeys := make([]successKey, 0, len(newestSuccesses))
+		for k := range newestSuccesses {
+			sKeys = append(sKeys, k)
+		}
+		sort.Slice(sKeys, func(i, j int) bool {
+			if sKeys[i].thread != sKeys[j].thread {
+				return sKeys[i].thread < sKeys[j].thread
+			}
+			return sKeys[i].step < sKeys[j].step
+		})
+		sPlaceholders := make([]string, 0, len(sKeys))
+		for _, k := range sKeys {
+			se := newestSuccesses[k]
+			base := len(args)
+			sPlaceholders = append(sPlaceholders, fmt.Sprintf("($%d, $%d, $%d, $%d::bigint, $%d::jsonb)", base+1, base+2, base+3, base+4, base+5))
+			args = append(args, k.thread, k.step, se.stepID, se.order, se.context)
+		}
+		ctes = append(ctes, `ins_success AS (
+			INSERT INTO thread_successful_contexts (thread_id, step_name, step_id, validation_order, context)
+			SELECT v.thread_id, v.step_name, v.step_id, v.validation_order, v.context
+			FROM (VALUES `+strings.Join(sPlaceholders, ", ")+`) AS v(thread_id, step_name, step_id, validation_order, context)`+tombstoneWhere+`
+			ON CONFLICT (thread_id, step_name) DO UPDATE SET
+				step_id          = EXCLUDED.step_id,
+				validation_order = EXCLUDED.validation_order,
+				context          = EXCLUDED.context
+			WHERE (EXCLUDED.validation_order, EXCLUDED.step_id) > (thread_successful_contexts.validation_order, thread_successful_contexts.step_id)
+		)`)
+	}
+
+	withPrefix := ""
+	if len(ctes) > 0 {
+		withPrefix = "WITH " + strings.Join(ctes, ",\n") + "\n"
+	}
+
+	query := withPrefix + `INSERT INTO thread_step_states (
 		id, thread_id, step_name, idempotency_key, status,
 		retry_count, first_seen_at, last_updated_at, started_at, finished_at,
 		previous_step, actor, actor_service, latest_context, created_at
-	) VALUES ` + strings.Join(placeholderRows, ", ") + `
+	)
+	SELECT
+		v.id, v.thread_id, v.step_name, v.idempotency_key, v.status,
+		v.retry_count::integer, v.first_seen_at::timestamptz, v.last_updated_at::timestamptz,
+		v.started_at::timestamptz, v.finished_at::timestamptz,
+		v.previous_step, v.actor, v.actor_service, v.latest_context::jsonb, NOW()
+	FROM (VALUES ` + strings.Join(placeholderRows, ", ") + `) AS v(
+		id, thread_id, step_name, idempotency_key, status,
+		retry_count, first_seen_at, last_updated_at, started_at, finished_at,
+		previous_step, actor, actor_service, latest_context
+	)` + tombstoneWhere + `
 	ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 		status          = EXCLUDED.status,
 		retry_count     = EXCLUDED.retry_count,

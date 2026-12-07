@@ -108,25 +108,20 @@ func (s *PostgresStore) CreateOAuthClient(ctx context.Context, input oauthserver
 	if len(input.Name) > 120 || !strings.HasPrefix(input.ClientID, Prefixes.ClientID) || !validRedirects(input.RedirectURIs) {
 		return oauthserver.OAuthClientMutationResult{}, oauthserver.ErrInvalidOAuthClient
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return oauthserver.OAuthClientMutationResult{}, err
-	}
-	defer tx.Rollback(ctx)
 	id := uuid.New()
-	client, _, err := scanClient(tx.QueryRow(ctx, `INSERT INTO threadify_oauth_clients(id,company_id,installation_id,client_id,name,client_type,client_secret_hash,redirect_uris,allowed_scopes,created_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+clientColumns,
-		id, s.companyID, s.installationID, input.ClientID, input.Name, input.ClientType, nullable(input.ClientSecretHash), input.RedirectURIs, input.AllowedScopes, input.Actor.SubjectID))
+	var (
+		client oauthserver.OAuthClient
+		secret *string
+		rev    int64
+	)
+	err := s.pool.QueryRow(ctx, `INSERT INTO threadify_oauth_clients(id,company_id,installation_id,client_id,name,client_type,client_secret_hash,redirect_uris,allowed_scopes,created_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+clientColumns+`,nextval('threadify_oauth_revision_seq')`,
+		id, s.companyID, s.installationID, input.ClientID, input.Name, input.ClientType, nullable(input.ClientSecretHash), input.RedirectURIs, input.AllowedScopes, input.Actor.SubjectID,
+	).Scan(&client.ID, &client.ClientID, &client.Name, &client.ClientType, &secret, &client.RedirectURIs, &client.AllowedScopes, &client.CreatedAt, &client.RevokedAt, &rev)
 	if err != nil {
 		return oauthserver.OAuthClientMutationResult{}, err
 	}
-	rev, err := s.revision(ctx, tx)
-	if err != nil {
-		return oauthserver.OAuthClientMutationResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return oauthserver.OAuthClientMutationResult{}, err
-	}
+	client.HasSecret = secret != nil
 	return oauthserver.OAuthClientMutationResult{Client: client, AuthorizationRevision: rev}, nil
 }
 
@@ -169,26 +164,28 @@ func (s *PostgresStore) GetOAuthClientByPublicID(ctx context.Context, publicID s
 }
 
 func (s *PostgresStore) RevokeOAuthClient(ctx context.Context, id uuid.UUID, _ oauthserver.MutationActor[string]) (int64, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	cmd, err := tx.Exec(ctx, `UPDATE threadify_oauth_clients SET revoked_at=now() WHERE id=$1 AND company_id=$2 AND installation_id=$3 AND revoked_at IS NULL`, id, s.companyID, s.installationID)
-	if err != nil {
-		return 0, err
-	}
-	if cmd.RowsAffected() != 1 {
+	var rev int64
+	err := s.pool.QueryRow(ctx, `
+		WITH rev_client AS (
+			UPDATE threadify_oauth_clients
+			   SET revoked_at = now()
+			 WHERE id = $1 AND company_id = $2 AND installation_id = $3 AND revoked_at IS NULL
+			RETURNING id
+		),
+		rev_tokens AS (
+			UPDATE threadify_oauth_tokens t
+			   SET revoked_at = now()
+			  FROM rev_client rc
+			 WHERE t.client_id = rc.id AND t.revoked_at IS NULL
+		)
+		SELECT nextval('threadify_oauth_revision_seq')
+		  FROM rev_client`,
+		id, s.companyID, s.installationID,
+	).Scan(&rev)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, oauthserver.ErrOAuthClientNotFound
 	}
-	if _, err = tx.Exec(ctx, `UPDATE threadify_oauth_tokens SET revoked_at=now() WHERE client_id=$1 AND revoked_at IS NULL`, id); err != nil {
-		return 0, err
-	}
-	rev, err := s.revision(ctx, tx)
 	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return rev, nil
@@ -207,33 +204,54 @@ func (s *PostgresStore) RecordOAuthConsentAndIssueCode(ctx context.Context, cons
 	if consent.ClientID != code.ClientID || consent.SubjectID != code.SubjectID || code.CodeHash == "" || code.CodeChallenge == "" {
 		return oauthserver.ErrOAuthGrantDenied
 	}
-	tx, err := s.pool.Begin(ctx)
+	var inserted bool
+	err := s.pool.QueryRow(ctx, `
+		WITH active_client AS (
+			SELECT id
+			  FROM threadify_oauth_clients
+			 WHERE id = $1 AND company_id = $2 AND installation_id = $3 AND revoked_at IS NULL
+			 FOR SHARE
+		),
+		up_consent AS (
+			INSERT INTO threadify_oauth_consents(client_id, subject_id, granted_scope)
+			SELECT ac.id, $4, $5
+			  FROM active_client ac
+			ON CONFLICT(client_id, subject_id) DO UPDATE
+			   SET granted_scope = EXCLUDED.granted_scope, granted_at = now()
+		),
+		ins_code AS (
+			INSERT INTO threadify_oauth_codes(id, client_id, subject_id, redirect_uri, scope, code_hash, code_challenge, expires_at)
+			SELECT $6, ac.id, $4, $7, $8, $9, $10, $11
+			  FROM active_client ac
+			RETURNING id
+		)
+		SELECT EXISTS(SELECT 1 FROM ins_code)`,
+		code.ClientID, s.companyID, s.installationID,
+		consent.SubjectID, consent.GrantedScope,
+		code.ID, code.RedirectURI, code.Scope, code.CodeHash, code.CodeChallenge, code.ExpiresAt,
+	).Scan(&inserted)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-	var active bool
-	err = tx.QueryRow(ctx, `SELECT revoked_at IS NULL FROM threadify_oauth_clients WHERE id=$1 AND company_id=$2 AND installation_id=$3 FOR SHARE`, code.ClientID, s.companyID, s.installationID).Scan(&active)
-	if err != nil || !active {
+	if !inserted {
 		return oauthserver.ErrOAuthGrantDenied
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO threadify_oauth_consents(client_id,subject_id,granted_scope) VALUES($1,$2,$3) ON CONFLICT(client_id,subject_id) DO UPDATE SET granted_scope=excluded.granted_scope,granted_at=now()`, consent.ClientID, consent.SubjectID, consent.GrantedScope)
-	if err != nil {
-		return err
+	return nil
+}
+
+func pkceChallengeS256(verifier string) (string, bool) {
+	if len(verifier) < 43 || len(verifier) > 128 {
+		return "", false
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO threadify_oauth_codes(id,client_id,subject_id,redirect_uri,scope,code_hash,code_challenge,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, code.ID, code.ClientID, code.SubjectID, code.RedirectURI, code.Scope, code.CodeHash, code.CodeChallenge, code.ExpiresAt)
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	digest := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(digest[:]), true
 }
 
 func validVerifier(challenge, verifier string) bool {
-	if len(verifier) < 43 || len(verifier) > 128 {
+	encoded, ok := pkceChallengeS256(verifier)
+	if !ok {
 		return false
 	}
-	digest := sha256.Sum256([]byte(verifier))
-	encoded := base64.RawURLEncoding.EncodeToString(digest[:])
 	return subtle.ConstantTimeCompare([]byte(challenge), []byte(encoded)) == 1
 }
 
@@ -242,134 +260,163 @@ func secretHash(value string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func insertToken(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, subjectID string, familyID uuid.UUID, scope []string, issue oauthserver.OAuthTokenIssue) (oauthserver.OAuthTokenMetadata[string], error) {
-	var m oauthserver.OAuthTokenMetadata[string]
-	err := tx.QueryRow(ctx, `INSERT INTO threadify_oauth_tokens(id,client_id,subject_id,family_id,scope,access_hash,refresh_hash,access_expires_at,refresh_expires_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,client_id,subject_id,family_id,scope,access_expires_at,refresh_expires_at`, uuid.New(), clientID, subjectID, familyID, scope, issue.AccessTokenHash, issue.RefreshTokenHash, issue.AccessExpiresAt, issue.RefreshExpiresAt).Scan(&m.ID, &m.ClientID, &m.SubjectID, &m.TokenFamilyID, &m.Scope, &m.AccessExpiresAt, &m.RefreshExpiresAt)
-	return m, err
-}
-
 func (s *PostgresStore) ExchangeOAuthAuthorizationCode(ctx context.Context, input oauthserver.OAuthCodeExchange, at time.Time) (oauthserver.OAuthTokenMetadata[string], error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
+	expectedChallenge, ok := pkceChallengeS256(input.CodeVerifier)
+	if !ok {
+		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
 	}
-	defer tx.Rollback(ctx)
-	var id, clientID uuid.UUID
-	var subjectID, redirectURI, challenge string
-	var scope []string
-	var expires time.Time
-	var consumed *time.Time
-	err = tx.QueryRow(ctx, `SELECT code.id,code.client_id,code.subject_id,code.redirect_uri,code.scope,code.code_challenge,code.expires_at,code.consumed_at
- FROM threadify_oauth_codes code JOIN threadify_oauth_clients client ON client.id=code.client_id AND client.revoked_at IS NULL
- WHERE code.code_hash=$1 AND client.company_id=$2 AND client.installation_id=$3 FOR UPDATE OF code`, input.CodeHash, s.companyID, s.installationID).Scan(&id, &clientID, &subjectID, &redirectURI, &scope, &challenge, &expires, &consumed)
+	var m oauthserver.OAuthTokenMetadata[string]
+	err := s.pool.QueryRow(ctx, `
+		WITH locked_code AS (
+			SELECT code.id, code.client_id, code.subject_id, code.scope
+			  FROM threadify_oauth_codes code
+			  JOIN threadify_oauth_clients client ON client.id = code.client_id AND client.revoked_at IS NULL
+			 WHERE code.code_hash = $1
+			   AND client.company_id = $2
+			   AND client.installation_id = $3
+			   AND code.consumed_at IS NULL
+			   AND code.expires_at > $4
+			   AND code.client_id = $5
+			   AND code.redirect_uri = $6
+			   AND code.code_challenge = $7
+			 FOR UPDATE OF code
+		),
+		consume_code AS (
+			UPDATE threadify_oauth_codes c
+			   SET consumed_at = $4
+			  FROM locked_code lc
+			 WHERE c.id = lc.id AND c.consumed_at IS NULL
+			RETURNING lc.client_id, lc.subject_id, lc.scope
+		),
+		ins_token AS (
+			INSERT INTO threadify_oauth_tokens(id, client_id, subject_id, family_id, scope, access_hash, refresh_hash, access_expires_at, refresh_expires_at)
+			SELECT $8, cc.client_id, cc.subject_id, $9, cc.scope, $10, $11, $12, $13
+			  FROM consume_code cc
+			RETURNING id, client_id, subject_id, family_id, scope, access_expires_at, refresh_expires_at
+		)
+		SELECT id, client_id, subject_id, family_id, scope, access_expires_at, refresh_expires_at,
+		       nextval('threadify_oauth_revision_seq')
+		  FROM ins_token`,
+		input.CodeHash, s.companyID, s.installationID, at, input.ClientID, input.RedirectURI, expectedChallenge,
+		uuid.New(), uuid.New(), input.Issue.AccessTokenHash, input.Issue.RefreshTokenHash, input.Issue.AccessExpiresAt, input.Issue.RefreshExpiresAt,
+	).Scan(&m.ID, &m.ClientID, &m.SubjectID, &m.TokenFamilyID, &m.Scope, &m.AccessExpiresAt, &m.RefreshExpiresAt, &m.AuthorizationRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
 	}
 	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if consumed != nil || !expires.After(at) || clientID != input.ClientID || redirectURI != input.RedirectURI || !validVerifier(challenge, input.CodeVerifier) {
-		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
-	}
-	cmd, err := tx.Exec(ctx, `UPDATE threadify_oauth_codes SET consumed_at=$2 WHERE id=$1 AND consumed_at IS NULL`, id, at)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if cmd.RowsAffected() != 1 {
-		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
-	}
-	m, err := insertToken(ctx, tx, clientID, subjectID, uuid.New(), scope, input.Issue)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	m.AuthorizationRevision, err = s.revision(ctx, tx)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return oauthserver.OAuthTokenMetadata[string]{}, err
 	}
 	return m, nil
 }
 
 func (s *PostgresStore) RotateOAuthRefreshToken(ctx context.Context, input oauthserver.OAuthRefreshExchange, at time.Time) (oauthserver.OAuthTokenMetadata[string], error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
+	var m oauthserver.OAuthTokenMetadata[string]
+	err := s.pool.QueryRow(ctx, `
+		WITH locked_token AS (
+			SELECT token.id, token.client_id, token.subject_id, token.family_id, token.scope
+			  FROM threadify_oauth_tokens token
+			  JOIN threadify_oauth_clients client ON client.id = token.client_id AND client.revoked_at IS NULL
+			 WHERE token.refresh_hash = $1
+			   AND client.company_id = $2
+			   AND client.installation_id = $3
+			   AND token.client_id = $4
+			   AND token.consumed_at IS NULL
+			   AND token.revoked_at IS NULL
+			   AND token.refresh_expires_at > $5
+			 FOR UPDATE OF token
+		),
+		consume_token AS (
+			UPDATE threadify_oauth_tokens t
+			   SET consumed_at = $5
+			  FROM locked_token lt
+			 WHERE t.id = lt.id AND t.consumed_at IS NULL
+			RETURNING lt.client_id, lt.subject_id, lt.family_id, lt.scope
+		),
+		ins_token AS (
+			INSERT INTO threadify_oauth_tokens(id, client_id, subject_id, family_id, scope, access_hash, refresh_hash, access_expires_at, refresh_expires_at)
+			SELECT $6, ct.client_id, ct.subject_id, ct.family_id, ct.scope, $7, $8, $9, $10
+			  FROM consume_token ct
+			RETURNING id, client_id, subject_id, family_id, scope, access_expires_at, refresh_expires_at
+		)
+		SELECT id, client_id, subject_id, family_id, scope, access_expires_at, refresh_expires_at,
+		       nextval('threadify_oauth_revision_seq')
+		  FROM ins_token`,
+		input.RefreshTokenHash, s.companyID, s.installationID, input.ClientID, at,
+		uuid.New(), input.Issue.AccessTokenHash, input.Issue.RefreshTokenHash, input.Issue.AccessExpiresAt, input.Issue.RefreshExpiresAt,
+	).Scan(&m.ID, &m.ClientID, &m.SubjectID, &m.TokenFamilyID, &m.Scope, &m.AccessExpiresAt, &m.RefreshExpiresAt, &m.AuthorizationRevision)
+	if err == nil {
+		return m, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return oauthserver.OAuthTokenMetadata[string]{}, err
 	}
-	defer tx.Rollback(ctx)
-	var id, clientID, familyID uuid.UUID
-	var subjectID string
-	var scope []string
-	var consumed, revoked *time.Time
-	var expires time.Time
-	err = tx.QueryRow(ctx, `SELECT token.id,token.client_id,token.subject_id,token.family_id,token.scope,token.consumed_at,token.revoked_at,token.refresh_expires_at
- FROM threadify_oauth_tokens token JOIN threadify_oauth_clients client ON client.id=token.client_id AND client.revoked_at IS NULL
- WHERE token.refresh_hash=$1 AND client.company_id=$2 AND client.installation_id=$3 FOR UPDATE OF token`, input.RefreshTokenHash, s.companyID, s.installationID).Scan(&id, &clientID, &subjectID, &familyID, &scope, &consumed, &revoked, &expires)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
-	}
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if clientID != input.ClientID || revoked != nil || !expires.After(at) {
-		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
-	}
-	if consumed != nil {
-		if _, err := tx.Exec(ctx, `UPDATE threadify_oauth_tokens SET revoked_at=$2 WHERE family_id=$1 AND revoked_at IS NULL`, familyID, at); err != nil {
-			return oauthserver.OAuthTokenMetadata[string]{}, err
-		}
-		if _, err := s.revision(ctx, tx); err != nil {
-			return oauthserver.OAuthTokenMetadata[string]{}, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return oauthserver.OAuthTokenMetadata[string]{}, err
-		}
+
+	// Slow path: distinguish already-consumed refresh token replay (revoke entire family) from invalid/expired grant.
+	var rev int64
+	replayErr := s.pool.QueryRow(ctx, `
+		WITH reused AS (
+			SELECT token.family_id
+			  FROM threadify_oauth_tokens token
+			  JOIN threadify_oauth_clients client ON client.id = token.client_id AND client.revoked_at IS NULL
+			 WHERE token.refresh_hash = $1
+			   AND client.company_id = $2
+			   AND client.installation_id = $3
+			   AND token.client_id = $4
+			   AND token.consumed_at IS NOT NULL
+			   AND token.revoked_at IS NULL
+			   AND token.refresh_expires_at > $5
+			 FOR UPDATE OF token
+		),
+		rev_family AS (
+			UPDATE threadify_oauth_tokens t
+			   SET revoked_at = $5
+			  FROM reused r
+			 WHERE t.family_id = r.family_id AND t.revoked_at IS NULL
+		)
+		SELECT nextval('threadify_oauth_revision_seq')
+		  FROM reused`,
+		input.RefreshTokenHash, s.companyID, s.installationID, input.ClientID, at,
+	).Scan(&rev)
+	if replayErr == nil {
 		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantReuseDetected
 	}
-	cmd, err := tx.Exec(ctx, `UPDATE threadify_oauth_tokens SET consumed_at=$2 WHERE id=$1 AND consumed_at IS NULL`, id, at)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if cmd.RowsAffected() != 1 {
+	if errors.Is(replayErr, pgx.ErrNoRows) {
 		return oauthserver.OAuthTokenMetadata[string]{}, oauthserver.ErrOAuthGrantDenied
 	}
-	m, err := insertToken(ctx, tx, clientID, subjectID, familyID, scope, input.Issue)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	m.AuthorizationRevision, err = s.revision(ctx, tx)
-	if err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return oauthserver.OAuthTokenMetadata[string]{}, err
-	}
-	return m, nil
+	return oauthserver.OAuthTokenMetadata[string]{}, replayErr
 }
 
 func (s *PostgresStore) RevokeOAuthTokenByHash(ctx context.Context, clientID uuid.UUID, hash string) (bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback(ctx)
-	var familyID uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT token.family_id FROM threadify_oauth_tokens token JOIN threadify_oauth_clients client ON client.id=token.client_id WHERE token.client_id=$1 AND client.company_id=$2 AND client.installation_id=$3 AND (token.access_hash=$4 OR token.refresh_hash=$4) AND token.revoked_at IS NULL FOR UPDATE OF token`, clientID, s.companyID, s.installationID, hash).Scan(&familyID)
+	var rev int64
+	err := s.pool.QueryRow(ctx, `
+		WITH target AS (
+			SELECT token.family_id
+			  FROM threadify_oauth_tokens token
+			  JOIN threadify_oauth_clients client ON client.id = token.client_id
+			 WHERE token.client_id = $1
+			   AND client.company_id = $2
+			   AND client.installation_id = $3
+			   AND (token.access_hash = $4 OR token.refresh_hash = $4)
+			   AND token.revoked_at IS NULL
+			 FOR UPDATE OF token
+		),
+		families AS (
+			SELECT DISTINCT family_id FROM target
+		),
+		rev_family AS (
+			UPDATE threadify_oauth_tokens t
+			   SET revoked_at = now()
+			  FROM families f
+			 WHERE t.family_id = f.family_id AND t.revoked_at IS NULL
+		)
+		SELECT nextval('threadify_oauth_revision_seq')
+		  FROM families`,
+		clientID, s.companyID, s.installationID, hash,
+	).Scan(&rev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE threadify_oauth_tokens SET revoked_at=now() WHERE family_id=$1 AND revoked_at IS NULL`, familyID); err != nil {
-		return false, err
-	}
-	if _, err := s.revision(ctx, tx); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -393,26 +440,34 @@ func (s *PostgresStore) ListOAuthConnectedApps(ctx context.Context, subjectID st
 }
 
 func (s *PostgresStore) RevokeOAuthConnectedApp(ctx context.Context, clientID uuid.UUID, subjectID string, _ oauthserver.MutationActor[string]) (int64, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	cmd, err := tx.Exec(ctx, `DELETE FROM threadify_oauth_consents consent USING threadify_oauth_clients client WHERE consent.client_id=client.id AND client.id=$1 AND consent.subject_id=$2 AND client.company_id=$3 AND client.installation_id=$4`, clientID, subjectID, s.companyID, s.installationID)
-	if err != nil {
-		return 0, err
-	}
-	if cmd.RowsAffected() != 1 {
+	var rev int64
+	err := s.pool.QueryRow(ctx, `
+		WITH del_consent AS (
+			DELETE FROM threadify_oauth_consents consent
+			 USING threadify_oauth_clients client
+			 WHERE consent.client_id = client.id
+			   AND client.id = $1
+			   AND consent.subject_id = $2
+			   AND client.company_id = $3
+			   AND client.installation_id = $4
+			RETURNING consent.client_id
+		),
+		rev_tokens AS (
+			UPDATE threadify_oauth_tokens t
+			   SET revoked_at = now()
+			  FROM del_consent dc
+			 WHERE t.client_id = dc.client_id
+			   AND t.subject_id = $2
+			   AND t.revoked_at IS NULL
+		)
+		SELECT nextval('threadify_oauth_revision_seq')
+		  FROM del_consent`,
+		clientID, subjectID, s.companyID, s.installationID,
+	).Scan(&rev)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, oauthserver.ErrOAuthConsentNotFound
 	}
-	if _, err := tx.Exec(ctx, `UPDATE threadify_oauth_tokens SET revoked_at=now() WHERE client_id=$1 AND subject_id=$2 AND revoked_at IS NULL`, clientID, subjectID); err != nil {
-		return 0, err
-	}
-	rev, err := s.revision(ctx, tx)
 	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return rev, nil
@@ -425,6 +480,54 @@ func (s *PostgresStore) ExpireOAuthArtifacts(ctx context.Context, at time.Time, 
 	var count int
 	err := s.pool.QueryRow(ctx, `WITH due_codes AS(SELECT code.id FROM threadify_oauth_codes code JOIN threadify_oauth_clients client ON client.id=code.client_id WHERE client.company_id=$1 AND client.installation_id=$2 AND code.expires_at<=$3 LIMIT $4 FOR UPDATE OF code SKIP LOCKED), deleted_codes AS(DELETE FROM threadify_oauth_codes code USING due_codes d WHERE code.id=d.id RETURNING code.id), due_tokens AS(SELECT token.id FROM threadify_oauth_tokens token JOIN threadify_oauth_clients client ON client.id=token.client_id WHERE client.company_id=$1 AND client.installation_id=$2 AND token.refresh_expires_at<=$3 LIMIT $4 FOR UPDATE OF token SKIP LOCKED), deleted_tokens AS(DELETE FROM threadify_oauth_tokens token USING due_tokens d WHERE token.id=d.id RETURNING token.id) SELECT (SELECT count(*) FROM deleted_codes)+(SELECT count(*) FROM deleted_tokens)`, s.companyID, s.installationID, at, limit).Scan(&count)
 	return count, err
+}
+
+// VerifiedAccessGrant holds the resolved OAuth token grant + live active user identity in 1 query.
+type VerifiedAccessGrant struct {
+	UserID        string
+	Scopes        []string
+	Email         string
+	EmailVerified bool
+	TeamID        string
+	IsDefaultTeam bool
+	Roles         []string
+}
+
+// AccessGrantPrincipal resolves a live OAuth access token AND the user's active status,
+// team, and app roles in a single SQL round-trip.
+func (s *PostgresStore) AccessGrantPrincipal(ctx context.Context, rawToken string) (*VerifiedAccessGrant, error) {
+	if !strings.HasPrefix(rawToken, Prefixes.AccessToken) || len(rawToken) > 256 {
+		return nil, oauthserver.ErrInvalidGrant
+	}
+	var out VerifiedAccessGrant
+	err := s.pool.QueryRow(ctx, `
+		SELECT token.subject_id,
+		       token.scope,
+		       u.email,
+		       u.email_verified,
+		       tm.id,
+		       tm.is_default,
+		       ARRAY(
+		           SELECT r.role_name
+		             FROM user_roles r
+		            WHERE r.principal_id = u.id
+		              AND r.principal_type = 'user'
+		       )
+		  FROM threadify_oauth_tokens token
+		  JOIN threadify_oauth_clients client ON client.id = token.client_id AND client.revoked_at IS NULL
+		  JOIN users u ON u.id = token.subject_id AND u.company_id = client.company_id AND u.status = 'active'
+		  JOIN teams tm ON tm.id = u.team_id AND tm.deleted_at IS NULL
+		 WHERE token.access_hash = $1
+		   AND token.revoked_at IS NULL
+		   AND token.access_expires_at > now()
+		   AND client.company_id = $2
+		   AND client.installation_id = $3`,
+		secretHash(rawToken), s.companyID, s.installationID,
+	).Scan(&out.UserID, &out.Scopes, &out.Email, &out.EmailVerified, &out.TeamID, &out.IsDefaultTeam, &out.Roles)
+	if err != nil || len(out.Roles) == 0 {
+		return nil, oauthserver.ErrInvalidGrant
+	}
+	return &out, nil
 }
 
 // AccessGrant checks a presented access token against the live row. Callers

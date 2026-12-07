@@ -248,7 +248,7 @@ func TestRulebookBenchmark(t *testing.T) {
 			t.Fatal(err)
 		}
 		for k, val := range map[string]any{
-			"registry.license_key":                          registryfixture.License,
+			"license_key":                                   registryfixture.License,
 			"registry.company_id":                           company,
 			"server.host":                                   "127.0.0.1",
 			"server.port":                                   port,
@@ -349,7 +349,8 @@ func TestRulebookBenchmark(t *testing.T) {
 		args []any
 	}{
 		{"INSERT INTO companies(id,name) VALUES($1,'Perf Benchmark') ON CONFLICT(id) DO NOTHING", []any{company}},
-		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Perf SA')", []any{account, company}},
+		{"INSERT INTO teams(id,company_id,name,slug,is_default) VALUES(gen_random_uuid()::text,$1,'Default','default',true) ON CONFLICT DO NOTHING", []any{company}},
+		{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2::varchar,(SELECT id FROM teams WHERE company_id=$2::varchar AND is_default=true LIMIT 1),'Perf SA')", []any{account, company}},
 		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix) VALUES($1,$2,$3,$4,'tf_perf')", []any{keyID, account, company, hex.EncodeToString(hash[:])}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{account}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1)", []any{account}},

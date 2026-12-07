@@ -3,15 +3,26 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/ledger"
 	"go.uber.org/zap"
 )
+
+type combinedStepHashStore interface {
+	AdvanceHashWithWaitAndRefs(
+		ctx context.Context,
+		threadID, version string,
+		compute func(oldHash string) (string, error),
+		extras *postgres.LiveStepAdvanceExtras,
+	) (string, string, error)
+}
 
 type StepEventService struct {
 	hashStore     domain.ThreadHashStore
@@ -45,7 +56,27 @@ func (ses *StepEventService) Start() error { return nil }
 // Stop is a no-op for direct write mode.
 func (ses *StepEventService) Stop() error { return nil }
 
+// CanCombineWaitAndRefs reports whether the underlying hashStore supports executing
+// AdvanceHash + wait barrier registration + thread_refs upserts in a single SQL CTE.
+func (ses *StepEventService) CanCombineWaitAndRefs() bool {
+	if ses == nil || ses.hashStore == nil {
+		return false
+	}
+	_, ok := ses.hashStore.(combinedStepHashStore)
+	return ok
+}
+
 func (ses *StepEventService) RecordStepEventDirect(ctx context.Context, event domain.StepEvent, ownerID, serviceName string, subSteps []domain.SubStepCmd) error {
+	return ses.RecordStepEventWithExtras(ctx, event, ownerID, serviceName, subSteps, nil)
+}
+
+func (ses *StepEventService) RecordStepEventWithExtras(
+	ctx context.Context,
+	event domain.StepEvent,
+	ownerID, serviceName string,
+	subSteps []domain.SubStepCmd,
+	extras *postgres.LiveStepAdvanceExtras,
+) error {
 	if err := ses.validateStepEvent(event); err != nil {
 		return fmt.Errorf("invalid step data: %w", err)
 	}
@@ -54,7 +85,7 @@ func (ses *StepEventService) RecordStepEventDirect(ctx context.Context, event do
 		event.ContentHash = ledger.ContentHash(event.ContextJSON())
 	}
 
-	hashResult, err := ses.executeAtomicHashScript(ctx, event, ownerID, serviceName)
+	hashResult, err := ses.executeAtomicHashScriptWithExtras(ctx, event, ownerID, serviceName, extras)
 	if err != nil {
 		return err
 	}
@@ -115,12 +146,21 @@ type HashResult struct {
 }
 
 func (ses *StepEventService) executeAtomicHashScript(ctx context.Context, event domain.StepEvent, ownerID, serviceName string) (*HashResult, error) {
+	return ses.executeAtomicHashScriptWithExtras(ctx, event, ownerID, serviceName, nil)
+}
+
+func (ses *StepEventService) executeAtomicHashScriptWithExtras(
+	ctx context.Context,
+	event domain.StepEvent,
+	ownerID, serviceName string,
+	extras *postgres.LiveStepAdvanceExtras,
+) (*HashResult, error) {
 	if ses.hashStore == nil {
 		ses.logger.Error("thread hash store not configured")
 		return nil, ErrFailedToProcessStep
 	}
 
-	oldHash, newHash, err := ses.hashStore.AdvanceHash(ctx, event.ThreadID, ledger.HashVersion, func(oldHash string) (string, error) {
+	computeFn := func(oldHash string) (string, error) {
 		return ledger.StepHash(ledger.StepHashInput{
 			PrevHash:     oldHash,
 			ThreadID:     event.ThreadID,
@@ -132,8 +172,25 @@ func (ses *StepEventService) executeAtomicHashScript(ctx context.Context, event 
 			ContentHash:  event.ContentHash,
 			RecordedAt:   event.Timestamp,
 		}), nil
-	})
+	}
+
+	var (
+		oldHash, newHash string
+		err              error
+	)
+	if extras != nil {
+		if combined, ok := ses.hashStore.(combinedStepHashStore); ok {
+			oldHash, newHash, err = combined.AdvanceHashWithWaitAndRefs(ctx, event.ThreadID, ledger.HashVersion, computeFn, extras)
+		} else {
+			oldHash, newHash, err = ses.hashStore.AdvanceHash(ctx, event.ThreadID, ledger.HashVersion, computeFn)
+		}
+	} else {
+		oldHash, newHash, err = ses.hashStore.AdvanceHash(ctx, event.ThreadID, ledger.HashVersion, computeFn)
+	}
 	if err != nil {
+		if errors.Is(err, postgres.ErrWaitUnknownInvocation) || errors.Is(err, postgres.ErrWaitInvocationUnavailable) {
+			return nil, err
+		}
 		ses.logger.Error("advance hash failed", zap.String("thread_id", event.ThreadID), zap.Error(err))
 		return nil, sanitizeError(err)
 	}

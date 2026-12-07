@@ -312,7 +312,6 @@ export default function GenerateRulebook() {
                 contractPlaceholder="e.g., refunds (leave empty for any)"
                 includeActiveStatus={false}
                 include90d
-                showTeamFilter={false}
                 extraAdvancedFields={(
                   <>
                     <div>

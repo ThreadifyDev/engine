@@ -2,6 +2,7 @@ package graphql
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -73,7 +74,7 @@ func attachTeamRefs[T any](ctx context.Context, pool *pgxpool.Pool, companyID st
 			continue
 		}
 		slot := teamSlot(it)
-		if slot == nil || *slot == nil || (*slot).ID == "" {
+		if slot == nil || *slot == nil || (*slot).ID == "" || (*slot).Name != "" {
 			continue
 		}
 		if _, ok := seen[(*slot).ID]; !ok {
@@ -137,6 +138,13 @@ func (r *Resolver) applyTeamFilter(ctx context.Context, companyID string, teamAr
 	return postgres.ApplyTeamFilter(ctx, r.dbPool(), companyID, teamArg)
 }
 
+// applyThreadTeamFilter resolves an optional GraphQL team filter argument (ID, slug, or name)
+// for thread queries. Admins may filter to any team; non-admins remain scoped to their own
+// team and intersect with the requested team so only shared/invited threads are returned.
+func (r *Resolver) applyThreadTeamFilter(ctx context.Context, companyID string, teamArg *string) (context.Context, error) {
+	return postgres.ApplyThreadTeamFilter(ctx, r.dbPool(), companyID, teamArg)
+}
+
 func (r *queryResolver) listTeams(ctx context.Context, includeDeleted *bool) ([]*generated.Team, error) {
 	authCtx, err := getUserInfoFromContext(ctx)
 	if err != nil {
@@ -161,6 +169,7 @@ func (r *queryResolver) listTeams(ctx context.Context, includeDeleted *bool) ([]
 	for _, t := range list {
 		out = append(out, toGraphTeam(t))
 	}
+	r.preloadTeamChildren(ctx, pool, authCtx.CompanyID, out)
 	return out, nil
 }
 
@@ -195,7 +204,251 @@ func (r *queryResolver) getTeam(ctx context.Context, id *string, slug *string) (
 	if err != nil {
 		return nil, gqlerror.Errorf("Failed to fetch team")
 	}
-	return toGraphTeam(*t), nil
+	gt := toGraphTeam(*t)
+	r.preloadTeamChildren(ctx, pool, authCtx.CompanyID, []*generated.Team{gt})
+	return gt, nil
+}
+
+// preloadTeamChildren batch-loads selected Team child collections (members, serviceAccounts,
+// rulebooks, profileTypes) across all visible teams in a single SQL CTE round-trip, eliminating
+// 1 + 4N per-team N+1 queries on the Teams page.
+func (r *Resolver) preloadTeamChildren(ctx context.Context, pool *pgxpool.Pool, companyID string, teamItems []*generated.Team) {
+	rc := requestCacheFromContext(ctx)
+	if rc == nil || pool == nil || len(teamItems) == 0 {
+		return
+	}
+	sels := ExtractFieldSelections(ctx)
+	wantMembers := sels.Has("members") && r.requirePermission(ctx, "member.view") == nil
+	wantSAs := sels.Has("serviceAccounts") && r.requirePermission(ctx, "serviceaccount.read") == nil
+	wantRulebooks := sels.Has("rulebooks") && r.requirePermission(ctx, rulebookReadPermission) == nil
+	wantProfileTypes := sels.Has("profileTypes") && r.requirePermission(ctx, "entity_profile_type.read") == nil
+	if !wantMembers && !wantSAs && !wantRulebooks && !wantProfileTypes {
+		return
+	}
+
+	inspectableIDs := make([]string, 0, len(teamItems))
+	teamRefs := make(map[string]*generated.TeamRef, len(teamItems))
+	for _, tm := range teamItems {
+		if tm == nil || tm.ID == "" || !canInspectTeam(ctx, tm.ID) {
+			continue
+		}
+		inspectableIDs = append(inspectableIDs, tm.ID)
+		teamRefs[tm.ID] = &generated.TeamRef{
+			ID:        tm.ID,
+			Name:      tm.Name,
+			Slug:      tm.Slug,
+			IsDefault: tm.IsDefault,
+			Deleted:   tm.Deleted,
+		}
+	}
+
+	membersMap := make(map[string][]*generated.TeamMember, len(inspectableIDs))
+	saMap := make(map[string][]*generated.TeamServiceAccount, len(inspectableIDs))
+	rbMap := make(map[string][]*generated.Rulebook, len(inspectableIDs))
+	ptMap := make(map[string][]*generated.EntityProfileType, len(inspectableIDs))
+	for _, tid := range inspectableIDs {
+		membersMap[tid] = []*generated.TeamMember{}
+		saMap[tid] = []*generated.TeamServiceAccount{}
+		rbMap[tid] = []*generated.Rulebook{}
+		ptMap[tid] = []*generated.EntityProfileType{}
+	}
+
+	if len(inspectableIDs) > 0 {
+		var membersRaw, saRaw, rbRaw, ptRaw []byte
+		err := pool.QueryRow(ctx, `
+			SELECT
+				CASE WHEN $3::boolean THEN COALESCE((
+					SELECT jsonb_agg(jsonb_build_object(
+						'team_id', sub.team_id,
+						'id', sub.id,
+						'email', sub.email,
+						'full_name', sub.full_name,
+						'status', sub.status,
+						'roles', sub.roles
+					) ORDER BY sub.team_id, lower(sub.email) ASC)
+					FROM (
+						SELECT u.team_id, u.id, u.email, COALESCE(u.full_name, '') AS full_name,
+						       COALESCE(u.status, 'active') AS status,
+						       COALESCE(ARRAY_AGG(ur.role_name ORDER BY ur.role_name) FILTER (WHERE ur.role_name IS NOT NULL), '{}') AS roles
+						  FROM users u
+						  LEFT JOIN user_roles ur ON ur.principal_id = u.id AND ur.principal_type = 'user'
+						 WHERE u.company_id = $1 AND u.team_id = ANY($2::text[])
+						 GROUP BY u.team_id, u.id, u.email, u.full_name, u.status
+					) sub
+				), '[]'::jsonb) ELSE '[]'::jsonb END AS members_json,
+				CASE WHEN $4::boolean THEN COALESCE((
+					SELECT jsonb_agg(jsonb_build_object(
+						'team_id', sa.team_id,
+						'id', sa.id,
+						'name', sa.name,
+						'description', COALESCE(sa.description, ''),
+						'is_active', sa.is_active
+					) ORDER BY sa.team_id, lower(sa.name) ASC)
+					FROM service_accounts sa
+					WHERE sa.company_id = $1 AND sa.team_id = ANY($2::text[])
+				), '[]'::jsonb) ELSE '[]'::jsonb END AS sas_json,
+				CASE WHEN $5::boolean THEN COALESCE((
+					SELECT jsonb_agg(jsonb_build_object(
+						'id', c.id::text,
+						'name', c.name,
+						'description', COALESCE(c.description, ''),
+						'latest_version', c.latest_version,
+						'live_version', c.live_version,
+						'company_id', c.company_id,
+						'team_id', c.team_id,
+						'created_at', (c.created_at AT TIME ZONE 'UTC'),
+						'updated_at', (c.updated_at AT TIME ZONE 'UTC')
+					) ORDER BY c.team_id, lower(c.name) ASC)
+					FROM contracts c
+					WHERE c.company_id = $1 AND c.team_id = ANY($2::text[]) AND c.is_deleted = false
+				), '[]'::jsonb) ELSE '[]'::jsonb END AS rbs_json,
+				CASE WHEN $6::boolean THEN COALESCE((
+					SELECT jsonb_agg(jsonb_build_object(
+						'team_id', ept.team_id,
+						'id', ept.id,
+						'company_id', ept.company_id,
+						'name', ept.name,
+						'type', ept.type,
+						'description', COALESCE(ept.description, ''),
+						'created_at', (ept.created_at AT TIME ZONE 'UTC'),
+						'updated_at', (ept.updated_at AT TIME ZONE 'UTC')
+					) ORDER BY ept.team_id, lower(ept.name) ASC)
+					FROM entity_profile_type ept
+					WHERE ept.company_id = $1 AND ept.team_id = ANY($2::text[]) AND ept.archived_at IS NULL
+				), '[]'::jsonb) ELSE '[]'::jsonb END AS pts_json`,
+			companyID, inspectableIDs, wantMembers, wantSAs, wantRulebooks, wantProfileTypes,
+		).Scan(&membersRaw, &saRaw, &rbRaw, &ptRaw)
+		if err != nil {
+			return
+		}
+
+		if wantMembers && len(membersRaw) > 0 {
+			var rows []struct {
+				TeamID   string   `json:"team_id"`
+				ID       string   `json:"id"`
+				Email    string   `json:"email"`
+				FullName string   `json:"full_name"`
+				Status   string   `json:"status"`
+				Roles    []string `json:"roles"`
+			}
+			if json.Unmarshal(membersRaw, &rows) == nil {
+				for _, m := range rows {
+					roles := m.Roles
+					if roles == nil {
+						roles = []string{}
+					}
+					membersMap[m.TeamID] = append(membersMap[m.TeamID], &generated.TeamMember{
+						ID:       m.ID,
+						Email:    m.Email,
+						FullName: strPtr(m.FullName),
+						Status:   m.Status,
+						Roles:    roles,
+					})
+				}
+			}
+		}
+
+		if wantSAs && len(saRaw) > 0 {
+			var rows []struct {
+				TeamID      string `json:"team_id"`
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				IsActive    bool   `json:"is_active"`
+			}
+			if json.Unmarshal(saRaw, &rows) == nil {
+				for _, sa := range rows {
+					saMap[sa.TeamID] = append(saMap[sa.TeamID], &generated.TeamServiceAccount{
+						ID:          sa.ID,
+						Name:        sa.Name,
+						Description: strPtr(sa.Description),
+						IsActive:    sa.IsActive,
+					})
+				}
+			}
+		}
+
+		if wantRulebooks && len(rbRaw) > 0 {
+			var rows []struct {
+				ID            string    `json:"id"`
+				Name          string    `json:"name"`
+				Description   string    `json:"description"`
+				LatestVersion int       `json:"latest_version"`
+				LiveVersion   *int      `json:"live_version"`
+				CompanyID     string    `json:"company_id"`
+				TeamID        string    `json:"team_id"`
+				CreatedAt     time.Time `json:"created_at"`
+				UpdatedAt     time.Time `json:"updated_at"`
+			}
+			if json.Unmarshal(rbRaw, &rows) == nil {
+				for _, row := range rows {
+					c := domain.Contract{
+						ID:            row.ID,
+						Name:          row.Name,
+						Description:   row.Description,
+						LatestVersion: row.LatestVersion,
+						LiveVersion:   row.LiveVersion,
+						CompanyID:     row.CompanyID,
+						TeamID:        row.TeamID,
+						CreatedAt:     row.CreatedAt,
+						UpdatedAt:     row.UpdatedAt,
+					}
+					rb := toGraphRulebook(&c, companyID)
+					if ref := teamRefs[row.TeamID]; ref != nil {
+						rb.Team = ref
+					}
+					rbMap[row.TeamID] = append(rbMap[row.TeamID], rb)
+				}
+			}
+		}
+
+		if wantProfileTypes && len(ptRaw) > 0 {
+			var rows []struct {
+				TeamID      string    `json:"team_id"`
+				ID          string    `json:"id"`
+				CompanyID   string    `json:"company_id"`
+				Name        string    `json:"name"`
+				Type        []string  `json:"type"`
+				Description string    `json:"description"`
+				CreatedAt   time.Time `json:"created_at"`
+				UpdatedAt   time.Time `json:"updated_at"`
+			}
+			if json.Unmarshal(ptRaw, &rows) == nil {
+				for _, row := range rows {
+					d := row.Description
+					ptMap[row.TeamID] = append(ptMap[row.TeamID], &generated.EntityProfileType{
+						ID:          row.ID,
+						CompanyID:   row.CompanyID,
+						Name:        row.Name,
+						Type:        row.Type,
+						Description: &d,
+						Team:        teamRefs[row.TeamID],
+						CreatedAt:   row.CreatedAt.Format(time.RFC3339),
+						UpdatedAt:   row.UpdatedAt.Format(time.RFC3339),
+					})
+				}
+			}
+		}
+	}
+
+	rc.mu.Lock()
+	if wantMembers {
+		rc.teamMembers = membersMap
+		rc.teamMembersLoaded = true
+	}
+	if wantSAs {
+		rc.teamServiceAccts = saMap
+		rc.teamServiceAcctsLoaded = true
+	}
+	if wantRulebooks {
+		rc.teamRulebooks = rbMap
+		rc.teamRulebooksLoaded = true
+	}
+	if wantProfileTypes {
+		rc.teamProfileTypes = ptMap
+		rc.teamProfileTypesLoaded = true
+	}
+	rc.mu.Unlock()
 }
 
 func (r *teamResolver) teamMembers(ctx context.Context, obj *generated.Team) ([]*generated.TeamMember, error) {
@@ -208,6 +461,18 @@ func (r *teamResolver) teamMembers(ctx context.Context, obj *generated.Team) ([]
 	}
 	if obj == nil || !canInspectTeam(ctx, obj.ID) {
 		return []*generated.TeamMember{}, nil
+	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		loaded := rc.teamMembersLoaded
+		cached := rc.teamMembers[obj.ID]
+		rc.mu.Unlock()
+		if loaded {
+			if cached == nil {
+				return []*generated.TeamMember{}, nil
+			}
+			return cached, nil
+		}
 	}
 	pool := r.dbPool()
 	if pool == nil {
@@ -257,6 +522,18 @@ func (r *teamResolver) teamServiceAccounts(ctx context.Context, obj *generated.T
 	if obj == nil || !canInspectTeam(ctx, obj.ID) {
 		return []*generated.TeamServiceAccount{}, nil
 	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		loaded := rc.teamServiceAcctsLoaded
+		cached := rc.teamServiceAccts[obj.ID]
+		rc.mu.Unlock()
+		if loaded {
+			if cached == nil {
+				return []*generated.TeamServiceAccount{}, nil
+			}
+			return cached, nil
+		}
+	}
 	pool := r.dbPool()
 	if pool == nil {
 		return []*generated.TeamServiceAccount{}, nil
@@ -298,6 +575,18 @@ func (r *teamResolver) teamRulebooks(ctx context.Context, obj *generated.Team) (
 	if obj == nil || !canInspectTeam(ctx, obj.ID) {
 		return []*generated.Rulebook{}, nil
 	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		loaded := rc.teamRulebooksLoaded
+		cached := rc.teamRulebooks[obj.ID]
+		rc.mu.Unlock()
+		if loaded {
+			if cached == nil {
+				return []*generated.Rulebook{}, nil
+			}
+			return cached, nil
+		}
+	}
 	pool := r.dbPool()
 	if pool == nil {
 		return []*generated.Rulebook{}, nil
@@ -335,6 +624,18 @@ func (r *teamResolver) teamProfileTypes(ctx context.Context, obj *generated.Team
 	}
 	if obj == nil || !canInspectTeam(ctx, obj.ID) {
 		return []*generated.EntityProfileType{}, nil
+	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		loaded := rc.teamProfileTypesLoaded
+		cached := rc.teamProfileTypes[obj.ID]
+		rc.mu.Unlock()
+		if loaded {
+			if cached == nil {
+				return []*generated.EntityProfileType{}, nil
+			}
+			return cached, nil
+		}
 	}
 	pool := r.dbPool()
 	if pool == nil {
@@ -379,6 +680,9 @@ func (r *threadResolver) viewerCanInvite(ctx context.Context, obj *domain.Thread
 	if obj == nil || obj.ID == "" || obj.Status != domain.ThreadStatusActive {
 		return false, nil
 	}
+	if obj.ViewerCanInviteLoaded {
+		return obj.ViewerCanInvite, nil
+	}
 	if err := r.requirePermission(ctx, "thread.write"); err != nil {
 		return false, nil
 	}
@@ -396,7 +700,7 @@ func (r *threadResolver) viewerCanInvite(ctx context.Context, obj *domain.Thread
 }
 
 // callerIsPerson reports whether the caller is a person rather than a service
-// account, using the same signals as the invite REST handler.
+// account, using the same signals as the invite REST handler, memoized per GraphQL request.
 func callerIsPerson(ctx context.Context, pool *pgxpool.Pool) bool {
 	if claims, ok := ctx.Value(sharedauth.CtxClaims).(*sharedauth.TokenClaims); ok && claims != nil {
 		switch claims.PrincipalType {
@@ -409,6 +713,15 @@ func callerIsPerson(ctx context.Context, pool *pgxpool.Pool) bool {
 	if session, _ := ctx.Value(sharedauth.CtxSessionAuth).(bool); session {
 		return true
 	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		if rc.callerIsPersonKnown {
+			val := rc.callerIsPersonVal
+			rc.mu.Unlock()
+			return val
+		}
+		rc.mu.Unlock()
+	}
 	userID, _ := ctx.Value(sharedauth.CtxUserID).(string)
 	companyID, _ := ctx.Value(sharedauth.CtxCompanyID).(string)
 	if userID == "" || companyID == "" || pool == nil {
@@ -417,6 +730,12 @@ func callerIsPerson(ctx context.Context, pool *pgxpool.Pool) bool {
 	var exists bool
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND company_id = $2)`, userID, companyID).Scan(&exists); err != nil {
 		return false
+	}
+	if rc := requestCacheFromContext(ctx); rc != nil {
+		rc.mu.Lock()
+		rc.callerIsPersonKnown = true
+		rc.callerIsPersonVal = exists
+		rc.mu.Unlock()
 	}
 	return exists
 }

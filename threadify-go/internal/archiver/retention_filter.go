@@ -37,27 +37,61 @@ func (c *NATSConsumer) excludeRetainedEvents(ctx context.Context, events []Strea
 	return kept, nil
 }
 
-func (c *NATSConsumer) excludeRetainedSubSteps(ctx context.Context, subSteps []map[string]interface{}) ([]map[string]interface{}, error) {
-	if !c.retentionGuard || len(subSteps) == 0 {
-		return subSteps, nil
+func (c *NATSConsumer) excludeRetainedActivityBatch(
+	ctx context.Context,
+	events []StreamEvent,
+	subSteps []map[string]interface{},
+) ([]StreamEvent, []map[string]interface{}, error) {
+	if !c.retentionGuard || (len(events) == 0 && len(subSteps) == 0) {
+		return events, subSteps, nil
 	}
-	ids := make([]string, 0, len(subSteps))
-	for _, step := range subSteps {
-		id, _ := step["threadId"].(string)
+	ids := make([]string, 0, len(events)+len(subSteps))
+	for _, event := range events {
+		id := event.Data["threadId"]
+		if id == "" {
+			id = event.Data["threadID"]
+		}
 		if id != "" {
 			ids = append(ids, id)
 		}
 	}
-	deleted, err := retention.DeletedIDs(ctx, c.db, ids)
-	if err != nil {
-		return nil, err
-	}
-	kept := subSteps[:0]
 	for _, step := range subSteps {
-		id, _ := step["threadId"].(string)
-		if !deleted[id] {
-			kept = append(kept, step)
+		if id, _ := step["threadId"].(string); id != "" {
+			ids = append(ids, id)
 		}
 	}
-	return kept, nil
+	if len(ids) == 0 {
+		return events, subSteps, nil
+	}
+	deleted, err := retention.DeletedIDs(ctx, c.db, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(deleted) == 0 {
+		return events, subSteps, nil
+	}
+	if len(events) > 0 {
+		keptEvents := events[:0]
+		for _, event := range events {
+			id := event.Data["threadId"]
+			if id == "" {
+				id = event.Data["threadID"]
+			}
+			if !deleted[id] {
+				keptEvents = append(keptEvents, event)
+			}
+		}
+		events = keptEvents
+	}
+	if len(subSteps) > 0 {
+		keptSubSteps := subSteps[:0]
+		for _, step := range subSteps {
+			id, _ := step["threadId"].(string)
+			if !deleted[id] {
+				keptSubSteps = append(keptSubSteps, step)
+			}
+		}
+		subSteps = keptSubSteps
+	}
+	return events, subSteps, nil
 }

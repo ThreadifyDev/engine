@@ -210,8 +210,19 @@ func (r *SigningKeyRepository) ListPublicKeys(ctx context.Context) ([]ledger.Pub
 
 // RotateKey retires the current active signing key (clearing its private_seed
 // while retaining its public_key forever) and generates a new active keypair
-// atomically under an advisory lock.
+// atomically under an advisory lock in a single pipelined round-trip.
 func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, error) {
+	// Pre-generate hybrid PQ keypair (Ed25519 + ML-DSA-65) before acquiring mutex or DB lock.
+	kp, err := ledger.GenerateKeyPair()
+	if err != nil {
+		return nil, fmt.Errorf("generate signing keypair: %w", err)
+	}
+	pub := kp.Public("active", nil)
+	pubJSON, err := pub.PublicJSON()
+	if err != nil {
+		return nil, fmt.Errorf("marshal signing public key: %w", err)
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -219,51 +230,88 @@ func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, 
 		return nil, errors.New("signing key repository pool is nil")
 	}
 
-	tx, err := r.pool.Begin(ctx)
+	storedSeed, encrypted, err := r.wrapSeeds(kp.SeedBundle())
 	if err != nil {
-		return nil, fmt.Errorf("begin rotate signing key tx: %w", err)
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, signingKeyAdvisoryLockSQL); err != nil {
-		return nil, fmt.Errorf("acquire signing key lock: %w", err)
+	conn, err := r.pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire rotate signing key conn: %w", err)
 	}
+	defer func() {
+		if conn.Conn().PgConn().TxStatus() != 'I' {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = conn.Exec(rbCtx, "ROLLBACK")
+			rbCancel()
+		}
+		conn.Release()
+	}()
 
 	type retiredRow struct {
 		keyID     string
 		retiredAt time.Time
 	}
 	var retired []retiredRow
-	rows, err := tx.Query(ctx, `
-		UPDATE signing_keys
-		SET status = 'retired', retired_at = NOW(), private_seed = NULL
-		WHERE status = 'active'
-		RETURNING key_id, retired_at`,
+
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN")
+	batch.Queue(signingKeyAdvisoryLockSQL)
+	batch.Queue(`
+		WITH retired AS (
+			UPDATE signing_keys
+			SET status = 'retired', retired_at = NOW(), private_seed = NULL
+			WHERE status = 'active'
+			RETURNING key_id, retired_at
+		),
+		ins AS (
+			INSERT INTO signing_keys (key_id, algorithm, public_key, private_seed, encrypted, status, created_at)
+			VALUES ($1, $2, $3::jsonb, $4, $5, 'active', $6)
+		)
+		SELECT key_id, retired_at FROM retired`,
+		kp.KeyID, kp.Algorithm, pubJSON, storedSeed, encrypted, kp.CreatedAt.UTC(),
 	)
-	if err != nil {
-		return nil, fmt.Errorf("retire active signing key: %w", err)
-	}
-	for rows.Next() {
-		var rr retiredRow
-		if err := rows.Scan(&rr.keyID, &rr.retiredAt); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan retired signing key: %w", err)
+	batch.Queue("COMMIT")
+
+	br := conn.SendBatch(ctx, batch)
+	_, errBegin := br.Exec()
+	_, errLock := br.Exec()
+	rows, errRotate := br.Query()
+	var errScan error
+	if errRotate == nil {
+		for rows.Next() {
+			var rr retiredRow
+			if sErr := rows.Scan(&rr.keyID, &rr.retiredAt); sErr != nil {
+				errScan = sErr
+				break
+			}
+			retired = append(retired, rr)
 		}
-		retired = append(retired, rr)
-	}
-	if err := rows.Err(); err != nil {
+		if errScan == nil {
+			errScan = rows.Err()
+		}
 		rows.Close()
-		return nil, fmt.Errorf("iterate retired signing keys: %w", err)
 	}
-	rows.Close()
+	_, errCommit := br.Exec()
+	errClose := br.Close()
 
-	kp, err := r.insertFreshActiveKeyTx(ctx, tx)
-	if err != nil {
-		return nil, err
+	if errBegin != nil {
+		return nil, fmt.Errorf("begin rotate signing key tx: %w", errBegin)
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit rotate signing key tx: %w", err)
+	if errLock != nil {
+		return nil, fmt.Errorf("acquire signing key lock: %w", errLock)
+	}
+	if errRotate != nil {
+		return nil, fmt.Errorf("rotate signing key: %w", errRotate)
+	}
+	if errScan != nil {
+		return nil, fmt.Errorf("scan retired signing key: %w", errScan)
+	}
+	if errCommit != nil {
+		return nil, fmt.Errorf("commit rotate signing key tx: %w", errCommit)
+	}
+	if errClose != nil {
+		return nil, fmt.Errorf("close rotate signing key batch: %w", errClose)
 	}
 
 	for _, rr := range retired {
@@ -273,7 +321,6 @@ func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, 
 			cached.RetiredAt = &t
 		}
 	}
-	pub := kp.Public("active", nil)
 	r.active = kp
 	r.pubCache[kp.KeyID] = &pub
 	return kp, nil

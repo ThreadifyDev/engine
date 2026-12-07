@@ -22,6 +22,19 @@ type threadMirrorEntry struct {
 	stepsDirty       bool
 	seenKeys         map[string]struct{}
 	seenKeysComplete bool
+	access           map[string]domain.UserAccess
+	hasAccess        bool
+	accessDirty      bool
+	allTeams         map[string]struct{}
+	writeTeams       map[string]struct{}
+	hasTeams         bool
+	teamsDirty       bool
+}
+
+// MirrorThreadTeam describes one thread_teams membership row for ThreadMirrorStore caching.
+type MirrorThreadTeam struct {
+	TeamID string `json:"id"`
+	Write  bool   `json:"w"`
 }
 
 // ThreadMirrorStore keeps an Engine-local copy of active threads (metadata,
@@ -109,9 +122,8 @@ func (s *ThreadMirrorStore) ensureEntryLocked(threadID string) *threadMirrorEntr
 	return e
 }
 
-// SeedCreated caches a freshly created thread immediately after its creation
-// transaction commits (0 steps, state_version=0, clean).
-func (s *ThreadMirrorStore) SeedCreated(thread *domain.Thread) {
+// SeedCreatedWithAccess caches a freshly created thread and its creator's UserAccess.
+func (s *ThreadMirrorStore) SeedCreatedWithAccess(thread *domain.Thread, creatorID string, access *domain.UserAccess, teams ...MirrorThreadTeam) {
 	if s == nil || thread == nil {
 		return
 	}
@@ -129,7 +141,188 @@ func (s *ThreadMirrorStore) SeedCreated(thread *domain.Thread) {
 		e.hasSteps = true
 		e.stepsDirty = false
 	}
+	if creatorID != "" && access != nil {
+		e.access = map[string]domain.UserAccess{
+			creatorID: cloneUserAccess(*access),
+		}
+		e.hasAccess = true
+		e.accessDirty = false
+	}
+	if len(teams) > 0 {
+		all := make(map[string]struct{}, len(teams))
+		write := make(map[string]struct{}, len(teams))
+		for _, tm := range teams {
+			if tm.TeamID == "" {
+				continue
+			}
+			all[tm.TeamID] = struct{}{}
+			if tm.Write {
+				write[tm.TeamID] = struct{}{}
+			}
+		}
+		e.allTeams = all
+		e.writeTeams = write
+		e.hasTeams = true
+		e.teamsDirty = false
+	}
 	s.mu.Unlock()
+}
+
+func cloneUserAccess(src domain.UserAccess) domain.UserAccess {
+	cp := src
+	if src.Roles != nil {
+		cp.Roles = append([]string(nil), src.Roles...)
+	}
+	if src.Permissions != nil {
+		cp.Permissions = append([]string(nil), src.Permissions...)
+	}
+	if src.UpdatedAt != nil {
+		t := *src.UpdatedAt
+		cp.UpdatedAt = &t
+	}
+	return cp
+}
+
+// GetCleanAccess returns a shallow map of cloned UserAccess rows if cached and clean.
+func (s *ThreadMirrorStore) GetCleanAccess(threadID string) (map[string]domain.UserAccess, bool) {
+	if s == nil || threadID == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	e, ok := s.entries[threadID]
+	if !ok || !e.hasAccess || e.accessDirty {
+		s.mu.RUnlock()
+		return nil, false
+	}
+	out := make(map[string]domain.UserAccess, len(e.access))
+	for uid, acc := range e.access {
+		out[uid] = cloneUserAccess(acc)
+	}
+	s.mu.RUnlock()
+	return out, true
+}
+
+// StoreAccess caches all UserAccess entries for a thread if no remote invalidation occurred since startEpoch.
+func (s *ThreadMirrorStore) StoreAccess(threadID string, all map[string]*domain.UserAccess, startEpoch uint64) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	e := s.ensureEntryLocked(threadID)
+	copied := make(map[string]domain.UserAccess, len(all))
+	for uid, acc := range all {
+		if acc != nil {
+			copied[uid] = cloneUserAccess(*acc)
+		}
+	}
+	e.access = copied
+	e.hasAccess = true
+	e.accessDirty = s.epoch != startEpoch
+	s.mu.Unlock()
+}
+
+// UpsertCachedAccess updates one user's cached access entry when the thread's access map is already clean,
+// or marks accessDirty=true so the next reader reloads the full map.
+func (s *ThreadMirrorStore) UpsertCachedAccess(threadID, userID string, access *domain.UserAccess) {
+	if s == nil || threadID == "" || userID == "" {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.entries[threadID]; ok {
+		if e.hasAccess && !e.accessDirty && access != nil {
+			if e.access == nil {
+				e.access = make(map[string]domain.UserAccess, 2)
+			}
+			e.access[userID] = cloneUserAccess(*access)
+		} else {
+			e.accessDirty = true
+		}
+	}
+	s.mu.Unlock()
+}
+
+// InvalidateAccess marks cached thread_access entries dirty for threadID.
+func (s *ThreadMirrorStore) InvalidateAccess(threadID string) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.entries[threadID]; ok {
+		e.accessDirty = true
+		e.teamsDirty = true
+	}
+	s.mu.Unlock()
+}
+
+// StoreTeams caches a thread's team memberships if no remote invalidation occurred since startEpoch.
+func (s *ThreadMirrorStore) StoreTeams(threadID string, teams []MirrorThreadTeam, startEpoch uint64) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	e := s.ensureEntryLocked(threadID)
+	all := make(map[string]struct{}, len(teams))
+	write := make(map[string]struct{}, len(teams))
+	for _, tm := range teams {
+		if tm.TeamID == "" {
+			continue
+		}
+		all[tm.TeamID] = struct{}{}
+		if tm.Write {
+			write[tm.TeamID] = struct{}{}
+		}
+	}
+	e.allTeams = all
+	e.writeTeams = write
+	e.hasTeams = true
+	e.teamsDirty = s.epoch != startEpoch
+	s.mu.Unlock()
+}
+
+// AddCachedTeam updates a clean cached team set after a local join/access grant, or marks teamsDirty.
+func (s *ThreadMirrorStore) AddCachedTeam(threadID, teamID string, writeEligible bool) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.entries[threadID]; ok {
+		if teamID != "" && e.hasTeams && !e.teamsDirty {
+			if e.allTeams == nil {
+				e.allTeams = make(map[string]struct{}, 2)
+			}
+			e.allTeams[teamID] = struct{}{}
+			if writeEligible {
+				if e.writeTeams == nil {
+					e.writeTeams = make(map[string]struct{}, 2)
+				}
+				e.writeTeams[teamID] = struct{}{}
+			}
+		} else {
+			e.teamsDirty = true
+		}
+	}
+	s.mu.Unlock()
+}
+
+// CheckThreadTeam reports whether teamID belongs to threadID from clean cached mirror state.
+// ok == false means the mirror does not hold an authoritative team set for threadID.
+func (s *ThreadMirrorStore) CheckThreadTeam(threadID, teamID string, requireWrite bool) (inTeam bool, ok bool) {
+	if s == nil || threadID == "" || teamID == "" {
+		return false, false
+	}
+	s.mu.RLock()
+	e, exists := s.entries[threadID]
+	if !exists || !e.hasTeams || e.teamsDirty {
+		s.mu.RUnlock()
+		return false, false
+	}
+	if requireWrite {
+		_, inTeam = e.writeTeams[teamID]
+	} else {
+		_, inTeam = e.allTeams[teamID]
+	}
+	s.mu.RUnlock()
+	return inTeam, true
 }
 
 // GetCleanMeta returns a copy of the thread and its state_version if the local
@@ -407,6 +600,8 @@ func (s *ThreadMirrorStore) MarkDirty(threadID string) {
 	if e, ok := s.entries[threadID]; ok {
 		e.metaDirty = true
 		e.stepsDirty = true
+		e.accessDirty = true
+		e.teamsDirty = true
 		e.seenKeysComplete = false
 	}
 	s.mu.Unlock()
@@ -422,6 +617,8 @@ func (s *ThreadMirrorStore) MarkAllDirty() {
 	for _, e := range s.entries {
 		e.metaDirty = true
 		e.stepsDirty = true
+		e.accessDirty = true
+		e.teamsDirty = true
 		e.seenKeysComplete = false
 	}
 	s.mu.Unlock()

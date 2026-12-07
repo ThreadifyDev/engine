@@ -40,8 +40,10 @@ func main() {
 
 Use the application's stable key to resume the same active thread within your
 team (`threadKey` is scoped **per team**; the `Default` team keeps legacy
-derivation, while non-default teams isolate keys per team). Go SDK 0.4 and later
-adds `WaitFor` and `WaitForValidation` for contract waits.
+derivation, while non-default teams isolate keys per team). Use `Can` (with
+`CanOptions{Context: ...}`) to ask before a side effect, and `WaitFor` (with
+`WaitForOptions{StepID: ...}` for one exact event) to wait until a step
+happened and was judged correct.
 
 To join an existing thread across teams or organizations, mint a signed invite
 token (`thread.InviteParty(ctx, threadify.InviteOptions{Role: ..., AccessLevel: ..., ExpiresIn: ...})`

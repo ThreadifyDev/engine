@@ -23,20 +23,26 @@ type TokenVerifier interface {
 }
 
 type TokenClaims struct {
-	PrincipalType string
-	Sub           string
-	AuthUserID    string // External auth subject ID (same as Sub)
-	UserID        string // Internal Threadify user ID from user_metadata.threadify_user_id
-	CompanyID     string
-	Email         string
-	EmailVerified bool
-	Roles         []string
-	TeamID        string
-	IsDefaultTeam bool
-	SeesAllTeams  bool
-	OAuthAccess   bool
-	OAuthScopes   []string
-	ExpiresAt     time.Time
+	PrincipalType            string
+	Sub                      string
+	AuthUserID               string // External auth subject ID (same as Sub)
+	UserID                   string // Internal Threadify user ID from user_metadata.threadify_user_id
+	CompanyID                string
+	Email                    string
+	FullName                 string
+	EmailVerified            bool
+	OnboardingCompleted      bool
+	FirstInstrumentationDone bool
+	Roles                    []string
+	TeamID                   string
+	TeamName                 string
+	TeamSlug                 string
+	IsDefaultTeam            bool
+	SeesAllTeams             bool
+	ProfileLoaded            bool
+	OAuthAccess              bool
+	OAuthScopes              []string
+	ExpiresAt                time.Time
 }
 
 type JWKSVerifier struct {

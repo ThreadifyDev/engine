@@ -20,6 +20,16 @@ type StepStateInfo struct {
 	Actor          string // User who recorded this step (for .own permission filtering)
 	ActorService   string // Service that recorded this step
 	LatestContext  string // Latest context from most recent history (JSON string)
+
+	// Cached fields populated on demand or in batch by GraphQL step resolvers.
+	StepHashLoaded     bool       `json:"-"`
+	CachedHash         string     `json:"-"`
+	CachedPrevHash     string     `json:"-"`
+	StepVerifiedLoaded bool       `json:"-"`
+	CachedVerified     bool       `json:"-"`
+	CachedVerifyErrMsg string     `json:"-"`
+	SubStepsLoaded     bool       `json:"-"`
+	CachedSubSteps     []*SubStep `json:"-"`
 }
 
 // GetStepKey returns the unique step key in format "stepName:idempotencyKey"

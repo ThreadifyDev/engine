@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -77,6 +78,54 @@ func (r *AccessRepository) GetUserAccess(ctx context.Context, threadID, userID s
 	}
 
 	return access, nil
+}
+
+// GetUserAccessBatch retrieves active user access for a user across multiple threads in 1 SQL query.
+func (r *AccessRepository) GetUserAccessBatch(ctx context.Context, threadIDs []string, userID string) (map[string]*domain.UserAccess, error) {
+	result := make(map[string]*domain.UserAccess, len(threadIDs))
+	if len(threadIDs) == 0 || userID == "" {
+		return result, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT thread_id, roles, runtime_role, permissions, granted_by, granted_at, updated_at, status
+		FROM thread_access
+		WHERE thread_id = ANY($1::text[]) AND user_id = $2 AND status = 'active'`,
+		threadIDs, userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to batch get user access: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var threadID string
+		var rolesJSON []byte
+		var runtimeRole, grantedBy, status string
+		var permissions []string
+		var grantedAt time.Time
+		var updatedAt sql.NullTime
+		if err := rows.Scan(&threadID, &rolesJSON, &runtimeRole, &permissions, &grantedBy, &grantedAt, &updatedAt, &status); err != nil {
+			continue
+		}
+		var roles []string
+		if err := json.Unmarshal(rolesJSON, &roles); err != nil {
+			continue
+		}
+		acc := &domain.UserAccess{
+			Roles:       roles,
+			RuntimeRole: runtimeRole,
+			Permissions: permissions,
+			GrantedBy:   grantedBy,
+			GrantedAt:   grantedAt,
+			Status:      status,
+		}
+		if updatedAt.Valid {
+			t := updatedAt.Time
+			acc.UpdatedAt = &t
+		}
+		result[threadID] = acc
+	}
+	return result, rows.Err()
 }
 
 // GetAllAccess retrieves all user access for a thread from thread_access table
@@ -184,16 +233,49 @@ func (r *AccessRepository) GetUsersByRuntimeRoles(
 	return users, nil
 }
 
+func expandPermissionWildcards(required []string) []string {
+	seen := make(map[string]struct{}, len(required)*3+1)
+	out := make([]string, 0, len(required)*3+1)
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		if _, ok := seen[p]; !ok {
+			seen[p] = struct{}{}
+			out = append(out, p)
+		}
+	}
+	for _, rp := range required {
+		rp = strings.TrimSpace(rp)
+		if rp == "" {
+			continue
+		}
+		add(rp)
+		cur := strings.TrimSuffix(rp, ".*")
+		for {
+			idx := strings.LastIndexByte(cur, '.')
+			if idx <= 0 {
+				break
+			}
+			add(cur[:idx] + ".*")
+			cur = cur[:idx]
+		}
+		add(".*")
+	}
+	return out
+}
+
 // GetUsersByPermissions retrieves users who have ANY of the required permissions
-// Uses GIN index on permissions column for efficient array overlap queries
-// Returns user_id AND permissions array for .own filtering in application layer
+// (including ancestor `.*` wildcards) using the GIN index on thread_access.permissions.
 func (r *AccessRepository) GetUsersByPermissions(
 	ctx context.Context,
 	threadID string,
 	requiredPermissions []string,
 ) ([]domain.UserPermissionInfo, error) {
-	// Use && operator for array overlap - returns true if arrays have any common elements
-	// GIN index on permissions column makes this O(log N) instead of O(N)
+	candidates := expandPermissionWildcards(requiredPermissions)
+	if len(candidates) == 0 {
+		return []domain.UserPermissionInfo{}, nil
+	}
 	query := `
 		SELECT user_id, permissions
 		FROM thread_access
@@ -202,7 +284,7 @@ func (r *AccessRepository) GetUsersByPermissions(
 		  AND permissions && $2
 	`
 
-	rows, err := r.pool.Query(ctx, query, threadID, requiredPermissions)
+	rows, err := r.pool.Query(ctx, query, threadID, candidates)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query users by permissions: %w", err)
 	}
@@ -223,4 +305,44 @@ func (r *AccessRepository) GetUsersByPermissions(
 	}
 
 	return users, nil
+}
+
+// GetUsersByPermissionsBatch retrieves users holding ANY of requiredPermissions across multiple threads in one SQL query.
+func (r *AccessRepository) GetUsersByPermissionsBatch(
+	ctx context.Context,
+	threadIDs []string,
+	requiredPermissions []string,
+) (map[string][]domain.UserPermissionInfo, error) {
+	out := make(map[string][]domain.UserPermissionInfo, len(threadIDs))
+	if len(threadIDs) == 0 {
+		return out, nil
+	}
+	candidates := expandPermissionWildcards(requiredPermissions)
+	if len(candidates) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT thread_id, user_id, permissions
+		FROM thread_access
+		WHERE thread_id = ANY($1)
+		  AND status = 'active'
+		  AND permissions && $2
+	`, threadIDs, candidates)
+	if err != nil {
+		return nil, fmt.Errorf("failed to batch query users by permissions: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var tid string
+		var user domain.UserPermissionInfo
+		if err := rows.Scan(&tid, &user.UserID, &user.Permissions); err != nil {
+			continue
+		}
+		out[tid] = append(out[tid], user)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows error: %w", err)
+	}
+	return out, nil
 }

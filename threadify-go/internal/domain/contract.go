@@ -58,6 +58,11 @@ type Contract struct {
 	IsDeleted     bool
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+
+	TeamName      string `json:"-"`
+	TeamSlug      string `json:"-"`
+	TeamIsDefault bool   `json:"-"`
+	TeamDeleted   bool   `json:"-"`
 }
 
 type ContractVersion struct {

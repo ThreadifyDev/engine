@@ -112,126 +112,109 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 	}
 	var rulebooks []loadedRulebook
 	ruleCount := 0
-	referencedWorkflows := map[string][]string{}     // workflowName -> []ruleNodeID
+	referencedWorkflows := map[string][]string{}         // workflowName -> []ruleNodeID
 	triggeredByContracts := map[string]map[string]bool{} // workflowName -> set[contract]
 
 	if s.contracts != nil {
-		listRes, err := s.contracts.GetAllByCompany(ctx, companyID, domain.ContractListOptions{Limit: 200})
-		if err == nil {
-			for _, c := range listRes.Contracts {
-				if c == nil || c.IsDeleted || !scope.AllowsTeam(c.TeamID) {
-					continue
-				}
-				if contractFilter != "" && c.Name != contractFilter {
-					continue
-				}
-				verNum := 0
-				if includeDrafts {
-					verNum = c.LatestVersion
-				} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
-					verNum = *c.LiveVersion
-				}
-				if verNum <= 0 {
-					continue
-				}
-				ver, err := s.contracts.GetVersion(ctx, c.ID, verNum)
-				if err != nil || ver == nil {
-					continue
-				}
-				var parsed codeRulebookGraph
-				if len(ver.Graph) == 0 || json.Unmarshal(ver.Graph, &parsed) != nil || parsed.Format != codeRulebookFormat {
-					continue
-				}
+		items, _ := s.contracts.ListForFlowGraph(ctx, companyID, contractFilter, includeDrafts, 200)
+		for i := range items {
+			c, ver := &items[i].Contract, &items[i].Version
+			if c.IsDeleted || !scope.AllowsTeam(c.TeamID) {
+				continue
+			}
+			var parsed codeRulebookGraph
+			if len(ver.Graph) == 0 || json.Unmarshal(ver.Graph, &parsed) != nil || parsed.Format != codeRulebookFormat {
+				continue
+			}
 
-				rules := parsed.Rules
-				if len(rules) > 0 && strings.Contains(ver.Content, "triggerWorkflow") {
-					needsExtract := true
-					for _, r := range rules {
-						if len(r.Triggers) > 0 {
-							needsExtract = false
-							break
-						}
-					}
-					if needsExtract {
-						if compiledRB, cErr := rulebook.Compile(ver.Content, rulebook.DefaultLimits); cErr == nil {
-							rules = compiledRB.Rules
-						}
-					}
-				}
-
-				rulebooks = append(rulebooks, loadedRulebook{
-					Name:    c.Name,
-					Version: ver.Version,
-					Status:  ver.Status,
-					Rules:   rules,
-				})
-
+			rules := parsed.Rules
+			if len(rules) > 0 && strings.Contains(ver.Content, "triggerWorkflow") {
+				needsExtract := true
 				for _, r := range rules {
-					ruleCount++
-					rNodeID := "rule:" + c.Name + ":" + r.Name
-					addNode(FlowGraphNode{
-						ID:       rNodeID,
-						Kind:     "rule",
-						Label:    c.Name + "." + r.Name,
+					if len(r.Triggers) > 0 {
+						needsExtract = false
+						break
+					}
+				}
+				if needsExtract {
+					if compiledRB, cErr := rulebook.Compile(ver.Content, rulebook.DefaultLimits); cErr == nil {
+						rules = compiledRB.Rules
+					}
+				}
+			}
+
+			rulebooks = append(rulebooks, loadedRulebook{
+				Name:    c.Name,
+				Version: ver.Version,
+				Status:  ver.Status,
+				Rules:   rules,
+			})
+
+			for _, r := range rules {
+				ruleCount++
+				rNodeID := "rule:" + c.Name + ":" + r.Name
+				addNode(FlowGraphNode{
+					ID:       rNodeID,
+					Kind:     "rule",
+					Label:    c.Name + "." + r.Name,
+					Contract: c.Name,
+					Status:   ver.Status,
+					Version:  ver.Version,
+					Metadata: map[string]any{
+						"rule":     r.Name,
+						"severity": r.Severity,
+						"on":       r.On,
+						"before":   r.Before,
+						"triggers": r.Triggers,
+					},
+				})
+				for _, on := range r.On {
+					if strings.HasPrefix(on, "$") {
+						evID := eventNodeID(c.Name, on)
+						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: on, Contract: c.Name})
+						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
+					} else {
+						stID := stepNodeID(c.Name, on)
+						addNode(FlowGraphNode{ID: stID, Kind: "step", Label: on, Contract: c.Name})
+						addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
+					}
+				}
+				for _, bef := range r.Before {
+					stID := stepNodeID(c.Name, bef)
+					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: bef, Contract: c.Name})
+					addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "before", Contract: c.Name})
+				}
+				if r.After != nil {
+					if len(r.After.Steps) == 0 {
+						evID := eventNodeID(c.Name, "$thread.started")
+						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: "$thread.started", Contract: c.Name})
+						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
+					} else {
+						for _, st := range r.After.Steps {
+							stID := stepNodeID(c.Name, st)
+							addNode(FlowGraphNode{ID: stID, Kind: "step", Label: st, Contract: c.Name})
+							addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
+						}
+					}
+				}
+				for _, wfName := range r.Triggers {
+					wfName = strings.TrimSpace(wfName)
+					if wfName == "" {
+						continue
+					}
+					wfNodeID := "workflow:" + wfName
+					addEdge(FlowGraphEdge{
+						From:     rNodeID,
+						To:       wfNodeID,
+						Kind:     "triggers_workflow",
+						Label:    "triggerWorkflow",
 						Contract: c.Name,
-						Status:   ver.Status,
-						Version:  ver.Version,
-						Metadata: map[string]any{
-							"rule":     r.Name,
-							"severity": r.Severity,
-							"on":       r.On,
-							"before":   r.Before,
-							"triggers": r.Triggers,
-						},
 					})
-					for _, on := range r.On {
-						if strings.HasPrefix(on, "$") {
-							evID := eventNodeID(c.Name, on)
-							addNode(FlowGraphNode{ID: evID, Kind: "event", Label: on, Contract: c.Name})
-							addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
-						} else {
-							stID := stepNodeID(c.Name, on)
-							addNode(FlowGraphNode{ID: stID, Kind: "step", Label: on, Contract: c.Name})
-							addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
-						}
+					referencedWorkflows[wfName] = append(referencedWorkflows[wfName], rNodeID)
+					if triggeredByContracts[wfName] == nil {
+						triggeredByContracts[wfName] = map[string]bool{}
 					}
-					for _, bef := range r.Before {
-						stID := stepNodeID(c.Name, bef)
-						addNode(FlowGraphNode{ID: stID, Kind: "step", Label: bef, Contract: c.Name})
-						addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "before", Contract: c.Name})
-					}
-					if r.After != nil {
-						if len(r.After.Steps) == 0 {
-							evID := eventNodeID(c.Name, "$thread.started")
-							addNode(FlowGraphNode{ID: evID, Kind: "event", Label: "$thread.started", Contract: c.Name})
-							addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
-						} else {
-							for _, st := range r.After.Steps {
-								stID := stepNodeID(c.Name, st)
-								addNode(FlowGraphNode{ID: stID, Kind: "step", Label: st, Contract: c.Name})
-								addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
-							}
-						}
-					}
-					for _, wfName := range r.Triggers {
-						wfName = strings.TrimSpace(wfName)
-						if wfName == "" {
-							continue
-						}
-						wfNodeID := "workflow:" + wfName
-						addEdge(FlowGraphEdge{
-							From:     rNodeID,
-							To:       wfNodeID,
-							Kind:     "triggers_workflow",
-							Label:    "triggerWorkflow",
-							Contract: c.Name,
-						})
-						referencedWorkflows[wfName] = append(referencedWorkflows[wfName], rNodeID)
-						if triggeredByContracts[wfName] == nil {
-							triggeredByContracts[wfName] = map[string]bool{}
-						}
-						triggeredByContracts[wfName][c.Name] = true
-					}
+					triggeredByContracts[wfName][c.Name] = true
 				}
 			}
 		}
@@ -270,15 +253,16 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 		activeByName[rec.Workflow.Name] = rec
 	}
 
-	var allWorkflowsByName map[string]*domain.Workflow
+	var missingDraftByName map[string]*domain.Workflow
 	if !includeDrafts {
-		if allList, listErr := s.store.ListByCompany(ctx, companyID); listErr == nil {
-			allWorkflowsByName = make(map[string]*domain.Workflow, len(allList))
-			for _, w := range allList {
-				if w != nil && !w.IsDeleted {
-					allWorkflowsByName[w.Name] = w
-				}
+		var missingNames []string
+		for wfName := range referencedWorkflows {
+			if _, ok := activeByName[wfName]; !ok {
+				missingNames = append(missingNames, wfName)
 			}
+		}
+		if len(missingNames) > 0 {
+			missingDraftByName, _ = s.store.GetByNamesAndCompany(ctx, companyID, missingNames)
 		}
 	}
 
@@ -361,8 +345,8 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 			continue
 		}
 		wfNodeID := "workflow:" + wfName
-		if !includeDrafts && allWorkflowsByName != nil {
-			if draftWf, exists := allWorkflowsByName[wfName]; exists {
+		if !includeDrafts && missingDraftByName != nil {
+			if draftWf, exists := missingDraftByName[wfName]; exists {
 				addNode(FlowGraphNode{
 					ID:      wfNodeID,
 					Kind:    "workflow",

@@ -83,25 +83,31 @@ func (r *companyRepository) UpdateDetails(ctx context.Context, id string, indust
 // UpdateName renames the company. The Engine also uses this name in the dashboard
 // and keeps the default team's name in sync unless an administrator renamed it separately.
 func (r *companyRepository) UpdateName(ctx context.Context, id, name string) error {
-	tx, err := r.pool.Begin(ctx)
+	_, err := r.pool.Exec(ctx, `
+		WITH old_c AS (
+			SELECT id, COALESCE(BTRIM(name), '') AS old_name
+			  FROM companies
+			 WHERE id = $2
+			 FOR UPDATE
+		),
+		upd_c AS (
+			UPDATE companies c
+			   SET name = $1, updated_at = NOW()
+			  FROM old_c
+			 WHERE c.id = old_c.id
+		)
+		UPDATE teams tm
+		   SET name = BTRIM($1), updated_at = NOW()
+		  FROM old_c
+		 WHERE tm.company_id = $2
+		   AND tm.is_default = true
+		   AND BTRIM($1) <> ''
+		   AND tm.name <> BTRIM($1)
+		   AND (tm.name = 'Default' OR (old_c.old_name <> '' AND tm.name = old_c.old_name))`,
+		name, id,
+	)
 	if err != nil {
-		return fmt.Errorf("begin company rename: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	var oldName string
-	_ = tx.QueryRow(ctx, `SELECT name FROM companies WHERE id = $1 FOR UPDATE`, id).Scan(&oldName)
-	if _, err := tx.Exec(ctx, `UPDATE companies SET name = $1, updated_at = NOW() WHERE id = $2`, name, id); err != nil {
 		return fmt.Errorf("update company name: %w", err)
-	}
-	var hasTeams bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err == nil && hasTeams {
-		if err := teams.SyncDefaultName(ctx, tx, id, name, "Default", oldName); err != nil {
-			return fmt.Errorf("sync default team name: %w", err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit company rename: %w", err)
 	}
 	return nil
 }

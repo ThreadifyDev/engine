@@ -16,7 +16,7 @@ body such as:
 ```json
 {
   "origin": "http://localhost:5173",
-  "actions": ["startThread", "recordThreadEvent", "recordBrowserAction", "waitFor"],
+  "actions": ["startThread", "recordThreadEvent", "recordBrowserAction", "can", "waitFor"],
   "thread_keys": ["order:123"],
   "thread_ids": [],
   "ttl_seconds": 300
@@ -30,7 +30,7 @@ thread. Other thread actions require a listed thread ID or a thread opened on
 the same WebSocket connection. Revoking the source service key invalidates its
 grants. Browser-origin requests cannot mint grants directly.
 
-Allowed actions are `startThread`, `recordThreadEvent`, `recordBrowserAction`, `waitFor`, `addRefs`,
+Allowed actions are `startThread`, `recordThreadEvent`, `recordBrowserAction`, `can`, `waitFor`, `addRefs`,
 `closeThread`, and `threadEnd`. Heartbeat, wait cancellation, connection close,
 and grant renewal are available for the connected session. Global
 notifications and direct GraphQL reads are outside browser grant scope.
@@ -44,9 +44,8 @@ key and an unlisted action; both should receive a grant denial. The service
 key must stay in your backend's environment.
 
 `recordBrowserAction` stores bounded action evidence in the thread activity log.
-For contracted threads the Engine marks an exact or classifier matched action
-as a step candidate; otherwise it records a substep under the latest completed
-step when one exists. Free-form threads use the `free_form` classification.
+For contracted threads the Engine records a mapped action as its step;
+otherwise it records a substep under the latest completed step when one exists. Free-form threads use the `free_form` classification.
 The browser SDK can map a click directly to `recordThreadEvent`.
 
 Administrators can open **Input config** from the relevant contract version page.

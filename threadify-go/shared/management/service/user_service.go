@@ -45,148 +45,63 @@ func NewUserService(
 }
 
 func (s *UserService) GetProfile(ctx context.Context, userID, companyID string) (*domain.UserProfile, error) {
-	user, err := s.userRepo.FindByID(ctx, userID)
+	prof, err := s.userRepo.FindProfileWithCompany(ctx, userID, companyID)
 	if err != nil {
-		s.logger.Error("get profile: failed to find user",
+		s.logger.Error("get profile: failed joined lookup",
 			zap.String("user_id", userID),
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("find user: %w", err)
-	}
-
-	company, err := s.companyRepo.FindByID(ctx, companyID)
-	if err != nil {
-		s.logger.Error("get profile: failed to find company",
 			zap.String("company_id", companyID),
 			zap.Error(err),
 		)
-		return nil, fmt.Errorf("find company: %w", err)
+		return nil, err
 	}
-
-	return &domain.UserProfile{User: user, Company: company}, nil
+	return prof, nil
 }
 
 func (s *UserService) UpdateProfile(ctx context.Context, userID, companyID string, req *domain.UpdateProfileCmd) (*domain.User, error) {
-	user, err := s.userRepo.FindByID(ctx, userID)
+	updatedUser, err := s.userRepo.UpdateProfileAndCompany(ctx, userID, companyID, req)
 	if err != nil {
-		s.logger.Error("update profile: failed to find user",
+		s.logger.Error("update profile: failed combined update",
 			zap.String("user_id", userID),
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("find user: %w", err)
-	}
-
-	_, err = s.companyRepo.FindByID(ctx, companyID)
-	if err != nil {
-		s.logger.Error("update profile: failed to find company",
 			zap.String("company_id", companyID),
 			zap.Error(err),
 		)
-		return nil, fmt.Errorf("find company: %w", err)
+		return nil, err
 	}
-
-	if err := s.userRepo.UpdateProfile(ctx, user.ID, req.FullName, req.JobRole, true); err != nil {
-		s.logger.Error("update profile: failed to update user",
-			zap.String("user_id", userID),
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("update user profile: %w", err)
-	}
-
-	companyProvided := (req.Industry != nil && *req.Industry != "") ||
-		(req.CompanySize != nil && *req.CompanySize != "") ||
-		(req.UseCase != nil && *req.UseCase != "")
-
-	if companyProvided {
-		if err := s.companyRepo.UpdateDetails(ctx, companyID, req.Industry, req.CompanySize, req.UseCase); err != nil {
-			s.logger.Error("update profile: failed to update company details",
-				zap.String("company_id", companyID),
-				zap.Error(err),
-			)
-			return nil, fmt.Errorf("update company details: %w", err)
-		}
-	}
-	// An empty name means "unchanged": the profile form always sends this field.
-	if req.CompanyName != nil && *req.CompanyName != "" {
-		if err := s.companyRepo.UpdateName(ctx, companyID, *req.CompanyName); err != nil {
-			return nil, fmt.Errorf("update company name: %w", err)
-		}
-	}
-	if req.ThreadRetentionDays != nil {
-		if err := s.companyRepo.UpdateRetention(ctx, companyID, *req.ThreadRetentionDays); err != nil {
-			return nil, fmt.Errorf("update company retention: %w", err)
-		}
-	}
-
-	updatedUser, err := s.userRepo.FindByID(ctx, user.ID)
-	if err != nil {
-		return nil, fmt.Errorf("fetch updated user profile: %w", err)
-	}
-
 	s.logger.Info("update profile: profile updated",
 		zap.String("user_id", userID),
 		zap.String("company_id", companyID),
 	)
-
 	return updatedUser, nil
 }
 
 func (s *UserService) MarkInstrumentationDone(ctx context.Context, userID string) (*domain.User, error) {
-	if err := s.userRepo.MarkFirstInstrumentationDone(ctx, userID); err != nil {
+	updatedUser, err := s.userRepo.MarkFirstInstrumentationDoneReturning(ctx, userID)
+	if err != nil {
 		s.logger.Error("mark instrumentation done: failed",
 			zap.String("user_id", userID),
 			zap.Error(err),
 		)
 		return nil, fmt.Errorf("mark instrumentation done: %w", err)
 	}
-
-	updatedUser, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
-		s.logger.Error("mark instrumentation done: failed to fetch updated user",
-			zap.String("user_id", userID),
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("fetch updated user: %w", err)
-	}
-
 	s.logger.Info("mark instrumentation done: user updated",
 		zap.String("user_id", userID),
 	)
-
 	return updatedUser, nil
 }
 
 func (s *UserService) ListTeamMembers(ctx context.Context, companyID string) ([]*domain.TeamMember, error) {
-	users, err := s.userRepo.ListByCompanyID(ctx, companyID)
+	members, err := s.userRepo.ListTeamMembersByCompanyID(ctx, companyID)
 	if err != nil {
-		s.logger.Error("list team members: failed to fetch users",
+		s.logger.Error("list team members: failed joined query",
 			zap.String("company_id", companyID),
 			zap.Error(err),
 		)
 		return nil, fmt.Errorf("list company users: %w", err)
 	}
-
-	members := make([]*domain.TeamMember, len(users))
-	for i, u := range users {
-		role := "member"
-		if roles, err := s.userRoleRepo.GetUserRoles(ctx, u.ID); err == nil && len(roles) > 0 {
-			role = roles[0]
-		}
-		members[i] = &domain.TeamMember{
-			ID:        u.ID,
-			Email:     u.Email,
-			FullName:  u.FullName,
-			JobRole:   u.JobRole,
-			Role:      role,
-			CreatedAt: u.CreatedAt,
-		}
-	}
-
 	s.logger.Info("list team members: users fetched successfully",
 		zap.String("company_id", companyID),
 		zap.Int("count", len(members)),
 	)
-
 	return members, nil
 }
 
@@ -195,7 +110,7 @@ func (s *UserService) RemoveTeamMember(ctx context.Context, requesterID, company
 		return serror.NewDomainError("You cannot remove yourself from the team", 400)
 	}
 
-	target, err := s.userRepo.FindByID(ctx, targetUserID)
+	target, roles, err := s.userRepo.FindByIDWithRoles(ctx, targetUserID)
 	if err != nil {
 		if errors.Is(err, serror.ErrUserNotFound) {
 			return serror.NewDomainError("User not found", 404)
@@ -213,15 +128,13 @@ func (s *UserService) RemoveTeamMember(ctx context.Context, requesterID, company
 		return serror.NewDomainError("User does not belong to your company", 403)
 	}
 
-	if roles, err := s.userRoleRepo.GetUserRoles(ctx, targetUserID); err == nil {
-		for _, r := range roles {
-			if r == "admin" {
-				s.logger.Warn("remove team member: attempt to remove admin",
-					zap.String("requester_id", requesterID),
-					zap.String("target_user_id", targetUserID),
-				)
-				return serror.NewDomainError("Cannot remove an administrator", 403)
-			}
+	for _, r := range roles {
+		if r == "admin" {
+			s.logger.Warn("remove team member: attempt to remove admin",
+				zap.String("requester_id", requesterID),
+				zap.String("target_user_id", targetUserID),
+			)
+			return serror.NewDomainError("Cannot remove an administrator", 403)
 		}
 	}
 

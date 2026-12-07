@@ -91,13 +91,63 @@ func cloneVersionRec(v *profileVersionRecord) *profileVersionRecord {
 	return &cp
 }
 
-func (m *memProfileCodeStore) GetProfileBySlug(_ context.Context, companyID, slug string) (*profileRecord, error) {
+func (m *memProfileCodeStore) GetProfileAndVersionBySlug(_ context.Context, companyID, slug string, versionSelector int) (*profileRecord, *profileVersionRecord, error) {
+	var rec *profileRecord
 	for _, p := range m.profiles {
 		if p.CompanyID == companyID && p.Slug == slug {
-			return cloneProfileRec(p), nil
+			rec = cloneProfileRec(p)
+			break
 		}
 	}
-	return nil, nil
+	if rec == nil || versionSelector == -2 {
+		return rec, nil, nil
+	}
+	vs := m.versions[rec.ID]
+	switch {
+	case versionSelector > 0:
+		for _, v := range vs {
+			if v.Version == versionSelector {
+				return rec, cloneVersionRec(v), nil
+			}
+		}
+	case versionSelector == 0:
+		if rec.LiveVersion != nil && *rec.LiveVersion > 0 {
+			for _, v := range vs {
+				if v.Version == *rec.LiveVersion {
+					return rec, cloneVersionRec(v), nil
+				}
+			}
+		}
+	case versionSelector == -1:
+		var best *profileVersionRecord
+		for _, v := range vs {
+			if best == nil || v.Version > best.Version {
+				best = v
+			}
+		}
+		return rec, cloneVersionRec(best), nil
+	}
+	return rec, nil, nil
+}
+
+func (m *memProfileCodeStore) GetProfileWithAllVersionsBySlug(_ context.Context, companyID, slug string) (*profileRecord, []*profileVersionRecord, error) {
+	var rec *profileRecord
+	for _, p := range m.profiles {
+		if p.CompanyID == companyID && p.Slug == slug {
+			rec = cloneProfileRec(p)
+			break
+		}
+	}
+	if rec == nil {
+		return nil, nil, nil
+	}
+	vs := m.versions[rec.ID]
+	out := make([]*profileVersionRecord, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, cloneVersionRec(v))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
+	return rec, out, nil
 }
 
 func (m *memProfileCodeStore) ListProfiles(_ context.Context, companyID, search string, scope postgres.TeamScope, limit, offset int) ([]*profileRecord, int, error) {
@@ -125,39 +175,6 @@ func (m *memProfileCodeStore) ListProfiles(_ context.Context, companyID, search 
 		end = total
 	}
 	return all[offset:end], total, nil
-}
-
-func (m *memProfileCodeStore) GetVersion(_ context.Context, profileTypeID string, version int) (*profileVersionRecord, error) {
-	for _, v := range m.versions[profileTypeID] {
-		if v.Version == version {
-			return cloneVersionRec(v), nil
-		}
-	}
-	return nil, nil
-}
-
-func (m *memProfileCodeStore) GetLatestVersion(_ context.Context, profileTypeID string) (*profileVersionRecord, error) {
-	vs := m.versions[profileTypeID]
-	if len(vs) == 0 {
-		return nil, nil
-	}
-	best := vs[0]
-	for _, v := range vs[1:] {
-		if v.Version > best.Version {
-			best = v
-		}
-	}
-	return cloneVersionRec(best), nil
-}
-
-func (m *memProfileCodeStore) ListVersions(_ context.Context, profileTypeID string) ([]*profileVersionRecord, error) {
-	vs := m.versions[profileTypeID]
-	out := make([]*profileVersionRecord, 0, len(vs))
-	for _, v := range vs {
-		out = append(out, cloneVersionRec(v))
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
-	return out, nil
 }
 
 func (m *memProfileCodeStore) GetLegacyProfileState(_ context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error) {
@@ -290,9 +307,14 @@ func (m *memProfileCodeStore) ListActiveTeamIDs(_ context.Context, _ string) ([]
 	return []string{"team-1", "team-2"}, nil
 }
 
-func (m *memProfileCodeStore) GetTemplateSQL(_ context.Context, templateID string) (string, bool, error) {
-	sql, ok := m.templates[templateID]
-	return sql, ok, nil
+func (m *memProfileCodeStore) GetTemplatesSQL(_ context.Context, templateIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(templateIDs))
+	for _, id := range templateIDs {
+		if sql, ok := m.templates[id]; ok {
+			out[id] = sql
+		}
+	}
+	return out, nil
 }
 
 func (m *memProfileCodeStore) ExplainSQL(_ context.Context, _ string, _ map[string]any) error {
@@ -315,11 +337,22 @@ func (m *memProfileCodeStore) LoadLiveMetricsForBacktest(_ context.Context, prof
 	return m.liveMetrics[profileTypeID], nil
 }
 
-func (m *memProfileCodeStore) EvaluateMetric(_ context.Context, sqlQuery, refValue string, refKeys []string, _, _ time.Time, params map[string]any) ([]map[string]any, error) {
-	if m.evalFunc != nil {
-		return m.evalFunc(sqlQuery, refValue, refKeys, params)
+func (m *memProfileCodeStore) EvaluateMetricsBatch(_ context.Context, refValue string, refKeys []string, queries []postgres.MetricBatchQuery) (map[string][]map[string]any, map[string]error) {
+	rows := make(map[string][]map[string]any, len(queries))
+	errs := make(map[string]error)
+	for _, q := range queries {
+		if m.evalFunc != nil {
+			res, err := m.evalFunc(q.SQL, refValue, refKeys, q.Params)
+			if err != nil {
+				errs[q.Key] = err
+			} else {
+				rows[q.Key] = res
+			}
+		} else {
+			rows[q.Key] = []map[string]any{{"value": 42}}
+		}
 	}
-	return []map[string]any{{"value": 42}}, nil
+	return rows, errs
 }
 
 func (m *memProfileCodeStore) ClearMetricCache() {

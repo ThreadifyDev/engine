@@ -48,8 +48,8 @@ func NewBacktestRepository(pool *pgxpool.Pool) *BacktestRepository {
 	return &BacktestRepository{pool: pool}
 }
 
-// QueryThreads selects historical threads matching sel and loads their refs and
-// recorded steps (oldest first) in three bounded queries.
+// QueryThreads selects historical threads matching sel and loads their tags, refs,
+// and recorded steps (oldest first) in a single bounded SQL query.
 func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string, sel BacktestThreadSelector) ([]BacktestThreadData, error) {
 	limit := sel.Limit
 	if limit <= 0 {
@@ -100,60 +100,178 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		b.argIdx++
 	}
 
-	orderLimit := fmt.Sprintf(" ORDER BY t.created_at DESC LIMIT $%d", b.argIdx)
 	args := append(b.args, limit)
+	query := fmt.Sprintf(`
+		WITH page AS (
+			SELECT `+threadSelectCols+`
+			FROM threads t
+			WHERE %s
+			ORDER BY t.created_at DESC
+			LIMIT $%d
+		)
+		SELECT p.id, p.label, p.contract_id, p.contract_name, p.contract_version,
+		       p.owner_id, p.company_id, p.status, p.error, p.last_hash, p.integrity_seal,
+		       p.created_at, p.updated_at, p.completed_at, p.tags,
+		       COALESCE((
+		           SELECT jsonb_object_agg(tr.ref_key, tr.ref_value)
+		           FROM thread_refs tr
+		           WHERE tr.thread_id = p.id
+		       ), '{}'::jsonb) AS refs_json,
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'actor', COALESCE(ta.actor, ''),
+		               'service', COALESCE(ta.actor_service, ''),
+		               'payload', ta.payload,
+		               'recorded_at', (ta.recorded_at AT TIME ZONE 'UTC')
+		           ) ORDER BY ta.recorded_at ASC)
+		           FROM thread_activities ta
+		           WHERE ta.thread_id = p.id AND ta.activity_type = 'step_recorded'
+		       ), '[]'::jsonb) AS steps_json
+		FROM page p
+		ORDER BY p.created_at DESC`,
+		b.where, b.argIdx,
+	)
 
-	rows, err := r.pool.Query(ctx, b.buildSelect(threadSelectCols, "threads t", orderLimit), args...)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query backtest threads: %w", err)
 	}
 	defer rows.Close()
 
-	threads, err := scanThreadRows(rows)
-	if err != nil {
-		return nil, fmt.Errorf("scan backtest threads: %w", err)
-	}
-	if len(threads) == 0 {
-		return nil, nil
-	}
-
-	ids := make([]string, len(threads))
-	for i, th := range threads {
-		ids[i] = th.ID
+	type encodedStepActivity struct {
+		Actor      string          `json:"actor"`
+		Service    string          `json:"service"`
+		Payload    json.RawMessage `json:"payload"`
+		RecordedAt *time.Time      `json:"recorded_at"`
 	}
 
-	refsRepo := NewThreadRefsRepository(r.pool)
-	refsByThread, err := refsRepo.GetRefsBatch(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("load backtest refs: %w", err)
-	}
+	var out []BacktestThreadData
+	for rows.Next() {
+		var thread domain.Thread
+		var createdAt, updatedAt time.Time
+		var completedAt *time.Time
+		var contractID, contractName *string
+		var contractVersion *int
+		var ownerID sql.NullString
+		var status, errorMsg, label *string
+		var lastHash sql.NullString
+		var integritySeal []byte
+		var tags []string
+		var refsRaw, stepsRaw []byte
 
-	stepsByThread, err := r.loadStepsBatch(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]BacktestThreadData, len(threads))
-	for i, th := range threads {
-		if refs := refsByThread[th.ID]; refs != nil {
-			th.Refs = refs
+		if err := rows.Scan(
+			&thread.ID, &label, &contractID, &contractName, &contractVersion,
+			&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &integritySeal,
+			&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw,
+		); err != nil {
+			return nil, fmt.Errorf("scan backtest thread: %w", err)
 		}
-		out[i] = BacktestThreadData{
-			Thread: th,
-			Steps:  stepsByThread[th.ID],
+
+		thread.Tags = tags
+		thread.OwnerID = ownerID.String
+		thread.LastHash = lastHash.String
+		thread.IntegritySeal = integritySeal
+		if label != nil {
+			thread.Label = *label
 		}
+		if contractID != nil {
+			thread.ContractID = contractID
+		}
+		if contractName != nil {
+			thread.ContractName = *contractName
+		}
+		if contractVersion != nil {
+			thread.ContractVersion = contractVersion
+		}
+		if status != nil {
+			thread.Status = domain.ThreadStatus(*status)
+		} else {
+			thread.Status = domain.ThreadStatusActive
+		}
+		if errorMsg != nil {
+			thread.Error = *errorMsg
+		}
+		thread.StartedAt = createdAt
+		thread.CompletedAt = completedAt
+		thread.Refs = make(map[string]string)
+		if len(refsRaw) > 0 {
+			_ = json.Unmarshal(refsRaw, &thread.Refs)
+		}
+
+		var rawActs []encodedStepActivity
+		if len(stepsRaw) > 0 {
+			_ = json.Unmarshal(stepsRaw, &rawActs)
+		}
+		var steps []rulebook.Step
+		retryCounts := make(map[string]int)
+		for _, act := range rawActs {
+			var data map[string]any
+			if len(act.Payload) > 0 {
+				_ = json.Unmarshal(act.Payload, &data)
+			}
+			if data == nil {
+				data = map[string]any{}
+			}
+			stepName := stringField(data, "step_name")
+			if stepName == "" {
+				continue
+			}
+			st := stringField(data, "status")
+			if st == "" {
+				st = "success"
+			}
+			actorVal := act.Actor
+			if actorVal == "" {
+				actorVal = stringField(data, "actor")
+			}
+			serviceVal := act.Service
+			if serviceVal == "" {
+				serviceVal = stringField(data, "actorService")
+			}
+			at := stringField(data, "timestamp")
+			if at == "" && act.RecordedAt != nil {
+				at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
+			}
+			ctxMap := parseActivityContext(data["context"])
+			retries := retryCounts[stepName]
+			if st != "success" {
+				retryCounts[stepName] = retries + 1
+			}
+			steps = append(steps, rulebook.Step{
+				Name:    stepName,
+				Status:  st,
+				Context: ctxMap,
+				Actor:   actorVal,
+				Service: serviceVal,
+				At:      at,
+				Retries: retries,
+			})
+		}
+
+		out = append(out, BacktestThreadData{
+			Thread: &thread,
+			Steps:  steps,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate backtest threads: %w", err)
 	}
 	return out, nil
 }
 
-func (r *BacktestRepository) loadStepsBatch(ctx context.Context, threadIDs []string) (map[string][]rulebook.Step, error) {
-	rows, err := r.pool.Query(ctx, `
+func (r *BacktestRepository) loadStepsBatchBefore(ctx context.Context, threadIDs []string, asOf time.Time) (map[string][]rulebook.Step, error) {
+	query := `
 		SELECT thread_id, actor, actor_service, payload, recorded_at
 		FROM thread_activities
-		WHERE thread_id = ANY($1) AND activity_type = 'step_recorded'
-		ORDER BY thread_id, recorded_at ASC`,
-		threadIDs,
-	)
+		WHERE thread_id = ANY($1) AND activity_type = 'step_recorded'`
+	args := []any{threadIDs}
+	if !asOf.IsZero() {
+		query += ` AND recorded_at <= $2`
+		args = append(args, asOf.UTC())
+	}
+	query += ` ORDER BY thread_id, recorded_at ASC`
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query backtest step activities: %w", err)
 	}

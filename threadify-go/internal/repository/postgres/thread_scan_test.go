@@ -82,4 +82,49 @@ func TestBuildDeleteScopeTeamFiltering(t *testing.T) {
 		require.Equal(t, "t.company_id = $1 AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($2))", b.where)
 		require.Equal(t, []interface{}{"co-1", []string{"team-b"}}, b.args)
 	})
+
+	t.Run("non-admin filtering another team requires both caller team and target team", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+		ctx = context.WithValue(ctx, sharedauth.CtxTeamID, "team-a")
+		target := "team-b"
+		scoped, err := ApplyThreadTeamFilter(ctx, nil, "co-1", &target)
+		require.NoError(t, err)
+		b := buildDeleteScope(scoped, "co-1", nil, nil)
+		require.Equal(
+			t,
+			"t.company_id = $1 AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY($2)) AND EXISTS (SELECT 1 FROM thread_teams _ttf WHERE _ttf.thread_id = t.id AND _ttf.team_id = ANY($3))",
+			b.where,
+		)
+		require.Equal(t, []interface{}{"co-1", []string{"team-a"}, []string{"team-b"}}, b.args)
+	})
+}
+
+func TestApplyThreadTeamFilter(t *testing.T) {
+	teamA := "team-a"
+	teamB := "team-b"
+
+	adminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, true)
+	scopedAdmin, err := ApplyThreadTeamFilter(adminCtx, nil, "co-1", &teamB)
+	require.NoError(t, err)
+	require.Equal(t, TeamScope{All: false, TeamIDs: []string{"team-b"}}, TeamScopeFromContext(scopedAdmin))
+
+	nonAdminCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+	nonAdminCtx = context.WithValue(nonAdminCtx, sharedauth.CtxTeamID, "team-a")
+
+	scopedOwn, err := ApplyThreadTeamFilter(nonAdminCtx, nil, "co-1", &teamA)
+	require.NoError(t, err)
+	require.Equal(t, TeamScope{All: false, TeamIDs: []string{"team-a"}}, TeamScopeFromContext(scopedOwn))
+
+	scopedCross, err := ApplyThreadTeamFilter(nonAdminCtx, nil, "co-1", &teamB)
+	require.NoError(t, err)
+	require.Equal(t, TeamScope{
+		All:             false,
+		TeamIDs:         []string{"team-a"},
+		RequiredTeamIDs: []string{"team-b"},
+	}, TeamScopeFromContext(scopedCross))
+
+	noTeamCtx := context.WithValue(context.Background(), sharedauth.CtxSeesAllTeams, false)
+	scopedNoTeam, err := ApplyThreadTeamFilter(noTeamCtx, nil, "co-1", &teamB)
+	require.NoError(t, err)
+	require.Equal(t, TeamScope{All: false, TeamIDs: []string{}}, TeamScopeFromContext(scopedNoTeam))
 }

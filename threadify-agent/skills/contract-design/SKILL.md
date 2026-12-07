@@ -73,7 +73,7 @@ export default rulebook(
 ```
 
 - **Triggers**: `on` runs when a step lands (`trigger === "step"`); `before` runs
-  before a step executes to answer `waitFor`/`can` (`trigger === "before"`);
+  before a step executes, when code calls `can` (`trigger === "before"`);
   `after` runs after a duration (`after: "10m"` from thread start or
   `after: { step: "approval", wait: "30m" }` after a step lands, `trigger === "after"`,
   with `deadlineAt`); `on: "$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (either)

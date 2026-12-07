@@ -36,35 +36,6 @@ func (m *MockContractRepository) EXPECT() *MockContractRepositoryMockRecorder {
 	return m.recorder
 }
 
-// CountByCompany mocks base method.
-func (m *MockContractRepository) CountByCompany(ctx context.Context, ownerID string) (int, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CountByCompany", ctx, ownerID)
-	ret0, _ := ret[0].(int)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CountByCompany indicates an expected call of CountByCompany.
-func (mr *MockContractRepositoryMockRecorder) CountByCompany(ctx, ownerID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByCompany", reflect.TypeOf((*MockContractRepository)(nil).CountByCompany), ctx, ownerID)
-}
-
-// Create mocks base method.
-func (m *MockContractRepository) Create(ctx context.Context, contract *domain.Contract) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Create", ctx, contract)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Create indicates an expected call of Create.
-func (mr *MockContractRepositoryMockRecorder) Create(ctx, contract interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockContractRepository)(nil).Create), ctx, contract)
-}
-
 // CreateContractWithVersion mocks base method.
 func (m *MockContractRepository) CreateContractWithVersion(ctx context.Context, contract *domain.Contract, version *domain.ContractVersion) error {
 	m.ctrl.T.Helper()
@@ -79,48 +50,19 @@ func (mr *MockContractRepositoryMockRecorder) CreateContractWithVersion(ctx, con
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateContractWithVersion", reflect.TypeOf((*MockContractRepository)(nil).CreateContractWithVersion), ctx, contract, version)
 }
 
-// CreateVersion mocks base method.
-func (m *MockContractRepository) CreateVersion(ctx context.Context, v *domain.ContractVersion) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateVersion", ctx, v)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateVersion indicates an expected call of CreateVersion.
-func (mr *MockContractRepositoryMockRecorder) CreateVersion(ctx, v interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateVersion", reflect.TypeOf((*MockContractRepository)(nil).CreateVersion), ctx, v)
-}
-
 // GetAllByCompany mocks base method.
-func (m *MockContractRepository) GetAllByCompany(ctx context.Context, ownerID string, opts domain.ContractListOptions) (domain.ContractListResult, error) {
+func (m *MockContractRepository) GetAllByCompany(ctx context.Context, companyID string, opts domain.ContractListOptions) (domain.ContractListResult, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetAllByCompany", ctx, ownerID, opts)
+	ret := m.ctrl.Call(m, "GetAllByCompany", ctx, companyID, opts)
 	ret0, _ := ret[0].(domain.ContractListResult)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetAllByCompany indicates an expected call of GetAllByCompany.
-func (mr *MockContractRepositoryMockRecorder) GetAllByCompany(ctx, ownerID, opts interface{}) *gomock.Call {
+func (mr *MockContractRepositoryMockRecorder) GetAllByCompany(ctx, companyID, opts interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllByCompany", reflect.TypeOf((*MockContractRepository)(nil).GetAllByCompany), ctx, ownerID, opts)
-}
-
-// GetAllVersions mocks base method.
-func (m *MockContractRepository) GetAllVersions(ctx context.Context, contractID string) ([]*domain.ContractVersion, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetAllVersions", ctx, contractID)
-	ret0, _ := ret[0].([]*domain.ContractVersion)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetAllVersions indicates an expected call of GetAllVersions.
-func (mr *MockContractRepositoryMockRecorder) GetAllVersions(ctx, contractID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllVersions", reflect.TypeOf((*MockContractRepository)(nil).GetAllVersions), ctx, contractID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllByCompany", reflect.TypeOf((*MockContractRepository)(nil).GetAllByCompany), ctx, companyID, opts)
 }
 
 // GetByID mocks base method.
@@ -139,33 +81,18 @@ func (mr *MockContractRepositoryMockRecorder) GetByID(ctx, contractID interface{
 }
 
 // GetByIDAndCompany mocks base method.
-func (m *MockContractRepository) GetByIDAndCompany(ctx context.Context, contractID, ownerID string) (*domain.Contract, error) {
+func (m *MockContractRepository) GetByIDAndCompany(ctx context.Context, contractID, companyID string) (*domain.Contract, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByIDAndCompany", ctx, contractID, ownerID)
+	ret := m.ctrl.Call(m, "GetByIDAndCompany", ctx, contractID, companyID)
 	ret0, _ := ret[0].(*domain.Contract)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetByIDAndCompany indicates an expected call of GetByIDAndCompany.
-func (mr *MockContractRepositoryMockRecorder) GetByIDAndCompany(ctx, contractID, ownerID interface{}) *gomock.Call {
+func (mr *MockContractRepositoryMockRecorder) GetByIDAndCompany(ctx, contractID, companyID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByIDAndCompany", reflect.TypeOf((*MockContractRepository)(nil).GetByIDAndCompany), ctx, contractID, ownerID)
-}
-
-// GetByName mocks base method.
-func (m *MockContractRepository) GetByName(ctx context.Context, name string) (*domain.Contract, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByName", ctx, name)
-	ret0, _ := ret[0].(*domain.Contract)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetByName indicates an expected call of GetByName.
-func (mr *MockContractRepositoryMockRecorder) GetByName(ctx, name interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByName", reflect.TypeOf((*MockContractRepository)(nil).GetByName), ctx, name)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByIDAndCompany", reflect.TypeOf((*MockContractRepository)(nil).GetByIDAndCompany), ctx, contractID, companyID)
 }
 
 // GetByNameAndCompany mocks base method.
@@ -183,92 +110,129 @@ func (mr *MockContractRepositoryMockRecorder) GetByNameAndCompany(ctx, name, com
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByNameAndCompany", reflect.TypeOf((*MockContractRepository)(nil).GetByNameAndCompany), ctx, name, companyID)
 }
 
-// GetByNameSummary mocks base method.
-func (m *MockContractRepository) GetByNameSummary(ctx context.Context, name string) (*domain.Contract, error) {
+// GetContractAndVersionByID mocks base method.
+func (m *MockContractRepository) GetContractAndVersionByID(ctx context.Context, contractID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByNameSummary", ctx, name)
+	ret := m.ctrl.Call(m, "GetContractAndVersionByID", ctx, contractID, version)
+	ret0, _ := ret[0].(*domain.Contract)
+	ret1, _ := ret[1].(*domain.ContractVersion)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetContractAndVersionByID indicates an expected call of GetContractAndVersionByID.
+func (mr *MockContractRepositoryMockRecorder) GetContractAndVersionByID(ctx, contractID, version interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractAndVersionByID", reflect.TypeOf((*MockContractRepository)(nil).GetContractAndVersionByID), ctx, contractID, version)
+}
+
+// GetContractAndVersionByName mocks base method.
+func (m *MockContractRepository) GetContractAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetContractAndVersionByName", ctx, name, companyID, version)
+	ret0, _ := ret[0].(*domain.Contract)
+	ret1, _ := ret[1].(*domain.ContractVersion)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetContractAndVersionByName indicates an expected call of GetContractAndVersionByName.
+func (mr *MockContractRepositoryMockRecorder) GetContractAndVersionByName(ctx, name, companyID, version interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractAndVersionByName", reflect.TypeOf((*MockContractRepository)(nil).GetContractAndVersionByName), ctx, name, companyID, version)
+}
+
+// GetContractsAndVersionsBatch mocks base method.
+func (m *MockContractRepository) GetContractsAndVersionsBatch(ctx context.Context, companyID string, names []string, versions []int) (map[string]domain.ContractWithSelectedVersion, map[string]*domain.Contract, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetContractsAndVersionsBatch", ctx, companyID, names, versions)
+	ret0, _ := ret[0].(map[string]domain.ContractWithSelectedVersion)
+	ret1, _ := ret[1].(map[string]*domain.Contract)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetContractsAndVersionsBatch indicates an expected call of GetContractsAndVersionsBatch.
+func (mr *MockContractRepositoryMockRecorder) GetContractsAndVersionsBatch(ctx, companyID, names, versions interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractsAndVersionsBatch", reflect.TypeOf((*MockContractRepository)(nil).GetContractsAndVersionsBatch), ctx, companyID, names, versions)
+}
+
+// GetVersionsPage mocks base method.
+func (m *MockContractRepository) GetVersionsPage(ctx context.Context, contractID string, limit, offset int) ([]*domain.ContractVersion, int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetVersionsPage", ctx, contractID, limit, offset)
+	ret0, _ := ret[0].([]*domain.ContractVersion)
+	ret1, _ := ret[1].(int)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetVersionsPage indicates an expected call of GetVersionsPage.
+func (mr *MockContractRepositoryMockRecorder) GetVersionsPage(ctx, contractID, limit, offset interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVersionsPage", reflect.TypeOf((*MockContractRepository)(nil).GetVersionsPage), ctx, contractID, limit, offset)
+}
+
+// ListForFlowGraph mocks base method.
+func (m *MockContractRepository) ListForFlowGraph(ctx context.Context, companyID, contractFilter string, includeDrafts bool, limit int) ([]domain.ContractWithSelectedVersion, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListForFlowGraph", ctx, companyID, contractFilter, includeDrafts, limit)
+	ret0, _ := ret[0].([]domain.ContractWithSelectedVersion)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListForFlowGraph indicates an expected call of ListForFlowGraph.
+func (mr *MockContractRepositoryMockRecorder) ListForFlowGraph(ctx, companyID, contractFilter, includeDrafts, limit interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListForFlowGraph", reflect.TypeOf((*MockContractRepository)(nil).ListForFlowGraph), ctx, companyID, contractFilter, includeDrafts, limit)
+}
+
+// SoftDeleteScoped mocks base method.
+func (m *MockContractRepository) SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SoftDeleteScoped", ctx, contractID, companyID)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SoftDeleteScoped indicates an expected call of SoftDeleteScoped.
+func (mr *MockContractRepositoryMockRecorder) SoftDeleteScoped(ctx, contractID, companyID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SoftDeleteScoped", reflect.TypeOf((*MockContractRepository)(nil).SoftDeleteScoped), ctx, contractID, companyID)
+}
+
+// SoftDeleteVersionScoped mocks base method.
+func (m *MockContractRepository) SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SoftDeleteVersionScoped", ctx, contractID, version, companyID)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(string)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SoftDeleteVersionScoped indicates an expected call of SoftDeleteVersionScoped.
+func (mr *MockContractRepositoryMockRecorder) SoftDeleteVersionScoped(ctx, contractID, version, companyID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SoftDeleteVersionScoped", reflect.TypeOf((*MockContractRepository)(nil).SoftDeleteVersionScoped), ctx, contractID, version, companyID)
+}
+
+// UpdateAndCreateVersion mocks base method.
+func (m *MockContractRepository) UpdateAndCreateVersion(ctx context.Context, params domain.UpdateContractParams, v *domain.ContractVersion, replacePrevLive bool) (*domain.Contract, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateAndCreateVersion", ctx, params, v, replacePrevLive)
 	ret0, _ := ret[0].(*domain.Contract)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetByNameSummary indicates an expected call of GetByNameSummary.
-func (mr *MockContractRepositoryMockRecorder) GetByNameSummary(ctx, name interface{}) *gomock.Call {
+// UpdateAndCreateVersion indicates an expected call of UpdateAndCreateVersion.
+func (mr *MockContractRepositoryMockRecorder) UpdateAndCreateVersion(ctx, params, v, replacePrevLive interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByNameSummary", reflect.TypeOf((*MockContractRepository)(nil).GetByNameSummary), ctx, name)
-}
-
-// GetLatestVersion mocks base method.
-func (m *MockContractRepository) GetLatestVersion(ctx context.Context, contractID string) (*domain.ContractVersion, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetLatestVersion", ctx, contractID)
-	ret0, _ := ret[0].(*domain.ContractVersion)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetLatestVersion indicates an expected call of GetLatestVersion.
-func (mr *MockContractRepositoryMockRecorder) GetLatestVersion(ctx, contractID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLatestVersion", reflect.TypeOf((*MockContractRepository)(nil).GetLatestVersion), ctx, contractID)
-}
-
-// GetVersion mocks base method.
-func (m *MockContractRepository) GetVersion(ctx context.Context, contractID string, version int) (*domain.ContractVersion, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetVersion", ctx, contractID, version)
-	ret0, _ := ret[0].(*domain.ContractVersion)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetVersion indicates an expected call of GetVersion.
-func (mr *MockContractRepositoryMockRecorder) GetVersion(ctx, contractID, version interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVersion", reflect.TypeOf((*MockContractRepository)(nil).GetVersion), ctx, contractID, version)
-}
-
-// SoftDelete mocks base method.
-func (m *MockContractRepository) SoftDelete(ctx context.Context, contractID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SoftDelete", ctx, contractID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SoftDelete indicates an expected call of SoftDelete.
-func (mr *MockContractRepositoryMockRecorder) SoftDelete(ctx, contractID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SoftDelete", reflect.TypeOf((*MockContractRepository)(nil).SoftDelete), ctx, contractID)
-}
-
-// SoftDeleteVersion mocks base method.
-func (m *MockContractRepository) SoftDeleteVersion(ctx context.Context, contractID string, version int) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SoftDeleteVersion", ctx, contractID, version)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SoftDeleteVersion indicates an expected call of SoftDeleteVersion.
-func (mr *MockContractRepositoryMockRecorder) SoftDeleteVersion(ctx, contractID, version interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SoftDeleteVersion", reflect.TypeOf((*MockContractRepository)(nil).SoftDeleteVersion), ctx, contractID, version)
-}
-
-// Update mocks base method.
-func (m *MockContractRepository) Update(ctx context.Context, params domain.UpdateContractParams) (*domain.Contract, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Update", ctx, params)
-	ret0, _ := ret[0].(*domain.Contract)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// Update indicates an expected call of Update.
-func (mr *MockContractRepositoryMockRecorder) Update(ctx, params interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockContractRepository)(nil).Update), ctx, params)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAndCreateVersion", reflect.TypeOf((*MockContractRepository)(nil).UpdateAndCreateVersion), ctx, params, v, replacePrevLive)
 }
 
 // MockAuthRepository is a mock of AuthRepository interface.
@@ -428,20 +392,6 @@ func (mr *MockThreadRepositoryMockRecorder) Exists(ctx, threadID interface{}) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exists", reflect.TypeOf((*MockThreadRepository)(nil).Exists), ctx, threadID)
 }
 
-// ExtendTTL mocks base method.
-func (m *MockThreadRepository) ExtendTTL(ctx context.Context, threadID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ExtendTTL", ctx, threadID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ExtendTTL indicates an expected call of ExtendTTL.
-func (mr *MockThreadRepositoryMockRecorder) ExtendTTL(ctx, threadID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExtendTTL", reflect.TypeOf((*MockThreadRepository)(nil).ExtendTTL), ctx, threadID)
-}
-
 // Get mocks base method.
 func (m *MockThreadRepository) Get(ctx context.Context, threadID string, opts ...domain.ThreadReadOptions) (*domain.Thread, error) {
 	m.ctrl.T.Helper()
@@ -462,21 +412,6 @@ func (mr *MockThreadRepositoryMockRecorder) Get(ctx, threadID interface{}, opts 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockThreadRepository)(nil).Get), varargs...)
 }
 
-// GetByOwner mocks base method.
-func (m *MockThreadRepository) GetByOwner(ctx context.Context, ownerID string) ([]string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByOwner", ctx, ownerID)
-	ret0, _ := ret[0].([]string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetByOwner indicates an expected call of GetByOwner.
-func (mr *MockThreadRepositoryMockRecorder) GetByOwner(ctx, ownerID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByOwner", reflect.TypeOf((*MockThreadRepository)(nil).GetByOwner), ctx, ownerID)
-}
-
 // GetCompletedSteps mocks base method.
 func (m *MockThreadRepository) GetCompletedSteps(ctx context.Context, threadID string, opts ...domain.ThreadReadOptions) ([]string, error) {
 	m.ctrl.T.Helper()
@@ -495,26 +430,6 @@ func (mr *MockThreadRepositoryMockRecorder) GetCompletedSteps(ctx, threadID inte
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]interface{}{ctx, threadID}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCompletedSteps", reflect.TypeOf((*MockThreadRepository)(nil).GetCompletedSteps), varargs...)
-}
-
-// GetCompletedStepsCount mocks base method.
-func (m *MockThreadRepository) GetCompletedStepsCount(ctx context.Context, threadID string, opts ...domain.ThreadReadOptions) (int64, error) {
-	m.ctrl.T.Helper()
-	varargs := []interface{}{ctx, threadID}
-	for _, a := range opts {
-		varargs = append(varargs, a)
-	}
-	ret := m.ctrl.Call(m, "GetCompletedStepsCount", varargs...)
-	ret0, _ := ret[0].(int64)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetCompletedStepsCount indicates an expected call of GetCompletedStepsCount.
-func (mr *MockThreadRepositoryMockRecorder) GetCompletedStepsCount(ctx, threadID interface{}, opts ...interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	varargs := append([]interface{}{ctx, threadID}, opts...)
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCompletedStepsCount", reflect.TypeOf((*MockThreadRepository)(nil).GetCompletedStepsCount), varargs...)
 }
 
 // GetStepStatus mocks base method.
@@ -643,18 +558,293 @@ func (mr *MockAccessRepositoryMockRecorder) GrantOrUpdateAccess(ctx, params inte
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GrantOrUpdateAccess", reflect.TypeOf((*MockAccessRepository)(nil).GrantOrUpdateAccess), ctx, params)
 }
 
-// RevokeAccess mocks base method.
-func (m *MockAccessRepository) RevokeAccess(ctx context.Context, threadID, userID string) error {
+// MockLiveAccessRepository is a mock of LiveAccessRepository interface.
+type MockLiveAccessRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockLiveAccessRepositoryMockRecorder
+}
+
+// MockLiveAccessRepositoryMockRecorder is the mock recorder for MockLiveAccessRepository.
+type MockLiveAccessRepositoryMockRecorder struct {
+	mock *MockLiveAccessRepository
+}
+
+// NewMockLiveAccessRepository creates a new mock instance.
+func NewMockLiveAccessRepository(ctrl *gomock.Controller) *MockLiveAccessRepository {
+	mock := &MockLiveAccessRepository{ctrl: ctrl}
+	mock.recorder = &MockLiveAccessRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockLiveAccessRepository) EXPECT() *MockLiveAccessRepositoryMockRecorder {
+	return m.recorder
+}
+
+// CheckUserReadPermission mocks base method.
+func (m *MockLiveAccessRepository) CheckUserReadPermission(ctx context.Context, threadID, userID string) (*domain.PermissionCheckResult, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RevokeAccess", ctx, threadID, userID)
+	ret := m.ctrl.Call(m, "CheckUserReadPermission", ctx, threadID, userID)
+	ret0, _ := ret[0].(*domain.PermissionCheckResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CheckUserReadPermission indicates an expected call of CheckUserReadPermission.
+func (mr *MockLiveAccessRepositoryMockRecorder) CheckUserReadPermission(ctx, threadID, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckUserReadPermission", reflect.TypeOf((*MockLiveAccessRepository)(nil).CheckUserReadPermission), ctx, threadID, userID)
+}
+
+// GetAllAccess mocks base method.
+func (m *MockLiveAccessRepository) GetAllAccess(ctx context.Context, threadID string, opts ...domain.AccessReadOptions) (map[string]*domain.UserAccess, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, threadID}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetAllAccess", varargs...)
+	ret0, _ := ret[0].(map[string]*domain.UserAccess)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAllAccess indicates an expected call of GetAllAccess.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetAllAccess(ctx, threadID interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, threadID}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllAccess", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetAllAccess), varargs...)
+}
+
+// GetUserAccess mocks base method.
+func (m *MockLiveAccessRepository) GetUserAccess(ctx context.Context, threadID, userID string, opts ...domain.AccessReadOptions) (*domain.UserAccess, error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, threadID, userID}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetUserAccess", varargs...)
+	ret0, _ := ret[0].(*domain.UserAccess)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserAccess indicates an expected call of GetUserAccess.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetUserAccess(ctx, threadID, userID interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, threadID, userID}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserAccess", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetUserAccess), varargs...)
+}
+
+// GetUserAccessBatch mocks base method.
+func (m *MockLiveAccessRepository) GetUserAccessBatch(ctx context.Context, threadIDs []string, userID string) (map[string]*domain.UserAccess, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserAccessBatch", ctx, threadIDs, userID)
+	ret0, _ := ret[0].(map[string]*domain.UserAccess)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserAccessBatch indicates an expected call of GetUserAccessBatch.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetUserAccessBatch(ctx, threadIDs, userID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserAccessBatch", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetUserAccessBatch), ctx, threadIDs, userID)
+}
+
+// GetUserIDsByRuntimeRoles mocks base method.
+func (m *MockLiveAccessRepository) GetUserIDsByRuntimeRoles(ctx context.Context, threadID string, runtimeRoles []string) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserIDsByRuntimeRoles", ctx, threadID, runtimeRoles)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserIDsByRuntimeRoles indicates an expected call of GetUserIDsByRuntimeRoles.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetUserIDsByRuntimeRoles(ctx, threadID, runtimeRoles interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserIDsByRuntimeRoles", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetUserIDsByRuntimeRoles), ctx, threadID, runtimeRoles)
+}
+
+// GetUsersByPermissions mocks base method.
+func (m *MockLiveAccessRepository) GetUsersByPermissions(ctx context.Context, threadID string, requiredPermissions []string) ([]domain.UserPermissionInfo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUsersByPermissions", ctx, threadID, requiredPermissions)
+	ret0, _ := ret[0].([]domain.UserPermissionInfo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUsersByPermissions indicates an expected call of GetUsersByPermissions.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetUsersByPermissions(ctx, threadID, requiredPermissions interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersByPermissions", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetUsersByPermissions), ctx, threadID, requiredPermissions)
+}
+
+// GetUsersByPermissionsBatch mocks base method.
+func (m *MockLiveAccessRepository) GetUsersByPermissionsBatch(ctx context.Context, threadIDs, requiredPermissions []string) (map[string][]domain.UserPermissionInfo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUsersByPermissionsBatch", ctx, threadIDs, requiredPermissions)
+	ret0, _ := ret[0].(map[string][]domain.UserPermissionInfo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUsersByPermissionsBatch indicates an expected call of GetUsersByPermissionsBatch.
+func (mr *MockLiveAccessRepositoryMockRecorder) GetUsersByPermissionsBatch(ctx, threadIDs, requiredPermissions interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUsersByPermissionsBatch", reflect.TypeOf((*MockLiveAccessRepository)(nil).GetUsersByPermissionsBatch), ctx, threadIDs, requiredPermissions)
+}
+
+// GrantOrUpdateAccess mocks base method.
+func (m *MockLiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params domain.GrantAccessParams) (*domain.UserAccess, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GrantOrUpdateAccess", ctx, params)
+	ret0, _ := ret[0].(*domain.UserAccess)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GrantOrUpdateAccess indicates an expected call of GrantOrUpdateAccess.
+func (mr *MockLiveAccessRepositoryMockRecorder) GrantOrUpdateAccess(ctx, params interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GrantOrUpdateAccess", reflect.TypeOf((*MockLiveAccessRepository)(nil).GrantOrUpdateAccess), ctx, params)
+}
+
+// MockWaitRepository is a mock of WaitRepository interface.
+type MockWaitRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockWaitRepositoryMockRecorder
+}
+
+// MockWaitRepositoryMockRecorder is the mock recorder for MockWaitRepository.
+type MockWaitRepositoryMockRecorder struct {
+	mock *MockWaitRepository
+}
+
+// NewMockWaitRepository creates a new mock instance.
+func NewMockWaitRepository(ctrl *gomock.Controller) *MockWaitRepository {
+	mock := &MockWaitRepository{ctrl: ctrl}
+	mock.recorder = &MockWaitRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockWaitRepository) EXPECT() *MockWaitRepositoryMockRecorder {
+	return m.recorder
+}
+
+// Begin mocks base method.
+func (m *MockWaitRepository) Begin(ctx context.Context, req *domain.RecordEventCmd, stepID, owner string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Begin", ctx, req, stepID, owner)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// RevokeAccess indicates an expected call of RevokeAccess.
-func (mr *MockAccessRepositoryMockRecorder) RevokeAccess(ctx, threadID, userID interface{}) *gomock.Call {
+// Begin indicates an expected call of Begin.
+func (mr *MockWaitRepositoryMockRecorder) Begin(ctx, req, stepID, owner interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RevokeAccess", reflect.TypeOf((*MockAccessRepository)(nil).RevokeAccess), ctx, threadID, userID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Begin", reflect.TypeOf((*MockWaitRepository)(nil).Begin), ctx, req, stepID, owner)
+}
+
+// Claim mocks base method.
+func (m *MockWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string, graph *domain.ContractGraph) (*domain.WaitResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Claim", ctx, req, owner, graph)
+	ret0, _ := ret[0].(*domain.WaitResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Claim indicates an expected call of Claim.
+func (mr *MockWaitRepositoryMockRecorder) Claim(ctx, req, owner, graph interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Claim", reflect.TypeOf((*MockWaitRepository)(nil).Claim), ctx, req, owner, graph)
+}
+
+// Complete mocks base method.
+func (m *MockWaitRepository) Complete(ctx context.Context, result domain.WaitResult, clearBarrier bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Complete", ctx, result, clearBarrier)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Complete indicates an expected call of Complete.
+func (mr *MockWaitRepositoryMockRecorder) Complete(ctx, result, clearBarrier interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Complete", reflect.TypeOf((*MockWaitRepository)(nil).Complete), ctx, result, clearBarrier)
+}
+
+// Result mocks base method.
+func (m *MockWaitRepository) Result(ctx context.Context, threadID, stepID string) (*domain.WaitResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Result", ctx, threadID, stepID)
+	ret0, _ := ret[0].(*domain.WaitResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Result indicates an expected call of Result.
+func (mr *MockWaitRepositoryMockRecorder) Result(ctx, threadID, stepID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Result", reflect.TypeOf((*MockWaitRepository)(nil).Result), ctx, threadID, stepID)
+}
+
+// Watch mocks base method.
+func (m *MockWaitRepository) Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Watch", ctx, threadID)
+	ret0, _ := ret[0].(<-chan interface{})
+	ret1, _ := ret[1].(func())
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// Watch indicates an expected call of Watch.
+func (mr *MockWaitRepositoryMockRecorder) Watch(ctx, threadID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Watch", reflect.TypeOf((*MockWaitRepository)(nil).Watch), ctx, threadID)
+}
+
+// MockThreadHashStore is a mock of ThreadHashStore interface.
+type MockThreadHashStore struct {
+	ctrl     *gomock.Controller
+	recorder *MockThreadHashStoreMockRecorder
+}
+
+// MockThreadHashStoreMockRecorder is the mock recorder for MockThreadHashStore.
+type MockThreadHashStoreMockRecorder struct {
+	mock *MockThreadHashStore
+}
+
+// NewMockThreadHashStore creates a new mock instance.
+func NewMockThreadHashStore(ctrl *gomock.Controller) *MockThreadHashStore {
+	mock := &MockThreadHashStore{ctrl: ctrl}
+	mock.recorder = &MockThreadHashStoreMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockThreadHashStore) EXPECT() *MockThreadHashStoreMockRecorder {
+	return m.recorder
+}
+
+// AdvanceHash mocks base method.
+func (m *MockThreadHashStore) AdvanceHash(ctx context.Context, threadID, version string, compute func(string) (string, error)) (string, string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AdvanceHash", ctx, threadID, version, compute)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(string)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// AdvanceHash indicates an expected call of AdvanceHash.
+func (mr *MockThreadHashStoreMockRecorder) AdvanceHash(ctx, threadID, version, compute interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AdvanceHash", reflect.TypeOf((*MockThreadHashStore)(nil).AdvanceHash), ctx, threadID, version, compute)
 }
 
 // MockActivityEventRepository is a mock of ActivityEventRepository interface.
@@ -922,6 +1112,193 @@ func (m *MockActivityRepository) RecordThreadCreated(ctx context.Context, thread
 func (mr *MockActivityRepositoryMockRecorder) RecordThreadCreated(ctx, threadID, creatorID, creatorRole, serviceName interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordThreadCreated", reflect.TypeOf((*MockActivityRepository)(nil).RecordThreadCreated), ctx, threadID, creatorID, creatorRole, serviceName)
+}
+
+// MockOTelTraceCorrelationRepository is a mock of OTelTraceCorrelationRepository interface.
+type MockOTelTraceCorrelationRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockOTelTraceCorrelationRepositoryMockRecorder
+}
+
+// MockOTelTraceCorrelationRepositoryMockRecorder is the mock recorder for MockOTelTraceCorrelationRepository.
+type MockOTelTraceCorrelationRepositoryMockRecorder struct {
+	mock *MockOTelTraceCorrelationRepository
+}
+
+// NewMockOTelTraceCorrelationRepository creates a new mock instance.
+func NewMockOTelTraceCorrelationRepository(ctrl *gomock.Controller) *MockOTelTraceCorrelationRepository {
+	mock := &MockOTelTraceCorrelationRepository{ctrl: ctrl}
+	mock.recorder = &MockOTelTraceCorrelationRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockOTelTraceCorrelationRepository) EXPECT() *MockOTelTraceCorrelationRepositoryMockRecorder {
+	return m.recorder
+}
+
+// AcquireCreationLock mocks base method.
+func (m *MockOTelTraceCorrelationRepository) AcquireCreationLock(ctx context.Context, companyID, traceID, token string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AcquireCreationLock", ctx, companyID, traceID, token)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AcquireCreationLock indicates an expected call of AcquireCreationLock.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) AcquireCreationLock(ctx, companyID, traceID, token interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AcquireCreationLock", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).AcquireCreationLock), ctx, companyID, traceID, token)
+}
+
+// BindOrGetThreadID mocks base method.
+func (m *MockOTelTraceCorrelationRepository) BindOrGetThreadID(ctx context.Context, companyID, traceID, threadID string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BindOrGetThreadID", ctx, companyID, traceID, threadID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BindOrGetThreadID indicates an expected call of BindOrGetThreadID.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) BindOrGetThreadID(ctx, companyID, traceID, threadID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindOrGetThreadID", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).BindOrGetThreadID), ctx, companyID, traceID, threadID)
+}
+
+// ClaimSpanWithTraceCheck mocks base method.
+func (m *MockOTelTraceCorrelationRepository) ClaimSpanWithTraceCheck(ctx context.Context, companyID, traceID, spanID, token string) (bool, bool, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimSpanWithTraceCheck", ctx, companyID, traceID, spanID, token)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(bool)
+	ret3, _ := ret[3].(error)
+	return ret0, ret1, ret2, ret3
+}
+
+// ClaimSpanWithTraceCheck indicates an expected call of ClaimSpanWithTraceCheck.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ClaimSpanWithTraceCheck(ctx, companyID, traceID, spanID, token interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimSpanWithTraceCheck", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ClaimSpanWithTraceCheck), ctx, companyID, traceID, spanID, token)
+}
+
+// ClaimSpansBatch mocks base method.
+func (m *MockOTelTraceCorrelationRepository) ClaimSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) ([]domain.OTelSpanClaimOutcome, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimSpansBatch", ctx, claims)
+	ret0, _ := ret[0].([]domain.OTelSpanClaimOutcome)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimSpansBatch indicates an expected call of ClaimSpansBatch.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ClaimSpansBatch(ctx, claims interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ClaimSpansBatch), ctx, claims)
+}
+
+// CompleteSpansBatch mocks base method.
+func (m *MockOTelTraceCorrelationRepository) CompleteSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompleteSpansBatch", ctx, claims)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// CompleteSpansBatch indicates an expected call of CompleteSpansBatch.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) CompleteSpansBatch(ctx, claims interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).CompleteSpansBatch), ctx, claims)
+}
+
+// GetThreadID mocks base method.
+func (m *MockOTelTraceCorrelationRepository) GetThreadID(ctx context.Context, companyID, traceID string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetThreadID", ctx, companyID, traceID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetThreadID indicates an expected call of GetThreadID.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetThreadID(ctx, companyID, traceID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadID", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetThreadID), ctx, companyID, traceID)
+}
+
+// GetTraceCorrelation mocks base method.
+func (m *MockOTelTraceCorrelationRepository) GetTraceCorrelation(ctx context.Context, companyID, traceID string) (string, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTraceCorrelation", ctx, companyID, traceID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetTraceCorrelation indicates an expected call of GetTraceCorrelation.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetTraceCorrelation(ctx, companyID, traceID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTraceCorrelation", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetTraceCorrelation), ctx, companyID, traceID)
+}
+
+// GetTraceCorrelationsBatch mocks base method.
+func (m *MockOTelTraceCorrelationRepository) GetTraceCorrelationsBatch(ctx context.Context, companyIDs, traceIDs []string) (map[[2]string]domain.OTelCorrelationState, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTraceCorrelationsBatch", ctx, companyIDs, traceIDs)
+	ret0, _ := ret[0].(map[[2]string]domain.OTelCorrelationState)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetTraceCorrelationsBatch indicates an expected call of GetTraceCorrelationsBatch.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetTraceCorrelationsBatch(ctx, companyIDs, traceIDs interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTraceCorrelationsBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetTraceCorrelationsBatch), ctx, companyIDs, traceIDs)
+}
+
+// MarkTraceCompleted mocks base method.
+func (m *MockOTelTraceCorrelationRepository) MarkTraceCompleted(ctx context.Context, companyID, traceID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkTraceCompleted", ctx, companyID, traceID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkTraceCompleted indicates an expected call of MarkTraceCompleted.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) MarkTraceCompleted(ctx, companyID, traceID interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkTraceCompleted", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).MarkTraceCompleted), ctx, companyID, traceID)
+}
+
+// ReleaseCreationLock mocks base method.
+func (m *MockOTelTraceCorrelationRepository) ReleaseCreationLock(ctx context.Context, companyID, traceID, token string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReleaseCreationLock", ctx, companyID, traceID, token)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReleaseCreationLock indicates an expected call of ReleaseCreationLock.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ReleaseCreationLock(ctx, companyID, traceID, token interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseCreationLock", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ReleaseCreationLock), ctx, companyID, traceID, token)
+}
+
+// ReleaseSpansBatch mocks base method.
+func (m *MockOTelTraceCorrelationRepository) ReleaseSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReleaseSpansBatch", ctx, claims)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReleaseSpansBatch indicates an expected call of ReleaseSpansBatch.
+func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ReleaseSpansBatch(ctx, claims interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ReleaseSpansBatch), ctx, claims)
 }
 
 // MockNATSClient is a mock of NATSClient interface.

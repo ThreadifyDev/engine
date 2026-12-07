@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/teams"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var ErrUserConflict = errors.New("user_state_conflict")
@@ -89,9 +90,9 @@ func (s *BrowserService) lockUsers(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// authorizePermission rechecks actor authority after taking the lifecycle lock
-// using live role assignments that grant the requested permission.
-func (s *BrowserService) authorizePermission(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permission string) error {
+// lockAndAuthorizePermission acquires the company user-lifecycle advisory lock and
+// rechecks live actor authority in a single SQL round-trip.
+func (s *BrowserService) lockAndAuthorizePermission(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permission string) error {
 	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
 		return ErrUserDenied
 	}
@@ -100,8 +101,24 @@ func (s *BrowserService) authorizePermission(ctx context.Context, tx pgx.Tx, act
 		return ErrUserDenied
 	}
 	var allowed bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=$1 AND r.principal_type=$2 AND r.role_name = ANY($4)
- AND (($2='user' AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND company_id=$3 AND status='active')) OR ($2='service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id=$1 AND company_id=$3 AND is_active))))`, actor.UserID, actor.PrincipalType, actor.CompanyID, permittedRoles).Scan(&allowed)
+	err := tx.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		)
+		SELECT EXISTS(
+			SELECT 1
+			  FROM _lock, user_roles r
+			 WHERE r.principal_id = $2
+			   AND r.principal_type = $3
+			   AND r.role_name = ANY($5)
+			   AND (
+			       ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $4 AND status = 'active'))
+			       OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $4 AND is_active))
+			   )
+		)`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, actor.CompanyID, permittedRoles,
+	).Scan(&allowed)
 	if err != nil {
 		return err
 	}
@@ -154,50 +171,104 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 	if err != nil || address.Address != email || len(email) > 255 || len(name) > 255 || rolesErr != nil {
 		return EngineUser{}, false, ErrInvalidUser
 	}
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EngineUser{}, false, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("member.invite")
+	if len(permittedRoles) == 0 {
+		return EngineUser{}, false, ErrUserDenied
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return EngineUser{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return EngineUser{}, false, err
-	}
-	if err = s.authorizePermission(ctx, tx, actor, "member.invite"); err != nil {
-		return EngineUser{}, false, err
-	}
-	targetTeam, err := teams.ResolveActiveOrDefault(ctx, tx, actor.CompanyID, teamID, true)
+
+	var (
+		authOK        bool
+		teamFound     bool
+		targetTeamID  string
+		teamIsDefault bool
+		teamDeleted   bool
+	)
+	err = tx.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		auth_ok AS (
+			SELECT 1
+			  FROM _lock
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+			        AND (
+			            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+			            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+			        )
+			 )
+		),
+		resolved_team AS (
+			SELECT id, is_default, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE EXISTS (SELECT 1 FROM auth_ok)
+			   AND company_id = $5
+			   AND (
+			       ($6::text <> '' AND (id = $6 OR slug = $6))
+			       OR ($6::text = '' AND is_default = true)
+			   )
+			 ORDER BY (id = $6) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok),
+		       EXISTS(SELECT 1 FROM resolved_team),
+		       COALESCE((SELECT id FROM resolved_team), ''),
+		       COALESCE((SELECT is_default FROM resolved_team), false),
+		       COALESCE((SELECT deleted FROM resolved_team), false)`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, teamID,
+	).Scan(&authOK, &teamFound, &targetTeamID, &teamIsDefault, &teamDeleted)
 	if err != nil {
 		return EngineUser{}, false, err
 	}
-	if slices.Contains(normalizedRoles, "admin") && !targetTeam.IsDefault {
+	if !authOK {
+		return EngineUser{}, false, ErrUserDenied
+	}
+	if !teamFound {
+		return EngineUser{}, false, teams.ErrNotFound
+	}
+	if teamDeleted {
+		return EngineUser{}, false, teams.ErrTeamDeleted
+	}
+	if slices.Contains(normalizedRoles, "admin") && !teamIsDefault {
 		return EngineUser{}, false, teams.ErrAdminMustBeDefault
 	}
 	var u EngineUser
 	var company string
-	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status,COALESCE(company_id,''),team_id FROM users WHERE lower(email)=$1 FOR UPDATE`, email).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &company, &u.TeamID)
+	var existingRoles []string
+	err = tx.QueryRow(ctx, `
+		SELECT u.id,
+		       u.email,
+		       COALESCE(u.full_name, ''),
+		       u.status,
+		       COALESCE(u.company_id, ''),
+		       u.team_id,
+		       ARRAY(
+		           SELECT r.role_name
+		             FROM user_roles r
+		            WHERE r.principal_id = u.id AND r.principal_type = 'user'
+		            ORDER BY r.role_name
+		       )
+		  FROM users u
+		 WHERE lower(u.email) = $1
+		 FOR UPDATE`,
+		email,
+	).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &company, &u.TeamID, &existingRoles)
 	if err == nil {
 		if company != actor.CompanyID || u.Status != "invited" {
 			return EngineUser{}, false, ErrUserConflict
 		}
-		rows, qErr := tx.Query(ctx, `SELECT role_name FROM user_roles WHERE principal_id=$1 AND principal_type='user' ORDER BY role_name`, u.ID)
-		if qErr != nil {
-			return EngineUser{}, false, qErr
-		}
-		var existingRoles []string
-		for rows.Next() {
-			var r string
-			if scanErr := rows.Scan(&r); scanErr != nil {
-				rows.Close()
-				return EngineUser{}, false, scanErr
-			}
-			existingRoles = append(existingRoles, r)
-		}
-		qErr = rows.Err()
-		rows.Close()
-		if qErr != nil {
-			return EngineUser{}, false, qErr
-		}
-		if !slices.Equal(existingRoles, normalizedRoles) || u.FullName != name || u.TeamID != targetTeam.ID {
+		if !slices.Equal(existingRoles, normalizedRoles) || u.FullName != name || u.TeamID != targetTeamID {
 			return EngineUser{}, false, ErrUserConflict
 		}
 		u.Roles = existingRoles
@@ -206,19 +277,23 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return EngineUser{}, false, err
 	}
-	u = EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: normalizedRoles, TeamID: targetTeam.ID}
-	_, err = tx.Exec(ctx, `INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done,team_id) VALUES($1,$2,$3,$4,'invited',false,true,true,$5)`, u.ID, actor.CompanyID, u.Email, u.FullName, u.TeamID)
+	u = EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: normalizedRoles, TeamID: targetTeamID}
+	_, err = tx.Exec(ctx, `
+		WITH ins_user AS (
+			INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done,team_id)
+			VALUES($1::varchar,$2::varchar,$3::varchar,$4::varchar,'invited',false,true,true,$5::varchar)
+		),
+		ins_roles AS (
+			INSERT INTO user_roles (principal_id, principal_type, role_name, assigned_by)
+			SELECT $1::varchar, 'user', r, $7::varchar
+			  FROM UNNEST($6::text[]) AS r
+		)
+		INSERT INTO threadify_user_audit(company_id,actor_id,user_id,action,created_at)
+		VALUES($2::text,$7::text,$1::text,'user.invited',$8::timestamptz)`,
+		u.ID, actor.CompanyID, u.Email, u.FullName, u.TeamID, normalizedRoles, actor.UserID, s.now().UTC(),
+	)
 	if err != nil {
 		return EngineUser{}, false, ErrUserConflict
-	}
-	for _, role := range normalizedRoles {
-		_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, u.ID, role, actor.UserID)
-		if err != nil {
-			return EngineUser{}, false, err
-		}
-	}
-	if err = s.auditUser(ctx, tx, actor.UserID, u.ID, "user.invited"); err != nil {
-		return EngineUser{}, false, err
 	}
 	return u, true, tx.Commit(ctx)
 }
@@ -254,28 +329,79 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 	if change.Status != nil && *change.Status != "active" && *change.Status != "suspended" && *change.Status != "archived" {
 		return EngineUser{}, ErrInvalidUser
 	}
+	requiredPerm := "member.update"
+	if change.Status != nil && *change.Status == "archived" {
+		requiredPerm = "member.delete"
+	}
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EngineUser{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission(requiredPerm)
+	if len(permittedRoles) == 0 {
+		return EngineUser{}, ErrUserDenied
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return EngineUser{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return EngineUser{}, err
-	}
-	requiredPerm := "member.update"
-	if change.Status != nil && *change.Status == "archived" {
-		requiredPerm = "member.delete"
-	}
-	if err = s.authorizePermission(ctx, tx, actor, requiredPerm); err != nil {
-		return EngineUser{}, err
-	}
-	var u EngineUser
-	err = tx.QueryRow(ctx, `SELECT id,email,COALESCE(full_name,''),status,team_id FROM users WHERE id=$1 AND company_id=$2 FOR UPDATE`, id, actor.CompanyID).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &u.TeamID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return EngineUser{}, ErrUserMissing
-	}
+
+	var (
+		authOK        bool
+		userFound     bool
+		u             EngineUser
+		existingRoles []string
+		defaultTeamID string
+	)
+	err = tx.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		auth_ok AS (
+			SELECT 1
+			  FROM _lock
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+			        AND (
+			            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+			            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+			        )
+			 )
+		),
+		target_user AS (
+			SELECT u.id, u.email, COALESCE(u.full_name, '') AS full_name, u.status, u.team_id,
+			       ARRAY(
+			           SELECT r.role_name
+			             FROM user_roles r
+			            WHERE r.principal_id = u.id AND r.principal_type = 'user'
+			            ORDER BY r.role_name
+			       ) AS roles
+			  FROM users u
+			 WHERE EXISTS (SELECT 1 FROM auth_ok)
+			   AND u.id = $6 AND u.company_id = $5
+			 FOR UPDATE
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok),
+		       EXISTS(SELECT 1 FROM target_user),
+		       COALESCE((SELECT id FROM target_user), ''),
+		       COALESCE((SELECT email FROM target_user), ''),
+		       COALESCE((SELECT full_name FROM target_user), ''),
+		       COALESCE((SELECT status FROM target_user), ''),
+		       COALESCE((SELECT team_id FROM target_user), ''),
+		       COALESCE((SELECT roles FROM target_user), ARRAY[]::varchar[]),
+		       COALESCE((SELECT id FROM teams WHERE EXISTS (SELECT 1 FROM auth_ok) AND company_id = $5 AND is_default = true LIMIT 1), '')`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, id,
+	).Scan(&authOK, &userFound, &u.ID, &u.Email, &u.FullName, &u.Status, &u.TeamID, &existingRoles, &defaultTeamID)
 	if err != nil {
 		return EngineUser{}, err
+	}
+	if !authOK {
+		return EngineUser{}, ErrUserDenied
+	}
+	if !userFound {
+		return EngineUser{}, ErrUserMissing
 	}
 	if u.Status == "archived" {
 		return EngineUser{}, ErrUserConflict
@@ -294,78 +420,95 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 	}
 	// Admins must always belong to the Default team.
 	if hasRoleUpdate && slices.Contains(targetRoles, "admin") {
-		defaultTeamID, defErr := teams.DefaultID(ctx, tx, actor.CompanyID)
-		if defErr != nil {
-			return EngineUser{}, defErr
+		if defaultTeamID == "" {
+			return EngineUser{}, teams.ErrNotFound
 		}
 		u.TeamID = defaultTeamID
 	}
-	_, err = tx.Exec(ctx, `UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
+
+	if hasRoleUpdate {
+		_, err = tx.Exec(ctx, `
+			WITH upd_u AS (
+				UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1
+			),
+			del_r AS (
+				DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'
+			)
+			INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by)
+			SELECT $1,'user',r,$6
+			  FROM UNNEST($5::text[]) AS r`,
+			id, u.FullName, u.Status, u.TeamID, targetRoles, actor.UserID,
+		)
+		u.Roles = append([]string{}, targetRoles...)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
+		if existingRoles == nil {
+			u.Roles = []string{}
+		} else {
+			u.Roles = existingRoles
+		}
+	}
 	if err != nil {
 		return EngineUser{}, err
 	}
-	if hasRoleUpdate {
-		_, err = tx.Exec(ctx, `DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, id)
-		if err != nil {
-			return EngineUser{}, err
-		}
-		for _, role := range targetRoles {
-			_, err = tx.Exec(ctx, `INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'user',$2,$3)`, id, role, actor.UserID)
-			if err != nil {
-				return EngineUser{}, err
-			}
-		}
-	}
+
+	now := s.now().UTC()
+	invalidateSessions := change.Status != nil || hasRoleUpdate
+	archiveKeys := u.Status == "archived"
 	var admins int
-	err = tx.QueryRow(ctx, `SELECT count(*) FROM users u JOIN user_roles r ON r.principal_id=u.id AND r.principal_type='user' AND r.role_name='admin' WHERE u.company_id=$1 AND u.status='active'`, actor.CompanyID).Scan(&admins)
+	err = tx.QueryRow(ctx, `
+		WITH admin_cnt AS (
+			SELECT count(*)::int AS cnt
+			  FROM users u
+			  JOIN user_roles r ON r.principal_id = u.id AND r.principal_type = 'user' AND r.role_name = 'admin'
+			 WHERE u.company_id = $1::text AND u.status = 'active'
+		),
+		rev_sess AS (
+			UPDATE threadify_browser_sessions
+			   SET revoked_at = $3::timestamptz
+			 WHERE $4::boolean
+			   AND (SELECT cnt FROM admin_cnt) > 0
+			   AND principal_id = $2::text AND principal_type = 'user' AND revoked_at IS NULL
+		),
+		rev_cli AS (
+			UPDATE threadify_cli_credentials
+			   SET revoked_at = $3::timestamptz
+			 WHERE $4::boolean
+			   AND (SELECT cnt FROM admin_cnt) > 0
+			   AND principal_id = $2::text AND principal_type = 'user' AND revoked_at IS NULL
+		),
+		rev_keys AS (
+			UPDATE api_keys
+			   SET is_active = false, revoked_at = ($3::timestamptz AT TIME ZONE 'UTC')
+			 WHERE $5::boolean
+			   AND (SELECT cnt FROM admin_cnt) > 0
+			   AND user_id = $2::text AND service_account_id IS NULL
+		),
+		ins_audit AS (
+			INSERT INTO threadify_user_audit(company_id,actor_id,user_id,action,created_at)
+			SELECT $1::text, $6::text, $2::text, $7::text, $3::timestamptz
+			  FROM admin_cnt
+			 WHERE cnt > 0
+		)
+		SELECT cnt FROM admin_cnt`,
+		actor.CompanyID, id, now, invalidateSessions, archiveKeys, actor.UserID, "user.updated:"+u.Status,
+	).Scan(&admins)
 	if err != nil {
 		return EngineUser{}, err
 	}
 	if admins == 0 {
 		return EngineUser{}, ErrLastAdmin
 	}
-	// Status and role changes invalidate existing sessions; reactivation requires a new session.
-	if change.Status != nil || hasRoleUpdate {
-		_, err = tx.Exec(ctx, `UPDATE threadify_browser_sessions SET revoked_at=$2 WHERE principal_id=$1 AND principal_type='user' AND revoked_at IS NULL`, id, s.now().UTC())
-		if err == nil {
-			_, err = tx.Exec(ctx, `UPDATE threadify_cli_credentials SET revoked_at=$2 WHERE principal_id=$1 AND principal_type='user' AND revoked_at IS NULL`, id, s.now().UTC())
-		}
-		if err != nil {
-			return EngineUser{}, err
-		}
-	}
-	if u.Status == "archived" {
-		_, err = tx.Exec(ctx, `UPDATE api_keys SET is_active=false,revoked_at=$2 WHERE user_id=$1 AND service_account_id IS NULL`, id, s.now().UTC())
-		if err != nil {
-			return EngineUser{}, err
-		}
-	}
-	rows, err := tx.Query(ctx, `SELECT role_name FROM user_roles WHERE principal_id=$1 AND principal_type='user' ORDER BY role_name`, id)
-	if err != nil {
-		return EngineUser{}, err
-	}
-	u.Roles = []string{}
-	for rows.Next() {
-		var role string
-		if err = rows.Scan(&role); err != nil {
-			rows.Close()
-			return EngineUser{}, err
-		}
-		u.Roles = append(u.Roles, role)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return EngineUser{}, err
-	}
-	if err = s.auditUser(ctx, tx, actor.UserID, id, "user.updated:"+u.Status); err != nil {
-		return EngineUser{}, err
-	}
 	return u, tx.Commit(ctx)
 }
 func (s *BrowserService) auditUser(ctx context.Context, tx pgx.Tx, actor, id, action string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO threadify_user_audit(company_id,actor_id,user_id,action,created_at) VALUES($1,$2,$3,$4,$5)`, s.registry.CompanyID(), actor, id, action, s.now().UTC())
 	return err
+}
+
+// HasActiveBrowserService reports whether a live BrowserService runtime is mounted.
+func HasActiveBrowserService() bool {
+	return currentBrowser.Load() != nil
 }
 
 // RequireActiveUser is shared by the external API so suspension cannot be bypassed with a raw user key.
@@ -382,7 +525,7 @@ func RequireActiveUser(ctx context.Context, id, company string) error {
 	return nil
 }
 
-// AuthenticateAPIKey resolves fresh key and principal state for Engine user management.
+// AuthenticateAPIKey resolves fresh key, principal, team, and roles in a single SQL query.
 func (s *BrowserService) AuthenticateAPIKey(ctx context.Context, key string) (*TokenClaims, error) {
 	if strings.HasPrefix(key, CLICredentialPrefix) {
 		return s.authenticateCLI(ctx, key)
@@ -393,10 +536,103 @@ func (s *BrowserService) AuthenticateAPIKey(ctx context.Context, key string) (*T
 	if _, err := s.registry.Snapshot(); err != nil {
 		return nil, ErrBrowserAuth
 	}
-	var id, kind string
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(service_account_id,user_id),CASE WHEN service_account_id IS NOT NULL THEN 'service_account' ELSE 'user' END FROM api_keys WHERE key_hash=$1 AND company_id=$2 AND is_active AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>($3::timestamptz AT TIME ZONE current_setting('TimeZone')))`, browserHash(key), s.registry.CompanyID(), s.now().UTC()).Scan(&id, &kind)
-	if err != nil {
+	companyID := s.registry.CompanyID()
+	now := s.now().UTC()
+	var (
+		id, kind      string
+		email         string
+		fullName      string
+		emailVerified bool
+		onboardDone   bool
+		firstInstDone bool
+		teamID        string
+		teamName      string
+		teamSlug      string
+		isDefaultTeam bool
+		roles         []string
+	)
+	err := s.pool.QueryRow(ctx, `
+		WITH ak AS (
+			SELECT COALESCE(service_account_id, user_id) AS principal_id,
+			       CASE WHEN service_account_id IS NOT NULL THEN 'service_account' ELSE 'user' END AS principal_type
+			  FROM api_keys
+			 WHERE key_hash = $1
+			   AND company_id = $2
+			   AND is_active
+			   AND revoked_at IS NULL
+			   AND (expires_at IS NULL OR expires_at > ($3::timestamptz AT TIME ZONE current_setting('TimeZone')))
+		),
+		principal AS (
+			SELECT ak.principal_id,
+			       ak.principal_type,
+			       u.email,
+			       COALESCE(u.full_name, '') AS full_name,
+			       u.email_verified,
+			       COALESCE(u.onboarding_completed, false) AS onboarding_completed,
+			       COALESCE(u.first_instrumentation_done, false) AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM ak
+			  JOIN users u ON ak.principal_type = 'user' AND u.id = ak.principal_id AND u.company_id = $2 AND u.status = 'active'
+			  JOIN teams tm ON tm.id = u.team_id AND tm.deleted_at IS NULL
+			UNION ALL
+			SELECT ak.principal_id,
+			       ak.principal_type,
+			       ''::varchar AS email,
+			       sa.name AS full_name,
+			       false AS email_verified,
+			       true AS onboarding_completed,
+			       true AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM ak
+			  JOIN service_accounts sa ON ak.principal_type <> 'user' AND sa.id = ak.principal_id AND sa.company_id = $2 AND sa.is_active
+			  JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
+		)
+		SELECT p.principal_id,
+		       p.principal_type,
+		       p.email,
+		       p.full_name,
+		       p.email_verified,
+		       p.onboarding_completed,
+		       p.first_instrumentation_done,
+		       p.team_id,
+		       p.team_name,
+		       p.team_slug,
+		       p.is_default,
+		       ARRAY(
+		           SELECT r.role_name
+		             FROM user_roles r
+		            WHERE r.principal_id = p.principal_id
+		              AND r.principal_type = p.principal_type
+		       )
+		  FROM principal p`,
+		browserHash(key), companyID, now,
+	).Scan(&id, &kind, &email, &fullName, &emailVerified, &onboardDone, &firstInstDone, &teamID, &teamName, &teamSlug, &isDefaultTeam, &roles)
+	if err != nil || len(roles) == 0 {
 		return nil, ErrBrowserAuth
 	}
-	return s.principalClaims(ctx, id, kind, s.now().Add(time.Hour))
+	return &TokenClaims{
+		UserID:                   id,
+		Sub:                      id,
+		CompanyID:                companyID,
+		Email:                    email,
+		FullName:                 fullName,
+		EmailVerified:            emailVerified,
+		OnboardingCompleted:      onboardDone,
+		FirstInstrumentationDone: firstInstDone,
+		Roles:                    roles,
+		ExpiresAt:                s.now().Add(time.Hour),
+		PrincipalType:            kind,
+		TeamID:                   teamID,
+		TeamName:                 teamName,
+		TeamSlug:                 teamSlug,
+		IsDefaultTeam:            isDefaultTeam,
+		SeesAllTeams:             SeesAllTeams(roles),
+		ProfileLoaded:            true,
+	}, nil
 }

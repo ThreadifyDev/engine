@@ -144,12 +144,16 @@ func (f *fakeOTelThreadWriter) LookupThreadForIngestion(ctx context.Context, id,
 }
 
 type fakeOTelCorrelationRepository struct {
-	mu          sync.Mutex
-	threads     map[string]string
-	createLocks map[string]string
-	completed   map[string]bool
-	spans       map[string]string
-	err         error
+	mu                 sync.Mutex
+	threads            map[string]string
+	createLocks        map[string]string
+	completed          map[string]bool
+	spans              map[string]string
+	err                error
+	batchGetCalls      int
+	batchClaimCalls    int
+	batchCompleteCalls int
+	batchReleaseCalls  int
 }
 
 func newFakeOTelCorrelationRepository() *fakeOTelCorrelationRepository {
@@ -178,27 +182,46 @@ func (f *fakeOTelCorrelationRepository) GetThreadID(_ context.Context, companyID
 	return f.threads[f.traceKey(companyID, traceID)], nil
 }
 
-func (f *fakeOTelCorrelationRepository) SetThreadIDIfAbsent(_ context.Context, companyID, traceID, threadID string) (bool, error) {
+func (f *fakeOTelCorrelationRepository) GetTraceCorrelation(_ context.Context, companyID, traceID string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return false, f.err
+		return "", false, f.err
 	}
-	key := f.traceKey(companyID, traceID)
-	if _, exists := f.threads[key]; exists {
-		return false, nil
-	}
-	f.threads[key] = threadID
-	return true, nil
+	k := f.traceKey(companyID, traceID)
+	return f.threads[k], f.completed[k], nil
 }
 
-func (f *fakeOTelCorrelationRepository) IsTraceCompleted(_ context.Context, companyID, traceID string) (bool, error) {
+func (f *fakeOTelCorrelationRepository) GetTraceCorrelationsBatch(_ context.Context, companyIDs, traceIDs []string) (map[[2]string]domain.OTelCorrelationState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.batchGetCalls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	res := make(map[[2]string]domain.OTelCorrelationState, len(companyIDs))
+	for i := range companyIDs {
+		k := f.traceKey(companyIDs[i], traceIDs[i])
+		res[[2]string{companyIDs[i], traceIDs[i]}] = domain.OTelCorrelationState{
+			ThreadID:  f.threads[k],
+			Completed: f.completed[k],
+		}
+	}
+	return res, nil
+}
+
+func (f *fakeOTelCorrelationRepository) BindOrGetThreadID(_ context.Context, companyID, traceID, threadID string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return false, f.err
+		return "", f.err
 	}
-	return f.completed[f.traceKey(companyID, traceID)], nil
+	key := f.traceKey(companyID, traceID)
+	if existing, exists := f.threads[key]; exists && existing != "" {
+		return existing, nil
+	}
+	f.threads[key] = threadID
+	return threadID, nil
 }
 
 func (f *fakeOTelCorrelationRepository) MarkTraceCompleted(_ context.Context, companyID, traceID string) error {
@@ -235,46 +258,75 @@ func (f *fakeOTelCorrelationRepository) ReleaseCreationLock(_ context.Context, c
 	return nil
 }
 
-func (f *fakeOTelCorrelationRepository) GetSpanState(_ context.Context, companyID, traceID, spanID string) (string, error) {
+func (f *fakeOTelCorrelationRepository) ClaimSpanWithTraceCheck(_ context.Context, companyID, traceID, spanID, token string) (bool, bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return "", f.err
+		return false, false, false, f.err
 	}
-	return f.spans[f.spanKey(companyID, traceID, spanID)], nil
+	tk := f.traceKey(companyID, traceID)
+	sk := f.spanKey(companyID, traceID, spanID)
+	switch f.spans[sk] {
+	case "done":
+		return true, false, f.completed[tk], nil
+	case "":
+		f.spans[sk] = token
+		return false, true, f.completed[tk], nil
+	default:
+		return false, false, f.completed[tk], nil
+	}
 }
 
-func (f *fakeOTelCorrelationRepository) ClaimSpan(_ context.Context, companyID, traceID, spanID, token string) (bool, error) {
+func (f *fakeOTelCorrelationRepository) ClaimSpansBatch(_ context.Context, claims []domain.OTelSpanClaimInput) ([]domain.OTelSpanClaimOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.batchClaimCalls++
 	if f.err != nil {
-		return false, f.err
+		return nil, f.err
 	}
-	key := f.spanKey(companyID, traceID, spanID)
-	if _, exists := f.spans[key]; exists {
-		return false, nil
+	outcomes := make([]domain.OTelSpanClaimOutcome, len(claims))
+	for i, c := range claims {
+		tk := f.traceKey(c.CompanyID, c.TraceID)
+		sk := f.spanKey(c.CompanyID, c.TraceID, c.SpanID)
+		switch f.spans[sk] {
+		case "":
+			f.spans[sk] = c.Token
+			outcomes[i] = domain.OTelSpanClaimOutcome{Claimed: true, TraceCompleted: f.completed[tk]}
+		case "done":
+			outcomes[i] = domain.OTelSpanClaimOutcome{AlreadyDone: true, TraceCompleted: f.completed[tk]}
+		default:
+			outcomes[i] = domain.OTelSpanClaimOutcome{TraceCompleted: f.completed[tk]}
+		}
 	}
-	f.spans[key] = token
-	return true, nil
+	return outcomes, nil
 }
 
-func (f *fakeOTelCorrelationRepository) CompleteSpan(_ context.Context, companyID, traceID, spanID, token string) error {
+func (f *fakeOTelCorrelationRepository) CompleteSpansBatch(_ context.Context, claims []domain.OTelSpanClaimInput) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	key := f.spanKey(companyID, traceID, spanID)
-	if f.spans[key] != token {
-		return errors.New("claim lost")
+	f.batchCompleteCalls++
+	if f.err != nil {
+		return f.err
 	}
-	f.spans[key] = "done"
+	for _, c := range claims {
+		sk := f.spanKey(c.CompanyID, c.TraceID, c.SpanID)
+		if f.spans[sk] != c.Token {
+			return errors.New("claim lost")
+		}
+		f.spans[sk] = "done"
+	}
 	return nil
 }
 
-func (f *fakeOTelCorrelationRepository) ReleaseSpan(_ context.Context, companyID, traceID, spanID, token string) error {
+func (f *fakeOTelCorrelationRepository) ReleaseSpansBatch(_ context.Context, claims []domain.OTelSpanClaimInput) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	key := f.spanKey(companyID, traceID, spanID)
-	if f.spans[key] == token {
-		delete(f.spans, key)
+	f.batchReleaseCalls++
+	for _, c := range claims {
+		sk := f.spanKey(c.CompanyID, c.TraceID, c.SpanID)
+		if f.spans[sk] == c.Token {
+			delete(f.spans, sk)
+		}
 	}
 	return nil
 }
@@ -816,5 +868,89 @@ func TestOTelThreadTokenPreValidationAndExpiredTokenContinuation(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 1, resp3.GetPartialSuccess().GetRejectedSpans())
 		require.Len(t, base.records, 2)
+	})
+}
+
+func TestOTelTraceBufferFlushesOnSizeAndTimeFallback(t *testing.T) {
+	t.Run("size threshold flushes immediately and coalesces DB queries", func(t *testing.T) {
+		writer := newFakeOTelThreadWriter()
+		correlations := newFakeOTelCorrelationRepository()
+		svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+		svc.SetBufferConfig(4, 100, 5*time.Second)
+
+		start := time.Now()
+		var wg sync.WaitGroup
+		errs := make(chan error, 4)
+		for i := 0; i < 4; i++ {
+			idx := byte(i + 10)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sp := validOTelSpan()
+				sp.TraceId = append([]byte(nil), sp.TraceId...)
+				sp.TraceId[0] = idx
+				sp.SpanId = []byte{idx, 2, 3, 4, 5, 6, 7, 8}
+				resp, err := svc.Ingest(context.Background(), otelRequest(sp, nil), "owner-1", "company-1")
+				if err == nil && resp.GetPartialSuccess() != nil {
+					err = errors.New(resp.GetPartialSuccess().GetErrorMessage())
+				}
+				errs <- err
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		elapsed := time.Since(start)
+		for err := range errs {
+			require.NoError(t, err)
+		}
+
+		require.Less(t, elapsed, time.Second, "buffer reaching set size must flush immediately without waiting for fallback timer")
+		require.Len(t, writer.starts, 4)
+		require.Len(t, writer.records, 4)
+		require.Equal(t, 1, correlations.batchGetCalls, "all 4 traces must share 1 batched correlation query")
+		require.Equal(t, 1, correlations.batchClaimCalls, "all 4 spans must share 1 batched span claim query")
+		require.Equal(t, 1, correlations.batchCompleteCalls, "all 4 spans must share 1 batched span completion query")
+	})
+
+	t.Run("time fallback flushes unfilled buffer and Stop drains pending traces", func(t *testing.T) {
+		writer := newFakeOTelThreadWriter()
+		correlations := newFakeOTelCorrelationRepository()
+		svc := NewOTelTraceService(writer, correlations, zap.NewNop())
+		svc.SetBufferConfig(64, 512, 20*time.Millisecond)
+
+		start := time.Now()
+		resp, err := svc.Ingest(context.Background(), otelRequest(validOTelSpan(), nil), "owner-1", "company-1")
+		elapsed := time.Since(start)
+		require.NoError(t, err)
+		require.Nil(t, resp.GetPartialSuccess())
+		require.GreaterOrEqual(t, elapsed, 10*time.Millisecond)
+		require.Less(t, elapsed, time.Second)
+		require.Equal(t, 1, correlations.batchGetCalls)
+		require.Equal(t, 1, correlations.batchClaimCalls)
+		require.Equal(t, 1, correlations.batchCompleteCalls)
+
+		// Queue another trace with a long timer and confirm Stop drains it immediately.
+		svc.SetBufferConfig(64, 512, 5*time.Second)
+		sp2 := validOTelSpan()
+		sp2.TraceId = append([]byte(nil), sp2.TraceId...)
+		sp2.TraceId[0] = 77
+		sp2.SpanId = []byte{77, 2, 3, 4, 5, 6, 7, 8}
+
+		done := make(chan error, 1)
+		go func() {
+			_, ingestErr := svc.Ingest(context.Background(), otelRequest(sp2, nil), "owner-1", "company-1")
+			done <- ingestErr
+		}()
+		require.Eventually(t, func() bool {
+			svc.bufMu.Lock()
+			defer svc.bufMu.Unlock()
+			return len(svc.buf) == 1
+		}, time.Second, 2*time.Millisecond)
+
+		stopStart := time.Now()
+		require.NoError(t, svc.Stop(context.Background()))
+		require.NoError(t, <-done)
+		require.Less(t, time.Since(stopStart), time.Second)
+		require.Len(t, writer.records, 2)
 	})
 }

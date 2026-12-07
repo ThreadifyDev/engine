@@ -29,27 +29,33 @@ func (r *AuthRepository) FindSessionUser(ctx context.Context, subject string) (*
 	return &user, nil
 }
 
-// ValidateAPIKey retrieves API key information with service account and role details
+// ValidateAPIKey retrieves API key information with service account, team, and role details in 1 SQL query.
 func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*domain.AuthInfo, error) {
 	query := `
 		SELECT
-			sa.id as owner_id,
+			sa.id AS owner_id,
 			sa.company_id,
 			ak.is_active,
 			ak.expires_at,
 			tm.id,
-			tm.is_default
+			tm.is_default,
+			ARRAY(
+				SELECT role_name
+				  FROM user_roles
+				 WHERE principal_id = sa.id AND principal_type = 'service_account'
+			)
 		FROM api_keys ak
 		JOIN service_accounts sa ON ak.service_account_id = sa.id
 		JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
 		WHERE ak.key_hash = $1
-		AND ak.is_active = true
-		AND sa.is_active = true
+		  AND ak.is_active = true
+		  AND sa.is_active = true
 		LIMIT 1
 	`
 
 	var info domain.AuthInfo
 	var isActive bool
+	var roles []string
 
 	err := r.db.QueryRow(ctx, query, keyHash).Scan(
 		&info.OwnerID,
@@ -58,6 +64,7 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 		&info.ExpiresAt,
 		&info.TeamID,
 		&info.IsDefaultTeam,
+		&roles,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -66,10 +73,6 @@ func (r *AuthRepository) ValidateAPIKey(ctx context.Context, keyHash string) (*d
 		return nil, err
 	}
 
-	roles, err := r.GetUserRoles(ctx, info.OwnerID, "service_account")
-	if err != nil {
-		return nil, err
-	}
 	info.Roles = roles
 	if len(roles) > 0 {
 		info.Role = roles[0]

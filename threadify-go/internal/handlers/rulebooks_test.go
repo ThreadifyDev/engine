@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,12 +39,6 @@ func newStubRulebookStore() *stubRulebookStore {
 	}
 }
 
-func (s *stubRulebookStore) Create(_ context.Context, c *domain.Contract) error {
-	cp := *c
-	s.contracts[c.ID] = &cp
-	return nil
-}
-
 func (s *stubRulebookStore) CreateContractWithVersion(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
 	cp, vp := *c, *v
 	s.contracts[c.ID] = &cp
@@ -50,8 +46,13 @@ func (s *stubRulebookStore) CreateContractWithVersion(_ context.Context, c *doma
 	return nil
 }
 
-func (s *stubRulebookStore) Update(_ context.Context, p domain.UpdateContractParams) (*domain.Contract, error) {
+func (s *stubRulebookStore) UpdateAndCreateVersion(_ context.Context, p domain.UpdateContractParams, v *domain.ContractVersion, replacePrevLive bool) (*domain.Contract, error) {
 	c := s.contracts[p.ContractID]
+	if replacePrevLive && c.LiveVersion != nil && *c.LiveVersion > 0 {
+		if prev := s.versions[c.ID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
+			prev.Status = domain.ContractVersionStatusReplaced
+		}
+	}
 	c.LatestVersion = p.LatestVersion
 	if p.LiveVersion != nil {
 		lv := *p.LiveVersion
@@ -59,6 +60,11 @@ func (s *stubRulebookStore) Update(_ context.Context, p domain.UpdateContractPar
 	}
 	h := p.ContentHash
 	c.ContentHash = &h
+	if s.versions[v.ContractID] == nil {
+		s.versions[v.ContractID] = map[int]*domain.ContractVersion{}
+	}
+	vp := *v
+	s.versions[v.ContractID][v.Version] = &vp
 	cp := *c
 	return &cp, nil
 }
@@ -76,20 +82,6 @@ func (s *stubRulebookStore) GetByIDAndCompany(ctx context.Context, id, _ string)
 	return s.GetByID(ctx, id)
 }
 
-func (s *stubRulebookStore) GetByName(_ context.Context, name string) (*domain.Contract, error) {
-	for _, c := range s.contracts {
-		if c.Name == name {
-			cp := *c
-			return &cp, nil
-		}
-	}
-	return nil, shderrors.ErrContractNotFound
-}
-
-func (s *stubRulebookStore) GetByNameSummary(ctx context.Context, name string) (*domain.Contract, error) {
-	return s.GetByName(ctx, name)
-}
-
 func (s *stubRulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
 	for _, c := range s.contracts {
 		if c.Name == name && c.CompanyID == companyID {
@@ -98,6 +90,68 @@ func (s *stubRulebookStore) GetByNameAndCompany(_ context.Context, name, company
 		}
 	}
 	return nil, shderrors.ErrContractNotFound
+}
+
+func (s *stubRulebookStore) resolveVer(c *domain.Contract, ver int) (*domain.ContractVersion, error) {
+	vNum := ver
+	if vNum == -1 {
+		vNum = c.LatestVersion
+	} else if vNum == 0 {
+		if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			vNum = *c.LiveVersion
+		} else {
+			vNum = c.LatestVersion
+		}
+	}
+	v, ok := s.versions[c.ID][vNum]
+	if !ok {
+		return nil, shderrors.ErrContractNotFound
+	}
+	vp := *v
+	return &vp, nil
+}
+
+func (s *stubRulebookStore) GetContractAndVersionByID(_ context.Context, id string, ver int) (*domain.Contract, *domain.ContractVersion, error) {
+	c, ok := s.contracts[id]
+	if !ok {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	v, err := s.resolveVer(c, ver)
+	return &cp, v, err
+}
+
+func (s *stubRulebookStore) GetContractAndVersionByName(ctx context.Context, name, companyID string, ver int) (*domain.Contract, *domain.ContractVersion, error) {
+	c, err := s.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err := s.resolveVer(c, ver)
+	return c, v, err
+}
+
+func (s *stubRulebookStore) GetContractsAndVersionsBatch(ctx context.Context, companyID string, names []string, versions []int) (map[string]domain.ContractWithSelectedVersion, map[string]*domain.Contract, error) {
+	items := make(map[string]domain.ContractWithSelectedVersion, len(names))
+	contracts := make(map[string]*domain.Contract, len(names))
+	for i, name := range names {
+		c, err := s.GetByNameAndCompany(ctx, name, companyID)
+		if err != nil {
+			continue
+		}
+		contracts[name] = c
+		reqVer := 0
+		if i < len(versions) {
+			reqVer = versions[i]
+		}
+		if v, err := s.resolveVer(c, reqVer); err == nil && v != nil {
+			items[fmt.Sprintf("%s@%d", name, reqVer)] = domain.ContractWithSelectedVersion{Contract: *c, Version: *v}
+		}
+	}
+	return items, contracts, nil
+}
+
+func (s *stubRulebookStore) ListForFlowGraph(context.Context, string, string, bool, int) ([]domain.ContractWithSelectedVersion, error) {
+	return nil, nil
 }
 
 func (s *stubRulebookStore) GetAllByCompany(_ context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
@@ -111,43 +165,80 @@ func (s *stubRulebookStore) GetAllByCompany(_ context.Context, companyID string,
 	return domain.ContractListResult{Contracts: out, TotalCount: len(out)}, nil
 }
 
-func (s *stubRulebookStore) CountByCompany(_ context.Context, _ string) (int, error) { return len(s.contracts), nil }
-func (s *stubRulebookStore) SoftDelete(_ context.Context, _ string) error            { return nil }
-func (s *stubRulebookStore) CreateVersion(_ context.Context, v *domain.ContractVersion) error {
-	vp := *v
-	if s.versions[v.ContractID] == nil {
-		s.versions[v.ContractID] = map[int]*domain.ContractVersion{}
-	}
-	s.versions[v.ContractID][v.Version] = &vp
-	return nil
-}
-func (s *stubRulebookStore) GetVersion(_ context.Context, id string, ver int) (*domain.ContractVersion, error) {
-	v, ok := s.versions[id][ver]
-	if !ok {
-		return nil, shderrors.ErrContractNotFound
-	}
-	vp := *v
-	return &vp, nil
-}
-func (s *stubRulebookStore) GetLatestVersion(ctx context.Context, id string) (*domain.ContractVersion, error) {
+func (s *stubRulebookStore) GetVersionsPage(_ context.Context, id string, limit, offset int) ([]*domain.ContractVersion, int, error) {
 	c := s.contracts[id]
-	return s.GetVersion(ctx, id, c.LatestVersion)
-}
-func (s *stubRulebookStore) GetAllVersions(_ context.Context, id string) ([]*domain.ContractVersion, error) {
-	c := s.contracts[id]
-	var out []*domain.ContractVersion
+	var all []*domain.ContractVersion
 	for v := c.LatestVersion; v >= 1; v-- {
 		if row, ok := s.versions[id][v]; ok {
 			cp := *row
-			out = append(out, &cp)
+			all = append(all, &cp)
 		}
 	}
-	return out, nil
+	total := len(all)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return all[offset:end], total, nil
 }
-func (s *stubRulebookStore) SoftDeleteVersion(_ context.Context, _ string, _ int) error { return nil }
+
+func (s *stubRulebookStore) SoftDeleteScoped(context.Context, string, string) (int, error) {
+	return 200, nil
+}
+
+func (s *stubRulebookStore) SoftDeleteVersionScoped(context.Context, string, int, string) (int, string, error) {
+	return 200, "", nil
+}
+
+func (s *stubRulebookStore) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error) {
+	c, err := s.GetByNameAndCompany(ctx, targetName, companyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	reach, err := s.GetImporters(ctx, companyID, targetName)
+	return c, reach, err
+}
+
+func (s *stubRulebookStore) GetContractWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.Contract, []*domain.ContractVersion, *domain.RulebookReach, error) {
+	var (
+		c   *domain.Contract
+		err error
+	)
+	if id != nil && strings.TrimSpace(*id) != "" {
+		c, err = s.GetByID(ctx, strings.TrimSpace(*id))
+	} else if name != nil && strings.TrimSpace(*name) != "" {
+		c, err = s.GetByNameAndCompany(ctx, strings.TrimSpace(*name), companyID)
+	} else {
+		return nil, nil, nil, shderrors.ErrContractNotFound
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	vers, _, err := s.GetVersionsPage(ctx, c.ID, 0, 0)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var reach *domain.RulebookReach
+	if includeReach {
+		reach, _ = s.GetImporters(ctx, companyID, c.Name)
+	}
+	return c, vers, reach, nil
+}
+
 func (s *stubRulebookStore) SetVersionStatus(_ context.Context, id string, ver int, status string, pubBy *string, pubAt *time.Time, setLive bool) (*domain.Contract, *domain.ContractVersion, error) {
 	c := s.contracts[id]
 	v := s.versions[id][ver]
+	if setLive && c.LiveVersion != nil && *c.LiveVersion > 0 && *c.LiveVersion != ver {
+		if prev := s.versions[id][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
+			prev.Status = domain.ContractVersionStatusReplaced
+		}
+	}
 	v.Status = status
 	v.PublishedBy = pubBy
 	v.PublishedAt = pubAt

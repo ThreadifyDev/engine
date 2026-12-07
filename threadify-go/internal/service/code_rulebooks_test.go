@@ -45,20 +45,21 @@ type fakeContracts struct {
 	lookups  int
 }
 
-func (f *fakeContracts) GetByNameAndCompany(_ context.Context, name, _ string) (*domain.Contract, error) {
+func (f *fakeContracts) GetContractAndVersionByName(_ context.Context, name, _ string, version int) (*domain.Contract, *domain.ContractVersion, error) {
 	f.lookups++
 	if name != "refunds" {
-		return nil, errors.New("not found")
+		return nil, nil, errors.New("not found")
 	}
-	return &domain.Contract{ID: "c1", Name: name, LatestVersion: f.latest}, nil
-}
-
-func (f *fakeContracts) GetVersion(_ context.Context, _ string, version int) (*domain.ContractVersion, error) {
-	v, ok := f.versions[version]
+	c := &domain.Contract{ID: "c1", Name: name, LatestVersion: f.latest}
+	vNum := version
+	if vNum <= 0 {
+		vNum = f.latest
+	}
+	v, ok := f.versions[vNum]
 	if !ok {
-		return nil, errors.New("no such version")
+		return c, nil, errors.New("no such version")
 	}
-	return v, nil
+	return c, v, nil
 }
 
 func codeVersion(t *testing.T, code string) *domain.ContractVersion {

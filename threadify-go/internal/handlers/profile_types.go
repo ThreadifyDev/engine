@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	sharedauth "threadify-go/shared/auth"
-	"threadify-go/shared/domain"
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/repository"
@@ -45,17 +44,12 @@ func PutProfile(types repository.EntityProfileTypeRepository, profiles repositor
 			c.JSON(400, gin.H{"error": "valid type_id, ref_value and name (at most 255 bytes) required"})
 			return
 		}
-		typ, err := types.GetProfileTypeByID(c.Request.Context(), input.TypeID)
-		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, serror.ErrEntityProfileTypeNotFound) || (err == nil && (typ == nil || typ.CompanyID != company || typ.ArchivedAt != nil)) {
+		profile, err := profiles.UpsertNamedProfile(c.Request.Context(), uuid.NewString(), company, input.TypeID, input.Ref, input.Name)
+		if errors.Is(err, serror.ErrEntityProfileTypeNotFound) || errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(404, gin.H{"error": "profile type not found"})
 			return
 		}
 		if err != nil {
-			c.JSON(500, gin.H{"error": "could not load profile type"})
-			return
-		}
-		profile := &domain.EntityProfile{ID: uuid.NewString(), CompanyID: company, ProfileTypeID: typ.ID, RefKey: input.Ref, Name: input.Name}
-		if err = profiles.CreateProfile(c.Request.Context(), profile); err != nil {
 			status := 500
 			message := "could not save profile"
 			if errors.Is(err, registry.ErrLimit) {
@@ -69,11 +63,14 @@ func PutProfile(types repository.EntityProfileTypeRepository, profiles repositor
 			c.JSON(status, gin.H{"error": message})
 			return
 		}
-		profile, err = profiles.GetProfileByRefKey(c.Request.Context(), company, typ.ID, input.Ref)
-		if err != nil {
-			c.JSON(500, gin.H{"error": "profile saved but could not read result"})
-			return
-		}
-		c.JSON(200, gin.H{"data": gin.H{"id": profile.ID, "company_id": company, "profile_type_id": typ.ID, "ref_key": profile.RefKey, "name": profile.Name, "created_at": profile.CreatedAt, "last_active_at": profile.LastActiveAt}})
+		c.JSON(200, gin.H{"data": gin.H{
+			"id":              profile.ID,
+			"company_id":      company,
+			"profile_type_id": profile.ProfileTypeID,
+			"ref_key":         profile.RefKey,
+			"name":            profile.Name,
+			"created_at":      profile.CreatedAt,
+			"last_active_at":  profile.LastActiveAt,
+		}})
 	}
 }

@@ -58,6 +58,8 @@ func toGraphProfileDefinition(d service.ProfileDefinitionDTO) *generated.Profile
 		team.ID = d.Team.ID
 		team.Name = d.Team.Name
 		team.Slug = d.Team.Slug
+		team.IsDefault = d.Team.IsDefault
+		team.Deleted = d.Team.Deleted
 	}
 	refs := append([]string{}, d.Refs...)
 	if refs == nil {

@@ -93,7 +93,7 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, value := range map[string]any{
-		"registry.url": env["REGISTRY_URL"], "registry.license_key": env["LICENSE_KEY"], "registry.company_id": env["ACCOUNT_ID"],
+		"registry.url": env["REGISTRY_URL"], "license_key": env["LICENSE_KEY"], "registry.company_id": env["ACCOUNT_ID"],
 		"server.host": "127.0.0.1", "server.port": httpPort, "postgres.url": env["POSTGRES_URL"],
 		"nats.mode": "embedded", "nats.store_dir": filepath.Join(work, "jetstream"), "rate_limit.enabled": false, "rate_limit.ip_rate_limit_enabled": false,
 		"jwks.url": "http://127.0.0.1:1/unused-jwks", "supabase.url": "",
@@ -180,10 +180,11 @@ func TestLiveRegistryFailureScenarios(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{"INSERT INTO service_accounts(id,company_id,name) VALUES($1,$2,'Live test')", []any{owner, env["ACCOUNT_ID"]}},
+		{"INSERT INTO teams(id,company_id,name,slug,is_default) VALUES(gen_random_uuid()::text,$1,'Default','default',true) ON CONFLICT DO NOTHING", []any{env["ACCOUNT_ID"]}},
+		{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2::varchar,(SELECT id FROM teams WHERE company_id=$2::varchar AND is_default=true LIMIT 1),'Live test')", []any{owner, env["ACCOUNT_ID"]}},
 		{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix) VALUES($1,$2,$3,$4,'tf_')", []any{keyID, owner, env["ACCOUNT_ID"], hex.EncodeToString(sum[:])}},
 		{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{owner}},
-		{"INSERT INTO entity_profile_type(id,company_id,name,slug,type) VALUES($1,$2,'Live profiles','live-profiles',ARRAY['live_customer'])", []any{uuid.NewString(), env["ACCOUNT_ID"]}},
+		{"INSERT INTO entity_profile_type(id,company_id,team_id,name,slug,type) VALUES($1,$2::varchar,(SELECT id FROM teams WHERE company_id=$2::varchar AND is_default=true LIMIT 1),'Live profiles','live-profiles',ARRAY['live_customer'])", []any{uuid.NewString(), env["ACCOUNT_ID"]}},
 	} {
 		if _, err = pool.Exec(ctx, statement.sql, statement.args...); err != nil {
 			t.Fatal(err)

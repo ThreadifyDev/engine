@@ -10,6 +10,22 @@ import (
 
 type ActionMappingValidator func(context.Context, string, actionmapping.Rule) error
 
+type actionMappingValCacheKey struct{}
+
+// WithActionMappingValidationCache attaches a request-scoped rulebook validation cache to ctx.
+func WithActionMappingValidationCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, actionMappingValCacheKey{}, make(map[string]error))
+}
+
+// ActionMappingValidationCacheFromContext returns the request-scoped rulebook validation cache, if present.
+func ActionMappingValidationCacheFromContext(ctx context.Context) map[string]error {
+	if ctx == nil {
+		return nil
+	}
+	m, _ := ctx.Value(actionMappingValCacheKey{}).(map[string]error)
+	return m
+}
+
 // ActionMappingsHandler manages OTel span and auto-captured browser action mappings for this Engine.
 func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, validate ActionMappingValidator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +63,9 @@ func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, valida
 				browserError(w, 400, err.Error())
 				return
 			}
+			valCtx := WithActionMappingValidationCache(r.Context())
 			for _, rule := range rules {
-				if err := validate(r.Context(), actor.CompanyID, rule); err != nil {
+				if err := validate(valCtx, actor.CompanyID, rule); err != nil {
 					browserError(w, 400, err.Error())
 					return
 				}
@@ -59,10 +76,7 @@ func (s *BrowserService) ActionMappingsHandler(store actionmapping.Store, valida
 				return
 			}
 			defer tx.Rollback(r.Context())
-			if err = s.lockUsers(r.Context(), tx); err == nil {
-				err = s.authorizePermission(r.Context(), tx, actor, "action_mappings.update")
-			}
-			if err != nil {
+			if err = s.lockAndAuthorizePermission(r.Context(), tx, actor, "action_mappings.update"); err != nil {
 				s.userError(w, err)
 				return
 			}

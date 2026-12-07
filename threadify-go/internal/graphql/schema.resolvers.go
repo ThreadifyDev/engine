@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/slug"
@@ -29,7 +28,6 @@ import (
 	"github.com/threadify/engine/internal/service"
 	apperrors "github.com/threadify/engine/internal/utils/errors"
 	"go.uber.org/zap"
-	"golang.org/x/sync/errgroup"
 )
 
 // ComputedMetrics is the resolver for the computedMetrics field.
@@ -66,6 +64,7 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 				zap.String("actualCompany", actualCompany))
 		} else {
 			graphqlType := toGraphQLProfileType(pType)
+			obj.ProfileType = graphqlType
 			metricsConfig = graphqlType.MetricsConfig
 			refKeys = pType.Type
 			profileTeamID = pType.TeamID
@@ -118,141 +117,143 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 		templateIDs = append(templateIDs, config.TemplateID)
 	}
 
-	templates, err := r.metricsRepo.GetMetricsTemplatesByIDs(ctx, templateIDs)
+	templateMap, err := loadMetricTemplatesCached(ctx, r.metricsRepo, templateIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch metric templates: %w", err)
-	}
-	templateMap := make(map[string]postgres.MetricsTemplate)
-	for _, t := range templates {
-		templateMap[t.ID] = t
 	}
 
 	combinedResults := make(map[string]interface{})
 	metricResults := make(map[string]interface{})
 
-	// Keep main's concurrent evaluation while preserving custom metric shapes.
-	var mu sync.Mutex
-	g, gCtx := errgroup.WithContext(ctx)
-	g.SetLimit(10)
-	for _, metricConfig := range metricsConfig {
-		g.Go(func() error {
-			template, exists := templateMap[metricConfig.TemplateID]
-			if !exists {
-				r.logger.Warn("metric template not found", zap.String("template_id", metricConfig.TemplateID))
-				return nil
-			}
-			sqlQuery := template.SQLContent
+	batchQueries := make([]postgres.MetricBatchQuery, 0, len(metricsConfig))
+	type resolvedMetricSlot struct {
+		key      string
+		config   *generated.EntityTypeMetricConfig
+		template postgres.MetricsTemplate
+		params   map[string]any
+	}
+	slots := make([]resolvedMetricSlot, 0, len(metricsConfig))
+	for i, metricConfig := range metricsConfig {
+		template, exists := templateMap[metricConfig.TemplateID]
+		if !exists {
+			r.logger.Warn("metric template not found", zap.String("template_id", metricConfig.TemplateID))
+			continue
+		}
+		var params map[string]any
+		if pMap, ok := metricConfig.Parameters.(map[string]interface{}); ok {
+			params = pMap
+		} else {
+			params = make(map[string]any)
+		}
+		qKey := fmt.Sprintf("m_%d", i)
+		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
+			Key:       qKey,
+			SQL:       template.SQLContent,
+			StartTime: start,
+			EndTime:   end,
+			Params:    params,
+		})
+		slots = append(slots, resolvedMetricSlot{
+			key:      qKey,
+			config:   metricConfig,
+			template: template,
+			params:   params,
+		})
+	}
 
-			var params map[string]any
-			if pMap, ok := metricConfig.Parameters.(map[string]interface{}); ok {
-				params = pMap
-			} else {
-				params = make(map[string]any)
-			}
-
-			results, err := r.metricsRepo.EvaluateEntityMetric(
-				gCtx,
-				sqlQuery,
-				obj.RefKey,
-				refKeys,
-				start,
-				end,
-				params,
+	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, refKeys, batchQueries)
+	for _, slot := range slots {
+		metricConfig := slot.config
+		template := slot.template
+		params := slot.params
+		if evalErr, hasErr := batchErrs[slot.key]; hasErr && evalErr != nil {
+			r.logger.Warn("failed to evaluate metric query",
+				zap.String("template_id", metricConfig.TemplateID),
+				zap.Error(evalErr),
 			)
-			if err != nil {
-				r.logger.Warn("failed to evaluate metric query",
-					zap.String("template_id", metricConfig.TemplateID),
-					zap.Error(err),
-				)
-				return nil
-			}
+			continue
+		}
+		results := batchResults[slot.key]
 
-			// Determine the display name: use custom Name if set, otherwise fallback to Template's MetricsName
-			metricDisplayName := template.MetricsName
-			if metricConfig.Name != nil && *metricConfig.Name != "" {
-				metricDisplayName = *metricConfig.Name
-			}
-			if metricDisplayName == "" {
-				metricDisplayName = metricConfig.TemplateID
-			}
+		// Determine the display name: use custom Name if set, otherwise fallback to Template's MetricsName
+		metricDisplayName := template.MetricsName
+		if metricConfig.Name != nil && *metricConfig.Name != "" {
+			metricDisplayName = *metricConfig.Name
+		}
+		if metricDisplayName == "" {
+			metricDisplayName = metricConfig.TemplateID
+		}
 
-			// Build param suffix from parameters and custom filter values.
-			// Code-defined QueryAST metrics (template IDs prefixed with "code_") bind
-			// compiler-generated @p1/@p2/... literals; omit those internal params so
-			// metric display names stay clean.
-			var paramStrs []string
-			if !strings.HasPrefix(metricConfig.TemplateID, "code_") {
-				for k, v := range params {
-					paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
-				}
+		// Build param suffix from parameters and custom filter values.
+		// Code-defined QueryAST metrics (template IDs prefixed with "code_") bind
+		// compiler-generated @p1/@p2/... literals; omit those internal params so
+		// metric display names stay clean.
+		var paramStrs []string
+		if !strings.HasPrefix(metricConfig.TemplateID, "code_") {
+			for k, v := range params {
+				paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
 			}
+		}
 
-			var filterKey string
-			var filterCount int
-			if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.Filters != nil {
-				if filtersSlice, ok := metricConfig.CustomDefinition.Filters.([]interface{}); ok {
-					for _, item := range filtersSlice {
-						if f, ok := item.(map[string]interface{}); ok {
-							key, _ := f["key"].(string)
-							value, _ := f["value"].(string)
-							if key != "" && value != "" {
-								paramStrs = append(paramStrs, key+":"+value)
-								filterKey = key
-								filterCount++
-							}
+		var filterKey string
+		var filterCount int
+		if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.Filters != nil {
+			if filtersSlice, ok := metricConfig.CustomDefinition.Filters.([]interface{}); ok {
+				for _, item := range filtersSlice {
+					if f, ok := item.(map[string]interface{}); ok {
+						key, _ := f["key"].(string)
+						value, _ := f["value"].(string)
+						if key != "" && value != "" {
+							paramStrs = append(paramStrs, key+":"+value)
+							filterKey = key
+							filterCount++
 						}
 					}
 				}
 			}
-			sort.Strings(paramStrs)
-			var paramSuffix string
-			if len(paramStrs) > 0 {
-				paramSuffix = " (" + strings.Join(paramStrs, ", ") + ")"
-			}
+		}
+		sort.Strings(paramStrs)
+		var paramSuffix string
+		if len(paramStrs) > 0 {
+			paramSuffix = " (" + strings.Join(paramStrs, ", ") + ")"
+		}
 
-			// For custom metrics with exactly one filter, derive display name from the filter key
-			if filterCount == 1 && filterKey != "" {
-				metricDisplayName = filterKey
-			}
+		// For custom metrics with exactly one filter, derive display name from the filter key
+		if filterCount == 1 && filterKey != "" {
+			metricDisplayName = filterKey
+		}
 
-			metricKey := toSnakeCase(metricDisplayName)
-			mu.Lock()
-			defer mu.Unlock()
-			if results == nil {
-				results = []map[string]interface{}{}
-			}
-			if metricConfig.ID != nil {
-				metricResults[*metricConfig.ID] = results
-			}
+		metricKey := toSnakeCase(metricDisplayName)
+		if results == nil {
+			results = []map[string]interface{}{}
+		}
+		if metricConfig.ID != nil {
+			metricResults[*metricConfig.ID] = results
+		}
 
-			if len(results) == 0 {
-				var emptyVal interface{} = 0
-				if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.GroupBy != nil {
-					groupBy := *metricConfig.CustomDefinition.GroupBy
-					if groupBy != "" && groupBy != "none" {
-						emptyVal = []interface{}{}
-					}
+		if len(results) == 0 {
+			var emptyVal interface{} = 0
+			if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.GroupBy != nil {
+				groupBy := *metricConfig.CustomDefinition.GroupBy
+				if groupBy != "" && groupBy != "none" {
+					emptyVal = []interface{}{}
 				}
-				combinedResults[metricKey+paramSuffix] = emptyVal
-				return nil
-			} else if len(results) == 1 {
-				if len(results[0]) == 1 {
-					// Single column, single row: flatten to a scalar for clean display
-					for k, v := range results[0] {
-						combinedResults[metricKey+":"+k+paramSuffix] = v
-					}
-				} else {
-					// Multi-column, single row: keep as an object so label/value pairs render together
-					combinedResults[metricKey+paramSuffix] = results[0]
+			}
+			combinedResults[metricKey+paramSuffix] = emptyVal
+			continue
+		} else if len(results) == 1 {
+			if len(results[0]) == 1 {
+				// Single column, single row: flatten to a scalar for clean display
+				for k, v := range results[0] {
+					combinedResults[metricKey+":"+k+paramSuffix] = v
 				}
 			} else {
-				combinedResults[metricKey+paramSuffix] = results
+				// Multi-column, single row: keep as an object so label/value pairs render together
+				combinedResults[metricKey+paramSuffix] = results[0]
 			}
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, fmt.Errorf("metrics evaluation failed: %w", err)
+		} else {
+			combinedResults[metricKey+paramSuffix] = results
+		}
 	}
 
 	// If all metrics are unconfigured, return nil. Empty metric results (0 or [])
@@ -345,7 +346,7 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 		"system_step_failure_breadth",
 	}
 
-	templates, err := r.metricsRepo.GetMetricsTemplatesByIDs(ctx, systemTemplateIDs)
+	templates, err := r.metricsRepo.GetSystemMetricsTemplatesByIDs(ctx, systemTemplateIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch delivery health templates: %w", err)
 	}
@@ -353,26 +354,42 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 	combinedResults := make(map[string]interface{})
 	emptyParams := make(map[string]any)
 
-	for _, template := range templates {
-		sqlQuery := template.SQLContent
+	const trendBatchKey = "__daily_outcomes__"
+	days := map[string]int{"7d": 7, "30d": 30, "90d": 90}[rangeVal]
+	trendSQL, trendStart, trendEnd, trendParams, trendBuildErr := r.metricsRepo.DeliveryOutcomeTrendQuery(ctx, obj.CompanyID, obj.RefKey, refKeys, days, end)
 
-		results, err := r.metricsRepo.EvaluateEntityMetric(
-			ctx,
-			sqlQuery,
-			obj.RefKey,
-			refKeys,
-			start,
-			end,
-			emptyParams,
-		)
-		if err != nil {
+	batchQueries := make([]postgres.MetricBatchQuery, 0, len(templates)+1)
+	for _, template := range templates {
+		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
+			Key:       template.ID,
+			SQL:       template.SQLContent,
+			StartTime: start,
+			EndTime:   end,
+			Params:    emptyParams,
+		})
+	}
+	if trendBuildErr == nil {
+		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
+			Key:                     trendBatchKey,
+			SQL:                     trendSQL,
+			StartTime:               trendStart,
+			EndTime:                 trendEnd,
+			Params:                  trendParams,
+			SkipTeamScopeValidation: true,
+		})
+	}
+
+	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, refKeys, batchQueries)
+
+	for _, template := range templates {
+		if err, failed := batchErrs[template.ID]; failed {
 			r.logger.Warn("failed to evaluate delivery health query",
 				zap.String("template_id", template.ID),
 				zap.Error(err),
 			)
 			continue
 		}
-
+		results := batchResults[template.ID]
 		metricKey := toSnakeCase(template.MetricsName)
 
 		var finalVal interface{}
@@ -403,13 +420,13 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 	// Calculate health score
 	healthScore := calculateHealthScore(combinedResults)
 	combinedResults["health_score"] = healthScore
-	days := map[string]int{"7d": 7, "30d": 30, "90d": 90}[rangeVal]
-	trend, trendErr := r.metricsRepo.DeliveryOutcomeTrend(ctx, obj.CompanyID, obj.RefKey, refKeys, days, end)
-	if trendErr != nil {
+	if trendBuildErr != nil {
+		r.logger.Warn("failed to load delivery outcome trend", zap.Error(trendBuildErr))
+	} else if trendErr, failed := batchErrs[trendBatchKey]; failed {
 		r.logger.Warn("failed to load delivery outcome trend", zap.Error(trendErr))
 	} else {
 		combinedResults["daily_outcomes"] = map[string]interface{}{
-			"value":       trend,
+			"value":       batchResults[trendBatchKey],
 			"description": "Current outcomes by thread creation day (UTC). Failure includes cancelled threads; today is partial.",
 		}
 	}
@@ -531,7 +548,8 @@ func (r *queryResolver) Thread(ctx context.Context, id string) (*domain.Thread, 
 	// A single-thread query without refs can resolve its selected fields
 	// directly. This avoids scanning all PostgreSQL steps for a filtered step
 	// update in the live view.
-	if ExtractFieldSelections(ctx).Has("refs") {
+	sels := ExtractFieldSelections(ctx)
+	if sels.Has("refs") || sels.Has("teams") {
 		if err := r.BatchLoadThreadData(ctx, []*domain.Thread{thread}); err != nil {
 			return nil, err
 		}
@@ -559,7 +577,7 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
-	ctx, err = r.applyTeamFilter(ctx, authContext.CompanyID, team)
+	ctx, err = r.applyThreadTeamFilter(ctx, authContext.CompanyID, team)
 	if err != nil {
 		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
@@ -608,8 +626,9 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 	}
 
 	// Query threads with the shared filter used by bulk delete (includes archived data)
+	queryCtx := withThreadFetchSelections(ctx)
 	queryStart := perf.Now()
-	threads, totalCount, err := postgresRepo.QueryThreadsWithFilter(ctx, authContext.CompanyID, postgres.ThreadFilter{
+	threads, totalCount, err := postgresRepo.QueryThreadsWithFilter(queryCtx, authContext.CompanyID, postgres.ThreadFilter{
 		Actor:           actor,
 		ContractName:    contractName,
 		ContractVersion: contractVersion,
@@ -659,7 +678,7 @@ func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName stri
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
-	ctx, err = r.applyTeamFilter(ctx, companyID, team)
+	ctx, err = r.applyThreadTeamFilter(ctx, companyID, team)
 	if err != nil {
 		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
@@ -674,7 +693,7 @@ func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName stri
 	}
 
 	// Query threads with SQL-based access filtering
-	threads, totalCount, err := postgresRepo.QueryThreadsWithAccess(ctx, companyID, ownerID, actor, &contractName, contractVersion, status, tags, startedAfter, startedBefore, nil, nil, limitVal, offsetVal)
+	threads, totalCount, err := postgresRepo.QueryThreadsWithAccess(withThreadFetchSelections(ctx), companyID, ownerID, actor, &contractName, contractVersion, status, tags, startedAfter, startedBefore, nil, nil, limitVal, offsetVal)
 	if err != nil {
 		r.logger.Error("failed to query threads by contract",
 			zap.String("company_id", companyID),
@@ -705,7 +724,7 @@ func (r *queryResolver) ThreadsByRef(ctx context.Context, refKey *string, refVal
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
-	ctx, err = r.applyTeamFilter(ctx, authContext.CompanyID, team)
+	ctx, err = r.applyThreadTeamFilter(ctx, authContext.CompanyID, team)
 	if err != nil {
 		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
@@ -726,7 +745,7 @@ func (r *queryResolver) ThreadsByRef(ctx context.Context, refKey *string, refVal
 	}
 
 	// Query threads by ref (this method already filters by company)
-	threads, totalCount, err := postgresRepo.GetThreadsByRefWithFilters(ctx, authContext.CompanyID, refKeys, refValue, status, startedAfter, startedBefore, limitVal, offsetVal)
+	threads, totalCount, err := postgresRepo.GetThreadsByRefWithFilters(withThreadFetchSelections(ctx), authContext.CompanyID, refKeys, refValue, status, startedAfter, startedBefore, limitVal, offsetVal)
 	if err != nil {
 		r.logger.Error("failed to query threads by ref",
 			zap.String("company_id", authContext.CompanyID),
@@ -765,51 +784,37 @@ func (r *queryResolver) EntityProfileHistory(ctx context.Context, profileID stri
 		return nil, err
 	}
 
-	// 2. Fetch Entity Profile
-	profile, err := r.entityProfileRepo.GetProfileByID(ctx, companyID, profileID)
+	// 2. Fetch Entity Profile + Entity Profile Type in one SQL JOIN when backed by Postgres
+	profileRefKey, profileTypeTeamID, refKeys, err := r.loadProfileAndTypeForHistory(ctx, companyID, profileID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get entity profile: %w", err)
+		return nil, err
 	}
-	if profile == nil || profile.CompanyID != companyID {
-		return nil, fmt.Errorf("entity profile not found")
-	}
-
-	// 3. Fetch Entity Profile Type to get refKeys and owning team
-	profileType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, profile.ProfileTypeID)
-	if err != nil {
-		r.logger.Warn("failed to fetch profile type for history", zap.Error(err), zap.String("profile_type_id", profile.ProfileTypeID))
-		return nil, fmt.Errorf("failed to get entity profile type: %w", err)
-	}
-	if profileType == nil || profileType.CompanyID != companyID {
-		return nil, fmt.Errorf("entity profile type not found")
-	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileType.TeamID) {
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileTypeTeamID) {
 		return nil, fmt.Errorf("access denied: entity profile belongs to another team")
 	}
-	if len(profileType.Type) == 0 {
+	if len(refKeys) == 0 {
 		return &domain.ThreadConnection{Threads: []*domain.Thread{}, TotalCount: 0}, nil
 	}
 
-	refKeys := profileType.Type
-	if profileType.TeamID != "" {
+	if profileTypeTeamID != "" {
 		// A profile's thread history counts only threads belonging to its profile type's team.
-		ctx = postgres.WithTeamScope(ctx, postgres.TeamScope{All: false, TeamIDs: []string{profileType.TeamID}})
+		ctx = postgres.WithTeamScope(ctx, postgres.TeamScope{All: false, TeamIDs: []string{profileTypeTeamID}})
 	}
 
-	// 4. Query threads by refKeys and profile.RefKey (the identifier value)
+	// 4. Query threads by refKeys and profileRefKey (the identifier value)
 	limitVal, offsetVal := NormalizePagination(&ThreadQueryOptions{Limit: limit, Offset: offset})
 	postgresRepo := r.threadRepo.GetPostgresRepo()
 	if postgresRepo == nil {
 		return nil, apperrors.NewInternalError("Postgres repository not available", nil)
 	}
 
-	threads, totalCount, err := postgresRepo.GetThreadsByRefWithFilters(ctx, companyID, refKeys, profile.RefKey, status, startedAfter, startedBefore, limitVal, offsetVal)
+	threads, totalCount, err := postgresRepo.GetThreadsByRefWithFilters(withThreadFetchSelections(ctx), companyID, refKeys, profileRefKey, status, startedAfter, startedBefore, limitVal, offsetVal)
 	if err != nil {
 		r.logger.Error("failed to query entity profile history",
 			zap.String("company_id", companyID),
 			zap.String("profile_id", profileID),
 			zap.Strings("ref_keys", refKeys),
-			zap.String("ref_value", profile.RefKey),
+			zap.String("ref_value", profileRefKey),
 			zap.Error(err),
 		)
 		return nil, apperrors.NewInternalError("Failed to query thread history", err)
@@ -861,6 +866,11 @@ func (r *queryResolver) ThreadChain(ctx context.Context, rootID string, maxDepth
 			zap.Error(err),
 		)
 		return nil, apperrors.NewInternalError("Failed to query thread chain", err)
+	}
+	if len(threads) > 0 {
+		if err := r.BatchLoadThreadData(ctx, threads); err != nil {
+			return nil, err
+		}
 	}
 
 	return threads, nil
@@ -1025,19 +1035,8 @@ func (r *queryResolver) VerifyStepIntegrity(ctx context.Context, threadID string
 	if _, err := r.threadRepo.GetThreadWithPermissionCheck(ctx, threadID, authCtx.CompanyID); err != nil {
 		return nil, fmt.Errorf("thread not found or access denied")
 	}
-	// Get the step hashes
-	hash, prevHash, err := r.activityRepo.GetStepHashes(ctx, threadID, stepName, idempotencyKey)
-	if err != nil {
-		r.logger.Error("failed to get step hashes",
-			zap.String("thread_id", threadID),
-			zap.String("step_name", stepName),
-			zap.Error(err),
-		)
-		return nil, fmt.Errorf("failed to get step hashes: %w", err)
-	}
-
-	// Verify the step hash
-	verified, errMsg, err := r.activityRepo.VerifyStepHash(ctx, threadID, stepName, idempotencyKey)
+	// Get and verify the step hash in a single query
+	hash, prevHash, verified, errMsg, err := r.activityRepo.InspectStepHash(ctx, threadID, stepName, idempotencyKey)
 	if err != nil {
 		r.logger.Error("failed to verify step hash",
 			zap.String("thread_id", threadID),
@@ -1093,67 +1092,11 @@ func (r *queryResolver) EntityProfile(ctx context.Context, id *string, refKey *s
 	}
 
 	if id != nil && *id != "" {
-		profile, err := r.entityProfileRepo.GetProfileByID(ctx, companyID, *id)
-		if err != nil || profile == nil {
-			return nil, nil // Not found or error
-		}
-		// Fetch profile type details
-		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, profile.ProfileTypeID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get profile type: %w", err)
-		}
-
-		pt := toGraphQLProfileType(pType)
-		r.attachProfileTypeTeams(ctx, companyID, pt)
-		return &generated.EntityProfile{
-			ID:            profile.ID,
-			RefKey:        profile.RefKey,
-			CompanyID:     profile.CompanyID,
-			ProfileTypeID: profile.ProfileTypeID,
-			ProfileType:   pt,
-			Name:          &profile.Name,
-			CreatedAt:     profile.CreatedAt.Format(time.RFC3339),
-			LastActiveAt:  profile.LastActiveAt.Format(time.RFC3339),
-		}, nil
+		return r.resolveEntityProfileByIDJoined(ctx, companyID, *id)
 	}
 
 	if refKey != nil && typeArg != nil && *refKey != "" && *typeArg != "" {
-		profile, err := r.entityProfileRepo.GetProfileByTypeName(ctx, companyID, slug.ToSlug(*typeArg), *refKey)
-		if err != nil || profile == nil {
-			return nil, nil
-		}
-		// Fetch profile type details
-		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, profile.ProfileTypeID)
-		if err != nil {
-			r.logger.Warn("could not fetch profile type details",
-				zap.String("profile_id", profile.ID),
-				zap.String("type", *typeArg),
-				zap.Error(err),
-			)
-			return &generated.EntityProfile{
-				ID:            profile.ID,
-				RefKey:        profile.RefKey,
-				CompanyID:     profile.CompanyID,
-				ProfileTypeID: profile.ProfileTypeID,
-				ProfileType:   nil,
-				Name:          &profile.Name,
-				CreatedAt:     profile.CreatedAt.Format(time.RFC3339),
-				LastActiveAt:  profile.LastActiveAt.Format(time.RFC3339),
-			}, nil
-		}
-
-		pt := toGraphQLProfileType(pType)
-		r.attachProfileTypeTeams(ctx, companyID, pt)
-		return &generated.EntityProfile{
-			ID:            profile.ID,
-			RefKey:        profile.RefKey,
-			CompanyID:     profile.CompanyID,
-			ProfileTypeID: profile.ProfileTypeID,
-			ProfileType:   pt,
-			Name:          &profile.Name,
-			CreatedAt:     profile.CreatedAt.Format(time.RFC3339),
-			LastActiveAt:  profile.LastActiveAt.Format(time.RFC3339),
-		}, nil
+		return r.resolveEntityProfileByTypeNameJoined(ctx, companyID, slug.ToSlug(*typeArg), *refKey)
 	}
 
 	return nil, fmt.Errorf("must provide either id or both refKey and type")
@@ -1213,7 +1156,7 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 		searchVal = *search
 	}
 
-	items, total, err := r.entityProfileRepo.ListProfilesByType(ctx, companyID, slug.ToSlug(typeArg), searchVal, limitVal, offsetVal)
+	conn, err := r.resolveEntityProfilesByTypeJoined(ctx, companyID, slug.ToSlug(typeArg), searchVal, limitVal, offsetVal)
 	if err != nil {
 		r.logger.Error("failed to list entity profiles by type",
 			zap.String("company_id", companyID),
@@ -1222,45 +1165,7 @@ func (r *queryResolver) EntityProfilesByType(ctx context.Context, typeArg string
 		)
 		return nil, apperrors.NewInternalError("Failed to list entity profiles", err)
 	}
-
-	pt, err := r.entityProfileTypeRepo.GetProfileTypeByType(ctx, companyID, slug.ToSlug(typeArg))
-	if err != nil {
-		r.logger.Warn("could not fetch profile type details for connection",
-			zap.String("company_id", companyID),
-			zap.String("type", typeArg),
-			zap.Error(err),
-		)
-	}
-
-	var graphqlPt *generated.EntityProfileType
-	if pt != nil {
-		graphqlPt = toGraphQLProfileType(pt)
-		r.attachProfileTypeTeams(ctx, companyID, graphqlPt)
-	}
-
-	out := make([]*generated.EntityProfile, 0, len(items))
-	for _, p := range items {
-		if p == nil {
-			continue
-		}
-		name := p.Name
-		out = append(out, &generated.EntityProfile{
-			ID:            p.ID,
-			RefKey:        p.RefKey,
-			CompanyID:     p.CompanyID,
-			ProfileTypeID: p.ProfileTypeID,
-			ProfileType:   graphqlPt,
-			Name:          &name,
-			CreatedAt:     p.CreatedAt.Format(time.RFC3339),
-			LastActiveAt:  p.LastActiveAt.Format(time.RFC3339),
-		})
-	}
-
-	return &generated.EntityProfileConnection{
-		Items:       out,
-		TotalCount:  total,
-		ProfileType: graphqlPt,
-	}, nil
+	return conn, nil
 }
 
 // EngineSettings is the resolver for the engineSettings field.
@@ -1454,7 +1359,7 @@ func (r *queryResolver) ContractViolations(ctx context.Context, contractName *st
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
-	ctx, err = r.applyTeamFilter(ctx, authCtx.CompanyID, team)
+	ctx, err = r.applyThreadTeamFilter(ctx, authCtx.CompanyID, team)
 	if err != nil {
 		return nil, apperrors.NewInternalError("Failed to resolve team filter", err)
 	}
@@ -1555,85 +1460,78 @@ func (r *stepStateInfoResolver) LastUpdatedAt(ctx context.Context, obj *domain.S
 // Hash is the resolver for the hash field in StepStateInfo
 // Returns the cryptographic hash for the step
 func (r *stepStateInfoResolver) Hash(ctx context.Context, obj *domain.StepStateInfo) (*string, error) {
-	hash, _, err := r.activityRepo.GetStepHashes(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get step hash: %w", err)
+	if !obj.StepHashLoaded {
+		hash, prevHash, err := r.activityRepo.GetStepHashes(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get step hash: %w", err)
+		}
+		obj.StepHashLoaded = true
+		obj.CachedHash = hash
+		obj.CachedPrevHash = prevHash
 	}
-	if hash == "" {
+	if obj.CachedHash == "" {
 		return nil, nil
 	}
-	return &hash, nil
+	h := obj.CachedHash
+	return &h, nil
 }
 
 // PrevHash is the resolver for the prevHash field in StepStateInfo
 // Returns the previous hash in the chain for the step
 func (r *stepStateInfoResolver) PrevHash(ctx context.Context, obj *domain.StepStateInfo) (*string, error) {
-	_, prevHash, err := r.activityRepo.GetStepHashes(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get step prevHash: %w", err)
+	if !obj.StepHashLoaded {
+		hash, prevHash, err := r.activityRepo.GetStepHashes(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get step prevHash: %w", err)
+		}
+		obj.StepHashLoaded = true
+		obj.CachedHash = hash
+		obj.CachedPrevHash = prevHash
 	}
-	if prevHash == "" {
+	if obj.CachedPrevHash == "" {
 		return nil, nil
 	}
-	return &prevHash, nil
+	ph := obj.CachedPrevHash
+	return &ph, nil
 }
 
 // Verified is the resolver for the verified field.
 func (r *stepStateInfoResolver) Verified(ctx context.Context, obj *domain.StepStateInfo) (*bool, error) {
-	// Check if verification result is already cached in context
-	type verificationResult struct {
-		verified bool
-		errMsg   string
+	if !obj.StepVerifiedLoaded {
+		hash, prevHash, verified, errMsg, err := r.activityRepo.InspectStepHash(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
+		if err != nil {
+			return nil, err
+		}
+		obj.StepHashLoaded = true
+		obj.CachedHash = hash
+		obj.CachedPrevHash = prevHash
+		obj.StepVerifiedLoaded = true
+		obj.CachedVerified = verified
+		obj.CachedVerifyErrMsg = errMsg
 	}
-	cacheKey := fmt.Sprintf("step_verification:%s:%s:%s", obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-
-	if cached := ctx.Value(cacheKey); cached != nil {
-		result := cached.(verificationResult)
-		return &result.verified, nil
-	}
-
-	// Compute and cache verification result
-	verified, errMsg, err := r.activityRepo.VerifyStepHash(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-	if err != nil {
-		return nil, err
-	}
-
-	// Cache result for VerificationError resolver
-	ctx = context.WithValue(ctx, cacheKey, verificationResult{verified: verified, errMsg: errMsg})
-
-	return &verified, nil
+	v := obj.CachedVerified
+	return &v, nil
 }
 
 // VerificationError is the resolver for the verificationError field.
 func (r *stepStateInfoResolver) VerificationError(ctx context.Context, obj *domain.StepStateInfo) (*string, error) {
-	// Check if verification result is already cached in context
-	type verificationResult struct {
-		verified bool
-		errMsg   string
-	}
-	cacheKey := fmt.Sprintf("step_verification:%s:%s:%s", obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-
-	if cached := ctx.Value(cacheKey); cached != nil {
-		result := cached.(verificationResult)
-		if result.errMsg == "" {
-			return nil, nil
+	if !obj.StepVerifiedLoaded {
+		hash, prevHash, verified, errMsg, err := r.activityRepo.InspectStepHash(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
+		if err != nil {
+			return nil, err
 		}
-		return &result.errMsg, nil
+		obj.StepHashLoaded = true
+		obj.CachedHash = hash
+		obj.CachedPrevHash = prevHash
+		obj.StepVerifiedLoaded = true
+		obj.CachedVerified = verified
+		obj.CachedVerifyErrMsg = errMsg
 	}
-
-	// Compute and cache verification result
-	verified, errMsg, err := r.activityRepo.VerifyStepHash(ctx, obj.ThreadID, obj.StepName, obj.IdempotencyKey)
-	if err != nil {
-		return nil, err
-	}
-
-	// Cache result for Verified resolver
-	ctx = context.WithValue(ctx, cacheKey, verificationResult{verified: verified, errMsg: errMsg})
-
-	if errMsg == "" {
+	if obj.CachedVerifyErrMsg == "" {
 		return nil, nil
 	}
-	return &errMsg, nil
+	msg := obj.CachedVerifyErrMsg
+	return &msg, nil
 }
 
 // History is the resolver for the history field.
@@ -1684,6 +1582,12 @@ func (r *stepStateInfoResolver) History(ctx context.Context, obj *domain.StepSta
 
 // SubSteps resolver for StepStateInfo.subSteps field
 func (r *stepStateInfoResolver) SubSteps(ctx context.Context, obj *domain.StepStateInfo) ([]*domain.SubStep, error) {
+	if obj != nil && obj.SubStepsLoaded {
+		if obj.CachedSubSteps == nil {
+			return []*domain.SubStep{}, nil
+		}
+		return obj.CachedSubSteps, nil
+	}
 	// Get sub-steps from database using latestStepID
 	subSteps, err := r.Resolver.subStepRepo.GetSubStepsByStepID(ctx, obj.LatestStepID)
 	if err != nil {
@@ -1785,28 +1689,46 @@ func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
 
-	// Check if steps are already cached from batch loading
-	if cachedSteps, found := getCachedSteps(ctx, obj.ID); found {
-		allSteps, ok := cachedSteps.([]*domain.StepStateInfo)
-		if !ok {
-			return nil, fmt.Errorf("invalid cached steps type")
+	populateSteps := func(items []*domain.StepStateInfo) []*domain.StepStateInfo {
+		if len(items) > 0 {
+			sels := ExtractFieldSelections(ctx)
+			if r.activityRepo != nil {
+				needVerify := sels.Has("verified") || sels.Has("verificationError")
+				needHashes := needVerify || sels.Has("hash") || sels.Has("prevHash")
+				if needHashes {
+					_ = r.activityRepo.BatchPopulateStepHashes(ctx, obj.ID, items, needVerify)
+				}
+			}
+			if r.subStepRepo != nil && sels.Has("subSteps") {
+				stepIDs := make([]string, 0, len(items))
+				for _, it := range items {
+					if it != nil && it.LatestStepID != "" && !it.SubStepsLoaded {
+						stepIDs = append(stepIDs, it.LatestStepID)
+					}
+				}
+				if len(stepIDs) > 0 {
+					if byStep, subErr := r.subStepRepo.GetSubStepsByStepIDs(ctx, stepIDs); subErr == nil {
+						for _, it := range items {
+							if it != nil && !it.SubStepsLoaded {
+								it.CachedSubSteps = byStep[it.LatestStepID]
+								if it.CachedSubSteps == nil {
+									it.CachedSubSteps = []*domain.SubStep{}
+								}
+								it.SubStepsLoaded = true
+							}
+						}
+					}
+				} else {
+					for _, it := range items {
+						if it != nil && !it.SubStepsLoaded {
+							it.CachedSubSteps = []*domain.SubStep{}
+							it.SubStepsLoaded = true
+						}
+					}
+				}
+			}
 		}
-
-		// Apply filters in memory (batch-loaded steps don't have filters applied)
-		steps := make([]*domain.StepStateInfo, 0)
-		for _, step := range allSteps {
-			if stepName != nil && step.StepName != *stepName {
-				continue
-			}
-			if idempotencyKey != nil && *idempotencyKey != "" && step.IdempotencyKey != *idempotencyKey {
-				continue
-			}
-			if status != nil && *status != "" && step.Status != *status {
-				continue
-			}
-			steps = append(steps, step)
-		}
-		return steps, nil
+		return items
 	}
 
 	// Hot path: Try live step state store first with permission check
@@ -1822,26 +1744,29 @@ func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName
 				// caught up. Live state supplies the newest status immediately; archived rows
 				// carry the richer timing, service, and context fields.
 				if stepName != nil && idempotencyKey != nil && len(steps) == 1 {
-					archived, archivedErr := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status)
+					var actorFilter *string
+					if !permCheck.HasFullRead && permCheck.HasOwnRead {
+						actorFilter = &ownerID
+					}
+					archived, archivedErr := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status, actorFilter)
 					if archivedErr == nil && len(archived) == 1 && archived[0].Status == steps[0].Status &&
-						archived[0].LatestStepID == steps[0].LatestStepID && !archived[0].LastUpdatedAt.Before(steps[0].LastUpdatedAt) &&
-						(permCheck.HasFullRead || archived[0].Actor == ownerID) {
-						return archived, nil
+						archived[0].LatestStepID == steps[0].LatestStepID && !archived[0].LastUpdatedAt.Before(steps[0].LastUpdatedAt) {
+						return populateSteps(archived), nil
 					}
 				}
-				return steps, nil
+				return populateSteps(steps), nil
 			}
 			// Fall through to PostgreSQL on error
 		}
 	}
 
 	// Cold path: PostgreSQL with SQL-level permission check
-	steps, err := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status)
+	steps, err := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list steps for thread %s: %w", obj.ID, err)
 	}
 
-	return steps, nil
+	return populateSteps(steps), nil
 }
 
 // ValidationResults is the resolver for the validationResults field.
@@ -1951,6 +1876,11 @@ func (r *threadResolver) ThreadChain(ctx context.Context, obj *domain.Thread, ma
 	if err != nil {
 		return nil, apperrors.NewInternalError("Failed to query thread chain", err)
 	}
+	if len(threads) > 0 {
+		if err := (&queryResolver{r.Resolver}).BatchLoadThreadData(ctx, threads); err != nil {
+			return nil, err
+		}
+	}
 
 	return threads, nil
 }
@@ -1967,8 +1897,8 @@ func (r *threadResolver) ViewerCanInvite(ctx context.Context, obj *domain.Thread
 
 // HashChainVerified is the resolver for the hashChainVerified field.
 func (r *threadResolver) HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error) {
-	// Only compute when explicitly requested in GraphQL query
-	status, err := r.activityRepo.VerifyActivityChain(ctx, obj.ID)
+	// Only compute when explicitly requested in GraphQL query (memoized when queried alongside hashChainStatus)
+	status, err := verifyThreadHashChainOnce(ctx, r, obj)
 	if err != nil {
 		return nil, err
 	}
@@ -1977,8 +1907,8 @@ func (r *threadResolver) HashChainVerified(ctx context.Context, obj *domain.Thre
 
 // HashChainStatus is the resolver for the hashChainStatus field.
 func (r *threadResolver) HashChainStatus(ctx context.Context, obj *domain.Thread) (*domain.HashChainStatus, error) {
-	// Return detailed verification status
-	return r.activityRepo.VerifyActivityChain(ctx, obj.ID)
+	// Return detailed verification status (memoized when queried alongside hashChainVerified)
+	return verifyThreadHashChainOnce(ctx, r, obj)
 }
 
 // Details is the resolver for the details field.

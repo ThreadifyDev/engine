@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"threadify-go/shared/actionmapping"
+	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/teams"
 
@@ -226,6 +227,8 @@ func (s *ThreadService) HandleConnect(ctx context.Context, req *domain.ConnectCm
 			roles = []string{userInfo.Role}
 		}
 		resp.Roles = roles
+		resp.TeamID = userInfo.TeamID
+		resp.IsDefaultTeam = userInfo.IsDefaultTeam
 	}
 	return resp
 }
@@ -601,29 +604,71 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	// No-contract threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.
 	needsWaitBarrier := s.waitRepo != nil && (thread.ContractName != "" || req.InvocationID != "")
 
-	t = time.Now()
-	if needsWaitBarrier {
-		if err := s.waitRepo.Begin(ctx, req, stepID, ownerID); err != nil {
-			return errResp("Unable to register invocation for validation: " + err.Error())
-		}
+	type combinedStepEventProcessor interface {
+		CanCombineWaitAndRefs() bool
+		RecordStepEventWithExtras(
+			ctx context.Context,
+			event domain.StepEvent,
+			ownerID, serviceName string,
+			subSteps []domain.SubStepCmd,
+			extras *postgres.LiveStepAdvanceExtras,
+		) error
 	}
-	if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
-		if needsWaitBarrier {
-			_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Event recording failed"}, true)
-		}
-		return errResp("failed to process step event")
-	}
-	metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_event_process").Observe(time.Since(t).Seconds())
+	_, isLiveWait := s.waitRepo.(*postgres.LiveWaitRepository)
+	_, isLiveRepo := s.repo.(*postgres.LiveThreadRepository)
+	combinedProc, hasCombinedProc := s.stepEventService.(combinedStepEventProcessor)
+	canCombineStepSQL := hasCombinedProc && combinedProc.CanCombineWaitAndRefs() &&
+		(!needsWaitBarrier || isLiveWait) &&
+		(len(req.Refs) == 0 || isLiveRepo)
 
-	if len(req.Refs) > 0 {
-		refsCtx, refsCancel := context.WithTimeout(ctx, 5*time.Second)
-		err := s.repo.AddRefs(refsCtx, req.ThreadID, req.Refs)
-		refsCancel()
-		if err != nil {
-			s.logger.Warn("failed to store refs", zap.String("thread", req.ThreadID), zap.Error(err))
-		} else {
+	t = time.Now()
+	if canCombineStepSQL {
+		var extras *postgres.LiveStepAdvanceExtras
+		if needsWaitBarrier || len(req.Refs) > 0 {
+			extras = &postgres.LiveStepAdvanceExtras{
+				NeedsWaitBarrier: needsWaitBarrier,
+				StepID:           stepID,
+				StepName:         req.StepName,
+				InvocationID:     req.InvocationID,
+				OwnerID:          ownerID,
+				Refs:             req.Refs,
+			}
+		}
+		if err := combinedProc.RecordStepEventWithExtras(ctx, stepEvent, ownerID, serviceName, req.SubSteps, extras); err != nil {
+			if errors.Is(err, postgres.ErrWaitUnknownInvocation) || errors.Is(err, postgres.ErrWaitInvocationUnavailable) {
+				return errResp("Unable to register invocation for validation: " + err.Error())
+			}
+			return errResp("failed to process step event")
+		}
+		metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_event_process").Observe(time.Since(t).Seconds())
+		if len(req.Refs) > 0 {
 			s.logger.Info("stored refs", zap.Int("count", len(req.Refs)), zap.String("thread", req.ThreadID))
 			s.publishRefsToNATS(req.ThreadID, req.Refs)
+		}
+	} else {
+		if needsWaitBarrier {
+			if err := s.waitRepo.Begin(ctx, req, stepID, ownerID); err != nil {
+				return errResp("Unable to register invocation for validation: " + err.Error())
+			}
+		}
+		if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
+			if needsWaitBarrier {
+				_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Event recording failed"}, true)
+			}
+			return errResp("failed to process step event")
+		}
+		metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_event_process").Observe(time.Since(t).Seconds())
+
+		if len(req.Refs) > 0 {
+			refsCtx, refsCancel := context.WithTimeout(ctx, 5*time.Second)
+			err := s.repo.AddRefs(refsCtx, req.ThreadID, req.Refs)
+			refsCancel()
+			if err != nil {
+				s.logger.Warn("failed to store refs", zap.String("thread", req.ThreadID), zap.Error(err))
+			} else {
+				s.logger.Info("stored refs", zap.Int("count", len(req.Refs)), zap.String("thread", req.ThreadID))
+				s.publishRefsToNATS(req.ThreadID, req.Refs)
+			}
 		}
 	}
 
@@ -699,6 +744,16 @@ func (s *ThreadService) CreateThreadInvite(ctx context.Context, threadID, actorI
 	}
 	if thread.CompanyID != companyID {
 		return nil, shderrors.ErrAccessDenied
+	}
+	return s.buildInviteResponse(threadID, actorID, req.Role, accessLevel, expiry)
+}
+
+// CreateThreadInviteVerified mints an invitation token when the caller has already verified
+// that threadID exists and belongs to the caller's company and write-eligible team.
+func (s *ThreadService) CreateThreadInviteVerified(threadID, actorID string, req *domain.InvitePartyCmd) (*domain.InvitePartyResponse, error) {
+	accessLevel, expiry, err := s.prepareInvite(req)
+	if err != nil {
+		return nil, err
 	}
 	return s.buildInviteResponse(threadID, actorID, req.Role, accessLevel, expiry)
 }
@@ -812,7 +867,23 @@ func (s *ThreadService) HandleJoinThread(ctx context.Context, req *domain.JoinTh
 	}
 
 	// Owner invariant: creator can never be downgraded via join.
-	existingAccess, accessErr := s.accessRepo.GetUserAccess(ctx, threadID, ownerID)
+	// Avoid a cold DB pre-read when joining via LiveAccessRepository as a non-creator
+	// (LiveAccessRepository.GrantOrUpdateAccess also preserves runtime_role = 'owner' atomically in SQL).
+	_, isLiveAccess := s.accessRepo.(*postgres.LiveAccessRepository)
+	var existingAccess *domain.UserAccess
+	var accessErr error
+	if s.threadMirror != nil {
+		if cachedMap, ok := s.threadMirror.GetCleanAccess(threadID); ok {
+			if acc, found := cachedMap[ownerID]; found {
+				accCopy := acc
+				existingAccess = &accCopy
+			}
+		} else if !isLiveAccess || thread.OwnerID == "" || thread.OwnerID == ownerID {
+			existingAccess, accessErr = s.accessRepo.GetUserAccess(ctx, threadID, ownerID)
+		}
+	} else if !isLiveAccess || thread.OwnerID == "" || thread.OwnerID == ownerID {
+		existingAccess, accessErr = s.accessRepo.GetUserAccess(ctx, threadID, ownerID)
+	}
 	if accessErr == nil && existingAccess != nil && existingAccess.RuntimeRole == domain.AccessLevelOwner {
 		s.logger.Debug("owner re-joining thread, preserving owner runtime_role",
 			zap.String("user_id", ownerID), zap.String("thread_id", threadID))
@@ -941,12 +1012,13 @@ func (s *ThreadService) HandleAddRefs(ctx context.Context, req *domain.AddRefsCm
 }
 
 type endThreadOptions struct {
-	skipAccessCheck bool
-	allowClosed     bool
-	companyID       string
-	skipArchival    bool
-	skipEndRules    bool
-	waitMessage     string
+	skipAccessCheck  bool
+	enforceTeamScope bool
+	allowClosed      bool
+	companyID        string
+	skipArchival     bool
+	skipEndRules     bool
+	waitMessage      string
 }
 
 type threadWaitCanceller interface {
@@ -970,8 +1042,9 @@ func (s *ThreadService) EndThreadByManagement(
 	recordedAt time.Time,
 ) error {
 	return s.endThreadInternal(ctx, threadID, actorID, ActorServiceRuleEngine, status, reason, recordedAt, endThreadOptions{
-		skipAccessCheck: true,
-		companyID:       companyID,
+		skipAccessCheck:  true,
+		enforceTeamScope: true,
+		companyID:        companyID,
 	})
 }
 
@@ -1041,6 +1114,47 @@ func (s *ThreadService) PrepareRunningDelete(ctx context.Context, threadID, dele
 	return notice
 }
 
+// PrepareRunningDeletesBatch resolves cancellation recipients for a batch of running threads in a single query.
+func (s *ThreadService) PrepareRunningDeletesBatch(ctx context.Context, threadIDs []string, deletedBy string) []*RunningDeleteNotice {
+	if len(threadIDs) == 0 {
+		return nil
+	}
+	if len(threadIDs) == 1 {
+		return []*RunningDeleteNotice{s.PrepareRunningDelete(ctx, threadIDs[0], deletedBy)}
+	}
+	reason := "deleted"
+	if deletedBy != "" {
+		reason = "deleted by " + deletedBy
+	}
+	now := time.Now().UTC()
+	tmpl := domain.ValidationNotification{
+		StepName:         "global",
+		OwnerID:          deletedBy,
+		Timestamp:        now,
+		StepStatus:       ThreadStatusCancelled,
+		Status:           "none",
+		Severity:         "info",
+		Message:          "Thread cancelled: " + reason,
+		Source:           domain.NotificationSourceStep,
+		NotificationType: domain.NotificationTypeStepCancelled,
+	}
+	var recipientsByThread map[string][]string
+	if s.notificationService != nil {
+		recipientsByThread = s.notificationService.recipientsForBatch(ctx, threadIDs, tmpl)
+	}
+	notices := make([]*RunningDeleteNotice, 0, len(threadIDs))
+	for _, tid := range threadIDs {
+		n := tmpl
+		n.ThreadID = tid
+		notices = append(notices, &RunningDeleteNotice{
+			threadID:     tid,
+			notification: n,
+			recipients:   recipientsByThread[tid],
+		})
+	}
+	return notices
+}
+
 // FinishRunningDelete sends the prepared cancellations and cancels the threads' timers. Call it
 // only after the delete has committed, so a failed delete never leaves an active thread whose
 // members were told it was cancelled. Notices run in parallel under one shared deadline, so a
@@ -1071,21 +1185,50 @@ func (s *ThreadService) EvictThreadState(ctx context.Context, threadID string) {
 	if threadID == "" {
 		return
 	}
+	s.EvictThreadStatesBatch(ctx, []string{threadID})
+}
+
+// EvictThreadStatesBatch clears in-memory caches, mirrors, cross-Engine pg_notify channels,
+// and SSE listeners for a batch of deleted threads using a single LRU pass and a single SQL NOTIFY query.
+func (s *ThreadService) EvictThreadStatesBatch(ctx context.Context, threadIDs []string) {
+	if len(threadIDs) == 0 {
+		return
+	}
 	if s.cacheManager != nil {
-		s.cacheManager.ClearThreadCache(threadID)
-		s.cacheManager.ClearThreadRoles(threadID)
-		if stepCache, ok := s.cacheManager.(interface{ ClearThreadStepStatuses(string) }); ok {
-			stepCache.ClearThreadStepStatuses(threadID)
+		if batchCache, ok := s.cacheManager.(interface{ ClearThreadsBatch([]string) }); ok {
+			batchCache.ClearThreadsBatch(threadIDs)
+		} else {
+			stepCache, hasStepCache := s.cacheManager.(interface{ ClearThreadStepStatuses(string) })
+			for _, id := range threadIDs {
+				if id == "" {
+					continue
+				}
+				s.cacheManager.ClearThreadCache(id)
+				s.cacheManager.ClearThreadRoles(id)
+				if hasStepCache {
+					stepCache.ClearThreadStepStatuses(id)
+				}
+			}
 		}
 	}
 	if s.threadMirror != nil {
-		s.threadMirror.Evict(threadID)
+		for _, id := range threadIDs {
+			if id != "" {
+				s.threadMirror.Evict(id)
+			}
+		}
 	}
 	if s.liveNotifier != nil {
-		_ = s.liveNotifier.NotifyEvict(ctx, threadID)
+		_ = s.liveNotifier.NotifyEvictBatch(ctx, threadIDs)
 	}
 	if s.natsClient != nil && s.natsClient.Conn() != nil {
-		_ = s.natsClient.Conn().Publish(natsrepo.ThreadUpdateSubject(threadID), []byte(`{"type":"thread.deleted"}`))
+		conn := s.natsClient.Conn()
+		payload := []byte(`{"type":"thread.deleted"}`)
+		for _, id := range threadIDs {
+			if id != "" {
+				_ = conn.Publish(natsrepo.ThreadUpdateSubject(id), payload)
+			}
+		}
 	}
 }
 
@@ -1111,15 +1254,44 @@ func (s *ThreadService) endThreadInternal(
 		return ErrInvalidThreadStatus
 	}
 
-	thread, err := s.repo.Get(ctx, threadID)
-	if err != nil {
-		if errors.Is(err, shderrors.ErrThreadNotFound) {
+	var (
+		thread *domain.Thread
+		err    error
+	)
+	type teamScopedThreadGetter interface {
+		GetThreadWithPermissionCheck(ctx context.Context, threadID, companyID string) (*domain.Thread, error)
+	}
+	if permRepo, ok := s.repo.(teamScopedThreadGetter); ok && opts.enforceTeamScope && opts.companyID != "" {
+		thread, err = permRepo.GetThreadWithPermissionCheck(ctx, threadID, opts.companyID)
+		if err != nil {
+			if errors.Is(err, shderrors.ErrThreadNotFound) || errors.Is(err, shderrors.ErrAccessDenied) {
+				return shderrors.ErrThreadNotFound
+			}
+			return ErrFailedToGetThread
+		}
+	} else {
+		thread, err = s.repo.Get(ctx, threadID)
+		if err != nil {
+			if errors.Is(err, shderrors.ErrThreadNotFound) {
+				return shderrors.ErrThreadNotFound
+			}
+			return ErrFailedToGetThread
+		}
+		if opts.companyID != "" && thread.CompanyID != opts.companyID {
 			return shderrors.ErrThreadNotFound
 		}
-		return ErrFailedToGetThread
-	}
-	if opts.companyID != "" && thread.CompanyID != opts.companyID {
-		return shderrors.ErrThreadNotFound
+		if opts.enforceTeamScope {
+			scope := postgres.TeamScopeFromContext(ctx)
+			if !scope.All && s.dbPool != nil {
+				visible, visErr := scope.ThreadVisible(ctx, s.dbPool, threadID)
+				if visErr != nil {
+					return ErrFailedToGetThread
+				}
+				if !visible {
+					return shderrors.ErrThreadNotFound
+				}
+			}
+		}
 	}
 	if !opts.skipAccessCheck && s.accessService != nil && actorID != "" {
 		allowed, err := s.accessService.CheckThreadAccess(ctx, threadID, actorID, "thread.end", thread)
@@ -1139,9 +1311,27 @@ func (s *ThreadService) endThreadInternal(
 		return ErrThreadAlreadyEnded
 	}
 
-	// 1. Update thread status atomically in PostgreSQL.
-	if err := s.repo.UpdateThreadStatus(ctx, threadID, status, recordedAt); err != nil {
-		return fmt.Errorf("failed to update thread status: %w", err)
+	// 1. Update thread status (and resolve pending waits/grants when supported) atomically in PostgreSQL.
+	waitMsg := opts.waitMessage
+	if waitMsg == "" {
+		waitMsg = "Thread " + status
+		if reason != "" {
+			waitMsg += ": " + reason
+		}
+	}
+	type terminalStatusWithWaitsUpdater interface {
+		UpdateTerminalStatusAndWaits(ctx context.Context, threadID, status, waitMessage string, timestamp time.Time) error
+	}
+	waitsCancelledInline := false
+	if combined, ok := s.repo.(terminalStatusWithWaitsUpdater); ok {
+		if err := combined.UpdateTerminalStatusAndWaits(ctx, threadID, status, waitMsg, recordedAt); err != nil {
+			return fmt.Errorf("failed to update thread status: %w", err)
+		}
+		waitsCancelledInline = true
+	} else {
+		if err := s.repo.UpdateThreadStatus(ctx, threadID, status, recordedAt); err != nil {
+			return fmt.Errorf("failed to update thread status: %w", err)
+		}
 	}
 
 	// 2. Archive thread metadata.
@@ -1211,22 +1401,17 @@ func (s *ThreadService) endThreadInternal(
 			NotificationType: notificationType,
 		})
 	}
-	if s.notificationService != nil {
+	if s.notificationService != nil && thread.ContractName != "" {
 		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
 		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status)
 		cancelTimer()
 	}
-	if canceller, ok := s.waitRepo.(threadWaitCanceller); ok {
-		waitMsg := opts.waitMessage
-		if waitMsg == "" {
-			waitMsg = "Thread " + status
-			if reason != "" {
-				waitMsg += ": " + reason
-			}
+	if !waitsCancelledInline {
+		if canceller, ok := s.waitRepo.(threadWaitCanceller); ok {
+			waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = canceller.CancelThreadWaits(waitCtx, threadID, status, waitMsg)
+			waitCancel()
 		}
-		waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = canceller.CancelThreadWaits(waitCtx, threadID, status, waitMsg)
-		waitCancel()
 	}
 	if s.natsClient != nil && s.natsClient.Conn() != nil {
 		if msg, err := json.Marshal(map[string]string{"type": "thread.ended", "status": status}); err == nil {
@@ -1305,7 +1490,70 @@ func (s *ThreadService) threadHasCallerWriteTeam(ctx context.Context, threadID, 
 	return s.checkCallerThreadTeam(ctx, threadID, ownerID, true)
 }
 
+type cachedThreadTeamChecker interface {
+	CheckCachedThreadTeam(threadID, teamID string, requireWrite bool) (bool, bool)
+}
+
 func (s *ThreadService) checkCallerThreadTeam(ctx context.Context, threadID, ownerID string, requireWrite bool) (inTeam bool, checked bool, err error) {
+	// Fast single-query (or 0-query ThreadMirror hit) path when querying PostgreSQL directly without test hook overrides.
+	if s.dbPool != nil && s.threadHasTeamFn == nil && s.threadHasWriteTeamFn == nil {
+		scope := postgres.TeamScopeFromContext(ctx)
+		knownTeamID := ""
+		if !scope.All && len(scope.TeamIDs) == 1 && scope.TeamIDs[0] != "" {
+			knownTeamID = scope.TeamIDs[0]
+		} else if cached, ok := ctx.Value(otelResolvedTeamCtxKey{}).(otelResolvedTeam); ok && cached.ownerID == ownerID && cached.teamID != "" {
+			knownTeamID = cached.teamID
+		} else if tid := sharedauth.CallerTeamID(ctx); tid != "" {
+			knownTeamID = tid
+		}
+		if knownTeamID != "" {
+			if tc, ok := s.repo.(cachedThreadTeamChecker); ok {
+				if hitInTeam, hit := tc.CheckCachedThreadTeam(threadID, knownTeamID, requireWrite); hit {
+					return hitInTeam, true, nil
+				}
+			}
+			var ok bool
+			if requireWrite {
+				ok, err = teams.ThreadHasWriteTeam(ctx, s.dbPool, threadID, knownTeamID)
+			} else {
+				ok, err = teams.ThreadHasTeam(ctx, s.dbPool, threadID, knownTeamID)
+			}
+			if err != nil {
+				return false, true, err
+			}
+			return ok, true, nil
+		}
+		if ownerID == "" {
+			return true, false, nil
+		}
+		var resolvedTeam string
+		var ok bool
+		err := s.dbPool.QueryRow(ctx, `
+			WITH p AS (
+				SELECT threadify_principal_team($2::text) AS team_id
+			)
+			SELECT COALESCE(p.team_id, ''),
+			       CASE
+			           WHEN p.team_id IS NULL THEN true
+			           ELSE EXISTS (
+			               SELECT 1 FROM thread_teams tt
+			                WHERE tt.thread_id = $1
+			                  AND tt.team_id = p.team_id
+			                  AND (NOT $3::boolean OR tt.source NOT IN ('joined_observer', 'joined_external'))
+			           )
+			       END
+			FROM p`,
+			threadID, ownerID, requireWrite,
+		).Scan(&resolvedTeam, &ok)
+		if err != nil {
+			return false, true, err
+		}
+		if resolvedTeam == "" {
+			return true, false, nil
+		}
+		return ok, true, nil
+	}
+
 	teamID, _, err := s.callerTeam(ctx, ownerID)
 	if err != nil {
 		return false, true, err
@@ -1394,16 +1642,9 @@ func (s *ThreadService) GrantOrUpdateThreadAccess(threadID, userID, role, invite
 		return fmt.Errorf("invalid runtime_role: cannot be empty")
 	}
 
-	if err := s.accessService.GrantOrUpdateAccess(ctx, threadID, userID, []string{role}, runtimeRole, invitedBy); err != nil {
-		return fmt.Errorf("failed to grant access: %w", err)
-	}
-
-	accessCtx, accessCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer accessCancel()
-	access, err := s.accessRepo.GetUserAccess(accessCtx, threadID, userID)
+	access, err := s.accessService.GrantOrUpdateAccessReturning(ctx, threadID, userID, []string{role}, runtimeRole, invitedBy)
 	if err != nil {
-		s.logger.Warn("failed to get access for activity recording", zap.Error(err))
-		access = nil
+		return fmt.Errorf("failed to grant access: %w", err)
 	}
 
 	if s.activityRepo != nil {

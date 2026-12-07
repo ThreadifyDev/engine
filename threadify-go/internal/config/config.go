@@ -34,6 +34,14 @@ type Config struct {
 	JWKS                JWKSSettings             `yaml:"jwks" mapstructure:"jwks"`
 	Rules               RulesConfig              `yaml:"rules" mapstructure:"rules"`
 	Workflows           WorkflowsConfig          `yaml:"workflows" mapstructure:"workflows"`
+	OTel                OTelConfig               `yaml:"otel" mapstructure:"otel"`
+}
+
+// OTelConfig configures size- and time-based batch buffering for OTLP trace ingestion.
+type OTelConfig struct {
+	BufferSize      int `yaml:"buffer_size" mapstructure:"buffer_size"`             // Max trace groups buffered before immediate flush (default: 64)
+	MaxBufferSpans  int `yaml:"max_buffer_spans" mapstructure:"max_buffer_spans"`   // Max spans buffered before immediate flush (default: 512)
+	FlushIntervalMs int `yaml:"flush_interval_ms" mapstructure:"flush_interval_ms"` // Fallback time flush when buffer_size isn't full (default: 15ms)
 }
 
 // WorkflowsConfig configures hosted workflow secrets, env allowlisting and

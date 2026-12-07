@@ -97,16 +97,36 @@ func ResolveActive(ctx context.Context, q Querier, companyID, idOrSlug string, l
 }
 
 // ResolveActiveOrDefault resolves idOrSlug via ResolveActive, falling back to
-// the company's Default team when idOrSlug is empty.
+// the company's Default team in a single SQL query when idOrSlug is empty.
 func ResolveActiveOrDefault(ctx context.Context, q Querier, companyID, idOrSlug string, lockShare bool) (*Team, error) {
-	if strings.TrimSpace(idOrSlug) == "" {
-		defID, err := DefaultID(ctx, q, companyID)
-		if err != nil {
-			return nil, err
-		}
-		return ResolveActive(ctx, q, companyID, defID, lockShare)
+	if strings.TrimSpace(idOrSlug) != "" {
+		return ResolveActive(ctx, q, companyID, idOrSlug, lockShare)
 	}
-	return ResolveActive(ctx, q, companyID, idOrSlug, lockShare)
+	query := `
+		SELECT id, company_id, name, slug, COALESCE(description, ''), is_default,
+		       COALESCE(created_by, ''), deleted_at, COALESCE(deleted_by, ''), created_at, updated_at
+		  FROM teams
+		 WHERE is_default = true
+		   AND ($1::text = '' OR company_id = $1::text)
+		 LIMIT 1`
+	if lockShare {
+		query += ` FOR KEY SHARE`
+	}
+	var t Team
+	err := q.QueryRow(ctx, query, companyID).Scan(
+		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description, &t.IsDefault,
+		&t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &t.CreatedAt, &t.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if t.DeletedAt != nil {
+		return nil, ErrTeamDeleted
+	}
+	return &t, nil
 }
 
 // Querier is satisfied by *pgxpool.Pool, *pgxpool.Conn, and pgx.Tx.
@@ -158,23 +178,34 @@ func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, er
 		return "", ErrResourceNotFound
 	}
 	id := uuid.New().String()
-	_, err := q.Exec(ctx, `
-		INSERT INTO teams (id, company_id, name, slug, is_default)
-		VALUES (
-			$1,
-			$2::varchar,
-			COALESCE(
-				(SELECT NULLIF(BTRIM(name), '') FROM companies WHERE id = $2::varchar LIMIT 1),
-				'Default'
-			),
-			'default',
-			true
+	var resolvedID string
+	err := q.QueryRow(ctx, `
+		WITH ins AS (
+			INSERT INTO teams (id, company_id, name, slug, is_default)
+			VALUES (
+				$1,
+				$2::varchar,
+				COALESCE(
+					(SELECT NULLIF(BTRIM(name), '') FROM companies WHERE id = $2::varchar LIMIT 1),
+					'Default'
+				),
+				'default',
+				true
+			)
+			ON CONFLICT DO NOTHING
+			RETURNING id
 		)
-		ON CONFLICT DO NOTHING`, id, companyID)
-	if err != nil {
-		return "", err
+		SELECT COALESCE(
+			(SELECT id FROM ins),
+			(SELECT id FROM teams WHERE company_id = $2::varchar AND is_default = true LIMIT 1)
+		)`, id, companyID).Scan(&resolvedID)
+	if errors.Is(err, pgx.ErrNoRows) || resolvedID == "" {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		return "", ErrNotFound
 	}
-	return DefaultID(ctx, q, companyID)
+	return resolvedID, err
 }
 
 // SyncDefaultName updates the default team's name to newName when it still carries
@@ -238,6 +269,38 @@ func Get(ctx context.Context, q Querier, companyID, idOrSlug string, includeDele
 
 	var t Team
 	err := q.QueryRow(ctx, query, companyID, idOrSlug).Scan(
+		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description, &t.IsDefault,
+		&t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &t.CreatedAt, &t.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// Lookup resolves a team by ID, slug (case-insensitive), or display name (case-insensitive).
+// Precedence prefers exact ID, then slug match, then active teams over soft-deleted teams.
+func Lookup(ctx context.Context, q Querier, companyID, ref string, includeDeleted bool) (*Team, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, ErrNotFound
+	}
+	query := `
+		SELECT id, company_id, name, slug, COALESCE(description, ''), is_default,
+		       COALESCE(created_by, ''), deleted_at, COALESCE(deleted_by, ''), created_at, updated_at
+		  FROM teams
+		 WHERE company_id = $1
+		   AND (id = $2 OR lower(slug) = lower($2) OR lower(name) = lower($2))`
+	if !includeDeleted {
+		query += ` AND deleted_at IS NULL`
+	}
+	query += ` ORDER BY (id = $2) DESC, (lower(slug) = lower($2)) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST LIMIT 1`
+
+	var t Team
+	err := q.QueryRow(ctx, query, companyID, ref).Scan(
 		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description, &t.IsDefault,
 		&t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &t.CreatedAt, &t.UpdatedAt,
 	)
@@ -342,51 +405,100 @@ func Create(ctx context.Context, pool *pgxpool.Pool, companyID, createdBy, name,
 	return &t, nil
 }
 
-// Update renames or updates description/slug on an active team (including Default).
+// Update renames or updates description/slug on an active team (including Default) in a single SQL CTE.
 func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug string, description *string) (*Team, error) {
-	existing, err := Get(ctx, pool, companyID, id, true)
-	if err != nil {
-		return nil, err
-	}
-	if existing.DeletedAt != nil {
-		return nil, ErrTeamDeleted
-	}
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > maxTeamFieldLen {
-		return nil, ErrInvalidName
-	}
-	newSlug := existing.Slug
-	if strings.TrimSpace(slug) != "" {
-		newSlug = Slugify(slug)
-		if newSlug == "" || len(newSlug) > maxTeamFieldLen {
-			return nil, ErrInvalidName
-		}
-	}
-	desc := existing.Description
-	if description != nil {
-		desc = strings.TrimSpace(*description)
-	}
-
-	var t Team
-	err = pool.QueryRow(ctx, `
-		UPDATE teams
-		   SET name = $1, slug = $2, description = NULLIF($3, ''), updated_at = NOW()
-		 WHERE id = $4 AND company_id = $5 AND deleted_at IS NULL
-		RETURNING id, company_id, name, slug, COALESCE(description, ''), is_default,
-		          COALESCE(created_by, ''), deleted_at, COALESCE(deleted_by, ''), created_at, updated_at`,
-		name, newSlug, desc, existing.ID, companyID,
-	).Scan(
-		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description, &t.IsDefault,
-		&t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &t.CreatedAt, &t.UpdatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	id = strings.TrimSpace(id)
+	if id == "" {
 		return nil, ErrNotFound
 	}
+	rawName := strings.TrimSpace(name)
+	slugProvided := strings.TrimSpace(slug) != ""
+	var newSlug string
+	if slugProvided {
+		newSlug = Slugify(slug)
+	}
+	hasDesc := description != nil
+	var descVal string
+	if hasDesc {
+		descVal = strings.TrimSpace(*description)
+	}
+	invalidInput := rawName == "" || len(rawName) > maxTeamFieldLen || (slugProvided && (newSlug == "" || len(newSlug) > maxTeamFieldLen))
+
+	var (
+		found            bool
+		deleted          bool
+		updated          bool
+		t                Team
+		createdAt, updAt *time.Time
+	)
+	err := pool.QueryRow(ctx, `
+		WITH target AS (
+			SELECT id, slug, COALESCE(description, '') AS description, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE company_id = $1 AND (id = $2 OR slug = $2)
+			 ORDER BY (id = $2) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR UPDATE
+		),
+		upd AS (
+			UPDATE teams tm
+			   SET name = $3,
+			       slug = CASE WHEN $4::boolean THEN $5 ELSE t.slug END,
+			       description = NULLIF(CASE WHEN $6::boolean THEN $7 ELSE t.description END, ''),
+			       updated_at = NOW()
+			  FROM target t
+			 WHERE NOT $8::boolean
+			   AND tm.id = t.id
+			   AND tm.company_id = $1
+			   AND NOT t.deleted
+			   AND tm.deleted_at IS NULL
+			RETURNING tm.id, tm.company_id, tm.name, tm.slug, COALESCE(tm.description, '') AS description,
+			          tm.is_default, COALESCE(tm.created_by, '') AS created_by, tm.deleted_at,
+			          COALESCE(tm.deleted_by, '') AS deleted_by, tm.created_at, tm.updated_at
+		)
+		SELECT EXISTS(SELECT 1 FROM target),
+		       COALESCE((SELECT deleted FROM target), false),
+		       EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT id FROM upd), ''),
+		       COALESCE((SELECT company_id FROM upd), ''),
+		       COALESCE((SELECT name FROM upd), ''),
+		       COALESCE((SELECT slug FROM upd), ''),
+		       COALESCE((SELECT description FROM upd), ''),
+		       COALESCE((SELECT is_default FROM upd), false),
+		       COALESCE((SELECT created_by FROM upd), ''),
+		       (SELECT deleted_at FROM upd),
+		       COALESCE((SELECT deleted_by FROM upd), ''),
+		       (SELECT created_at FROM upd),
+		       (SELECT updated_at FROM upd)`,
+		companyID, id, rawName, slugProvided, newSlug, hasDesc, descVal, invalidInput,
+	).Scan(
+		&found, &deleted, &updated,
+		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description,
+		&t.IsDefault, &t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &createdAt, &updAt,
+	)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrSlugTaken
 		}
 		return nil, err
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	if deleted {
+		return nil, ErrTeamDeleted
+	}
+	if invalidInput {
+		return nil, ErrInvalidName
+	}
+	if !updated {
+		return nil, ErrNotFound
+	}
+	if createdAt != nil {
+		t.CreatedAt = *createdAt
+	}
+	if updAt != nil {
+		t.UpdatedAt = *updAt
 	}
 	return &t, nil
 }
@@ -395,232 +507,346 @@ func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug s
 // rulebooks, and profile types to moveTo (Default if empty), then sets deleted_at.
 // thread_teams rows are intentionally left untouched so the team's threads become admin-only.
 func Delete(ctx context.Context, pool *pgxpool.Pool, companyID, id, moveTo, deletedBy string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ErrNotFound
+	}
+	moveTo = strings.TrimSpace(moveTo)
+
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	target, err := Get(ctx, tx, companyID, id, true)
+	// Query 1: Resolve target + destination and lock both teams in deterministic ID order FOR UPDATE.
+	rows, err := tx.Query(ctx, `
+		WITH tgt AS (
+			SELECT id
+			  FROM teams
+			 WHERE company_id = $1 AND (id = $2 OR slug = $2)
+			 ORDER BY (id = $2) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+		),
+		dst AS (
+			SELECT id
+			  FROM teams
+			 WHERE company_id = $1
+			   AND (
+			       ($3::text = '' AND is_default = true)
+			       OR ($3::text <> '' AND (id = $3 OR slug = $3))
+			   )
+			 ORDER BY (id = $3) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+		),
+		locked AS (
+			SELECT tm.id, tm.is_default, tm.deleted_at
+			  FROM teams tm
+			 WHERE tm.company_id = $1
+			   AND tm.id IN ((SELECT id FROM tgt), (SELECT id FROM dst))
+			 ORDER BY tm.id ASC
+			 FOR UPDATE
+		)
+		SELECT COALESCE((SELECT id FROM tgt), ''),
+		       COALESCE((SELECT id FROM dst), ''),
+		       l.id, l.is_default, l.deleted_at
+		  FROM (SELECT 1) _anchor
+		  LEFT JOIN locked l ON true`,
+		companyID, id, moveTo,
+	)
 	if err != nil {
 		return err
 	}
-	if target.IsDefault {
-		return ErrCannotDeleteDefault
-	}
-	if target.DeletedAt != nil {
-		return ErrNotFound
-	}
-
-	var destID string
-	if strings.TrimSpace(moveTo) == "" {
-		destID, err = DefaultID(ctx, tx, companyID)
-		if err != nil {
+	var (
+		targetID, destID         string
+		lockedTarget, lockedDest bool
+	)
+	for rows.Next() {
+		var (
+			tID, dID string
+			lid      *string
+			isDef    *bool
+			delAt    *time.Time
+		)
+		if err := rows.Scan(&tID, &dID, &lid, &isDef, &delAt); err != nil {
+			rows.Close()
 			return err
 		}
-	} else {
-		dest, err := Get(ctx, tx, companyID, moveTo, true)
-		if err != nil {
-			return ErrInvalidMoveTarget
+		targetID = tID
+		destID = dID
+		if lid == nil {
+			continue
 		}
-		if dest.DeletedAt != nil || dest.ID == target.ID {
-			return ErrInvalidMoveTarget
-		}
-		destID = dest.ID
-	}
-
-	// Lock both teams in deterministic ID order FOR UPDATE to serialize against
-	// concurrent deletes and team-assignment writes.
-	lockRows, err := tx.Query(ctx, `
-		SELECT id, is_default, deleted_at
-		  FROM teams
-		 WHERE company_id = $1 AND id = ANY($2)
-		 ORDER BY id ASC
-		 FOR UPDATE`, companyID, []string{target.ID, destID})
-	if err != nil {
-		return err
-	}
-	var lockedTarget, lockedDest bool
-	for lockRows.Next() {
-		var lid string
-		var isDef bool
-		var delAt *time.Time
-		if err := lockRows.Scan(&lid, &isDef, &delAt); err != nil {
-			lockRows.Close()
-			return err
-		}
-		if lid == target.ID {
-			if isDef {
-				lockRows.Close()
+		if *lid == targetID {
+			if isDef != nil && *isDef {
+				rows.Close()
 				return ErrCannotDeleteDefault
 			}
 			if delAt != nil {
-				lockRows.Close()
+				rows.Close()
 				return ErrNotFound
 			}
 			lockedTarget = true
 		}
-		if lid == destID {
+		if *lid == destID {
 			if delAt != nil {
-				lockRows.Close()
+				rows.Close()
 				return ErrInvalidMoveTarget
 			}
 			lockedDest = true
 		}
 	}
-	lockRows.Close()
-	if err := lockRows.Err(); err != nil {
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
 	}
-	if !lockedTarget {
+	if targetID == "" || !lockedTarget {
 		return ErrNotFound
 	}
-	if !lockedDest {
+	if destID == "" {
+		if moveTo == "" {
+			return ErrNotFound
+		}
+		return ErrInvalidMoveTarget
+	}
+	if destID == targetID || !lockedDest {
 		return ErrInvalidMoveTarget
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE users SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3`, destID, companyID, target.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE service_accounts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3`, destID, companyID, target.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE contracts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3`, destID, companyID, target.ID); err != nil {
-		return err
-	}
-	// Only move active profile types so archived types cannot brick team deletion;
-	// archived rows retain valid FKs against the soft-deleted team row.
-	if _, err := tx.Exec(ctx, `UPDATE entity_profile_type SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3 AND archived_at IS NULL`, destID, companyID, target.ID); err != nil {
+	// Query 2: Move all active resources and soft-delete the team in 1 atomic CTE.
+	if _, err := tx.Exec(ctx, `
+		WITH upd_users AS (
+			UPDATE users SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_sa AS (
+			UPDATE service_accounts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_contracts AS (
+			UPDATE contracts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_ept AS (
+			UPDATE entity_profile_type SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3 AND archived_at IS NULL
+		)
+		UPDATE teams
+		   SET deleted_at = NOW(), deleted_by = NULLIF($4, ''), updated_at = NOW()
+		 WHERE id = $3 AND company_id = $2`,
+		destID, companyID, targetID, deletedBy,
+	); err != nil {
 		if isUniqueViolation(err) {
 			return ErrProfileTypeConflict
 		}
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE teams SET deleted_at = NOW(), deleted_by = NULLIF($1, ''), updated_at = NOW() WHERE id = $2 AND company_id = $3`, deletedBy, target.ID, companyID); err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
 }
 
-// MoveUser reassigns a user to another active team inside a serialized
-// transaction so role promotions to admin and team deletes cannot race.
+// MoveUser reassigns a user to another active team inside a single serialized CTE
+// so role promotions to admin and team deletes cannot race.
 func MoveUser(ctx context.Context, pool *pgxpool.Pool, companyID, userID, teamIDOrSlug string) error {
-	tx, err := pool.Begin(ctx)
+	teamIDOrSlug = strings.TrimSpace(teamIDOrSlug)
+	if teamIDOrSlug == "" {
+		return ErrNotFound
+	}
+	var (
+		destFound     bool
+		destDeleted   bool
+		isAdmin       bool
+		destIsDefault bool
+		updated       bool
+	)
+	err := pool.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		dest AS (
+			SELECT id, is_default, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE EXISTS (SELECT 1 FROM _lock)
+			   AND company_id = $2
+			   AND (id = $3 OR slug = $3)
+			 ORDER BY (id = $3) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		),
+		role_chk AS (
+			SELECT EXISTS(
+				SELECT 1 FROM user_roles
+				 WHERE EXISTS (SELECT 1 FROM _lock)
+				   AND principal_id = $4 AND principal_type = 'user' AND role_name = 'admin'
+			) AS is_admin
+		),
+		upd AS (
+			UPDATE users u
+			   SET team_id = d.id, updated_at = NOW()
+			  FROM dest d, role_chk rc
+			 WHERE u.id = $4
+			   AND u.company_id = $2
+			   AND NOT d.deleted
+			   AND (NOT rc.is_admin OR d.is_default)
+			RETURNING u.id
+		)
+		SELECT EXISTS(SELECT 1 FROM dest),
+		       COALESCE((SELECT deleted FROM dest), false),
+		       (SELECT is_admin FROM role_chk),
+		       COALESCE((SELECT is_default FROM dest), false),
+		       EXISTS(SELECT 1 FROM upd)`,
+		companyID+":browser-users", companyID, teamIDOrSlug, userID,
+	).Scan(&destFound, &destDeleted, &isAdmin, &destIsDefault, &updated)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// Serialize with BrowserService.ChangeUser / CreateInvitedUserWithRoles.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, companyID+":browser-users"); err != nil {
-		return err
+	if !destFound {
+		return ErrNotFound
 	}
-	dest, err := ResolveActive(ctx, tx, companyID, teamIDOrSlug, true)
-	if err != nil {
-		return err
+	if destDeleted {
+		return ErrTeamDeleted
 	}
-	var isAdmin bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM user_roles WHERE principal_id = $1 AND principal_type = 'user' AND role_name = 'admin')`,
-		userID,
-	).Scan(&isAdmin); err != nil {
-		return err
-	}
-	if isAdmin && !dest.IsDefault {
+	if isAdmin && !destIsDefault {
 		return ErrAdminMustBeDefault
 	}
-	tag, err := tx.Exec(ctx, `UPDATE users SET team_id = $1, updated_at = NOW() WHERE id = $2 AND company_id = $3`, dest.ID, userID, companyID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
+	if !updated {
 		return ErrResourceNotFound
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // MoveRulebook reassigns a rulebook's owning team and optionally re-points source='rulebook'
-// thread_teams rows on its existing threads.
+// thread_teams rows on its existing threads in a single atomic CTE.
 func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, teamIDOrSlug string, moveThreads bool) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
+	teamIDOrSlug = strings.TrimSpace(teamIDOrSlug)
+	if teamIDOrSlug == "" {
+		return ErrNotFound
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	dest, err := ResolveActive(ctx, tx, companyID, teamIDOrSlug, true)
-	if err != nil {
-		return err
-	}
-
-	var contractID, oldTeamID string
-	err = tx.QueryRow(ctx,
-		`SELECT id::text, team_id FROM contracts WHERE company_id = $1 AND name = $2 AND is_deleted = false FOR UPDATE`,
-		companyID, name,
-	).Scan(&contractID, &oldTeamID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrResourceNotFound
-	}
-	if err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, `UPDATE contracts SET team_id = $1, updated_at = NOW() WHERE id = $2::uuid`, dest.ID, contractID); err != nil {
-		return err
-	}
-
-	if moveThreads && oldTeamID != dest.ID {
-		if _, err := tx.Exec(ctx, `
+	var (
+		destFound     bool
+		destDeleted   bool
+		contractFound bool
+	)
+	err := pool.QueryRow(ctx, `
+		WITH dest AS (
+			SELECT id, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE company_id = $1 AND (id = $2 OR slug = $2)
+			 ORDER BY (id = $2) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		),
+		cur_c AS (
+			SELECT c.id, c.team_id AS old_team_id
+			  FROM contracts c, dest d
+			 WHERE NOT d.deleted
+			   AND c.company_id = $1 AND c.name = $3 AND c.is_deleted = false
+			 FOR UPDATE OF c
+		),
+		upd_c AS (
+			UPDATE contracts c
+			   SET team_id = d.id, updated_at = NOW()
+			  FROM cur_c cc, dest d
+			 WHERE c.id = cc.id
+			RETURNING c.id
+		),
+		ins_tt AS (
 			INSERT INTO thread_teams (thread_id, team_id, source)
-			SELECT tt.thread_id, $1, 'rulebook'
+			SELECT tt.thread_id, d.id, 'rulebook'
 			  FROM thread_teams tt
 			  JOIN threads t ON t.id = tt.thread_id
-			 WHERE t.company_id = $2 AND t.contract_name = $3
-			   AND tt.team_id = $4 AND tt.source = 'rulebook'
-			ON CONFLICT DO NOTHING`, dest.ID, companyID, name, oldTeamID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
+			  CROSS JOIN cur_c cc
+			  CROSS JOIN dest d
+			 WHERE $4::boolean
+			   AND cc.old_team_id <> d.id
+			   AND t.company_id = $1 AND t.contract_name = $3
+			   AND tt.team_id = cc.old_team_id AND tt.source = 'rulebook'
+			ON CONFLICT DO NOTHING
+			RETURNING thread_id
+		),
+		del_tt AS (
 			DELETE FROM thread_teams tt
-			 USING threads t
-			 WHERE tt.thread_id = t.id
-			   AND t.company_id = $1 AND t.contract_name = $2
-			   AND tt.team_id = $3 AND tt.source = 'rulebook'`, companyID, name, oldTeamID); err != nil {
-			return err
-		}
+			 USING threads t, cur_c cc, dest d
+			 WHERE $4::boolean
+			   AND cc.old_team_id <> d.id
+			   AND tt.thread_id = t.id
+			   AND t.company_id = $1 AND t.contract_name = $3
+			   AND tt.team_id = cc.old_team_id AND tt.source = 'rulebook'
+			RETURNING tt.thread_id
+		),
+		notify_all AS (
+			SELECT CASE
+				WHEN $4::boolean AND (EXISTS (SELECT 1 FROM ins_tt) OR EXISTS (SELECT 1 FROM del_tt))
+				THEN pg_notify('thread_wait_changes', '*')
+			END
+		)
+		SELECT EXISTS(SELECT 1 FROM dest),
+		       COALESCE((SELECT deleted FROM dest), false),
+		       EXISTS(SELECT 1 FROM upd_c)
+		  FROM notify_all`,
+		companyID, teamIDOrSlug, name, moveThreads,
+	).Scan(&destFound, &destDeleted, &contractFound)
+	if err != nil {
+		return err
 	}
-
-	return tx.Commit(ctx)
+	if !destFound {
+		return ErrNotFound
+	}
+	if destDeleted {
+		return ErrTeamDeleted
+	}
+	if !contractFound {
+		return ErrResourceNotFound
+	}
+	return nil
 }
 
-// MoveEntityProfileType reassigns a profile type (by ID or slug) to another active team.
+// MoveEntityProfileType reassigns a profile type (by ID or slug) to another active team in a single SQL CTE.
 func MoveEntityProfileType(ctx context.Context, pool *pgxpool.Pool, companyID, idOrSlug, teamIDOrSlug string) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
+	teamIDOrSlug = strings.TrimSpace(teamIDOrSlug)
+	if teamIDOrSlug == "" {
+		return ErrNotFound
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	dest, err := ResolveActive(ctx, tx, companyID, teamIDOrSlug, true)
-	if err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE entity_profile_type
-		   SET team_id = $1, updated_at = NOW()
-		 WHERE company_id = $2 AND (id = $3 OR slug = $3) AND archived_at IS NULL`,
-		dest.ID, companyID, idOrSlug,
+	var (
+		destFound   bool
+		destDeleted bool
+		updated     bool
 	)
+	err := pool.QueryRow(ctx, `
+		WITH dest AS (
+			SELECT id, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE company_id = $1 AND (id = $2 OR slug = $2)
+			 ORDER BY (id = $2) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		),
+		upd AS (
+			UPDATE entity_profile_type ept
+			   SET team_id = d.id, updated_at = NOW()
+			  FROM dest d
+			 WHERE NOT d.deleted
+			   AND ept.company_id = $1
+			   AND (ept.id = $3 OR ept.slug = $3)
+			   AND ept.archived_at IS NULL
+			RETURNING ept.id
+		)
+		SELECT EXISTS(SELECT 1 FROM dest),
+		       COALESCE((SELECT deleted FROM dest), false),
+		       EXISTS(SELECT 1 FROM upd)`,
+		companyID, teamIDOrSlug, idOrSlug,
+	).Scan(&destFound, &destDeleted, &updated)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrProfileTypeConflict
 		}
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if !destFound {
+		return ErrNotFound
+	}
+	if destDeleted {
+		return ErrTeamDeleted
+	}
+	if !updated {
 		return ErrResourceNotFound
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // RecordThreadTeams inserts starter/joined, rulebook, and (on create) default
@@ -629,43 +855,41 @@ func MoveEntityProfileType(ctx context.Context, pool *pgxpool.Pool, companyID, i
 // participation, its source is upgraded in place.
 func RecordThreadTeams(ctx context.Context, q Querier, companyID, threadID, principalID, source, contractName string, creating bool) error {
 	_, err := q.Exec(ctx, `
-		WITH p AS (SELECT threadify_principal_team($2::text) AS team_id),
-		candidates AS (
+		WITH p AS (
+			SELECT CASE WHEN $2::text <> '' THEN threadify_principal_team($2::text) END AS team_id
+		),
+		explicit_candidates AS (
 			SELECT p.team_id, $3::text AS source, 1 AS prio
 			  FROM p
 			 WHERE p.team_id IS NOT NULL
 			UNION ALL
 			SELECT c.team_id, 'rulebook'::text AS source, 2 AS prio
 			  FROM contracts c
-			 WHERE $4::boolean AND c.name = $5::text AND NOT c.is_deleted
+			 WHERE $4::boolean AND $5::text <> '' AND c.name = $5::text AND NOT c.is_deleted
 			   AND c.team_id IS NOT NULL
 			   AND ($6::text = '' OR c.company_id = $6::text)
+		),
+		all_candidates AS (
+			SELECT team_id, source, prio FROM explicit_candidates
+			UNION ALL
+			SELECT tm.id AS team_id, 'default'::text AS source, 3 AS prio
+			  FROM teams tm
+			 WHERE $4::boolean
+			   AND NOT EXISTS (SELECT 1 FROM explicit_candidates)
+			   AND tm.is_default = true
+			   AND ($6::text = '' OR tm.company_id = $6::text)
+			   AND NOT EXISTS (SELECT 1 FROM thread_teams tt WHERE tt.thread_id = $1::text)
 		)
 		INSERT INTO thread_teams (thread_id, team_id, source)
 		SELECT DISTINCT ON (team_id) $1::text, team_id, source
-		  FROM candidates
+		  FROM all_candidates
 		 ORDER BY team_id, prio
 		ON CONFLICT (thread_id, team_id) DO UPDATE
 		   SET source = EXCLUDED.source
 		 WHERE thread_teams.source IN ('joined_observer', 'joined_external')
-		   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external')`,
+		   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external', 'default')`,
 		threadID, principalID, source, creating, contractName, companyID,
 	)
-	if err != nil {
-		return err
-	}
-	if creating {
-		_, err = q.Exec(ctx, `
-			INSERT INTO thread_teams (thread_id, team_id, source)
-			SELECT $1::text, id, 'default'
-			  FROM teams
-			 WHERE is_default = true
-			   AND ($2::text = '' OR company_id = $2::text)
-			   AND NOT EXISTS (SELECT 1 FROM thread_teams WHERE thread_id = $1::text)
-			ON CONFLICT (thread_id, team_id) DO NOTHING`,
-			threadID, companyID,
-		)
-	}
 	return err
 }
 

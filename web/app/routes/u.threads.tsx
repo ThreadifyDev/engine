@@ -7,6 +7,10 @@ import ThreadSearchFilters, {
   hasActiveThreadFilters,
   type ThreadSearchFilterState,
 } from '~/components/thread/ThreadSearchFilters';
+import {
+  matchesThreadTeam,
+  parseThreadSearchQuery,
+} from '~/components/thread/thread-search';
 import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
 import ThreadsGettingStarted from '~/components/thread/ThreadsGettingStarted';
 import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
@@ -19,13 +23,6 @@ import { graphqlClient, type Thread } from '~/lib/graphql';
 import { formatDistanceToNow } from 'date-fns';
 
 type SearchFilters = ThreadSearchFilterState;
-
-type ParsedSearchType = 'thread_id' | 'contract' | 'reference' | 'tag';
-
-interface ParsedSearch {
-  type: ParsedSearchType;
-  value: string;
-}
 
 function toRFC3339(value?: string): string | undefined {
   if (!value) return undefined;
@@ -93,49 +90,6 @@ export default function ThreadsPage() {
     void executeSearch(page, restored);
   }, [searchParamsKey]);
 
-  const parseSearchQuery = (query: string): ParsedSearch => {
-    const trimmed = query.trim();
-
-    // Check for explicit prefixes
-    if (trimmed.startsWith('tag:')) {
-      return {
-        type: 'tag',
-        value: trimmed.substring(4).trim(),
-      };
-    }
-
-    if (trimmed.startsWith('contract:')) {
-      return {
-        type: 'contract',
-        value: trimmed.substring(9).trim(),
-      };
-    }
-
-    if (trimmed.startsWith('ref:')) {
-      return {
-        type: 'reference',
-        value: trimmed.substring(4).trim(),
-      };
-    }
-
-    if (trimmed.startsWith('thread:')) {
-      return {
-        type: 'thread_id',
-        value: trimmed.substring(7).trim(),
-      };
-    }
-
-    // Auto-detect: UUID = thread_id, otherwise = reference
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (uuidRegex.test(trimmed)) {
-      return { type: 'thread_id', value: trimmed };
-    }
-
-    // Default to reference search
-    return { type: 'reference', value: trimmed };
-  };
-
   const getTimeFilters = (activeFilters?: SearchFilters) => {
     const filterToUse = activeFilters || filters;
     const now = new Date();
@@ -170,23 +124,22 @@ export default function ThreadsPage() {
   } => {
     const parsed =
       activeFilters.searchQuery && activeFilters.searchQuery.trim()
-        ? parseSearchQuery(activeFilters.searchQuery)
+        ? parseThreadSearchQuery(activeFilters.searchQuery)
         : null;
 
-    if (parsed?.type === 'thread_id' && parsed.value) {
-      return { threadId: parsed.value, filter: {} };
+    const team = parsed?.team || activeFilters.team?.trim() || undefined;
+
+    if (parsed?.threadId) {
+      return { threadId: parsed.threadId, filter: team ? { team } : {} };
     }
     if (!parsed && activeFilters.threadId?.trim()) {
-      return { threadId: activeFilters.threadId.trim(), filter: {} };
+      return { threadId: activeFilters.threadId.trim(), filter: team ? { team } : {} };
     }
 
     const { startedAfter, startedBefore } = getTimeFilters(activeFilters);
     const filter: DeleteThreadsFilter = {};
 
-    const contractName =
-      parsed?.type === 'contract'
-        ? parsed.value || undefined
-        : activeFilters.contractName?.trim() || undefined;
+    const contractName = parsed?.contract || activeFilters.contractName?.trim() || undefined;
     if (contractName) {
       filter.contractName = contractName;
       if (activeFilters.contractVersion !== undefined) {
@@ -198,12 +151,12 @@ export default function ThreadsPage() {
       filter.status = activeFilters.status;
     }
 
-    if (activeFilters.team) {
-      filter.team = activeFilters.team;
+    if (team) {
+      filter.team = team;
     }
 
-    if (parsed?.type === 'tag' && parsed.value) {
-      filter.tags = [parsed.value];
+    if (parsed?.tag) {
+      filter.tags = [parsed.tag];
     }
 
     const filledPairs = activeFilters.refs
@@ -211,8 +164,8 @@ export default function ThreadsPage() {
       .map((r) => [r.key.trim(), r.value.trim()] as const);
     const valueOnlyRef = activeFilters.refs.find((r) => !r.key.trim() && r.value.trim())?.value.trim();
 
-    if (parsed?.type === 'reference' && parsed.value) {
-      filter.refValue = parsed.value;
+    if (parsed?.reference) {
+      filter.refValue = parsed.reference;
       if (filledPairs.length > 0) {
         filter.refs = Object.fromEntries(filledPairs);
       }
@@ -276,13 +229,7 @@ export default function ThreadsPage() {
         setIsThreadIdLookup(true);
         setActiveFilter({});
         const thread = await graphqlClient.getThread(threadId);
-        const matchesTeam =
-          !activeFilters.team ||
-          Boolean(
-            thread?.teams?.some(
-              (t) => t.id === activeFilters.team || t.slug === activeFilters.team,
-            ),
-          );
+        const matchesTeam = matchesThreadTeam(thread?.teams, filter.team ?? activeFilters.team);
         const results = thread && matchesTeam ? [thread] : [];
         setSearchResults(results);
         setTotalResults(results.length);

@@ -15,7 +15,7 @@ type expiryKeyRepository struct {
 	created *domain.APIKey
 }
 
-func (r *expiryKeyRepository) Create(_ context.Context, key *domain.APIKey) error {
+func (r *expiryKeyRepository) CreateForExistingServiceAccount(_ context.Context, key *domain.APIKey, _ bool, _ string) error {
 	r.created = key
 	return nil
 }
@@ -23,10 +23,6 @@ func (r *expiryKeyRepository) Create(_ context.Context, key *domain.APIKey) erro
 type expiryServiceAccountRepository struct {
 	domain.ServiceAccountRepository
 	account *domain.ServiceAccount
-}
-
-func (r *expiryServiceAccountRepository) FindByID(_ context.Context, _ string) (*domain.ServiceAccount, error) {
-	return r.account, nil
 }
 
 func TestCreateAPIKeyStoresCustomExpiry(t *testing.T) {

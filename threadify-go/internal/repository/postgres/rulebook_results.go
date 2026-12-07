@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -58,7 +59,7 @@ const rulebookRuleName = `COALESCE(NULLIF(n.details->>'rule', ''), NULLIF(n.viol
 const rulebookSeverityRank = `CASE n.severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'warning' THEN 2 WHEN 'minor' THEN 3 ELSE 4 END`
 
 // VersionResults counts how the threads checked by one rulebook version
-// turned out, which rules they broke most, and the latest violations.
+// turned out, which rules they broke most, and the latest violations in 1 SQL CTE.
 func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name string, version int, since time.Time, recent int) (*RulebookResults, error) {
 	if recent <= 0 || recent > 100 {
 		recent = 20
@@ -69,75 +70,105 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		checkedThreads += " AND " + clause
 		args = append(args, arg)
 	}
-	out := &RulebookResults{Rules: []RulebookRuleCount{}, Recent: []RulebookRecentViolation{}}
+	recentIdx := len(args) + 1
+	args = append(args, recent)
 
-	counts := `WITH checked AS (` + checkedThreads + `),
-	flagged AS (
-		SELECT DISTINCT n.thread_id FROM thread_notifications n
-		JOIN checked c ON c.id = n.thread_id
-		WHERE ` + rulebookViolationFilter + `
-	)
-	SELECT count(*),
-		count(*) FILTER (WHERE f.thread_id IS NOT NULL),
-		count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') <> 'active'),
-		count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') = 'active'),
-		count(*) FILTER (WHERE c.status = 'failed')
-	FROM checked c LEFT JOIN flagged f ON f.thread_id = c.id`
+	out := &RulebookResults{Rules: []RulebookRuleCount{}, Recent: []RulebookRecentViolation{}}
+	query := fmt.Sprintf(`
+		WITH checked AS MATERIALIZED (
+			`+checkedThreads+`
+		),
+		viols AS MATERIALIZED (
+			SELECT n.notification_id,
+			       n.thread_id,
+			       COALESCE(c.label, '') AS thread_label,
+			       n.step_name,
+			       `+rulebookRuleName+` AS rule,
+			       COALESCE(n.severity, '') AS severity,
+			       `+rulebookSeverityRank+` AS sev_rank,
+			       n.message,
+			       n.timestamp
+			  FROM thread_notifications n
+			  JOIN checked c ON c.id = n.thread_id
+			 WHERE `+rulebookViolationFilter+`
+		),
+		flagged AS (
+			SELECT DISTINCT thread_id FROM viols
+		),
+		counts AS (
+			SELECT count(*) AS total,
+			       count(*) FILTER (WHERE f.thread_id IS NOT NULL) AS violated,
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') <> 'active') AS clean,
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') = 'active') AS running,
+			       count(*) FILTER (WHERE c.status = 'failed') AS failed
+			  FROM checked c
+			  LEFT JOIN flagged f ON f.thread_id = c.id
+		),
+		top_rules AS (
+			SELECT v.rule,
+			       COALESCE((array_agg(v.severity ORDER BY v.sev_rank))[1], '') AS severity,
+			       count(*) AS violations,
+			       count(DISTINCT v.thread_id) AS threads,
+			       max(v.timestamp) AS last_at
+			  FROM viols v
+			 GROUP BY v.rule
+			 ORDER BY count(DISTINCT v.thread_id) DESC, count(*) DESC, v.rule
+			 LIMIT 50
+		),
+		recent_viols AS (
+			SELECT v.thread_id, v.thread_label, v.step_name, v.rule, v.severity, v.message, v.timestamp
+			  FROM viols v
+			 ORDER BY v.timestamp DESC, v.notification_id
+			 LIMIT $%d
+		)
+		SELECT cnt.total,
+		       cnt.violated,
+		       cnt.clean,
+		       cnt.running,
+		       cnt.failed,
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'rule', tr.rule,
+		               'severity', tr.severity,
+		               'violations', tr.violations,
+		               'threads', tr.threads,
+		               'lastAt', (tr.last_at AT TIME ZONE 'UTC')
+		           ))
+		           FROM top_rules tr
+		       ), '[]'::jsonb),
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'threadId', rv.thread_id,
+		               'threadLabel', rv.thread_label,
+		               'stepName', rv.step_name,
+		               'rule', rv.rule,
+		               'severity', rv.severity,
+		               'message', rv.message,
+		               'at', (rv.timestamp AT TIME ZONE 'UTC')
+		           ))
+		           FROM recent_viols rv
+		       ), '[]'::jsonb)
+		  FROM counts cnt`, recentIdx)
+
+	var rulesRaw, recentRaw []byte
 	c := &out.Threads
-	if err := r.pool.QueryRow(ctx, counts, args...).Scan(&c.Total, &c.Violated, &c.Clean, &c.Running, &c.Failed); err != nil {
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(
+		&c.Total, &c.Violated, &c.Clean, &c.Running, &c.Failed, &rulesRaw, &recentRaw,
+	); err != nil {
 		return nil, fmt.Errorf("count rulebook results: %w", err)
 	}
 	if c.Violated == 0 {
 		return out, nil
 	}
-
-	rules := `WITH checked AS (` + checkedThreads + `)
-	SELECT ` + rulebookRuleName + ` AS rule,
-		COALESCE((array_agg(n.severity ORDER BY ` + rulebookSeverityRank + `))[1], ''),
-		count(*), count(DISTINCT n.thread_id), max(n.timestamp)
-	FROM thread_notifications n JOIN checked c ON c.id = n.thread_id
-	WHERE ` + rulebookViolationFilter + `
-	GROUP BY 1
-	ORDER BY count(DISTINCT n.thread_id) DESC, count(*) DESC, 1
-	LIMIT 50`
-	rows, err := r.pool.Query(ctx, rules, args...)
-	if err != nil {
-		return nil, fmt.Errorf("count rulebook violations by rule: %w", err)
-	}
-	for rows.Next() {
-		var rc RulebookRuleCount
-		if err := rows.Scan(&rc.Rule, &rc.Severity, &rc.Violations, &rc.Threads, &rc.LastAt); err != nil {
-			rows.Close()
+	if len(rulesRaw) > 0 {
+		if err := json.Unmarshal(rulesRaw, &out.Rules); err != nil {
 			return nil, fmt.Errorf("read rulebook violations by rule: %w", err)
 		}
-		out.Rules = append(out.Rules, rc)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read rulebook violations by rule: %w", err)
-	}
-
-	latest := fmt.Sprintf(`WITH checked AS (`+checkedThreads+`)
-	SELECT n.thread_id, COALESCE(c.label, ''), n.step_name, `+rulebookRuleName+`,
-		COALESCE(n.severity, ''), n.message, n.timestamp
-	FROM thread_notifications n JOIN checked c ON c.id = n.thread_id
-	WHERE `+rulebookViolationFilter+`
-	ORDER BY n.timestamp DESC, n.notification_id
-	LIMIT $%d`, len(args)+1)
-	rows, err = r.pool.Query(ctx, latest, append(args, recent)...)
-	if err != nil {
-		return nil, fmt.Errorf("list recent rulebook violations: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var v RulebookRecentViolation
-		if err := rows.Scan(&v.ThreadID, &v.ThreadLabel, &v.StepName, &v.Rule, &v.Severity, &v.Message, &v.At); err != nil {
+	if len(recentRaw) > 0 {
+		if err := json.Unmarshal(recentRaw, &out.Recent); err != nil {
 			return nil, fmt.Errorf("read recent rulebook violations: %w", err)
 		}
-		out.Recent = append(out.Recent, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read recent rulebook violations: %w", err)
 	}
 	return out, nil
 }

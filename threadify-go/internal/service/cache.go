@@ -156,3 +156,40 @@ func (c *CacheService) ClearThreadStepStatuses(threadID string) {
 		}
 	}
 }
+
+// ClearThreadsBatch removes thread metadata, roles, and step statuses for multiple threads
+// in a single O(K) pass over the LRU caches instead of scanning all keys once per thread.
+func (c *CacheService) ClearThreadsBatch(threadIDs []string) {
+	if len(threadIDs) == 0 {
+		return
+	}
+	if len(threadIDs) == 1 {
+		id := threadIDs[0]
+		c.ClearThreadCache(id)
+		c.ClearThreadRoles(id)
+		c.ClearThreadStepStatuses(id)
+		return
+	}
+	idSet := make(map[string]struct{}, len(threadIDs))
+	for _, id := range threadIDs {
+		if id == "" {
+			continue
+		}
+		idSet[id] = struct{}{}
+		c.threadCache.Remove(id)
+	}
+	for _, key := range c.roleCache.Keys() {
+		if idx := strings.IndexByte(key, ':'); idx > 0 {
+			if _, ok := idSet[key[:idx]]; ok {
+				c.roleCache.Remove(key)
+			}
+		}
+	}
+	for _, key := range c.stepStatusCache.Keys() {
+		if idx := strings.IndexByte(key, ':'); idx > 0 {
+			if _, ok := idSet[key[:idx]]; ok {
+				c.stepStatusCache.Remove(key)
+			}
+		}
+	}
+}

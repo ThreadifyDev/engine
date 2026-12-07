@@ -538,21 +538,78 @@ func (s *BrowserService) resolveCandidateGateway(existing *aiSettingsRow, defaul
 }
 
 func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, AISettings, error) {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("ai_settings.update")
+	if len(permittedRoles) == 0 {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	if err = s.authorizePermission(ctx, tx, actor, "ai_settings.update"); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
 
-	existing, err := s.queryAISettingsRow(ctx, tx, actor.CompanyID, true)
+	var (
+		authOK   bool
+		hasRow   bool
+		row      aiSettingsRow
+		updAtPtr *time.Time
+	)
+	err = tx.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		auth_ok AS (
+			SELECT 1
+			  FROM _lock
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+			        AND (
+			            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+			            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+			        )
+			 )
+		),
+		cur AS (
+			SELECT enabled,auth,base_url,model,api_key_ciphertext,ca_cert_pem,client_cert_pem,client_key_ciphertext,updated_at
+			  FROM threadify_ai_settings
+			 WHERE EXISTS (SELECT 1 FROM auth_ok)
+			   AND company_id = $5 AND installation_id = $6
+			 FOR UPDATE
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok),
+		       EXISTS(SELECT 1 FROM cur),
+		       COALESCE((SELECT enabled FROM cur), false),
+		       COALESCE((SELECT auth FROM cur), ''),
+		       COALESCE((SELECT base_url FROM cur), ''),
+		       COALESCE((SELECT model FROM cur), ''),
+		       COALESCE((SELECT api_key_ciphertext FROM cur), ''),
+		       COALESCE((SELECT ca_cert_pem FROM cur), ''),
+		       COALESCE((SELECT client_cert_pem FROM cur), ''),
+		       COALESCE((SELECT client_key_ciphertext FROM cur), ''),
+		       (SELECT updated_at FROM cur)`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, s.registry.InstallationID(),
+	).Scan(
+		&authOK, &hasRow,
+		&row.Enabled, &row.Auth, &row.BaseURL, &row.Model,
+		&row.APIKeyCiphertext, &row.CACertPEM, &row.ClientCertPEM, &row.ClientKeyCiphertext, &updAtPtr,
+	)
 	if err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
+	}
+	if !authOK {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	}
+	var existing *aiSettingsRow
+	if hasRow {
+		if updAtPtr != nil {
+			row.UpdatedAt = *updAtPtr
+		}
+		existing = &row
 	}
 
 	eff, err := s.resolveCandidateGateway(existing, defaults, update)
@@ -591,22 +648,43 @@ func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims,
 }
 
 func (s *BrowserService) resetAISettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults) (EffectiveAIGateway, AISettings, error) {
-	tx, err := s.pool.Begin(ctx)
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("ai_settings.update")
+	if len(permittedRoles) == 0 {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	}
+	var authOK bool
+	err := s.pool.QueryRow(ctx, `
+		WITH _lock AS (
+			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+		),
+		auth_ok AS (
+			SELECT 1
+			  FROM _lock
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $2 AND r.principal_type = $3 AND r.role_name = ANY($4)
+			        AND (
+			            ($3 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $2 AND company_id = $5 AND status = 'active'))
+			            OR ($3 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $2 AND company_id = $5 AND is_active))
+			        )
+			 )
+		),
+		del AS (
+			DELETE FROM threadify_ai_settings
+			 WHERE company_id = $5 AND installation_id = $6 AND EXISTS (SELECT 1 FROM auth_ok)
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok)`,
+		s.registry.CompanyID()+":browser-users",
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, s.registry.InstallationID(),
+	).Scan(&authOK)
 	if err != nil {
 		return EffectiveAIGateway{}, AISettings{}, err
 	}
-	defer tx.Rollback(ctx)
-	if err = s.lockUsers(ctx, tx); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	if err = s.authorizePermission(ctx, tx, actor, "ai_settings.update"); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	if _, err = tx.Exec(ctx, `DELETE FROM threadify_ai_settings WHERE company_id=$1 AND installation_id=$2`, actor.CompanyID, s.registry.InstallationID()); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
+	if !authOK {
+		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
 	}
 	eff := defaultGatewayFromConfig(defaults)
 	return eff, buildAISettingsView(eff, defaults, true, nil), nil
@@ -671,19 +749,66 @@ func buildGatewayTransport(eff EffectiveAIGateway) (*http.Transport, bool, error
 }
 
 func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults, candidate *AISettingsUpdate) (AITestConnectionResult, error) {
-	tx, err := s.pool.Begin(ctx)
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return AITestConnectionResult{}, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission("ai_settings.update")
+	if len(permittedRoles) == 0 {
+		return AITestConnectionResult{}, ErrUserDenied
+	}
+	var (
+		authOK   bool
+		hasRow   bool
+		row      aiSettingsRow
+		updAtPtr *time.Time
+	)
+	err := s.pool.QueryRow(ctx, `
+		WITH auth_ok AS (
+			SELECT 1
+			 WHERE EXISTS (
+			     SELECT 1 FROM user_roles r
+			      WHERE r.principal_id = $1 AND r.principal_type = $2 AND r.role_name = ANY($3)
+			        AND (
+			            ($2 = 'user' AND EXISTS(SELECT 1 FROM users WHERE id = $1 AND company_id = $4 AND status = 'active'))
+			            OR ($2 = 'service_account' AND EXISTS(SELECT 1 FROM service_accounts WHERE id = $1 AND company_id = $4 AND is_active))
+			        )
+			 )
+		),
+		cur AS (
+			SELECT enabled,auth,base_url,model,api_key_ciphertext,ca_cert_pem,client_cert_pem,client_key_ciphertext,updated_at
+			  FROM threadify_ai_settings
+			 WHERE EXISTS (SELECT 1 FROM auth_ok)
+			   AND company_id = $4 AND installation_id = $5
+		)
+		SELECT EXISTS(SELECT 1 FROM auth_ok),
+		       EXISTS(SELECT 1 FROM cur),
+		       COALESCE((SELECT enabled FROM cur), false),
+		       COALESCE((SELECT auth FROM cur), ''),
+		       COALESCE((SELECT base_url FROM cur), ''),
+		       COALESCE((SELECT model FROM cur), ''),
+		       COALESCE((SELECT api_key_ciphertext FROM cur), ''),
+		       COALESCE((SELECT ca_cert_pem FROM cur), ''),
+		       COALESCE((SELECT client_cert_pem FROM cur), ''),
+		       COALESCE((SELECT client_key_ciphertext FROM cur), ''),
+		       (SELECT updated_at FROM cur)`,
+		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, s.registry.InstallationID(),
+	).Scan(
+		&authOK, &hasRow,
+		&row.Enabled, &row.Auth, &row.BaseURL, &row.Model,
+		&row.APIKeyCiphertext, &row.CACertPEM, &row.ClientCertPEM, &row.ClientKeyCiphertext, &updAtPtr,
+	)
 	if err != nil {
 		return AITestConnectionResult{}, err
 	}
-	err = s.authorizePermission(ctx, tx, actor, "ai_settings.update")
-	tx.Rollback(ctx)
-	if err != nil {
-		return AITestConnectionResult{}, err
+	if !authOK {
+		return AITestConnectionResult{}, ErrUserDenied
 	}
-
-	existing, err := s.queryAISettingsRow(ctx, s.pool, actor.CompanyID, false)
-	if err != nil {
-		return AITestConnectionResult{}, err
+	var existing *aiSettingsRow
+	if hasRow {
+		if updAtPtr != nil {
+			row.UpdatedAt = *updAtPtr
+		}
+		existing = &row
 	}
 
 	var eff EffectiveAIGateway

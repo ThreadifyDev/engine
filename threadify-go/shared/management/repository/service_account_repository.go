@@ -8,6 +8,7 @@ import (
 	serror "threadify-go/shared/errors"
 	"threadify-go/shared/management/domain"
 	"threadify-go/shared/teams"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,28 +21,58 @@ func NewServiceAccountRepository(pool *pgxpool.Pool) domain.ServiceAccountReposi
 	return &serviceAccountRepository{pool: pool}
 }
 
-func (r *serviceAccountRepository) Create(ctx context.Context, sa *domain.ServiceAccount) error {
-	tx, err := r.pool.Begin(ctx)
+// CreateWithRole resolves the active/default team, inserts the service account, and assigns its
+// API-level role in a single atomic SQL CTE round-trip.
+func (r *serviceAccountRepository) CreateWithRole(ctx context.Context, sa *domain.ServiceAccount, roleName, assignedBy string) error {
+	teamRef := strings.TrimSpace(sa.TeamID)
+	var (
+		teamFound      bool
+		teamDeleted    bool
+		resolvedTeamID string
+	)
+	err := r.pool.QueryRow(ctx, `
+		WITH resolved_team AS (
+			SELECT id, (deleted_at IS NOT NULL) AS deleted
+			  FROM teams
+			 WHERE (
+			     ($2::text <> '' AND company_id = $1 AND (id = $2 OR slug = $2))
+			     OR ($2::text = '' AND is_default = true AND ($1::text = '' OR company_id = $1))
+			 )
+			 ORDER BY (id = $2) DESC, (deleted_at IS NULL) DESC, deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		),
+		ins_sa AS (
+			INSERT INTO service_accounts (id, company_id, team_id, name, description, is_active, created_by, created_at, updated_at)
+			SELECT $3, $1, rt.id, $4, $5, $6, $7, $8, $9
+			  FROM resolved_team rt
+			 WHERE NOT rt.deleted
+			RETURNING id, team_id
+		),
+		ins_role AS (
+			INSERT INTO user_roles (principal_id, principal_type, role_name, assigned_by)
+			SELECT s.id, 'service_account', $10, $11
+			  FROM ins_sa s
+			ON CONFLICT (principal_id, role_name) DO NOTHING
+		)
+		SELECT EXISTS(SELECT 1 FROM resolved_team),
+		       COALESCE((SELECT deleted FROM resolved_team), false),
+		       COALESCE((SELECT team_id FROM ins_sa), '')`,
+		sa.CompanyID, teamRef,
+		sa.ID, sa.Name, sa.Description, sa.IsActive, sa.CreatedBy, sa.CreatedAt, sa.UpdatedAt,
+		roleName, assignedBy,
+	).Scan(&teamFound, &teamDeleted, &resolvedTeamID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	team, err := teams.ResolveActiveOrDefault(ctx, tx, sa.CompanyID, sa.TeamID, true)
-	if err != nil {
-		return err
+	if !teamFound {
+		return teams.ErrNotFound
 	}
-	sa.TeamID = team.ID
-
-	query := `
-		INSERT INTO service_accounts (id, company_id, team_id, name, description, is_active, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`
-	if _, err := tx.Exec(ctx, query,
-		sa.ID, sa.CompanyID, sa.TeamID, sa.Name, sa.Description, sa.IsActive, sa.CreatedBy, sa.CreatedAt, sa.UpdatedAt); err != nil {
-		return err
+	if teamDeleted {
+		return teams.ErrTeamDeleted
 	}
-	return tx.Commit(ctx)
+	sa.TeamID = resolvedTeamID
+	return nil
 }
 
 func (r *serviceAccountRepository) FindByID(ctx context.Context, id string) (*domain.ServiceAccount, error) {
@@ -83,51 +114,207 @@ func (r *serviceAccountRepository) FindByCompanyID(ctx context.Context, companyI
 		}
 		accounts = append(accounts, &sa)
 	}
-	return accounts, nil
+	return accounts, rows.Err()
 }
 
-func (r *serviceAccountRepository) Update(ctx context.Context, sa *domain.ServiceAccount) error {
-	teamID := strings.TrimSpace(sa.TeamID)
+func (r *serviceAccountRepository) FindByCompanyAndTeamID(ctx context.Context, companyID, teamID string) ([]*domain.ServiceAccount, error) {
 	if teamID == "" {
-		sa.TeamID = ""
-		query := `
-			UPDATE service_accounts
-			SET name = $1, description = $2, is_active = $3, updated_at = $4
-			WHERE id = $5
-		`
-		_, err := r.pool.Exec(ctx, query,
-			sa.Name, sa.Description, sa.IsActive, sa.UpdatedAt, sa.ID)
-		return err
+		return []*domain.ServiceAccount{}, nil
 	}
-
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	team, err := teams.ResolveActive(ctx, tx, sa.CompanyID, teamID, true)
-	if err != nil {
-		return err
-	}
-	sa.TeamID = team.ID
-
 	query := `
-		UPDATE service_accounts
-		SET name = $1, description = $2, is_active = $3, team_id = $4, updated_at = $5
-		WHERE id = $6
+		SELECT id, company_id, team_id, name, description, is_active, created_by, last_used_at, created_at, updated_at
+		FROM service_accounts
+		WHERE company_id = $1 AND team_id = $2
+		ORDER BY created_at DESC
 	`
-	if _, err := tx.Exec(ctx, query,
-		sa.Name, sa.Description, sa.IsActive, sa.TeamID, sa.UpdatedAt, sa.ID); err != nil {
-		return err
+	rows, err := r.pool.Query(ctx, query, companyID, teamID)
+	if err != nil {
+		return nil, err
 	}
-	return tx.Commit(ctx)
+	defer rows.Close()
+
+	var accounts []*domain.ServiceAccount
+	for rows.Next() {
+		var sa domain.ServiceAccount
+		if err := rows.Scan(&sa.ID, &sa.CompanyID, &sa.TeamID, &sa.Name, &sa.Description, &sa.IsActive, &sa.CreatedBy, &sa.LastUsedAt, &sa.CreatedAt, &sa.UpdatedAt); err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, &sa)
+	}
+	return accounts, rows.Err()
 }
 
-func (r *serviceAccountRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM service_accounts WHERE id = $1`
-	_, err := r.pool.Exec(ctx, query, id)
-	return err
+// UpdateScoped validates existence, company ownership, caller team access, and optional target team
+// resolution, then updates and returns the service account in a single SQL CTE round-trip.
+func (r *serviceAccountRepository) UpdateScoped(
+	ctx context.Context,
+	id, companyID, name string,
+	description *string,
+	isActive bool,
+	requestedTeamID string,
+	updatedAt time.Time,
+	restricted bool,
+	callerTeam string,
+) (*domain.ServiceAccount, error) {
+	requestedTeamID = strings.TrimSpace(requestedTeamID)
+	callerTeam = strings.TrimSpace(callerTeam)
+	invalidName := name == ""
+	teamMoveDenied := requestedTeamID != "" && restricted && (callerTeam == "" || requestedTeamID != callerTeam)
+
+	var (
+		curFound     bool
+		curComp      string
+		curTeam      string
+		destFound    bool
+		destDeleted  bool
+		updated      bool
+		sa           domain.ServiceAccount
+		createdAtPtr *time.Time
+		updatedAtPtr *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT id, company_id, COALESCE(BTRIM(team_id), '') AS team_id
+			  FROM service_accounts
+			 WHERE id = $1
+			 FOR UPDATE
+		),
+		auth_cur AS (
+			SELECT id, team_id
+			  FROM cur
+			 WHERE company_id = $2
+			   AND (NOT $3::boolean OR ($4::text <> '' AND team_id <> '' AND team_id = $4))
+			   AND NOT $5::boolean
+			   AND NOT $6::boolean
+		),
+		dest_team AS (
+			SELECT tm.id, (tm.deleted_at IS NOT NULL) AS deleted
+			  FROM teams tm
+			 WHERE EXISTS (SELECT 1 FROM auth_cur)
+			   AND $7::text <> ''
+			   AND tm.company_id = $2
+			   AND (tm.id = $7 OR tm.slug = $7)
+			 ORDER BY (tm.id = $7) DESC, (tm.deleted_at IS NULL) DESC, tm.deleted_at DESC NULLS FIRST
+			 LIMIT 1
+			 FOR KEY SHARE
+		),
+		upd AS (
+			UPDATE service_accounts s
+			   SET name = $8,
+			       description = $9,
+			       is_active = $10,
+			       team_id = CASE WHEN $7::text <> '' THEN (SELECT id FROM dest_team) ELSE s.team_id END,
+			       updated_at = $11
+			  FROM auth_cur ac
+			 WHERE s.id = ac.id
+			   AND ($7::text = '' OR (EXISTS (SELECT 1 FROM dest_team) AND NOT COALESCE((SELECT deleted FROM dest_team), false)))
+			RETURNING s.id, s.company_id, s.team_id, s.name, s.description, s.is_active, s.created_by, s.last_used_at, s.created_at, s.updated_at
+		)
+		SELECT EXISTS(SELECT 1 FROM cur),
+		       COALESCE((SELECT company_id FROM cur), ''),
+		       COALESCE((SELECT team_id FROM cur), ''),
+		       EXISTS(SELECT 1 FROM dest_team),
+		       COALESCE((SELECT deleted FROM dest_team), false),
+		       EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT id FROM upd), ''),
+		       COALESCE((SELECT company_id FROM upd), ''),
+		       COALESCE((SELECT team_id FROM upd), ''),
+		       COALESCE((SELECT name FROM upd), ''),
+		       (SELECT description FROM upd),
+		       COALESCE((SELECT is_active FROM upd), false),
+		       (SELECT created_by FROM upd),
+		       (SELECT last_used_at FROM upd),
+		       (SELECT created_at FROM upd),
+		       (SELECT updated_at FROM upd)`,
+		id, companyID, restricted, callerTeam, invalidName, teamMoveDenied,
+		requestedTeamID, name, description, isActive, updatedAt,
+	).Scan(
+		&curFound, &curComp, &curTeam,
+		&destFound, &destDeleted, &updated,
+		&sa.ID, &sa.CompanyID, &sa.TeamID, &sa.Name, &sa.Description, &sa.IsActive,
+		&sa.CreatedBy, &sa.LastUsedAt, &createdAtPtr, &updatedAtPtr,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if !curFound {
+		return nil, serror.ErrServiceAccountNotFound
+	}
+	if curComp != companyID {
+		return nil, serror.ErrUnauthorized
+	}
+	if restricted && (callerTeam == "" || curTeam == "" || curTeam != callerTeam) {
+		return nil, serror.ErrForbidden
+	}
+	if invalidName {
+		return nil, serror.ErrServiceAccountNameRequired
+	}
+	if teamMoveDenied {
+		return nil, serror.ErrForbidden
+	}
+	if requestedTeamID != "" {
+		if !destFound {
+			return nil, teams.ErrNotFound
+		}
+		if destDeleted {
+			return nil, teams.ErrTeamDeleted
+		}
+	}
+	if !updated {
+		return nil, serror.ErrServiceAccountNotFound
+	}
+	if createdAtPtr != nil {
+		sa.CreatedAt = *createdAtPtr
+	}
+	if updatedAtPtr != nil {
+		sa.UpdatedAt = *updatedAtPtr
+	}
+	return &sa, nil
+}
+
+// DeleteScoped validates existence, company ownership, and caller team access, then deletes the
+// service account in a single SQL CTE round-trip.
+func (r *serviceAccountRepository) DeleteScoped(ctx context.Context, id, companyID string, restricted bool, callerTeam string) error {
+	callerTeam = strings.TrimSpace(callerTeam)
+	var (
+		curFound bool
+		curComp  string
+		curTeam  string
+		deleted  bool
+	)
+	err := r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT id, company_id, COALESCE(BTRIM(team_id), '') AS team_id
+			  FROM service_accounts
+			 WHERE id = $1
+		),
+		del AS (
+			DELETE FROM service_accounts s
+			 USING cur c
+			 WHERE s.id = c.id
+			   AND c.company_id = $2
+			   AND (NOT $3::boolean OR ($4::text <> '' AND c.team_id <> '' AND c.team_id = $4))
+			RETURNING s.id
+		)
+		SELECT EXISTS(SELECT 1 FROM cur),
+		       COALESCE((SELECT company_id FROM cur), ''),
+		       COALESCE((SELECT team_id FROM cur), ''),
+		       EXISTS(SELECT 1 FROM del)`,
+		id, companyID, restricted, callerTeam,
+	).Scan(&curFound, &curComp, &curTeam, &deleted)
+	if err != nil {
+		return err
+	}
+	if !curFound {
+		return serror.ErrServiceAccountNotFound
+	}
+	if curComp != companyID {
+		return serror.ErrUnauthorized
+	}
+	if !deleted {
+		return serror.ErrForbidden
+	}
+	return nil
 }
 
 func (r *serviceAccountRepository) UpdateLastUsed(ctx context.Context, id string) error {

@@ -35,18 +35,19 @@ func (m *MockEntityProfileTypeRepository) EXPECT() *MockEntityProfileTypeReposit
 	return m.recorder
 }
 
-// ArchiveProfileType mocks base method.
-func (m *MockEntityProfileTypeRepository) ArchiveProfileType(ctx context.Context, companyID, profileTypeID string) error {
+// ArchiveProfileTypeBySlug mocks base method.
+func (m *MockEntityProfileTypeRepository) ArchiveProfileTypeBySlug(ctx context.Context, companyID, slug string) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ArchiveProfileType", ctx, companyID, profileTypeID)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret := m.ctrl.Call(m, "ArchiveProfileTypeBySlug", ctx, companyID, slug)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// ArchiveProfileType indicates an expected call of ArchiveProfileType.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) ArchiveProfileType(ctx, companyID, profileTypeID interface{}) *gomock.Call {
+// ArchiveProfileTypeBySlug indicates an expected call of ArchiveProfileTypeBySlug.
+func (mr *MockEntityProfileTypeRepositoryMockRecorder) ArchiveProfileTypeBySlug(ctx, companyID, slug interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveProfileType", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ArchiveProfileType), ctx, companyID, profileTypeID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveProfileTypeBySlug", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ArchiveProfileTypeBySlug), ctx, companyID, slug)
 }
 
 // GetMetricsTemplate mocks base method.
@@ -147,77 +148,66 @@ func (m *MockEntityProfileRepository) EXPECT() *MockEntityProfileRepositoryMockR
 	return m.recorder
 }
 
-// CreateProfile mocks base method.
-func (m *MockEntityProfileRepository) CreateProfile(ctx context.Context, profile *domain.EntityProfile) error {
+// UpsertNamedProfile mocks base method.
+func (m *MockEntityProfileRepository) UpsertNamedProfile(ctx context.Context, candidateID, companyID, profileTypeID, refKey, name string) (*domain.EntityProfile, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateProfile", ctx, profile)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CreateProfile indicates an expected call of CreateProfile.
-func (mr *MockEntityProfileRepositoryMockRecorder) CreateProfile(ctx, profile interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProfile", reflect.TypeOf((*MockEntityProfileRepository)(nil).CreateProfile), ctx, profile)
-}
-
-// GetProfileByID mocks base method.
-func (m *MockEntityProfileRepository) GetProfileByID(ctx context.Context, companyID, profileID string) (*domain.EntityProfile, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetProfileByID", ctx, companyID, profileID)
+	ret := m.ctrl.Call(m, "UpsertNamedProfile", ctx, candidateID, companyID, profileTypeID, refKey, name)
 	ret0, _ := ret[0].(*domain.EntityProfile)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetProfileByID indicates an expected call of GetProfileByID.
-func (mr *MockEntityProfileRepositoryMockRecorder) GetProfileByID(ctx, companyID, profileID interface{}) *gomock.Call {
+// UpsertNamedProfile indicates an expected call of UpsertNamedProfile.
+func (mr *MockEntityProfileRepositoryMockRecorder) UpsertNamedProfile(ctx, candidateID, companyID, profileTypeID, refKey, name interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileByID", reflect.TypeOf((*MockEntityProfileRepository)(nil).GetProfileByID), ctx, companyID, profileID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertNamedProfile", reflect.TypeOf((*MockEntityProfileRepository)(nil).UpsertNamedProfile), ctx, candidateID, companyID, profileTypeID, refKey, name)
 }
 
-// GetProfileByRefKey mocks base method.
-func (m *MockEntityProfileRepository) GetProfileByRefKey(ctx context.Context, companyID, profileTypeID, refKey string) (*domain.EntityProfile, error) {
+// GetProfileWithTypeByID mocks base method.
+func (m *MockEntityProfileRepository) GetProfileWithTypeByID(ctx context.Context, companyID, profileID string) (*domain.EntityProfile, *domain.EntityProfileType, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetProfileByRefKey", ctx, companyID, profileTypeID, refKey)
+	ret := m.ctrl.Call(m, "GetProfileWithTypeByID", ctx, companyID, profileID)
 	ret0, _ := ret[0].(*domain.EntityProfile)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetProfileByRefKey indicates an expected call of GetProfileByRefKey.
-func (mr *MockEntityProfileRepositoryMockRecorder) GetProfileByRefKey(ctx, companyID, profileTypeID, refKey interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileByRefKey", reflect.TypeOf((*MockEntityProfileRepository)(nil).GetProfileByRefKey), ctx, companyID, profileTypeID, refKey)
-}
-
-// GetProfileByTypeName mocks base method.
-func (m *MockEntityProfileRepository) GetProfileByTypeName(ctx context.Context, companyID, typeSlug, refKey string) (*domain.EntityProfile, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetProfileByTypeName", ctx, companyID, typeSlug, refKey)
-	ret0, _ := ret[0].(*domain.EntityProfile)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetProfileByTypeName indicates an expected call of GetProfileByTypeName.
-func (mr *MockEntityProfileRepositoryMockRecorder) GetProfileByTypeName(ctx, companyID, typeSlug, refKey interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileByTypeName", reflect.TypeOf((*MockEntityProfileRepository)(nil).GetProfileByTypeName), ctx, companyID, typeSlug, refKey)
-}
-
-// ListProfilesByType mocks base method.
-func (m *MockEntityProfileRepository) ListProfilesByType(ctx context.Context, companyID, typeName, search string, limit, offset int) ([]*domain.EntityProfile, int, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListProfilesByType", ctx, companyID, typeName, search, limit, offset)
-	ret0, _ := ret[0].([]*domain.EntityProfile)
-	ret1, _ := ret[1].(int)
+	ret1, _ := ret[1].(*domain.EntityProfileType)
 	ret2, _ := ret[2].(error)
 	return ret0, ret1, ret2
 }
 
-// ListProfilesByType indicates an expected call of ListProfilesByType.
-func (mr *MockEntityProfileRepositoryMockRecorder) ListProfilesByType(ctx, companyID, typeName, search, limit, offset interface{}) *gomock.Call {
+// GetProfileWithTypeByID indicates an expected call of GetProfileWithTypeByID.
+func (mr *MockEntityProfileRepositoryMockRecorder) GetProfileWithTypeByID(ctx, companyID, profileID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfilesByType", reflect.TypeOf((*MockEntityProfileRepository)(nil).ListProfilesByType), ctx, companyID, typeName, search, limit, offset)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileWithTypeByID", reflect.TypeOf((*MockEntityProfileRepository)(nil).GetProfileWithTypeByID), ctx, companyID, profileID)
+}
+
+// GetProfileWithTypeByTypeName mocks base method.
+func (m *MockEntityProfileRepository) GetProfileWithTypeByTypeName(ctx context.Context, companyID, typeSlug, refKey string) (*domain.EntityProfile, *domain.EntityProfileType, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProfileWithTypeByTypeName", ctx, companyID, typeSlug, refKey)
+	ret0, _ := ret[0].(*domain.EntityProfile)
+	ret1, _ := ret[1].(*domain.EntityProfileType)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetProfileWithTypeByTypeName indicates an expected call of GetProfileWithTypeByTypeName.
+func (mr *MockEntityProfileRepositoryMockRecorder) GetProfileWithTypeByTypeName(ctx, companyID, typeSlug, refKey interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileWithTypeByTypeName", reflect.TypeOf((*MockEntityProfileRepository)(nil).GetProfileWithTypeByTypeName), ctx, companyID, typeSlug, refKey)
+}
+
+// ListProfilesWithType mocks base method.
+func (m *MockEntityProfileRepository) ListProfilesWithType(ctx context.Context, companyID, typeName, search string, limit, offset int) ([]*domain.EntityProfile, int, *domain.EntityProfileType, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListProfilesWithType", ctx, companyID, typeName, search, limit, offset)
+	ret0, _ := ret[0].([]*domain.EntityProfile)
+	ret1, _ := ret[1].(int)
+	ret2, _ := ret[2].(*domain.EntityProfileType)
+	ret3, _ := ret[3].(error)
+	return ret0, ret1, ret2, ret3
+}
+
+// ListProfilesWithType indicates an expected call of ListProfilesWithType.
+func (mr *MockEntityProfileRepositoryMockRecorder) ListProfilesWithType(ctx, companyID, typeName, search, limit, offset interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfilesWithType", reflect.TypeOf((*MockEntityProfileRepository)(nil).ListProfilesWithType), ctx, companyID, typeName, search, limit, offset)
 }

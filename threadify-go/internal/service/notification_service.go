@@ -836,6 +836,35 @@ func (s *NotificationService) recipientsFor(ctx context.Context, notification do
 	return recipients
 }
 
+// recipientsForBatch resolves recipients for identical-shape notifications across multiple threads in one SQL query.
+func (s *NotificationService) recipientsForBatch(ctx context.Context, threadIDs []string, template domain.ValidationNotification) map[string][]string {
+	out := make(map[string][]string, len(threadIDs))
+	if s.threadAccessService == nil || len(threadIDs) == 0 {
+		return out
+	}
+	requiredPerms := getRequiredPermissionsForNotification(
+		template.Status, template.StepStatus, template.Severity, template.ViolationType,
+	)
+	if len(requiredPerms) == 0 {
+		return out
+	}
+	usersByThread, err := s.threadAccessService.GetUsersByPermissionsBatch(ctx, threadIDs, requiredPerms)
+	if err != nil {
+		s.logger.Error("failed to batch get authorized users", zap.Error(err))
+		return out
+	}
+	for tid, users := range usersByThread {
+		recipients := make([]string, 0, len(users))
+		for _, user := range users {
+			if s.shouldReceiveNotification(user.Permissions, requiredPerms, user.UserID, template.OwnerID) {
+				recipients = append(recipients, user.UserID)
+			}
+		}
+		out[tid] = recipients
+	}
+	return out
+}
+
 // publishToRecipients sends notification to members resolved earlier with recipientsFor.
 func (s *NotificationService) publishToRecipients(ctx context.Context, notification domain.ValidationNotification, recipients []string) {
 	if s.natsPublisher == nil {

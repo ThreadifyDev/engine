@@ -16,6 +16,8 @@ type ConnectResponse struct {
 	CompanyID        string
 	Roles            []string
 	SubscribedEvents []string
+	TeamID           string `json:"-"`
+	IsDefaultTeam    bool   `json:"-"`
 }
 
 type StartThreadCmd struct {

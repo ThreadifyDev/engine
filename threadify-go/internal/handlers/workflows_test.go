@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -114,17 +115,80 @@ func (s *stubWorkflowStore) GetByNameAndCompany(_ context.Context, name, company
 	return nil, domain.ErrWorkflowNotFound
 }
 
-func (s *stubWorkflowStore) ListByCompany(_ context.Context, companyID string) ([]*domain.Workflow, error) {
+func (s *stubWorkflowStore) GetWorkflowAndVersionByName(_ context.Context, name, companyID string, ver int) (*domain.Workflow, *domain.WorkflowVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*domain.Workflow
 	for _, wf := range s.wfs {
-		if wf.CompanyID == companyID {
+		if wf.Name == name && wf.CompanyID == companyID {
 			cp := *wf
-			out = append(out, &cp)
+			vNum := ver
+			if vNum == -1 {
+				vNum = wf.LatestVersion
+			} else if vNum == 0 {
+				if wf.LiveVersion != nil && *wf.LiveVersion > 0 {
+					vNum = *wf.LiveVersion
+				} else {
+					vNum = wf.LatestVersion
+				}
+			}
+			v, ok := s.versions[wf.ID][vNum]
+			if !ok {
+				return &cp, nil, domain.ErrWorkflowNotFound
+			}
+			vp := *v
+			return &cp, &vp, nil
 		}
 	}
-	return out, nil
+	return nil, nil, domain.ErrWorkflowNotFound
+}
+
+func (s *stubWorkflowStore) ListWorkflowsByCompany(_ context.Context, companyID string, opts domain.WorkflowListOptions) ([]*domain.Workflow, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := strings.ToLower(strings.TrimSpace(opts.Search))
+	var out []*domain.Workflow
+	for _, wf := range s.wfs {
+		if wf.CompanyID != companyID {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(wf.Name), q) && !strings.Contains(strings.ToLower(wf.Description), q) {
+			continue
+		}
+		cp := *wf
+		out = append(out, &cp)
+	}
+	total := len(out)
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if opts.Limit > 0 && offset+opts.Limit < end {
+		end = offset + opts.Limit
+	}
+	return out[offset:end], total, nil
+}
+
+func (s *stubWorkflowStore) GetByNamesAndCompany(_ context.Context, companyID string, names []string) (map[string]*domain.Workflow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		want[n] = struct{}{}
+	}
+	res := make(map[string]*domain.Workflow, len(names))
+	for _, wf := range s.wfs {
+		if wf.CompanyID == companyID {
+			if _, ok := want[wf.Name]; ok {
+				cp := *wf
+				res[wf.Name] = &cp
+			}
+		}
+	}
+	return res, nil
 }
 
 func (s *stubWorkflowStore) GetVersion(_ context.Context, wfID string, ver int) (*domain.WorkflowVersion, error) {
@@ -134,18 +198,6 @@ func (s *stubWorkflowStore) GetVersion(_ context.Context, wfID string, ver int) 
 	if !ok {
 		return nil, domain.ErrWorkflowNotFound
 	}
-	vp := *v
-	return &vp, nil
-}
-
-func (s *stubWorkflowStore) GetLatestVersion(_ context.Context, wfID string) (*domain.WorkflowVersion, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	wf := s.wfs[wfID]
-	if wf == nil {
-		return nil, domain.ErrWorkflowNotFound
-	}
-	v := s.versions[wfID][wf.LatestVersion]
 	vp := *v
 	return &vp, nil
 }
@@ -171,10 +223,13 @@ func (s *stubWorkflowStore) ListActiveVersions(_ context.Context, companyID stri
 	return out, nil
 }
 
-func (s *stubWorkflowStore) CreateRunIfAbsent(context.Context, *domain.WorkflowRun) (bool, error) {
-	return true, nil
+func (s *stubWorkflowStore) CreateRunsIfAbsentBatch(_ context.Context, runs []domain.WorkflowRun) (map[string]bool, error) {
+	out := make(map[string]bool, len(runs))
+	for _, r := range runs {
+		out[r.ID] = true
+	}
+	return out, nil
 }
-func (s *stubWorkflowStore) MarkRunStarted(context.Context, string) error           { return nil }
 func (s *stubWorkflowStore) SetRunTargetThread(context.Context, string, string) error { return nil }
 func (s *stubWorkflowStore) MarkRunCompleted(context.Context, string, string, string) error {
 	return nil
@@ -200,8 +255,8 @@ func (s *stubWorkflowStore) ClaimDueRuns(context.Context, int, time.Duration) ([
 func (s *stubWorkflowStore) ScheduleRunRetry(context.Context, string, string, time.Time) error {
 	return nil
 }
-func (s *stubWorkflowStore) RequeueFailedRun(context.Context, string, string) (*domain.WorkflowRun, error) {
-	return nil, domain.ErrWorkflowRunNotFound
+func (s *stubWorkflowStore) RequeueFailedRunScoped(context.Context, string, string) (*domain.WorkflowRun, string, error) {
+	return nil, "", domain.ErrWorkflowRunNotFound
 }
 func (s *stubWorkflowStore) MaxCausationDepthForThread(context.Context, string) (int, bool, error) {
 	return 0, false, nil

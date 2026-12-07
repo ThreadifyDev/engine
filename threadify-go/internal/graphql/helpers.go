@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	sharedauth "threadify-go/shared/auth"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
@@ -20,9 +22,46 @@ import (
 type contextKey string
 
 const (
-	accessCacheKey contextKey = "thread_access_cache"
-	stepsCacheKey  contextKey = "thread_steps_cache"
+	accessCacheKey  contextKey = "thread_access_cache"
+	requestCacheKey contextKey = "graphql_request_cache"
 )
+
+// RequestCache holds per-GraphQL-request memoized lookups and batch preloads
+// so list resolvers share a single mutable cache across sibling child resolvers.
+type RequestCache struct {
+	mu                     sync.Mutex
+	callerIsPersonKnown    bool
+	callerIsPersonVal      bool
+	metricTemplates        map[string]postgres.MetricsTemplate
+	teamMembersLoaded      bool
+	teamMembers            map[string][]*generated.TeamMember
+	teamServiceAcctsLoaded bool
+	teamServiceAccts       map[string][]*generated.TeamServiceAccount
+	teamRulebooksLoaded    bool
+	teamRulebooks          map[string][]*generated.Rulebook
+	teamProfileTypesLoaded bool
+	teamProfileTypes       map[string][]*generated.EntityProfileType
+}
+
+// WithRequestCache attaches a fresh per-request GraphQL memoization cache to ctx
+// if one is not already present.
+func WithRequestCache(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(requestCacheKey).(*RequestCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, requestCacheKey, &RequestCache{})
+}
+
+func requestCacheFromContext(ctx context.Context) *RequestCache {
+	if ctx == nil {
+		return nil
+	}
+	rc, _ := ctx.Value(requestCacheKey).(*RequestCache)
+	return rc
+}
 
 // getUserInfoFromContext extracts user info from GraphQL context
 func getUserInfoFromContext(ctx context.Context) (*domain.AuthContext, error) {
@@ -99,21 +138,6 @@ func getCachedAccessCheck(ctx context.Context, threadID string) (hasAccess bool,
 	return hasAccess, found
 }
 
-// cacheSteps stores batch-loaded steps in the context
-func cacheSteps(ctx context.Context, stepsMap map[string]interface{}) context.Context {
-	return context.WithValue(ctx, stepsCacheKey, stepsMap)
-}
-
-// getCachedSteps retrieves cached steps for a thread
-func getCachedSteps(ctx context.Context, threadID string) (steps interface{}, found bool) {
-	cache, ok := ctx.Value(stepsCacheKey).(map[string]interface{})
-	if !ok {
-		return nil, false
-	}
-	steps, found = cache[threadID]
-	return steps, found
-}
-
 func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityProfileType {
 	if t == nil {
 		return nil
@@ -164,12 +188,18 @@ func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityPr
 	}
 
 	return &generated.EntityProfileType{
-		ID:            t.ID,
-		CompanyID:     t.CompanyID,
-		Name:          t.Name,
-		Type:          t.Type,
-		Description:   &desc,
-		Team:          &generated.TeamRef{ID: t.TeamID},
+		ID:          t.ID,
+		CompanyID:   t.CompanyID,
+		Name:        t.Name,
+		Type:        t.Type,
+		Description: &desc,
+		Team: &generated.TeamRef{
+			ID:        t.TeamID,
+			Name:      t.TeamName,
+			Slug:      t.TeamSlug,
+			IsDefault: t.TeamIsDefault,
+			Deleted:   t.TeamDeleted,
+		},
 		CreatedAt:     t.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:     t.UpdatedAt.Format(time.RFC3339),
 		MetricsConfig: metricsConfig,

@@ -354,8 +354,10 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 		s.logger.Error("thread end rules failed", zap.String("thread_id", thread.ID), zap.Error(err))
 		return
 	}
-	depth := s.notificationService.threadCausationDepth(ctx, thread.ID)
-	s.notificationService.dispatchRuleTriggers(ctx, thread, "thread_end:"+string(thread.Status), string(rulebook.TriggerThreadEnd), "", "", depth, result.Triggers, at)
+	if len(result.Triggers) > 0 {
+		depth := s.notificationService.threadCausationDepth(ctx, thread.ID)
+		s.notificationService.dispatchRuleTriggers(ctx, thread, "thread_end:"+string(thread.Status), string(rulebook.TriggerThreadEnd), "", "", depth, result.Triggers, at)
+	}
 	if len(result.Verdicts) == 0 {
 		return
 	}

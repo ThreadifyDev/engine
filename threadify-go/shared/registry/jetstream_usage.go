@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -37,14 +39,25 @@ type usageTotal struct {
 	Seconds int64  `json:"seconds"`
 	Count   int64  `json:"count"`
 }
+type usageBatchWaiter struct {
+	ctx          context.Context
+	reservations []usageReservation
+	now          time.Time
+	done         chan error
+}
+
 type usageMeter struct {
-	kv           jetstream.KeyValue
-	key, epoch   string
-	admission    chan struct{}
-	state        *usageState // Protected by admission; never sufficient to allow without CAS.
-	revision     uint64
-	projectionMu sync.Mutex
-	projected    uint64
+	kv             jetstream.KeyValue
+	key, epoch     string
+	admission      chan struct{}
+	state          *usageState // Protected by admission; never sufficient to allow without CAS.
+	revision       uint64
+	batchMu        sync.Mutex
+	batchRunning   bool
+	batchQueue     []*usageBatchWaiter
+	lastConflictNs atomic.Int64
+	projectionMu   sync.Mutex
+	projected      uint64
 }
 
 // EnableJetStream binds this runtime to the shared durable coordinator before
@@ -217,80 +230,242 @@ func (r *Runtime) decodeUsage(raw []byte, epoch string) (usageState, error) {
 	return state, nil
 }
 
-// reserveMany performs no PostgreSQL work. CAS retries reread authoritative
-// counters; an uncertain acknowledgement is never retried as another increment.
+func applyUsageReservations(state *usageState, reservations []usageReservation, now time.Time) error {
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for _, reservation := range reservations {
+		total := usageTotal{Metric: reservation.metric, Start: month.Unix(), Seconds: int64(month.AddDate(0, 1, 0).Sub(month) / time.Second)}
+		key := totalKey(total)
+		total.Count = state.Totals[key].Count
+		if reservation.n < 0 || total.Count > math.MaxInt64-reservation.n || reservation.monthly >= 0 && (reservation.n > reservation.monthly || total.Count > reservation.monthly-reservation.n) {
+			return ErrLimit
+		}
+		if reservation.metric == InputRequests {
+			second := now.Unix()
+			// Clock skew or a delayed writer cannot reset a newer replica's window.
+			if second > state.RateStart {
+				state.RateStart = second
+				state.RateCount = 0
+			}
+			if state.RateCount > math.MaxInt64-reservation.n || reservation.rate >= 0 && (reservation.n > reservation.rate || state.RateCount > reservation.rate-reservation.n) {
+				return ErrLimit
+			}
+			state.RateCount += reservation.n
+		}
+		total.Count += reservation.n
+		state.Totals[key] = total
+	}
+	return nil
+}
+
+func usageBatchContext(waiters []*usageBatchWaiter) (context.Context, context.CancelFunc) {
+	if len(waiters) == 1 {
+		return waiters[0].ctx, func() {}
+	}
+	var latestDeadline time.Time
+	allHaveDeadline := true
+	for _, w := range waiters {
+		dl, ok := w.ctx.Deadline()
+		if !ok {
+			allHaveDeadline = false
+			break
+		}
+		if dl.After(latestDeadline) {
+			latestDeadline = dl
+		}
+	}
+	if allHaveDeadline && !latestDeadline.IsZero() {
+		return context.WithDeadline(context.Background(), latestDeadline)
+	}
+	return context.WithTimeout(context.Background(), 10*time.Second)
+}
+
+// reserveMany performs no PostgreSQL work. Concurrent local callers coalesce into
+// a single group-commit KV CAS Update via a non-trapping drain worker so high-concurrency
+// bursts do 1 broker write instead of N sequential ones, every caller returns immediately
+// when its own batch commits, and multi-replica CAS conflicts fold newly arrived waiters
+// with micro-jitter instead of lockstep collisions.
 func (r *Runtime) reserveMany(ctx context.Context, reservations []usageReservation, now time.Time) error {
 	meter := r.meter.Load()
 	if meter == nil {
 		return errors.New("JetStream usage accounting is not initialized")
 	}
-	// A key can accept only one CAS at a time. Queue local callers rather than
-	// making them repeatedly collide at the broker; cancelled callers do not debit.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	w := &usageBatchWaiter{
+		ctx:          ctx,
+		reservations: reservations,
+		now:          now,
+		done:         make(chan error, 1),
+	}
+
+	meter.batchMu.Lock()
+	meter.batchQueue = append(meter.batchQueue, w)
+	startWorker := !meter.batchRunning
+	if startWorker {
+		meter.batchRunning = true
+	}
+	meter.batchMu.Unlock()
+
+	if startWorker {
+		go r.drainUsageBatches(meter)
+	}
+
 	select {
-	case meter.admission <- struct{}{}:
-		defer func() { <-meter.admission }()
+	case err := <-w.done:
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	for attempt := 0; attempt < 256; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return err
+}
+
+func (r *Runtime) drainUsageBatches(meter *usageMeter) {
+	for {
+		// When another Engine replica contended on the same KV key within the last 250ms,
+		// briefly coalesce local micro-bursts (250µs) so each replica sends 1 batched CAS
+		// update instead of dueling per-message CAS updates. Zero delay on single-replica runs.
+		if conflictAt := meter.lastConflictNs.Load(); conflictAt > 0 && time.Now().UnixNano()-conflictAt < int64(250*time.Millisecond) {
+			time.Sleep(250 * time.Microsecond)
 		}
+
+		meter.batchMu.Lock()
+		if len(meter.batchQueue) == 0 {
+			meter.batchRunning = false
+			meter.batchMu.Unlock()
+			return
+		}
+		batch := meter.batchQueue
+		meter.batchQueue = nil
+		meter.batchMu.Unlock()
+
+		r.commitUsageBatch(meter, batch)
+	}
+}
+
+func (r *Runtime) commitUsageBatch(meter *usageMeter, batch []*usageBatchWaiter) {
+	live := make([]*usageBatchWaiter, 0, len(batch))
+	for _, w := range batch {
+		if err := w.ctx.Err(); err != nil {
+			w.done <- err
+			continue
+		}
+		live = append(live, w)
+	}
+	if len(live) == 0 {
+		return
+	}
+
+	select {
+	case meter.admission <- struct{}{}:
+		defer func() { <-meter.admission }()
+	case <-live[0].ctx.Done():
+		if len(live) == 1 {
+			live[0].done <- live[0].ctx.Err()
+			return
+		}
+		meter.admission <- struct{}{}
+		defer func() { <-meter.admission }()
+	}
+
+	failAll := func(waiters []*usageBatchWaiter, err error) {
+		for _, w := range waiters {
+			w.done <- err
+		}
+	}
+
+	for attempt := 0; attempt < 256; attempt++ {
+		if attempt > 0 {
+			// Fold in any local waiters that arrived during a cross-replica CAS conflict
+			// so they commit in this retry rather than triggering another CAS collision.
+			meter.batchMu.Lock()
+			if len(meter.batchQueue) > 0 {
+				live = append(live, meter.batchQueue...)
+				meter.batchQueue = nil
+			}
+			meter.batchMu.Unlock()
+		}
+
+		stillLive := live[:0]
+		for _, w := range live {
+			if err := w.ctx.Err(); err != nil {
+				w.done <- err
+				continue
+			}
+			stillLive = append(stillLive, w)
+		}
+		live = stillLive
+		if len(live) == 0 {
+			return
+		}
+
+		opCtx, cancel := usageBatchContext(live)
 		if meter.state == nil {
-			entry, err := meter.kv.Get(ctx, meter.key)
+			entry, err := meter.kv.Get(opCtx, meter.key)
 			if err != nil {
-				return fmt.Errorf("load durable usage: %w", err)
+				cancel()
+				failAll(live, fmt.Errorf("load durable usage: %w", err))
+				return
 			}
 			state, err := r.decodeUsage(entry.Value(), meter.epoch)
 			if err != nil {
-				return err
+				cancel()
+				failAll(live, err)
+				return
 			}
 			meter.state, meter.revision = &state, entry.Revision()
 		}
+
 		// Only an acknowledged revision is cached. Another process's write forces
 		// a CAS conflict and reload before admission; this is not a local quota lease.
-		state := *meter.state
-		state.Totals = maps.Clone(state.Totals)
-		month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-		for _, reservation := range reservations {
-			total := usageTotal{Metric: reservation.metric, Start: month.Unix(), Seconds: int64(month.AddDate(0, 1, 0).Sub(month) / time.Second)}
-			key := totalKey(total)
-			total.Count = state.Totals[key].Count
-			if reservation.n < 0 || total.Count > math.MaxInt64-reservation.n || reservation.monthly >= 0 && (reservation.n > reservation.monthly || total.Count > reservation.monthly-reservation.n) {
-				return ErrLimit
+		cumState := *meter.state
+		cumState.Totals = maps.Clone(cumState.Totals)
+
+		accepted := make([]*usageBatchWaiter, 0, len(live))
+		for _, w := range live {
+			cand := cumState
+			cand.Totals = maps.Clone(cumState.Totals)
+			if err := applyUsageReservations(&cand, w.reservations, w.now); err != nil {
+				w.done <- err
+				continue
 			}
-			if reservation.metric == InputRequests {
-				second := now.Unix()
-				// Clock skew or a delayed writer cannot reset a newer replica's window.
-				if second > state.RateStart {
-					state.RateStart = second
-					state.RateCount = 0
-				}
-				if state.RateCount > math.MaxInt64-reservation.n || reservation.rate >= 0 && (reservation.n > reservation.rate || state.RateCount > reservation.rate-reservation.n) {
-					return ErrLimit
-				}
-				state.RateCount += reservation.n
-			}
-			total.Count += reservation.n
-			state.Totals[key] = total
+			cumState = cand
+			accepted = append(accepted, w)
 		}
-		raw, err := json.Marshal(state)
+		if len(accepted) == 0 {
+			cancel()
+			return
+		}
+
+		raw, err := json.Marshal(cumState)
 		if err != nil {
-			return err
+			cancel()
+			failAll(accepted, err)
+			return
 		}
-		revision, err := meter.kv.Update(ctx, meter.key, raw, meter.revision)
+		revision, err := meter.kv.Update(opCtx, meter.key, raw, meter.revision)
+		cancel()
 		if err == nil {
-			meter.state, meter.revision = &state, revision
-			return nil
+			meter.state, meter.revision = &cumState, revision
+			for _, w := range accepted {
+				w.done <- nil
+			}
+			return
 		}
 		// An uncertain acknowledgement may have committed. Discard the cache so
 		// the next caller reads the durable result instead of forgetting that debit.
 		meter.state = nil
 		if !errors.Is(err, jetstream.ErrKeyExists) {
-			return fmt.Errorf("reserve durable usage: %w", err)
+			failAll(accepted, fmt.Errorf("reserve durable usage: %w", err))
+			return
 		}
+		meter.lastConflictNs.Store(time.Now().UnixNano())
+		// Micro-jitter breaks lockstep Get+Update collisions across Engine replicas.
+		jitterCap := min(attempt+1, 6) * 150
+		time.Sleep(time.Duration(50+rand.IntN(jitterCap)) * time.Microsecond)
+		live = accepted
 	}
-	return errors.New("usage coordination contention exceeded retry budget")
+	failAll(live, errors.New("usage coordination contention exceeded retry budget"))
 }
 
 // ProjectUsage checkpoints cumulative totals and reporting deltas in one SQL
@@ -318,9 +493,33 @@ func (r *Runtime) ProjectUsage(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// Lock singleton projection AND fetch prior monthly totals in a single SQL round-trip.
 	var epoch string
 	var revision int64
-	if err = tx.QueryRow(ctx, `SELECT epoch,revision FROM threadify_registry_projection WHERE singleton=true FOR UPDATE`).Scan(&epoch, &revision); err != nil {
+	var priorJSON []byte
+	err = tx.QueryRow(ctx, `
+		WITH proj AS (
+			SELECT epoch, revision
+			FROM threadify_registry_projection
+			WHERE singleton = true
+			FOR UPDATE
+		)
+		SELECT proj.epoch,
+		       proj.revision,
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'metric', u.metric,
+		               'start', EXTRACT(EPOCH FROM u.bucket_start)::bigint,
+		               'seconds', u.bucket_seconds,
+		               'count', u.count
+		           ))
+		           FROM threadify_registry_usage u
+		           WHERE u.account_id = $1 AND u.bucket_seconds > 1
+		       ), '[]'::jsonb)
+		FROM proj`,
+		r.accountID,
+	).Scan(&epoch, &revision, &priorJSON)
+	if err != nil {
 		return err
 	}
 	if epoch != state.Epoch {
@@ -330,26 +529,13 @@ func (r *Runtime) ProjectUsage(ctx context.Context) error {
 		meter.projected = uint64(revision)
 		return nil
 	}
-	// Fetch prior totals once and batch changed rows. Polling must not rewrite
-	// every historical month or perform one network round trip per SQL statement.
-	rows, err := tx.Query(ctx, `SELECT metric,bucket_start,bucket_seconds,count FROM threadify_registry_usage WHERE account_id=$1 AND bucket_seconds>1`, r.accountID)
-	if err != nil {
+	var priorRows []usageTotal
+	if err := json.Unmarshal(priorJSON, &priorRows); err != nil {
 		return err
 	}
-	priorTotals := make(map[string]int64)
-	for rows.Next() {
-		var total usageTotal
-		var start time.Time
-		if err := rows.Scan(&total.Metric, &start, &total.Seconds, &total.Count); err != nil {
-			rows.Close()
-			return err
-		}
-		total.Start = start.Unix()
+	priorTotals := make(map[string]int64, len(priorRows))
+	for _, total := range priorRows {
 		priorTotals[totalKey(total)] = total.Count
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	keys := make([]string, 0, len(state.Totals))
 	for key := range state.Totals {

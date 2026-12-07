@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,12 +20,14 @@ var ErrInvalidBrowserGrant = errors.New("invalid browser grant")
 // BrowserCapability is an opaque, short-lived grant issued to an application backend.
 // The Engine stores its hash and checks the source key on every use.
 type BrowserCapability struct {
-	OwnerID    string
-	CompanyID  string
-	Actions    []string
-	ThreadIDs  []string
-	ThreadKeys []string
-	ExpiresAt  time.Time
+	OwnerID       string
+	CompanyID     string
+	TeamID        string
+	IsDefaultTeam bool
+	Actions       []string
+	ThreadIDs     []string
+	ThreadKeys    []string
+	ExpiresAt     time.Time
 }
 
 var browserCapabilityActions = []string{
@@ -76,6 +79,8 @@ func BrowserOriginAllowed(r *http.Request) bool {
 	return s != nil && s.allowedBrowserOrigin(r, origin)
 }
 
+var lastBrowserCapPruneUnix atomic.Int64
+
 // IssueBrowserCapability accepts service keys only. Human keys and browser
 // sessions cannot mint grants for service-owned threads.
 func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *http.Request, key, origin string, actions, threadIDs, threadKeys []string, ttlSeconds int) (string, time.Time, error) {
@@ -119,21 +124,56 @@ func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *ht
 	if len(writeRoles) == 0 {
 		return "", time.Time{}, ErrBrowserAuth
 	}
-	var keyID, ownerID string
-	err := s.pool.QueryRow(ctx, `SELECT k.id,k.service_account_id FROM api_keys k JOIN service_accounts a ON a.id=k.service_account_id AND a.company_id=k.company_id
- WHERE k.key_hash=$1 AND k.company_id=$2 AND k.is_active AND k.revoked_at IS NULL AND a.is_active
- AND (k.expires_at IS NULL OR k.expires_at>$3)
- AND EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=a.id AND r.principal_type='service_account' AND r.role_name = ANY($4))`, browserHash(key), s.registry.CompanyID(), s.now().UTC(), writeRoles).Scan(&keyID, &ownerID)
-	if err != nil {
-		return "", time.Time{}, ErrBrowserAuth
-	}
+
+	now := s.now().UTC()
 	token := browserCapabilityPrefix + randomBrowserToken()
-	expiry := s.now().UTC().Add(time.Duration(ttlSeconds) * time.Second)
-	_, _ = s.pool.Exec(ctx, `DELETE FROM threadify_browser_capabilities WHERE expires_at<$1`, s.now().UTC().Add(-24*time.Hour))
-	_, err = s.pool.Exec(ctx, `INSERT INTO threadify_browser_capabilities(token_hash,company_id,installation_id,principal_id,source_key_id,origin,actions,thread_ids,thread_keys,expires_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, browserHash(token), s.registry.CompanyID(), s.registry.InstallationID(), ownerID, keyID, origin, actions, threadIDs, threadKeys, expiry)
+	expiry := now.Add(time.Duration(ttlSeconds) * time.Second)
+	pruneDue := false
+	if nowUnix := now.Unix(); nowUnix-lastBrowserCapPruneUnix.Load() >= 60 && lastBrowserCapPruneUnix.CompareAndSwap(lastBrowserCapPruneUnix.Load(), nowUnix) {
+		pruneDue = true
+	}
+
+	var inserted bool
+	err := s.pool.QueryRow(ctx, `
+		WITH prune AS (
+			DELETE FROM threadify_browser_capabilities
+			 WHERE $12::boolean AND expires_at < $11
+		),
+		valid_key AS (
+			SELECT k.id AS key_id, k.service_account_id AS owner_id
+			  FROM api_keys k
+			  JOIN service_accounts a ON a.id = k.service_account_id AND a.company_id = k.company_id
+			 WHERE k.key_hash = $1
+			   AND k.company_id = $2
+			   AND k.is_active
+			   AND k.revoked_at IS NULL
+			   AND a.is_active
+			   AND (k.expires_at IS NULL OR k.expires_at > $3)
+			   AND EXISTS (
+			       SELECT 1 FROM user_roles r
+			        WHERE r.principal_id = a.id
+			          AND r.principal_type = 'service_account'
+			          AND r.role_name = ANY($4)
+			   )
+		),
+		ins AS (
+			INSERT INTO threadify_browser_capabilities (
+				token_hash, company_id, installation_id, principal_id, source_key_id, origin, actions, thread_ids, thread_keys, expires_at
+			)
+			SELECT $5, $2, $6, vk.owner_id, vk.key_id, $7, $8, $9, $10, $13
+			  FROM valid_key vk
+			RETURNING 1
+		)
+		SELECT EXISTS(SELECT 1 FROM ins)`,
+		browserHash(key), s.registry.CompanyID(), now, writeRoles,
+		browserHash(token), s.registry.InstallationID(), origin, actions, threadIDs, threadKeys,
+		now.Add(-24*time.Hour), pruneDue, expiry,
+	).Scan(&inserted)
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	if !inserted {
+		return "", time.Time{}, ErrBrowserAuth
 	}
 	return token, expiry, nil
 }
@@ -147,13 +187,30 @@ func VerifyBrowserCapability(ctx context.Context, token, origin string) (*Browse
 		return nil, ErrBrowserAuth
 	}
 	c := &BrowserCapability{CompanyID: s.registry.CompanyID()}
-	err := s.pool.QueryRow(ctx, `SELECT b.principal_id,b.actions,b.thread_ids,b.thread_keys,b.expires_at FROM threadify_browser_capabilities b
- JOIN api_keys k ON k.id=b.source_key_id AND k.company_id=b.company_id
- JOIN service_accounts a ON a.id=b.principal_id AND a.company_id=b.company_id
- WHERE b.token_hash=$1 AND b.company_id=$2 AND b.installation_id=$3 AND b.origin=$4 AND b.expires_at>$5
- AND k.is_active AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$5) AND a.is_active
- AND EXISTS(SELECT 1 FROM user_roles r WHERE r.principal_id=a.id AND r.principal_type='service_account')`,
-		browserHash(token), s.registry.CompanyID(), s.registry.InstallationID(), origin, s.now().UTC()).Scan(&c.OwnerID, &c.Actions, &c.ThreadIDs, &c.ThreadKeys, &c.ExpiresAt)
+	err := s.pool.QueryRow(ctx, `
+		SELECT b.principal_id,
+		       COALESCE(tm.id, ''),
+		       COALESCE(tm.is_default, false),
+		       b.actions,
+		       b.thread_ids,
+		       b.thread_keys,
+		       b.expires_at
+		  FROM threadify_browser_capabilities b
+		  JOIN api_keys k ON k.id = b.source_key_id AND k.company_id = b.company_id
+		  JOIN service_accounts a ON a.id = b.principal_id AND a.company_id = b.company_id
+		  LEFT JOIN teams tm ON tm.id = a.team_id AND tm.deleted_at IS NULL
+		 WHERE b.token_hash = $1
+		   AND b.company_id = $2
+		   AND b.installation_id = $3
+		   AND b.origin = $4
+		   AND b.expires_at > $5
+		   AND k.is_active
+		   AND k.revoked_at IS NULL
+		   AND (k.expires_at IS NULL OR k.expires_at > $5)
+		   AND a.is_active
+		   AND EXISTS (SELECT 1 FROM user_roles r WHERE r.principal_id = a.id AND r.principal_type = 'service_account')`,
+		browserHash(token), s.registry.CompanyID(), s.registry.InstallationID(), origin, s.now().UTC(),
+	).Scan(&c.OwnerID, &c.TeamID, &c.IsDefaultTeam, &c.Actions, &c.ThreadIDs, &c.ThreadKeys, &c.ExpiresAt)
 	if err != nil {
 		return nil, ErrBrowserAuth
 	}

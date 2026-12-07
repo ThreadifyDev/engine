@@ -9,14 +9,16 @@ import (
 type UserRepository interface {
 	CreateTx(ctx context.Context, tx ExecContext, user *User) error
 	FindByEmail(ctx context.Context, email string) (*User, error)
-	ListByCompanyID(ctx context.Context, companyID string) ([]*User, error)
+	FindProfileWithCompany(ctx context.Context, userID, companyID string) (*UserProfile, error)
+	ListTeamMembersByCompanyID(ctx context.Context, companyID string) ([]*TeamMember, error)
 	FindByID(ctx context.Context, id string) (*User, error)
+	FindByIDWithRoles(ctx context.Context, id string) (*User, []string, error)
 	FindByAuthUserID(ctx context.Context, authUserID string) (*User, error)
 	UpdateAuthUserID(ctx context.Context, id, authUserID string) error
 	UpdateEmailVerified(ctx context.Context, id string, verified bool) error
 	UpdateLastLogin(ctx context.Context, id string) error
-	UpdateProfile(ctx context.Context, id string, fullName, jobRole *string, onboardingCompleted bool) error
-	MarkFirstInstrumentationDone(ctx context.Context, id string) error
+	UpdateProfileAndCompany(ctx context.Context, userID, companyID string, req *UpdateProfileCmd) (*User, error)
+	MarkFirstInstrumentationDoneReturning(ctx context.Context, id string) (*User, error)
 	GetPasswordChangedAt(ctx context.Context, id string) (*time.Time, error)
 	GetPasswordHash(ctx context.Context, email string) (string, error)
 	ClearPasswordHash(ctx context.Context, userID string) error
@@ -38,11 +40,12 @@ type CompanyRepository interface {
 
 //go:generate mockgen -destination=../service/mocks/repository/apikey/mock.go -package=repomocks . APIKeyRepository
 type APIKeyRepository interface {
-	Create(ctx context.Context, apiKey *APIKey) error
+	CreateForExistingServiceAccount(ctx context.Context, apiKey *APIKey, restricted bool, callerTeam string) error
+	CreateWithNewServiceAccountAndRole(ctx context.Context, sa *ServiceAccount, roleName, assignedBy string, apiKey *APIKey) error
 	FindByCompanyID(ctx context.Context, companyID string) ([]*APIKey, error)
-	FindByID(ctx context.Context, id string) (*APIKey, error)
-	FindByHash(ctx context.Context, keyHash string) (*APIKey, error)
-	Revoke(ctx context.Context, id string) error
+	FindByCompanyAndTeamScope(ctx context.Context, companyID, teamID, userID string) ([]*APIKey, error)
+	FindByHashWithUserStatus(ctx context.Context, keyHash string) (*APIKey, bool, error)
+	RevokeScoped(ctx context.Context, keyID, companyID string, restricted bool, callerTeam, callerUserID string) error
 	UpdateLastUsed(ctx context.Context, id string) error
 	DeleteExpired(ctx context.Context) error
 }
@@ -88,11 +91,12 @@ type UserRoleRepository interface {
 
 //go:generate mockgen -destination=../service/mocks/repository/serviceaccount/mock.go -package=repomocks . ServiceAccountRepository
 type ServiceAccountRepository interface {
-	Create(ctx context.Context, sa *ServiceAccount) error
+	CreateWithRole(ctx context.Context, sa *ServiceAccount, roleName, assignedBy string) error
 	FindByID(ctx context.Context, id string) (*ServiceAccount, error)
 	FindByCompanyID(ctx context.Context, companyID string) ([]*ServiceAccount, error)
-	Update(ctx context.Context, sa *ServiceAccount) error
-	Delete(ctx context.Context, id string) error
+	FindByCompanyAndTeamID(ctx context.Context, companyID, teamID string) ([]*ServiceAccount, error)
+	UpdateScoped(ctx context.Context, id, companyID, name string, description *string, isActive bool, requestedTeamID string, updatedAt time.Time, restricted bool, callerTeam string) (*ServiceAccount, error)
+	DeleteScoped(ctx context.Context, id, companyID string, restricted bool, callerTeam string) error
 	UpdateLastUsed(ctx context.Context, id string) error
 	IsServiceAccountActive(ctx context.Context, id string) (bool, error)
 }

@@ -156,20 +156,27 @@ type WorkflowTriggerEvent struct {
 	OccurredAt            time.Time
 }
 
+// WorkflowListOptions filters and paginates workflow queries.
+type WorkflowListOptions struct {
+	Search string
+	Limit  int
+	Offset int
+}
+
 // WorkflowStore defines persistence operations for workflows, versions, runs, and step checkpoints.
 type WorkflowStore interface {
 	CreateWithVersion(ctx context.Context, wf *Workflow, ver *WorkflowVersion) error
 	UpdateAndCreateVersion(ctx context.Context, wfID string, expectedLatest int, desc string, nextVer int, liveVer *int, ver *WorkflowVersion, replacePrevLive bool) (*Workflow, *WorkflowVersion, error)
 	SetVersionStatus(ctx context.Context, wfID string, version int, status string, publishedBy *string, publishedAt *time.Time, setLive bool, prevLive *int) (*Workflow, *WorkflowVersion, error)
 	GetByNameAndCompany(ctx context.Context, name, companyID string) (*Workflow, error)
-	ListByCompany(ctx context.Context, companyID string) ([]*Workflow, error)
+	GetWorkflowAndVersionByName(ctx context.Context, name, companyID string, version int) (*Workflow, *WorkflowVersion, error)
+	GetByNamesAndCompany(ctx context.Context, companyID string, names []string) (map[string]*Workflow, error)
+	ListWorkflowsByCompany(ctx context.Context, companyID string, opts WorkflowListOptions) ([]*Workflow, int, error)
 	GetVersion(ctx context.Context, wfID string, version int) (*WorkflowVersion, error)
-	GetLatestVersion(ctx context.Context, wfID string) (*WorkflowVersion, error)
 	ListActiveVersions(ctx context.Context, companyID string, includeDrafts bool) ([]LiveWorkflowRecord, error)
 
-	// CreateRunIfAbsent inserts a run keyed by (company, workflow name, trigger event).
-	CreateRunIfAbsent(ctx context.Context, run *WorkflowRun) (created bool, err error)
-	MarkRunStarted(ctx context.Context, runID string) error
+	// CreateRunsIfAbsentBatch inserts runs keyed by (company, workflow name, trigger event).
+	CreateRunsIfAbsentBatch(ctx context.Context, runs []WorkflowRun) (map[string]bool, error)
 	SetRunTargetThread(ctx context.Context, runID, targetThreadID string) error
 	MarkRunCompleted(ctx context.Context, runID, status, errMsg string) error
 	ListRuns(ctx context.Context, companyID string, filter WorkflowRunFilter) ([]WorkflowRun, error)
@@ -184,8 +191,8 @@ type WorkflowStore interface {
 	ClaimDueRuns(ctx context.Context, limit int, lease time.Duration) ([]WorkflowRun, error)
 	// ScheduleRunRetry puts a failed attempt back in the queue until next.
 	ScheduleRunRetry(ctx context.Context, runID, errMsg string, next time.Time) error
-	// RequeueFailedRun moves a failed run back to queued with a fresh attempt budget.
-	RequeueFailedRun(ctx context.Context, companyID, runID string) (*WorkflowRun, error)
+	// RequeueFailedRunScoped validates company/team scope and moves a failed run back to queued.
+	RequeueFailedRunScoped(ctx context.Context, companyID, runID string) (*WorkflowRun, string, error)
 	// MaxCausationDepthForThread is the deepest causation depth of runs that wrote to threadID.
 	MaxCausationDepthForThread(ctx context.Context, threadID string) (depth int, found bool, err error)
 	// DefaultTeamID returns the installation's default team.

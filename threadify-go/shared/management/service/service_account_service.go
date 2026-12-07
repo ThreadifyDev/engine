@@ -99,23 +99,14 @@ func (s *ServiceAccountService) CreateServiceAccount(
 		UpdatedAt:   now,
 	}
 
-	if err := s.serviceAccountRepo.Create(ctx, sa); err != nil {
-		s.logger.Error("failed to create service account",
+	if err := s.serviceAccountRepo.CreateWithRole(ctx, sa, req.Role, createdBy); err != nil {
+		s.logger.Error("failed to create service account with role",
 			zap.Error(err),
 			zap.String("company_id", companyID),
 			zap.String("created_by", createdBy),
 			zap.String("name", req.Name),
 		)
 		return nil, err
-	}
-	if err := s.userRoleRepo.AssignRoleToServiceAccount(ctx, sa.ID, req.Role, createdBy); err != nil {
-		s.logger.Error("failed to assign role to service account",
-			zap.Error(err),
-			zap.String("service_account_id", sa.ID),
-			zap.String("role", req.Role),
-			zap.String("created_by", createdBy),
-		)
-		return nil, ErrFailedToAssignRole
 	}
 
 	s.logger.Info("service account created successfully",
@@ -124,7 +115,6 @@ func (s *ServiceAccountService) CreateServiceAccount(
 		zap.String("created_by", createdBy),
 		zap.String("name", req.Name),
 	)
-
 	return sa, nil
 }
 
@@ -132,25 +122,24 @@ func (s *ServiceAccountService) ListServiceAccounts(
 	ctx context.Context,
 	companyID string,
 ) ([]*domain.ServiceAccount, error) {
-	serviceAccounts, err := s.serviceAccountRepo.FindByCompanyID(ctx, companyID)
+	var (
+		serviceAccounts []*domain.ServiceAccount
+		err             error
+	)
+	if callerTeam, restricted := sharedauth.CallerTeamScope(ctx); restricted {
+		if callerTeam == "" {
+			return []*domain.ServiceAccount{}, nil
+		}
+		serviceAccounts, err = s.serviceAccountRepo.FindByCompanyAndTeamID(ctx, companyID, callerTeam)
+	} else {
+		serviceAccounts, err = s.serviceAccountRepo.FindByCompanyID(ctx, companyID)
+	}
 	if err != nil {
 		s.logger.Error("failed to list service accounts",
 			zap.Error(err),
 			zap.String("company_id", companyID),
 		)
 		return nil, err
-	}
-
-	if callerTeam, restricted := sharedauth.CallerTeamScope(ctx); restricted {
-		filtered := make([]*domain.ServiceAccount, 0, len(serviceAccounts))
-		if callerTeam != "" {
-			for _, sa := range serviceAccounts {
-				if sa != nil && sa.TeamID == callerTeam {
-					filtered = append(filtered, sa)
-				}
-			}
-		}
-		serviceAccounts = filtered
 	}
 
 	s.logger.Info("service accounts listed successfully",
@@ -213,37 +202,10 @@ func (s *ServiceAccountService) UpdateServiceAccount(
 	companyID string,
 	req *domain.UpdateServiceAccountCmd,
 ) (*domain.ServiceAccount, error) {
-	sa, err := s.GetServiceAccount(ctx, id, companyID)
+	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
+	desc := req.Description
+	sa, err := s.serviceAccountRepo.UpdateScoped(ctx, id, companyID, req.Name, &desc, req.IsActive, req.TeamID, time.Now(), restricted, callerTeam)
 	if err != nil {
-		s.logger.Error("failed to get service account",
-			zap.Error(err),
-			zap.String("id", id),
-			zap.String("company_id", companyID),
-		)
-		return nil, err
-	}
-
-	if req.Name == "" {
-		s.logger.Warn("service account name is required",
-			zap.String("id", id),
-			zap.String("company_id", companyID),
-			zap.String("name", req.Name),
-		)
-		return nil, ErrServiceAccountNameRequired
-	}
-
-	sa.Name = req.Name
-	sa.Description = &req.Description
-	sa.IsActive = req.IsActive
-	if teamID := strings.TrimSpace(req.TeamID); teamID != "" {
-		if err := requireTeamAccess(ctx, teamID); err != nil {
-			return nil, err
-		}
-		sa.TeamID = teamID
-	}
-	sa.UpdatedAt = time.Now()
-
-	if err := s.serviceAccountRepo.Update(ctx, sa); err != nil {
 		s.logger.Error("failed to update service account",
 			zap.Error(err),
 			zap.String("id", id),
@@ -251,12 +213,10 @@ func (s *ServiceAccountService) UpdateServiceAccount(
 		)
 		return nil, err
 	}
-
 	s.logger.Info("service account updated successfully",
 		zap.String("id", id),
 		zap.String("company_id", companyID),
 	)
-
 	return sa, nil
 }
 
@@ -265,17 +225,8 @@ func (s *ServiceAccountService) DeleteServiceAccount(
 	id string,
 	companyID string,
 ) error {
-	sa, err := s.GetServiceAccount(ctx, id, companyID)
-	if err != nil {
-		s.logger.Error("failed to get service account",
-			zap.Error(err),
-			zap.String("id", id),
-			zap.String("company_id", companyID),
-		)
-		return err
-	}
-	// TODO: check for active API keys before deleting
-	if err := s.serviceAccountRepo.Delete(ctx, sa.ID); err != nil {
+	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
+	if err := s.serviceAccountRepo.DeleteScoped(ctx, id, companyID, restricted, callerTeam); err != nil {
 		s.logger.Error("failed to delete service account",
 			zap.Error(err),
 			zap.String("id", id),
@@ -283,11 +234,9 @@ func (s *ServiceAccountService) DeleteServiceAccount(
 		)
 		return err
 	}
-
 	s.logger.Info("service account deleted successfully",
 		zap.String("id", id),
 		zap.String("company_id", companyID),
 	)
-
 	return nil
 }

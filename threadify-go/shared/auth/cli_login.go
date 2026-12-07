@@ -26,13 +26,120 @@ func (s *BrowserService) authenticateCLI(ctx context.Context, key string) (*Toke
 	if _, err := s.registry.Snapshot(); err != nil {
 		return nil, ErrBrowserAuth
 	}
-	var id, kind string
-	var expiry time.Time
-	err := s.pool.QueryRow(ctx, `SELECT c.principal_id,c.principal_type,c.expires_at FROM threadify_cli_credentials c WHERE c.token_hash=$1 AND c.company_id=$2 AND c.installation_id=$3 AND c.expires_at>$4 AND c.revoked_at IS NULL AND c.auth_generation=$5 AND (c.source_key_id IS NULL OR EXISTS(SELECT 1 FROM api_keys k WHERE k.id=c.source_key_id AND k.company_id=c.company_id AND k.is_active AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>($4::timestamptz AT TIME ZONE current_setting('TimeZone')))))`, browserHash(key), s.registry.CompanyID(), s.registry.InstallationID(), s.now().UTC(), s.signed("generation", "v1")).Scan(&id, &kind, &expiry)
-	if err != nil {
+	companyID := s.registry.CompanyID()
+	now := s.now().UTC()
+	var (
+		id, kind      string
+		expiry        time.Time
+		email         string
+		fullName      string
+		emailVerified bool
+		onboardDone   bool
+		firstInstDone bool
+		teamID        string
+		teamName      string
+		teamSlug      string
+		isDefaultTeam bool
+		roles         []string
+	)
+	err := s.pool.QueryRow(ctx, `
+		WITH cred AS (
+			SELECT c.principal_id, c.principal_type, c.expires_at
+			  FROM threadify_cli_credentials c
+			 WHERE c.token_hash = $1
+			   AND c.company_id = $2
+			   AND c.installation_id = $3
+			   AND c.expires_at > $4
+			   AND c.revoked_at IS NULL
+			   AND c.auth_generation = $5
+			   AND (
+			       c.source_key_id IS NULL
+			       OR EXISTS (
+			           SELECT 1 FROM api_keys k
+			            WHERE k.id = c.source_key_id
+			              AND k.company_id = c.company_id
+			              AND k.is_active
+			              AND k.revoked_at IS NULL
+			              AND (k.expires_at IS NULL OR k.expires_at > ($4::timestamptz AT TIME ZONE current_setting('TimeZone')))
+			       )
+			   )
+		),
+		principal AS (
+			SELECT c.principal_id,
+			       c.principal_type,
+			       c.expires_at,
+			       u.email,
+			       COALESCE(u.full_name, '') AS full_name,
+			       u.email_verified,
+			       COALESCE(u.onboarding_completed, false) AS onboarding_completed,
+			       COALESCE(u.first_instrumentation_done, false) AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM cred c
+			  JOIN users u ON c.principal_type = 'user' AND u.id = c.principal_id AND u.company_id = $2 AND u.status = 'active'
+			  JOIN teams tm ON tm.id = u.team_id AND tm.deleted_at IS NULL
+			UNION ALL
+			SELECT c.principal_id,
+			       c.principal_type,
+			       c.expires_at,
+			       ''::varchar AS email,
+			       sa.name AS full_name,
+			       false AS email_verified,
+			       true AS onboarding_completed,
+			       true AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM cred c
+			  JOIN service_accounts sa ON c.principal_type <> 'user' AND sa.id = c.principal_id AND sa.company_id = $2 AND sa.is_active
+			  JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
+		)
+		SELECT p.principal_id,
+		       p.principal_type,
+		       p.expires_at,
+		       p.email,
+		       p.full_name,
+		       p.email_verified,
+		       p.onboarding_completed,
+		       p.first_instrumentation_done,
+		       p.team_id,
+		       p.team_name,
+		       p.team_slug,
+		       p.is_default,
+		       ARRAY(
+		           SELECT r.role_name
+		             FROM user_roles r
+		            WHERE r.principal_id = p.principal_id
+		              AND r.principal_type = p.principal_type
+		       )
+		  FROM principal p`,
+		browserHash(key), companyID, s.registry.InstallationID(), now, s.signed("generation", "v1"),
+	).Scan(&id, &kind, &expiry, &email, &fullName, &emailVerified, &onboardDone, &firstInstDone, &teamID, &teamName, &teamSlug, &isDefaultTeam, &roles)
+	if err != nil || len(roles) == 0 {
 		return nil, ErrBrowserAuth
 	}
-	return s.principalClaims(ctx, id, kind, expiry)
+	return &TokenClaims{
+		UserID:                   id,
+		Sub:                      id,
+		CompanyID:                companyID,
+		Email:                    email,
+		FullName:                 fullName,
+		EmailVerified:            emailVerified,
+		OnboardingCompleted:      onboardDone,
+		FirstInstrumentationDone: firstInstDone,
+		Roles:                    roles,
+		ExpiresAt:                expiry,
+		PrincipalType:            kind,
+		TeamID:                   teamID,
+		TeamName:                 teamName,
+		TeamSlug:                 teamSlug,
+		IsDefaultTeam:            isDefaultTeam,
+		SeesAllTeams:             SeesAllTeams(roles),
+		ProfileLoaded:            true,
+	}, nil
 }
 
 // Enrollment separates the browser approval capability from the CLI polling
@@ -141,44 +248,77 @@ func (s *BrowserService) handleCLIAuth(w http.ResponseWriter, r *http.Request) {
 			browserError(w, 400, "invalid_request")
 			return
 		}
-		tx, err := s.pool.Begin(r.Context())
-		if err != nil {
-			browserError(w, 500, "approval_failed")
-			return
-		}
-		defer tx.Rollback(r.Context())
-		if err = s.lockUsers(r.Context(), tx); err != nil {
-			browserError(w, 500, "approval_failed")
-			return
-		}
 		claims, err := s.Authenticate(r.Context(), token)
 		if err != nil {
 			browserError(w, 401, "authentication_required")
 			return
 		}
-		var hash string
-		err = tx.QueryRow(r.Context(), `SELECT credential_hash FROM threadify_cli_logins WHERE id=$1 AND browser_hash=$2 AND company_id=$3 AND installation_id=$4 AND expires_at>$5 AND credential_id IS NULL FOR UPDATE`, body.ID, browserHash(body.Token), claims.CompanyID, s.registry.InstallationID(), s.now().UTC()).Scan(&hash)
+		id := randomBrowserToken()
+		now := s.now().UTC()
+		expiry := now.Add(30 * 24 * time.Hour)
+		var loginFound, sessFound bool
+		err = s.pool.QueryRow(r.Context(), `
+			WITH _lock AS (
+				SELECT pg_advisory_xact_lock(hashtextextended($12, 0))
+			),
+			login_row AS (
+				SELECT id, credential_hash
+				  FROM threadify_cli_logins
+				 WHERE EXISTS (SELECT 1 FROM _lock)
+				   AND id = $1
+				   AND browser_hash = $2
+				   AND company_id = $3
+				   AND installation_id = $4
+				   AND expires_at > $5
+				   AND credential_id IS NULL
+				 FOR UPDATE
+			),
+			sess_row AS (
+				SELECT source_key_id
+				  FROM threadify_browser_sessions
+				 WHERE EXISTS (SELECT 1 FROM _lock)
+				   AND token_hash = $6
+				   AND revoked_at IS NULL
+				   AND expires_at > $5
+				   AND EXISTS (
+				       SELECT 1 FROM user_roles r
+				        WHERE r.principal_id = $8 AND r.principal_type = $9
+				   )
+				   AND (
+				       ($9 = 'user' AND EXISTS (SELECT 1 FROM users u WHERE u.id = $8 AND u.company_id = $3 AND u.status = 'active'))
+				       OR ($9 <> 'user' AND EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.id = $8 AND sa.company_id = $3 AND sa.is_active))
+				   )
+				 FOR SHARE
+			),
+			ins_cred AS (
+				INSERT INTO threadify_cli_credentials (
+					id, token_hash, company_id, installation_id, principal_id, principal_type, source_key_id, auth_generation, expires_at
+				)
+				SELECT $7::text, l.credential_hash, $3::text, $4::text, $8::text, $9::text, s.source_key_id, $10::text, $11::timestamptz
+				  FROM login_row l, sess_row s
+				RETURNING id
+			),
+			upd_login AS (
+				UPDATE threadify_cli_logins
+				   SET credential_id = (SELECT id FROM ins_cred)
+				 WHERE id = $1
+				   AND EXISTS (SELECT 1 FROM ins_cred)
+			)
+			SELECT EXISTS(SELECT 1 FROM login_row), EXISTS(SELECT 1 FROM sess_row)`,
+			body.ID, browserHash(body.Token), claims.CompanyID, s.registry.InstallationID(), now,
+			browserHash(token), id, claims.UserID, claims.PrincipalType, s.signed("generation", "v1"), expiry,
+			claims.CompanyID+":browser-users",
+		).Scan(&loginFound, &sessFound)
 		if err != nil {
-			browserError(w, 403, "login_expired_or_denied")
+			browserError(w, 500, "approval_failed")
 			return
 		}
-		var source *string
-		err = tx.QueryRow(r.Context(), `SELECT source_key_id FROM threadify_browser_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>$2 FOR SHARE`, browserHash(token), s.now().UTC()).Scan(&source)
-		if err != nil {
+		if !sessFound {
 			browserError(w, 401, "authentication_required")
 			return
 		}
-		id := randomBrowserToken()
-		expiry := s.now().UTC().Add(30 * 24 * time.Hour)
-		_, err = tx.Exec(r.Context(), `INSERT INTO threadify_cli_credentials(id,token_hash,company_id,installation_id,principal_id,principal_type,source_key_id,auth_generation,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, hash, claims.CompanyID, s.registry.InstallationID(), claims.UserID, claims.PrincipalType, source, s.signed("generation", "v1"), expiry)
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `UPDATE threadify_cli_logins SET credential_id=$2 WHERE id=$1`, body.ID, id)
-		}
-		if err == nil {
-			err = tx.Commit(r.Context())
-		}
-		if err != nil {
-			browserError(w, 500, "approval_failed")
+		if !loginFound {
+			browserError(w, 403, "login_expired_or_denied")
 			return
 		}
 		browserJSON(w, 200, map[string]string{"status": "approved"})

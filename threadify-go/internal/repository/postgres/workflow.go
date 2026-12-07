@@ -8,12 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"threadify-go/shared/teams"
+
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
-	"threadify-go/shared/teams"
 )
 
 const workflowCols = `w.id, w.company_id, w.team_id, COALESCE(t.name, ''), COALESCE(t.slug, ''), w.name, w.description, w.latest_version, w.live_version, w.is_deleted, w.created_by, w.created_at, w.updated_at`
@@ -51,44 +52,101 @@ func scanWorkflowVersion(row pgx.Row, v *domain.WorkflowVersion) error {
 }
 
 func (r *WorkflowRepository) CreateWithVersion(ctx context.Context, wf *domain.Workflow, ver *domain.WorkflowVersion) error {
-	tx, err := r.pool.Begin(ctx)
+	conn, err := r.pool.Acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("begin workflow create tx: %w", err)
+		return fmt.Errorf("acquire workflow create conn: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() {
+		if conn.Conn().PgConn().TxStatus() != 'I' {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = conn.Exec(rbCtx, "ROLLBACK")
+			rbCancel()
+		}
+		conn.Release()
+	}()
 
-	team, err := teams.ResolveActiveOrDefault(ctx, tx, wf.CompanyID, wf.TeamID, true)
-	if err != nil {
-		return err
-	}
-	wf.TeamID = team.ID
-	wf.TeamName = team.Name
-	wf.TeamSlug = team.Slug
-
-	_, err = tx.Exec(ctx, `
-		INSERT INTO workflows (id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,false,$8,$9,$10)`,
+	// Pipeline BEGIN + team resolution & workflow insert + workflow_version insert + COMMIT in 1 round-trip.
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN")
+	batch.Queue(`
+		WITH chosen_team AS (
+			SELECT id, name, slug, deleted_at
+			  FROM teams
+			 WHERE company_id = $2
+			   AND (
+			       ($3::varchar <> '' AND id = $3)
+			       OR ($3::varchar = '' AND is_default = true AND deleted_at IS NULL)
+			   )
+			 LIMIT 1
+		),
+		ins_wf AS (
+			INSERT INTO workflows (id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at)
+			SELECT $1::uuid, $2, ct.id, $4, $5, $6, $7, false, $8, $9, $10
+			  FROM chosen_team ct
+			 WHERE ct.deleted_at IS NULL
+			RETURNING team_id
+		)
+		SELECT
+			EXISTS (SELECT 1 FROM chosen_team),
+			COALESCE((SELECT deleted_at IS NOT NULL FROM chosen_team), false),
+			COALESCE((SELECT id FROM chosen_team), ''),
+			COALESCE((SELECT name FROM chosen_team), ''),
+			COALESCE((SELECT slug FROM chosen_team), '')`,
 		wf.ID, wf.CompanyID, wf.TeamID, wf.Name, wf.Description, wf.LatestVersion, wf.LiveVersion, wf.CreatedBy, wf.CreatedAt, wf.UpdatedAt,
 	)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
-			return domain.ErrWorkflowAlreadyExists
-		}
-		return fmt.Errorf("insert workflow: %w", err)
-	}
-
-	_, err = tx.Exec(ctx, `
+	batch.Queue(`
 		INSERT INTO workflow_versions (id, workflow_id, version, status, source_ts, compiled_js, content_hash, origin, git_commit, declared_steps_json, created_by, published_by, published_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)`,
+		SELECT $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14
+		 WHERE EXISTS (SELECT 1 FROM workflows WHERE id = $2::uuid)`,
 		ver.ID, ver.WorkflowID, ver.Version, ver.Status, ver.SourceTS, ver.CompiledJS,
 		ver.ContentHash, ver.Origin, ver.GitCommit, defaultJSONArray(ver.DeclaredStepsJSON),
 		ver.CreatedBy, ver.PublishedBy, ver.PublishedAt, ver.CreatedAt,
 	)
-	if err != nil {
-		return fmt.Errorf("insert workflow version: %w", err)
+	batch.Queue("COMMIT")
+
+	br := conn.SendBatch(ctx, batch)
+	_, errBegin := br.Exec()
+	var (
+		teamFound   bool
+		teamDeleted bool
+		teamID      string
+		teamName    string
+		teamSlug    string
+	)
+	errWF := br.QueryRow().Scan(&teamFound, &teamDeleted, &teamID, &teamName, &teamSlug)
+	_, errVer := br.Exec()
+	_, errCommit := br.Exec()
+	errClose := br.Close()
+
+	if errBegin != nil {
+		return fmt.Errorf("begin workflow create tx: %w", errBegin)
 	}
-	return tx.Commit(ctx)
+	if errWF != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(errWF, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+			return domain.ErrWorkflowAlreadyExists
+		}
+		return fmt.Errorf("insert workflow: %w", errWF)
+	}
+	if !teamFound {
+		return teams.ErrNotFound
+	}
+	if teamDeleted {
+		return teams.ErrTeamDeleted
+	}
+	if errVer != nil {
+		return fmt.Errorf("insert workflow version: %w", errVer)
+	}
+	if errCommit != nil {
+		return errCommit
+	}
+	if errClose != nil {
+		return errClose
+	}
+	wf.TeamID = teamID
+	wf.TeamName = teamName
+	wf.TeamSlug = teamSlug
+	return nil
 }
 
 func (r *WorkflowRepository) UpdateAndCreateVersion(
@@ -101,56 +159,47 @@ func (r *WorkflowRepository) UpdateAndCreateVersion(
 	ver *domain.WorkflowVersion,
 	replacePrevLive bool,
 ) (*domain.Workflow, *domain.WorkflowVersion, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("begin workflow update tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	tag, err := tx.Exec(ctx, `
-		UPDATE workflows
-		SET description = $1,
-		    latest_version = $2,
-		    live_version = COALESCE($3, live_version),
-		    updated_at = $4
-		WHERE id = $5 AND latest_version = $6 AND is_deleted = false`,
+	var wf domain.Workflow
+	err := scanWorkflow(r.pool.QueryRow(ctx, `
+		WITH upd_wf AS (
+			UPDATE workflows
+			SET description = $1,
+			    latest_version = $2,
+			    live_version = COALESCE($3, live_version),
+			    updated_at = $4
+			WHERE id = $5::uuid AND latest_version = $6 AND is_deleted = false
+			RETURNING id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at
+		),
+		rep_live AS (
+			UPDATE workflow_versions
+			SET status = 'replaced'
+			WHERE $18::boolean
+			  AND EXISTS (SELECT 1 FROM upd_wf)
+			  AND workflow_id = $5::uuid
+			  AND status = 'live'
+			  AND version <> $2
+		),
+		ins_ver AS (
+			INSERT INTO workflow_versions (
+				id, workflow_id, version, status, source_ts, compiled_js, content_hash,
+				origin, git_commit, declared_steps_json, created_by, published_by, published_at, created_at
+			)
+			SELECT $7::uuid, $5::uuid, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17, $19, $4
+			FROM upd_wf
+		)
+		SELECT `+workflowCols+`
+		FROM upd_wf w
+		LEFT JOIN teams t ON t.id = w.team_id`,
 		desc, nextVer, liveVer, ver.CreatedAt, wfID, expectedLatest,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("update workflow: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+		ver.ID, ver.Version, ver.Status, ver.SourceTS, ver.CompiledJS, ver.ContentHash,
+		ver.Origin, ver.GitCommit, defaultJSONArray(ver.DeclaredStepsJSON), ver.CreatedBy, ver.PublishedBy,
+		replacePrevLive, ver.PublishedAt,
+	), &wf)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, errors.New("concurrent update detected: version mismatch")
 	}
-
-	if replacePrevLive {
-		_, err = tx.Exec(ctx, `
-			UPDATE workflow_versions SET status = 'replaced'
-			WHERE workflow_id = $1 AND status = 'live' AND version <> $2`,
-			wfID, nextVer,
-		)
-		if err != nil {
-			return nil, nil, fmt.Errorf("mark previous live version replaced: %w", err)
-		}
-	}
-
-	_, err = tx.Exec(ctx, `
-		INSERT INTO workflow_versions (id, workflow_id, version, status, source_ts, compiled_js, content_hash, origin, git_commit, declared_steps_json, created_by, published_by, published_at, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)`,
-		ver.ID, ver.WorkflowID, ver.Version, ver.Status, ver.SourceTS, ver.CompiledJS,
-		ver.ContentHash, ver.Origin, ver.GitCommit, defaultJSONArray(ver.DeclaredStepsJSON),
-		ver.CreatedBy, ver.PublishedBy, ver.PublishedAt, ver.CreatedAt,
-	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("insert workflow version: %w", err)
-	}
-
-	var wf domain.Workflow
-	if err := scanWorkflow(tx.QueryRow(ctx, `SELECT `+workflowCols+` FROM workflows w LEFT JOIN teams t ON t.id = w.team_id WHERE w.id = $1`, wfID), &wf); err != nil {
-		return nil, nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("update workflow and create version: %w", err)
 	}
 	return &wf, ver, nil
 }
@@ -165,54 +214,160 @@ func (r *WorkflowRepository) SetVersionStatus(
 	setLive bool,
 	prevLive *int,
 ) (*domain.Workflow, *domain.WorkflowVersion, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("begin workflow status tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+	_ = prevLive
+	var wf domain.Workflow
 	var ver domain.WorkflowVersion
-	err = scanWorkflowVersion(tx.QueryRow(ctx, `
-		UPDATE workflow_versions
-		SET status = $3,
-		    published_by = COALESCE($4, published_by),
-		    published_at = COALESCE($5, published_at)
-		WHERE workflow_id = $1 AND version = $2
-		RETURNING `+workflowVersionCols,
-		wfID, version, status, publishedBy, publishedAt,
-	), &ver)
+
+	err := r.pool.QueryRow(ctx, `
+		WITH upd_ver AS (
+			UPDATE workflow_versions
+			SET status = $3,
+			    published_by = COALESCE($4, published_by),
+			    published_at = COALESCE($5, published_at)
+			WHERE workflow_id = $1::uuid AND version = $2
+			RETURNING `+workflowVersionCols+`
+		),
+		rep_live AS (
+			UPDATE workflow_versions
+			SET status = 'replaced'
+			WHERE $6::boolean
+			  AND EXISTS (SELECT 1 FROM upd_ver)
+			  AND workflow_id = $1::uuid
+			  AND status = 'live'
+			  AND version <> $2
+		),
+		upd_wf AS (
+			UPDATE workflows
+			SET live_version = $2, updated_at = NOW()
+			WHERE $6::boolean
+			  AND EXISTS (SELECT 1 FROM upd_ver)
+			  AND id = $1::uuid
+			RETURNING id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at
+		),
+		cur_wf AS (
+			SELECT id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at
+			FROM upd_wf
+			UNION ALL
+			SELECT id, company_id, team_id, name, description, latest_version, live_version, is_deleted, created_by, created_at, updated_at
+			FROM workflows
+			WHERE NOT $6::boolean
+			  AND EXISTS (SELECT 1 FROM upd_ver)
+			  AND id = $1::uuid
+		)
+		SELECT `+workflowCols+`,
+		       uv.id, uv.workflow_id, uv.version, uv.status, uv.source_ts, uv.compiled_js,
+		       uv.content_hash, uv.origin, uv.git_commit, uv.declared_steps_json,
+		       uv.created_by, uv.published_by, uv.published_at, uv.created_at
+		FROM cur_wf w
+		JOIN upd_ver uv ON true
+		LEFT JOIN teams t ON t.id = w.team_id`,
+		wfID, version, status, publishedBy, publishedAt, setLive,
+	).Scan(
+		&wf.ID, &wf.CompanyID, &wf.TeamID, &wf.TeamName, &wf.TeamSlug,
+		&wf.Name, &wf.Description, &wf.LatestVersion, &wf.LiveVersion,
+		&wf.IsDeleted, &wf.CreatedBy, &wf.CreatedAt, &wf.UpdatedAt,
+		&ver.ID, &ver.WorkflowID, &ver.Version, &ver.Status, &ver.SourceTS, &ver.CompiledJS,
+		&ver.ContentHash, &ver.Origin, &ver.GitCommit, &ver.DeclaredStepsJSON,
+		&ver.CreatedBy, &ver.PublishedBy, &ver.PublishedAt, &ver.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, domain.ErrWorkflowNotFound
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, domain.ErrWorkflowNotFound
-		}
 		return nil, nil, fmt.Errorf("update workflow version status: %w", err)
 	}
-
-	if setLive {
-		if _, err := tx.Exec(ctx, `
-			UPDATE workflow_versions SET status = 'replaced'
-			WHERE workflow_id = $1 AND status = 'live' AND version <> $2`,
-			wfID, version,
-		); err != nil {
-			return nil, nil, fmt.Errorf("mark previous live replaced: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE workflows SET live_version = $2, updated_at = NOW() WHERE id = $1`,
-			wfID, version,
-		); err != nil {
-			return nil, nil, fmt.Errorf("update workflow live_version: %w", err)
-		}
-	}
-
-	var wf domain.Workflow
-	if err := scanWorkflow(tx.QueryRow(ctx, `SELECT `+workflowCols+` FROM workflows w LEFT JOIN teams t ON t.id = w.team_id WHERE w.id = $1`, wfID), &wf); err != nil {
-		return nil, nil, err
-	}
-	_ = prevLive
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
-	}
+	ver.WorkflowName = wf.Name
 	return &wf, &ver, nil
+}
+
+// GetWorkflowAndVersionByName loads a workflow (with owning team) and its requested version
+// (version > 0 for explicit, version == -1 for latest, version == 0 for live) in 1 SQL JOIN round-trip.
+// If the workflow exists but the requested version does not, (&wf, nil, ErrWorkflowNotFound) is returned.
+func (r *WorkflowRepository) GetWorkflowAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.Workflow, *domain.WorkflowVersion, error) {
+	var (
+		wf         domain.Workflow
+		vID        *string
+		vWfID      *string
+		vNum       *int
+		vStatus    *string
+		vSource    *string
+		vCompiled  *string
+		vHash      *string
+		vOrigin    *string
+		vGitCommit *string
+		vStepsJSON []byte
+		vCreatedBy *string
+		vPubBy     *string
+		vPubAt     *time.Time
+		vCreatedAt *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		SELECT `+workflowCols+`,
+		       wv.id::text, wv.workflow_id::text, wv.version, wv.status, wv.source_ts, wv.compiled_js,
+		       wv.content_hash, wv.origin, wv.git_commit, wv.declared_steps_json,
+		       wv.created_by, wv.published_by, wv.published_at, wv.created_at
+		FROM workflows w
+		LEFT JOIN teams t ON t.id = w.team_id
+		LEFT JOIN workflow_versions wv
+			ON wv.workflow_id = w.id
+			AND wv.version = CASE
+				WHEN $3 > 0 THEN $3
+				WHEN $3 = -1 THEN w.latest_version
+				ELSE w.live_version
+			END
+		WHERE w.company_id = $1 AND w.name = $2 AND w.is_deleted = false`,
+		companyID, name, version,
+	).Scan(
+		&wf.ID, &wf.CompanyID, &wf.TeamID, &wf.TeamName, &wf.TeamSlug,
+		&wf.Name, &wf.Description, &wf.LatestVersion, &wf.LiveVersion,
+		&wf.IsDeleted, &wf.CreatedBy, &wf.CreatedAt, &wf.UpdatedAt,
+		&vID, &vWfID, &vNum, &vStatus, &vSource, &vCompiled,
+		&vHash, &vOrigin, &vGitCommit, &vStepsJSON,
+		&vCreatedBy, &vPubBy, &vPubAt, &vCreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, domain.ErrWorkflowNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get workflow and version: %w", err)
+	}
+	if vID == nil || vNum == nil {
+		return &wf, nil, domain.ErrWorkflowNotFound
+	}
+	ver := &domain.WorkflowVersion{
+		ID:                *vID,
+		WorkflowName:      wf.Name,
+		Version:           *vNum,
+		DeclaredStepsJSON: json.RawMessage(vStepsJSON),
+		GitCommit:         vGitCommit,
+		PublishedBy:       vPubBy,
+		PublishedAt:       vPubAt,
+	}
+	if vWfID != nil {
+		ver.WorkflowID = *vWfID
+	}
+	if vStatus != nil {
+		ver.Status = *vStatus
+	}
+	if vSource != nil {
+		ver.SourceTS = *vSource
+	}
+	if vCompiled != nil {
+		ver.CompiledJS = *vCompiled
+	}
+	if vHash != nil {
+		ver.ContentHash = *vHash
+	}
+	if vOrigin != nil {
+		ver.Origin = *vOrigin
+	}
+	if vCreatedBy != nil {
+		ver.CreatedBy = *vCreatedBy
+	}
+	if vCreatedAt != nil {
+		ver.CreatedAt = *vCreatedAt
+	}
+	return &wf, ver, nil
 }
 
 func (r *WorkflowRepository) GetByNameAndCompany(ctx context.Context, name, companyID string) (*domain.Workflow, error) {
@@ -323,10 +478,72 @@ func (r *WorkflowRepository) GetDispatchBundleByNameAndCompany(
 	return &wf, ver, threadTeams, nil
 }
 
-func (r *WorkflowRepository) ListByCompany(ctx context.Context, companyID string) ([]*domain.Workflow, error) {
+func (r *WorkflowRepository) ListWorkflowsByCompany(ctx context.Context, companyID string, opts domain.WorkflowListOptions) ([]*domain.Workflow, int, error) {
 	args := []any{companyID}
 	where := `w.company_id = $1 AND w.is_deleted = false`
 	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 2); ok {
+		where += " AND " + clause
+		args = append(args, arg)
+	}
+	if q := strings.TrimSpace(opts.Search); q != "" {
+		idx := len(args) + 1
+		where += fmt.Sprintf(" AND (w.name ILIKE $%d OR COALESCE(w.description, '') ILIKE $%d)", idx, idx)
+		args = append(args, "%"+q+"%")
+	}
+
+	query := `
+		SELECT ` + workflowCols + `, COUNT(*) OVER() AS total_count
+		FROM workflows w LEFT JOIN teams t ON t.id = w.team_id
+		WHERE ` + where + `
+		ORDER BY w.name ASC`
+	listArgs := append([]any{}, args...)
+	if opts.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", len(listArgs)+1)
+		listArgs = append(listArgs, opts.Limit)
+	}
+	if opts.Offset > 0 {
+		query += fmt.Sprintf(" OFFSET $%d", len(listArgs)+1)
+		listArgs = append(listArgs, opts.Offset)
+	}
+
+	rows, err := r.pool.Query(ctx, query, listArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list workflows: %w", err)
+	}
+	defer rows.Close()
+
+	var out []*domain.Workflow
+	var total int
+	for rows.Next() {
+		var wf domain.Workflow
+		if err := rows.Scan(
+			&wf.ID, &wf.CompanyID, &wf.TeamID, &wf.TeamName, &wf.TeamSlug,
+			&wf.Name, &wf.Description, &wf.LatestVersion, &wf.LiveVersion,
+			&wf.IsDeleted, &wf.CreatedBy, &wf.CreatedAt, &wf.UpdatedAt, &total,
+		); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, &wf)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && opts.Offset > 0 {
+		if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM workflows w WHERE `+where, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count workflows: %w", err)
+		}
+	}
+	return out, total, nil
+}
+
+func (r *WorkflowRepository) GetByNamesAndCompany(ctx context.Context, companyID string, names []string) (map[string]*domain.Workflow, error) {
+	res := make(map[string]*domain.Workflow, len(names))
+	if len(names) == 0 {
+		return res, nil
+	}
+	args := []any{companyID, names}
+	where := `w.company_id = $1 AND w.name = ANY($2) AND w.is_deleted = false`
+	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 3); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -338,19 +555,18 @@ func (r *WorkflowRepository) ListByCompany(ctx context.Context, companyID string
 		args...,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("list workflows: %w", err)
+		return nil, fmt.Errorf("get workflows by names: %w", err)
 	}
 	defer rows.Close()
 
-	var out []*domain.Workflow
 	for rows.Next() {
 		var wf domain.Workflow
 		if err := scanWorkflow(rows, &wf); err != nil {
 			return nil, err
 		}
-		out = append(out, &wf)
+		res[wf.Name] = &wf
 	}
-	return out, rows.Err()
+	return res, rows.Err()
 }
 
 func (r *WorkflowRepository) GetVersion(ctx context.Context, wfID string, version int) (*domain.WorkflowVersion, error) {
@@ -365,22 +581,6 @@ func (r *WorkflowRepository) GetVersion(ctx context.Context, wfID string, versio
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get workflow version: %w", err)
-	}
-	return &v, nil
-}
-
-func (r *WorkflowRepository) GetLatestVersion(ctx context.Context, wfID string) (*domain.WorkflowVersion, error) {
-	var v domain.WorkflowVersion
-	err := scanWorkflowVersion(r.pool.QueryRow(ctx, `
-		SELECT `+workflowVersionCols+`
-		FROM workflow_versions WHERE workflow_id = $1 ORDER BY version DESC LIMIT 1`,
-		wfID,
-	), &v)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrWorkflowNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest workflow version: %w", err)
 	}
 	return &v, nil
 }
@@ -552,27 +752,36 @@ const WorkflowRunInsertColumns = `id, company_id, team_id, workflow_id, workflow
 			trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count, error,
 			completed_at, created_at`
 
-func (r *WorkflowRepository) CreateRunIfAbsent(ctx context.Context, run *domain.WorkflowRun) (bool, error) {
-	raw, err := json.Marshal([]WorkflowRunInsertRow{toWorkflowRunInsertRow(run)})
-	if err != nil {
-		return false, fmt.Errorf("encode workflow run: %w", err)
+// CreateRunsIfAbsentBatch inserts multiple workflow runs in a single jsonb_to_recordset query,
+// returning the set of newly created run IDs.
+func (r *WorkflowRepository) CreateRunsIfAbsentBatch(ctx context.Context, runs []domain.WorkflowRun) (map[string]bool, error) {
+	created := make(map[string]bool, len(runs))
+	if len(runs) == 0 {
+		return created, nil
 	}
-	tag, err := r.pool.Exec(ctx, `
+	raw, err := WorkflowRunInsertRows(runs)
+	if err != nil {
+		return nil, fmt.Errorf("encode workflow runs batch: %w", err)
+	}
+	rows, err := r.pool.Query(ctx, `
 		INSERT INTO workflow_runs (`+WorkflowRunInsertColumns+`)
 		`+WorkflowRunRecordsetSQL("$1::jsonb")+`
-		ON CONFLICT (company_id, workflow_name, trigger_event_id) DO NOTHING`, string(raw))
+		ON CONFLICT (company_id, workflow_name, trigger_event_id) DO NOTHING
+		RETURNING id::text`,
+		string(raw),
+	)
 	if err != nil {
-		return false, fmt.Errorf("create workflow run: %w", err)
+		return nil, fmt.Errorf("create workflow runs batch: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
-}
-
-func (r *WorkflowRepository) MarkRunStarted(ctx context.Context, runID string) error {
-	_, err := r.pool.Exec(ctx, `
-		UPDATE workflow_runs
-		SET status = 'running', attempt_count = attempt_count + 1, started_at = COALESCE(started_at, NOW())
-		WHERE id = $1`, runID)
-	return err
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		created[id] = true
+	}
+	return created, rows.Err()
 }
 
 func (r *WorkflowRepository) SetRunTargetThread(ctx context.Context, runID, targetThreadID string) error {
@@ -672,10 +881,17 @@ func (r *WorkflowRepository) ClaimDueRuns(ctx context.Context, limit int, lease 
 
 // qualifyRunCols prefixes workflowRunCols with a table alias for UPDATE ... FROM.
 func qualifyRunCols(alias string) string {
-	return fmt.Sprintf(`%[1]s.id, %[1]s.company_id, %[1]s.team_id, COALESCE(%[1]s.workflow_id::text, ''), %[1]s.workflow_name, %[1]s.workflow_version,
-		%[1]s.trigger_thread_id, %[1]s.target_thread_id, %[1]s.trigger_type, %[1]s.trigger_event_id,
-		%[1]s.trigger_payload_json, %[1]s.trigger_context_json, %[1]s.causation_depth, %[1]s.status, %[1]s.attempt_count, %[1]s.error,
-		%[1]s.next_attempt_at, %[1]s.lease_until, %[1]s.started_at, %[1]s.completed_at, %[1]s.created_at`, alias)
+	cols := strings.Split(workflowRunCols, ",")
+	for i, c := range cols {
+		c = strings.TrimSpace(c)
+		if strings.HasPrefix(c, "COALESCE(") {
+			c = strings.Replace(c, "COALESCE(", "COALESCE("+alias+".", 1)
+		} else {
+			c = alias + "." + c
+		}
+		cols[i] = c
+	}
+	return strings.Join(cols, ", ")
 }
 
 func (r *WorkflowRepository) ScheduleRunRetry(ctx context.Context, runID, errMsg string, next time.Time) error {
@@ -686,24 +902,111 @@ func (r *WorkflowRepository) ScheduleRunRetry(ctx context.Context, runID, errMsg
 	return err
 }
 
-func (r *WorkflowRepository) RequeueFailedRun(ctx context.Context, companyID, runID string) (*domain.WorkflowRun, error) {
-	var run domain.WorkflowRun
-	err := scanWorkflowRun(r.pool.QueryRow(ctx, `
-		UPDATE workflow_runs
-		SET status = 'queued', attempt_count = 0, next_attempt_at = NOW(), lease_until = NULL, completed_at = NULL
-		WHERE id = $1 AND company_id = $2 AND status = 'failed' AND workflow_id IS NOT NULL
-		RETURNING `+workflowRunCols, runID, companyID), &run)
-	if errors.Is(err, pgx.ErrNoRows) {
-		existing, getErr := r.GetRun(ctx, runID)
-		if getErr != nil || existing == nil || existing.CompanyID != companyID {
-			return nil, domain.ErrWorkflowRunNotFound
-		}
-		return nil, domain.ErrWorkflowRunNotFailed
+// RequeueFailedRunScoped validates company + TeamScope visibility and requeues a failed workflow run
+// in a single atomic SQL CTE round-trip (returning priorStatus on 409 non-failed runs).
+func (r *WorkflowRepository) RequeueFailedRunScoped(ctx context.Context, companyID, runID string) (*domain.WorkflowRun, string, error) {
+	scope := TeamScopeFromContext(ctx)
+	teamIDs := scope.TeamIDs
+	if teamIDs == nil {
+		teamIDs = []string{}
 	}
+	var (
+		visible     bool
+		priorStatus string
+		requeued    bool
+		runRaw      []byte
+	)
+	err := r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT id, status, workflow_id
+			FROM workflow_runs
+			WHERE id = $1::uuid
+			  AND company_id = $2
+			  AND ($3::boolean OR COALESCE(team_id, '') = ANY($4::text[]))
+		),
+		upd AS (
+			UPDATE workflow_runs w
+			SET status = 'queued', attempt_count = 0, next_attempt_at = NOW(), lease_until = NULL, completed_at = NULL
+			FROM cur
+			WHERE w.id = cur.id
+			  AND cur.status = 'failed'
+			  AND cur.workflow_id IS NOT NULL
+			RETURNING
+				w.id::text AS id, w.company_id, w.team_id, COALESCE(w.workflow_id::text, '') AS workflow_id,
+				w.workflow_name, w.workflow_version, w.trigger_thread_id, w.target_thread_id,
+				w.trigger_type, w.trigger_event_id, w.trigger_payload_json, w.trigger_context_json,
+				w.causation_depth, w.status, w.attempt_count, w.error,
+				(w.next_attempt_at AT TIME ZONE 'UTC') AS next_attempt_at,
+				(w.lease_until AT TIME ZONE 'UTC') AS lease_until,
+				(w.started_at AT TIME ZONE 'UTC') AS started_at,
+				(w.completed_at AT TIME ZONE 'UTC') AS completed_at,
+				(w.created_at AT TIME ZONE 'UTC') AS created_at
+		)
+		SELECT
+			EXISTS (SELECT 1 FROM cur),
+			COALESCE((SELECT status FROM cur), ''),
+			EXISTS (SELECT 1 FROM upd),
+			(SELECT to_jsonb(upd.*) FROM upd)`,
+		runID, companyID, scope.All, teamIDs,
+	).Scan(&visible, &priorStatus, &requeued, &runRaw)
 	if err != nil {
-		return nil, fmt.Errorf("requeue workflow run: %w", err)
+		return nil, "", fmt.Errorf("requeue workflow run scoped: %w", err)
 	}
-	return &run, nil
+	if !visible {
+		return nil, "", domain.ErrWorkflowRunNotFound
+	}
+	if !requeued {
+		return nil, priorStatus, domain.ErrWorkflowRunNotFailed
+	}
+	var decoded struct {
+		ID                 string          `json:"id"`
+		CompanyID          string          `json:"company_id"`
+		TeamID             string          `json:"team_id"`
+		WorkflowID         string          `json:"workflow_id"`
+		WorkflowName       string          `json:"workflow_name"`
+		WorkflowVersion    int             `json:"workflow_version"`
+		TriggerThreadID    string          `json:"trigger_thread_id"`
+		TargetThreadID     *string         `json:"target_thread_id"`
+		TriggerType        string          `json:"trigger_type"`
+		TriggerEventID     string          `json:"trigger_event_id"`
+		TriggerPayloadJSON json.RawMessage `json:"trigger_payload_json"`
+		TriggerContextJSON json.RawMessage `json:"trigger_context_json"`
+		CausationDepth     int             `json:"causation_depth"`
+		Status             string          `json:"status"`
+		AttemptCount       int             `json:"attempt_count"`
+		Error              string          `json:"error"`
+		NextAttemptAt      *time.Time      `json:"next_attempt_at"`
+		LeaseUntil         *time.Time      `json:"lease_until"`
+		StartedAt          *time.Time      `json:"started_at"`
+		CompletedAt        *time.Time      `json:"completed_at"`
+		CreatedAt          time.Time       `json:"created_at"`
+	}
+	if err := json.Unmarshal(runRaw, &decoded); err != nil {
+		return nil, "", fmt.Errorf("decode requeued workflow run: %w", err)
+	}
+	return &domain.WorkflowRun{
+		ID:                 decoded.ID,
+		CompanyID:          decoded.CompanyID,
+		TeamID:             decoded.TeamID,
+		WorkflowID:         decoded.WorkflowID,
+		WorkflowName:       decoded.WorkflowName,
+		WorkflowVersion:    decoded.WorkflowVersion,
+		TriggerThreadID:    decoded.TriggerThreadID,
+		TargetThreadID:     decoded.TargetThreadID,
+		TriggerType:        decoded.TriggerType,
+		TriggerEventID:     decoded.TriggerEventID,
+		TriggerPayloadJSON: decoded.TriggerPayloadJSON,
+		TriggerContextJSON: decoded.TriggerContextJSON,
+		CausationDepth:     decoded.CausationDepth,
+		Status:             decoded.Status,
+		AttemptCount:       decoded.AttemptCount,
+		Error:              decoded.Error,
+		NextAttemptAt:      decoded.NextAttemptAt,
+		LeaseUntil:         decoded.LeaseUntil,
+		StartedAt:          decoded.StartedAt,
+		CompletedAt:        decoded.CompletedAt,
+		CreatedAt:          decoded.CreatedAt,
+	}, priorStatus, nil
 }
 
 func (r *WorkflowRepository) MaxCausationDepthForThread(ctx context.Context, threadID string) (int, bool, error) {
@@ -763,54 +1066,99 @@ func (r *WorkflowRepository) ListRuns(ctx context.Context, companyID string, fil
 	args = append(args, limit)
 
 	rows, err := r.pool.Query(ctx, fmt.Sprintf(`
-		SELECT `+workflowRunCols+`
-		FROM workflow_runs
-		WHERE %s
-		ORDER BY created_at DESC
-		LIMIT $%d`, where, idx), args...)
+		WITH page AS (
+			SELECT id, company_id, team_id, COALESCE(workflow_id::text, '') AS workflow_id, workflow_name, workflow_version,
+			       trigger_thread_id, target_thread_id, trigger_type, trigger_event_id,
+			       trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count, error,
+			       next_attempt_at, lease_until, started_at, completed_at, created_at
+			FROM workflow_runs
+			WHERE %s
+			ORDER BY created_at DESC
+			LIMIT $%d
+		)
+		SELECT p.id, p.company_id, p.team_id, p.workflow_id, p.workflow_name, p.workflow_version,
+		       p.trigger_thread_id, p.target_thread_id, p.trigger_type, p.trigger_event_id,
+		       p.trigger_payload_json, p.trigger_context_json, p.causation_depth, p.status, p.attempt_count, p.error,
+		       p.next_attempt_at, p.lease_until, p.started_at, p.completed_at, p.created_at,
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'run_id', s.run_id::text,
+		               'seq', s.seq,
+		               'step_name', s.step_name,
+		               'idempotency_key', s.idempotency_key,
+		               'status', s.status,
+		               'output_json', s.output_json,
+		               'context_json', s.context_json,
+		               'refs_json', s.refs_json,
+		               'error', s.error,
+		               'created_at', (s.created_at AT TIME ZONE 'UTC')
+		           ) ORDER BY s.seq ASC)
+		           FROM workflow_run_steps s
+		           WHERE s.run_id = p.id::uuid
+		       ), '[]'::jsonb) AS steps_json
+		FROM page p
+		ORDER BY p.created_at DESC`, where, idx), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
 	defer rows.Close()
 
-	var runs []domain.WorkflowRun
-	runIDs := make([]string, 0)
-	byID := map[string]int{}
-	for rows.Next() {
-		var run domain.WorkflowRun
-		if err := scanWorkflowRun(rows, &run); err != nil {
-			return nil, err
-		}
-		byID[run.ID] = len(runs)
-		runIDs = append(runIDs, run.ID)
-		runs = append(runs, run)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(runIDs) == 0 {
-		return []domain.WorkflowRun{}, nil
+	type encodedRunStep struct {
+		RunID          string          `json:"run_id"`
+		Seq            int             `json:"seq"`
+		StepName       string          `json:"step_name"`
+		IdempotencyKey string          `json:"idempotency_key"`
+		Status         string          `json:"status"`
+		OutputJSON     json.RawMessage `json:"output_json"`
+		ContextJSON    json.RawMessage `json:"context_json"`
+		RefsJSON       json.RawMessage `json:"refs_json"`
+		Error          string          `json:"error"`
+		CreatedAt      time.Time       `json:"created_at"`
 	}
 
-	stepRows, err := r.pool.Query(ctx, `
-		SELECT run_id, seq, step_name, idempotency_key, status, output_json, context_json, refs_json, error, created_at
-		FROM workflow_run_steps
-		WHERE run_id = ANY($1::uuid[])
-		ORDER BY seq ASC`, runIDs)
-	if err != nil {
-		return nil, fmt.Errorf("list workflow run steps: %w", err)
-	}
-	defer stepRows.Close()
-	for stepRows.Next() {
-		var s domain.WorkflowRunStep
-		if err := stepRows.Scan(&s.RunID, &s.Seq, &s.StepName, &s.IdempotencyKey, &s.Status, &s.OutputJSON, &s.ContextJSON, &s.RefsJSON, &s.Error, &s.CreatedAt); err != nil {
+	runs := make([]domain.WorkflowRun, 0)
+	for rows.Next() {
+		var run domain.WorkflowRun
+		var stepsRaw []byte
+		if err := rows.Scan(
+			&run.ID, &run.CompanyID, &run.TeamID, &run.WorkflowID, &run.WorkflowName, &run.WorkflowVersion,
+			&run.TriggerThreadID, &run.TargetThreadID, &run.TriggerType, &run.TriggerEventID,
+			&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount, &run.Error,
+			&run.NextAttemptAt, &run.LeaseUntil, &run.StartedAt, &run.CompletedAt, &run.CreatedAt,
+			&stepsRaw,
+		); err != nil {
 			return nil, err
 		}
-		if pos, ok := byID[s.RunID]; ok {
-			runs[pos].Steps = append(runs[pos].Steps, s)
+		var encSteps []encodedRunStep
+		if len(stepsRaw) > 0 {
+			if err := json.Unmarshal(stepsRaw, &encSteps); err != nil {
+				return nil, fmt.Errorf("decode workflow run steps: %w", err)
+			}
 		}
+		for _, es := range encSteps {
+			runStep := domain.WorkflowRunStep{
+				RunID:          es.RunID,
+				Seq:            es.Seq,
+				StepName:       es.StepName,
+				IdempotencyKey: es.IdempotencyKey,
+				Status:         es.Status,
+				Error:          es.Error,
+				CreatedAt:      es.CreatedAt,
+			}
+			if len(es.OutputJSON) > 0 && string(es.OutputJSON) != "null" {
+				runStep.OutputJSON = es.OutputJSON
+			}
+			if len(es.ContextJSON) > 0 && string(es.ContextJSON) != "null" {
+				runStep.ContextJSON = es.ContextJSON
+			}
+			if len(es.RefsJSON) > 0 && string(es.RefsJSON) != "null" {
+				runStep.RefsJSON = es.RefsJSON
+			}
+			run.Steps = append(run.Steps, runStep)
+		}
+		runs = append(runs, run)
 	}
-	return runs, stepRows.Err()
+	return runs, rows.Err()
 }
 
 func (r *WorkflowRepository) GetRunStep(ctx context.Context, runID string, seq int) (*domain.WorkflowRunStep, error) {
@@ -845,40 +1193,151 @@ func (r *WorkflowRepository) UpsertRunStep(ctx context.Context, step domain.Work
 	return err
 }
 
-// LoadStepContextFromLedger checks the thread ledger (`thread_step_states` and
-// `thread_activities`) by `(thread_id, step_name, idempotency_key)` for a
-// succeeded step and returns its stored `context` JSON directly off the ledger.
+// LoadCheckpointFromLedgerAndSteps combines LoadStepContextFromLedger (`thread_step_states` + `thread_activities`)
+// and `GetRunStep` (`workflow_run_steps`) into a single SQL CTE round-trip.
+func (r *WorkflowRepository) LoadCheckpointFromLedgerAndSteps(
+	ctx context.Context,
+	threadID, runID string,
+	seq int,
+	stepName, idempotencyKey string,
+) (found bool, ledgerCtx json.RawMessage, wrapped bool, runStep *domain.WorkflowRunStep, err error) {
+	if r == nil || r.pool == nil {
+		return false, nil, false, nil, nil
+	}
+	var (
+		source     string
+		rawCtx     []byte
+		payloadCtx *string
+		metaBytes  []byte
+		hasRS      bool
+		rsStatus   string
+		rsOutJSON  []byte
+		rsCtxJSON  []byte
+	)
+	err = r.pool.QueryRow(ctx, `
+		WITH ss AS (
+			SELECT latest_context
+			  FROM thread_step_states
+			 WHERE $1::text <> ''
+			   AND thread_id = $1 AND step_name = $2 AND idempotency_key = $3 AND status = 'success'
+			   AND latest_context IS NOT NULL
+			 LIMIT 1
+		),
+		ta AS (
+			SELECT payload->>'context' AS ctx_str, metadata
+			  FROM thread_activities
+			 WHERE $1::text <> ''
+			   AND NOT EXISTS (SELECT 1 FROM ss)
+			   AND thread_id = $1
+			   AND activity_type = 'step_recorded'
+			   AND payload->>'step_name' = $2
+			   AND payload->>'idempotency_key' = $3
+			   AND status = 'success'
+			 ORDER BY recorded_at DESC
+			 LIMIT 1
+		),
+		led AS (
+			SELECT 'ss'::text AS src, latest_context AS raw_ctx, NULL::text AS ctx_str, NULL::jsonb AS meta FROM ss
+			UNION ALL
+			SELECT 'ta'::text AS src, NULL::jsonb AS raw_ctx, ctx_str, metadata AS meta FROM ta
+			LIMIT 1
+		),
+		rs AS (
+			SELECT status, output_json, context_json
+			  FROM workflow_run_steps
+			 WHERE $4::text <> ''
+			   AND run_id = $4::uuid
+			   AND seq = $5
+			 LIMIT 1
+		)
+		SELECT
+			COALESCE((SELECT src FROM led), ''),
+			(SELECT raw_ctx FROM led),
+			(SELECT ctx_str FROM led),
+			(SELECT meta FROM led),
+			EXISTS (SELECT 1 FROM rs),
+			COALESCE((SELECT status FROM rs), ''),
+			(SELECT output_json FROM rs),
+			(SELECT context_json FROM rs)`,
+		threadID, stepName, idempotencyKey, runID, seq,
+	).Scan(&source, &rawCtx, &payloadCtx, &metaBytes, &hasRS, &rsStatus, &rsOutJSON, &rsCtxJSON)
+	if err != nil {
+		return false, nil, false, nil, err
+	}
+	if hasRS {
+		runStep = &domain.WorkflowRunStep{
+			RunID:       runID,
+			Seq:         seq,
+			Status:      rsStatus,
+			OutputJSON:  rsOutJSON,
+			ContextJSON: rsCtxJSON,
+		}
+	}
+	if source == "ss" && len(rawCtx) > 0 {
+		return true, json.RawMessage(rawCtx), false, runStep, nil
+	}
+	if source == "ta" && payloadCtx != nil && *payloadCtx != "" {
+		if len(metaBytes) > 0 {
+			var meta struct {
+				Workflow struct {
+					WrappedResult bool `json:"wrappedResult"`
+				} `json:"_workflow"`
+			}
+			if json.Unmarshal(metaBytes, &meta) == nil {
+				wrapped = meta.Workflow.WrappedResult
+			}
+		}
+		return true, json.RawMessage(*payloadCtx), wrapped, runStep, nil
+	}
+	return false, nil, false, runStep, nil
+}
+
+// `thread_activities`) by `(thread_id, step_name, idempotency_key)` in a single SQL query.
 func (r *WorkflowRepository) LoadStepContextFromLedger(ctx context.Context, threadID, stepName, idempotencyKey string) (bool, json.RawMessage, bool, error) {
 	if r == nil || r.pool == nil || threadID == "" {
 		return false, nil, false, nil
 	}
+	var source string
 	var rawCtx []byte
+	var payloadCtx *string
+	var metaBytes []byte
+
 	err := r.pool.QueryRow(ctx, `
-		SELECT latest_context
-		FROM thread_step_states
-		WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3 AND status = 'success'
+		WITH ss AS (
+			SELECT latest_context
+			  FROM thread_step_states
+			 WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3 AND status = 'success'
+			   AND latest_context IS NOT NULL
+			 LIMIT 1
+		),
+		ta AS (
+			SELECT payload->>'context' AS ctx_str, metadata
+			  FROM thread_activities
+			 WHERE NOT EXISTS (SELECT 1 FROM ss)
+			   AND thread_id = $1
+			   AND activity_type = 'step_recorded'
+			   AND payload->>'step_name' = $2
+			   AND payload->>'idempotency_key' = $3
+			   AND status = 'success'
+			 ORDER BY recorded_at DESC
+			 LIMIT 1
+		)
+		SELECT 'ss'::text, latest_context, NULL::text, NULL::jsonb FROM ss
+		UNION ALL
+		SELECT 'ta'::text, NULL::jsonb, ctx_str, metadata FROM ta
 		LIMIT 1`,
 		threadID, stepName, idempotencyKey,
-	).Scan(&rawCtx)
-	if err == nil && len(rawCtx) > 0 {
+	).Scan(&source, &rawCtx, &payloadCtx, &metaBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, false, nil
+	}
+	if err != nil {
+		return false, nil, false, err
+	}
+	if source == "ss" && len(rawCtx) > 0 {
 		return true, json.RawMessage(rawCtx), false, nil
 	}
-
-	var payloadCtx string
-	var metaBytes []byte
-	err = r.pool.QueryRow(ctx, `
-		SELECT payload->>'context', metadata
-		FROM thread_activities
-		WHERE thread_id = $1
-		  AND activity_type = 'step_recorded'
-		  AND payload->>'step_name' = $2
-		  AND payload->>'idempotency_key' = $3
-		  AND status = 'success'
-		ORDER BY recorded_at DESC
-		LIMIT 1`,
-		threadID, stepName, idempotencyKey,
-	).Scan(&payloadCtx, &metaBytes)
-	if err == nil && payloadCtx != "" {
+	if payloadCtx != nil && *payloadCtx != "" {
 		wrapped := false
 		if len(metaBytes) > 0 {
 			var meta struct {
@@ -890,36 +1349,34 @@ func (r *WorkflowRepository) LoadStepContextFromLedger(ctx context.Context, thre
 				wrapped = meta.Workflow.WrappedResult
 			}
 		}
-		return true, json.RawMessage(payloadCtx), wrapped, nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, nil, false, err
+		return true, json.RawMessage(*payloadCtx), wrapped, nil
 	}
 	return false, nil, false, nil
 }
 
-// CopyThreadTeams copies team memberships from parentThreadID onto childThreadID.
+// CopyThreadTeams copies team memberships from parentThreadID onto childThreadID in 1 CTE.
 func (r *WorkflowRepository) CopyThreadTeams(ctx context.Context, childThreadID, parentThreadID, fallbackTeamID string) error {
 	if r == nil || r.pool == nil {
 		return nil
 	}
-	tag, err := r.pool.Exec(ctx, `
+	_, err := r.pool.Exec(ctx, `
+		WITH parent_teams AS (
+			SELECT team_id FROM thread_teams WHERE thread_id = $2
+		),
+		chosen AS (
+			SELECT team_id FROM parent_teams
+			UNION ALL
+			SELECT $3::varchar
+			 WHERE $3::varchar <> ''
+			   AND NOT EXISTS (SELECT 1 FROM parent_teams)
+		)
 		INSERT INTO thread_teams (thread_id, team_id, source)
 		SELECT $1, team_id, 'workflow'
-		FROM thread_teams
-		WHERE thread_id = $2
-		ON CONFLICT DO NOTHING`, childThreadID, parentThreadID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 && fallbackTeamID != "" {
-		_, err = r.pool.Exec(ctx, `
-			INSERT INTO thread_teams (thread_id, team_id, source)
-			VALUES ($1, $2, 'workflow')
-			ON CONFLICT DO NOTHING`, childThreadID, fallbackTeamID)
-		return err
-	}
-	return nil
+		  FROM chosen
+		ON CONFLICT DO NOTHING`,
+		childThreadID, parentThreadID, fallbackTeamID,
+	)
+	return err
 }
 
 // ThreadTeamIDs returns the team IDs associated with threadID in thread_teams.

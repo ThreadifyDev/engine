@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	shderrors "threadify-go/shared/errors"
+
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/repository/postgres"
 )
 
 // Only engine-created, contract-free telemetry threads participate in automatic
@@ -28,13 +31,31 @@ func isOwnedOTelThread(thread *domain.Thread, companyID, teamID string, defaultT
 // a full snapshot makes persistence safe even when initial archival is delayed.
 // Repeating the snapshot is harmless and repairs interrupted publication/cache
 // updates; a terminal cache entry must not suppress a persistence retry.
+type repoOTelThreadAndTraceCompleter interface {
+	CompleteOTelThreadAndTrace(ctx context.Context, threadID, companyID, scopedTraceKey string, mapTTL time.Duration, timestamp time.Time) error
+}
+
 func (s *ThreadService) CompleteTraceForIngestion(ctx context.Context, threadID, ownerID, companyID, traceID string, endedAt time.Time) error {
-	if err := s.ValidateThreadForIngestion(ctx, threadID, ownerID, companyID); err != nil {
-		return err
-	}
-	thread, err := s.repo.Get(ctx, threadID)
-	if err != nil {
-		return err
+	return s.completeTraceForIngestionWithThread(ctx, nil, threadID, ownerID, companyID, traceID, endedAt)
+}
+
+func (s *ThreadService) completeTraceForIngestionWithThread(ctx context.Context, preloaded *domain.Thread, threadID, ownerID, companyID, traceID string, endedAt time.Time) error {
+	thread := preloaded
+	if thread == nil {
+		var err error
+		thread, err = s.repo.Get(ctx, threadID, domain.ThreadReadOptions{WriteBack: true})
+		if err != nil {
+			return shderrors.ErrThreadNotFound
+		}
+		if thread.CompanyID != companyID {
+			return shderrors.ErrAccessDenied
+		}
+		hasAccess, err := s.accessService.CheckThreadAccess(ctx, threadID, ownerID, "thread.write.*", thread)
+		if err != nil || !hasAccess {
+			return shderrors.ErrAccessDenied
+		}
+	} else if thread.CompanyID != companyID {
+		return shderrors.ErrAccessDenied
 	}
 	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
 	if err != nil {
@@ -60,11 +81,23 @@ func (s *ThreadService) CompleteTraceForIngestion(ctx context.Context, threadID,
 	}); err != nil {
 		return fmt.Errorf("persist OTEL completion: %w", err)
 	}
+	scopedKey := scopedCorrelationKey(teamID, isDefault, traceID)
+	if s.otelTrace != nil {
+		if _, isPGCorr := s.otelTrace.correlations.(*postgres.LiveOTelTraceRepository); isPGCorr {
+			if completer, ok := s.repo.(repoOTelThreadAndTraceCompleter); ok {
+				if err := completer.CompleteOTelThreadAndTrace(ctx, threadID, companyID, scopedKey, 24*time.Hour, endedAt); err != nil {
+					return err
+				}
+				s.cacheManager.ClearThreadCache(threadID)
+				return nil
+			}
+		}
+	}
 	if err := s.repo.UpdateThreadStatus(ctx, threadID, ThreadStatusCompleted, endedAt); err != nil {
 		return err
 	}
 	if s.otelTrace != nil {
-		if err := s.otelTrace.correlations.MarkTraceCompleted(ctx, companyID, scopedCorrelationKey(teamID, isDefault, traceID)); err != nil {
+		if err := s.otelTrace.correlations.MarkTraceCompleted(ctx, companyID, scopedKey); err != nil {
 			return err
 		}
 	}

@@ -8,12 +8,35 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/teams"
+
+	"github.com/jackc/pgx/v5"
 )
 
+type verifiedSessionCtxKey struct{}
+
+type verifiedSessionEntry struct {
+	tokenHash string
+	claims    *TokenClaims
+}
+
+func withVerifiedBrowserSession(ctx context.Context, token string, claims *TokenClaims) context.Context {
+	if ctx == nil || token == "" || claims == nil {
+		return ctx
+	}
+	cp := *claims
+	if claims.Roles != nil {
+		cp.Roles = append([]string(nil), claims.Roles...)
+	}
+	return context.WithValue(ctx, verifiedSessionCtxKey{}, verifiedSessionEntry{
+		tokenHash: browserHash(token),
+		claims:    &cp,
+	})
+}
+
 // Authenticate resolves current roles and source-key state on every request, so revocation is immediate.
+// Within a single HTTP request already authenticated by BrowserService.Wrap, reuses the verified claims.
 func (s *BrowserService) Authenticate(ctx context.Context, token string) (*TokenClaims, error) {
 	if !strings.HasPrefix(token, sessionPrefix) || len(token) != len(sessionPrefix)+43 {
 		return nil, ErrBrowserAuth
@@ -21,62 +44,131 @@ func (s *BrowserService) Authenticate(ctx context.Context, token string) (*Token
 	if _, err := s.registry.Snapshot(); err != nil {
 		return nil, ErrBrowserAuth
 	}
-	var id, kind string
-	var expiry time.Time
-	err := s.pool.QueryRow(ctx, `SELECT b.principal_id,b.principal_type,b.expires_at FROM threadify_browser_sessions b
- WHERE b.token_hash=$1 AND b.company_id=$2 AND b.installation_id=$3 AND b.revoked_at IS NULL AND b.expires_at>$4 AND b.auth_generation=$5
- AND (b.source_key_id IS NULL OR EXISTS(SELECT 1 FROM api_keys k WHERE k.id=b.source_key_id AND k.company_id=b.company_id AND k.is_active AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>($4::timestamptz AT TIME ZONE current_setting('TimeZone')))))`, browserHash(token), s.registry.CompanyID(), s.registry.InstallationID(), s.now().UTC(), s.signed("generation", "v1")).Scan(&id, &kind, &expiry)
-	if err != nil {
-		return nil, ErrBrowserAuth
+	tokHash := browserHash(token)
+	if ctx != nil {
+		if cached, ok := ctx.Value(verifiedSessionCtxKey{}).(verifiedSessionEntry); ok && cached.tokenHash == tokHash && cached.claims != nil {
+			cp := *cached.claims
+			if cached.claims.Roles != nil {
+				cp.Roles = append([]string(nil), cached.claims.Roles...)
+			}
+			return &cp, nil
+		}
 	}
-	return s.principalClaims(ctx, id, kind, expiry)
-}
 
-// principalClaims resolves the current local user status and roles for every session request.
-func (s *BrowserService) principalClaims(ctx context.Context, id, kind string, expiry time.Time) (*TokenClaims, error) {
-	var err error
-	claims := &TokenClaims{UserID: id, Sub: id, CompanyID: s.registry.CompanyID(), ExpiresAt: expiry, PrincipalType: kind}
-	if kind == "user" {
-		err = s.pool.QueryRow(ctx, `
-			SELECT u.email, u.email_verified, tm.id, tm.is_default
-			  FROM users u
+	companyID := s.registry.CompanyID()
+	now := s.now().UTC()
+	var (
+		id, kind      string
+		expiry        time.Time
+		email         string
+		fullName      string
+		emailVerified bool
+		onboardDone   bool
+		firstInstDone bool
+		teamID        string
+		teamName      string
+		teamSlug      string
+		isDefaultTeam bool
+		roles         []string
+	)
+	err := s.pool.QueryRow(ctx, `
+		WITH sess AS (
+			SELECT b.principal_id, b.principal_type, b.expires_at
+			  FROM threadify_browser_sessions b
+			 WHERE b.token_hash = $1
+			   AND b.company_id = $2
+			   AND b.installation_id = $3
+			   AND b.revoked_at IS NULL
+			   AND b.expires_at > $4
+			   AND b.auth_generation = $5
+			   AND (
+			       b.source_key_id IS NULL
+			       OR EXISTS (
+			           SELECT 1 FROM api_keys k
+			            WHERE k.id = b.source_key_id
+			              AND k.company_id = b.company_id
+			              AND k.is_active
+			              AND k.revoked_at IS NULL
+			              AND (k.expires_at IS NULL OR k.expires_at > ($4::timestamptz AT TIME ZONE current_setting('TimeZone')))
+			       )
+			   )
+		),
+		principal AS (
+			SELECT s.principal_id,
+			       s.principal_type,
+			       s.expires_at,
+			       u.email,
+			       COALESCE(u.full_name, '') AS full_name,
+			       u.email_verified,
+			       COALESCE(u.onboarding_completed, false) AS onboarding_completed,
+			       COALESCE(u.first_instrumentation_done, false) AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM sess s
+			  JOIN users u ON s.principal_type = 'user' AND u.id = s.principal_id AND u.company_id = $2 AND u.status = 'active'
 			  JOIN teams tm ON tm.id = u.team_id AND tm.deleted_at IS NULL
-			 WHERE u.id = $1 AND u.company_id = $2 AND u.status = 'active'`,
-			id, claims.CompanyID,
-		).Scan(&claims.Email, &claims.EmailVerified, &claims.TeamID, &claims.IsDefaultTeam)
-	} else {
-		var active bool
-		err = s.pool.QueryRow(ctx, `
-			SELECT sa.is_active, tm.id, tm.is_default
-			  FROM service_accounts sa
+			UNION ALL
+			SELECT s.principal_id,
+			       s.principal_type,
+			       s.expires_at,
+			       ''::varchar AS email,
+			       sa.name AS full_name,
+			       false AS email_verified,
+			       true AS onboarding_completed,
+			       true AS first_instrumentation_done,
+			       tm.id AS team_id,
+			       tm.name AS team_name,
+			       tm.slug AS team_slug,
+			       tm.is_default
+			  FROM sess s
+			  JOIN service_accounts sa ON s.principal_type <> 'user' AND sa.id = s.principal_id AND sa.company_id = $2 AND sa.is_active
 			  JOIN teams tm ON tm.id = sa.team_id AND tm.deleted_at IS NULL
-			 WHERE sa.id = $1 AND sa.company_id = $2`,
-			id, claims.CompanyID,
-		).Scan(&active, &claims.TeamID, &claims.IsDefaultTeam)
-		if !active {
-			return nil, ErrBrowserAuth
-		}
-	}
-	if err != nil {
+		)
+		SELECT p.principal_id,
+		       p.principal_type,
+		       p.expires_at,
+		       p.email,
+		       p.full_name,
+		       p.email_verified,
+		       p.onboarding_completed,
+		       p.first_instrumentation_done,
+		       p.team_id,
+		       p.team_name,
+		       p.team_slug,
+		       p.is_default,
+		       ARRAY(
+		           SELECT r.role_name
+		             FROM user_roles r
+		            WHERE r.principal_id = p.principal_id
+		              AND r.principal_type = p.principal_type
+		       )
+		  FROM principal p`,
+		tokHash, companyID, s.registry.InstallationID(), now, s.signed("generation", "v1"),
+	).Scan(&id, &kind, &expiry, &email, &fullName, &emailVerified, &onboardDone, &firstInstDone, &teamID, &teamName, &teamSlug, &isDefaultTeam, &roles)
+	if err != nil || len(roles) == 0 {
 		return nil, ErrBrowserAuth
 	}
-	rows, err := s.pool.Query(ctx, `SELECT role_name FROM user_roles WHERE principal_id=$1 AND principal_type=$2`, id, kind)
-	if err != nil {
-		return nil, ErrBrowserAuth
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var role string
-		if rows.Scan(&role) != nil {
-			return nil, ErrBrowserAuth
-		}
-		claims.Roles = append(claims.Roles, role)
-	}
-	if rows.Err() != nil || len(claims.Roles) == 0 {
-		return nil, ErrBrowserAuth
-	}
-	claims.SeesAllTeams = SeesAllTeams(claims.Roles)
-	return claims, nil
+	return &TokenClaims{
+		UserID:                   id,
+		Sub:                      id,
+		CompanyID:                companyID,
+		Email:                    email,
+		FullName:                 fullName,
+		EmailVerified:            emailVerified,
+		OnboardingCompleted:      onboardDone,
+		FirstInstrumentationDone: firstInstDone,
+		Roles:                    roles,
+		ExpiresAt:                expiry,
+		PrincipalType:            kind,
+		TeamID:                   teamID,
+		TeamName:                 teamName,
+		TeamSlug:                 teamSlug,
+		IsDefaultTeam:            isDefaultTeam,
+		SeesAllTeams:             SeesAllTeams(roles),
+		ProfileLoaded:            true,
+	}, nil
 }
 
 // PrincipalTeam returns a user or service account's active team ID and default flag
@@ -113,6 +205,55 @@ func (s *BrowserService) ExchangeKey(ctx context.Context, key string) (string, t
 	if _, err := s.registry.Snapshot(); err != nil {
 		return "", time.Time{}, ErrBrowserAuth
 	}
+	if !s.registry.IsLicenseKey(key) {
+		token := sessionPrefix + randomBrowserToken()
+		now := s.now().UTC()
+		expiry := now.Add(8 * time.Hour)
+		var inserted bool
+		err := s.pool.QueryRow(ctx, `
+			WITH valid_key AS (
+				SELECT k.id AS source_key_id,
+				       COALESCE(k.service_account_id, k.user_id) AS principal_id,
+				       CASE WHEN k.service_account_id IS NOT NULL THEN 'service_account' ELSE 'user' END AS principal_type
+				  FROM api_keys k
+				 WHERE k.key_hash = $1
+				   AND k.company_id = $2
+				   AND k.is_active
+				   AND k.revoked_at IS NULL
+				   AND (k.expires_at IS NULL OR k.expires_at > ($3::timestamptz AT TIME ZONE current_setting('TimeZone')))
+				   AND (
+				       (k.service_account_id IS NOT NULL AND EXISTS (
+				           SELECT 1 FROM service_accounts sa WHERE sa.id = k.service_account_id AND sa.company_id = $2 AND sa.is_active
+				       ) AND EXISTS (
+				           SELECT 1 FROM user_roles r WHERE r.principal_id = k.service_account_id AND r.principal_type = 'service_account'
+				       ))
+				       OR
+				       (k.service_account_id IS NULL AND k.user_id IS NOT NULL AND EXISTS (
+				           SELECT 1 FROM users u WHERE u.id = k.user_id AND u.company_id = $2 AND u.status = 'active'
+				       ) AND EXISTS (
+				           SELECT 1 FROM user_roles r WHERE r.principal_id = k.user_id AND r.principal_type = 'user'
+				       ))
+				   )
+				 FOR SHARE
+			),
+			ins AS (
+				INSERT INTO threadify_browser_sessions(
+					token_hash,company_id,installation_id,principal_id,principal_type,source,source_key_id,expires_at,logout_ciphertext,logout_expires_at,auth_generation
+				)
+				SELECT $4::text, $2::text, $5::text, vk.principal_id, vk.principal_type, 'api_key_exchange', vk.source_key_id, $6::timestamptz, '', NULL, $7::text
+				  FROM valid_key vk
+				RETURNING token_hash
+			)
+			SELECT EXISTS(SELECT 1 FROM ins)`,
+			browserHash(key), s.registry.CompanyID(), now,
+			browserHash(token), s.registry.InstallationID(), expiry, s.signed("generation", "v1"),
+		).Scan(&inserted)
+		if err != nil || !inserted {
+			return "", time.Time{}, ErrBrowserAuth
+		}
+		return token, expiry, nil
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", time.Time{}, err
@@ -121,38 +262,11 @@ func (s *BrowserService) ExchangeKey(ctx context.Context, key string) (string, t
 	if err = s.lockUsers(ctx, tx); err != nil {
 		return "", time.Time{}, err
 	}
-	var id, kind, keyID, source string
-	if s.registry.IsLicenseKey(key) {
-		id, err = s.resolveUser(ctx, tx, s.registry.OwnerEmail(), "", true)
-		kind = "user"
-		source = "license_exchange"
-	} else {
-		err = tx.QueryRow(ctx, `SELECT k.id,COALESCE(k.service_account_id,k.user_id),CASE WHEN k.service_account_id IS NOT NULL THEN 'service_account' ELSE 'user' END FROM api_keys k WHERE k.key_hash=$1 AND k.company_id=$2 AND k.is_active AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>($3::timestamptz AT TIME ZONE current_setting('TimeZone'))) FOR SHARE`, browserHash(key), s.registry.CompanyID(), s.now().UTC()).Scan(&keyID, &id, &kind)
-		source = "api_key_exchange"
-		if err == nil && kind == "service_account" {
-			var active bool
-			err = tx.QueryRow(ctx, `SELECT is_active FROM service_accounts WHERE id=$1 AND company_id=$2`, id, s.registry.CompanyID()).Scan(&active)
-			if !active {
-				err = ErrBrowserAuth
-			}
-		}
-	}
+	id, err := s.resolveUser(ctx, tx, s.registry.OwnerEmail(), "", true)
 	if err != nil {
 		return "", time.Time{}, ErrBrowserAuth
 	}
-	if kind == "user" {
-		var active bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND company_id=$2 AND status='active')`, id, s.registry.CompanyID()).Scan(&active)
-		if err != nil || !active {
-			return "", time.Time{}, ErrBrowserAuth
-		}
-	}
-	var member bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles WHERE principal_id=$1 AND principal_type=$2)`, id, kind).Scan(&member)
-	if err != nil || !member {
-		return "", time.Time{}, ErrBrowserAuth
-	}
-	token, expiry, err := s.issueSession(ctx, tx, id, kind, source, keyID, "", nil)
+	token, expiry, err := s.issueSession(ctx, tx, id, "user", "license_exchange", "", "", nil)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -313,27 +427,57 @@ func (s *BrowserService) PollLogin(ctx context.Context, id, poll string) (tokenR
 		return "", time.Time{}, err
 	}
 	// A known provider identity still needs current membership; email alone never restores a removed role.
-	var member bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users u JOIN user_roles r ON r.principal_id=u.id AND r.principal_type='user' WHERE u.id=$1 AND u.company_id=$2 AND u.status='active')`, userID, s.registry.CompanyID()).Scan(&member)
+	token := sessionPrefix + randomBrowserToken()
+	now := s.now().UTC()
+	sessionExpiry := now.Add(8 * time.Hour)
+	encryptedLogout := ""
+	if a.LogoutToken != "" {
+		stage = "session"
+		encryptedLogout, err = s.encrypt(a.LogoutToken)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	var issued bool
+	err = tx.QueryRow(ctx, `
+		WITH member_ok AS (
+			SELECT u.id
+			  FROM users u
+			 WHERE u.id = $1
+			   AND u.company_id = $2
+			   AND u.status = 'active'
+			   AND EXISTS (SELECT 1 FROM user_roles r WHERE r.principal_id = u.id AND r.principal_type = 'user')
+		),
+		ins_sess AS (
+			INSERT INTO threadify_browser_sessions(
+				token_hash,company_id,installation_id,principal_id,principal_type,source,source_key_id,expires_at,logout_ciphertext,logout_expires_at,auth_generation
+			)
+			SELECT $3::text, $2::text, $4::text, m.id, 'user', 'managed_login', NULL, $5::timestamptz, $6::text, $7::timestamptz, $8::text
+			  FROM member_ok m
+			RETURNING principal_id
+		),
+		upd_login AS (
+			UPDATE threadify_browser_logins
+			   SET consumed_at = $9::timestamptz, verifier_ciphertext = ''
+			 WHERE id = $10::text AND EXISTS (SELECT 1 FROM ins_sess)
+		),
+		upd_user AS (
+			UPDATE users
+			   SET last_login_at = ($9::timestamptz AT TIME ZONE 'UTC'), email_verified = true
+			 WHERE id = $1::text AND EXISTS (SELECT 1 FROM ins_sess)
+		)
+		SELECT EXISTS(SELECT 1 FROM ins_sess)`,
+		userID, s.registry.CompanyID(), browserHash(token), s.registry.InstallationID(),
+		sessionExpiry, encryptedLogout, &a.LogoutExpiresAt, s.signed("generation", "v1"), now, id,
+	).Scan(&issued)
 	if err != nil {
+		stage = "session"
 		return "", time.Time{}, err
 	}
-	if !member {
+	if !issued {
 		return "", time.Time{}, ErrBrowserAuth
 	}
 	stage = "session"
-	token, sessionExpiry, err := s.issueSession(ctx, tx, userID, "user", "managed_login", "", a.LogoutToken, &a.LogoutExpiresAt)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	_, err = tx.Exec(ctx, `UPDATE threadify_browser_logins SET consumed_at=$2,verifier_ciphertext='' WHERE id=$1`, id, s.now().UTC())
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	_, err = tx.Exec(ctx, `UPDATE users SET last_login_at=$2,email_verified=true WHERE id=$1`, userID, s.now().UTC())
-	if err != nil {
-		return "", time.Time{}, err
-	}
 	if err = tx.Commit(ctx); err != nil {
 		return "", time.Time{}, err
 	}

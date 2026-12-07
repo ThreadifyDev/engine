@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
@@ -23,7 +25,7 @@ type stubServiceAccountRepo struct {
 	list    []*mgmtdomain.ServiceAccount
 }
 
-func (r *stubServiceAccountRepo) Create(_ context.Context, sa *mgmtdomain.ServiceAccount) error {
+func (r *stubServiceAccountRepo) CreateWithRole(_ context.Context, sa *mgmtdomain.ServiceAccount, _, _ string) error {
 	cp := *sa
 	r.created = &cp
 	return nil
@@ -48,13 +50,65 @@ func (r *stubServiceAccountRepo) FindByCompanyID(_ context.Context, _ string) ([
 	return r.list, nil
 }
 
-func (r *stubServiceAccountRepo) Update(_ context.Context, sa *mgmtdomain.ServiceAccount) error {
-	cp := *sa
-	r.updated = &cp
-	return nil
+func (r *stubServiceAccountRepo) FindByCompanyAndTeamID(_ context.Context, _, teamID string) ([]*mgmtdomain.ServiceAccount, error) {
+	var out []*mgmtdomain.ServiceAccount
+	for _, sa := range r.list {
+		if sa != nil && sa.TeamID == teamID {
+			out = append(out, sa)
+		}
+	}
+	return out, nil
 }
 
-func (r *stubServiceAccountRepo) Delete(_ context.Context, id string) error {
+func (r *stubServiceAccountRepo) UpdateScoped(
+	ctx context.Context,
+	id, companyID, name string,
+	description *string,
+	isActive bool,
+	requestedTeamID string,
+	updatedAt time.Time,
+	restricted bool,
+	callerTeam string,
+) (*mgmtdomain.ServiceAccount, error) {
+	sa, err := r.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if sa.CompanyID != companyID {
+		return nil, ErrUnauthorized
+	}
+	if restricted && (callerTeam == "" || sa.TeamID == "" || sa.TeamID != callerTeam) {
+		return nil, ErrForbidden
+	}
+	if name == "" {
+		return nil, ErrServiceAccountNameRequired
+	}
+	if tid := strings.TrimSpace(requestedTeamID); tid != "" {
+		if restricted && (callerTeam == "" || tid != callerTeam) {
+			return nil, ErrForbidden
+		}
+		sa.TeamID = tid
+	}
+	sa.Name = name
+	sa.Description = description
+	sa.IsActive = isActive
+	sa.UpdatedAt = updatedAt
+	cp := *sa
+	r.updated = &cp
+	return sa, nil
+}
+
+func (r *stubServiceAccountRepo) DeleteScoped(ctx context.Context, id, companyID string, restricted bool, callerTeam string) error {
+	sa, err := r.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if sa.CompanyID != companyID {
+		return ErrUnauthorized
+	}
+	if restricted && (callerTeam == "" || sa.TeamID == "" || sa.TeamID != callerTeam) {
+		return ErrForbidden
+	}
 	r.deleted = id
 	return nil
 }
@@ -63,40 +117,86 @@ type stubUserRoleRepo struct {
 	mgmtdomain.UserRoleRepository
 }
 
-func (r *stubUserRoleRepo) AssignRoleToServiceAccount(_ context.Context, _, _, _ string) error {
-	return nil
-}
-
 type stubAPIKeyRepo struct {
 	mgmtdomain.APIKeyRepository
-	created *mgmtdomain.APIKey
-	byID    map[string]*mgmtdomain.APIKey
-	list    []*mgmtdomain.APIKey
-	revoked string
+	created   *mgmtdomain.APIKey
+	createdSA *mgmtdomain.ServiceAccount
+	byID      map[string]*mgmtdomain.APIKey
+	list      []*mgmtdomain.APIKey
+	saByID    map[string]*mgmtdomain.ServiceAccount
+	revoked   string
 }
 
-func (r *stubAPIKeyRepo) Create(_ context.Context, k *mgmtdomain.APIKey) error {
+func (r *stubAPIKeyRepo) CreateForExistingServiceAccount(_ context.Context, k *mgmtdomain.APIKey, restricted bool, callerTeam string) error {
+	if k.ServiceAccountID == nil {
+		return ErrServiceAccountNotFound
+	}
+	sa := r.saByID[*k.ServiceAccountID]
+	if sa == nil {
+		return ErrServiceAccountNotFound
+	}
+	if sa.CompanyID != k.CompanyID {
+		return ErrUnauthorizedCompany
+	}
+	if restricted && (callerTeam == "" || sa.TeamID == "" || sa.TeamID != callerTeam) {
+		return ErrForbidden
+	}
 	cp := *k
 	r.created = &cp
 	return nil
 }
 
-func (r *stubAPIKeyRepo) FindByID(_ context.Context, id string) (*mgmtdomain.APIKey, error) {
-	if r.byID != nil {
-		if k, ok := r.byID[id]; ok {
-			cp := *k
-			return &cp, nil
-		}
-	}
-	return nil, nil
+func (r *stubAPIKeyRepo) CreateWithNewServiceAccountAndRole(_ context.Context, sa *mgmtdomain.ServiceAccount, _, _ string, k *mgmtdomain.APIKey) error {
+	cpSA := *sa
+	r.createdSA = &cpSA
+	cp := *k
+	r.created = &cp
+	return nil
 }
 
 func (r *stubAPIKeyRepo) FindByCompanyID(_ context.Context, _ string) ([]*mgmtdomain.APIKey, error) {
 	return r.list, nil
 }
 
-func (r *stubAPIKeyRepo) Revoke(_ context.Context, id string) error {
-	r.revoked = id
+func (r *stubAPIKeyRepo) FindByCompanyAndTeamScope(_ context.Context, _, teamID, userID string) ([]*mgmtdomain.APIKey, error) {
+	var out []*mgmtdomain.APIKey
+	for _, k := range r.list {
+		if k == nil {
+			continue
+		}
+		if k.ServiceAccountID != nil && *k.ServiceAccountID != "" {
+			if sa := r.saByID[*k.ServiceAccountID]; sa != nil && sa.TeamID == teamID {
+				out = append(out, k)
+			}
+		} else if userID != "" && k.UserID != nil && *k.UserID == userID {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+func (r *stubAPIKeyRepo) RevokeScoped(_ context.Context, keyID, companyID string, restricted bool, callerTeam, callerUserID string) error {
+	k := r.byID[keyID]
+	if k == nil {
+		return ErrApiKeyNotFound
+	}
+	if k.CompanyID != companyID {
+		return ErrUnauthorized
+	}
+	if restricted {
+		if callerTeam == "" {
+			return ErrForbidden
+		}
+		if k.ServiceAccountID != nil && *k.ServiceAccountID != "" {
+			sa := r.saByID[*k.ServiceAccountID]
+			if sa == nil || sa.CompanyID != companyID || sa.TeamID != callerTeam {
+				return ErrForbidden
+			}
+		} else if callerUserID == "" || k.UserID == nil || *k.UserID != callerUserID {
+			return ErrForbidden
+		}
+	}
+	r.revoked = keyID
 	return nil
 }
 
@@ -106,17 +206,15 @@ type stubProfileTypeRepo struct {
 	archived string
 }
 
-func (r *stubProfileTypeRepo) GetProfileTypeByType(_ context.Context, _, _ string) (*domain.EntityProfileType, error) {
+func (r *stubProfileTypeRepo) ArchiveProfileTypeBySlug(ctx context.Context, _, _ string) (bool, error) {
 	if r.existing == nil {
-		return nil, serror.ErrEntityProfileTypeNotFound
+		return false, serror.ErrEntityProfileTypeNotFound
 	}
-	cp := *r.existing
-	return &cp, nil
-}
-
-func (r *stubProfileTypeRepo) ArchiveProfileType(_ context.Context, _, id string) error {
-	r.archived = id
-	return nil
+	if err := requireTeamAccess(ctx, r.existing.TeamID); err != nil {
+		return false, nil
+	}
+	r.archived = r.existing.ID
+	return true, nil
 }
 
 func adminCtx(teamID string) context.Context {
@@ -249,7 +347,7 @@ func TestServiceAccountNonAdminTeamEnforcement(t *testing.T) {
 }
 
 func TestAPIKeyAutoCreatedServiceAccountUsesTeamID(t *testing.T) {
-	keys := &expiryKeyRepository{}
+	keys := &stubAPIKeyRepo{}
 	saRepo := &stubServiceAccountRepo{}
 	svc := NewAPIKeyService(keys, saRepo, &stubUserRoleRepo{}, nil, zap.NewNop())
 
@@ -262,20 +360,20 @@ func TestAPIKeyAutoCreatedServiceAccountUsesTeamID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create api key explicit team: %v", err)
 	}
-	if saRepo.created == nil || saRepo.created.TeamID != "team-req" {
-		t.Fatalf("expected auto-SA team-req, got %+v", saRepo.created)
+	if keys.createdSA == nil || keys.createdSA.TeamID != "team-req" {
+		t.Fatalf("expected auto-SA team-req, got %+v", keys.createdSA)
 	}
 
 	// Fallback to CtxTeamID from context.
-	saRepo.created = nil
+	keys.createdSA = nil
 	_, err = svc.CreateAPIKey(ctxAdmin, "u-1", "co-1", &mgmtdomain.CreateAPIKeyCmd{
 		Name: "auto-ctx",
 	})
 	if err != nil {
 		t.Fatalf("create api key ctx team: %v", err)
 	}
-	if saRepo.created == nil || saRepo.created.TeamID != "team-ctx" {
-		t.Fatalf("expected auto-SA team-ctx, got %+v", saRepo.created)
+	if keys.createdSA == nil || keys.createdSA.TeamID != "team-ctx" {
+		t.Fatalf("expected auto-SA team-ctx, got %+v", keys.createdSA)
 	}
 }
 
@@ -290,8 +388,9 @@ func TestAPIKeyNonAdminTeamEnforcement(t *testing.T) {
 	keyPersonalOther := &mgmtdomain.APIKey{ID: "k-u", CompanyID: "co-1", UserID: &otherUID, Name: "Other User Key"}
 
 	keyRepo := &stubAPIKeyRepo{
-		byID: map[string]*mgmtdomain.APIKey{"k-a": keyA, "k-b": keyB, "k-u": keyPersonalOther},
-		list: []*mgmtdomain.APIKey{keyA, keyB, keyPersonalOther},
+		byID:   map[string]*mgmtdomain.APIKey{"k-a": keyA, "k-b": keyB, "k-u": keyPersonalOther},
+		list:   []*mgmtdomain.APIKey{keyA, keyB, keyPersonalOther},
+		saByID: map[string]*mgmtdomain.ServiceAccount{"sa-a": saA, "sa-b": saB},
 	}
 	saRepo := &stubServiceAccountRepo{
 		byID: map[string]*mgmtdomain.ServiceAccount{"sa-a": saA, "sa-b": saB},

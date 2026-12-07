@@ -242,13 +242,41 @@ func (r *stubSettingsSARepo) FindByCompanyID(_ context.Context, _ string) ([]*mg
 	return r.accounts, nil
 }
 
+func (r *stubSettingsSARepo) FindByCompanyAndTeamID(_ context.Context, _, teamID string) ([]*mgmtdomain.ServiceAccount, error) {
+	var out []*mgmtdomain.ServiceAccount
+	for _, sa := range r.accounts {
+		if sa != nil && sa.TeamID == teamID {
+			out = append(out, sa)
+		}
+	}
+	return out, nil
+}
+
 type stubSettingsAPIKeyRepo struct {
 	mgmtdomain.APIKeyRepository
-	keys []*mgmtdomain.APIKey
+	keys   []*mgmtdomain.APIKey
+	saByID map[string]*mgmtdomain.ServiceAccount
 }
 
 func (r *stubSettingsAPIKeyRepo) FindByCompanyID(_ context.Context, _ string) ([]*mgmtdomain.APIKey, error) {
 	return r.keys, nil
+}
+
+func (r *stubSettingsAPIKeyRepo) FindByCompanyAndTeamScope(_ context.Context, _, teamID, userID string) ([]*mgmtdomain.APIKey, error) {
+	var out []*mgmtdomain.APIKey
+	for _, k := range r.keys {
+		if k == nil {
+			continue
+		}
+		if k.ServiceAccountID != nil && *k.ServiceAccountID != "" {
+			if sa := r.saByID[*k.ServiceAccountID]; sa != nil && sa.TeamID == teamID {
+				out = append(out, k)
+			}
+		} else if userID != "" && k.UserID != nil && *k.UserID == userID {
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 func TestSettingsReadsTeamScopingForServiceAccountsAndAPIKeys(t *testing.T) {
@@ -282,6 +310,10 @@ func TestSettingsReadsTeamScopingForServiceAccountsAndAPIKeys(t *testing.T) {
 			{ID: "k-b", CompanyID: "co-1", ServiceAccountID: &saB, Name: "Key B"},
 			{ID: "k-ua", CompanyID: "co-1", UserID: &userA, Name: "User A Key"},
 			{ID: "k-ub", CompanyID: "co-1", UserID: &userB, Name: "User B Key"},
+		},
+		saByID: map[string]*mgmtdomain.ServiceAccount{
+			saA: saRepo.accounts[0],
+			saB: saRepo.accounts[1],
 		},
 	}
 

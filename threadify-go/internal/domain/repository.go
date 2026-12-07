@@ -12,33 +12,24 @@ var ErrThreadTerminal = errors.New("thread already terminal")
 //go:generate mockgen -package=enginemocks -destination=../service/mocks/engine/repository_mocks.go -source=repository.go
 
 type ContractRepository interface {
-	Create(ctx context.Context, contract *Contract) error
 	CreateContractWithVersion(ctx context.Context, contract *Contract, version *ContractVersion) error
-
-	// Update applies the fields in params and returns the updated contract.
-	Update(ctx context.Context, params UpdateContractParams) (*Contract, error)
+	UpdateAndCreateVersion(ctx context.Context, params UpdateContractParams, v *ContractVersion, replacePrevLive bool) (*Contract, error)
 
 	// GetByID is the canonical single-contract lookup by primary key.
 	GetByID(ctx context.Context, contractID string) (*Contract, error)
 	GetByIDAndCompany(ctx context.Context, contractID, companyID string) (*Contract, error)
-
-	GetByName(ctx context.Context, name string) (*Contract, error)
-	// GetByNameSummary returns a contract with only basic fields populated (ID, Name, OwnerID).
-	GetByNameSummary(ctx context.Context, name string) (*Contract, error)
 	GetByNameAndCompany(ctx context.Context, name, companyID string) (*Contract, error)
 
+	GetContractAndVersionByID(ctx context.Context, contractID string, version int) (*Contract, *ContractVersion, error)
+	GetContractAndVersionByName(ctx context.Context, name, companyID string, version int) (*Contract, *ContractVersion, error)
+	GetContractsAndVersionsBatch(ctx context.Context, companyID string, names []string, versions []int) (map[string]ContractWithSelectedVersion, map[string]*Contract, error)
+	ListForFlowGraph(ctx context.Context, companyID, contractFilter string, includeDrafts bool, limit int) ([]ContractWithSelectedVersion, error)
+
 	GetAllByCompany(ctx context.Context, companyID string, opts ContractListOptions) (ContractListResult, error)
+	GetVersionsPage(ctx context.Context, contractID string, limit, offset int) ([]*ContractVersion, int, error)
 
-	CountByCompany(ctx context.Context, companyID string) (int, error)
-
-	SoftDelete(ctx context.Context, contractID string) error
-
-	CreateVersion(ctx context.Context, v *ContractVersion) error
-	GetVersion(ctx context.Context, contractID string, version int) (*ContractVersion, error)
-	GetLatestVersion(ctx context.Context, contractID string) (*ContractVersion, error)
-	GetAllVersions(ctx context.Context, contractID string) ([]*ContractVersion, error)
-
-	SoftDeleteVersion(ctx context.Context, contractID string, version int) error
+	SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error)
+	SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error)
 }
 
 type AuthRepository interface {
@@ -54,14 +45,11 @@ type ThreadRepository interface {
 	Save(ctx context.Context, thread *Thread) error
 	Delete(ctx context.Context, threadID string) error
 	Exists(ctx context.Context, threadID string) (bool, error)
-	GetByOwner(ctx context.Context, ownerID string) ([]string, error)
-	ExtendTTL(ctx context.Context, threadID string) error
 	AddRefs(ctx context.Context, threadID string, refs map[string]string) error
 
 	Get(ctx context.Context, threadID string, opts ...ThreadReadOptions) (*Thread, error)
 
 	GetStepStatus(ctx context.Context, query StepStatusQuery, opts ...ThreadReadOptions) (string, error)
-	GetCompletedStepsCount(ctx context.Context, threadID string, opts ...ThreadReadOptions) (int64, error)
 	GetCompletedSteps(ctx context.Context, threadID string, opts ...ThreadReadOptions) ([]string, error)
 
 	UpdateThreadStatus(ctx context.Context, threadID string, status string, timestamp time.Time) error
@@ -69,7 +57,6 @@ type ThreadRepository interface {
 
 type AccessRepository interface {
 	GrantOrUpdateAccess(ctx context.Context, params GrantAccessParams) (*UserAccess, error)
-	RevokeAccess(ctx context.Context, threadID, userID string) error
 	GetUserAccess(ctx context.Context, threadID, userID string, opts ...AccessReadOptions) (*UserAccess, error)
 	GetAllAccess(ctx context.Context, threadID string, opts ...AccessReadOptions) (map[string]*UserAccess, error)
 }
@@ -78,9 +65,10 @@ type AccessRepository interface {
 // required by ThreadAccessService and GraphQL resolvers.
 type LiveAccessRepository interface {
 	AccessRepository
+	GetUserAccessBatch(ctx context.Context, threadIDs []string, userID string) (map[string]*UserAccess, error)
 	GetUserIDsByRuntimeRoles(ctx context.Context, threadID string, runtimeRoles []string) ([]string, error)
-	PopulateRoleSetsFromPostgres(ctx context.Context, threadID string, runtimeRoles []string) ([]string, error)
 	GetUsersByPermissions(ctx context.Context, threadID string, requiredPermissions []string) ([]UserPermissionInfo, error)
+	GetUsersByPermissionsBatch(ctx context.Context, threadIDs []string, requiredPermissions []string) (map[string][]UserPermissionInfo, error)
 	CheckUserReadPermission(ctx context.Context, threadID, userID string) (*PermissionCheckResult, error)
 }
 
@@ -122,15 +110,16 @@ type ActivityRepository interface {
 // OpenTelemetry trace and a Threadify thread across engine replicas.
 type OTelTraceCorrelationRepository interface {
 	GetThreadID(ctx context.Context, companyID, traceID string) (string, error)
-	SetThreadIDIfAbsent(ctx context.Context, companyID, traceID, threadID string) (bool, error)
-	IsTraceCompleted(ctx context.Context, companyID, traceID string) (bool, error)
+	GetTraceCorrelation(ctx context.Context, companyID, traceID string) (string, bool, error)
+	GetTraceCorrelationsBatch(ctx context.Context, companyIDs, traceIDs []string) (map[[2]string]OTelCorrelationState, error)
+	BindOrGetThreadID(ctx context.Context, companyID, traceID, threadID string) (string, error)
 	MarkTraceCompleted(ctx context.Context, companyID, traceID string) error
 	AcquireCreationLock(ctx context.Context, companyID, traceID, token string) (bool, error)
 	ReleaseCreationLock(ctx context.Context, companyID, traceID, token string) error
-	GetSpanState(ctx context.Context, companyID, traceID, spanID string) (string, error)
-	ClaimSpan(ctx context.Context, companyID, traceID, spanID, token string) (bool, error)
-	CompleteSpan(ctx context.Context, companyID, traceID, spanID, token string) error
-	ReleaseSpan(ctx context.Context, companyID, traceID, spanID, token string) error
+	ClaimSpanWithTraceCheck(ctx context.Context, companyID, traceID, spanID, token string) (alreadyDone bool, claimed bool, traceCompleted bool, err error)
+	ClaimSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) ([]OTelSpanClaimOutcome, error)
+	CompleteSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) error
+	ReleaseSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) error
 }
 
 // NATSClient provides a minimal interface for consuming messages from NATS subjects.

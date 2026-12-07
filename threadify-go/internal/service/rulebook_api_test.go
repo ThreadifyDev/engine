@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,13 +37,6 @@ func newMemoryRulebookStore() *memoryRulebookStore {
 
 func (m *memoryRulebookStore) key(companyID, name string) string { return companyID + "\x00" + name }
 
-func (m *memoryRulebookStore) Create(_ context.Context, c *domain.Contract) error {
-	cp := *c
-	m.contracts[c.ID] = &cp
-	m.byName[m.key(c.CompanyID, c.Name)] = &cp
-	return nil
-}
-
 func (m *memoryRulebookStore) CreateContractWithVersion(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
 	if _, exists := m.byName[m.key(c.CompanyID, c.Name)]; exists {
 		return shderrors.ErrContractAlreadyExists
@@ -57,13 +52,18 @@ func (m *memoryRulebookStore) CreateContractWithVersion(_ context.Context, c *do
 	return nil
 }
 
-func (m *memoryRulebookStore) Update(_ context.Context, p domain.UpdateContractParams) (*domain.Contract, error) {
+func (m *memoryRulebookStore) UpdateAndCreateVersion(_ context.Context, p domain.UpdateContractParams, v *domain.ContractVersion, replacePrevLive bool) (*domain.Contract, error) {
 	c, ok := m.contracts[p.ContractID]
 	if !ok {
 		return nil, shderrors.ErrContractNotFound
 	}
 	if c.LatestVersion != p.ExpectedVersion {
 		return nil, errors.New("concurrent update detected: version mismatch")
+	}
+	if replacePrevLive && c.LiveVersion != nil && *c.LiveVersion > 0 {
+		if prev := m.versions[c.ID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
+			prev.Status = domain.ContractVersionStatusReplaced
+		}
 	}
 	c.Description = p.Description
 	h := p.ContentHash
@@ -74,6 +74,11 @@ func (m *memoryRulebookStore) Update(_ context.Context, p domain.UpdateContractP
 		c.LiveVersion = &lv
 	}
 	c.UpdatedAt = p.UpdatedAt
+	if m.versions[v.ContractID] == nil {
+		m.versions[v.ContractID] = map[int]*domain.ContractVersion{}
+	}
+	vp := *v
+	m.versions[v.ContractID][v.Version] = &vp
 	cp := *c
 	return &cp, nil
 }
@@ -96,20 +101,6 @@ func (m *memoryRulebookStore) GetByIDAndCompany(_ context.Context, id, companyID
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) GetByName(_ context.Context, name string) (*domain.Contract, error) {
-	for _, c := range m.contracts {
-		if c.Name == name {
-			cp := *c
-			return &cp, nil
-		}
-	}
-	return nil, shderrors.ErrContractNotFound
-}
-
-func (m *memoryRulebookStore) GetByNameSummary(ctx context.Context, name string) (*domain.Contract, error) {
-	return m.GetByName(ctx, name)
-}
-
 func (m *memoryRulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
 	c, ok := m.byName[m.key(companyID, name)]
 	if !ok {
@@ -117,6 +108,91 @@ func (m *memoryRulebookStore) GetByNameAndCompany(_ context.Context, name, compa
 	}
 	cp := *c
 	return &cp, nil
+}
+
+func (m *memoryRulebookStore) resolveVer(c *domain.Contract, version int) (*domain.ContractVersion, error) {
+	vNum := version
+	if vNum == -1 {
+		vNum = c.LatestVersion
+	} else if vNum == 0 {
+		if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			vNum = *c.LiveVersion
+		} else {
+			vNum = c.LatestVersion
+		}
+	}
+	v, ok := m.versions[c.ID][vNum]
+	if !ok || v.IsDeleted {
+		return nil, shderrors.ErrContractNotFound
+	}
+	vp := *v
+	return &vp, nil
+}
+
+func (m *memoryRulebookStore) GetContractAndVersionByID(_ context.Context, contractID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.IsDeleted {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	v, err := m.resolveVer(c, version)
+	return &cp, v, err
+}
+
+func (m *memoryRulebookStore) GetContractAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	c, ok := m.byName[m.key(companyID, name)]
+	if !ok || c.IsDeleted {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	cp := *c
+	v, err := m.resolveVer(c, version)
+	return &cp, v, err
+}
+
+func (m *memoryRulebookStore) GetContractsAndVersionsBatch(_ context.Context, companyID string, names []string, versions []int) (map[string]domain.ContractWithSelectedVersion, map[string]*domain.Contract, error) {
+	items := make(map[string]domain.ContractWithSelectedVersion, len(names))
+	contracts := make(map[string]*domain.Contract, len(names))
+	for i, name := range names {
+		c, ok := m.byName[m.key(companyID, name)]
+		if !ok || c.IsDeleted {
+			continue
+		}
+		cp := *c
+		contracts[name] = &cp
+		reqVer := 0
+		if i < len(versions) {
+			reqVer = versions[i]
+		}
+		if v, err := m.resolveVer(c, reqVer); err == nil && v != nil {
+			items[fmt.Sprintf("%s@%d", name, reqVer)] = domain.ContractWithSelectedVersion{Contract: cp, Version: *v}
+		}
+	}
+	return items, contracts, nil
+}
+
+func (m *memoryRulebookStore) ListForFlowGraph(_ context.Context, companyID, contractFilter string, includeDrafts bool, _ int) ([]domain.ContractWithSelectedVersion, error) {
+	var out []domain.ContractWithSelectedVersion
+	for _, c := range m.contracts {
+		if c.CompanyID != companyID || c.IsDeleted {
+			continue
+		}
+		if contractFilter != "" && c.Name != contractFilter {
+			continue
+		}
+		verNum := 0
+		if includeDrafts {
+			verNum = c.LatestVersion
+		} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			verNum = *c.LiveVersion
+		}
+		if verNum <= 0 {
+			continue
+		}
+		if v, ok := m.versions[c.ID][verNum]; ok && !v.IsDeleted {
+			out = append(out, domain.ContractWithSelectedVersion{Contract: *c, Version: *v})
+		}
+	}
+	return out, nil
 }
 
 func (m *memoryRulebookStore) GetAllByCompany(_ context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
@@ -130,69 +206,93 @@ func (m *memoryRulebookStore) GetAllByCompany(_ context.Context, companyID strin
 	return domain.ContractListResult{Contracts: list, TotalCount: len(list)}, nil
 }
 
-func (m *memoryRulebookStore) CountByCompany(_ context.Context, companyID string) (int, error) {
-	n := 0
-	for _, c := range m.contracts {
-		if c.CompanyID == companyID && !c.IsDeleted {
-			n++
-		}
-	}
-	return n, nil
-}
-
-func (m *memoryRulebookStore) SoftDelete(_ context.Context, id string) error {
-	if c, ok := m.contracts[id]; ok {
-		c.IsDeleted = true
-	}
-	return nil
-}
-
-func (m *memoryRulebookStore) CreateVersion(_ context.Context, v *domain.ContractVersion) error {
-	if m.versions[v.ContractID] == nil {
-		m.versions[v.ContractID] = map[int]*domain.ContractVersion{}
-	}
-	vp := *v
-	m.versions[v.ContractID][v.Version] = &vp
-	return nil
-}
-
-func (m *memoryRulebookStore) GetVersion(_ context.Context, contractID string, version int) (*domain.ContractVersion, error) {
-	v, ok := m.versions[contractID][version]
-	if !ok {
-		return nil, shderrors.ErrContractNotFound
-	}
-	vp := *v
-	return &vp, nil
-}
-
-func (m *memoryRulebookStore) GetLatestVersion(_ context.Context, contractID string) (*domain.ContractVersion, error) {
+func (m *memoryRulebookStore) GetVersionsPage(_ context.Context, contractID string, limit, offset int) ([]*domain.ContractVersion, int, error) {
 	c, ok := m.contracts[contractID]
 	if !ok {
-		return nil, shderrors.ErrContractNotFound
+		return nil, 0, shderrors.ErrContractNotFound
 	}
-	return m.GetVersion(context.Background(), contractID, c.LatestVersion)
-}
-
-func (m *memoryRulebookStore) GetAllVersions(_ context.Context, contractID string) ([]*domain.ContractVersion, error) {
-	c, ok := m.contracts[contractID]
-	if !ok {
-		return nil, shderrors.ErrContractNotFound
-	}
-	var out []*domain.ContractVersion
+	var all []*domain.ContractVersion
 	for v := c.LatestVersion; v >= 1; v-- {
 		if row, ok := m.versions[contractID][v]; ok {
 			cp := *row
-			out = append(out, &cp)
+			all = append(all, &cp)
 		}
 	}
-	return out, nil
+	total := len(all)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return all[offset:end], total, nil
 }
 
-func (m *memoryRulebookStore) SoftDeleteVersion(_ context.Context, contractID string, version int) error {
-	if row, ok := m.versions[contractID][version]; ok {
-		row.IsDeleted = true
+func (m *memoryRulebookStore) SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return 404, nil
 	}
-	return nil
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
+		return 403, nil
+	}
+	c.IsDeleted = true
+	return 200, nil
+}
+
+func (m *memoryRulebookStore) SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return 404, "contract_not_found", nil
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
+		return 403, "", nil
+	}
+	v, ok := m.versions[contractID][version]
+	if !ok || v.IsDeleted {
+		return 404, "version_not_found", nil
+	}
+	v.IsDeleted = true
+	return 200, v.ID, nil
+}
+
+func (m *memoryRulebookStore) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error) {
+	c, err := m.GetByNameAndCompany(ctx, targetName, companyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	reach, err := m.GetImporters(ctx, companyID, targetName)
+	return c, reach, err
+}
+
+func (m *memoryRulebookStore) GetContractWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.Contract, []*domain.ContractVersion, *domain.RulebookReach, error) {
+	var (
+		c   *domain.Contract
+		err error
+	)
+	if id != nil && strings.TrimSpace(*id) != "" {
+		c, err = m.GetByID(ctx, strings.TrimSpace(*id))
+	} else if name != nil && strings.TrimSpace(*name) != "" {
+		c, err = m.GetByNameAndCompany(ctx, strings.TrimSpace(*name), companyID)
+	} else {
+		return nil, nil, nil, shderrors.ErrContractNotFound
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	vers, _, err := m.GetVersionsPage(ctx, c.ID, 0, 0)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var reach *domain.RulebookReach
+	if includeReach {
+		reach, _ = m.GetImporters(ctx, companyID, c.Name)
+	}
+	return c, vers, reach, nil
 }
 
 func (m *memoryRulebookStore) SetVersionStatus(
@@ -211,6 +311,11 @@ func (m *memoryRulebookStore) SetVersionStatus(
 	v, ok := m.versions[contractID][version]
 	if !ok {
 		return nil, nil, shderrors.ErrContractNotFound
+	}
+	if setLive && c.LiveVersion != nil && *c.LiveVersion > 0 && *c.LiveVersion != version {
+		if prev := m.versions[contractID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
+			prev.Status = domain.ContractVersionStatusReplaced
+		}
 	}
 	v.Status = status
 	if publishedBy != nil {

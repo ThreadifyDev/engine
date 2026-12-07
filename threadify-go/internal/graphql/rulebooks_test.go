@@ -42,15 +42,22 @@ func (rulebookStore) GetByNameAndCompany(_ context.Context, name, companyID stri
 	return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
 }
 
-func (rulebookStore) GetVersion(_ context.Context, contractID string, version int) (*domain.ContractVersion, error) {
-	if contractID != "c1" || version < 1 || version > 2 {
-		return nil, sharedErrors.ErrContractNotFound
+func (rulebookStore) GetContractAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	if name != "refunds" || companyID != "co-1" {
+		return nil, nil, sharedErrors.ErrContractNotFound
 	}
-	return &domain.ContractVersion{ContractID: contractID, Version: version}, nil
-}
-
-func (s rulebookStore) GetLatestVersion(ctx context.Context, contractID string) (*domain.ContractVersion, error) {
-	return s.GetVersion(ctx, contractID, 2)
+	live := 1
+	c := &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}
+	vNum := version
+	if vNum == -1 {
+		vNum = c.LatestVersion
+	} else if vNum == 0 {
+		vNum = live
+	}
+	if vNum < 1 || vNum > 2 {
+		return c, nil, sharedErrors.ErrContractNotFound
+	}
+	return c, &domain.ContractVersion{ContractID: "c1", Version: vNum}, nil
 }
 
 // threadHistory serves a cohort of finished threads and canned version results.
@@ -273,6 +280,27 @@ func (rulebookByID) GetByID(_ context.Context, id string) (*domain.Contract, err
 	return nil, sharedErrors.ErrContractNotFound
 }
 
+func (b rulebookByID) GetContractAndVersionByID(ctx context.Context, id string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+	c, err := b.GetByID(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	vNum := version
+	if vNum == -1 {
+		vNum = c.LatestVersion
+	} else if vNum == 0 {
+		if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			vNum = *c.LiveVersion
+		} else {
+			vNum = c.LatestVersion
+		}
+	}
+	if vNum < 1 || vNum > c.LatestVersion {
+		return c, nil, sharedErrors.ErrContractNotFound
+	}
+	return c, &domain.ContractVersion{ContractID: c.ID, Version: vNum}, nil
+}
+
 func (rulebookByID) GetImporters(context.Context, string, string) (*domain.RulebookReach, error) {
 	return &domain.RulebookReach{
 		FollowingLatest: []domain.RulebookImporter{{Name: "orders", Version: 3, Status: "live"}},
@@ -377,6 +405,22 @@ func TestTeamScopingHelpersAndChildResolvers(t *testing.T) {
 	scopeAdmin := postgres.TeamScopeFromContext(filteredAdmin)
 	require.False(t, scopeAdmin.All)
 	require.Equal(t, []string{"team-2"}, scopeAdmin.TeamIDs)
+
+	// Thread team filter intersects non-admin caller's team with the searched team
+	// so they only see threads their team was invited to / participates in.
+	threadCross, err := r.applyThreadTeamFilter(nonAdminCtx, "co-1", &otherFilter)
+	require.NoError(t, err)
+	threadCrossScope := postgres.TeamScopeFromContext(threadCross)
+	require.False(t, threadCrossScope.All)
+	require.Equal(t, []string{"team-1"}, threadCrossScope.TeamIDs)
+	require.Equal(t, []string{"team-2"}, threadCrossScope.RequiredTeamIDs)
+
+	threadAdmin, err := r.applyThreadTeamFilter(adminCtx, "co-1", &otherFilter)
+	require.NoError(t, err)
+	threadAdminScope := postgres.TeamScopeFromContext(threadAdmin)
+	require.False(t, threadAdminScope.All)
+	require.Equal(t, []string{"team-2"}, threadAdminScope.TeamIDs)
+	require.Empty(t, threadAdminScope.RequiredTeamIDs)
 }
 
 func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
@@ -398,11 +442,12 @@ func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
 type stubEntityProfileRepo struct {
 	sharedrepo.EntityProfileRepository
 	profile *shareddomain.EntityProfile
+	pType   *shareddomain.EntityProfileType
 	err     error
 }
 
-func (s *stubEntityProfileRepo) GetProfileByID(context.Context, string, string) (*shareddomain.EntityProfile, error) {
-	return s.profile, s.err
+func (s *stubEntityProfileRepo) GetProfileWithTypeByID(context.Context, string, string) (*shareddomain.EntityProfile, *shareddomain.EntityProfileType, error) {
+	return s.profile, s.pType, s.err
 }
 
 type stubEntityProfileTypeRepo struct {
@@ -504,14 +549,14 @@ func TestTeamRBACOAuthPreloadedTeamsAndProfileSecurity(t *testing.T) {
 	// 5. EntityProfileHistory fails closed when profileType is missing or belongs to another team.
 	r.entityProfileRepo = &stubEntityProfileRepo{
 		profile: &shareddomain.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-b", RefKey: "cust-1"},
-	}
-	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{
-		pType: &shareddomain.EntityProfileType{ID: "pt-b", CompanyID: "co-1", TeamID: "team-2", Type: []string{"customer_id"}},
+		pType:   &shareddomain.EntityProfileType{ID: "pt-b", CompanyID: "co-1", TeamID: "team-2", Type: []string{"customer_id"}},
 	}
 	_, err = qr.EntityProfileHistory(viewerCtx, "ep-1", nil, nil, nil, nil, nil)
 	require.ErrorContains(t, err, "belongs to another team")
 
-	r.entityProfileTypeRepo = &stubEntityProfileTypeRepo{err: sharedErrors.ErrEntityProfileTypeNotFound}
+	r.entityProfileRepo = &stubEntityProfileRepo{
+		profile: &shareddomain.EntityProfile{ID: "ep-1", CompanyID: "co-1", ProfileTypeID: "pt-b", RefKey: "cust-1"},
+	}
 	_, err = qr.EntityProfileHistory(viewerCtx, "ep-1", nil, nil, nil, nil, nil)
 	require.Error(t, err)
 }

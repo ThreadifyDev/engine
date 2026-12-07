@@ -55,18 +55,14 @@ func (s *EntityProfileTypeService) ArchiveEntityProfileType(
 	companyID string,
 	profileSlug string,
 ) error {
-	profileType, err := s.repo.GetProfileTypeByType(ctx, companyID, profileSlug)
+	allowed, err := s.repo.ArchiveProfileTypeBySlug(ctx, companyID, profileSlug)
 	if err != nil {
-		return err
-	}
-	if err := requireTeamAccess(ctx, profileType.TeamID); err != nil {
-		return err
-	}
-	if err := s.repo.ArchiveProfileType(ctx, companyID, profileType.ID); err != nil {
 		s.logger.Error("failed to archive entity profile type", zap.Error(err))
 		return err
 	}
-
+	if !allowed {
+		return ErrForbidden
+	}
 	s.logger.Info("entity profile type archived successfully", zap.String("slug", profileSlug))
 	return nil
 }

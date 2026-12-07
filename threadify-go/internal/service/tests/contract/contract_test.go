@@ -166,8 +166,7 @@ module.exports = rulebook("other-contract", [
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
 				deps.PlanSvc.EXPECT().CheckCompany(gomock.Any(), companyID).Return(nil)
-				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
-				deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(errors.New("db"))
+				deps.ContractRepo.EXPECT().UpdateAndCreateVersion(gomock.Any(), gomock.Any(), gomock.Any(), true).Return(nil, errors.New("db"))
 			},
 		},
 		{
@@ -177,8 +176,7 @@ module.exports = rulebook("other-contract", [
 			setup: func(t *testing.T, deps *common.MockedDependencies, source string) {
 				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), contractID, companyID).Return(baseExisting(1, nil), nil)
 				deps.PlanSvc.EXPECT().CheckCompany(gomock.Any(), companyID).Return(nil)
-				deps.ContractRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(baseExisting(2, nil), nil)
-				deps.ContractRepo.EXPECT().CreateVersion(gomock.Any(), gomock.Any()).Return(nil)
+				deps.ContractRepo.EXPECT().UpdateAndCreateVersion(gomock.Any(), gomock.Any(), gomock.Any(), true).Return(baseExisting(2, nil), nil)
 			},
 		},
 	}
@@ -221,15 +219,13 @@ func TestContractService_GetContract_AccessControlAndVersionLookup(t *testing.T)
 			}
 
 			contract := &domain.Contract{ID: "cid", CompanyID: "o1", OwnerID: "creator", IsPublic: tc.public}
-			deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(contract, nil)
-
-			if tc.want == 200 {
-				if tc.version != nil {
-					deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", *tc.version).Return(&domain.ContractVersion{Version: *tc.version}, nil)
-				} else {
-					deps.ContractRepo.EXPECT().GetLatestVersion(gomock.Any(), "cid").Return(&domain.ContractVersion{Version: 9}, nil)
-				}
+			wantVer := -1
+			retVer := &domain.ContractVersion{Version: 9}
+			if tc.version != nil {
+				wantVer = *tc.version
+				retVer = &domain.ContractVersion{Version: *tc.version}
 			}
+			deps.ContractRepo.EXPECT().GetContractAndVersionByID(gomock.Any(), "cid", wantVer).Return(contract, retVer, nil)
 
 			svc := deps.NewContractService()
 			status, _ := svc.GetContract(context.Background(), "cid", reqID, tc.version)
@@ -248,30 +244,28 @@ func TestContractService_DeleteContract_Table(t *testing.T) {
 			name: "not found",
 			want: 404,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(nil, errors.New("nope"))
+				deps.ContractRepo.EXPECT().SoftDeleteScoped(gomock.Any(), "cid", "o1").Return(404, nil)
 			},
 		},
 		{
-			name: "already deleted",
-			want: 400,
+			name: "other team forbidden",
+			want: 403,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{IsDeleted: true}, nil)
+				deps.ContractRepo.EXPECT().SoftDeleteScoped(gomock.Any(), "cid", "o1").Return(403, nil)
 			},
 		},
 		{
 			name: "soft delete error",
 			want: 500,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().SoftDelete(gomock.Any(), "cid").Return(errors.New("db"))
+				deps.ContractRepo.EXPECT().SoftDeleteScoped(gomock.Any(), "cid", "o1").Return(500, errors.New("db"))
 			},
 		},
 		{
 			name: "success",
 			want: 200,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().SoftDelete(gomock.Any(), "cid").Return(nil)
+				deps.ContractRepo.EXPECT().SoftDeleteScoped(gomock.Any(), "cid", "o1").Return(200, nil)
 			},
 		},
 	}
@@ -293,10 +287,8 @@ func TestContractService_GetContractVersion_GraphParseFallback(t *testing.T) {
 	defer deps.Ctrl.Finish()
 
 	contract := &domain.Contract{ID: "cid", CompanyID: "o1", OwnerID: "creator", IsPublic: true, Name: "c"}
-	deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(contract, nil)
-
 	// invalid json in graph field -> mapper passes it through as raw message
-	deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(&domain.ContractVersion{Graph: []byte("{bad-json")}, nil)
+	deps.ContractRepo.EXPECT().GetContractAndVersionByID(gomock.Any(), "cid", 1).Return(contract, &domain.ContractVersion{Graph: []byte("{bad-json")}, nil)
 
 	svc := deps.NewContractService()
 	status, resp := svc.GetContractVersion(context.Background(), "cid", 1, "x")
@@ -312,13 +304,11 @@ func TestContractService_GetContractVersion_ParsesGraphAndShapesResponse(t *test
 	defer deps.Ctrl.Finish()
 
 	contract := &domain.Contract{ID: "cid", CompanyID: "o1", OwnerID: "creator", IsPublic: true, Name: "c"}
-	deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(contract, nil)
-
 	graph := &domain.ContractGraph{Graph: domain.Graph{Nodes: map[string]domain.GraphNode{"s1": {ID: "s1"}}}}
 	graphJSON, err := json.Marshal(graph)
 	require.NoError(t, err)
 
-	deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(&domain.ContractVersion{ID: "v1", Version: 1, ContractID: "cid", Graph: graphJSON}, nil)
+	deps.ContractRepo.EXPECT().GetContractAndVersionByID(gomock.Any(), "cid", 1).Return(contract, &domain.ContractVersion{ID: "v1", Version: 1, ContractID: "cid", Graph: graphJSON}, nil)
 
 	svc := deps.NewContractService()
 	status, resp := svc.GetContractVersion(context.Background(), "cid", 1, "x")
@@ -340,41 +330,35 @@ func TestContractService_DeleteContractVersion_Table(t *testing.T) {
 			name: "not owner",
 			want: 404,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(nil, shderrors.ErrContractNotFound)
+				deps.ContractRepo.EXPECT().SoftDeleteVersionScoped(gomock.Any(), "cid", 1, "o1").Return(404, "", shderrors.ErrContractNotFound)
 			},
 		},
 		{
 			name: "version not found",
 			want: 404,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(nil, shderrors.ErrContractNotFound)
+				deps.ContractRepo.EXPECT().SoftDeleteVersionScoped(gomock.Any(), "cid", 1, "o1").Return(404, "version_not_found", shderrors.ErrContractNotFound)
 			},
 		},
 		{
-			name: "already deleted",
-			want: 400,
+			name: "other team forbidden",
+			want: 403,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(&domain.ContractVersion{IsDeleted: true}, nil)
+				deps.ContractRepo.EXPECT().SoftDeleteVersionScoped(gomock.Any(), "cid", 1, "o1").Return(403, "", nil)
 			},
 		},
 		{
 			name: "soft delete fails",
 			want: 500,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(&domain.ContractVersion{}, nil)
-				deps.ContractRepo.EXPECT().SoftDeleteVersion(gomock.Any(), "cid", 1).Return(errors.New("db"))
+				deps.ContractRepo.EXPECT().SoftDeleteVersionScoped(gomock.Any(), "cid", 1, "o1").Return(500, "", errors.New("db"))
 			},
 		},
 		{
 			name: "success",
 			want: 200,
 			setup: func(deps *common.MockedDependencies) {
-				deps.ContractRepo.EXPECT().GetByIDAndCompany(gomock.Any(), "cid", "o1").Return(&domain.Contract{}, nil)
-				deps.ContractRepo.EXPECT().GetVersion(gomock.Any(), "cid", 1).Return(&domain.ContractVersion{ID: "v1", Version: 1, ContractID: "cid"}, nil)
-				deps.ContractRepo.EXPECT().SoftDeleteVersion(gomock.Any(), "cid", 1).Return(nil)
+				deps.ContractRepo.EXPECT().SoftDeleteVersionScoped(gomock.Any(), "cid", 1, "o1").Return(200, "v1", nil)
 			},
 		},
 	}
@@ -396,18 +380,43 @@ func TestPrivateContractRejectsOtherCompany(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			deps := common.NewMockDeps(t)
 			defer deps.Ctrl.Finish()
-			deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(&domain.Contract{ID: "cid", CompanyID: "company-a", OwnerID: "creator"}, nil)
+			priv := &domain.Contract{ID: "cid", CompanyID: "company-a", OwnerID: "creator"}
 			svc := deps.NewContractService()
 			var status int
 			switch operation {
 			case "contract":
+				deps.ContractRepo.EXPECT().GetContractAndVersionByID(gomock.Any(), "cid", -1).Return(priv, nil, nil)
 				status, _ = svc.GetContract(context.Background(), "cid", "company-b", nil)
 			case "versions":
+				deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(priv, nil)
 				status, _ = svc.GetAllContractVersions(context.Background(), "cid", "company-b", 20, 0)
 			case "version":
+				deps.ContractRepo.EXPECT().GetContractAndVersionByID(gomock.Any(), "cid", 1).Return(priv, nil, nil)
 				status, _ = svc.GetContractVersion(context.Background(), "cid", 1, "company-b")
 			}
 			require.Equal(t, 403, status)
 		})
 	}
+}
+
+func TestContractService_GetAllContractVersions_DelegatesPaginationAndClampsOffset(t *testing.T) {
+	deps := common.NewMockDeps(t)
+	defer deps.Ctrl.Finish()
+
+	contract := &domain.Contract{ID: "cid", CompanyID: "co-1", OwnerID: "creator", Name: "checkout", LatestVersion: 5}
+	deps.ContractRepo.EXPECT().GetByID(gomock.Any(), "cid").Return(contract, nil)
+	deps.ContractRepo.EXPECT().GetVersionsPage(gomock.Any(), "cid", 2, 0).Return([]*domain.ContractVersion{
+		{ID: "v5", ContractID: "cid", Version: 5},
+		{ID: "v4", ContractID: "cid", Version: 4},
+	}, 5, nil)
+
+	svc := deps.NewContractService()
+	status, raw := svc.GetAllContractVersions(context.Background(), "cid", "co-1", 2, -10)
+	require.Equal(t, 200, status)
+	resp, ok := raw.(dto.ContractVersionsResponse)
+	require.True(t, ok)
+	require.Equal(t, 5, resp.Total)
+	require.Len(t, resp.Versions, 2)
+	require.Equal(t, 5, resp.Versions[0].Version)
+	require.Equal(t, 4, resp.Versions[1].Version)
 }

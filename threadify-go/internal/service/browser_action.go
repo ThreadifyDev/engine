@@ -9,10 +9,12 @@ import (
 	"time"
 	"unicode"
 
+	"threadify-go/shared/actionmapping"
+	sharedauth "threadify-go/shared/auth"
+
 	"github.com/google/uuid"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
-	"threadify-go/shared/actionmapping"
 )
 
 // SetBrowserActionClassifier enables advisory matching of captured action names.
@@ -36,10 +38,21 @@ func (s *ThreadService) ValidateActionMapping(ctx context.Context, companyID str
 	if s.codeRulebooks == nil {
 		return errors.New("rulebook service unavailable")
 	}
-	if _, _, err := s.codeRulebooks.Resolve(ctx, rule.Contract, rule.Version, companyID); err != nil {
-		return fmt.Errorf("rulebook %q version %d was not found", rule.Contract, rule.Version)
+	cache := sharedauth.ActionMappingValidationCacheFromContext(ctx)
+	cacheKey := fmt.Sprintf("%s\x00%s\x00%d", companyID, rule.Contract, rule.Version)
+	if cache != nil {
+		if cachedErr, seen := cache[cacheKey]; seen {
+			return cachedErr
+		}
 	}
-	return nil
+	var resolveErr error
+	if _, _, err := s.codeRulebooks.Resolve(ctx, rule.Contract, rule.Version, companyID); err != nil {
+		resolveErr = fmt.Errorf("rulebook %q version %d was not found", rule.Contract, rule.Version)
+	}
+	if cache != nil {
+		cache[cacheKey] = resolveErr
+	}
+	return resolveErr
 }
 
 // RecordBrowserAction stores bounded UI action evidence separately from step state.
@@ -106,8 +119,8 @@ func (s *ThreadService) RecordBrowserAction(ctx context.Context, req *dto.Browse
 		case "step_candidate":
 			matchedStep = match.step
 		case "substep":
-			if completed, err := s.repo.GetCompletedSteps(ctx, req.ThreadID); err == nil && len(completed) > 0 {
-				parentStep, _, _ = strings.Cut(completed[len(completed)-1], ":")
+			if latest, err := s.latestCompletedStep(ctx, req.ThreadID); err == nil && latest != "" {
+				parentStep, _, _ = strings.Cut(latest, ":")
 			}
 		}
 	}
@@ -127,4 +140,17 @@ func (s *ThreadService) RecordBrowserAction(ctx context.Context, req *dto.Browse
 	}
 	result.Classification = classification
 	return result, nil
+}
+
+func (s *ThreadService) latestCompletedStep(ctx context.Context, threadID string) (string, error) {
+	if r, ok := s.repo.(interface {
+		GetLatestCompletedStep(ctx context.Context, threadID string) (string, error)
+	}); ok {
+		return r.GetLatestCompletedStep(ctx, threadID)
+	}
+	completed, err := s.repo.GetCompletedSteps(ctx, threadID)
+	if err != nil || len(completed) == 0 {
+		return "", err
+	}
+	return completed[len(completed)-1], nil
 }

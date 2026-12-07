@@ -88,17 +88,18 @@ type Report struct {
 	Count         int64     `json:"count"`
 }
 type Runtime struct {
-	meter     atomic.Pointer[usageMeter]
-	closeOnce sync.Once
-	cfg       Config
-	accountID string
-	pool      *pgxpool.Pool
-	client    *http.Client
-	mu        sync.RWMutex
-	snapshot  Snapshot
-	verified  time.Time
-	cancel    context.CancelFunc
-	done      chan struct{}
+	meter         atomic.Pointer[usageMeter]
+	hasTeamsTable atomic.Bool
+	closeOnce     sync.Once
+	cfg           Config
+	accountID     string
+	pool          *pgxpool.Pool
+	client        *http.Client
+	mu            sync.RWMutex
+	snapshot      Snapshot
+	verified      time.Time
+	cancel        context.CancelFunc
+	done          chan struct{}
 }
 
 var current atomic.Pointer[Runtime]
@@ -162,6 +163,7 @@ func resolveConfig(c Config) Config {
 	}
 	return c
 }
+
 // Start verifies the license and starts background reporting. Supply JetStream
 // here, or call EnableJetStream before serving traffic after identity-only startup.
 func Start(ctx context.Context, cfg Config, pool *pgxpool.Pool, coordinators ...jetstream.JetStream) (*Runtime, error) {

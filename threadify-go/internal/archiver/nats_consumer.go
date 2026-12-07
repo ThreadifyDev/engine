@@ -306,11 +306,7 @@ func (c *NATSConsumer) processActivityLog(ctx context.Context, msgs []jetstream.
 
 	c.logDroppedMalformed("activity_log", failed)
 	var err error
-	events, err = c.excludeRetainedEvents(ctx, events)
-	if err != nil {
-		return err
-	}
-	allSubSteps, err = c.excludeRetainedSubSteps(ctx, allSubSteps)
+	events, allSubSteps, err = c.excludeRetainedActivityBatch(ctx, events, allSubSteps)
 	if err != nil {
 		return err
 	}

@@ -8,8 +8,8 @@ server:
 
 postgres:
   url: "$POSTGRES_URL:postgres://td_engine:tdtdtd@localhost:5434/threadify?sslmode=disable"
-  max_connections: 25
-  max_idle_connections: 5
+  max_connections: 40
+  max_idle_connections: 10
 
 queue:
   ttl_seconds: 7776000

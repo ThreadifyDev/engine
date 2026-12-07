@@ -18,6 +18,7 @@ type BrowserActor struct {
 	UserID         string
 	CredentialHash string
 	Admin          bool
+	Roles          []string
 }
 
 type HTTPServer struct {
@@ -77,7 +78,7 @@ func (h *HTTPServer) browserActor(r *http.Request) (oauthserver.Actor[string], b
 	if err != nil || principal.UserID == "" {
 		return oauthserver.Actor[string]{}, false, oauthserver.ErrAuthenticationRequired
 	}
-	return h.Policy.Actor(principal.UserID, principal.CredentialHash), principal.Admin, nil
+	return h.Policy.ActorWithRoles(principal.UserID, principal.CredentialHash, principal.Roles), principal.Admin, nil
 }
 func jsonReply(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -130,7 +131,7 @@ func (h *HTTPServer) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := parseAuthorize(r.URL.Query())
-	result, err := h.Service.Authorize(r.Context(), actor, req)
+	result, err := h.Service.Authorize(WithRequestRoleCache(r.Context()), actor, req)
 	if err != nil {
 		oauthError(w, 400, "invalid_request")
 		return
@@ -194,7 +195,7 @@ func (h *HTTPServer) consent(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, parsed.String(), http.StatusFound)
 		return
 	}
-	redirect, err := h.Service.Consent(r.Context(), actor, oauthserver.ConsentRequest{ClientID: r.PostForm.Get("client_id"), RedirectURI: r.PostForm.Get("redirect_uri"), Scope: strings.Fields(r.PostForm.Get("scope")), State: r.PostForm.Get("state"), CodeChallenge: r.PostForm.Get("code_challenge"), CodeChallengeMethod: r.PostForm.Get("code_challenge_method")})
+	redirect, err := h.Service.Consent(WithRequestRoleCache(r.Context()), actor, oauthserver.ConsentRequest{ClientID: r.PostForm.Get("client_id"), RedirectURI: r.PostForm.Get("redirect_uri"), Scope: strings.Fields(r.PostForm.Get("scope")), State: r.PostForm.Get("state"), CodeChallenge: r.PostForm.Get("code_challenge"), CodeChallengeMethod: r.PostForm.Get("code_challenge_method")})
 	if err != nil {
 		oauthError(w, 400, "invalid_request")
 		return

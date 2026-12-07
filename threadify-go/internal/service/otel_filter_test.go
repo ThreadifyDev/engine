@@ -99,7 +99,7 @@ func TestOTelContractThreadsBypassGeneralFilters(t *testing.T) {
 				attrs = append(attrs, otelKV("threadify.thread_id", otelString(id)))
 			case "trace binding":
 				id = "bound"
-				_, err := correlations.SetThreadIDIfAbsent(context.Background(), "company", traceID, id)
+				_, err := correlations.BindOrGetThreadID(context.Background(), "company", traceID, id)
 				require.NoError(t, err)
 			case "thread key":
 				id = correlatedThreadID("company", "", true, threadKeyCorrelationID("order-1"))

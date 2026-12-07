@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"time"
+
+	sharedauth "threadify-go/shared/auth"
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,7 +26,8 @@ type contextKeyBearer struct{}
 func pullContextAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey := c.GetHeader("X-API-Key")
-		ctx := context.WithValue(c.Request.Context(), contextKeyAPIKey{}, apiKey)
+		ctx := sharedauth.ContextFromGin(c)
+		ctx = context.WithValue(ctx, contextKeyAPIKey{}, apiKey)
 		ctx = context.WithValue(ctx, contextKeyBearer{}, c.GetHeader("Authorization"))
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
@@ -75,13 +79,32 @@ func mcpInitializePatchMiddleware() gin.HandlerFunc {
 	}
 }
 
-func graphQLQuery(ctx context.Context, apiPort int, query string, variables map[string]interface{}) (*mcp.CallToolResult, any, error) {
+func graphQLQuery(ctx context.Context, apiPort int, direct http.Handler, query string, variables map[string]interface{}) (*mcp.CallToolResult, any, error) {
 	reqBody, err := json.Marshal(map[string]interface{}{
 		"query":     query,
 		"variables": variables,
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if direct != nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/graphql", bytes.NewReader(reqBody))
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		direct.ServeHTTP(rec, req)
+		body := rec.Body.Bytes()
+		if rec.Code >= 400 {
+			return nil, nil, fmt.Errorf("GraphQL error (status %d): %s", rec.Code, string(body))
+		}
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: string(body)},
+			},
+		}, nil, nil
 	}
 
 	req, err := http.NewRequestWithContext(
@@ -131,12 +154,16 @@ func graphQLQuery(ctx context.Context, apiPort int, query string, variables map[
 	}, nil, nil
 }
 
-func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) {
+func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, gqlDirect ...http.Handler) {
 	mcpSrv := mcp.NewServer(
 		&mcp.Implementation{Name: "threadify", Version: "1.0.0"},
 		nil,
 	)
 	port := cfg.Server.Port
+	var direct http.Handler
+	if len(gqlDirect) > 0 {
+		direct = gqlDirect[0]
+	}
 
 	type GetEntityProfileArgs struct {
 		RefKey string `json:"refKey" jsonschema_description:"REQUIRED: The customer/partner identifier (e.g., 'CUST-4981', 'user_123'). Use this alongside 'type'."`
@@ -157,7 +184,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) 
 		if args.Range != "" {
 			vars["range"] = args.Range
 		}
-		return graphQLQuery(ctx, port,
+		return graphQLQuery(ctx, port, direct,
 			`query ($refKey: String, $type: String, $range: String) {
 				entityProfile(refKey: $refKey, type: $type) {
 					id refKey name createdAt lastActiveAt
@@ -210,7 +237,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) 
 		} else {
 			vars["limit"] = 50
 		}
-		return graphQLQuery(ctx, port,
+		return graphQLQuery(ctx, port, direct,
 			`query ($contractName: String, $status: String, $actor: String, $tags: [String!], $startedAfter: String, $completedBefore: String, $limit: Int) {
 				threads(contractName: $contractName, status: $status, actor: $actor, tags: $tags, startedAfter: $startedAfter, completedBefore: $completedBefore, limit: $limit) {
 					threads { id status contractName contractVersion startedAt completedAt error }
@@ -228,7 +255,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) 
 		Name:        "get_thread",
 		Description: "Deep dive into a single thread. Fetches steps, history, outcomes, actors, and contract validations.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args GetThreadArgs) (*mcp.CallToolResult, any, error) {
-		return graphQLQuery(ctx, port,
+		return graphQLQuery(ctx, port, direct,
 			`query ($id: ID!) { 
 				thread(id: $id) { 
 					id contractId contractName status startedAt completedAt error refs
@@ -286,7 +313,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) 
 		} else {
 			vars["limit"] = 50
 		}
-		return graphQLQuery(ctx, port,
+		return graphQLQuery(ctx, port, direct,
 			`query ($contractName: String, $refKey: String, $refValue: String, $severity: [String!], $startedAfter: String, $startedBefore: String, $limit: Int) {
 				contractViolations(contractName: $contractName, refKey: $refKey, refValue: $refValue, severity: $severity, startedAfter: $startedAfter, startedBefore: $startedBefore, limit: $limit) {
 					threadId stepName source notificationType severity message details timestamp
@@ -307,7 +334,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger) 
 		if args.Variables == nil {
 			args.Variables = map[string]interface{}{}
 		}
-		return graphQLQuery(ctx, port, args.Query, args.Variables)
+		return graphQLQuery(ctx, port, direct, args.Query, args.Variables)
 	})
 
 	mcpSrv.AddResource(&mcp.Resource{

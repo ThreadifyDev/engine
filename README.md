@@ -2,44 +2,12 @@
 
 ### The referee for your business processes.
 
-Your services, partners, people and AI agents each do part of the work. Threadify
-follows every step, checks it against your rules, stops the actions that would
-break them, reacts when something goes wrong, and keeps a track record for every
-customer, partner and agent.
+A self-hosted runtime rule engine and tamper-evident ledger for distributed
+workflows and AI agents. Capture steps from your SDKs or OpenTelemetry, enforce
+TypeScript rulebooks, block disallowed actions before they run, and verify
+history with post-quantum cryptographic seals.
 
 [Website](https://threadify.dev) · [Documentation](https://docs.threadify.dev) · [Get a license](https://threadify.dev/signup) · [CLI](https://github.com/ThreadifyDev/cli/releases/latest) · [SDKs](#sdks-and-cli)
-
-## SDKs and CLI
-
-| Client | Install | Repository | Docs |
-| --- | --- | --- | --- |
-| **CLI** (`threadify`) | [Latest release](https://github.com/ThreadifyDev/cli/releases/latest) | [ThreadifyDev/cli](https://github.com/ThreadifyDev/cli) | [CLI guide](https://docs.threadify.dev/cli) |
-| **JavaScript / TypeScript & Browser** | `npm install @threadify/sdk` | [ThreadifyDev/node-sdk](https://github.com/ThreadifyDev/node-sdk) | [JS](https://docs.threadify.dev/core-concepts/installation/javascript) · [Browser](https://docs.threadify.dev/core-concepts/browser) |
-| **Python** | `pip install threadify-sdk` | [ThreadifyDev/python-sdk](https://github.com/ThreadifyDev/python-sdk) | [Python guide](https://docs.threadify.dev/core-concepts/installation/python) |
-| **Go** | `go get github.com/ThreadifyDev/go-sdk` | [ThreadifyDev/go-sdk](https://github.com/ThreadifyDev/go-sdk) | [Go guide](https://docs.threadify.dev/core-concepts/installation/go) |
-| **OpenTelemetry & MCP** | Built into the Engine (`/v1/traces`, `/mcp`) | — | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) · [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
-
-## What it does
-
-- **Watch every player.** Record steps from your services with the JavaScript,
-  Python or Go SDK, send the OpenTelemetry traces you already produce, capture
-  actions from your web app, or invite a partner into the same thread.
-- **Know the rules.** Write rulebooks in TypeScript (`@threadify/rules`): which
-  steps a process needs, in what order, what data they must carry, and what must
-  succeed before acting. Every step is checked against them, the same way every time.
-- **Stop the foul.** Before an action you can't undo, your code asks Threadify
-  and only continues if the contract allows it. Agents can ask what they're
-  allowed to do next, and human approvals are part of the contract.
-- **Blow the whistle.** Subscribe to broken rules, outcomes and finished threads,
-  and have your own services pause an account, halt a process or alert a team.
-- **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
-  the threads that share a customer, partner or agent, with custom metrics and
-  delivery health.
-- **Trust the record.** History is signed and chained, so you can verify it hasn't
-  been changed. Assistants can investigate it over MCP.
-
-Your systems still do the work. Threadify checks it, gates it when you ask, and
-tells you when something breaks.
 
 ## Run the Engine
 
@@ -109,6 +77,39 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 | **Coolify** (VPS) | [deploy/coolify](deploy/coolify/README.md) (`docker-compose.yml`) | Bundled PostgreSQL 16 |
 | **Vercel Containers** | [deploy/vercel](deploy/vercel/README.md) (`vercel.json` + `Dockerfile.vercel`) | Bring external PostgreSQL 16+ |
 | **Cloudflare Containers** | [deploy/cloudflare](deploy/cloudflare/README.md) (`wrangler.jsonc` + Worker proxy) | Bring external PostgreSQL 16+ |
+
+## SDKs and CLI
+
+| Client | Install | Repository | Docs |
+| --- | --- | --- | --- |
+| **CLI** (`threadify`) | [Latest release](https://github.com/ThreadifyDev/cli/releases/latest) | [ThreadifyDev/cli](https://github.com/ThreadifyDev/cli) | [CLI guide](https://docs.threadify.dev/cli) |
+| **JavaScript / TypeScript & Browser** | `npm install @threadify/sdk` | [ThreadifyDev/node-sdk](https://github.com/ThreadifyDev/node-sdk) | [Quick start](https://docs.threadify.dev/quickstart) · [Browser](https://docs.threadify.dev/core-concepts/browser) |
+| **Python** | `pip install threadify-sdk` | [ThreadifyDev/python-sdk](https://github.com/ThreadifyDev/python-sdk) | [Quick start](https://docs.threadify.dev/quickstart) |
+| **Go** | `go get github.com/ThreadifyDev/go-sdk` | [ThreadifyDev/go-sdk](https://github.com/ThreadifyDev/go-sdk) | [Quick start](https://docs.threadify.dev/quickstart) |
+| **OpenTelemetry & MCP** | Built into the Engine (`/v1/traces`, `/mcp`) | — | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) · [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
+
+## What it does
+
+- **Watch every player.** Record steps from your services with the JavaScript,
+  Python or Go SDK, send the OpenTelemetry traces you already produce, capture
+  actions from your web app, or invite a partner into the same thread.
+- **Know the rules.** Write rulebooks in TypeScript (`@threadify/rules`): which
+  steps a process needs, in what order, what data they must carry, and what must
+  succeed before acting. Every step is checked against them, the same way every time.
+- **Stop the foul.** Before an action you can't undo, your code asks Threadify
+  and only continues if the contract allows it. Agents can ask what they're
+  allowed to do next, and human approvals are part of the contract.
+- **Blow the whistle.** Subscribe to broken rules, outcomes and finished threads,
+  and have your own services pause an account, halt a process or alert a team.
+- **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
+  the threads that share a customer, partner or agent, with custom metrics and
+  delivery health.
+- **Trust the record.** History is chained with SHA3-256 and sealed with hybrid
+  post-quantum signatures (`Ed25519 + ML-DSA-65`), so you can verify it hasn't
+  been changed. Assistants can investigate it over MCP.
+
+Your systems still do the work. Threadify checks it, gates it when you ask, and
+tells you when something breaks.
 
 ## Next steps
 

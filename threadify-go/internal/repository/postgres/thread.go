@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,6 +19,33 @@ import (
 	"github.com/threadify/engine/internal/perf"
 	"go.uber.org/zap"
 )
+
+// ThreadFetchOptions controls optional inline JSON relations loaded in the same SQL round-trip
+// as paginated thread queries.
+type ThreadFetchOptions struct {
+	IncludeRefs  bool
+	IncludeTeams bool
+}
+
+type threadFetchOptionsKey struct{}
+
+// WithThreadFetchOptions attaches ThreadFetchOptions to ctx for paginated thread queries.
+func WithThreadFetchOptions(ctx context.Context, opts ThreadFetchOptions) context.Context {
+	return context.WithValue(ctx, threadFetchOptionsKey{}, opts)
+}
+
+func threadFetchOptionsFromContext(ctx context.Context) ThreadFetchOptions {
+	if ctx == nil {
+		return ThreadFetchOptions{}
+	}
+	opts, _ := ctx.Value(threadFetchOptionsKey{}).(ThreadFetchOptions)
+	return opts
+}
+
+const threadBaseCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+	t.owner_id, t.company_id, t.status, t.error,
+	COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
+	t.created_at, t.updated_at, t.completed_at`
 
 // threadSelectCols is the canonical column list for full thread SELECT queries.
 const threadSelectCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
@@ -134,10 +163,10 @@ func (b *threadQueryBuilder) addOptionalTagsFilter(tags []string) {
 }
 
 func (b *threadQueryBuilder) addTeamScope(ctx context.Context) {
-	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", b.argIdx); ok {
+	if clause, args, ok := TeamScopeFromContext(ctx).ThreadClauses("t", b.argIdx); ok {
 		b.where += " AND " + clause
-		b.args = append(b.args, arg)
-		b.argIdx++
+		b.args = append(b.args, args...)
+		b.argIdx += len(args)
 	}
 }
 
@@ -254,21 +283,45 @@ func (r *ThreadRepository) GetThreadsByRefWithFilters(
 	b.addOptionalFilter("t.created_at >= $%d", startedAfter)
 	b.addOptionalFilter("t.created_at <= $%d", startedBefore)
 
-	var totalCount int
-	if err := r.pool.QueryRow(ctx, b.buildCount(from), b.args...).Scan(&totalCount); err != nil {
-		return nil, 0, fmt.Errorf("count threads by ref: %w", err)
-	}
+	fetchOpts := threadFetchOptionsFromContext(ctx)
+	refsSelect, teamsSelect := buildInlineThreadRelationSelects("t.id", fetchOpts)
 
-	orderLimit := fmt.Sprintf(" ORDER BY t.created_at DESC LIMIT $%d OFFSET $%d", b.argIdx, b.argIdx+1)
-	rows, err := r.pool.Query(ctx, b.buildSelect("DISTINCT "+threadSelectCols, from, orderLimit), b.paginatedArgs(limit, offset)...)
+	query := fmt.Sprintf(`
+		WITH matched AS (
+			SELECT DISTINCT t.id, t.created_at
+			FROM %s
+			WHERE %s
+		),
+		page_ids AS (
+			SELECT m.id, m.created_at, COUNT(*) OVER() AS total_count
+			FROM matched m
+			ORDER BY m.created_at DESC
+			LIMIT $%d OFFSET $%d
+		)
+		SELECT %s,
+		       p.total_count,
+		       %s,
+		       %s
+		FROM page_ids p
+		JOIN threads t ON t.id = p.id
+		ORDER BY p.created_at DESC`,
+		from, b.where, b.argIdx, b.argIdx+1, threadSelectCols, refsSelect, teamsSelect,
+	)
+
+	rows, err := r.pool.Query(ctx, query, b.paginatedArgs(limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("query threads by ref: %w", err)
 	}
 	defer rows.Close()
 
-	threads, err := scanThreadRows(rows)
+	threads, totalCount, err := scanPaginatedThreadRows(rows, fetchOpts)
 	if err != nil {
 		return nil, 0, err
+	}
+	if len(threads) == 0 && offset > 0 {
+		if err := r.pool.QueryRow(ctx, b.buildCount(from), b.args...).Scan(&totalCount); err != nil {
+			return nil, 0, fmt.Errorf("count threads by ref: %w", err)
+		}
 	}
 	return threads, totalCount, nil
 }
@@ -421,25 +474,46 @@ func (r *ThreadRepository) QueryThreadsWithFilter(
 	b.addTeamScope(ctx)
 	b.applyThreadFilter(filter)
 
-	var totalCount int
-	countStart := perf.Now()
-	if err := r.pool.QueryRow(ctx, b.buildCount(from), b.args...).Scan(&totalCount); err != nil {
-		return nil, 0, fmt.Errorf("count threads: %w", err)
-	}
-	perf.LogStructured("QueryThreadsWithAccess.count", zap.Duration("duration", perf.Since(countStart)), zap.Int("total", totalCount))
+	fetchOpts := threadFetchOptionsFromContext(ctx)
+	refsSelect, teamsSelect := buildInlineThreadRelationSelects("p.id", fetchOpts)
 
-	orderLimit := fmt.Sprintf(" ORDER BY t.created_at DESC LIMIT $%d OFFSET $%d", b.argIdx, b.argIdx+1)
+	query := fmt.Sprintf(`
+		WITH page AS (
+			SELECT %s, COUNT(*) OVER() AS total_count
+			FROM %s
+			WHERE %s
+			ORDER BY t.created_at DESC
+			LIMIT $%d OFFSET $%d
+		)
+		SELECT p.id, p.label, p.contract_id, p.contract_name, p.contract_version,
+		       p.owner_id, p.company_id, p.status, p.error,
+		       p.last_hash, p.hash_event_count, p.integrity_seal,
+		       p.created_at, p.updated_at, p.completed_at,
+		       (SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = p.id) AS tags,
+		       p.total_count,
+		       %s,
+		       %s
+		FROM page p
+		ORDER BY p.created_at DESC`,
+		threadBaseCols, from, b.where, b.argIdx, b.argIdx+1, refsSelect, teamsSelect,
+	)
+
 	execStart := perf.Now()
-	rows, err := r.pool.Query(ctx, b.buildSelect(threadSelectCols, from, orderLimit), b.paginatedArgs(limit, offset)...)
+	rows, err := r.pool.Query(ctx, query, b.paginatedArgs(limit, offset)...)
 	perf.LogStructured("QueryThreadsWithAccess.exec", zap.Duration("duration", perf.Since(execStart)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("query threads with access: %w", err)
 	}
 	defer rows.Close()
 
-	threads, err := scanThreadRows(rows)
+	threads, totalCount, err := scanPaginatedThreadRows(rows, fetchOpts)
 	if err != nil {
 		return nil, 0, err
+	}
+	if len(threads) == 0 && offset > 0 {
+		if err := r.pool.QueryRow(ctx, b.buildCount(from), b.args...).Scan(&totalCount); err != nil {
+			return nil, 0, fmt.Errorf("count threads: %w", err)
+		}
 	}
 	return threads, totalCount, nil
 }
@@ -503,32 +577,6 @@ func (r *ThreadRepository) SelectThreadsForDeleteTx(
 	return targets, rows.Err()
 }
 
-func (r *ThreadRepository) GetByOwner(ctx context.Context, ownerID string, limit, offset int) ([]*domain.Thread, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, label, contract_id, contract_version, owner_id, company_id, status, created_at, updated_at, error
-		FROM threads WHERE owner_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-		ownerID, limit, offset,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("query threads by owner: %w", err)
-	}
-	defer rows.Close()
-	return scanSimpleThreadRows(rows)
-}
-
-func (r *ThreadRepository) GetByContract(ctx context.Context, contractID string, limit, offset int) ([]*domain.Thread, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT id, label, contract_id, contract_version, owner_id, company_id, status, created_at, updated_at, error
-		FROM threads WHERE contract_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-		contractID, limit, offset,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("query threads by contract: %w", err)
-	}
-	defer rows.Close()
-	return scanSimpleThreadRows(rows)
-}
-
 func (r *ThreadRepository) Delete(ctx context.Context, threadID string) error {
 	if _, err := r.pool.Exec(ctx, `DELETE FROM threads WHERE id = $1`, threadID); err != nil {
 		return fmt.Errorf("delete thread: %w", err)
@@ -546,12 +594,35 @@ func (r *ThreadRepository) Count(ctx context.Context, ownerID string) (int, erro
 
 func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, status string, timestamp time.Time) error {
 	var currentStatus string
-	err := r.pool.QueryRow(ctx, `SELECT status FROM threads WHERE id = $1`, threadID).Scan(&currentStatus)
+	var updated bool
+	err := r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT id, COALESCE(status, 'active') AS status
+			FROM threads
+			WHERE id = $5
+			FOR NO KEY UPDATE
+		),
+		upd AS (
+			UPDATE threads t SET
+				status       = $1,
+				closed_at    = CASE WHEN $3 THEN $2 ELSE t.closed_at END,
+				completed_at = CASE WHEN $4 THEN $2 ELSE t.completed_at END,
+				updated_at   = $2
+			FROM cur
+			WHERE t.id = cur.id
+			  AND cur.status NOT IN ('closed', 'completed')
+			RETURNING t.id
+		)
+		SELECT cur.status, (upd.id IS NOT NULL)
+		FROM cur
+		LEFT JOIN upd ON true`,
+		status, timestamp, status == "closed", status == "completed", threadID,
+	).Scan(&currentStatus, &updated)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return shderrors.ErrThreadNotFound
 		}
-		return fmt.Errorf("check thread status: %w", err)
+		return fmt.Errorf("update thread status: %w", err)
 	}
 
 	switch {
@@ -562,47 +633,7 @@ func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, sta
 	case currentStatus == "completed":
 		return fmt.Errorf("thread already completed, cannot change to %s", status)
 	}
-
-	_, err = r.pool.Exec(ctx, `
-		UPDATE threads SET
-			status       = $1,
-			closed_at    = CASE WHEN $3 THEN $2 ELSE closed_at END,
-			completed_at = CASE WHEN $4 THEN $2 ELSE completed_at END,
-			updated_at   = $2
-		WHERE id = $5`,
-		status, timestamp, status == "closed", status == "completed", threadID,
-	)
-	if err != nil {
-		return fmt.Errorf("update thread status: %w", err)
-	}
 	return nil
-}
-
-func (r *ThreadRepository) GetStepState(ctx context.Context, threadID, stepName, idempotencyKey string) (*domain.StepStateSnapshot, error) {
-	var s domain.StepStateSnapshot
-	var previousStep sql.NullString
-
-	err := r.pool.QueryRow(ctx, `
-		SELECT id, thread_id, step_name, idempotency_key, status,
-		       retry_count, first_seen_at, last_updated_at, previous_step
-		FROM thread_step_states
-		WHERE thread_id=$1 AND step_name=$2 AND idempotency_key=$3
-		LIMIT 1`,
-		threadID, stepName, idempotencyKey,
-	).Scan(
-		&s.ID, &s.ThreadID, &s.StepName, &s.IdempotencyKey, &s.Status,
-		&s.RetryCount, &s.FirstSeenAt, &s.LastUpdatedAt, &previousStep,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, shderrors.ErrNoActiveThread
-		}
-		return nil, fmt.Errorf("get step state: %w", err)
-	}
-	if previousStep.Valid {
-		s.PreviousStep = previousStep.String
-	}
-	return &s, nil
 }
 
 func (r *ThreadRepository) GetCompletedSteps(ctx context.Context, threadID string) ([]domain.StepWithTimestamp, error) {
@@ -638,9 +669,9 @@ func (r *ThreadRepository) GetThreadWithPermissionCheck(ctx context.Context, thr
 		FROM threads t
 		WHERE t.id=$1 AND t.company_id=$2`
 	args := []interface{}{threadID, companyID}
-	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", 3); ok {
+	if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses("t", 3); ok {
 		query += " AND " + clause
-		args = append(args, arg)
+		args = append(args, scopeArgs...)
 	}
 	query += `
 		LIMIT 1`
@@ -717,6 +748,116 @@ type rowScanner interface {
 	Scan(dest ...interface{}) error
 }
 
+func buildInlineThreadRelationSelects(idCol string, opts ThreadFetchOptions) (refsSelect, teamsSelect string) {
+	refsSelect = "NULL::jsonb AS refs_json"
+	if opts.IncludeRefs {
+		refsSelect = fmt.Sprintf(`(SELECT COALESCE(jsonb_object_agg(tr.ref_key, tr.ref_value), '{}'::jsonb) FROM thread_refs tr WHERE tr.thread_id = %s) AS refs_json`, idCol)
+	}
+	teamsSelect = "NULL::jsonb AS teams_json"
+	if opts.IncludeTeams {
+		teamsSelect = fmt.Sprintf(`(
+			SELECT COALESCE(
+				jsonb_agg(
+					jsonb_build_object(
+						'id', tm.id,
+						'name', tm.name,
+						'slug', tm.slug,
+						'isDefault', tm.is_default,
+						'deleted', (tm.deleted_at IS NOT NULL)
+					) ORDER BY tm.is_default DESC, tt.added_at ASC
+				),
+				'[]'::jsonb
+			)
+			FROM thread_teams tt
+			JOIN teams tm ON tm.id = tt.team_id
+			WHERE tt.thread_id = %s
+		) AS teams_json`, idCol)
+	}
+	return refsSelect, teamsSelect
+}
+
+func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.Thread, int, error) {
+	var threads []*domain.Thread
+	var totalCount int
+	for rows.Next() {
+		var thread domain.Thread
+		var createdAt, updatedAt time.Time
+		var completedAt *time.Time
+		var contractID, contractName *string
+		var contractVersion *int
+		var ownerID sql.NullString
+		var status, errorMsg, label *string
+		var lastHash string
+		var hashEventCount int
+		var integritySeal []byte
+		var tags []string
+		var rowTotal int
+		var refsRaw, teamsRaw []byte
+
+		if err := rows.Scan(
+			&thread.ID, &label, &contractID, &contractName, &contractVersion,
+			&ownerID, &thread.CompanyID,
+			&status, &errorMsg,
+			&lastHash, &hashEventCount, &integritySeal,
+			&createdAt, &updatedAt, &completedAt,
+			&tags,
+			&rowTotal,
+			&refsRaw,
+			&teamsRaw,
+		); err != nil {
+			return nil, 0, fmt.Errorf("scan thread: %w", err)
+		}
+		totalCount = rowTotal
+
+		thread.Tags = tags
+		thread.OwnerID = ownerID.String
+		thread.LastHash = lastHash
+		thread.HashEventCount = hashEventCount
+		thread.IntegritySeal = integritySeal
+		if label != nil {
+			thread.Label = *label
+		}
+		if contractID != nil {
+			thread.ContractID = contractID
+		}
+		if contractName != nil {
+			thread.ContractName = *contractName
+		}
+		if contractVersion != nil {
+			thread.ContractVersion = contractVersion
+		}
+		if status != nil {
+			thread.Status = domain.ThreadStatus(*status)
+		} else {
+			thread.Status = domain.ThreadStatusActive
+		}
+		if errorMsg != nil {
+			thread.Error = *errorMsg
+		}
+		thread.StartedAt = createdAt
+		thread.CompletedAt = completedAt
+		thread.Refs = make(map[string]string)
+		if opts.IncludeRefs {
+			if len(refsRaw) > 0 {
+				_ = json.Unmarshal(refsRaw, &thread.Refs)
+			}
+			thread.RefsLoaded = true
+		}
+		if opts.IncludeTeams {
+			thread.Teams = []teams.TeamRef{}
+			if len(teamsRaw) > 0 {
+				_ = json.Unmarshal(teamsRaw, &thread.Teams)
+			}
+			thread.TeamsLoaded = true
+		}
+		threads = append(threads, &thread)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate threads: %w", err)
+	}
+	return threads, totalCount, nil
+}
+
 func scanThreadRows(rows pgx.Rows) ([]*domain.Thread, error) {
 	var threads []*domain.Thread
 	for rows.Next() {
@@ -724,38 +865,6 @@ func scanThreadRows(rows pgx.Rows) ([]*domain.Thread, error) {
 		if err := scanThreadRow(rows, &t); err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
 		}
-		threads = append(threads, &t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate threads: %w", err)
-	}
-	return threads, nil
-}
-
-// scanSimpleThreadRows scans the slim rows returned by GetByOwner/GetByContract.
-func scanSimpleThreadRows(rows pgx.Rows) ([]*domain.Thread, error) {
-	var threads []*domain.Thread
-	for rows.Next() {
-		var t domain.Thread
-		var createdAt, updatedAt time.Time
-		var label *string
-		var ownerID sql.NullString
-		var status *string
-		if err := rows.Scan(
-			&t.ID, &label, &t.ContractID, &t.ContractVersion,
-			&ownerID, &t.CompanyID, &status,
-			&createdAt, &updatedAt, &t.Error,
-		); err != nil {
-			return nil, fmt.Errorf("scan thread: %w", err)
-		}
-		if label != nil {
-			t.Label = *label
-		}
-		t.OwnerID = ownerID.String
-		if status != nil {
-			t.Status = domain.ThreadStatus(*status)
-		}
-		t.StartedAt = createdAt
 		threads = append(threads, &t)
 	}
 	if err := rows.Err(); err != nil {

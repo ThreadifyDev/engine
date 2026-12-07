@@ -30,25 +30,32 @@ const (
 
 // Thread represents a contract execution instance
 type Thread struct {
-	ID              string
-	ContractID      *string
-	ContractVersion *int
-	ContractName    string            // New field for contract name
-	Refs            map[string]string // New field for external references
-	OwnerID         string
-	CompanyID       string // Company ID for multi-tenancy
-	Label           string // New field for user-friendly thread label
-	CreatedBy       string // User or service account that created the thread
-	Status          ThreadStatus
-	Tags            []string // Tags associated with the thread
-	LastHash        string
-	HashEventCount  int    `json:"-"`
-	IntegritySeal   []byte `json:"-"`
-	Violated        *ThreadViolation // Tracks failed steps and violations
-	StartedAt       time.Time
-	CompletedAt     *time.Time
-	Error           string
-	Teams           []teams.TeamRef `json:"-"`
+	ID                    string
+	ContractID            *string
+	ContractVersion       *int
+	ContractName          string            // New field for contract name
+	Refs                  map[string]string // New field for external references
+	OwnerID               string
+	CompanyID             string // Company ID for multi-tenancy
+	Label                 string // New field for user-friendly thread label
+	CreatedBy             string // User or service account that created the thread
+	Status                ThreadStatus
+	Tags                  []string // Tags associated with the thread
+	LastHash              string
+	HashEventCount        int              `json:"-"`
+	IntegritySeal         []byte           `json:"-"`
+	Violated              *ThreadViolation // Tracks failed steps and violations
+	StartedAt             time.Time
+	CompletedAt           *time.Time
+	Error                 string
+	Teams                 []teams.TeamRef  `json:"-"`
+	RefsLoaded            bool             `json:"-"`
+	TeamsLoaded           bool             `json:"-"`
+	ViewerCanInviteLoaded bool             `json:"-"`
+	ViewerCanInvite       bool             `json:"-"`
+	HashChainStatusLoaded bool             `json:"-"`
+	CachedHashChainStatus *HashChainStatus `json:"-"`
+	CachedHashChainErr    error            `json:"-"`
 }
 
 // ThreadConnection wraps thread results with pagination metadata

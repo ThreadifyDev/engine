@@ -130,9 +130,9 @@ func TestWorkflowSweeperReclaimsOrphanedRun(t *testing.T) {
 		TriggerType: "step", EventID: "ev-orphan", Input: map[string]any{"url": srv.URL},
 	}})
 	require.Len(t, runs, 1)
-	created, err := store.CreateRunIfAbsent(context.Background(), &runs[0])
+	createdSet, err := store.CreateRunsIfAbsentBatch(context.Background(), runs)
 	require.NoError(t, err)
-	require.True(t, created)
+	require.True(t, createdSet[runs[0].ID])
 	claimed, err := store.ClaimRun(context.Background(), runs[0].ID, -time.Second) // lease already expired
 	require.NoError(t, err)
 	require.NotNil(t, claimed)

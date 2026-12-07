@@ -9,12 +9,14 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/teams"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Wrap uses cookies only for browsers; SDK/API keys keep their existing transport and permissions.
@@ -66,7 +68,7 @@ func (s *BrowserService) Wrap(next http.Handler) http.Handler {
 				browserJSON(w, 200, map[string]any{"user": s.profile(r, claims)})
 				return
 			}
-			ctx := r.Context()
+			ctx := withVerifiedBrowserSession(r.Context(), cookie, claims)
 			// People using the dashboard aren't rate limited alongside integrations.
 			// Sessions opened with an API key stay metered like the key itself.
 			if claims.PrincipalType == "user" {
@@ -109,16 +111,50 @@ func (s *BrowserService) allowAuthRequest(r *http.Request) bool {
 	err := s.pool.QueryRow(r.Context(), `INSERT INTO threadify_browser_rate_limits(bucket,window_start,count) VALUES($1,$2,1) ON CONFLICT(bucket) DO UPDATE SET count=CASE WHEN threadify_browser_rate_limits.window_start=$2 THEN threadify_browser_rate_limits.count+1 ELSE 1 END,window_start=$2 RETURNING count`, browserHash(ip+":"+r.URL.Path), now).Scan(&count)
 	return err == nil && count <= limit
 }
+
+var lastAuthPruneUnix atomic.Int64
+
 func (s *BrowserService) profile(r *http.Request, c *TokenClaims) map[string]any {
 	return s.profileFor(r.Context(), c)
 }
 func (s *BrowserService) profileFor(ctx context.Context, c *TokenClaims) map[string]any {
 	name := c.Email
 	onboard, first := true, true
-	if c.PrincipalType == "user" {
-		_ = s.pool.QueryRow(ctx, `SELECT COALESCE(full_name,''),COALESCE(onboarding_completed,false),COALESCE(first_instrumentation_done,false) FROM users WHERE id=$1`, c.UserID).Scan(&name, &onboard, &first)
-	} else {
-		_ = s.pool.QueryRow(ctx, `SELECT name FROM service_accounts WHERE id=$1`, c.UserID).Scan(&name)
+	var tmID, tmName, tmSlug *string
+	var tmDefault *bool
+	if c.ProfileLoaded {
+		name = c.FullName
+		if c.PrincipalType == "user" {
+			onboard = c.OnboardingCompleted
+			first = c.FirstInstrumentationDone
+		}
+		if c.TeamID != "" && c.TeamName != "" && c.TeamSlug != "" {
+			tid, tname, tslug := c.TeamID, c.TeamName, c.TeamSlug
+			tdef := c.IsDefaultTeam
+			tmID, tmName, tmSlug, tmDefault = &tid, &tname, &tslug, &tdef
+		}
+	} else if s.pool != nil {
+		if c.PrincipalType == "user" {
+			_ = s.pool.QueryRow(ctx, `
+				SELECT COALESCE(u.full_name, ''),
+				       COALESCE(u.onboarding_completed, false),
+				       COALESCE(u.first_instrumentation_done, false),
+				       tm.id, tm.name, tm.slug, tm.is_default
+				  FROM users u
+				  LEFT JOIN teams tm ON tm.id = $2 AND tm.company_id = $3 AND tm.deleted_at IS NULL
+				 WHERE u.id = $1`,
+				c.UserID, c.TeamID, c.CompanyID,
+			).Scan(&name, &onboard, &first, &tmID, &tmName, &tmSlug, &tmDefault)
+		} else {
+			_ = s.pool.QueryRow(ctx, `
+				SELECT sa.name,
+				       tm.id, tm.name, tm.slug, tm.is_default
+				  FROM service_accounts sa
+				  LEFT JOIN teams tm ON tm.id = $2 AND tm.company_id = $3 AND tm.deleted_at IS NULL
+				 WHERE sa.id = $1`,
+				c.UserID, c.TeamID, c.CompanyID,
+			).Scan(&name, &tmID, &tmName, &tmSlug, &tmDefault)
+		}
 	}
 	var permissions []string
 	if loader := rbac.DefaultEmbeddedLoader(); loader != nil {
@@ -140,10 +176,9 @@ func (s *BrowserService) profileFor(ctx context.Context, c *TokenClaims) map[str
 		"principal_type":             c.PrincipalType,
 		"team_id":                    c.TeamID,
 	}
-	if c.TeamID != "" && s.pool != nil {
-		if tm, err := teams.Get(ctx, s.pool, c.CompanyID, c.TeamID, false); err == nil && tm != nil {
-			out["team"] = tm.SummaryMap()
-		}
+	if tmID != nil && tmName != nil && tmSlug != nil && tmDefault != nil {
+		tm := &teams.Team{ID: *tmID, Name: *tmName, Slug: *tmSlug, IsDefault: *tmDefault}
+		out["team"] = tm.SummaryMap()
 	}
 	return out
 }
@@ -177,8 +212,13 @@ func (s *BrowserService) handleAuth(w http.ResponseWriter, r *http.Request) {
 		browserError(w, 429, "rate_limited")
 		return
 	}
-	// Prune expired capabilities during auth traffic; indexes bound steady-state session storage.
-	_, _ = s.pool.Exec(r.Context(), `DELETE FROM threadify_browser_logins WHERE expires_at<NOW()-interval '1 day'; DELETE FROM threadify_browser_sessions WHERE expires_at<NOW()-interval '1 day'; DELETE FROM threadify_browser_rate_limits WHERE window_start<NOW()-interval '1 day'`)
+	// Prune expired capabilities at most once per minute instead of every auth request.
+	if nowUnix := s.now().Unix(); nowUnix-lastAuthPruneUnix.Load() >= 60 && lastAuthPruneUnix.CompareAndSwap(lastAuthPruneUnix.Load(), nowUnix) {
+		_, _ = s.pool.Exec(r.Context(), `
+			WITH d1 AS (DELETE FROM threadify_browser_logins WHERE expires_at < NOW() - interval '1 day'),
+			     d2 AS (DELETE FROM threadify_browser_sessions WHERE expires_at < NOW() - interval '1 day')
+			DELETE FROM threadify_browser_rate_limits WHERE window_start < NOW() - interval '1 day'`)
+	}
 	switch r.URL.Path {
 	case "/auth/session/verify":
 		token := oneBrowserCookie(r, s.cookieName(r, "session"))

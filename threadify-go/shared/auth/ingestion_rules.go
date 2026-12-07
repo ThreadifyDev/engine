@@ -78,10 +78,7 @@ func (s *BrowserService) IngestionRulesHandler(store ingestion.Store, next http.
 				return
 			}
 			defer tx.Rollback(r.Context())
-			if err = s.lockUsers(r.Context(), tx); err == nil {
-				err = s.authorizePermission(r.Context(), tx, actor, "ingestion_rules.update")
-			}
-			if err != nil {
+			if err = s.lockAndAuthorizePermission(r.Context(), tx, actor, "ingestion_rules.update"); err != nil {
 				s.userError(w, err)
 				return
 			}

@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"threadify-go/shared/rbac"
+
 	"github.com/Usefused/fused-open-core/oauthserver"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"threadify-go/shared/rbac"
 )
 
 // RoleSource resolves a user's current active membership and roles. It returns
@@ -101,29 +102,95 @@ func (p *Policy) CanGrant(ctx context.Context, userID, scope string) (bool, erro
 	return p.loader.CheckPermission(permissions, scope), nil
 }
 
-// CanUse applies the stored grant ceiling and the user's current roles to a
-// concrete permission, such as contract.read.<contract_id>.
-func (p *Policy) CanUse(ctx context.Context, userID string, granted []string, required string) bool {
-	if p == nil || required == "" {
+// CanUseWithRoles evaluates CanUse against already-loaded live user roles without additional DB queries.
+func (p *Policy) CanUseWithRoles(roles []string, granted []string, required string) bool {
+	if p == nil || required == "" || len(roles) == 0 || len(granted) == 0 {
 		return false
 	}
+	permissions := p.loader.GetPermissionsForRoles(roles, "app_level")
 	for _, scope := range granted {
 		if p.ValidateScope(scope) != nil || !p.loader.CheckPermission([]string{scope}, required) {
 			continue
 		}
-		allowed, err := p.CanGrant(ctx, userID, scope)
-		if err == nil && allowed {
+		if p.loader.CheckPermission(permissions, scope) {
 			return true
 		}
 	}
 	return false
 }
 
+// CanUse applies the stored grant ceiling and the user's current roles to a
+// concrete permission, such as contract.read.<contract_id>.
+func (p *Policy) CanUse(ctx context.Context, userID string, granted []string, required string) bool {
+	if p == nil || required == "" || len(granted) == 0 {
+		return false
+	}
+	hasCandidate := false
+	for _, scope := range granted {
+		if p.ValidateScope(scope) == nil && p.loader.CheckPermission([]string{scope}, required) {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return false
+	}
+	roles, err := p.roles(ctx, userID)
+	if err != nil || len(roles) == 0 {
+		return false
+	}
+	return p.CanUseWithRoles(roles, granted, required)
+}
+
+type requestRoleCacheKey struct{}
+
+type requestRoleCache struct {
+	loaded bool
+	roles  []string
+	err    error
+}
+
+// WithRequestRoleCache scopes role-lookup memoization to a single HTTP request context.
+func WithRequestRoleCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requestRoleCacheKey{}, &requestRoleCache{})
+}
+
 func (p *Policy) Actor(userID, credentialHash string) oauthserver.Actor[string] {
+	return p.ActorWithRoles(userID, credentialHash, nil)
+}
+
+func (p *Policy) ActorWithRoles(userID, credentialHash string, preloadedRoles []string) oauthserver.Actor[string] {
+	var preloadedPerms []string
+	if len(preloadedRoles) > 0 && p != nil && p.loader != nil {
+		preloadedPerms = p.loader.GetPermissionsForRoles(preloadedRoles, "app_level")
+	}
 	return oauthserver.Actor[string]{
 		SubjectID: userID, CredentialID: credentialHash, IsBrowserSession: true,
 		CanGrant: func(ctx context.Context, scope string) (bool, error) {
-			return p.CanGrant(ctx, userID, scope)
+			if err := p.ValidateScope(scope); err != nil {
+				return false, err
+			}
+			if len(preloadedRoles) > 0 {
+				return p.loader.CheckPermission(preloadedPerms, scope), nil
+			}
+			var (
+				roles []string
+				err   error
+			)
+			if cache, ok := ctx.Value(requestRoleCacheKey{}).(*requestRoleCache); ok && cache != nil {
+				if !cache.loaded {
+					cache.roles, cache.err = p.roles(ctx, userID)
+					cache.loaded = true
+				}
+				roles, err = cache.roles, cache.err
+			} else {
+				roles, err = p.roles(ctx, userID)
+			}
+			if err != nil || len(roles) == 0 {
+				return false, errors.New("active Threadify membership required")
+			}
+			permissions := p.loader.GetPermissionsForRoles(roles, "app_level")
+			return p.loader.CheckPermission(permissions, scope), nil
 		},
 	}
 }

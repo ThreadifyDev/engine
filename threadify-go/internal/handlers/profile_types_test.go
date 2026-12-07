@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/domain"
+	serror "threadify-go/shared/errors"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/repository"
 )
@@ -19,19 +20,22 @@ type profileLookup struct {
 	value *domain.EntityProfileType
 }
 
-func (r *profileLookup) GetProfileTypeByID(context.Context, string) (*domain.EntityProfileType, error) {
-	return r.value, nil
-}
-
 type profileWrites struct {
 	repository.EntityProfileRepository
-	called bool
-	err    error
+	typeOwner string
+	called    bool
+	err       error
 }
 
-func (r *profileWrites) CreateProfile(context.Context, *domain.EntityProfile) error {
+func (r *profileWrites) UpsertNamedProfile(_ context.Context, id, companyID, profileTypeID, refKey, name string) (*domain.EntityProfile, error) {
+	if r.typeOwner != companyID {
+		return nil, serror.ErrEntityProfileTypeNotFound
+	}
 	r.called = true
-	return r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &domain.EntityProfile{ID: id, CompanyID: companyID, ProfileTypeID: profileTypeID, RefKey: refKey, Name: name}, nil
 }
 func TestProfileCreationScopeAndQuota(t *testing.T) {
 	for _, test := range []struct {
@@ -45,7 +49,7 @@ func TestProfileCreationScopeAndQuota(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			types := &profileLookup{value: &domain.EntityProfileType{ID: "e3bb38a5-c3d0-42fc-b59c-d3882d06c627", CompanyID: test.company}}
-			profiles := &profileWrites{err: test.err}
+			profiles := &profileWrites{typeOwner: test.company, err: test.err}
 			r := gin.New()
 			r.PUT("/", func(c *gin.Context) { c.Set(sharedauth.CtxCompanyID, "company-a") }, PutProfile(types, profiles))
 			w := httptest.NewRecorder()

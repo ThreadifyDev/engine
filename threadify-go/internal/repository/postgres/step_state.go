@@ -125,6 +125,7 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 	stepName *string,
 	idempotencyKey *string,
 	status *string,
+	actorFilter *string,
 ) ([]*domain.StepStateInfo, error) {
 
 	// Build query with company-level permission filtering
@@ -154,10 +155,10 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 	args := []interface{}{threadID, companyID}
 	argIdx := 3
 
-	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", argIdx); ok {
+	if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses("t", argIdx); ok {
 		query += " AND " + clause
-		args = append(args, arg)
-		argIdx++
+		args = append(args, scopeArgs...)
+		argIdx += len(scopeArgs)
 	}
 
 	// Add optional filters
@@ -176,6 +177,12 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 	if status != nil && *status != "" {
 		query += fmt.Sprintf(" AND s.status = $%d", argIdx)
 		args = append(args, *status)
+		argIdx++
+	}
+
+	if actorFilter != nil && *actorFilter != "" {
+		query += fmt.Sprintf(" AND s.actor = $%d", argIdx)
+		args = append(args, *actorFilter)
 		argIdx++
 	}
 
@@ -314,10 +321,10 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 	params = append(params, companyID)
 	paramIndex++
 
-	if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", paramIndex); ok {
+	if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses("t", paramIndex); ok {
 		whereConditions = append(whereConditions, clause)
-		params = append(params, arg)
-		paramIndex++
+		params = append(params, scopeArgs...)
+		paramIndex += len(scopeArgs)
 	}
 
 	query := fmt.Sprintf(`

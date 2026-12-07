@@ -83,19 +83,22 @@ type MetricsTemplate struct {
 }
 
 type MetricsRepository struct {
-	db      *pgxpool.Pool
-	logger  *zap.Logger
-	sem     chan struct{} // concurrency limiter for metric queries
-	cacheMu sync.Mutex
-	cache   map[string]map[string]cachedMetricEntry
+	db              *pgxpool.Pool
+	logger          *zap.Logger
+	sem             chan struct{} // concurrency limiter for metric queries
+	cacheMu         sync.Mutex
+	cache           map[string]map[string]cachedMetricEntry
+	sysTemplatesMu  sync.RWMutex
+	sysTemplatesMap map[string]MetricsTemplate
 }
 
 func NewMetricsRepository(db *pgxpool.Pool, logger *zap.Logger) *MetricsRepository {
 	return &MetricsRepository{
-		db:     db,
-		logger: logger,
-		sem:    make(chan struct{}, maxConcurrentMetricQueries),
-		cache:  make(map[string]map[string]cachedMetricEntry),
+		db:              db,
+		logger:          logger,
+		sem:             make(chan struct{}, maxConcurrentMetricQueries),
+		cache:           make(map[string]map[string]cachedMetricEntry),
+		sysTemplatesMap: make(map[string]MetricsTemplate),
 	}
 }
 
@@ -165,6 +168,44 @@ func (r *MetricsRepository) ListMetricsTemplates(ctx context.Context) ([]Metrics
 	return templates, nil
 }
 
+// GetSystemMetricsTemplatesByIDs returns built-in system_* templates using an in-memory cache
+// after the first PostgreSQL load.
+func (r *MetricsRepository) GetSystemMetricsTemplatesByIDs(ctx context.Context, ids []string) ([]MetricsTemplate, error) {
+	if len(ids) == 0 {
+		return []MetricsTemplate{}, nil
+	}
+	r.sysTemplatesMu.RLock()
+	cached := make([]MetricsTemplate, 0, len(ids))
+	allHit := true
+	for _, id := range ids {
+		if t, ok := r.sysTemplatesMap[id]; ok {
+			cached = append(cached, t)
+		} else {
+			allHit = false
+			break
+		}
+	}
+	r.sysTemplatesMu.RUnlock()
+	if allHit {
+		return cached, nil
+	}
+
+	loaded, err := r.GetMetricsTemplatesByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(loaded) == len(ids) {
+		r.sysTemplatesMu.Lock()
+		for _, t := range loaded {
+			if strings.HasPrefix(t.ID, "system_") {
+				r.sysTemplatesMap[t.ID] = t
+			}
+		}
+		r.sysTemplatesMu.Unlock()
+	}
+	return loaded, nil
+}
+
 // GetMetricsTemplatesByIDs retrieves metrics templates by their IDs
 func (r *MetricsRepository) GetMetricsTemplatesByIDs(ctx context.Context, ids []string) ([]MetricsTemplate, error) {
 	if len(ids) == 0 {
@@ -207,6 +248,151 @@ func (r *MetricsRepository) GetMetricsTemplatesByIDs(ctx context.Context, ids []
 	}
 
 	return templates, nil
+}
+
+// MetricBatchQuery describes one metric SQL query to run in a pipelined read-only batch.
+type MetricBatchQuery struct {
+	Key                     string
+	SQL                     string
+	StartTime               time.Time
+	EndTime                 time.Time
+	Params                  map[string]any
+	SkipTeamScopeValidation bool
+}
+
+// EvaluateEntityMetricsBatch evaluates multiple entity metric queries in a single pipelined
+// read-only transaction round-trip (BEGIN READ ONLY + SET LOCAL statement_timeout + N SELECTs + COMMIT).
+// If any query fails mid-pipeline (aborting the PostgreSQL transaction), remaining queries fall back
+// to individual read-only transactions so one broken metric never fails sibling metrics.
+func (r *MetricsRepository) EvaluateEntityMetricsBatch(
+	ctx context.Context,
+	entityRefValue string,
+	entityRefKeys []string,
+	queries []MetricBatchQuery,
+) (map[string][]map[string]any, map[string]error) {
+	resultsOut := make(map[string][]map[string]any, len(queries))
+	errsOut := make(map[string]error)
+	if len(queries) == 0 {
+		return resultsOut, errsOut
+	}
+
+	maxDuration := 92 * 24 * time.Hour
+	valid := make([]MetricBatchQuery, 0, len(queries))
+	for _, q := range queries {
+		if !q.SkipTeamScopeValidation {
+			if err := metricbuilder.ValidateSQLTeamScope(q.SQL); err != nil {
+				errsOut[q.Key] = err
+				continue
+			}
+		}
+		if q.StartTime.After(q.EndTime) {
+			errsOut[q.Key] = fmt.Errorf("startTime cannot be after endTime")
+			continue
+		}
+		if q.EndTime.Sub(q.StartTime) > maxDuration {
+			errsOut[q.Key] = fmt.Errorf("time range exceeds the maximum allowed 3 months")
+			continue
+		}
+		valid = append(valid, q)
+	}
+	if len(valid) == 0 {
+		return resultsOut, errsOut
+	}
+
+	teamIDs := resolveMetricTeamIDs(ctx)
+	pipelineOK, failedIdx := func() (bool, int) {
+		select {
+		case r.sem <- struct{}{}:
+			defer func() { <-r.sem }()
+		case <-ctx.Done():
+			for _, q := range valid {
+				errsOut[q.Key] = ctx.Err()
+			}
+			return true, -1
+		}
+
+		timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+
+		conn, err := r.db.Acquire(timeoutCtx)
+		if err != nil {
+			return false, 0
+		}
+		defer func() {
+			if conn.Conn().PgConn().TxStatus() != 'I' {
+				rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = conn.Exec(rbCtx, "ROLLBACK")
+				rbCancel()
+			}
+			conn.Release()
+		}()
+
+		batch := &pgx.Batch{}
+		batch.Queue("BEGIN READ ONLY")
+		batch.Queue("SET LOCAL statement_timeout = '20s'")
+		for _, q := range valid {
+			args := pgx.NamedArgs{
+				"start_time": q.StartTime,
+				"end_time":   q.EndTime,
+				"ref_value":  entityRefValue,
+				"ref_keys":   entityRefKeys,
+				"team_ids":   teamIDs,
+			}
+			for k, v := range q.Params {
+				if _, exists := args[k]; !exists {
+					args[k] = normalizeMetricParam(v)
+				}
+			}
+			cleanQuery := strings.TrimSpace(strings.ReplaceAll(q.SQL, ";", ""))
+			limitedQuery := fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
+			batch.Queue(limitedQuery, args)
+		}
+		batch.Queue("COMMIT")
+
+		br := conn.SendBatch(timeoutCtx, batch)
+		defer br.Close()
+
+		if _, err := br.Exec(); err != nil {
+			return false, 0
+		}
+		if _, err := br.Exec(); err != nil {
+			return false, 0
+		}
+		for i, q := range valid {
+			rows, err := br.Query()
+			if err != nil {
+				errsOut[q.Key] = fmt.Errorf("failed to execute metrics query: %w", err)
+				return false, i + 1
+			}
+			collected, collectErr := pgx.CollectRows(rows, pgx.RowToMap)
+			rows.Close()
+			if collectErr != nil {
+				errsOut[q.Key] = fmt.Errorf("error collecting metrics results: %w", collectErr)
+				return false, i + 1
+			}
+			resultsOut[q.Key] = collected
+		}
+		if _, err := br.Exec(); err != nil {
+			return false, 0
+		}
+		return true, -1
+	}()
+
+	if !pipelineOK && failedIdx >= 0 {
+		for i := failedIdx; i < len(valid); i++ {
+			q := valid[i]
+			if _, alreadyDone := resultsOut[q.Key]; alreadyDone {
+				continue
+			}
+			rows, err := r.evaluateEntityMetric(ctx, q.SQL, entityRefValue, entityRefKeys, q.StartTime, q.EndTime, q.Params)
+			if err != nil {
+				errsOut[q.Key] = err
+			} else {
+				resultsOut[q.Key] = rows
+			}
+		}
+	}
+	return resultsOut, errsOut
 }
 
 func (r *MetricsRepository) EvaluateEntityMetric(
@@ -267,29 +453,41 @@ func (r *MetricsRepository) evaluateEntityMetric(
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	tx, err := r.db.BeginTx(timeoutCtx, pgx.TxOptions{
-		AccessMode: pgx.ReadOnly,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to begin read-only transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(context.Background())
-	}()
-
-	if _, err := tx.Exec(timeoutCtx, "SET LOCAL statement_timeout = '20s'"); err != nil {
-		return nil, fmt.Errorf("failed to set statement timeout: %w", err)
-	}
-
 	// Remove ALL semicolons from the template SQL — they are statement terminators
 	// and are invalid inside the subquery wrapper we add for safety.
-	cleanQuery := strings.ReplaceAll(sqlQuery, ";", "")
-	cleanQuery = strings.TrimSpace(cleanQuery)
-
+	cleanQuery := strings.TrimSpace(strings.ReplaceAll(sqlQuery, ";", ""))
 	limitedQuery := fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
 
-	// Execute the query using pgx.NamedArgs
-	rows, err := tx.Query(timeoutCtx, limitedQuery, args)
+	conn, err := r.db.Acquire(timeoutCtx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to acquire connection for metrics query: %w", err)
+	}
+	defer func() {
+		if conn.Conn().PgConn().TxStatus() != 'I' {
+			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, _ = conn.Exec(rbCtx, "ROLLBACK")
+			rbCancel()
+		}
+		conn.Release()
+	}()
+
+	// Pipeline BEGIN READ ONLY + SET LOCAL statement_timeout + SELECT + COMMIT in 1 network round-trip.
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN READ ONLY")
+	batch.Queue("SET LOCAL statement_timeout = '20s'")
+	batch.Queue(limitedQuery, args)
+	batch.Queue("COMMIT")
+
+	br := conn.SendBatch(timeoutCtx, batch)
+	defer br.Close()
+
+	if _, err := br.Exec(); err != nil {
+		return nil, fmt.Errorf("failed to begin read-only transaction: %w", err)
+	}
+	if _, err := br.Exec(); err != nil {
+		return nil, fmt.Errorf("failed to set statement timeout: %w", err)
+	}
+	rows, err := br.Query()
 	if err != nil {
 		r.logger.Error("metrics query execution failed",
 			zap.String("cleanQuery", cleanQuery),
@@ -297,14 +495,12 @@ func (r *MetricsRepository) evaluateEntityMetric(
 		)
 		return nil, fmt.Errorf("failed to execute metrics query: %w", err)
 	}
-	defer rows.Close()
-
-	results, err := pgx.CollectRows(rows, pgx.RowToMap)
-	if err != nil {
-		return nil, fmt.Errorf("error collecting metrics results: %w", err)
+	results, collectErr := pgx.CollectRows(rows, pgx.RowToMap)
+	rows.Close()
+	if collectErr != nil {
+		return nil, fmt.Errorf("error collecting metrics results: %w", collectErr)
 	}
-
-	if err := tx.Commit(timeoutCtx); err != nil {
+	if _, err := br.Exec(); err != nil {
 		return nil, fmt.Errorf("failed to commit metrics transaction: %w", err)
 	}
 

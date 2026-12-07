@@ -194,6 +194,7 @@ type cohortPath struct {
 type cohort struct {
 	resp  GeneratePathsResponse
 	paths []*cohortPath
+	items []postgres.BacktestThreadData
 }
 
 func finishedStatus(s domain.ThreadStatus) bool {
@@ -530,6 +531,7 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 		}
 	}
 	c := mapCohort(items, th, live, liveVersion, privateKeys)
+	c.items = items
 	if c.resp.ThreadsFinished < th.MinThreads {
 		return c, 422, map[string]any{
 			"message": fmt.Sprintf("Found %s that finished; at least %d are needed to judge paths. Widen the selection or lower the minimum.",
@@ -610,15 +612,17 @@ func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string
 		s.logger.Error("generated rulebook doesn't compile", zap.String("name", name), zap.Error(err))
 		return 500, map[string]string{"message": "The generated rulebook didn't compile; please report this"}
 	}
-	if _, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil {
+	var existing *domain.Contract
+	if ex, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil && ex != nil {
 		d.Exists = true
+		existing = ex
 	}
-	status, bt := s.BacktestRulebook(ctx, companyID, BacktestRulebookRequest{
+	status, bt := s.backtestRulebookWithThreads(ctx, companyID, BacktestRulebookRequest{
 		Compiled:    d.Compiled,
 		Source:      d.Source,
 		PrivateKeys: req.PrivateKeys,
 		Selectors:   req.Selectors,
-	})
+	}, c.items, existing)
 	if status == 200 {
 		if resp, ok := bt.(BacktestRulebookResponse); ok {
 			d.Backtest = &resp

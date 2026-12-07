@@ -7,9 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Usefused/fused-open-core/oauthserver"
 	"threadify-go/shared/oauthprovider"
 	"threadify-go/shared/rbac"
+
+	"github.com/Usefused/fused-open-core/oauthserver"
 )
 
 type oauthRuntime struct {
@@ -52,7 +53,7 @@ func (s *BrowserService) OAuthServer(ctx context.Context, loader *rbac.Loader, p
 			if err != nil || claims.PrincipalType != "user" {
 				return oauthprovider.BrowserActor{}, ErrBrowserAuth
 			}
-			return oauthprovider.BrowserActor{UserID: claims.UserID, CredentialHash: browserHash(cookie), Admin: actorHasPermission(claims, "oauth_client.manage")}, nil
+			return oauthprovider.BrowserActor{UserID: claims.UserID, CredentialHash: browserHash(cookie), Admin: actorHasPermission(claims, "oauth_client.manage"), Roles: claims.Roles}, nil
 		},
 		SameOrigin: s.sameOrigin,
 		ValidCSRF:  func(r *http.Request) bool { return s.validCSRF(r, oneBrowserCookie(r, s.cookieName(r, "session"))) },
@@ -61,7 +62,7 @@ func (s *BrowserService) OAuthServer(ctx context.Context, loader *rbac.Loader, p
 	return server.Wrap(next), nil
 }
 
-// VerifyOAuthAccess resolves a live token row and current user membership.
+// VerifyOAuthAccess resolves a live token row and current user membership in 1 SQL query.
 // Route permissions must still be checked with OAuthCanUse.
 func VerifyOAuthAccess(ctx context.Context, token string) (*TokenClaims, error) {
 	runtime := currentOAuth.Load()
@@ -69,20 +70,34 @@ func VerifyOAuthAccess(ctx context.Context, token string) (*TokenClaims, error) 
 	if runtime == nil || browser == nil || !strings.HasPrefix(token, oauthprovider.Prefixes.AccessToken) {
 		return nil, oauthserver.ErrInvalidGrant
 	}
-	userID, scopes, err := runtime.store.AccessGrant(ctx, token)
+	grant, err := runtime.store.AccessGrantPrincipal(ctx, token)
 	if err != nil {
 		return nil, oauthserver.ErrInvalidGrant
 	}
-	claims, err := browser.principalClaims(ctx, userID, "user", time.Now().Add(time.Hour))
-	if err != nil {
-		return nil, oauthserver.ErrInvalidGrant
-	}
-	claims.OAuthAccess = true
-	claims.OAuthScopes = scopes
-	return claims, nil
+	return &TokenClaims{
+		UserID:        grant.UserID,
+		Sub:           grant.UserID,
+		CompanyID:     browser.registry.CompanyID(),
+		Email:         grant.Email,
+		EmailVerified: grant.EmailVerified,
+		Roles:         grant.Roles,
+		ExpiresAt:     time.Now().Add(time.Hour),
+		PrincipalType: "user",
+		TeamID:        grant.TeamID,
+		IsDefaultTeam: grant.IsDefaultTeam,
+		SeesAllTeams:  SeesAllTeams(grant.Roles),
+		OAuthAccess:   true,
+		OAuthScopes:   grant.Scopes,
+	}, nil
 }
 
 func OAuthCanUse(ctx context.Context, claims *TokenClaims, permission string) bool {
 	runtime := currentOAuth.Load()
-	return runtime != nil && claims != nil && len(claims.OAuthScopes) > 0 && runtime.policy.CanUse(ctx, claims.UserID, claims.OAuthScopes, permission)
+	if runtime == nil || claims == nil || len(claims.OAuthScopes) == 0 {
+		return false
+	}
+	if len(claims.Roles) > 0 {
+		return runtime.policy.CanUseWithRoles(claims.Roles, claims.OAuthScopes, permission)
+	}
+	return runtime.policy.CanUse(ctx, claims.UserID, claims.OAuthScopes, permission)
 }

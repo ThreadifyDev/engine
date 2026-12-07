@@ -27,6 +27,8 @@ import (
 	"threadify-go/shared/rbac"
 	sharedrepo "threadify-go/shared/repository"
 
+	"threadify-go/shared/registry"
+
 	gqlgen "github.com/99designs/gqlgen/graphql"
 	"github.com/threadify/engine/internal/archiver"
 	"github.com/threadify/engine/internal/broker"
@@ -45,7 +47,6 @@ import (
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/internal/workerpool"
 	"github.com/threadify/engine/pkg/ledger"
-	"threadify-go/shared/registry"
 )
 
 type App struct {
@@ -139,6 +140,9 @@ func (s *services) stopAll(ctx context.Context) error {
 		return nil
 	}
 	var result error
+	if s.otelTrace != nil {
+		result = errors.Join(result, s.otelTrace.Stop(ctx))
+	}
 	if s.workflow != nil {
 		// Stop claiming new runs first; in-flight runs finish on the workflow pool.
 		result = errors.Join(result, s.workflow.Stop(ctx))
@@ -482,6 +486,7 @@ func initRepositories(
 
 	liveAccess := postgres.NewLiveAccessRepository(inf.db.Pool, postgres.NewAccessRepository(inf.db.Pool), inf.threadMirror, logger)
 	liveAccess.SetRBACLoader(rbacLoader)
+	liveAccess.SetNotifier(inf.liveNotifier)
 	r.access = liveAccess
 	r.otelTrace = postgres.NewLiveOTelTraceRepository(inf.db.Pool, 24*time.Hour, 30*time.Second)
 	r.ruleSteps = postgres.NewLiveRuleStepRepository(inf.db.Pool, inf.threadMirror)
@@ -580,6 +585,11 @@ func initServices(
 		return nil, fmt.Errorf("build thread service: %w", err)
 	}
 	svcs.otelTrace = service.NewOTelTraceService(svcs.thread, repos.otelTrace, logger)
+	svcs.otelTrace.SetBufferConfig(
+		cfg.OTel.BufferSize,
+		cfg.OTel.MaxBufferSpans,
+		time.Duration(cfg.OTel.FlushIntervalMs)*time.Millisecond,
+	)
 
 	wfLedger := service.NewThreadWorkflowLedger(svcs.thread, repos.workflow, repos.ruleSteps)
 	svcs.workflow = service.NewWorkflowService(
@@ -730,7 +740,14 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	})
 	mcpGroup.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
 	mcpGroup.Use(middleware.CreditUsageMiddleware(svcs.plan, logger))
-	mountMCPServer(mcpGroup, cfg, logger)
+	inProcessGQL := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := graphql.WithRequestCache(req.Context())
+		if browser != nil {
+			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(req))
+		}
+		gqlHandler.ServeHTTP(w, req.WithContext(ctx))
+	})
+	mountMCPServer(mcpGroup, cfg, logger, inProcessGQL)
 
 	// Public v1.
 	v1Public := r.Group("/v1")
@@ -887,7 +904,7 @@ func shutdownGuard(shuttingDown *atomic.Bool) gin.HandlerFunc {
 
 func graphqlMiddleware(h *handler.Server, browser *sharedauth.BrowserService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx := sharedauth.ContextFromGin(c)
+		ctx := graphql.WithRequestCache(sharedauth.ContextFromGin(c))
 		if browser != nil {
 			ctx = graphql.WithRequestOrigin(ctx, browser.RequestOrigin(c.Request))
 		}

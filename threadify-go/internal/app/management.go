@@ -60,6 +60,15 @@ func mountManagementRoutes(v1 *gin.RouterGroup, mgmt *managementHandlers, inf *i
 	v1.DELETE("/service-accounts/:id", guard("serviceaccount.delete"), mgmt.account.DeleteServiceAccount)
 	// Only a human principal can edit a personal/company profile.
 	human := func(c *gin.Context) {
+		if isHuman, known := classifyInviteCallerFromContext(c); known {
+			if !isHuman {
+				err := sharedauth.NewReadError(403, "human_profile_required")
+				c.AbortWithStatusJSON(err.Status, err.Fields)
+				return
+			}
+			c.Next()
+			return
+		}
 		if err := humanPrincipal(c.Request.Context(), inf, c.GetString(sharedauth.CtxUserID), c.GetString(sharedauth.CtxCompanyID)); err != nil {
 			c.AbortWithStatusJSON(err.Status, err.Fields)
 			return

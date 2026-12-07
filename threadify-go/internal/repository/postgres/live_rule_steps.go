@@ -62,9 +62,17 @@ func (r *LiveRuleStepRepository) List(ctx context.Context, threadID string) ([]r
 	startEpoch := r.mirror.Epoch()
 	sinceSeq, base := r.mirror.GetStepsWatermark(threadID)
 
-	rows, err := r.pool.Query(ctx,
-		`SELECT seq, step_json FROM thread_live_steps WHERE thread_id = $1 AND seq > $2 ORDER BY seq ASC`,
-		threadID, sinceSeq,
+	rows, err := r.pool.Query(ctx, `
+		SELECT seq, step_json
+		FROM (
+			SELECT seq, step_json
+			FROM thread_live_steps
+			WHERE thread_id = $1 AND seq > $2
+			ORDER BY seq DESC
+			LIMIT $3
+		) recent
+		ORDER BY seq ASC`,
+		threadID, sinceSeq, liveMaxRuleSteps,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list rule steps: %w", err)

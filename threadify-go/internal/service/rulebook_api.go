@@ -11,14 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
+	sharedauth "threadify-go/shared/auth"
+	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
+
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
 	"github.com/threadify/engine/internal/mapper"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
-	sharedauth "threadify-go/shared/auth"
-	shderrors "threadify-go/shared/errors"
-	"threadify-go/shared/teams"
 )
 
 type rulebookPoolProvider interface {
@@ -43,6 +44,8 @@ type RulebookStore interface {
 		setLive bool,
 	) (*domain.Contract, *domain.ContractVersion, error)
 	GetImporters(ctx context.Context, companyID, targetName string) (*domain.RulebookReach, error)
+	GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error)
+	GetContractWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.Contract, []*domain.ContractVersion, *domain.RulebookReach, error)
 }
 
 // BacktestReader loads historical threads and recorded steps for stateless rulebook backtesting.
@@ -147,12 +150,12 @@ type BacktestOverride struct {
 
 // BacktestRulebookRequest is the JSON payload for POST /v1/rulebooks/test.
 type BacktestRulebookRequest struct {
-	Compiled       string                           `json:"compiled"`
-	Source         string                           `json:"source,omitempty"`
-	Overrides      map[string]BacktestOverride      `json:"overrides,omitempty"`
-	AgainstVersion int                              `json:"againstVersion,omitempty"`
-	PrivateKeys    []string                         `json:"privateKeys,omitempty"`
-	Selectors      postgres.BacktestThreadSelector  `json:"selectors"`
+	Compiled       string                          `json:"compiled"`
+	Source         string                          `json:"source,omitempty"`
+	Overrides      map[string]BacktestOverride     `json:"overrides,omitempty"`
+	AgainstVersion int                             `json:"againstVersion,omitempty"`
+	PrivateKeys    []string                        `json:"privateKeys,omitempty"`
+	Selectors      postgres.BacktestThreadSelector `json:"selectors"`
 }
 
 // BacktestViolation describes a single rule failure on a backtested thread.
@@ -169,14 +172,14 @@ type BacktestViolation struct {
 
 // BacktestThreadExample summarizes one example thread with violations or changes.
 type BacktestThreadExample struct {
-	ThreadID   string              `json:"threadId"`
-	Status     string              `json:"status"`
-	Refs       map[string]string   `json:"refs,omitempty"`
-	Tags       []string            `json:"tags,omitempty"`
-	Added      []BacktestViolation `json:"added,omitempty"`
-	Resolved   []BacktestViolation `json:"resolved,omitempty"`
-	Unchanged  []BacktestViolation `json:"unchanged,omitempty"`
-	WouldPass  bool                `json:"wouldPass"`
+	ThreadID  string              `json:"threadId"`
+	Status    string              `json:"status"`
+	Refs      map[string]string   `json:"refs,omitempty"`
+	Tags      []string            `json:"tags,omitempty"`
+	Added     []BacktestViolation `json:"added,omitempty"`
+	Resolved  []BacktestViolation `json:"resolved,omitempty"`
+	Unchanged []BacktestViolation `json:"unchanged,omitempty"`
+	WouldPass bool                `json:"wouldPass"`
 }
 
 // BacktestRulebookResponse is returned by POST /v1/rulebooks/test.
@@ -197,8 +200,15 @@ type BacktestRulebookResponse struct {
 
 // GetRulebook fetches a rulebook by name and version (or live/latest).
 func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name string, version *int, status string) (int, any) {
-	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	wantLive := (version == nil || *version <= 0) && strings.EqualFold(status, domain.ContractVersionStatusLive)
+	targetVer := -1
+	if version != nil && *version > 0 {
+		targetVer = *version
+	} else if wantLive {
+		targetVer = 0
+	}
+	contract, ver, err := s.store.GetContractAndVersionByName(ctx, name, companyID, targetVer)
+	if err != nil && contract == nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
 		}
@@ -207,21 +217,11 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
-
-	var ver *domain.ContractVersion
-	switch {
-	case version != nil && *version > 0:
-		ver, err = s.store.GetVersion(ctx, contract.ID, *version)
-	case strings.EqualFold(status, domain.ContractVersionStatusLive):
-		if contract.LiveVersion == nil || *contract.LiveVersion <= 0 {
-			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q has no live published version", name)}
-		}
-		ver, err = s.store.GetVersion(ctx, contract.ID, *contract.LiveVersion)
-	default:
-		ver, err = s.store.GetLatestVersion(ctx, contract.ID)
+	if wantLive && (contract.LiveVersion == nil || *contract.LiveVersion <= 0) {
+		return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q has no live published version", name)}
 	}
-	if err != nil {
-		if errors.Is(err, shderrors.ErrContractNotFound) {
+	if err != nil || ver == nil {
+		if err == nil || errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": "Rulebook version not found"}
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook version"}
@@ -241,8 +241,8 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 
 // GetReach returns all rulebooks importing targetName.
 func (s *RulebookAPIService) GetReach(ctx context.Context, companyID, name string) (int, any) {
-	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	contract, reach, err := s.store.GetRulebookReachByName(ctx, companyID, name)
+	if err != nil || contract == nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
 		}
@@ -250,10 +250,6 @@ func (s *RulebookAPIService) GetReach(ctx context.Context, companyID, name strin
 	}
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
-	}
-	reach, err := s.store.GetImporters(ctx, companyID, name)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to inspect rulebook reach"}
 	}
 	return 200, reach
 }
@@ -287,8 +283,12 @@ func (s *RulebookAPIService) GetResults(ctx context.Context, companyID, name str
 	if days > 365 {
 		return 400, map[string]string{"message": "days must be between 1 and 365"}
 	}
-	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	targetVer := 0
+	if version != nil && *version > 0 {
+		targetVer = *version
+	}
+	contract, ver, err := s.store.GetContractAndVersionByName(ctx, name, companyID, targetVer)
+	if err != nil && contract == nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
 		}
@@ -296,15 +296,6 @@ func (s *RulebookAPIService) GetResults(ctx context.Context, companyID, name str
 	}
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
-	}
-	var ver *domain.ContractVersion
-	switch {
-	case version != nil && *version > 0:
-		ver, err = s.store.GetVersion(ctx, contract.ID, *version)
-	case contract.LiveVersion != nil && *contract.LiveVersion > 0:
-		ver, err = s.store.GetVersion(ctx, contract.ID, *contract.LiveVersion)
-	default:
-		ver, err = s.store.GetLatestVersion(ctx, contract.ID)
 	}
 	if err != nil || ver == nil {
 		if err == nil || errors.Is(err, shderrors.ErrContractNotFound) {
@@ -336,7 +327,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	}
 	origin := normalizeOrigin(req.Origin)
 
-	existing, err := s.store.GetByNameAndCompany(ctx, compiled.Name, companyID)
+	existing, latest, err := s.store.GetContractAndVersionByName(ctx, compiled.Name, companyID, -1)
 	if err != nil && !errors.Is(err, shderrors.ErrContractNotFound) {
 		return 500, map[string]string{"message": "Failed to look up rulebook"}
 	}
@@ -427,6 +418,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			s.logger.Error("create rulebook failed", zap.Error(err))
 			return 500, map[string]string{"message": "Failed to create rulebook"}
 		}
+		s.codeRulebooks.InvalidateLiveCache()
 		verDTO, err := mapper.ToContractVersionDTO(versionModel, contractModel.Name)
 		if err != nil {
 			return 500, map[string]string{"message": "Failed to serialize rulebook version"}
@@ -440,8 +432,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		}
 	}
 
-	latest, err := s.store.GetLatestVersion(ctx, existing.ID)
-	if err != nil {
+	if latest == nil {
 		return 500, map[string]string{"message": "Failed to load latest rulebook version"}
 	}
 
@@ -470,7 +461,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			if err != nil {
 				return 500, map[string]string{"message": "Failed to publish existing draft version"}
 			}
-			s.markReplaced(ctx, existing.ID, existing.LiveVersion, latest.Version)
+			s.codeRulebooks.InvalidateLiveCache()
 			verDTO, err := mapper.ToContractVersionDTO(updatedVersion, updatedContract.Name)
 			if err != nil {
 				return 500, map[string]string{"message": "Failed to serialize rulebook version"}
@@ -508,21 +499,6 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	if req.Publish {
 		liveVer = &next
 	}
-	updated, err := s.store.Update(ctx, domain.UpdateContractParams{
-		ContractID:      existing.ID,
-		Description:     existing.Description,
-		ContentHash:     hash,
-		LatestVersion:   next,
-		LiveVersion:     liveVer,
-		ExpectedVersion: existing.LatestVersion,
-		UpdatedAt:       now,
-	})
-	if err != nil {
-		if strings.Contains(err.Error(), "concurrent update detected") {
-			return 409, map[string]string{"message": "The rulebook was updated by another process. Please pull and try again."}
-		}
-		return 500, map[string]string{"message": "Failed to update rulebook"}
-	}
 	versionModel := &domain.ContractVersion{
 		ID:          uuid.New().String(),
 		Version:     next,
@@ -541,11 +517,24 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if err := s.store.CreateVersion(ctx, versionModel); err != nil {
-		return 500, map[string]string{"message": "Failed to create new rulebook version"}
+	updateParams := domain.UpdateContractParams{
+		ContractID:      existing.ID,
+		Description:     existing.Description,
+		ContentHash:     hash,
+		LatestVersion:   next,
+		LiveVersion:     liveVer,
+		ExpectedVersion: existing.LatestVersion,
+		UpdatedAt:       now,
+	}
+	updated, err := s.store.UpdateAndCreateVersion(ctx, updateParams, versionModel, req.Publish)
+	if err != nil {
+		if strings.Contains(err.Error(), "concurrent update detected") {
+			return 409, map[string]string{"message": "The rulebook was updated by another process. Please pull and try again."}
+		}
+		return 500, map[string]string{"message": "Failed to update rulebook"}
 	}
 	if req.Publish {
-		s.markReplaced(ctx, existing.ID, existing.LiveVersion, next)
+		s.codeRulebooks.InvalidateLiveCache()
 	}
 	verDTO, err := mapper.ToContractVersionDTO(versionModel, updated.Name)
 	if err != nil {
@@ -571,8 +560,8 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 		return 400, map[string]string{"message": "status must be testing, live, or archived"}
 	}
 
-	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	contract, ver, err := s.store.GetContractAndVersionByName(ctx, name, companyID, version)
+	if err != nil && contract == nil {
 		if errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
 		}
@@ -581,9 +570,8 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
-	ver, err := s.store.GetVersion(ctx, contract.ID, version)
-	if err != nil {
-		if errors.Is(err, shderrors.ErrContractNotFound) {
+	if err != nil || ver == nil {
+		if err == nil || errors.Is(err, shderrors.ErrContractNotFound) {
 			return 404, map[string]string{"message": "Rulebook version not found"}
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook version"}
@@ -621,9 +609,7 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to update rulebook status"}
 	}
-	if setLive {
-		s.markReplaced(ctx, contract.ID, contract.LiveVersion, version)
-	}
+	s.codeRulebooks.InvalidateLiveCache()
 	verDTO, err := mapper.ToContractVersionDTO(updatedVersion, updatedContract.Name)
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to serialize rulebook version"}
@@ -639,7 +625,17 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 // BacktestRulebook evaluates an unsynced compiled rulebook (plus optional local
 // overrides for imported rulebooks) against historical threads without mutating state.
 func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID string, req BacktestRulebookRequest) (int, any) {
-	if s.backtest == nil {
+	return s.backtestRulebookWithThreads(ctx, companyID, req, nil, nil)
+}
+
+func (s *RulebookAPIService) backtestRulebookWithThreads(
+	ctx context.Context,
+	companyID string,
+	req BacktestRulebookRequest,
+	preloadedThreads []postgres.BacktestThreadData,
+	preloadedExisting *domain.Contract,
+) (int, any) {
+	if preloadedThreads == nil && s.backtest == nil {
 		return 503, map[string]string{"message": "Backtest query store is not available"}
 	}
 	if strings.TrimSpace(req.Compiled) == "" {
@@ -688,7 +684,11 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 	var baselineVer *int
 	baselineAllowed := true
 	if !scope.All {
-		if existing, cErr := s.store.GetByNameAndCompany(ctx, candidate.Name, companyID); cErr == nil && existing != nil && !scope.AllowsTeam(existing.TeamID) {
+		existing := preloadedExisting
+		if existing == nil {
+			existing, _ = s.store.GetByNameAndCompany(ctx, candidate.Name, companyID)
+		}
+		if existing != nil && !scope.AllowsTeam(existing.TeamID) {
 			baselineAllowed = false
 		}
 	}
@@ -719,10 +719,14 @@ func (s *RulebookAPIService) BacktestRulebook(ctx context.Context, companyID str
 		sel.Contract = candidate.Name
 	}
 
-	threads, err := s.backtest.QueryThreads(ctx, companyID, sel)
-	if err != nil {
-		s.logger.Error("backtest thread query failed", zap.Error(err))
-		return 500, map[string]string{"message": "Failed to query threads for backtest"}
+	threads := preloadedThreads
+	if threads == nil {
+		var err error
+		threads, err = s.backtest.QueryThreads(ctx, companyID, sel)
+		if err != nil {
+			s.logger.Error("backtest thread query failed", zap.Error(err))
+			return 500, map[string]string{"message": "Failed to query threads for backtest"}
+		}
 	}
 
 	const maxExamples = 25
@@ -794,7 +798,8 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 		return err
 	}
 	scope := postgres.TeamScopeFromContext(ctx)
-	// For draft syncs, check existence, team access, and acyclicity in one walk.
+	// For draft syncs, check existence, team access, and acyclicity in one walk,
+	// batch-loading all direct imports at each depth level in 1 SQL query.
 	stack := []string{rb.Name}
 	inStack := map[string]bool{rb.Name: true}
 	checked := map[string]bool{}
@@ -803,20 +808,47 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 		if depth > rulebook.MaxImportDepth {
 			return fmt.Errorf("rulebook imports exceed maximum depth of %d", rulebook.MaxImportDepth)
 		}
+		var batchItems map[string]domain.ContractWithSelectedVersion
+		var batchContracts map[string]*domain.Contract
+		if len(imports) > 0 {
+			bNames := make([]string, 0, len(imports))
+			bVers := make([]int, 0, len(imports))
+			for _, imp := range imports {
+				if inStack[imp.Name] {
+					continue
+				}
+				vReq := 0
+				if imp.Version != nil {
+					vReq = *imp.Version
+				}
+				bNames = append(bNames, imp.Name)
+				bVers = append(bVers, vReq)
+			}
+			if len(bNames) > 0 {
+				var bErr error
+				batchItems, batchContracts, bErr = s.store.GetContractsAndVersionsBatch(ctx, companyID, bNames, bVers)
+				if bErr != nil {
+					return bErr
+				}
+			}
+		}
+
 		for _, imp := range imports {
 			if inStack[imp.Name] {
 				return fmt.Errorf("%w: %s", ErrCircularRulebookImport, joinChain(append(append([]string(nil), stack...), imp.Name)))
 			}
-			c, err := s.store.GetByNameAndCompany(ctx, imp.Name, companyID)
-			if err != nil {
+			c := batchContracts[imp.Name]
+			if c == nil {
 				return fmt.Errorf("imported rulebook %q was not found", imp.Name)
 			}
 			if !scope.AllowsTeam(c.TeamID) {
 				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
 			}
 			verNum := c.LatestVersion
+			reqVer := 0
 			if imp.Version != nil {
 				verNum = *imp.Version
+				reqVer = *imp.Version
 			} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
 				verNum = *c.LiveVersion
 			}
@@ -824,14 +856,15 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 			if checked[key] {
 				continue
 			}
-			ver, err := s.store.GetVersion(ctx, c.ID, verNum)
-			if err != nil {
+			item, ok := batchItems[fmt.Sprintf("%s@%d", imp.Name, reqVer)]
+			if !ok {
 				return fmt.Errorf("imported rulebook %q v%d was not found", imp.Name, verNum)
 			}
-			if !isCodeRulebookVersion(ver) {
+			vCopy := item.Version
+			if !isCodeRulebookVersion(&vCopy) {
 				return fmt.Errorf("imported rulebook %q v%d is not a code rulebook", imp.Name, verNum)
 			}
-			depRB, err := rulebook.Compile(ver.Content, rulebook.DefaultLimits)
+			depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits)
 			if err != nil {
 				return fmt.Errorf("imported rulebook %q v%d is invalid: %w", imp.Name, verNum, err)
 			}
@@ -849,27 +882,6 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 		return nil
 	}
 	return walk(rb.Imports, 1)
-}
-
-// markReplaced records that newLive took over from the previously live
-// version. The old version keeps working for threads and imports that name it,
-// and can be made live again. A failure leaves its status as it was, which
-// only affects how it's labelled, so it's logged rather than returned.
-func (s *RulebookAPIService) markReplaced(ctx context.Context, contractID string, previousLive *int, newLive int) {
-	if previousLive == nil || *previousLive <= 0 || *previousLive == newLive {
-		return
-	}
-	prev, err := s.store.GetVersion(ctx, contractID, *previousLive)
-	if err != nil {
-		s.logger.Warn("load previously live rulebook version", zap.String("contract_id", contractID), zap.Int("version", *previousLive), zap.Error(err))
-		return
-	}
-	if prev.Status != "" && prev.Status != domain.ContractVersionStatusLive {
-		return
-	}
-	if _, _, err := s.store.SetVersionStatus(ctx, contractID, *previousLive, domain.ContractVersionStatusReplaced, nil, nil, false); err != nil {
-		s.logger.Warn("mark rulebook version replaced", zap.String("contract_id", contractID), zap.Int("version", *previousLive), zap.Error(err))
-	}
 }
 
 func allowedStatusTransition(from, to string) bool {

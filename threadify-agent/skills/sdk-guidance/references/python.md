@@ -32,8 +32,10 @@ finally:
 
 Use the application's stable key to resume the same active thread within your
 team (`thread_key` is scoped **per team**; the `Default` team keeps legacy
-derivation, while non-default teams isolate keys per team). Python SDK 0.3 and
-later adds `wait_for` and `wait_for_validation`; wait timeouts use seconds.
+derivation, while non-default teams isolate keys per team). Use `can` (with
+`context=...`) to ask before a side effect, and `wait_for` (with `step_id=...`
+for one exact event) to wait until a step happened and was judged correct; wait
+timeouts use seconds.
 
 To join an existing thread across teams or organizations, mint a signed invite
 token (`await thread.invite_party(InviteOptions(role=..., access_level=..., expires_in=...))`

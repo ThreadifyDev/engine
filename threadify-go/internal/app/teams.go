@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -9,15 +8,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/dto"
-	"github.com/threadify/engine/internal/repository/postgres"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/teams"
+
+	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/dto"
+	"github.com/threadify/engine/internal/repository/postgres"
 )
 
 type teamAssignTarget struct {
@@ -186,8 +185,50 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 		callerCompanyID := c.GetString(sharedauth.CtxCompanyID)
 		callerUserID := c.GetString(sharedauth.CtxUserID)
 
-		var threadCompanyID, threadOwnerID string
-		err := pool.QueryRow(ctx, `SELECT company_id, COALESCE(owner_id, '') FROM threads WHERE id = $1`, threadID).Scan(&threadCompanyID, &threadOwnerID)
+		var threadCompanyID, threadOwnerID, callerRuntimeRole string
+		var writeTeamOK, isHuman bool
+		seesAll := sharedauth.CallerSeesAllTeams(ctx)
+		callerTeamID := sharedauth.CallerTeamID(ctx)
+		knownHuman, humanKnown := classifyInviteCallerFromContext(c)
+
+		err := pool.QueryRow(ctx, `
+			SELECT
+				t.company_id,
+				COALESCE(t.owner_id, ''),
+				CASE
+					WHEN $2::bool THEN true
+					WHEN $3 = '' THEN false
+					ELSE EXISTS (
+						SELECT 1 FROM thread_teams tt
+						WHERE tt.thread_id = t.id
+						  AND tt.team_id = $3
+						  AND tt.source NOT IN ('joined_observer', 'joined_external')
+					)
+				END AS write_team_ok,
+				CASE
+					WHEN $4::bool THEN $5::bool
+					WHEN $6 = '' OR $7 = '' THEN false
+					ELSE EXISTS (
+						SELECT 1 FROM users u
+						WHERE u.id = $6 AND u.company_id = $7
+					)
+				END AS is_human,
+				CASE
+					WHEN ($4::bool AND $5::bool) OR $6 = '' THEN ''
+					ELSE COALESCE((
+						SELECT ta.runtime_role
+						  FROM thread_access ta
+						 WHERE ta.thread_id = t.id
+						   AND ta.user_id = $6
+						   AND COALESCE(ta.status, 'active') = 'active'
+						 LIMIT 1
+					), '')
+				END AS caller_runtime_role
+			FROM threads t
+			WHERE t.id = $1
+		`, threadID, seesAll, callerTeamID, humanKnown, knownHuman, callerUserID, callerCompanyID).Scan(
+			&threadCompanyID, &threadOwnerID, &writeTeamOK, &isHuman, &callerRuntimeRole,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": shderrors.ErrThreadNotFound.Error()})
 			return
@@ -196,41 +237,19 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "invite_check_failed"})
 			return
 		}
-		if threadCompanyID != callerCompanyID {
+		if threadCompanyID != callerCompanyID || !writeTeamOK {
 			c.JSON(http.StatusForbidden, gin.H{"error": "access_denied"})
 			return
 		}
 
-		if !sharedauth.CallerSeesAllTeams(ctx) {
-			ok, err := teams.ThreadHasWriteTeam(ctx, pool, threadID, sharedauth.CallerTeamID(ctx))
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "invite_check_failed"})
-				return
-			}
-			if !ok {
-				c.JSON(http.StatusForbidden, gin.H{"error": "access_denied"})
-				return
-			}
-		}
-
-		isHuman, err := isHumanInviteCaller(ctx, pool, c, callerUserID, callerCompanyID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "invite_check_failed"})
-			return
-		}
 		if !isHuman {
 			if svcs.threadAccess == nil {
 				c.JSON(http.StatusForbidden, gin.H{"error": "access_denied"})
 				return
 			}
-			hasInviteAccess, err := svcs.threadAccess.CheckThreadAccess(ctx, threadID, callerUserID, "thread.invite", &domain.Thread{
-				ID:        threadID,
-				OwnerID:   threadOwnerID,
-				CompanyID: threadCompanyID,
-			})
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "invite_check_failed"})
-				return
+			hasInviteAccess := threadOwnerID != "" && threadOwnerID == callerUserID
+			if !hasInviteAccess && callerRuntimeRole != "" {
+				hasInviteAccess = svcs.threadAccess.HasRuntimeRolePermission(callerRuntimeRole, "thread.invite")
 			}
 			if !hasInviteAccess {
 				c.JSON(http.StatusForbidden, gin.H{"error": "access_denied"})
@@ -238,7 +257,7 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 			}
 		}
 
-		resp, err := svcs.thread.CreateThreadInvite(ctx, threadID, callerUserID, callerCompanyID, &domain.InvitePartyCmd{
+		resp, err := svcs.thread.CreateThreadInviteVerified(threadID, callerUserID, &domain.InvitePartyCmd{
 			Role:        req.Role,
 			AccessLevel: accessLevel,
 			ExpiresIn:   expiresIn,
@@ -270,26 +289,21 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 	})
 }
 
-func isHumanInviteCaller(ctx context.Context, pool *pgxpool.Pool, c *gin.Context, userID, companyID string) (bool, error) {
+func classifyInviteCallerFromContext(c *gin.Context) (isHuman, known bool) {
 	if raw, ok := c.Get(sharedauth.CtxClaims); ok {
 		if claims, ok := raw.(*sharedauth.TokenClaims); ok && claims != nil {
 			switch claims.PrincipalType {
 			case "user":
-				return true, nil
+				return true, true
 			case "service_account":
-				return false, nil
+				return false, true
 			}
 		}
 	}
 	if sessionAuth, _ := c.Get(sharedauth.CtxSessionAuth); sessionAuth == true {
-		return true, nil
+		return true, true
 	}
-	if userID == "" || companyID == "" || pool == nil {
-		return false, nil
-	}
-	var exists bool
-	err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND company_id = $2)`, userID, companyID).Scan(&exists)
-	return exists, err
+	return false, false
 }
 
 func writeTeamError(c *gin.Context, err error) {

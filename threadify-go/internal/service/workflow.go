@@ -360,7 +360,7 @@ func (s *WorkflowService) SyncWorkflow(ctx context.Context, ownerID, companyID, 
 	}
 	origin := normalizeOrigin(req.Origin)
 
-	existing, err := s.store.GetByNameAndCompany(ctx, compiled.Name, companyID)
+	existing, latest, err := s.store.GetWorkflowAndVersionByName(ctx, compiled.Name, companyID, -1)
 	if err != nil && !errors.Is(err, domain.ErrWorkflowNotFound) {
 		return 500, map[string]string{"message": "Failed to look up workflow"}
 	}
@@ -444,8 +444,7 @@ func (s *WorkflowService) SyncWorkflow(ctx context.Context, ownerID, companyID, 
 		}
 	}
 
-	latest, err := s.store.GetLatestVersion(ctx, existing.ID)
-	if err != nil {
+	if latest == nil {
 		return 500, map[string]string{"message": "Failed to load latest workflow version"}
 	}
 
@@ -529,8 +528,8 @@ func (s *WorkflowService) TransitionStatus(ctx context.Context, companyID, actor
 		return 400, map[string]string{"message": "status must be live or archived"}
 	}
 
-	wf, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	wf, ver, err := s.store.GetWorkflowAndVersionByName(ctx, name, companyID, version)
+	if err != nil && wf == nil {
 		if errors.Is(err, domain.ErrWorkflowNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Workflow %q not found", name)}
 		}
@@ -539,8 +538,7 @@ func (s *WorkflowService) TransitionStatus(ctx context.Context, companyID, actor
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(wf.TeamID) {
 		return 403, map[string]string{"message": "Access denied: workflow belongs to another team"}
 	}
-	ver, err := s.store.GetVersion(ctx, wf.ID, version)
-	if err != nil {
+	if err != nil || ver == nil {
 		if errors.Is(err, domain.ErrWorkflowNotFound) {
 			return 404, map[string]string{"message": "Workflow version not found"}
 		}
@@ -590,41 +588,40 @@ func (s *WorkflowService) ListWorkflows(ctx context.Context, companyID, search, 
 			return 500, map[string]string{"message": "Failed to filter by team"}
 		}
 	}
-	all, err := s.store.ListByCompany(ctx, companyID)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to list workflows"}
-	}
-	q := strings.ToLower(strings.TrimSpace(search))
-	filtered := make([]WorkflowDTO, 0, len(all))
-	for _, wf := range all {
-		if q != "" && !strings.Contains(strings.ToLower(wf.Name), q) && !strings.Contains(strings.ToLower(wf.Description), q) {
-			continue
-		}
-		filtered = append(filtered, toWorkflowDTO(wf))
-	}
-	total := len(filtered)
 	if offset < 0 {
 		offset = 0
-	}
-	if offset > total {
-		offset = total
 	}
 	if limit <= 0 {
 		limit = 50
 	}
-	end := offset + limit
-	if end > total {
-		end = total
+	items, total, err := s.store.ListWorkflowsByCompany(ctx, companyID, domain.WorkflowListOptions{
+		Search: search,
+		Limit:  limit,
+		Offset: offset,
+	})
+	if err != nil {
+		return 500, map[string]string{"message": "Failed to list workflows"}
+	}
+	dtos := make([]WorkflowDTO, 0, len(items))
+	for _, wf := range items {
+		dtos = append(dtos, toWorkflowDTO(wf))
 	}
 	return 200, WorkflowListResponse{
-		Items:      filtered[offset:end],
+		Items:      dtos,
 		TotalCount: total,
 	}
 }
 
 func (s *WorkflowService) GetWorkflow(ctx context.Context, companyID, name string, version *int, status string) (int, any) {
-	wf, err := s.store.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+	wantLive := (version == nil || *version <= 0) && strings.EqualFold(status, domain.WorkflowVersionStatusLive)
+	targetVer := -1
+	if version != nil && *version > 0 {
+		targetVer = *version
+	} else if wantLive {
+		targetVer = 0
+	}
+	wf, ver, err := s.store.GetWorkflowAndVersionByName(ctx, name, companyID, targetVer)
+	if err != nil && wf == nil {
 		if errors.Is(err, domain.ErrWorkflowNotFound) {
 			return 404, map[string]string{"message": fmt.Sprintf("Workflow %q not found", name)}
 		}
@@ -633,20 +630,10 @@ func (s *WorkflowService) GetWorkflow(ctx context.Context, companyID, name strin
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(wf.TeamID) {
 		return 403, map[string]string{"message": "Access denied: workflow belongs to another team"}
 	}
-
-	var ver *domain.WorkflowVersion
-	switch {
-	case version != nil && *version > 0:
-		ver, err = s.store.GetVersion(ctx, wf.ID, *version)
-	case strings.EqualFold(status, domain.WorkflowVersionStatusLive):
-		if wf.LiveVersion == nil || *wf.LiveVersion <= 0 {
-			return 404, map[string]string{"message": fmt.Sprintf("Workflow %q has no live published version", name)}
-		}
-		ver, err = s.store.GetVersion(ctx, wf.ID, *wf.LiveVersion)
-	default:
-		ver, err = s.store.GetLatestVersion(ctx, wf.ID)
+	if wantLive && (wf.LiveVersion == nil || *wf.LiveVersion <= 0) {
+		return 404, map[string]string{"message": fmt.Sprintf("Workflow %q has no live published version", name)}
 	}
-	if err != nil {
+	if err != nil || ver == nil {
 		if errors.Is(err, domain.ErrWorkflowNotFound) {
 			return 404, map[string]string{"message": "Workflow version not found"}
 		}
@@ -1008,18 +995,17 @@ func (s *WorkflowService) prepareRun(
 
 // EnqueueRuns stores prepared runs (idempotent per trigger event) and starts the queued ones.
 func (s *WorkflowService) EnqueueRuns(ctx context.Context, runs []domain.WorkflowRun) {
-	if s == nil || s.store == nil {
+	if s == nil || s.store == nil || len(runs) == 0 {
+		return
+	}
+	createdSet, err := s.store.CreateRunsIfAbsentBatch(ctx, runs)
+	if err != nil {
+		s.logger.Error("failed to batch record workflow runs", zap.Int("count", len(runs)), zap.Error(err))
 		return
 	}
 	for i := range runs {
-		run := runs[i]
-		created, err := s.store.CreateRunIfAbsent(ctx, &run)
-		if err != nil {
-			s.logger.Error("failed to record workflow run", zap.String("workflow", run.WorkflowName), zap.Error(err))
-			continue
-		}
-		if created && run.Status == domain.WorkflowRunStatusQueued {
-			s.submit(run.ID)
+		if createdSet[runs[i].ID] && runs[i].Status == domain.WorkflowRunStatusQueued {
+			s.submit(runs[i].ID)
 		}
 	}
 }
@@ -1308,19 +1294,13 @@ func (s *WorkflowService) RetryRun(ctx context.Context, companyID, runID string)
 	if s == nil || s.store == nil {
 		return 503, map[string]string{"message": "Workflows unavailable"}
 	}
-	existing, err := s.store.GetRun(ctx, strings.TrimSpace(runID))
-	if err != nil || existing == nil || existing.CompanyID != companyID {
-		return 404, map[string]string{"message": "Workflow run not found"}
-	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(existing.TeamID) {
-		return 404, map[string]string{"message": "Workflow run not found"}
-	}
-	run, err := s.store.RequeueFailedRun(ctx, companyID, existing.ID)
+	trimmedID := strings.TrimSpace(runID)
+	run, priorStatus, err := s.store.RequeueFailedRunScoped(ctx, companyID, trimmedID)
 	switch {
 	case errors.Is(err, domain.ErrWorkflowRunNotFound):
 		return 404, map[string]string{"message": "Workflow run not found"}
 	case errors.Is(err, domain.ErrWorkflowRunNotFailed):
-		return 409, map[string]string{"message": fmt.Sprintf("Run is %s; only failed runs with an existing workflow can be retried", existing.Status)}
+		return 409, map[string]string{"message": fmt.Sprintf("Run is %s; only failed runs with an existing workflow can be retried", priorStatus)}
 	case err != nil:
 		s.logger.Error("failed to requeue workflow run", zap.String("run_id", runID), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to retry workflow run"}
@@ -1504,12 +1484,26 @@ func (s *WorkflowService) resolveTargetThread(ctx context.Context, wf *workflow.
 }
 
 func (s *WorkflowService) loadCheckpoint(ctx context.Context, targetThreadID, runID string, seq int, stepName, idempKey string) (bool, json.RawMessage, error) {
-	// 1. Check the Thread Ledger FIRST by deterministic (stepName, idempotencyKey).
-	found, ledgerCtx, wrapped, err := s.ledger.LoadWorkflowStepFromLedger(ctx, targetThreadID, stepName, idempKey)
-	if err != nil {
-		return false, nil, err
+	var (
+		found     bool
+		ledgerCtx json.RawMessage
+		wrapped   bool
+		runStep   *domain.WorkflowRunStep
+		err       error
+	)
+	if tl, ok := s.ledger.(*ThreadWorkflowLedger); ok && tl != nil && tl.wfRepo != nil {
+		found, ledgerCtx, wrapped, runStep, err = tl.wfRepo.LoadCheckpointFromLedgerAndSteps(ctx, targetThreadID, runID, seq, stepName, idempKey)
+		if err != nil {
+			return false, nil, err
+		}
+	} else {
+		// 1. Check the Thread Ledger FIRST by deterministic (stepName, idempotencyKey).
+		found, ledgerCtx, wrapped, err = s.ledger.LoadWorkflowStepFromLedger(ctx, targetThreadID, stepName, idempKey)
+		if err != nil {
+			return false, nil, err
+		}
+		runStep, _ = s.store.GetRunStep(ctx, runID, seq)
 	}
-	runStep, _ := s.store.GetRunStep(ctx, runID, seq)
 	if found {
 		if runStep != nil && runStep.Status == domain.WorkflowStepStatusCompleted && len(runStep.OutputJSON) > 0 {
 			// If options.context reshaped the ledger context, return the full step output;

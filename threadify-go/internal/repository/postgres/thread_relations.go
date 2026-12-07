@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/pkg/rulebook"
@@ -73,33 +75,53 @@ func (r *pgRelationResolver) enforceTeamScope() bool {
 }
 
 func (r *pgRelationResolver) Parent(ctx context.Context, threadID string, refs map[string]string) (*rulebook.Thread, error) {
-	parentID := strings.TrimSpace(refs["linkedThread:parent"])
-	if parentID == "" && threadID != "" {
+	directParent := strings.TrimSpace(refs["linkedThread:parent"])
+	if directParent != "" {
+		if directParent == threadID {
+			return nil, nil
+		}
+		args := []any{directParent, r.companyID}
+		selectCols, useInlineLive := r.relationSelectCols(&args)
+		whereExtra := r.appendVisibilityFilters(ctx, "t", "", &args)
 		query := `
-			SELECT tr.thread_id
-			FROM thread_refs tr
-			JOIN threads t ON t.id = tr.thread_id
-			WHERE tr.ref_key = 'linkedThread:child'
-			  AND tr.ref_value = $1
-			  AND t.company_id = $2`
-		args := []any{threadID, r.companyID}
-		if r.enforceTeamScope() {
-			if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
-				query += ` AND ` + clause
-				args = append(args, arg)
-			}
+			SELECT ` + selectCols + `
+			FROM threads t
+			WHERE t.id = $1
+			  AND t.company_id = $2` + whereExtra + `
+			LIMIT 1`
+		threads, err := r.queryRelationThreads(ctx, query, args, useInlineLive)
+		if err != nil || len(threads) == 0 {
+			return nil, err
 		}
-		query += ` ORDER BY t.created_at ASC LIMIT 1`
-		var found string
-		err := r.pool.QueryRow(ctx, query, args...).Scan(&found)
-		if err == nil {
-			parentID = strings.TrimSpace(found)
-		}
+		return &threads[0], nil
 	}
-	if parentID == "" || parentID == threadID {
+
+	if threadID == "" {
 		return nil, nil
 	}
-	threads, err := r.loadThreads(ctx, []string{parentID}, "")
+
+	args := []any{threadID, r.companyID}
+	ptExtra := r.appendVisibilityFilters(ctx, "pt", "", &args)
+	selectCols, useInlineLive := r.relationSelectCols(&args)
+	tExtra := r.appendVisibilityFilters(ctx, "t", "", &args)
+	query := `
+		WITH target AS (
+			SELECT tr.thread_id AS id
+			FROM thread_refs tr
+			JOIN threads pt ON pt.id = tr.thread_id
+			WHERE tr.ref_key = 'linkedThread:child'
+			  AND tr.ref_value = $1
+			  AND pt.company_id = $2` + ptExtra + `
+			ORDER BY pt.created_at ASC
+			LIMIT 1
+		)
+		SELECT ` + selectCols + `
+		FROM target tgt
+		JOIN threads t ON t.id = tgt.id
+		WHERE tgt.id <> $1
+		  AND t.company_id = $2` + tExtra
+
+	threads, err := r.queryRelationThreads(ctx, query, args, useInlineLive)
 	if err != nil || len(threads) == 0 {
 		return nil, err
 	}
@@ -110,196 +132,275 @@ func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs
 	if threadID == "" {
 		return []rulebook.Thread{}, nil
 	}
-	var ids []string
-	seen := map[string]bool{threadID: true}
-	addID := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] || len(ids) >= maxRulebookChildren {
-			return
-		}
-		seen[id] = true
-		ids = append(ids, id)
-	}
-	if directChild := refs["linkedThread:child"]; directChild != "" {
-		addID(directChild)
+	directChild := strings.TrimSpace(refs["linkedThread:child"])
+	if directChild == threadID {
+		directChild = ""
 	}
 
-	query := `
-		SELECT t.id
+	args := []any{threadID, r.companyID, directChild}
+	rkExtra := r.appendVisibilityFilters(ctx, "rt", contract, &args)
+	selectCols, useInlineLive := r.relationSelectCols(&args)
+	tExtra := r.appendVisibilityFilters(ctx, "t", contract, &args)
+
+	query := fmt.Sprintf(`
+		WITH reverse_kids AS (
+			SELECT rt.id
+			FROM threads rt
+			JOIN thread_refs tr ON tr.thread_id = rt.id
+			WHERE tr.ref_key = 'linkedThread:parent'
+			  AND tr.ref_value = $1
+			  AND rt.company_id = $2%s
+			ORDER BY rt.created_at ASC
+			LIMIT %d
+		),
+		candidate_ids AS (
+			SELECT id FROM (
+				SELECT NULLIF($3::text, '') AS id, 0 AS ord
+				UNION ALL
+				SELECT rk.id, ROW_NUMBER() OVER () AS ord
+				FROM reverse_kids rk
+				WHERE rk.id <> $1 AND rk.id <> COALESCE(NULLIF($3::text, ''), '')
+			) u
+			WHERE u.id IS NOT NULL AND u.id <> $1
+			ORDER BY u.ord ASC
+			LIMIT %d
+		)
+		SELECT %s
 		FROM threads t
-		JOIN thread_refs tr ON tr.thread_id = t.id
-		WHERE tr.ref_key = 'linkedThread:parent'
-		  AND tr.ref_value = $1
-		  AND t.company_id = $2`
-	args := []any{threadID, r.companyID}
-	if contract != "" {
-		query += fmt.Sprintf(` AND t.contract_name = $%d`, len(args)+1)
-		args = append(args, contract)
-	}
-	if r.enforceTeamScope() {
-		if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
-			query += ` AND ` + clause
-			args = append(args, arg)
-		}
-	}
-	query += fmt.Sprintf(` ORDER BY t.created_at ASC LIMIT %d`, maxRulebookChildren)
+		JOIN candidate_ids c ON c.id = t.id
+		WHERE t.company_id = $2%s
+		ORDER BY t.created_at ASC`,
+		rkExtra, maxRulebookChildren, maxRulebookChildren, selectCols, tExtra,
+	)
 
-	rows, err := r.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query child threads: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var childID string
-		if err := rows.Scan(&childID); err != nil {
-			return nil, fmt.Errorf("scan child thread id: %w", err)
-		}
-		addID(childID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate child threads: %w", err)
-	}
-	if len(ids) == 0 {
-		return []rulebook.Thread{}, nil
-	}
-	return r.loadThreads(ctx, ids, contract)
+	return r.queryRelationThreads(ctx, query, args, useInlineLive)
 }
 
-func (r *pgRelationResolver) loadThreads(ctx context.Context, ids []string, contractFilter string) ([]rulebook.Thread, error) {
-	query := `SELECT ` + threadSelectCols + ` FROM threads t WHERE t.id = ANY($1) AND t.company_id = $2`
-	args := []any{ids, r.companyID}
+func (r *pgRelationResolver) appendVisibilityFilters(ctx context.Context, alias, contractFilter string, args *[]any) string {
+	var sb strings.Builder
 	if contractFilter != "" {
-		query += fmt.Sprintf(` AND t.contract_name = $%d`, len(args)+1)
-		args = append(args, contractFilter)
+		*args = append(*args, contractFilter)
+		sb.WriteString(fmt.Sprintf(` AND %s.contract_name = $%d`, alias, len(*args)))
 	}
 	if r.enforceTeamScope() {
-		if clause, arg, ok := TeamScopeFromContext(ctx).ThreadClause("t", len(args)+1); ok {
-			query += ` AND ` + clause
-			args = append(args, arg)
+		if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses(alias, len(*args)+1); ok {
+			sb.WriteString(` AND ` + clause)
+			*args = append(*args, scopeArgs...)
 		}
 	}
-	query += ` ORDER BY t.created_at ASC`
+	if !r.asOf.IsZero() {
+		*args = append(*args, r.asOf)
+		sb.WriteString(fmt.Sprintf(` AND %s.created_at <= $%d`, alias, len(*args)))
+	}
+	return sb.String()
+}
 
+func (r *pgRelationResolver) relationSelectCols(args *[]any) (string, bool) {
+	_, isLiveStepRepo := r.steps.(*LiveRuleStepRepository)
+	useInlineLive := r.asOf.IsZero() && isLiveStepRepo
+
+	asOfClause := ""
+	if !r.asOf.IsZero() {
+		*args = append(*args, r.asOf.UTC())
+		asOfClause = fmt.Sprintf(` AND ta.recorded_at <= $%d`, len(*args))
+	}
+
+	actSubquery := fmt.Sprintf(`COALESCE((
+		SELECT jsonb_agg(jsonb_build_object(
+			'actor', COALESCE(ta.actor, ''),
+			'service', COALESCE(ta.actor_service, ''),
+			'payload', ta.payload,
+			'recorded_at', (ta.recorded_at AT TIME ZONE 'UTC')
+		) ORDER BY ta.recorded_at ASC)
+		FROM thread_activities ta
+		WHERE ta.thread_id = t.id AND ta.activity_type = 'step_recorded'%s
+	), '[]'::jsonb)`, asOfClause)
+
+	var stepsCols string
+	if useInlineLive {
+		stepsCols = fmt.Sprintf(`
+			(SELECT jsonb_agg(s.step_json ORDER BY s.seq ASC)
+			 FROM (
+				SELECT seq, step_json
+				FROM thread_live_steps
+				WHERE thread_id = t.id
+				ORDER BY seq DESC
+				LIMIT %d
+			 ) s) AS live_steps_json,
+			CASE
+				WHEN EXISTS (SELECT 1 FROM thread_live_steps tls WHERE tls.thread_id = t.id) THEN '[]'::jsonb
+				ELSE %s
+			END AS activity_steps_json`, liveMaxRuleSteps, actSubquery)
+	} else {
+		stepsCols = `NULL::jsonb AS live_steps_json, ` + actSubquery + ` AS activity_steps_json`
+	}
+
+	cols := `
+		t.id,
+		COALESCE(t.contract_name, ''),
+		COALESCE(t.status, 'active'),
+		t.created_at,
+		t.completed_at,
+		(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) AS tags,
+		(SELECT COALESCE(jsonb_object_agg(ref_key, ref_value), '{}'::jsonb) FROM thread_refs WHERE thread_id = t.id) AS refs_json,
+		` + stepsCols
+	return cols, useInlineLive
+}
+
+func (r *pgRelationResolver) queryRelationThreads(
+	ctx context.Context,
+	query string,
+	args []any,
+	useInlineLive bool,
+) ([]rulebook.Thread, error) {
 	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load linked threads: %w", err)
 	}
 	defer rows.Close()
-	domainThreads, err := scanThreadRows(rows)
-	if err != nil {
-		return nil, err
+
+	return r.scanRelationRows(ctx, rows, useInlineLive)
+}
+
+func (r *pgRelationResolver) scanRelationRows(
+	ctx context.Context,
+	rows pgx.Rows,
+	useInlineLive bool,
+) ([]rulebook.Thread, error) {
+	type encodedRelationActivity struct {
+		Actor      string          `json:"actor"`
+		Service    string          `json:"service"`
+		Payload    json.RawMessage `json:"payload"`
+		RecordedAt *time.Time      `json:"recorded_at"`
 	}
-	if len(domainThreads) == 0 {
+	type rawRelationRow struct {
+		id           string
+		contractName string
+		status       string
+		createdAt    time.Time
+		completedAt  *time.Time
+		tags         []string
+		refsRaw      []byte
+		liveStepsRaw []byte
+		actStepsRaw  []byte
+	}
+
+	var scanned []rawRelationRow
+	for rows.Next() {
+		var row rawRelationRow
+		if err := rows.Scan(
+			&row.id, &row.contractName, &row.status, &row.createdAt, &row.completedAt,
+			&row.tags, &row.refsRaw, &row.liveStepsRaw, &row.actStepsRaw,
+		); err != nil {
+			return nil, fmt.Errorf("scan linked thread: %w", err)
+		}
+		scanned = append(scanned, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate linked threads: %w", err)
+	}
+	if len(scanned) == 0 {
 		return []rulebook.Thread{}, nil
 	}
 
-	foundIDs := make([]string, len(domainThreads))
-	for i, th := range domainThreads {
-		foundIDs[i] = th.ID
-	}
-	refsByThread, err := NewThreadRefsRepository(r.pool).GetRefsBatch(ctx, foundIDs)
-	if err != nil {
-		return nil, fmt.Errorf("load linked thread refs: %w", err)
-	}
-
-	stepsByThread, err := r.loadStepsForThreads(ctx, foundIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]rulebook.Thread, 0, len(domainThreads))
-	for _, th := range domainThreads {
-		if !r.asOf.IsZero() && !th.StartedAt.IsZero() && th.StartedAt.UTC().After(r.asOf) {
-			continue
-		}
-		status := string(th.Status)
-		if !r.asOf.IsZero() && th.CompletedAt != nil && th.CompletedAt.UTC().After(r.asOf) {
+	liveRepo, _ := r.steps.(*LiveRuleStepRepository)
+	out := make([]rulebook.Thread, 0, len(scanned))
+	for _, row := range scanned {
+		status := row.status
+		if !r.asOf.IsZero() && row.completedAt != nil && row.completedAt.UTC().After(r.asOf) {
 			status = string(domain.ThreadStatusActive)
 		}
 		startedAt := ""
-		if !th.StartedAt.IsZero() {
-			startedAt = th.StartedAt.UTC().Format(time.RFC3339Nano)
+		if !row.createdAt.IsZero() {
+			startedAt = row.createdAt.UTC().Format(time.RFC3339Nano)
 		}
-		refs := refsByThread[th.ID]
-		if refs == nil {
-			refs = map[string]string{}
+		refs := make(map[string]string)
+		if len(row.refsRaw) > 0 {
+			_ = json.Unmarshal(row.refsRaw, &refs)
 		}
-		steps := stepsByThread[th.ID]
+
+		var steps []rulebook.Step
+		if r.asOf.IsZero() && r.steps != nil && !useInlineLive {
+			// Custom RuleStepLister (e.g. unit tests) takes precedence before inline activity fallback.
+			listed, err := r.steps.List(ctx, row.id)
+			if err != nil {
+				return nil, err
+			}
+			if len(listed) > 0 {
+				steps = listed
+			}
+		} else if useInlineLive {
+			if liveRepo != nil && liveRepo.mirror != nil {
+				if clean, ok := liveRepo.mirror.GetCleanSteps(row.id); ok && len(clean) > 0 {
+					steps = clean
+				}
+			}
+			if len(steps) == 0 && len(row.liveStepsRaw) > 0 && string(row.liveStepsRaw) != "null" {
+				_ = json.Unmarshal(row.liveStepsRaw, &steps)
+			}
+		}
+
+		if len(steps) == 0 && len(row.actStepsRaw) > 0 {
+			var rawActs []encodedRelationActivity
+			_ = json.Unmarshal(row.actStepsRaw, &rawActs)
+			retryCounts := make(map[string]int)
+			for _, act := range rawActs {
+				var data map[string]any
+				if len(act.Payload) > 0 {
+					_ = json.Unmarshal(act.Payload, &data)
+				}
+				if data == nil {
+					data = map[string]any{}
+				}
+				stepName := stringField(data, "step_name")
+				if stepName == "" {
+					continue
+				}
+				st := stringField(data, "status")
+				if st == "" {
+					st = "success"
+				}
+				actorVal := act.Actor
+				if actorVal == "" {
+					actorVal = stringField(data, "actor")
+				}
+				serviceVal := act.Service
+				if serviceVal == "" {
+					serviceVal = stringField(data, "actorService")
+				}
+				at := stringField(data, "timestamp")
+				if at == "" && act.RecordedAt != nil {
+					at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
+				}
+				ctxMap := parseActivityContext(data["context"])
+				retries := retryCounts[stepName]
+				if st != "success" {
+					retryCounts[stepName] = retries + 1
+				}
+				steps = append(steps, rulebook.Step{
+					Name:    stepName,
+					Status:  st,
+					Context: ctxMap,
+					Actor:   actorVal,
+					Service: serviceVal,
+					At:      at,
+					Retries: retries,
+				})
+			}
+		}
 		if steps == nil {
 			steps = []rulebook.Step{}
 		}
+
 		out = append(out, rulebook.Thread{
-			ID:        th.ID,
-			Contract:  th.ContractName,
+			ID:        row.id,
+			Contract:  row.contractName,
 			Status:    status,
 			StartedAt: startedAt,
 			Refs:      refs,
-			Tags:      th.Tags,
+			Tags:      row.tags,
 			Steps:     steps,
 		})
 	}
 	return out, nil
-}
-
-func (r *pgRelationResolver) loadStepsForThreads(ctx context.Context, ids []string) (map[string][]rulebook.Step, error) {
-	// Live evaluation: read from LiveRuleStepRepository (mirror-cached), falling
-	// back to thread_activities for threads that weren't recorded under a code rulebook.
-	if r.asOf.IsZero() && r.steps != nil {
-		out := make(map[string][]rulebook.Step, len(ids))
-		var fallbackIDs []string
-		for _, id := range ids {
-			list, err := r.steps.List(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if len(list) > 0 {
-				out[id] = list
-			} else {
-				fallbackIDs = append(fallbackIDs, id)
-			}
-		}
-		if len(fallbackIDs) > 0 {
-			fallback, err := (&BacktestRepository{pool: r.pool}).loadStepsBatch(ctx, fallbackIDs)
-			if err != nil {
-				return nil, err
-			}
-			for id, list := range fallback {
-				out[id] = list
-			}
-		}
-		return out, nil
-	}
-
-	rawSteps, err := (&BacktestRepository{pool: r.pool}).loadStepsBatch(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	if r.asOf.IsZero() {
-		return rawSteps, nil
-	}
-	filtered := make(map[string][]rulebook.Step, len(rawSteps))
-	for id, list := range rawSteps {
-		var kept []rulebook.Step
-		for _, st := range list {
-			at, ok := parseRFC3339(st.At)
-			if !ok || !at.After(r.asOf) {
-				kept = append(kept, st)
-			}
-		}
-		filtered[id] = kept
-	}
-	return filtered, nil
-}
-
-func parseRFC3339(raw string) (time.Time, bool) {
-	if raw == "" {
-		return time.Time{}, false
-	}
-	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return t.UTC(), true
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
-		return t.UTC(), true
-	}
-	return time.Time{}, false
 }

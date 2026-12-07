@@ -173,12 +173,15 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("nats.notifications_max_bytes", DefaultNotificationsMaxBytes)
 	v.SetDefault("nats.dlq_retention_days", 7)
 	v.SetDefault("nats.dlq_max_bytes", DefaultDLQMaxBytes)
-	v.SetDefault("postgres.max_connections", 25)
-	v.SetDefault("postgres.max_idle_connections", 5)
+	v.SetDefault("postgres.max_connections", 40)
+	v.SetDefault("postgres.max_idle_connections", 10)
 	v.SetDefault("archiver.enabled", true)
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
 	v.SetDefault("archiver.streams.step_state_flush_interval_ms", 1000)
+	v.SetDefault("otel.buffer_size", 64)
+	v.SetDefault("otel.max_buffer_spans", 512)
+	v.SetDefault("otel.flush_interval_ms", 15)
 }
 
 func ValidateRuntime(cfg *Config) error {

@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 
-	"go.uber.org/zap"
 	shderrors "threadify-go/shared/errors"
 	"threadify-go/shared/ingestion"
+
+	"go.uber.org/zap"
 )
 
 type otelIngestionPolicyKey struct{}
+
+type cachedIngestionMatcherLoader interface {
+	LoadMatcher(ctx context.Context, company string) (*ingestion.Matcher, error)
+}
 
 // OTelIngestionPolicy is request-scoped. Settings apply only to general threads;
 // contract inputs are governed by the thread's contract version instead.
@@ -26,8 +31,17 @@ func WithOTelIngestionRules(ctx context.Context, store ingestion.Store) (context
 	return context.WithValue(ctx, otelIngestionPolicyKey{}, policy), policy
 }
 
-func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, company, traceID, threadKey string, descriptor otelSpanEnvelope, spans []otelSpanEnvelope) ([]otelSpanEnvelope, error) {
-	policy, _ := ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
+func (s *OTelTraceService) filterGeneralTraceWithBatch(
+	ctx context.Context,
+	owner, company, traceID, threadKey string,
+	descriptor otelSpanEnvelope,
+	spans []otelSpanEnvelope,
+	policy *OTelIngestionPolicy,
+	bs *otelFlushBatchState,
+) ([]otelSpanEnvelope, error) {
+	if policy == nil {
+		policy, _ = ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
+	}
 	if policy == nil || policy.store == nil {
 		return spans, nil
 	}
@@ -42,10 +56,11 @@ func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, compan
 	if err != nil {
 		return nil, err
 	}
+	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
 	id := attributeString(attrs, "threadify.thread_id")
 	if id == "" {
 		var err error
-		id, err = s.correlations.GetThreadID(ctx, company, scopedCorrelationKey(teamID, isDefault, traceID))
+		id, _, err = s.batchGetTraceCorrelation(ctx, company, scopedTraceKey, bs)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +72,7 @@ func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, compan
 			id = correlatedThreadID(company, teamID, isDefault, correlationID)
 		}
 	}
-	thread, err := s.threads.LookupThreadForIngestion(ctx, id, owner, company)
+	thread, err := s.batchLookupThread(ctx, id, owner, company, bs)
 	if err != nil && !errors.Is(err, shderrors.ErrThreadNotFound) {
 		return nil, err
 	}
@@ -66,13 +81,31 @@ func (s *OTelTraceService) filterGeneralTrace(ctx context.Context, owner, compan
 	}
 
 	if policy.matcher == nil {
-		settings, err := policy.store.Load(ctx, company)
-		if err != nil {
-			return nil, fmt.Errorf("trace ingestion rules unavailable: %w", err)
+		if bs != nil {
+			if m, ok := bs.matchers[company]; ok {
+				policy.matcher = m
+			}
 		}
-		policy.matcher, err = ingestion.Compile(settings)
-		if err != nil {
-			return nil, fmt.Errorf("invalid trace ingestion rules: %w", err)
+		if policy.matcher == nil {
+			if loader, ok := policy.store.(cachedIngestionMatcherLoader); ok {
+				m, err := loader.LoadMatcher(ctx, company)
+				if err != nil {
+					return nil, fmt.Errorf("trace ingestion rules unavailable: %w", err)
+				}
+				policy.matcher = m
+			} else {
+				settings, err := policy.store.Load(ctx, company)
+				if err != nil {
+					return nil, fmt.Errorf("trace ingestion rules unavailable: %w", err)
+				}
+				policy.matcher, err = ingestion.Compile(settings)
+				if err != nil {
+					return nil, fmt.Errorf("invalid trace ingestion rules: %w", err)
+				}
+			}
+			if bs != nil && policy.matcher != nil {
+				bs.matchers[company] = policy.matcher
+			}
 		}
 	}
 	kept := make([]otelSpanEnvelope, 0, len(spans))

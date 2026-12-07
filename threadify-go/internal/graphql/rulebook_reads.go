@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -38,9 +37,15 @@ func toGraphRulebook(c *domain.Contract, companyID string) *generated.Rulebook {
 		LatestVersion: c.LatestVersion,
 		LiveVersion:   c.LiveVersion,
 		IsOwner:       c.CompanyID != "" && c.CompanyID == companyID,
-		Team:          &generated.TeamRef{ID: c.TeamID},
-		CreatedAt:     timeString(c.CreatedAt),
-		UpdatedAt:     timeString(c.UpdatedAt),
+		Team: &generated.TeamRef{
+			ID:        c.TeamID,
+			Name:      c.TeamName,
+			Slug:      c.TeamSlug,
+			IsDefault: c.TeamIsDefault,
+			Deleted:   c.TeamDeleted,
+		},
+		CreatedAt: timeString(c.CreatedAt),
+		UpdatedAt: timeString(c.UpdatedAt),
 	}
 }
 
@@ -115,56 +120,6 @@ func notFound(err error) bool {
 	return errors.Is(err, shderrors.ErrContractNotFound)
 }
 
-// findRulebook finds a rulebook by id (yours, or another company's public one)
-// or by name (yours), enforcing the caller's TeamScope within the company.
-func (r *queryResolver) findRulebook(ctx context.Context, store service.RulebookStore, companyID string, id, name *string) (*domain.Contract, error) {
-	scope := postgres.TeamScopeFromContext(ctx)
-	switch {
-	case id != nil && strings.TrimSpace(*id) != "":
-		c, err := store.GetByID(ctx, strings.TrimSpace(*id))
-		if err != nil || c == nil || c.IsDeleted {
-			if err != nil && !notFound(err) {
-				return nil, gqlerror.Errorf("Failed to load rulebook")
-			}
-			return nil, gqlerror.Errorf("Rulebook not found")
-		}
-		if c.CompanyID != companyID && !c.IsPublic {
-			return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
-		}
-		if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
-			return nil, &gqlerror.Error{
-				Message: "Access denied. This rulebook belongs to another team.",
-				Extensions: map[string]any{
-					"status": 403,
-					"code":   "FORBIDDEN",
-				},
-			}
-		}
-		return c, nil
-	case name != nil && strings.TrimSpace(*name) != "":
-		n := strings.TrimSpace(*name)
-		c, err := store.GetByNameAndCompany(ctx, n, companyID)
-		if err != nil || c == nil {
-			if err != nil && !notFound(err) {
-				return nil, gqlerror.Errorf("Failed to load rulebook")
-			}
-			return nil, gqlerror.Errorf("Rulebook %q not found", n)
-		}
-		if !scope.AllowsTeam(c.TeamID) {
-			return nil, &gqlerror.Error{
-				Message: "Access denied. This rulebook belongs to another team.",
-				Extensions: map[string]any{
-					"status": 403,
-					"code":   "FORBIDDEN",
-				},
-			}
-		}
-		return c, nil
-	default:
-		return nil, gqlerror.Errorf("Give the rulebook's id or name")
-	}
-}
-
 func (r *queryResolver) loadReach(ctx context.Context, store service.RulebookStore, companyID, name string) (*domain.RulebookReach, error) {
 	reach, err := store.GetImporters(ctx, companyID, name)
 	if err != nil {
@@ -178,13 +133,6 @@ func (r *queryResolver) loadReach(ctx context.Context, store service.RulebookSto
 	}
 	if reach.Pinned == nil {
 		reach.Pinned = []domain.RulebookImporter{}
-	}
-	if reach.HiddenImporters == 0 && r.contractRepo != nil {
-		if _, isPG := store.(*postgres.ContractRepository); !isPG {
-			if hidden, hErr := r.contractRepo.CountHiddenImporters(ctx, companyID, name); hErr == nil {
-				reach.HiddenImporters = hidden
-			}
-		}
 	}
 	return reach, nil
 }
@@ -236,28 +184,73 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	if err != nil {
 		return nil, err
 	}
-	store := r.rulebooks.Store()
-	c, err := r.findRulebook(ctx, store, companyID, id, name)
-	if err != nil {
-		return nil, err
+	if version != nil && *version <= 0 {
+		return nil, gqlerror.Errorf("version must be a positive integer")
 	}
-	var v *domain.ContractVersion
-	switch {
-	case version != nil:
-		if *version <= 0 {
-			return nil, gqlerror.Errorf("version must be a positive integer")
+	wantLive := false
+	if version == nil && status != nil && strings.TrimSpace(*status) != "" {
+		if !strings.EqualFold(strings.TrimSpace(*status), domain.ContractVersionStatusLive) {
+			return nil, gqlerror.Errorf(`status can only be "live"`)
 		}
-		v, err = store.GetVersion(ctx, c.ID, *version)
-	case status != nil && strings.EqualFold(strings.TrimSpace(*status), domain.ContractVersionStatusLive):
-		if c.LiveVersion == nil || *c.LiveVersion <= 0 {
+		wantLive = true
+	}
+
+	store := r.rulebooks.Store()
+	scope := postgres.TeamScopeFromContext(ctx)
+
+	var (
+		c *domain.Contract
+		v *domain.ContractVersion
+	)
+	targetVer := -1 // latest
+	if version != nil {
+		targetVer = *version
+	} else if wantLive {
+		targetVer = 0 // live/latest handled below after checking c.LiveVersion
+	}
+	switch {
+	case id != nil && strings.TrimSpace(*id) != "":
+		c, v, err = store.GetContractAndVersionByID(ctx, strings.TrimSpace(*id), targetVer)
+		if (err != nil && c == nil) || c == nil || c.IsDeleted {
+			if err != nil && !notFound(err) {
+				return nil, gqlerror.Errorf("Failed to load rulebook")
+			}
+			return nil, gqlerror.Errorf("Rulebook not found")
+		}
+		if c.CompanyID != companyID && !c.IsPublic {
+			return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
+		}
+		if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
+			return nil, &gqlerror.Error{
+				Message:    "Access denied. This rulebook belongs to another team.",
+				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
+			}
+		}
+		if wantLive && (c.LiveVersion == nil || *c.LiveVersion <= 0) {
 			return nil, gqlerror.Errorf("Rulebook %q has no live published version", c.Name)
 		}
-		v, err = store.GetVersion(ctx, c.ID, *c.LiveVersion)
-	case status != nil && strings.TrimSpace(*status) != "":
-		return nil, gqlerror.Errorf(`status can only be "live"`)
+	case name != nil && strings.TrimSpace(*name) != "":
+		n := strings.TrimSpace(*name)
+		c, v, err = store.GetContractAndVersionByName(ctx, n, companyID, targetVer)
+		if (err != nil && c == nil) || c == nil {
+			if err != nil && !notFound(err) {
+				return nil, gqlerror.Errorf("Failed to load rulebook")
+			}
+			return nil, gqlerror.Errorf("Rulebook %q not found", n)
+		}
+		if !scope.AllowsTeam(c.TeamID) {
+			return nil, &gqlerror.Error{
+				Message:    "Access denied. This rulebook belongs to another team.",
+				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
+			}
+		}
+		if wantLive && (c.LiveVersion == nil || *c.LiveVersion <= 0) {
+			return nil, gqlerror.Errorf("Rulebook %q has no live published version", c.Name)
+		}
 	default:
-		v, err = store.GetLatestVersion(ctx, c.ID)
+		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
+
 	if err != nil || v == nil {
 		if err != nil && !notFound(err) {
 			return nil, gqlerror.Errorf("Failed to load rulebook version")
@@ -270,10 +263,19 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	}
 	rb := toGraphRulebook(c, companyID)
 	r.attachRulebookTeams(ctx, companyID, rb)
+	var reach *domain.RulebookReach
+	if ExtractFieldSelections(ctx).Has("reach") {
+		reach = r.reachOf(ctx, store, companyID, c.Name)
+	} else {
+		reach = &domain.RulebookReach{
+			FollowingLatest: []domain.RulebookImporter{},
+			Pinned:          []domain.RulebookImporter{},
+		}
+	}
 	return &generated.RulebookWithVersion{
 		Rulebook: rb,
 		Version:  gv,
-		Reach:    r.reachOf(ctx, store, companyID, c.Name),
+		Reach:    reach,
 	}, nil
 }
 
@@ -283,30 +285,53 @@ func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *strin
 		return nil, err
 	}
 	store := r.rulebooks.Store()
-	c, err := r.findRulebook(ctx, store, companyID, id, name)
-	if err != nil {
-		return nil, err
+	wantReach := ExtractFieldSelections(ctx).Has("reach")
+
+	hasID := id != nil && strings.TrimSpace(*id) != ""
+	hasName := name != nil && strings.TrimSpace(*name) != ""
+	if !hasID && !hasName {
+		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
-	versions, err := store.GetAllVersions(ctx, c.ID)
-	if err != nil {
-		return nil, gqlerror.Errorf("Failed to list rulebook versions")
+	c, versions, reach, qErr := store.GetContractWithAllVersions(ctx, companyID, id, name, wantReach)
+	if qErr != nil || c == nil || c.IsDeleted {
+		if qErr != nil && !notFound(qErr) {
+			return nil, gqlerror.Errorf("Failed to load rulebook")
+		}
+		if !hasID && hasName {
+			return nil, gqlerror.Errorf("Rulebook %q not found", strings.TrimSpace(*name))
+		}
+		return nil, gqlerror.Errorf("Rulebook not found")
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	if c.CompanyID != companyID && !c.IsPublic {
+		return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
+	}
+	if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
+		return nil, &gqlerror.Error{
+			Message:    "Access denied. This rulebook belongs to another team.",
+			Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
+		}
+	}
+	if reach == nil {
+		reach = &domain.RulebookReach{
+			FollowingLatest: []domain.RulebookImporter{},
+			Pinned:          []domain.RulebookImporter{},
+		}
 	}
 	rb := toGraphRulebook(c, companyID)
 	r.attachRulebookTeams(ctx, companyID, rb)
 	out := &generated.RulebookWithVersions{
 		Rulebook: rb,
 		Versions: make([]*generated.RulebookVersion, 0, len(versions)),
-		Reach:    r.reachOf(ctx, store, companyID, c.Name),
+		Reach:    reach,
 	}
 	for _, v := range versions {
-		gv, err := toGraphVersion(c, v)
-		if err != nil {
-			return nil, err
+		gv, vErr := toGraphVersion(c, v)
+		if vErr != nil {
+			return nil, vErr
 		}
 		out.Versions = append(out.Versions, gv)
 	}
-	// Newest first, whatever order the store keeps them in.
-	sort.Slice(out.Versions, func(i, j int) bool { return out.Versions[i].Version > out.Versions[j].Version })
 	return out, nil
 }
 
@@ -316,12 +341,22 @@ func (r *queryResolver) rulebookReachOf(ctx context.Context, name string) (*doma
 		return nil, err
 	}
 	store := r.rulebooks.Store()
-	if _, err := r.findRulebook(ctx, store, companyID, nil, &name); err != nil {
-		return nil, err
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
-	reach, err := r.loadReach(ctx, store, companyID, strings.TrimSpace(name))
-	if err != nil {
-		return nil, gqlerror.Errorf("Failed to inspect rulebook reach")
+	c, reach, qErr := store.GetRulebookReachByName(ctx, companyID, trimmed)
+	if qErr != nil || c == nil {
+		if qErr != nil && !notFound(qErr) {
+			return nil, gqlerror.Errorf("Failed to load rulebook")
+		}
+		return nil, gqlerror.Errorf("Rulebook %q not found", trimmed)
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
+		return nil, &gqlerror.Error{
+			Message:    "Access denied. This rulebook belongs to another team.",
+			Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
+		}
 	}
 	return reach, nil
 }

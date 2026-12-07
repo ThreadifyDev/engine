@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
-	"github.com/threadify/engine/internal/graphql"
 	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/ingestion"
@@ -15,6 +17,8 @@ import (
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
 	"threadify-go/shared/teams"
+
+	"github.com/threadify/engine/internal/graphql"
 )
 
 // settingsReads answers the settings and account GraphQL queries by calling the
@@ -141,6 +145,77 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 			return s.browser.SessionProfile(ctx, claims), nil
 		}
 	}
+	// Fast single-JOIN path when backed by PostgreSQL (merges humanPrincipal + user + company + team: 4 queries -> 1).
+	if s.inf != nil && s.inf.db != nil && s.inf.db.Pool != nil {
+		if who.userID == "" || who.companyID == "" {
+			return nil, sharedauth.NewReadError(http.StatusUnauthorized, "Unauthorized")
+		}
+		callerTeamID := sharedauth.CallerTeamID(ctx)
+		var (
+			userDTO                                 mgmtdto.User
+			compName                                string
+			compIndustry, compSize, compUseCase     *string
+			compRetention                           int
+			tmID, tmName, tmSlug                    *string
+			tmDefault                               *bool
+			lastLoginAt                             *time.Time
+		)
+		qErr := s.inf.db.Pool.QueryRow(ctx, `
+			SELECT u.id, u.email, u.full_name, u.job_role,
+			       u.email_verified, u.onboarding_completed, u.first_instrumentation_done, u.last_login_at,
+			       c.name, c.industry, c.size, c.use_case, c.thread_retention_days,
+			       tm.id, tm.name, tm.slug, tm.is_default
+			  FROM users u
+			  JOIN companies c ON c.id = $2
+			  LEFT JOIN teams tm ON tm.id = $3 AND tm.company_id = $2 AND tm.deleted_at IS NULL
+			 WHERE u.id = $1 AND u.company_id = $2`,
+			who.userID, who.companyID, callerTeamID,
+		).Scan(
+			&userDTO.ID, &userDTO.Email, &userDTO.FullName, &userDTO.JobRole,
+			&userDTO.EmailVerified, &userDTO.OnboardingCompleted, &userDTO.FirstInstrumentationDone, &lastLoginAt,
+			&compName, &compIndustry, &compSize, &compUseCase, &compRetention,
+			&tmID, &tmName, &tmSlug, &tmDefault,
+		)
+		if errors.Is(qErr, pgx.ErrNoRows) {
+			return nil, sharedauth.NewReadError(http.StatusForbidden, "human_profile_required")
+		}
+		if qErr != nil {
+			return nil, sharedauth.NewReadError(http.StatusInternalServerError, "profile_unavailable")
+		}
+		userDTO.LastLoginAt = lastLoginAt
+		if callerTeamID != "" {
+			userDTO.TeamID = callerTeamID
+			if tmID != nil && tmName != nil && tmSlug != nil && tmDefault != nil {
+				t := &teams.Team{ID: *tmID, Name: *tmName, Slug: *tmSlug, IsDefault: *tmDefault}
+				userDTO.Team = t.SummaryMap()
+			}
+		}
+		detailsCompleted := compIndustry != nil || compSize != nil || compUseCase != nil
+		if minimal {
+			return gin.H{
+				"user":    &userDTO,
+				"company": gin.H{"details_completed": detailsCompleted},
+			}, nil
+		}
+		deref := func(p *string) string {
+			if p == nil {
+				return ""
+			}
+			return *p
+		}
+		return gin.H{
+			"user": &userDTO,
+			"company": gin.H{
+				"details_completed":     detailsCompleted,
+				"name":                  compName,
+				"industry":              deref(compIndustry),
+				"company_size":          deref(compSize),
+				"use_case":              deref(compUseCase),
+				"thread_retention_days": compRetention,
+			},
+		}, nil
+	}
+
 	if refused := humanPrincipal(ctx, s.inf, who.userID, who.companyID); refused != nil {
 		return nil, refused
 	}
@@ -148,13 +223,16 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 	if err != nil {
 		return nil, err
 	}
-	if m, ok := profile.(gin.H); ok {
-		if userDTO, ok := m["user"].(*mgmtdto.User); ok && userDTO != nil {
-			if teamID := sharedauth.CallerTeamID(ctx); teamID != "" {
-				userDTO.TeamID = teamID
-				if s.inf != nil && s.inf.db != nil && s.inf.db.Pool != nil {
-					if t, terr := teams.Get(ctx, s.inf.db.Pool, who.companyID, teamID, false); terr == nil && t != nil {
-						userDTO.Team = t.SummaryMap()
+	if m, ok := profile.(map[string]any); ok {
+		if teamID, _ := ctx.Value(sharedauth.CtxTeamID).(string); teamID != "" {
+			if userMap, ok := m["user"].(map[string]any); ok {
+				userMap["team_id"] = teamID
+				if t, terr := teams.Get(ctx, s.inf.db.Pool, who.companyID, teamID, true); terr == nil {
+					userMap["team"] = map[string]any{
+						"id":         t.ID,
+						"name":       t.Name,
+						"slug":       t.Slug,
+						"is_default": t.IsDefault,
 					}
 				}
 			}

@@ -11,9 +11,13 @@ const output = await build({
       import { renderToStaticMarkup } from 'react-dom/server';
       export { formatTeamError } from './app/lib/team-errors';
       export { resolveTeamRef } from './app/hooks/useTeams';
-      export { hasActiveThreadFilters } from './app/components/thread/ThreadSearchFilters';
+      import ThreadSearchFilters, { hasActiveThreadFilters } from './app/components/thread/ThreadSearchFilters';
+      export { hasActiveThreadFilters };
+      export { parseThreadSearchQuery, matchesThreadTeam } from './app/components/thread/thread-search';
       import { TeamSelect } from './app/components/TeamSelect';
       import { MoveToTeamModal } from './app/components/MoveToTeamModal';
+      export const renderThreadSearchFilters = (props) =>
+        renderToStaticMarkup(React.createElement(ThreadSearchFilters, props));
       export const renderTeamSelect = (props) =>
         renderToStaticMarkup(React.createElement(TeamSelect, props));
       export const renderMoveModal = (props) =>
@@ -41,6 +45,9 @@ const {
   formatTeamError,
   resolveTeamRef,
   hasActiveThreadFilters,
+  parseThreadSearchQuery,
+  matchesThreadTeam,
+  renderThreadSearchFilters,
   renderTeamSelect,
   renderMoveModal,
 } = compiled.exports;
@@ -195,5 +202,61 @@ test('MoveToTeamModal preselects initialTargetTeamId and lists consequences nami
 
 test('formatTeamError explains a missing invite role', () => {
   assert.match(formatTeamError(new Error('role is required'), 'fallback'), /role the invited party/i);
+});
+
+test('ThreadSearchFilters does not render a team dropdown and documents team: search syntax', () => {
+  const html = renderThreadSearchFilters({
+    filters: { searchQuery: '', refs: [{ key: '', value: '' }], timeRange: 'all' },
+    onChange: () => {},
+    onSubmit: () => {},
+  });
+  assert.ok(!html.includes('All teams'), 'team dropdown should not be rendered in thread search bar');
+  assert.ok(!html.includes('aria-label="Team"'), 'team select control should not exist');
+  assert.ok(html.includes('team:payments'), 'search tip should advertise team: syntax');
+});
+
+test('parseThreadSearchQuery parses team: syntax alone and combined with other prefixes', () => {
+  assert.deepEqual(parseThreadSearchQuery('team:payments'), { team: 'payments' });
+  assert.deepEqual(parseThreadSearchQuery('TEAM:Customer Support'), { team: 'Customer Support' });
+  assert.deepEqual(parseThreadSearchQuery('team:"Customer Support" ref:order-123'), {
+    team: 'Customer Support',
+    reference: 'order-123',
+  });
+  assert.deepEqual(parseThreadSearchQuery('team:payments ref:customer@example.com tag:vip contract:checkout'), {
+    team: 'payments',
+    reference: 'customer@example.com',
+    tag: 'vip',
+    contract: 'checkout',
+  });
+  assert.deepEqual(parseThreadSearchQuery('customer@example.com team:payments'), {
+    reference: 'customer@example.com',
+    team: 'payments',
+  });
+  assert.deepEqual(parseThreadSearchQuery('team:"Customer Support" customer@example.com'), {
+    team: 'Customer Support',
+    reference: 'customer@example.com',
+  });
+  assert.deepEqual(parseThreadSearchQuery('ref:https://example.com/a:b'), {
+    reference: 'https://example.com/a:b',
+  });
+  assert.deepEqual(parseThreadSearchQuery('550e8400-e29b-41d4-a716-446655440000'), {
+    threadId: '550e8400-e29b-41d4-a716-446655440000',
+  });
+  assert.deepEqual(parseThreadSearchQuery('thread:550e8400-e29b-41d4-a716-446655440000 team:payments'), {
+    threadId: '550e8400-e29b-41d4-a716-446655440000',
+    team: 'payments',
+  });
+  assert.deepEqual(parseThreadSearchQuery('team:'), {});
+});
+
+test('matchesThreadTeam matches by ID, slug, or display name case-insensitively', () => {
+  const threadTeams = [defaultTeam, paymentsTeam];
+  assert.equal(matchesThreadTeam(threadTeams, undefined), true);
+  assert.equal(matchesThreadTeam(threadTeams, 't-pay'), true);
+  assert.equal(matchesThreadTeam(threadTeams, 'payments'), true);
+  assert.equal(matchesThreadTeam(threadTeams, 'Payments'), true);
+  assert.equal(matchesThreadTeam(threadTeams, 'PAYMENTS'), true);
+  assert.equal(matchesThreadTeam(threadTeams, 'support'), false);
+  assert.equal(matchesThreadTeam([], 'payments'), false);
 });
 

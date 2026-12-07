@@ -12,7 +12,9 @@ import (
 	"threadify-go/shared/registry"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"go.uber.org/zap"
 )
@@ -96,30 +98,6 @@ func (w *PostgresWriter) batchExec(ctx context.Context, op, query string, values
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	return nil
-}
-
-func (w *PostgresWriter) queryExistingIDs(ctx context.Context, table, column string, ids []string) (map[string]bool, error) {
-	if len(ids) == 0 {
-		return map[string]bool{}, nil
-	}
-	rows, err := w.db.Query(ctx,
-		fmt.Sprintf(`SELECT %s FROM %s WHERE %s = ANY($1::text[])`, column, table, column),
-		ids,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("query existing %s.%s: %w", table, column, err)
-	}
-	defer rows.Close()
-
-	existing := make(map[string]bool, len(ids))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan %s.%s: %w", table, column, err)
-		}
-		existing[id] = true
-	}
-	return existing, rows.Err()
 }
 
 func partitionThreadEvents(events []StreamEvent) (insert, completion, ref []StreamEvent) {
@@ -207,71 +185,35 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		}
 	}
 	events = deduped
-
-	companyIDs := make([]string, 0, len(events))
-	ownerIDs := make([]string, 0, len(events))
-	for _, e := range events {
-		if id := e.Data["companyId"]; id != "" {
-			companyIDs = append(companyIDs, id)
-		}
-		if id := e.Data["ownerId"]; id != "" {
-			ownerIDs = append(ownerIDs, id)
-		}
-	}
-
-	validCompanies, err := w.queryExistingIDs(ctx, "companies", "id", companyIDs)
-	if err != nil {
-		return err
-	}
-	validOwners, err := w.queryExistingIDs(ctx, "service_accounts", "id", ownerIDs)
-	if err != nil {
-		return err
-	}
-	missingOwners := make([]string, 0, len(ownerIDs))
-	for _, id := range ownerIDs {
-		if !validOwners[id] {
-			missingOwners = append(missingOwners, id)
-		}
-	}
-	if len(missingOwners) > 0 {
-		validUsers, err := w.queryExistingIDs(ctx, "users", "id", missingOwners)
-		if err != nil {
-			return err
-		}
-		for id := range validUsers {
-			validOwners[id] = true
-		}
-	}
+	sort.Slice(events, func(i, j int) bool {
+		return events[i].Data["threadId"] < events[j].Data["threadId"]
+	})
 
 	tsOverride := map[int]string{
-		8: "COALESCE($%d::timestamptz, NOW())",
-		9: "COALESCE($%d::timestamptz, NOW())",
+		8:  "COALESCE($%d::timestamptz, NOW())",
+		9:  "COALESCE($%d::timestamptz, NOW())",
+		11: "$%d::timestamptz",
 	}
 
 	const cols = 12
 	rb := newRowBuilder(cols)
-	writtenThreadIDs := make([]string, 0, len(events))
-	writtenCompanyIDs := make([]string, 0, len(events))
-	writtenOwnerIDs := make([]string, 0, len(events))
-	writtenContractNames := make([]string, 0, len(events))
-	var skipped int
+	candidateThreadIDs := make([]string, 0, len(events))
+	candidateCompanyIDs := make([]string, 0, len(events))
+	candidateOwnerIDs := make([]string, 0, len(events))
+	candidateContractNames := make([]string, 0, len(events))
+	tagThreadIDs := make([]string, 0)
+	tagValues := make([]string, 0)
+	tagCompanyIDs := make([]string, 0)
+	var skippedEmpty int
 
 	for _, e := range events {
 		companyID := e.Data["companyId"]
-		if companyID == "" || !validCompanies[companyID] {
-			w.logger.Warn("skipping thread with invalid company_id",
+		if companyID == "" {
+			w.logger.Warn("skipping thread with empty company_id",
 				zap.String("thread_id", e.Data["threadId"]),
-				zap.String("company_id", companyID),
 			)
-			skipped++
+			skippedEmpty++
 			continue
-		}
-
-		var ownerID interface{}
-		var validOwnerID string
-		if id := e.Data["ownerId"]; id != "" && validOwners[id] {
-			ownerID = id
-			validOwnerID = id
 		}
 
 		var contractVersion interface{}
@@ -289,152 +231,206 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		}
 
 		rb.addRaw(tsOverride,
-			e.Data["threadId"],     // 1
-			companyID,              // 2
-			e.Data["contractId"],   // 3
-			e.Data["contractName"], // 4
-			contractVersion,        // 5
-			ownerID,                // 6
-			e.Data["error"],        // 7
-			e.Data["status"],       // 8
-			nullableStr(ts),        // 9 (created_at)
-			nullableStr(ts),        // 10 (updated_at)
-			e.Data["label"],        // 11
-			terminalArchivedAt,     // 12
+			e.Data["threadId"],             // 1
+			companyID,                      // 2
+			e.Data["contractId"],           // 3
+			e.Data["contractName"],         // 4
+			contractVersion,                // 5
+			nullableStr(e.Data["ownerId"]), // 6
+			e.Data["error"],                // 7
+			e.Data["status"],               // 8
+			nullableStr(ts),                // 9 (created_at)
+			nullableStr(ts),                // 10 (updated_at)
+			e.Data["label"],                // 11
+			terminalArchivedAt,             // 12
 		)
-		writtenThreadIDs = append(writtenThreadIDs, e.Data["threadId"])
-		writtenCompanyIDs = append(writtenCompanyIDs, companyID)
-		writtenOwnerIDs = append(writtenOwnerIDs, validOwnerID)
-		writtenContractNames = append(writtenContractNames, e.Data["contractName"])
+		candidateThreadIDs = append(candidateThreadIDs, e.Data["threadId"])
+		candidateCompanyIDs = append(candidateCompanyIDs, companyID)
+		candidateOwnerIDs = append(candidateOwnerIDs, e.Data["ownerId"])
+		candidateContractNames = append(candidateContractNames, e.Data["contractName"])
+
+		if tagsJSON := e.Data["tags"]; tagsJSON != "" {
+			var tags []string
+			if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
+				w.logger.Warn("failed to parse tags JSON, skipping tags",
+					zap.String("thread_id", e.Data["threadId"]),
+					zap.String("tags_json", tagsJSON),
+					zap.Error(err),
+				)
+			} else if len(tags) > 0 {
+				seenTags := make(map[string]struct{}, len(tags))
+				dedupTags := make([]string, 0, len(tags))
+				for _, tg := range tags {
+					if _, dup := seenTags[tg]; !dup {
+						seenTags[tg] = struct{}{}
+						dedupTags = append(dedupTags, tg)
+					}
+				}
+				sort.Strings(dedupTags)
+				for _, tag := range dedupTags {
+					tagThreadIDs = append(tagThreadIDs, e.Data["threadId"])
+					tagValues = append(tagValues, tag)
+					tagCompanyIDs = append(tagCompanyIDs, companyID)
+				}
+			}
+		}
 	}
 
 	if rb.len() == 0 {
-		w.logger.Info("wrote thread metadata", zap.Int("count", 0), zap.Int("skipped", skipped))
+		w.logger.Info("wrote thread metadata", zap.Int("count", 0), zap.Int("skipped", skippedEmpty))
 		return nil
 	}
 
-	tx, err := w.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin writeNewThreads tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	query := "INSERT INTO threads (" +
-		"id, company_id, contract_id, contract_name, contract_version, " +
-		"owner_id, error, status, created_at, updated_at, label, terminal_archived_at" +
-		") VALUES " + rb.placeholders() +
-		" ON CONFLICT (id) DO UPDATE SET " +
-		"company_id = EXCLUDED.company_id, " +
-		"contract_id = EXCLUDED.contract_id, " +
-		"contract_name = EXCLUDED.contract_name, " +
-		"contract_version = EXCLUDED.contract_version, " +
-		"owner_id = COALESCE(EXCLUDED.owner_id, threads.owner_id), " +
-		"error = EXCLUDED.error, " +
-		"status = CASE WHEN threads.status IN ('completed', 'cancelled', 'closed', 'failed') THEN threads.status ELSE EXCLUDED.status END, " +
-		"updated_at = COALESCE(EXCLUDED.updated_at, NOW()), " +
-		"label = EXCLUDED.label, " +
-		"terminal_archived_at = CASE WHEN EXCLUDED.status IN ('completed','cancelled','closed','failed') " +
-		"AND threads.status NOT IN ('completed','cancelled','closed','failed') THEN NOW() ELSE threads.terminal_archived_at END"
-
-	if _, err := tx.Exec(ctx, query, rb.Values...); err != nil {
-		w.logger.Error("batch upsert threads failed",
-			zap.Int("cols", cols),
-			zap.Int("values", len(rb.Values)),
-			zap.Int("rows", rb.len()),
-			zap.String("query", query),
-			zap.Error(err),
+	threadsQuery := `
+		INSERT INTO threads (
+			id, company_id, contract_id, contract_name, contract_version,
+			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
 		)
-		return fmt.Errorf("batch upsert threads: %w", err)
-	}
+		SELECT
+			v.id,
+			v.company_id,
+			NULLIF(v.contract_id, ''),
+			NULLIF(v.contract_name, ''),
+			v.contract_version::integer,
+			CASE
+				WHEN v.owner_id IS NOT NULL AND v.owner_id <> '' AND (
+					EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.id = v.owner_id)
+					OR EXISTS (SELECT 1 FROM users u WHERE u.id = v.owner_id)
+				) THEN v.owner_id
+				ELSE NULL
+			END,
+			NULLIF(v.error, ''),
+			v.status,
+			v.created_at,
+			v.updated_at,
+			NULLIF(v.label, ''),
+			v.terminal_archived_at::timestamptz
+		FROM (VALUES ` + rb.placeholders() + `) AS v(
+			id, company_id, contract_id, contract_name, contract_version,
+			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
+		)
+		JOIN companies comp ON comp.id = v.company_id
+		ON CONFLICT (id) DO UPDATE SET
+			company_id = EXCLUDED.company_id,
+			contract_id = EXCLUDED.contract_id,
+			contract_name = EXCLUDED.contract_name,
+			contract_version = EXCLUDED.contract_version,
+			owner_id = COALESCE(EXCLUDED.owner_id, threads.owner_id),
+			error = EXCLUDED.error,
+			status = CASE WHEN threads.status IN ('completed', 'cancelled', 'closed', 'failed') THEN threads.status ELSE EXCLUDED.status END,
+			updated_at = COALESCE(EXCLUDED.updated_at, NOW()),
+			label = EXCLUDED.label,
+			terminal_archived_at = CASE WHEN EXCLUDED.status IN ('completed','cancelled','closed','failed')
+				AND threads.status NOT IN ('completed','cancelled','closed','failed') THEN NOW() ELSE threads.terminal_archived_at END
+		WHERE threads.company_id IS DISTINCT FROM EXCLUDED.company_id
+		   OR threads.contract_id IS DISTINCT FROM EXCLUDED.contract_id
+		   OR threads.contract_name IS DISTINCT FROM EXCLUDED.contract_name
+		   OR threads.contract_version IS DISTINCT FROM EXCLUDED.contract_version
+		   OR (threads.owner_id IS NULL AND EXCLUDED.owner_id IS NOT NULL)
+		   OR threads.error IS DISTINCT FROM EXCLUDED.error
+		   OR (threads.status NOT IN ('completed', 'cancelled', 'closed', 'failed') AND threads.status IS DISTINCT FROM EXCLUDED.status)
+		   OR threads.label IS DISTINCT FROM EXCLUDED.label`
 
-	// Populate thread_teams atomically with threads (starter + rulebook + default fallback).
-	if len(writtenThreadIDs) > 0 {
-		teamQuery := `
-			WITH input AS MATERIALIZED (
-				SELECT v.thread_id,
-				       v.company_id,
-				       CASE WHEN v.owner_id <> '' THEN threadify_principal_team(v.owner_id) END AS owner_team_id,
-				       v.contract_name
-				  FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS v(thread_id, company_id, owner_id, contract_name)
-			),
-			candidates AS (
-				SELECT i.thread_id, i.owner_team_id AS team_id, 'starter'::text AS source, 1 AS prio
-				  FROM input i
-				 WHERE i.owner_team_id IS NOT NULL
-				UNION ALL
-				SELECT i.thread_id, c.team_id, 'rulebook'::text AS source, 2 AS prio
-				  FROM input i
-				  JOIN contracts c ON c.company_id = i.company_id AND c.name = i.contract_name AND NOT c.is_deleted
-				 WHERE i.contract_name <> '' AND c.team_id IS NOT NULL
-			)
+	childrenQuery := `
+		WITH input AS MATERIALIZED (
+			SELECT v.thread_id,
+			       v.company_id,
+			       CASE WHEN v.owner_id <> '' THEN threadify_principal_team(v.owner_id) END AS owner_team_id,
+			       v.contract_name
+			  FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS v(thread_id, company_id, owner_id, contract_name)
+			  JOIN threads t ON t.id = v.thread_id
+		),
+		explicit_candidates AS MATERIALIZED (
+			SELECT i.thread_id, i.owner_team_id AS team_id, 'starter'::text AS source, 1 AS prio
+			  FROM input i
+			 WHERE i.owner_team_id IS NOT NULL
+			UNION ALL
+			SELECT i.thread_id, c.team_id, 'rulebook'::text AS source, 2 AS prio
+			  FROM input i
+			  JOIN contracts c ON c.company_id = i.company_id AND c.name = i.contract_name AND NOT c.is_deleted
+			 WHERE i.contract_name <> '' AND c.team_id IS NOT NULL
+		),
+		all_candidates AS (
+			SELECT thread_id, team_id, source, prio FROM explicit_candidates
+			UNION ALL
+			SELECT DISTINCT i.thread_id, tm.id AS team_id, 'default'::text AS source, 3 AS prio
+			  FROM input i
+			  JOIN teams tm ON tm.company_id = i.company_id AND tm.is_default = true
+			 WHERE NOT EXISTS (SELECT 1 FROM explicit_candidates ec WHERE ec.thread_id = i.thread_id)
+			   AND NOT EXISTS (SELECT 1 FROM thread_teams tt WHERE tt.thread_id = i.thread_id)
+		),
+		ins_teams AS (
 			INSERT INTO thread_teams (thread_id, team_id, source)
 			SELECT DISTINCT ON (thread_id, team_id) thread_id, team_id, source
-			  FROM candidates
+			  FROM all_candidates
 			 ORDER BY thread_id, team_id, prio
 			ON CONFLICT (thread_id, team_id) DO UPDATE
 			   SET source = EXCLUDED.source
 			 WHERE thread_teams.source IN ('joined_observer', 'joined_external')
-			   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external')`
-		if _, err := tx.Exec(ctx, teamQuery, writtenThreadIDs, writtenCompanyIDs, writtenOwnerIDs, writtenContractNames); err != nil {
-			return fmt.Errorf("batch upsert thread teams: %w", err)
-		}
-		defaultTeamQuery := `
-			INSERT INTO thread_teams (thread_id, team_id, source)
-			SELECT DISTINCT v.thread_id, tm.id, 'default'
-			  FROM unnest($1::text[], $2::text[]) AS v(thread_id, company_id)
-			  JOIN teams tm ON tm.company_id = v.company_id AND tm.is_default = true
-			 WHERE NOT EXISTS (SELECT 1 FROM thread_teams tt WHERE tt.thread_id = v.thread_id)
-			ON CONFLICT (thread_id, team_id) DO NOTHING`
-		if _, err := tx.Exec(ctx, defaultTeamQuery, writtenThreadIDs, writtenCompanyIDs); err != nil {
-			return fmt.Errorf("batch upsert default thread teams: %w", err)
-		}
-	}
+			   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external', 'default')
+		)
+		INSERT INTO thread_tags (thread_id, tag, company_id)
+		SELECT tg.tid, tg.tag, tg.cid
+		  FROM unnest($5::text[], $6::text[], $7::text[]) AS tg(tid, tag, cid)
+		  JOIN threads t ON t.id = tg.tid
+		ON CONFLICT (thread_id, tag) DO NOTHING`
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit writeNewThreads tx: %w", err)
-	}
-
-	w.logger.Info("wrote thread metadata", zap.Int("count", rb.len()), zap.Int("skipped", skipped))
-
-	// Batch insert tags into thread_tags table
-	tagRows := newRowBuilder(3)
-	for _, e := range events {
-		companyID := e.Data["companyId"]
-		if companyID == "" || !validCompanies[companyID] {
-			continue
+	var writtenCount int64
+	if pool, ok := w.db.(*pgxpool.Pool); ok {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire writeNewThreads conn: %w", err)
 		}
-		tagsJSON := e.Data["tags"]
-		if tagsJSON == "" {
-			continue
-		}
-		var tags []string
-		if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
-			w.logger.Warn("failed to parse tags JSON, skipping tags",
-				zap.String("thread_id", e.Data["threadId"]),
-				zap.String("tags_json", tagsJSON),
-				zap.Error(err),
+		defer func() {
+			if conn.Conn().PgConn().TxStatus() != 'I' {
+				rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = conn.Exec(rbCtx, "ROLLBACK")
+				rbCancel()
+			}
+			conn.Release()
+		}()
+
+		// Pipeline both autocommit statements in 1 network round-trip without wrapping them
+		// in BEGIN/COMMIT so row locks from threadsQuery are released immediately before childrenQuery runs.
+		batch := &pgx.Batch{}
+		batch.Queue(threadsQuery, rb.Values...)
+		batch.Queue(childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateContractNames, tagThreadIDs, tagValues, tagCompanyIDs)
+
+		br := conn.SendBatch(ctx, batch)
+		tagThreads, errThreads := br.Exec()
+		_, errChildren := br.Exec()
+		errClose := br.Close()
+
+		if errThreads != nil {
+			w.logger.Error("batch upsert threads failed",
+				zap.Int("cols", cols),
+				zap.Int("values", len(rb.Values)),
+				zap.Int("rows", rb.len()),
+				zap.Error(errThreads),
 			)
-			continue
+			return fmt.Errorf("batch upsert threads: %w", errThreads)
 		}
-		for _, tag := range tags {
-			tagRows.add(e.Data["threadId"], tag, companyID)
+		if errChildren != nil {
+			return fmt.Errorf("batch upsert thread teams and tags: %w", errChildren)
 		}
-	}
-	if tagRows.len() > 0 {
-		tagQuery := "INSERT INTO thread_tags (thread_id, tag, company_id) VALUES " + tagRows.placeholders() +
-			" ON CONFLICT (thread_id, tag) DO NOTHING"
-		if err := w.batchExec(ctx, "batch upsert thread tags", tagQuery, tagRows.Values); err != nil {
-			w.logger.Error("batch upsert thread tags failed",
-				zap.Int("values", len(tagRows.Values)),
-				zap.Int("rows", tagRows.len()),
-				zap.Error(err),
-			)
-			// Don't fail the whole operation if tags fail; thread metadata already written
-		} else {
-			w.logger.Info("wrote thread tags", zap.Int("count", tagRows.len()))
+		if errClose != nil {
+			return fmt.Errorf("close writeNewThreads batch: %w", errClose)
+		}
+		writtenCount = tagThreads.RowsAffected()
+	} else {
+		tagThreads, err := w.db.Exec(ctx, threadsQuery, rb.Values...)
+		if err != nil {
+			return fmt.Errorf("batch upsert threads: %w", err)
+		}
+		writtenCount = tagThreads.RowsAffected()
+
+		if _, err := w.db.Exec(ctx, childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateContractNames, tagThreadIDs, tagValues, tagCompanyIDs); err != nil {
+			return fmt.Errorf("batch upsert thread teams and tags: %w", err)
 		}
 	}
 
+	skipped := skippedEmpty + (rb.len() - int(writtenCount))
+	w.logger.Info("wrote thread metadata", zap.Int64("count", writtenCount), zap.Int("skipped", skipped))
 	return nil
 }
 
@@ -443,9 +439,30 @@ func (w *PostgresWriter) batchUpdateThreadStatus(ctx context.Context, events []S
 		return nil
 	}
 
+	dedupIdx := make(map[string]int, len(events))
+	deduped := make([]StreamEvent, 0, len(events))
+	for _, e := range events {
+		tid := e.Data["threadId"]
+		if tid == "" {
+			continue
+		}
+		if idx, ok := dedupIdx[tid]; ok {
+			deduped[idx] = e
+		} else {
+			dedupIdx[tid] = len(deduped)
+			deduped = append(deduped, e)
+		}
+	}
+	if len(deduped) == 0 {
+		return nil
+	}
+	sort.Slice(deduped, func(i, j int) bool {
+		return deduped[i].Data["threadId"] < deduped[j].Data["threadId"]
+	})
+
 	const cols = 4
 	rb := newRowBuilder(cols)
-	for _, e := range events {
+	for _, e := range deduped {
 		completedAt := e.Data["completedAt"]
 		if completedAt == "" {
 			completedAt = e.Data["startedAt"]
@@ -483,30 +500,29 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 		return nil, nil
 	}
 
-	// Extract all thread IDs for validation query
-	threadIDs := make([]string, 0, len(events))
-	for _, e := range events {
-		threadIDs = append(threadIDs, e.Data["threadId"])
-	}
-
-	// Deduplicate refs by (threadID, refKey) composite key
-	// Keep last occurrence of each unique ref (latest value wins)
+	// Deduplicate refs by (threadID, refKey) composite key (latest value wins)
+	// and collect distinct threadIDs + refKeys.
 	type refKey struct {
 		threadID string
 		key      string
 	}
 	unique := make(map[refKey]StreamEvent, len(events))
 	ordered := make([]refKey, 0, len(events))
+	threadIDSet := make(map[string]struct{}, len(events))
+	distinctThreadIDs := make([]string, 0, len(events))
 	for _, e := range events {
-		k := refKey{e.Data["threadId"], e.Data["refKey"]}
+		tid := e.Data["threadId"]
+		if _, seen := threadIDSet[tid]; !seen {
+			threadIDSet[tid] = struct{}{}
+			distinctThreadIDs = append(distinctThreadIDs, tid)
+		}
+		k := refKey{tid, e.Data["refKey"]}
 		if _, exists := unique[k]; !exists {
 			ordered = append(ordered, k)
 		}
 		unique[k] = e
 	}
 
-	// Sort refs for deterministic batch insert order
-	// Primary sort: threadID, Secondary sort: refKey
 	sort.Slice(ordered, func(i, j int) bool {
 		if ordered[i].threadID != ordered[j].threadID {
 			return ordered[i].threadID < ordered[j].threadID
@@ -514,88 +530,93 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 		return ordered[i].key < ordered[j].key
 	})
 
-	// Begin transaction for atomic refs + entity profile sync
+	refKeySet := make(map[string]struct{}, len(ordered))
+	distinctRefKeys := make([]string, 0, len(ordered))
+	refThreads := make([]string, 0, len(ordered))
+	refKeys := make([]string, 0, len(ordered))
+	refVals := make([]string, 0, len(ordered))
+	for _, k := range ordered {
+		if _, seen := refKeySet[k.key]; !seen {
+			refKeySet[k.key] = struct{}{}
+			distinctRefKeys = append(distinctRefKeys, k.key)
+		}
+		refThreads = append(refThreads, k.threadID)
+		refKeys = append(refKeys, k.key)
+		refVals = append(refVals, unique[k].Data["refValue"])
+	}
+
+	// Single autocommit CTE fast path: validates all distinct threads exist, checks whether
+	// any active entity_profile_type matches, and upserts thread_refs in 1 round-trip when
+	// no profile types match (99% of batches). If any thread is missing, 0 rows are inserted.
+	fastRows, err := w.db.Query(ctx, `
+		WITH found_threads AS MATERIALIZED (
+			SELECT t.id,
+			       COALESCE(t.company_id, '') AS company_id,
+			       EXISTS (
+			           SELECT 1
+			             FROM entity_profile_type mt
+			            WHERE mt.company_id = t.company_id
+			              AND mt.archived_at IS NULL
+			              AND COALESCE(mt.status, 'live') = 'live'
+			              AND mt.type && $2::text[]
+			       ) AS has_match
+			  FROM threads t
+			 WHERE t.id = ANY($1::text[])
+		),
+		meta AS (
+			SELECT (COUNT(*) = cardinality($1::text[])) AS all_exist,
+			       COALESCE(array_agg(DISTINCT company_id) FILTER (WHERE has_match AND company_id <> ''), '{}'::text[]) AS matched_companies
+			  FROM found_threads
+		),
+		ins_fast AS (
+			INSERT INTO thread_refs (thread_id, ref_key, ref_value)
+			SELECT u.tid, u.rk, u.rv
+			  FROM unnest($3::text[], $4::text[], $5::text[]) AS u(tid, rk, rv), meta
+			 WHERE meta.all_exist AND cardinality(meta.matched_companies) = 0
+			ON CONFLICT (thread_id, ref_key) DO UPDATE SET
+				ref_value  = EXCLUDED.ref_value,
+				updated_at = NOW()
+			WHERE thread_refs.ref_value IS DISTINCT FROM EXCLUDED.ref_value
+		)
+		SELECT meta.all_exist, meta.matched_companies
+		  FROM meta`,
+		distinctThreadIDs, distinctRefKeys, refThreads, refKeys, refVals,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("write thread refs fast path: %w", err)
+	}
+	var (
+		allExist         bool
+		matchedCompanies []string
+	)
+	if fastRows.Next() {
+		if err := fastRows.Scan(&allExist, &matchedCompanies); err != nil {
+			fastRows.Close()
+			return nil, fmt.Errorf("scan thread refs fast path: %w", err)
+		}
+	}
+	fastRows.Close()
+	if err := fastRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate thread refs fast path: %w", err)
+	}
+	if !allExist {
+		return nil, ErrThreadNotFound
+	}
+	if len(matchedCompanies) == 0 {
+		w.logger.Info("wrote thread refs (no matching profile types)",
+			zap.Int("refs", len(ordered)),
+		)
+		return nil, nil
+	}
+
+	// Profile-matching path: serialize automatic profile creation under company advisory lock,
+	// then upsert thread_refs + entity_profile + threads.has_entity_refs in 1 single CTE inside tx.
 	tx, err := w.db.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin WriteThreadRefs tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	// Validate all threads exist before writing refs
-	// Prevents foreign key violations and orphaned refs
-	validRows, err := tx.Query(ctx, `SELECT id FROM threads WHERE id = ANY($1::text[])`, threadIDs)
-	if err != nil {
-		return nil, fmt.Errorf("query existing threads: %w", err)
-	}
-	validThreads := make(map[string]bool, len(threadIDs))
-	for validRows.Next() {
-		var id string
-		if err := validRows.Scan(&id); err != nil {
-			validRows.Close()
-			return nil, fmt.Errorf("scan thread id: %w", err)
-		}
-		validThreads[id] = true
-	}
-	validRows.Close()
-	if err := validRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate thread rows: %w", err)
-	}
-	// A second Engine may receive references before the first Engine commits
-	// their thread metadata. Retry the entire batch instead of acknowledging a
-	// partially written batch and permanently losing the missing references.
-	for _, id := range threadIDs {
-		if !validThreads[id] {
-			return nil, ErrThreadNotFound
-		}
-	}
-
-	// Build batch insert for valid refs only
-	// Skip refs for non-existent threads (log warning)
-	const cols = 3
-	rb := newRowBuilder(cols)
-	var skipped int
-	for _, k := range ordered {
-		e := unique[k]
-		if !validThreads[k.threadID] {
-			w.logger.Warn("skipping ref for non-existent thread",
-				zap.String("thread_id", k.threadID),
-			)
-			skipped++
-			continue
-		}
-		rb.add(k.threadID, k.key, e.Data["refValue"])
-	}
-
-	// Early return if all refs were invalid
-	if rb.len() == 0 {
-		if skipped > 0 {
-			return nil, ErrThreadNotFound
-		}
-		return nil, nil
-	}
-
-	// Upsert thread refs (update ref_value if key already exists)
-	refsQuery := `
-		INSERT INTO thread_refs (thread_id, ref_key, ref_value)
-		VALUES ` + rb.placeholders() + `
-		ON CONFLICT (thread_id, ref_key) DO UPDATE SET
-			ref_value  = EXCLUDED.ref_value,
-			updated_at = NOW()`
-
-	if _, err := tx.Exec(ctx, refsQuery, rb.Values...); err != nil {
-		return nil, fmt.Errorf("write thread refs: %w", err)
-	}
-
-	// Auto-create entity profiles for refs matching configured profile types
-	// This syncs external entities (customers, orders, etc.) into entity_profile table
-	// matched_types: Get active profile types for each company
-	// candidates: Match refs to profile types by refKey and include thread_id
-	// INSERT: Create new profiles or update last_active_at for existing ones
-	// RETURNING: Get back profile id and the thread_id that triggered creation
-
-	// Serialize automatic creation with explicit profile creation. At capacity,
-	// retain thread data and continue updating existing profiles; new derived
-	// profiles are omitted until capacity becomes available.
 	profileLimit := int64(-1)
 	if licensed := registry.Default(); licensed != nil {
 		snapshot, err := licensed.Snapshot()
@@ -603,120 +624,99 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 			return nil, err
 		}
 		profileLimit = snapshot.Entitlements.EntityProfileLimit
-		companies, err := tx.Query(ctx, `SELECT DISTINCT t.company_id FROM (VALUES `+rb.placeholders()+`) AS v(thread_id,ref_key,ref_value) JOIN threads t ON t.id=v.thread_id ORDER BY t.company_id`, rb.Values...)
-		if err != nil {
-			return nil, err
-		}
-		companyIDs := []string{}
-		for companies.Next() {
-			var id string
-			if err := companies.Scan(&id); err != nil {
-				companies.Close()
-				return nil, err
-			}
-			companyIDs = append(companyIDs, id)
-		}
-		companies.Close()
-		if err := companies.Err(); err != nil {
-			return nil, err
-		}
-		for _, id := range companyIDs {
+		sort.Strings(matchedCompanies)
+		for _, id := range matchedCompanies {
 			if err := registry.GuardProfileCreation(ctx, tx, id, 0); err != nil {
 				return nil, err
 			}
 		}
 	}
-	profilesQuery := `
-    WITH matched_types AS (
-        SELECT id AS type_id, company_id, team_id, type
-        FROM entity_profile_type
-        WHERE archived_at IS NULL AND COALESCE(status, 'live') = 'live'
-    ),
-    candidates AS (
-        SELECT DISTINCT ON (t.company_id, mt.type_id, v.ref_value)
-            t.company_id,
-            mt.type_id,
-            v.ref_value::varchar,
-            v.thread_id
-        FROM (VALUES ` + rb.placeholders() + `) AS v(thread_id, ref_key, ref_value)
-        JOIN threads t ON t.id = v.thread_id
-        JOIN matched_types mt ON mt.company_id = t.company_id AND v.ref_key = ANY(mt.type)
-        JOIN thread_teams tt ON tt.thread_id = t.id AND tt.team_id = mt.team_id
-    ),
-    eligible AS (
-      SELECT c.*, p.id AS existing_id,
-        SUM(CASE WHEN p.id IS NULL THEN 1 ELSE 0 END) OVER(PARTITION BY c.company_id ORDER BY c.type_id,c.ref_value) AS new_number
-      FROM candidates c LEFT JOIN entity_profile p ON p.company_id=c.company_id AND p.entity_profile_type_id=c.type_id AND p.ref_key=c.ref_value
-    ),
-    inserted AS (
-        INSERT INTO entity_profile (
-            id, company_id, entity_profile_type_id,
-            name, ref_key, created_at, last_active_at
-        )
-        SELECT
-            gen_random_uuid()::varchar,
-            company_id,
-            type_id,
-            ref_value,
-            ref_value,
-            NOW(),
-            NOW()
-        FROM eligible c
-        WHERE c.existing_id IS NOT NULL OR ` + fmt.Sprint(profileLimit) + ` = -1
-           OR c.new_number <= ` + fmt.Sprint(profileLimit) + ` - (SELECT COUNT(*) FROM entity_profile p WHERE p.company_id=c.company_id)
-        ON CONFLICT (entity_profile_type_id, ref_key)
-        DO UPDATE SET last_active_at = NOW()
-        RETURNING id, company_id, entity_profile_type_id, ref_key
-    )
-    SELECT i.id, c.thread_id
-    FROM inserted i
-    JOIN candidates c ON c.company_id = i.company_id 
-        AND c.type_id = i.entity_profile_type_id 
-        AND c.ref_value = i.ref_key`
 
-	profileRows, err := tx.Query(ctx, profilesQuery, rb.Values...)
+	profilesQuery := `
+		WITH ins_refs AS (
+			INSERT INTO thread_refs (thread_id, ref_key, ref_value)
+			SELECT u.tid, u.rk, u.rv
+			  FROM unnest($1::text[], $2::text[], $3::text[]) AS u(tid, rk, rv)
+			ON CONFLICT (thread_id, ref_key) DO UPDATE SET
+				ref_value  = EXCLUDED.ref_value,
+				updated_at = NOW()
+			WHERE thread_refs.ref_value IS DISTINCT FROM EXCLUDED.ref_value
+		),
+		matched_types AS (
+			SELECT id AS type_id, company_id, team_id, type
+			  FROM entity_profile_type
+			 WHERE archived_at IS NULL AND COALESCE(status, 'live') = 'live'
+		),
+		candidates AS MATERIALIZED (
+			SELECT DISTINCT ON (t.company_id, mt.type_id, v.ref_value)
+				t.company_id,
+				mt.type_id,
+				v.ref_value::varchar,
+				v.thread_id
+			  FROM unnest($1::text[], $2::text[], $3::text[]) AS v(thread_id, ref_key, ref_value)
+			  JOIN threads t ON t.id = v.thread_id
+			  JOIN matched_types mt ON mt.company_id = t.company_id AND v.ref_key = ANY(mt.type)
+			  JOIN thread_teams tt ON tt.thread_id = t.id AND tt.team_id = mt.team_id
+		),
+		eligible AS (
+			SELECT c.*, p.id AS existing_id,
+				SUM(CASE WHEN p.id IS NULL THEN 1 ELSE 0 END) OVER(PARTITION BY c.company_id ORDER BY c.type_id, c.ref_value) AS new_number
+			  FROM candidates c
+			  LEFT JOIN entity_profile p ON p.company_id = c.company_id AND p.entity_profile_type_id = c.type_id AND p.ref_key = c.ref_value
+		),
+		inserted AS (
+			INSERT INTO entity_profile (
+				id, company_id, entity_profile_type_id,
+				name, ref_key, created_at, last_active_at
+			)
+			SELECT
+				gen_random_uuid()::varchar,
+				company_id,
+				type_id,
+				ref_value,
+				ref_value,
+				NOW(),
+				NOW()
+			  FROM eligible c
+			 WHERE c.existing_id IS NOT NULL OR $4::bigint = -1
+			    OR c.new_number <= $4::bigint - (SELECT COUNT(*) FROM entity_profile p WHERE p.company_id = c.company_id)
+			ON CONFLICT (entity_profile_type_id, ref_key)
+			DO UPDATE SET last_active_at = NOW()
+			RETURNING id, company_id, entity_profile_type_id, ref_key
+		),
+		matched_pairs AS MATERIALIZED (
+			SELECT i.id AS profile_id, c.thread_id
+			  FROM inserted i
+			  JOIN candidates c ON c.company_id = i.company_id
+			                   AND c.type_id = i.entity_profile_type_id
+			                   AND c.ref_value = i.ref_key
+		),
+		upd_threads AS (
+			UPDATE threads
+			   SET has_entity_refs = true
+			 WHERE id IN (SELECT DISTINCT thread_id FROM matched_pairs)
+		)
+		SELECT DISTINCT profile_id FROM matched_pairs`
+
+	profileRows, err := tx.Query(ctx, profilesQuery, refThreads, refKeys, refVals, profileLimit)
 	if err != nil {
+		if isForeignKeyViolation(err) {
+			return nil, ErrThreadNotFound
+		}
 		return nil, fmt.Errorf("auto-create entity profiles: %w", err)
 	}
-
-	// Collect unique profile IDs and thread IDs
-	seenProfiles := make(map[string]struct{})
-	threadIDsWithProfiles := make(map[string]bool)
 	var profileIDs []string
-
 	for profileRows.Next() {
-		var profileID, threadID string
-		if err := profileRows.Scan(&profileID, &threadID); err != nil {
+		var pid string
+		if err := profileRows.Scan(&pid); err != nil {
 			profileRows.Close()
-			return nil, fmt.Errorf("scan profile id and thread id: %w", err)
+			return nil, fmt.Errorf("scan profile id: %w", err)
 		}
-		if _, exists := seenProfiles[profileID]; !exists {
-			seenProfiles[profileID] = struct{}{}
-			profileIDs = append(profileIDs, profileID)
-		}
-		threadIDsWithProfiles[threadID] = true
+		profileIDs = append(profileIDs, pid)
 	}
 	profileRows.Close()
 	if err := profileRows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate profile rows: %w", err)
-	}
-
-	// Mark threads as having entity refs if any profiles were created/updated
-	if len(threadIDsWithProfiles) > 0 {
-		threadIDList := make([]string, 0, len(threadIDsWithProfiles))
-		for tid := range threadIDsWithProfiles {
-			threadIDList = append(threadIDList, tid)
-		}
-
-		_, err = tx.Exec(ctx, `
-			UPDATE threads 
-			SET has_entity_refs = true 
-			WHERE id = ANY($1::text[])`,
-			threadIDList,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("update has_entity_refs: %w", err)
-		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -724,9 +724,8 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 	}
 
 	w.logger.Info("wrote thread refs and synced profiles",
-		zap.Int("refs", rb.len()),
+		zap.Int("refs", len(ordered)),
 		zap.Int("profiles_touched", len(profileIDs)),
-		zap.Int("skipped", skipped),
 	)
 	return profileIDs, nil
 }
@@ -736,41 +735,30 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 		return nil
 	}
 
-	threadIDs := make([]string, 0, len(events))
-	for _, e := range events {
-		threadIDs = append(threadIDs, e.Data["threadId"])
+	// Keep the last state in stream order for each (threadId, userId) pair.
+	lastAccess := make(map[[2]string]int, len(events))
+	accessKeys := make([][2]string, 0, len(events))
+	for i, e := range events {
+		k := [2]string{e.Data["threadId"], e.Data["userId"]}
+		if _, exists := lastAccess[k]; !exists {
+			accessKeys = append(accessKeys, k)
+		}
+		lastAccess[k] = i
 	}
-	validThreads, err := w.queryExistingIDs(ctx, "threads", "id", threadIDs)
-	if err != nil {
-		return err
-	}
+	sort.Slice(accessKeys, func(i, j int) bool {
+		if accessKeys[i][0] != accessKeys[j][0] {
+			return accessKeys[i][0] < accessKeys[j][0]
+		}
+		return accessKeys[i][1] < accessKeys[j][1]
+	})
 
 	const cols = 8
-	rb := newRowBuilder(cols)
-	accessThreadIDs := make([]string, 0, len(events))
-	accessUserIDs := make([]string, 0, len(events))
-	accessSources := make([]string, 0, len(events))
-	var skipped int
-
-	// A participant may join or reconnect several times before a batch flush.
-	// PostgreSQL cannot upsert the same conflict key twice in one INSERT.
-	// Keep the last state in stream order for each thread/participant pair.
-	lastAccess := make(map[[2]string]int, len(events))
-	for i, e := range events {
-		lastAccess[[2]string{e.Data["threadId"], e.Data["userId"]}] = i
+	accessOverrides := map[int]string{
+		4: "$%d::text[]",
 	}
-	for i, e := range events {
-		if lastAccess[[2]string{e.Data["threadId"], e.Data["userId"]}] != i {
-			continue
-		}
-		if !validThreads[e.Data["threadId"]] {
-			w.logger.Debug("skipping access for non-existent thread",
-				zap.String("thread_id", e.Data["threadId"]),
-			)
-			skipped++
-			continue
-		}
-
+	rb := newRowBuilder(cols)
+	for _, k := range accessKeys {
+		e := events[lastAccess[k]]
 		var permissions []string
 		if permStr := e.Data["permissions"]; permStr != "" {
 			if err := json.Unmarshal([]byte(permStr), &permissions); err != nil {
@@ -782,7 +770,7 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 			}
 		}
 
-		rb.add(
+		rb.addRaw(accessOverrides,
 			e.Data["threadId"],
 			e.Data["userId"],
 			e.Data["roles"],
@@ -792,61 +780,53 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 			nullableStr(e.Data["grantedAt"]),
 			e.Data["status"],
 		)
-		if e.Data["status"] == "active" {
-			source := "joined"
-			switch e.Data["runtime_role"] {
-			case "observer":
-				source = "joined_observer"
-			case "external":
-				source = "joined_external"
-			}
-			accessThreadIDs = append(accessThreadIDs, e.Data["threadId"])
-			accessUserIDs = append(accessUserIDs, e.Data["userId"])
-			accessSources = append(accessSources, source)
-		}
 	}
 
 	if rb.len() == 0 {
-		if skipped > 0 {
-			return ErrThreadNotFound
-		}
 		return nil
 	}
 
-	tx, err := w.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin WriteThreadAccess tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	query := `INSERT INTO thread_access (
-		thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, status
-	) VALUES ` + rb.placeholders() + `
-	ON CONFLICT (thread_id, user_id) DO UPDATE SET
-		roles        = EXCLUDED.roles,
-		runtime_role = EXCLUDED.runtime_role,
-		permissions  = EXCLUDED.permissions,
-		granted_by   = EXCLUDED.granted_by,
-		granted_at   = EXCLUDED.granted_at,
-		status       = EXCLUDED.status`
-
-	if _, err := tx.Exec(ctx, query, rb.Values...); err != nil {
-		if isForeignKeyViolation(err) {
-			return ErrThreadNotFound
-		}
-		return fmt.Errorf("write thread access: %w", err)
-	}
-
-	if len(accessThreadIDs) > 0 {
-		teamQuery := `
-			WITH candidates AS MATERIALIZED (
-				SELECT v.thread_id,
-				       threadify_principal_team(v.user_id) AS team_id,
-				       v.source,
-				       CASE WHEN v.source IN ('joined_observer', 'joined_external') THEN 2 ELSE 1 END AS prio
-				  FROM unnest($1::text[], $2::text[], $3::text[]) AS v(thread_id, user_id, source)
-				 WHERE v.user_id <> ''
+	query := fmt.Sprintf(`
+		WITH input(thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, status) AS (
+			VALUES %s
+		),
+		valid_input AS MATERIALIZED (
+			SELECT i.*
+			  FROM input i
+			  JOIN threads t ON t.id = i.thread_id
+		),
+		ins_access AS (
+			INSERT INTO thread_access (
+				thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, status
 			)
+			SELECT thread_id, user_id, roles::jsonb, runtime_role, permissions::text[], granted_by, granted_at::timestamptz, status
+			  FROM valid_input
+			ON CONFLICT (thread_id, user_id) DO UPDATE SET
+				roles        = EXCLUDED.roles,
+				runtime_role = EXCLUDED.runtime_role,
+				permissions  = EXCLUDED.permissions,
+				granted_by   = EXCLUDED.granted_by,
+				granted_at   = EXCLUDED.granted_at,
+				status       = EXCLUDED.status
+			WHERE thread_access.status IS DISTINCT FROM EXCLUDED.status
+			   OR thread_access.runtime_role IS DISTINCT FROM EXCLUDED.runtime_role
+			   OR thread_access.roles IS DISTINCT FROM EXCLUDED.roles
+			   OR thread_access.permissions IS DISTINCT FROM EXCLUDED.permissions
+			RETURNING thread_id
+		),
+		candidates AS MATERIALIZED (
+			SELECT vi.thread_id,
+			       threadify_principal_team(vi.user_id) AS team_id,
+			       CASE
+			           WHEN vi.runtime_role = 'observer' THEN 'joined_observer'
+			           WHEN vi.runtime_role = 'external' THEN 'joined_external'
+			           ELSE 'joined'
+			       END AS source,
+			       CASE WHEN vi.runtime_role IN ('observer', 'external') THEN 2 ELSE 1 END AS prio
+			  FROM valid_input vi
+			 WHERE vi.status = 'active' AND vi.user_id <> ''
+		),
+		ins_teams AS (
 			INSERT INTO thread_teams (thread_id, team_id, source)
 			SELECT DISTINCT ON (thread_id, team_id) thread_id, team_id, source
 			  FROM candidates
@@ -855,21 +835,37 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 			ON CONFLICT (thread_id, team_id) DO UPDATE
 			   SET source = EXCLUDED.source
 			 WHERE thread_teams.source IN ('joined_observer', 'joined_external')
-			   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external')`
-		if _, err := tx.Exec(ctx, teamQuery, accessThreadIDs, accessUserIDs, accessSources); err != nil {
-			if isForeignKeyViolation(err) {
-				return ErrThreadNotFound
-			}
-			return fmt.Errorf("write thread access teams: %w", err)
+			   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external')
+		)
+		SELECT (SELECT COUNT(*) FROM valid_input)::int`,
+		rb.placeholders(),
+	)
+
+	rows, err := w.db.Query(ctx, query, rb.Values...)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return ErrThreadNotFound
+		}
+		return fmt.Errorf("write thread access: %w", err)
+	}
+	var written int
+	if rows.Next() {
+		if err := rows.Scan(&written); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan thread access count: %w", err)
 		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit WriteThreadAccess tx: %w", err)
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate thread access count: %w", err)
+	}
+	skipped := rb.len() - written
+	if written == 0 && skipped > 0 {
+		return ErrThreadNotFound
 	}
 
 	w.logger.Info("wrote thread access events",
-		zap.Int("success", rb.len()),
+		zap.Int("success", written),
 		zap.Int("skipped", skipped),
 	)
 	return nil
@@ -888,9 +884,18 @@ func (w *PostgresWriter) WriteThreadValidations(ctx context.Context, events []St
 		return nil
 	}
 
+	sortedEvents := append([]StreamEvent(nil), events...)
+	sort.SliceStable(sortedEvents, func(i, j int) bool {
+		ti := firstNonEmpty(sortedEvents[i].Data["threadID"], sortedEvents[i].Data["threadId"])
+		tj := firstNonEmpty(sortedEvents[j].Data["threadID"], sortedEvents[j].Data["threadId"])
+		if ti != tj {
+			return ti < tj
+		}
+		return sortedEvents[i].Data["validationID"] < sortedEvents[j].Data["validationID"]
+	})
 	const cols = 14
 	rb := newRowBuilder(cols)
-	for _, e := range events {
+	for _, e := range sortedEvents {
 		validationsJSON := strings.TrimSpace(e.Data["validations"])
 		if validationsJSON == "" {
 			validationsJSON = "[]"
@@ -952,9 +957,18 @@ func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []
 		return nil
 	}
 
+	sortedEvents := append([]StreamEvent(nil), events...)
+	sort.SliceStable(sortedEvents, func(i, j int) bool {
+		ti := firstNonEmpty(sortedEvents[i].Data["threadID"], sortedEvents[i].Data["threadId"])
+		tj := firstNonEmpty(sortedEvents[j].Data["threadID"], sortedEvents[j].Data["threadId"])
+		if ti != tj {
+			return ti < tj
+		}
+		return sortedEvents[i].Data["validationID"] < sortedEvents[j].Data["validationID"]
+	})
 	const cols = 14
 	rb := newRowBuilder(cols)
-	for _, e := range events {
+	for _, e := range sortedEvents {
 		if rawList := strings.TrimSpace(e.Data["notifications"]); rawList != "" {
 			var items []map[string]interface{}
 			if err := json.Unmarshal([]byte(rawList), &items); err == nil {
@@ -1033,11 +1047,13 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 	if len(events) == 0 {
 		return nil
 	}
-	// Validation is archived through activity logs. Populate the notification
-	// projection used by cross-thread queries and Entity Profile metrics before
-	// acknowledging that batch. Its stable notification ID makes replay safe.
-	if err := w.WriteThreadNotifications(ctx, activityNotifications(events)); err != nil {
-		return err
+
+	notifications := activityNotifications(events)
+	_, isLivePool := w.db.(*pgxpool.Pool)
+	if !isLivePool {
+		if err := w.WriteThreadNotifications(ctx, notifications); err != nil {
+			return err
+		}
 	}
 
 	seen := make(map[string]struct{}, len(events))
@@ -1063,27 +1079,15 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 		}
 	}
 
-	if len(seen) > 0 {
-		hashes := make([]string, 0, len(seen))
-		for h := range seen {
-			hashes = append(hashes, h)
-		}
-		existing, err := w.queryExistingIDs(ctx, "thread_activities", "hash", hashes)
-		if err != nil {
-			return err
-		}
-		filtered := deduped[:0]
-		for _, e := range deduped {
-			if !existing[e.Data["hash"]] {
-				filtered = append(filtered, e)
-			}
-		}
-		deduped = filtered
-	}
-
 	if len(deduped) == 0 {
+		if isLivePool && len(notifications) > 0 {
+			return w.WriteThreadNotifications(ctx, notifications)
+		}
 		return nil
 	}
+	sort.SliceStable(deduped, func(i, j int) bool {
+		return deduped[i].Data["threadId"] < deduped[j].Data["threadId"]
+	})
 
 	tsOverride := map[int]string{6: "COALESCE($%d::timestamptz, NOW())"}
 
@@ -1106,7 +1110,7 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 		if s := e.Data["metadata"]; s != "" {
 			var m map[string]interface{}
 			if err := json.Unmarshal([]byte(s), &m); err == nil {
-				metadata = m
+				metadata = string(s)
 			}
 		}
 
@@ -1128,12 +1132,86 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 		)
 	}
 
-	query := `INSERT INTO thread_activities (
-		thread_id, activity_type, step_id, actor, actor_service, payload,
-		recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
-	) VALUES ` + rb.placeholders()
+	withPrefix := ""
+	allArgs := rb.Values
+	if isLivePool && len(notifications) > 0 {
+		sortedNotifs := append([]StreamEvent(nil), notifications...)
+		sort.SliceStable(sortedNotifs, func(i, j int) bool {
+			ti := firstNonEmpty(sortedNotifs[i].Data["threadID"], sortedNotifs[i].Data["threadId"])
+			tj := firstNonEmpty(sortedNotifs[j].Data["threadID"], sortedNotifs[j].Data["threadId"])
+			if ti != tj {
+				return ti < tj
+			}
+			return sortedNotifs[i].Data["notificationID"] < sortedNotifs[j].Data["notificationID"]
+		})
+		var notifPlaceholders []string
+		for _, ne := range sortedNotifs {
+			if ne.Data["notificationID"] == "" && ne.Data["notificationId"] == "" {
+				continue
+			}
+			base := len(allArgs)
+			notifPlaceholders = append(notifPlaceholders, fmt.Sprintf(
+				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d::jsonb,$%d::timestamptz)",
+				base+1, base+2, base+3, base+4, base+5, base+6, base+7,
+				base+8, base+9, base+10, base+11, base+12, base+13, base+14,
+			))
+			allArgs = append(allArgs,
+				firstNonEmpty(ne.Data["notificationID"], ne.Data["notificationId"]),
+				firstNonEmpty(ne.Data["threadID"], ne.Data["threadId"]),
+				firstNonEmpty(ne.Data["stepID"], ne.Data["stepId"]),
+				ne.Data["stepName"],
+				ne.Data["idempotencyKey"],
+				ne.Data["source"],
+				ne.Data["notificationType"],
+				ne.Data["stepStatus"],
+				firstNonEmpty(ne.Data["validationStatus"], ne.Data["status"]),
+				ne.Data["violationType"],
+				ne.Data["severity"],
+				ne.Data["message"],
+				nullableJSON(ne.Data["details"]),
+				nullableStr(ne.Data["timestamp"]),
+			)
+		}
+		if len(notifPlaceholders) > 0 {
+			withPrefix = `WITH ins_notif AS (
+				INSERT INTO thread_notifications (
+					notification_id, thread_id, step_id, step_name, idempotency_key,
+					source, notification_type, step_status, validation_status,
+					violation_type, severity, message, details, timestamp
+				) VALUES ` + strings.Join(notifPlaceholders, ", ") + `
+				ON CONFLICT (notification_id) DO NOTHING
+			)
+			`
+		}
+	}
 
-	if err := w.batchExec(ctx, "write activity log", query, rb.Values); err != nil {
+	var query string
+	if len(seen) == 0 && withPrefix == "" {
+		query = `INSERT INTO thread_activities (
+			thread_id, activity_type, step_id, actor, actor_service, payload,
+			recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
+		) VALUES ` + rb.placeholders()
+	} else {
+		query = withPrefix + `INSERT INTO thread_activities (
+			thread_id, activity_type, step_id, actor, actor_service, payload,
+			recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
+		)
+		SELECT
+			v.thread_id, v.activity_type, v.step_id, v.actor, v.actor_service, v.payload::jsonb,
+			v.recorded_at, v.hash, v.prev_hash, v.status, v.content_hash,
+			v.started_at::timestamp, v.finished_at::timestamp, v.metadata::jsonb
+		FROM (VALUES ` + rb.placeholders() + `) AS v(
+			thread_id, activity_type, step_id, actor, actor_service, payload,
+			recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
+		)
+		WHERE v.hash = ''
+		   OR NOT EXISTS (
+			   SELECT 1 FROM thread_activities ex
+			   WHERE ex.hash = v.hash
+		   )`
+	}
+
+	if err := w.batchExec(ctx, "write activity log", query, allArgs); err != nil {
 		if isForeignKeyViolation(err) {
 			return ErrThreadNotFound
 		}

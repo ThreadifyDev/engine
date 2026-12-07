@@ -85,8 +85,7 @@ type ruleStepLog = RuleStepLog
 
 // contractRepo is the narrow contract persistence interface needed by CodeRulebookService.
 type contractRepo interface {
-	GetByNameAndCompany(ctx context.Context, name, companyID string) (*domain.Contract, error)
-	GetVersion(ctx context.Context, contractID string, version int) (*domain.ContractVersion, error)
+	GetContractAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error)
 }
 
 // ThreadRelationProvider creates a company-scoped RelationResolver so rules can
@@ -95,14 +94,35 @@ type ThreadRelationProvider interface {
 	ForCompany(companyID string) rulebook.RelationResolver
 }
 
+type contractMutateNotifier interface {
+	OnMutate(fn func())
+}
+
+const liveRulebookCacheTTL = 1 * time.Second
+
+type cachedLiveRulebook struct {
+	version   int
+	rb        *rulebook.Rulebook
+	expiresAt time.Time
+}
+
+type cachedRulebookBundle struct {
+	rootVersion int
+	bundle      *rulebook.Bundle
+	immutable   bool
+	expiresAt   time.Time
+}
+
 // CodeRulebookService loads compiled rulebooks and runs them for threads.
 type CodeRulebookService struct {
-	contracts contractRepo
-	steps     ruleStepLog
-	relations ThreadRelationProvider
-	limits    rulebook.Limits
-	logger    *zap.Logger
-	cache     sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
+	contracts   contractRepo
+	steps       ruleStepLog
+	relations   ThreadRelationProvider
+	limits      rulebook.Limits
+	logger      *zap.Logger
+	cache       sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
+	liveCache   sync.Map // company/name -> cachedLiveRulebook (only when contracts notifies mutations)
+	bundleCache sync.Map // company/name/reqVersion -> cachedRulebookBundle
 }
 
 // NewCodeRulebookService creates the service. Versions are immutable, so
@@ -111,7 +131,28 @@ func NewCodeRulebookService(contracts contractRepo, steps ruleStepLog, logger *z
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &CodeRulebookService{contracts: contracts, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
+	s := &CodeRulebookService{contracts: contracts, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
+	if notifier, ok := contracts.(contractMutateNotifier); ok {
+		notifier.OnMutate(s.InvalidateLiveCache)
+	}
+	return s
+}
+
+// InvalidateLiveCache clears cached live-version pointers and unpinned bundles.
+func (s *CodeRulebookService) InvalidateLiveCache() {
+	if s == nil {
+		return
+	}
+	s.liveCache.Range(func(k, _ any) bool {
+		s.liveCache.Delete(k)
+		return true
+	})
+	s.bundleCache.Range(func(k, v any) bool {
+		if entry, ok := v.(cachedRulebookBundle); !ok || !entry.immutable {
+			s.bundleCache.Delete(k)
+		}
+		return true
+	})
 }
 
 // SetRelationProvider enables lazy parent/child thread lookups inside rules.
@@ -151,11 +192,22 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 			return version, cached.(*rulebook.Rulebook), nil
 		}
 	}
-	contract, err := s.contracts.GetByNameAndCompany(ctx, name, companyID)
-	if err != nil {
+
+	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	liveKey := companyID + "\x00" + name
+	if version == 0 && hasNotifier {
+		if raw, ok := s.liveCache.Load(liveKey); ok {
+			if entry := raw.(cachedLiveRulebook); time.Now().Before(entry.expiresAt) {
+				return entry.version, entry.rb, nil
+			}
+		}
+	}
+
+	wantLive := version == 0
+	contract, stored, err := s.contracts.GetContractAndVersionByName(ctx, name, companyID, version)
+	if err != nil && contract == nil {
 		return 0, nil, fmt.Errorf("rulebook %q: %w", name, err)
 	}
-	wantLive := version == 0
 	if wantLive {
 		if contract.LiveVersion != nil && *contract.LiveVersion > 0 {
 			version = *contract.LiveVersion
@@ -163,16 +215,10 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 			version = contract.LatestVersion
 		}
 	}
-	key := rulebookCacheKey(companyID, name, version)
-	if !wantLive || (contract.LiveVersion != nil && *contract.LiveVersion == version) {
-		if cached, ok := s.cache.Load(key); ok {
-			return version, cached.(*rulebook.Rulebook), nil
-		}
-	}
-	stored, err := s.contracts.GetVersion(ctx, contract.ID, version)
 	if err != nil {
 		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
 	}
+
 	if wantLive && contract.LiveVersion == nil &&
 		(stored.Status == domain.ContractVersionStatusDraft || stored.Status == domain.ContractVersionStatusArchived) {
 		return 0, nil, fmt.Errorf("%w: %q has no published live version", ErrNoLiveRulebookVersion, name)
@@ -180,12 +226,40 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	if !isCodeRulebookVersion(stored) {
 		return 0, nil, fmt.Errorf("%w: %q v%d is not a code rulebook; republish it as a code rulebook", ErrNotCodeRulebook, name, version)
 	}
+
+	key := rulebookCacheKey(companyID, name, version)
+	canCacheVersion := !wantLive || (contract.LiveVersion != nil && *contract.LiveVersion == version) ||
+		(stored.Status != domain.ContractVersionStatusDraft && stored.Status != domain.ContractVersionStatusArchived)
+	if canCacheVersion {
+		if cached, ok := s.cache.Load(key); ok {
+			rb := cached.(*rulebook.Rulebook)
+			if wantLive && hasNotifier {
+				s.liveCache.Store(liveKey, cachedLiveRulebook{
+					version:   version,
+					rb:        rb,
+					expiresAt: time.Now().Add(liveRulebookCacheTTL),
+				})
+			}
+			return version, rb, nil
+		}
+	}
+
 	compiled, err := rulebook.Compile(stored.Content, s.limits)
 	if err != nil {
 		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
 	}
-	actual, _ := s.cache.LoadOrStore(key, compiled)
-	return version, actual.(*rulebook.Rulebook), nil
+	if canCacheVersion {
+		actual, _ := s.cache.LoadOrStore(key, compiled)
+		compiled = actual.(*rulebook.Rulebook)
+		if wantLive && hasNotifier {
+			s.liveCache.Store(liveKey, cachedLiveRulebook{
+				version:   version,
+				rb:        compiled,
+				expiresAt: time.Now().Add(liveRulebookCacheTTL),
+			})
+		}
+	}
+	return version, compiled, nil
 }
 
 // ResolveBundle resolves a root rulebook and all of its transitive imports into a
@@ -198,6 +272,17 @@ func (s *CodeRulebookService) ResolveBundle(
 	companyID string,
 	overrides map[string]*rulebook.Rulebook,
 ) (int, *rulebook.Bundle, error) {
+	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	bundleKey := rulebookCacheKey(companyID, name, version)
+	if len(overrides) == 0 {
+		if raw, ok := s.bundleCache.Load(bundleKey); ok {
+			entry := raw.(cachedRulebookBundle)
+			if entry.immutable || (hasNotifier && time.Now().Before(entry.expiresAt)) {
+				return entry.rootVersion, entry.bundle, nil
+			}
+		}
+	}
+
 	var rootVersion int
 	var root *rulebook.Rulebook
 	var err error
@@ -210,9 +295,20 @@ func (s *CodeRulebookService) ResolveBundle(
 			return 0, nil, err
 		}
 	}
-	bundle, err := s.buildBundle(ctx, companyID, rulebook.VersionedRulebook{Version: rootVersion, Rulebook: root}, overrides)
+	bundle, allPinned, err := s.buildBundleTracked(ctx, companyID, rulebook.VersionedRulebook{Version: rootVersion, Rulebook: root}, overrides)
 	if err != nil {
 		return 0, nil, err
+	}
+	if len(overrides) == 0 {
+		immutable := version > 0 && allPinned
+		if immutable || hasNotifier {
+			s.bundleCache.Store(bundleKey, cachedRulebookBundle{
+				rootVersion: rootVersion,
+				bundle:      bundle,
+				immutable:   immutable,
+				expiresAt:   time.Now().Add(liveRulebookCacheTTL),
+			})
+		}
 	}
 	return rootVersion, bundle, nil
 }
@@ -225,22 +321,24 @@ func (s *CodeRulebookService) BuildBundleForCandidate(
 	candidate *rulebook.Rulebook,
 	overrides map[string]*rulebook.Rulebook,
 ) (*rulebook.Bundle, error) {
-	return s.buildBundle(ctx, companyID, rulebook.VersionedRulebook{Version: 0, Rulebook: candidate}, overrides)
+	bundle, _, err := s.buildBundleTracked(ctx, companyID, rulebook.VersionedRulebook{Version: 0, Rulebook: candidate}, overrides)
+	return bundle, err
 }
 
-func (s *CodeRulebookService) buildBundle(
+func (s *CodeRulebookService) buildBundleTracked(
 	ctx context.Context,
 	companyID string,
 	root rulebook.VersionedRulebook,
 	overrides map[string]*rulebook.Rulebook,
-) (*rulebook.Bundle, error) {
+) (*rulebook.Bundle, bool, error) {
 	bundle := &rulebook.Bundle{
 		Root:    root,
 		Members: []rulebook.VersionedRulebook{root},
 	}
 	if len(root.Rulebook.Imports) == 0 {
-		return bundle, nil
+		return bundle, true, nil
 	}
+	allPinned := true
 	seenMember := map[string]bool{fmt.Sprintf("%s@%d", root.Rulebook.Name, root.Version): true}
 	stack := []string{root.Rulebook.Name}
 	inStack := map[string]bool{root.Rulebook.Name: true}
@@ -261,10 +359,13 @@ func (s *CodeRulebookService) buildBundle(
 			if overrides != nil && overrides[imp.Name] != nil {
 				depRB = overrides[imp.Name]
 				depVer = 0
+				allPinned = false
 			} else {
 				reqVer := 0
 				if imp.Version != nil {
 					reqVer = *imp.Version
+				} else {
+					allPinned = false
 				}
 				depVer, depRB, err = s.resolveSingle(ctx, imp.Name, reqVer, companyID)
 				if err != nil {
@@ -292,9 +393,9 @@ func (s *CodeRulebookService) buildBundle(
 		return nil
 	}
 	if err := walk(root.Rulebook.Imports, 1); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return bundle, nil
+	return bundle, allPinned, nil
 }
 
 func joinChain(names []string) string {

@@ -108,7 +108,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			SELECT id, status, success_order, last_step_key, state_version
 			FROM threads
 			WHERE id = $1
-			FOR UPDATE
+			FOR NO KEY UPDATE
 		),
 		step_log AS (
 			INSERT INTO thread_live_steps (thread_id, step_json)
@@ -226,7 +226,6 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 	}, nil
 }
 
-
 func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 	ctx context.Context,
 	params domain.ValidateStepParams,
@@ -265,7 +264,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 				SELECT id, status, success_order, last_step_key
 				FROM threads
 				WHERE id = $1
-				FOR UPDATE
+				FOR NO KEY UPDATE
 			),
 			ins AS (
 				INSERT INTO thread_live_step_states (
@@ -332,26 +331,165 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 		}, nil
 	}
 
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
+	// Single-round-trip CTE path for graph-constrained step state validation & persistence.
+	baseHasCritical := false
+	for _, v := range params.ExistingViolations {
+		if v.Severity == "critical" {
+			baseHasCritical = true
+			break
+		}
 	}
-	defer tx.Rollback(ctx)
 
-	var threadStatus, lastStepKey string
-	var successOrder int64
-	err = tx.QueryRow(ctx, `
-		SELECT status, success_order, last_step_key
-		FROM threads
-		WHERE id = $1
-		FOR UPDATE`,
-		params.ThreadID,
-	).Scan(&threadStatus, &successOrder, &lastStepKey)
+	var disallowedFromSteps []string
+	if len(params.TransitionsMap) > 0 {
+		for fromStep, allowed := range params.TransitionsMap {
+			if !slices.Contains(allowed, params.StepName) {
+				disallowedFromSteps = append(disallowedFromSteps, fromStep)
+			}
+		}
+	}
+
+	nowMicro := time.Now().UnixMicro()
+	stepKey := params.StepName + ":" + params.IdempotencyKey
+
+	var (
+		threadStatus      string
+		lastStepKey       string
+		prevStepName      string
+		retryCount        int
+		existingFirstSeen time.Time
+		retryExceeded     bool
+		invalidTransition bool
+		missingReqs       []string
+		hasCritical       bool
+		finalStatus       string
+		newSuccessOrder   int64
+	)
+
+	err := r.pool.QueryRow(ctx, `
+		WITH t AS (
+			SELECT id,
+			       status,
+			       success_order,
+			       COALESCE(last_step_key, '') AS last_step_key,
+			       CASE
+			           WHEN POSITION(':' IN COALESCE(last_step_key, '')) > 1
+			               THEN SPLIT_PART(last_step_key, ':', 1)
+			           ELSE COALESCE(last_step_key, '')
+			       END AS prev_step_name
+			FROM threads
+			WHERE id = $1
+			FOR NO KEY UPDATE
+		),
+		ex AS (
+			SELECT retry_count, first_seen_at
+			FROM thread_live_step_states
+			WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3
+		),
+		missing_reqs AS (
+			SELECT r.req
+			FROM unnest($12::text[]) WITH ORDINALITY AS r(req, ord)
+			WHERE NOT EXISTS (
+				SELECT 1 FROM thread_successful_contexts sc
+				WHERE sc.thread_id = $1 AND sc.step_name = r.req
+			)
+			ORDER BY r.ord
+		),
+		eval AS (
+			SELECT
+				t.id,
+				t.status AS thread_status,
+				t.last_step_key,
+				t.prev_step_name,
+				CASE WHEN EXISTS (SELECT 1 FROM ex) THEN (SELECT retry_count FROM ex) + 1 ELSE 0 END AS retry_cnt,
+				COALESCE((SELECT first_seen_at FROM ex), $6::timestamptz) AS first_seen,
+				($10::int > 0 AND (CASE WHEN EXISTS (SELECT 1 FROM ex) THEN (SELECT retry_count FROM ex) + 1 ELSE 0 END) > $10::int) AS retry_exceeded,
+				(t.last_step_key <> '' AND t.prev_step_name = ANY($11::text[])) AS bad_transition,
+				EXISTS (SELECT 1 FROM missing_reqs) AS has_missing,
+				GREATEST(t.success_order + 1, $8::bigint) AS next_ord
+			FROM t
+		),
+		decided AS (
+			SELECT
+				eval.*,
+				($13::boolean OR eval.retry_exceeded OR eval.bad_transition OR eval.has_missing) AS has_crit,
+				CASE
+					WHEN ($13::boolean OR eval.retry_exceeded OR eval.bad_transition OR eval.has_missing) THEN 'violated'
+					ELSE $5::varchar
+				END AS final_status
+			FROM eval
+		),
+		ins_state AS (
+			INSERT INTO thread_live_step_states (
+				thread_id, step_name, idempotency_key, latest_step_id, status,
+				retry_count, first_seen_at, last_updated_at, previous_step, actor
+			)
+			SELECT
+				d.id, $2::varchar, $3::varchar, $4::varchar, d.final_status,
+				d.retry_cnt, d.first_seen, $6::timestamptz, d.last_step_key, $7::varchar
+			FROM decided d
+			WHERE d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
+				latest_step_id  = EXCLUDED.latest_step_id,
+				status          = EXCLUDED.status,
+				retry_count     = EXCLUDED.retry_count,
+				last_updated_at = EXCLUDED.last_updated_at,
+				previous_step   = EXCLUDED.previous_step,
+				actor           = EXCLUDED.actor
+		),
+		upd_thread AS (
+			UPDATE threads
+			SET success_order          = d.next_ord,
+			    last_validated_success = d.next_ord,
+			    last_step_key          = $9::varchar,
+			    updated_at             = NOW()
+			FROM decided d
+			WHERE threads.id = d.id
+			  AND d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			  AND d.final_status = 'success'
+			  AND NOT d.has_crit
+			RETURNING threads.success_order
+		),
+		ins_ctx AS (
+			INSERT INTO thread_successful_contexts (
+				thread_id, step_name, step_id, validation_order, context
+			)
+			SELECT d.id, $2::varchar, $4::varchar, d.next_ord, NULLIF($14::text, '')::jsonb
+			FROM decided d
+			WHERE d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			  AND d.final_status = 'success'
+			  AND NOT d.has_crit
+			  AND $14::text <> ''
+			ON CONFLICT (thread_id, step_name) DO UPDATE SET
+				step_id          = EXCLUDED.step_id,
+				validation_order = EXCLUDED.validation_order,
+				context          = EXCLUDED.context
+		)
+		SELECT
+			d.thread_status,
+			d.last_step_key,
+			d.prev_step_name,
+			d.retry_cnt,
+			d.first_seen,
+			d.retry_exceeded,
+			d.bad_transition,
+			COALESCE((SELECT array_agg(req) FROM missing_reqs), '{}'::text[]),
+			d.has_crit,
+			d.final_status,
+			COALESCE((SELECT success_order FROM upd_thread), 0)
+		FROM decided d`,
+		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
+		params.Status, ts, params.Actor, nowMicro, stepKey,
+		params.MaxRetries, disallowedFromSteps, params.RequiredSteps, baseHasCritical, params.RawContext,
+	).Scan(
+		&threadStatus, &lastStepKey, &prevStepName, &retryCount, &existingFirstSeen,
+		&retryExceeded, &invalidTransition, &missingReqs, &hasCritical, &finalStatus, &newSuccessOrder,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate and update step state: %w", err)
 	}
 
 	if isLiveTerminalStatus(threadStatus) {
@@ -366,148 +504,27 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 		}, nil
 	}
 
-	// Read existing step state for retry tracking and firstSeenAt preservation.
-	var prevRetryCount int
-	var existingFirstSeen time.Time
-	var existingStatus string
-	stepExists := true
-	err = tx.QueryRow(ctx, `
-		SELECT status, retry_count, first_seen_at
-		FROM thread_live_step_states
-		WHERE thread_id = $1 AND step_name = $2 AND idempotency_key = $3`,
-		params.ThreadID, params.StepName, params.IdempotencyKey,
-	).Scan(&existingStatus, &prevRetryCount, &existingFirstSeen)
-	if errors.Is(err, pgx.ErrNoRows) {
-		stepExists = false
-		existingFirstSeen = ts
-	} else if err != nil {
-		return nil, err
-	}
-
-	retryCount := prevRetryCount
-	if stepExists {
-		retryCount++
-	}
-
 	var violations []domain.Violation
-	hasCritical := false
-	for _, v := range params.ExistingViolations {
-		if v.Severity == "critical" {
-			hasCritical = true
-		}
-	}
-
-	if params.MaxRetries > 0 && retryCount > params.MaxRetries {
-		hasCritical = true
+	if retryExceeded {
 		violations = append(violations, domain.Violation{
 			Type:     "retry_limit_exceeded",
 			Severity: "critical",
 			Message:  fmt.Sprintf("Step %q exceeded maximum retries (%d)", params.StepName, params.MaxRetries),
 		})
 	}
-
-	// Transition and prerequisite checks only run when graph constraints are populated.
-	if len(params.TransitionsMap) > 0 && lastStepKey != "" {
-		prevStepName := lastStepKey
-		if idx := indexColon(lastStepKey); idx > 0 {
-			prevStepName = lastStepKey[:idx]
-		}
-		if allowed, ok := params.TransitionsMap[prevStepName]; ok && !slices.Contains(allowed, params.StepName) {
-			hasCritical = true
-			violations = append(violations, domain.Violation{
-				Type:     "invalid_transition",
-				Severity: "critical",
-				Message:  fmt.Sprintf("Invalid transition from %q to %q", prevStepName, params.StepName),
-			})
-		}
+	if invalidTransition {
+		violations = append(violations, domain.Violation{
+			Type:     "invalid_transition",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Invalid transition from %q to %q", prevStepName, params.StepName),
+		})
 	}
-
-	if len(params.RequiredSteps) > 0 {
-		rows, err := tx.Query(ctx, `
-			SELECT step_name FROM thread_successful_contexts WHERE thread_id = $1`,
-			params.ThreadID,
-		)
-		if err != nil {
-			return nil, err
-		}
-		done := make(map[string]bool)
-		for rows.Next() {
-			var s string
-			if err := rows.Scan(&s); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			done[s] = true
-		}
-		rows.Close()
-		for _, req := range params.RequiredSteps {
-			if !done[req] {
-				hasCritical = true
-				violations = append(violations, domain.Violation{
-					Type:     "missing_prerequisite",
-					Severity: "critical",
-					Message:  fmt.Sprintf("Step %q requires completed step %q", params.StepName, req),
-				})
-			}
-		}
-	}
-
-	finalStatus := params.Status
-	if hasCritical {
-		finalStatus = "violated"
-	}
-
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO thread_live_step_states (
-			thread_id, step_name, idempotency_key, latest_step_id, status,
-			retry_count, first_seen_at, last_updated_at, previous_step, actor
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-			latest_step_id = EXCLUDED.latest_step_id,
-			status = EXCLUDED.status,
-			retry_count = EXCLUDED.retry_count,
-			last_updated_at = EXCLUDED.last_updated_at,
-			previous_step = EXCLUDED.previous_step,
-			actor = EXCLUDED.actor`,
-		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
-		finalStatus, retryCount, existingFirstSeen, ts, lastStepKey, params.Actor,
-	); err != nil {
-		return nil, fmt.Errorf("upsert live step state: %w", err)
-	}
-
-	var newSuccessOrder int64
-	if finalStatus == "success" && !hasCritical {
-		newSuccessOrder = time.Now().UnixMicro()
-		if successOrder+1 > newSuccessOrder {
-			newSuccessOrder = successOrder + 1
-		}
-		stepKey := params.StepName + ":" + params.IdempotencyKey
-		if _, err := tx.Exec(ctx, `
-			UPDATE threads
-			SET success_order = $2, last_validated_success = $2, last_step_key = $3, updated_at = NOW()
-			WHERE id = $1`,
-			params.ThreadID, newSuccessOrder, stepKey,
-		); err != nil {
-			return nil, fmt.Errorf("update thread success order: %w", err)
-		}
-		if params.RawContext != "" {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO thread_successful_contexts (
-					thread_id, step_name, step_id, validation_order, context
-				) VALUES ($1,$2,$3,$4,$5::jsonb)
-				ON CONFLICT (thread_id, step_name) DO UPDATE SET
-					step_id = EXCLUDED.step_id,
-					validation_order = EXCLUDED.validation_order,
-					context = EXCLUDED.context`,
-				params.ThreadID, params.StepName, params.StepID, newSuccessOrder, params.RawContext,
-			); err != nil {
-				return nil, fmt.Errorf("upsert successful context: %w", err)
-			}
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
+	for _, req := range missingReqs {
+		violations = append(violations, domain.Violation{
+			Type:     "missing_prerequisite",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Step %q requires completed step %q", params.StepName, req),
+		})
 	}
 
 	return &domain.StepStateResult{
@@ -532,20 +549,11 @@ func (r *LiveStepStateRepository) GetStepsWithPermissionCheck(
 	if permCheck == nil || !permCheck.HasAccess {
 		return []*domain.StepStateInfo{}, nil
 	}
-	steps, err := r.postgresRepo.GetStepsWithPermissionCheck(ctx, threadID, companyID, stepName, idempotencyKey, status)
-	if err != nil {
-		return nil, err
-	}
+	var actorFilter *string
 	if !permCheck.HasFullRead && permCheck.HasOwnRead {
-		owned := make([]*domain.StepStateInfo, 0, len(steps))
-		for _, s := range steps {
-			if s.Actor == userID {
-				owned = append(owned, s)
-			}
-		}
-		return owned, nil
+		actorFilter = &userID
 	}
-	return steps, nil
+	return r.postgresRepo.GetStepsWithPermissionCheck(ctx, threadID, companyID, stepName, idempotencyKey, status, actorFilter)
 }
 
 func (r *LiveStepStateRepository) GetStepHistoryWithPermissionCheck(

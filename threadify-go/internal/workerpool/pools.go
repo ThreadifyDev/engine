@@ -17,12 +17,16 @@ import (
 //   - 60s timeout matches validation context timeout
 func ValidationPoolConfig() Config {
 	numCPU := runtime.NumCPU()
+	maxWorkers := numCPU * 6
+	if maxWorkers < 64 {
+		maxWorkers = 64
+	}
 	return Config{
 		Name:             "validation",
 		MinWorkers:       numCPU,
-		MaxWorkers:       numCPU * 4,
+		MaxWorkers:       maxWorkers,
 		QueueSize:        5000,
-		ScaleUpThreshold: 500,
+		ScaleUpThreshold: 4,
 		ScaleDownAfter:   30 * time.Second,
 		JobTimeout:       60 * time.Second,
 		SubmitRetryWait:  0, // Non-blocking: drop immediately if queue full

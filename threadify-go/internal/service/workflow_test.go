@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,12 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"github.com/threadify/engine/internal/config"
-	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/pkg/rulebook"
-	"github.com/threadify/engine/pkg/workflow"
 	"threadify-go/shared/actionmapping"
 	shderrors "threadify-go/shared/errors"
+
+	"github.com/threadify/engine/internal/config"
+	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/pkg/rulebook"
+	"github.com/threadify/engine/pkg/workflow"
 )
 
 type memWorkflowStore struct {
@@ -122,17 +126,81 @@ func (s *memWorkflowStore) GetByNameAndCompany(_ context.Context, name, companyI
 	return nil, domain.ErrWorkflowNotFound
 }
 
-func (s *memWorkflowStore) ListByCompany(_ context.Context, companyID string) ([]*domain.Workflow, error) {
+func (s *memWorkflowStore) GetWorkflowAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.Workflow, *domain.WorkflowVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*domain.Workflow
 	for _, wf := range s.wfs {
-		if wf.CompanyID == companyID && !wf.IsDeleted {
+		if wf.CompanyID == companyID && wf.Name == name && !wf.IsDeleted {
 			cp := *wf
-			out = append(out, &cp)
+			vNum := version
+			if vNum == -1 {
+				vNum = wf.LatestVersion
+			} else if vNum == 0 {
+				if wf.LiveVersion != nil && *wf.LiveVersion > 0 {
+					vNum = *wf.LiveVersion
+				} else {
+					vNum = wf.LatestVersion
+				}
+			}
+			v, ok := s.versions[wf.ID][vNum]
+			if !ok {
+				return &cp, nil, domain.ErrWorkflowNotFound
+			}
+			vp := *v
+			return &cp, &vp, nil
 		}
 	}
-	return out, nil
+	return nil, nil, domain.ErrWorkflowNotFound
+}
+
+func (s *memWorkflowStore) ListWorkflowsByCompany(_ context.Context, companyID string, opts domain.WorkflowListOptions) ([]*domain.Workflow, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q := strings.ToLower(strings.TrimSpace(opts.Search))
+	var out []*domain.Workflow
+	for _, wf := range s.wfs {
+		if wf.CompanyID != companyID || wf.IsDeleted {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(wf.Name), q) && !strings.Contains(strings.ToLower(wf.Description), q) {
+			continue
+		}
+		cp := *wf
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	total := len(out)
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if opts.Limit > 0 && offset+opts.Limit < end {
+		end = offset + opts.Limit
+	}
+	return out[offset:end], total, nil
+}
+
+func (s *memWorkflowStore) GetByNamesAndCompany(_ context.Context, companyID string, names []string) (map[string]*domain.Workflow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	want := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		want[n] = struct{}{}
+	}
+	res := make(map[string]*domain.Workflow, len(names))
+	for _, wf := range s.wfs {
+		if wf.CompanyID == companyID && !wf.IsDeleted {
+			if _, ok := want[wf.Name]; ok {
+				cp := *wf
+				res[wf.Name] = &cp
+			}
+		}
+	}
+	return res, nil
 }
 
 func (s *memWorkflowStore) GetVersion(_ context.Context, wfID string, version int) (*domain.WorkflowVersion, error) {
@@ -142,18 +210,6 @@ func (s *memWorkflowStore) GetVersion(_ context.Context, wfID string, version in
 	if !ok {
 		return nil, domain.ErrWorkflowNotFound
 	}
-	vp := *v
-	return &vp, nil
-}
-
-func (s *memWorkflowStore) GetLatestVersion(_ context.Context, wfID string) (*domain.WorkflowVersion, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	wf := s.wfs[wfID]
-	if wf == nil {
-		return nil, domain.ErrWorkflowNotFound
-	}
-	v := s.versions[wfID][wf.LatestVersion]
 	vp := *v
 	return &vp, nil
 }
@@ -183,29 +239,22 @@ func (s *memWorkflowStore) ListActiveVersions(_ context.Context, companyID strin
 	return out, nil
 }
 
-func (s *memWorkflowStore) CreateRunIfAbsent(_ context.Context, run *domain.WorkflowRun) (bool, error) {
+func (s *memWorkflowStore) CreateRunsIfAbsentBatch(_ context.Context, runs []domain.WorkflowRun) (map[string]bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := run.CompanyID + "\x00" + run.WorkflowName + "\x00" + run.TriggerEventID
-	if _, exists := s.runByEv[key]; exists {
-		return false, nil
+	created := make(map[string]bool, len(runs))
+	for i := range runs {
+		run := runs[i]
+		key := run.CompanyID + "\x00" + run.WorkflowName + "\x00" + run.TriggerEventID
+		if _, exists := s.runByEv[key]; exists {
+			continue
+		}
+		s.runByEv[key] = run.ID
+		cp := run
+		s.runs[run.ID] = &cp
+		created[run.ID] = true
 	}
-	s.runByEv[key] = run.ID
-	cp := *run
-	s.runs[run.ID] = &cp
-	return true, nil
-}
-
-func (s *memWorkflowStore) MarkRunStarted(_ context.Context, runID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if r, ok := s.runs[runID]; ok {
-		r.Status = domain.WorkflowRunStatusRunning
-		r.AttemptCount++
-		now := time.Now().UTC()
-		r.StartedAt = &now
-	}
-	return nil
+	return created, nil
 }
 
 func (s *memWorkflowStore) SetRunTargetThread(_ context.Context, runID, targetThreadID string) error {
@@ -330,22 +379,23 @@ func (s *memWorkflowStore) ScheduleRunRetry(_ context.Context, runID, errMsg str
 	return nil
 }
 
-func (s *memWorkflowStore) RequeueFailedRun(_ context.Context, companyID, runID string) (*domain.WorkflowRun, error) {
+func (s *memWorkflowStore) RequeueFailedRunScoped(ctx context.Context, companyID, runID string) (*domain.WorkflowRun, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
-	if !ok || r.CompanyID != companyID {
-		return nil, domain.ErrWorkflowRunNotFound
+	if !ok || r.CompanyID != companyID || !postgres.TeamScopeFromContext(ctx).AllowsTeam(r.TeamID) {
+		return nil, "", domain.ErrWorkflowRunNotFound
 	}
 	if r.Status != domain.WorkflowRunStatusFailed || r.WorkflowID == "" {
-		return nil, domain.ErrWorkflowRunNotFailed
+		return nil, r.Status, domain.ErrWorkflowRunNotFailed
 	}
+	prior := r.Status
 	r.Status = domain.WorkflowRunStatusQueued
 	r.AttemptCount = 0
 	r.NextAttemptAt = nil
 	r.CompletedAt = nil
 	cp := *r
-	return &cp, nil
+	return &cp, prior, nil
 }
 
 func (s *memWorkflowStore) MaxCausationDepthForThread(_ context.Context, threadID string) (int, bool, error) {
@@ -680,52 +730,35 @@ func loopbackWorkflowsConfig() config.WorkflowsConfig {
 }
 
 type stubFlowContracts struct {
+	domain.ContractRepository
 	contracts []*domain.Contract
 	versions  map[string]*domain.ContractVersion
 }
 
-func (s *stubFlowContracts) Create(context.Context, *domain.Contract) error { return nil }
-func (s *stubFlowContracts) CreateContractWithVersion(context.Context, *domain.Contract, *domain.ContractVersion) error {
-	return nil
+func (s *stubFlowContracts) ListForFlowGraph(_ context.Context, companyID, contractFilter string, includeDrafts bool, _ int) ([]domain.ContractWithSelectedVersion, error) {
+	var out []domain.ContractWithSelectedVersion
+	for _, c := range s.contracts {
+		if c == nil || c.IsDeleted || (c.CompanyID != "" && c.CompanyID != companyID) {
+			continue
+		}
+		if contractFilter != "" && c.Name != contractFilter {
+			continue
+		}
+		verNum := 0
+		if includeDrafts {
+			verNum = c.LatestVersion
+		} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
+			verNum = *c.LiveVersion
+		}
+		if verNum <= 0 {
+			continue
+		}
+		if v := s.versions[fmt.Sprintf("%s@%d", c.ID, verNum)]; v != nil {
+			out = append(out, domain.ContractWithSelectedVersion{Contract: *c, Version: *v})
+		}
+	}
+	return out, nil
 }
-func (s *stubFlowContracts) Update(context.Context, domain.UpdateContractParams) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetByID(context.Context, string) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetByIDAndCompany(context.Context, string, string) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetByName(context.Context, string) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetByNameSummary(context.Context, string) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetByNameAndCompany(context.Context, string, string) (*domain.Contract, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetAllByCompany(context.Context, string, domain.ContractListOptions) (domain.ContractListResult, error) {
-	return domain.ContractListResult{Contracts: s.contracts, TotalCount: len(s.contracts)}, nil
-}
-func (s *stubFlowContracts) CountByCompany(context.Context, string) (int, error) {
-	return len(s.contracts), nil
-}
-func (s *stubFlowContracts) SoftDelete(context.Context, string) error { return nil }
-func (s *stubFlowContracts) CreateVersion(context.Context, *domain.ContractVersion) error {
-	return nil
-}
-func (s *stubFlowContracts) GetVersion(_ context.Context, contractID string, ver int) (*domain.ContractVersion, error) {
-	return s.versions[fmt.Sprintf("%s@%d", contractID, ver)], nil
-}
-func (s *stubFlowContracts) GetLatestVersion(context.Context, string) (*domain.ContractVersion, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) GetAllVersions(context.Context, string) ([]*domain.ContractVersion, error) {
-	return nil, nil
-}
-func (s *stubFlowContracts) SoftDeleteVersion(context.Context, string, int) error { return nil }
 
 type stubFlowActionStore struct{ rules []actionmapping.Rule }
 

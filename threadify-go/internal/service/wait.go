@@ -85,10 +85,8 @@ func (s *ThreadService) AwaitWaitFor(ctx context.Context, req domain.WaitRequest
 	if s.waitRepo == nil {
 		return s.HandleWaitFor(ctx, req, owner, company)
 	}
-	// The final result may already exist by the time the response is deferred.
-	if result := s.HandleWaitFor(ctx, req, owner, company); result.Decision != "pending" {
-		return result
-	}
+	// Subscribe to local/NOTIFY wakeups first (pure in-memory subscription) so we run
+	// HandleWaitFor once rather than twice before blocking on changes.
 	changes, closeWatch, err := s.waitRepo.Watch(ctx, req.ThreadID)
 	if err != nil {
 		if waitContextDone(ctx) {

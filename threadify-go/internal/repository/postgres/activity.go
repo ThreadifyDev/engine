@@ -185,47 +185,38 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		SignatureVerified: false,
 	}
 
-	// Load thread tip, count, status, and hybrid PQ seal first so total-deletion
-	// tampering (DELETE FROM thread_activities) is always caught.
+	// Load thread tip, count, status, hybrid PQ seal, and every step_recorded row
+	// in a single LEFT JOIN query so total-deletion tampering (DELETE FROM thread_activities)
+	// is always caught without a second round-trip.
 	var (
 		threadLastHash   string
 		threadEventCount int
 		threadStatus     string
 		sealRaw          []byte
 	)
-	err := r.pool.QueryRow(ctx, `
-		SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, 'active'), integrity_seal
-		FROM threads
-		WHERE id = $1`,
-		threadID,
-	).Scan(&threadLastHash, &threadEventCount, &threadStatus, &sealRaw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		status.Verified = false
-		errMsg := "Thread record not found for activity chain"
-		status.Error = &errMsg
-		return status, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to query thread integrity seal: %w", err)
-	}
-
-	// Load every step_recorded row for this thread.
 	query := `
-		SELECT 
-			COALESCE(hash, '') as hash,
-			COALESCE(prev_hash, '') as prev_hash,
-			thread_id,
-			COALESCE(payload->>'step_uuid', '') as step_uuid,
-			COALESCE(payload->>'step_name', '') as step_name,
-			COALESCE(status, '') as status,
-			COALESCE(actor, '') as actor,
-			COALESCE(actor_service, '') as actor_service,
-			COALESCE(content_hash, '') as content_hash,
-			COALESCE(payload->>'context', '') as context_json,
-			recorded_at
-		FROM thread_activities 
-		WHERE thread_id = $1 
-		AND activity_type = 'step_recorded'
+		SELECT
+			COALESCE(t.last_hash, ''),
+			t.hash_event_count,
+			COALESCE(t.status, 'active'),
+			t.integrity_seal,
+			(ta.id IS NOT NULL) AS has_activity,
+			COALESCE(ta.hash, '') AS hash,
+			COALESCE(ta.prev_hash, '') AS prev_hash,
+			t.id,
+			COALESCE(ta.payload->>'step_uuid', '') AS step_uuid,
+			COALESCE(ta.payload->>'step_name', '') AS step_name,
+			COALESCE(ta.status, '') AS status,
+			COALESCE(ta.actor, '') AS actor,
+			COALESCE(ta.actor_service, '') AS actor_service,
+			COALESCE(ta.content_hash, '') AS content_hash,
+			COALESCE(ta.payload->>'context', '') AS context_json,
+			COALESCE(ta.recorded_at, 'epoch'::timestamp) AS recorded_at
+		FROM threads t
+		LEFT JOIN thread_activities ta
+			ON ta.thread_id = t.id
+			AND ta.activity_type = 'step_recorded'
+		WHERE t.id = $1
 	`
 
 	rows, err := r.pool.Query(ctx, query, threadID)
@@ -237,13 +228,23 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 	// Build a map keyed by prevHash so we can walk forward from "".
 	byPrevHash := make(map[string]*activityRow)
 	totalRows := 0
+	foundThread := false
 
 	for rows.Next() {
+		var hasActivity bool
 		var storedHash, storedPrevHash, tid, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON string
 		var recordedAt time.Time
 
-		if err := rows.Scan(&storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt); err != nil {
+		if err := rows.Scan(
+			&threadLastHash, &threadEventCount, &threadStatus, &sealRaw,
+			&hasActivity,
+			&storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt,
+		); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
+		}
+		foundThread = true
+		if !hasActivity {
+			continue
 		}
 		totalRows++
 
@@ -277,6 +278,12 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rows error: %w", err)
+	}
+	if !foundThread {
+		status.Verified = false
+		errMsg := "Thread record not found for activity chain"
+		status.Error = &errMsg
+		return status, nil
 	}
 
 	if totalRows == 0 {
@@ -419,10 +426,8 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 	return status, nil
 }
 
-// VerifyStepHash verifies the cryptographic integrity of a single step using
-// the secret-free SHA3-256 step hash chain.
-// Returns true if the step's hash is valid, false otherwise.
-func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepName, idempotencyKey string) (bool, string, error) {
+// InspectStepHash fetches a step's hash, prevHash, and SHA3-256 verification status in one SQL query.
+func (r *ActivityRepository) InspectStepHash(ctx context.Context, threadID, stepName, idempotencyKey string) (hash, prevHash string, verified bool, errMsg string, err error) {
 	query := `
 		SELECT 
 			hash, 
@@ -447,48 +452,186 @@ func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepN
 	var storedHash, storedPrevHash, stepUUID, storedStepName, stepStatus, actor, actorService, contentHash, contextJSON sql.NullString
 	var recordedAt time.Time
 
-	err := r.pool.QueryRow(ctx, query, threadID, stepName, idempotencyKey).Scan(
+	scanErr := r.pool.QueryRow(ctx, query, threadID, stepName, idempotencyKey).Scan(
 		&storedHash, &storedPrevHash, &stepUUID, &storedStepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt,
 	)
-	if err != nil {
-		// Step not found in activity log - can't verify
-		return false, "Step not found in activity log", nil
+	if scanErr != nil {
+		if errors.Is(scanErr, pgx.ErrNoRows) {
+			return "", "", false, "Step not found in activity log", nil
+		}
+		return "", "", false, "", fmt.Errorf("failed to inspect step hash: %w", scanErr)
 	}
 
-	if !storedHash.Valid || storedHash.String == "" {
-		return false, "Hash not found", nil
+	if storedHash.Valid {
+		hash = storedHash.String
 	}
-
-	if !ledger.IsValidStepHashFormat(storedHash.String) {
-		return false, "Invalid or unsupported step hash format", nil
-	}
-
-	expectedContentHash := ledger.ContentHash(contextJSON.String)
-	if contentHash.String != expectedContentHash {
-		return false, "Context hash mismatch - data tampering detected", nil
-	}
-
-	prevHash := ""
 	if storedPrevHash.Valid {
 		prevHash = storedPrevHash.String
 	}
+	verified, errMsg = evaluateStepRowVerification(threadID, hash, prevHash, stepUUID.String, storedStepName.String, stepStatus.String, actor.String, actorService.String, contentHash.String, contextJSON.String, recordedAt)
+	return hash, prevHash, verified, errMsg, nil
+}
 
+// BatchPopulateStepHashes loads hash, prevHash, and (when verify is true) SHA3-256 verification
+// results for every step in steps using a single SQL query against thread_activities.
+func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, threadID string, steps []*domain.StepStateInfo, verify bool) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	stepNames := make([]string, 0, len(steps))
+	idempKeys := make([]string, 0, len(steps))
+	byKey := make(map[string][]*domain.StepStateInfo, len(steps))
+	for _, st := range steps {
+		if st == nil {
+			continue
+		}
+		k := st.StepName + "\x00" + st.IdempotencyKey
+		if _, seen := byKey[k]; !seen {
+			stepNames = append(stepNames, st.StepName)
+			idempKeys = append(idempKeys, st.IdempotencyKey)
+		}
+		byKey[k] = append(byKey[k], st)
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+
+	var rows pgx.Rows
+	var err error
+	if verify {
+		rows, err = r.pool.Query(ctx, `
+			SELECT DISTINCT ON (ta.payload->>'step_name', ta.payload->>'idempotency_key')
+				COALESCE(ta.payload->>'step_name', '') AS key_step_name,
+				COALESCE(ta.payload->>'idempotency_key', '') AS key_idemp,
+				COALESCE(ta.hash, '') AS hash,
+				COALESCE(ta.prev_hash, '') AS prev_hash,
+				COALESCE(ta.payload->>'step_uuid', '') AS step_uuid,
+				COALESCE(ta.status, '') AS status,
+				COALESCE(ta.actor, '') AS actor,
+				COALESCE(ta.actor_service, '') AS actor_service,
+				COALESCE(ta.content_hash, '') AS content_hash,
+				COALESCE(ta.payload->>'context', '') AS context_json,
+				ta.recorded_at
+			FROM UNNEST($2::text[], $3::text[]) AS k(step_name, idemp_key)
+			JOIN thread_activities ta
+				ON ta.thread_id = $1
+				AND ta.activity_type = 'step_recorded'
+				AND ta.payload->>'step_name' = k.step_name
+				AND ta.payload->>'idempotency_key' = k.idemp_key
+			ORDER BY ta.payload->>'step_name', ta.payload->>'idempotency_key', ta.recorded_at DESC
+		`, threadID, stepNames, idempKeys)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT DISTINCT ON (ta.payload->>'step_name', ta.payload->>'idempotency_key')
+				COALESCE(ta.payload->>'step_name', '') AS key_step_name,
+				COALESCE(ta.payload->>'idempotency_key', '') AS key_idemp,
+				COALESCE(ta.hash, '') AS hash,
+				COALESCE(ta.prev_hash, '') AS prev_hash
+			FROM UNNEST($2::text[], $3::text[]) AS k(step_name, idemp_key)
+			JOIN thread_activities ta
+				ON ta.thread_id = $1
+				AND ta.activity_type = 'step_recorded'
+				AND ta.payload->>'step_name' = k.step_name
+				AND ta.payload->>'idempotency_key' = k.idemp_key
+			ORDER BY ta.payload->>'step_name', ta.payload->>'idempotency_key', ta.recorded_at DESC
+		`, threadID, stepNames, idempKeys)
+	}
+	if err != nil {
+		return fmt.Errorf("batch query step hashes: %w", err)
+	}
+	defer rows.Close()
+
+	matchedKeys := make(map[string]struct{}, len(byKey))
+	for rows.Next() {
+		var keyStep, keyIdemp, hash, prevHash string
+		if verify {
+			var stepUUID, stepStatus, actor, actorService, contentHash, contextJSON string
+			var recordedAt time.Time
+			if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash, &stepUUID, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt); err != nil {
+				return fmt.Errorf("scan batch step verification: %w", err)
+			}
+			vOK, vErr := evaluateStepRowVerification(threadID, hash, prevHash, stepUUID, keyStep, stepStatus, actor, actorService, contentHash, contextJSON, recordedAt)
+			k := keyStep + "\x00" + keyIdemp
+			matchedKeys[k] = struct{}{}
+			for _, st := range byKey[k] {
+				st.StepHashLoaded = true
+				st.CachedHash = hash
+				st.CachedPrevHash = prevHash
+				st.StepVerifiedLoaded = true
+				st.CachedVerified = vOK
+				st.CachedVerifyErrMsg = vErr
+			}
+		} else {
+			if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash); err != nil {
+				return fmt.Errorf("scan batch step hashes: %w", err)
+			}
+			k := keyStep + "\x00" + keyIdemp
+			matchedKeys[k] = struct{}{}
+			for _, st := range byKey[k] {
+				st.StepHashLoaded = true
+				st.CachedHash = hash
+				st.CachedPrevHash = prevHash
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate batch step hashes: %w", err)
+	}
+
+	for k, list := range byKey {
+		if _, found := matchedKeys[k]; found {
+			continue
+		}
+		for _, st := range list {
+			st.StepHashLoaded = true
+			st.CachedHash = ""
+			st.CachedPrevHash = ""
+			if verify {
+				st.StepVerifiedLoaded = true
+				st.CachedVerified = false
+				st.CachedVerifyErrMsg = "Step not found in activity log"
+			}
+		}
+	}
+	return nil
+}
+
+func evaluateStepRowVerification(threadID, hash, prevHash, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON string, recordedAt time.Time) (bool, string) {
+	if hash == "" {
+		return false, "Hash not found"
+	}
+	if !ledger.IsValidStepHashFormat(hash) {
+		return false, "Invalid or unsupported step hash format"
+	}
+	if contentHash != ledger.ContentHash(contextJSON) {
+		return false, "Context hash mismatch - data tampering detected"
+	}
 	expectedHash := ledger.StepHash(ledger.StepHashInput{
 		PrevHash:     prevHash,
 		ThreadID:     threadID,
-		StepUUID:     stepUUID.String,
-		StepName:     storedStepName.String,
-		Status:       stepStatus.String,
-		Actor:        actor.String,
-		ActorService: actorService.String,
-		ContentHash:  contentHash.String,
+		StepUUID:     stepUUID,
+		StepName:     stepName,
+		Status:       stepStatus,
+		Actor:        actor,
+		ActorService: actorService,
+		ContentHash:  contentHash,
 		RecordedAt:   recordedAt,
 	})
-	if storedHash.String != expectedHash {
-		return false, "Hash mismatch - data tampering detected", nil
+	if hash != expectedHash {
+		return false, "Hash mismatch - data tampering detected"
 	}
+	return true, ""
+}
 
-	return true, "", nil
+// VerifyStepHash verifies the cryptographic integrity of a single step using
+// the secret-free SHA3-256 step hash chain.
+// Returns true if the step's hash is valid, false otherwise.
+func (r *ActivityRepository) VerifyStepHash(ctx context.Context, threadID, stepName, idempotencyKey string) (bool, string, error) {
+	_, _, verified, errMsg, err := r.InspectStepHash(ctx, threadID, stepName, idempotencyKey)
+	if err != nil {
+		return false, "Step not found in activity log", nil
+	}
+	return verified, errMsg, nil
 }
 
 // GetStepHashes retrieves the hash and prevHash for a specific step

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
@@ -174,6 +173,15 @@ func (n *LiveNotifier) runOnce(isReconnect bool) error {
 		if threadID == "" {
 			continue
 		}
+		if threadID == "*" {
+			n.mu.Lock()
+			onRec := n.onReconnect
+			n.mu.Unlock()
+			if onRec != nil {
+				onRec()
+			}
+			continue
+		}
 		// Self-originated notifications were already applied locally on commit.
 		if senderID != "" && senderID == n.engineID {
 			continue
@@ -290,25 +298,6 @@ func (n *LiveNotifier) NotifyLocal(threadID string) {
 	n.mu.Unlock()
 }
 
-// NotifyTx emits a transactional PostgreSQL NOTIFY inside an open transaction.
-func (n *LiveNotifier) NotifyTx(ctx context.Context, tx pgx.Tx, threadID string) error {
-	if threadID == "" {
-		return nil
-	}
-	_, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", waitChangesChannel, n.Payload(threadID))
-	return err
-}
-
-// Notify emits a PostgreSQL NOTIFY and wakes local subscribers immediately.
-func (n *LiveNotifier) Notify(ctx context.Context, threadID string) error {
-	if n == nil || threadID == "" {
-		return nil
-	}
-	_, err := n.pool.Exec(ctx, "SELECT pg_notify($1, $2)", waitChangesChannel, n.Payload(threadID))
-	n.NotifyLocal(threadID)
-	return err
-}
-
 // NotifyEvict emits a PostgreSQL NOTIFY that evicts remote mirrors and wakes local subscribers.
 func (n *LiveNotifier) NotifyEvict(ctx context.Context, threadID string) error {
 	if n == nil || threadID == "" {
@@ -316,6 +305,30 @@ func (n *LiveNotifier) NotifyEvict(ctx context.Context, threadID string) error {
 	}
 	_, err := n.pool.Exec(ctx, "SELECT pg_notify($1, $2)", waitChangesChannel, n.EvictPayload(threadID))
 	n.NotifyLocal(threadID)
+	return err
+}
+
+// NotifyEvictBatch emits eviction notifications for multiple threads in a single SQL query.
+func (n *LiveNotifier) NotifyEvictBatch(ctx context.Context, threadIDs []string) error {
+	if n == nil || len(threadIDs) == 0 {
+		return nil
+	}
+	if len(threadIDs) == 1 {
+		return n.NotifyEvict(ctx, threadIDs[0])
+	}
+	payloads := make([]string, 0, len(threadIDs))
+	for _, tid := range threadIDs {
+		if tid != "" {
+			payloads = append(payloads, n.EvictPayload(tid))
+		}
+	}
+	if len(payloads) == 0 {
+		return nil
+	}
+	_, err := n.pool.Exec(ctx, "SELECT pg_notify($1, p) FROM unnest($2::text[]) AS p", waitChangesChannel, payloads)
+	for _, tid := range threadIDs {
+		n.NotifyLocal(tid)
+	}
 	return err
 }
 

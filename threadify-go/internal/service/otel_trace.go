@@ -10,19 +10,27 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/ingestion"
 
 	"github.com/google/uuid"
 	collecttracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.uber.org/zap"
-	shderrors "threadify-go/shared/errors"
 
 	"github.com/threadify/engine/internal/domain"
 )
 
-const otelCorrelationWait = 2 * time.Second
+const (
+	otelCorrelationWait          = 2 * time.Second
+	defaultOTelBufferMaxTraces   = 64
+	defaultOTelBufferMaxSpans    = 512
+	defaultOTelBufferFlushPeriod = 15 * time.Millisecond
+)
 
 var errOTelCorrelationTimeout = errors.New("timed out waiting for trace correlation")
 
@@ -42,11 +50,40 @@ type otelTokenValidator interface {
 	ValidateInviteToken(token string) (*domain.ThreadInvitationClaims, error)
 }
 
-// OTelTraceService translates OTLP traces into the existing Threadify write model.
+// OTelTraceService translates OTLP traces into the existing Threadify write model,
+// buffering incoming trace exports by set size with a fallback flush timer so multiple
+// traces coalesce their DB correlation, span-claim, completion, and filter-count queries.
 type OTelTraceService struct {
 	threads      domain.OTelThreadWriter
 	correlations domain.OTelTraceCorrelationRepository
 	logger       *zap.Logger
+
+	bufMu           sync.Mutex
+	buf             []*otelBufferedRequest
+	bufTraces       int
+	bufSpans        int
+	flushTimer      *time.Timer
+	maxBufferTraces int
+	maxBufferSpans  int
+	flushInterval   time.Duration
+	stopped         bool
+	flushSem        chan struct{}
+	flushWG         sync.WaitGroup
+}
+
+type otelBufferedRequest struct {
+	ctx              context.Context
+	ownerID          string
+	companyID        string
+	groups           map[string][]otelSpanEnvelope
+	rejected         int64
+	messages         []string
+	policy           *OTelIngestionPolicy
+	useWorkflowRunID bool
+
+	resp *collecttracepb.ExportTraceServiceResponse
+	err  error
+	done chan struct{}
 }
 
 type otelSpanEnvelope struct {
@@ -60,6 +97,38 @@ type otelSpanEnvelope struct {
 type otelCompletion struct {
 	traceID string
 	endedAt uint64
+	thread  *domain.Thread
+}
+
+type preparedOTelTrace struct {
+	reqIdx           int
+	ownerID          string
+	companyID        string
+	teamID           string
+	isDefault        bool
+	traceID          string
+	scopedTraceKey   string
+	scopedCorrKey    string
+	threadToken      string
+	explicitThreadID string
+	threadKey        string
+	traceStartedAt   uint64
+	descriptor       otelSpanEnvelope
+	spans            []otelSpanEnvelope
+	resolvedThreadID string
+	resolvedThread   *domain.Thread
+	traceCompleted   bool
+	skip             bool
+}
+
+type preparedOTelSpan struct {
+	traceIdx       int
+	spanID         string
+	envelope       otelSpanEnvelope
+	claimToken     string
+	duplicate      bool
+	claimedInBatch bool
+	traceCompleted bool
 }
 
 func NewOTelTraceService(
@@ -67,7 +136,18 @@ func NewOTelTraceService(
 	correlations domain.OTelTraceCorrelationRepository,
 	logger *zap.Logger,
 ) *OTelTraceService {
-	svc := &OTelTraceService{threads: threads, correlations: correlations, logger: logger}
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	svc := &OTelTraceService{
+		threads:         threads,
+		correlations:    correlations,
+		logger:          logger,
+		maxBufferTraces: defaultOTelBufferMaxTraces,
+		maxBufferSpans:  defaultOTelBufferMaxSpans,
+		flushInterval:   defaultOTelBufferFlushPeriod,
+		flushSem:        make(chan struct{}, 4),
+	}
 	// SDK starts and OTLP ingestion must share the same distributed resolver.
 	if writer, ok := threads.(*ThreadService); ok {
 		writer.otelTrace = svc
@@ -75,42 +155,669 @@ func NewOTelTraceService(
 	return svc
 }
 
-// Ingest accepts a decoded OTLP request and returns the protocol-level response.
+// SetBufferConfig configures the trace count threshold, span count threshold, and fallback flush timer.
+func (s *OTelTraceService) SetBufferConfig(maxTraces, maxSpans int, flushInterval time.Duration) {
+	s.bufMu.Lock()
+	defer s.bufMu.Unlock()
+	if maxTraces > 0 {
+		s.maxBufferTraces = maxTraces
+	}
+	if maxSpans > 0 {
+		s.maxBufferSpans = maxSpans
+	}
+	if flushInterval > 0 {
+		s.flushInterval = flushInterval
+	}
+}
+
+// BufferConfig returns the active trace buffer thresholds and fallback flush interval.
+func (s *OTelTraceService) BufferConfig() (maxTraces, maxSpans int, flushInterval time.Duration) {
+	s.bufMu.Lock()
+	defer s.bufMu.Unlock()
+	return s.maxBufferTraces, s.maxBufferSpans, s.flushInterval
+}
+
+// Stop flushes any remaining buffered OTLP traces and waits for in-flight batch flushes to finish.
+func (s *OTelTraceService) Stop(ctx context.Context) error {
+	s.bufMu.Lock()
+	s.stopped = true
+	if s.flushTimer != nil {
+		s.flushTimer.Stop()
+		s.flushTimer = nil
+	}
+	pending := s.buf
+	s.buf = nil
+	s.bufTraces = 0
+	s.bufSpans = 0
+	s.bufMu.Unlock()
+
+	if len(pending) > 0 {
+		s.flushBatch(pending)
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		s.flushWG.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Ingest accepts a decoded OTLP request, buffers it until the buffer reaches set size
+// or the fallback timer fires, and returns the protocol-level response.
 // Invalid or rejected spans are reported using OTLP partial-success semantics.
 func (s *OTelTraceService) Ingest(
 	ctx context.Context,
 	req *collecttracepb.ExportTraceServiceRequest,
 	ownerID, companyID string,
 ) (*collecttracepb.ExportTraceServiceResponse, error) {
-	defer s.recordFilterCounts(ctx, companyID)
 	groups, rejected, messages := groupOTelSpans(req)
-	completions := make(map[string]otelCompletion)
-
-	for traceID, spans := range groups {
-		traceRejected, traceMessages, err := s.ingestTrace(ctx, ownerID, companyID, traceID, spans, completions)
-		if err != nil {
-			return nil, err
+	if len(groups) == 0 {
+		resp := &collecttracepb.ExportTraceServiceResponse{}
+		if rejected > 0 {
+			resp.PartialSuccess = &collecttracepb.ExportTracePartialSuccess{
+				RejectedSpans: rejected,
+				ErrorMessage:  otelErrorMessage(messages),
+			}
 		}
-		rejected += traceRejected
-		messages = append(messages, traceMessages...)
+		return resp, nil
 	}
-	// Complete only after all traces in this export have contributed their steps.
-	if rejected == 0 {
-		for threadID, completion := range completions {
-			if err := s.threads.CompleteTraceForIngestion(ctx, threadID, ownerID, companyID, completion.traceID, time.Unix(0, int64(completion.endedAt)).UTC()); err != nil {
-				return nil, err
+
+	spanCount := 0
+	for _, sp := range groups {
+		spanCount += len(sp)
+	}
+	policy, _ := ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
+	item := &otelBufferedRequest{
+		ctx:              ctx,
+		ownerID:          ownerID,
+		companyID:        companyID,
+		groups:           groups,
+		rejected:         rejected,
+		messages:         messages,
+		policy:           policy,
+		useWorkflowRunID: OTelUseWorkflowRunID(ctx),
+		done:             make(chan struct{}),
+	}
+
+	s.bufMu.Lock()
+	if s.stopped || s.maxBufferTraces <= 1 {
+		s.bufMu.Unlock()
+		s.flushBatch([]*otelBufferedRequest{item})
+		return item.resp, item.err
+	}
+
+	s.buf = append(s.buf, item)
+	s.bufTraces += len(groups)
+	s.bufSpans += spanCount
+
+	shouldFlush := len(s.buf) >= s.maxBufferTraces ||
+		s.bufTraces >= s.maxBufferTraces ||
+		s.bufSpans >= s.maxBufferSpans
+
+	if shouldFlush {
+		batch := s.buf
+		s.buf = nil
+		s.bufTraces = 0
+		s.bufSpans = 0
+		if s.flushTimer != nil {
+			s.flushTimer.Stop()
+			s.flushTimer = nil
+		}
+		s.flushWG.Add(1)
+		s.bufMu.Unlock()
+		go s.runFlushWorker(batch)
+	} else {
+		if s.flushTimer == nil {
+			s.flushTimer = time.AfterFunc(s.flushInterval, s.onFlushTimer)
+		}
+		s.bufMu.Unlock()
+	}
+
+	select {
+	case <-item.done:
+		return item.resp, item.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *OTelTraceService) onFlushTimer() {
+	s.bufMu.Lock()
+	s.flushTimer = nil
+	if len(s.buf) == 0 {
+		s.bufMu.Unlock()
+		return
+	}
+	batch := s.buf
+	s.buf = nil
+	s.bufTraces = 0
+	s.bufSpans = 0
+	s.flushWG.Add(1)
+	s.bufMu.Unlock()
+
+	s.runFlushWorker(batch)
+}
+
+func (s *OTelTraceService) runFlushWorker(batch []*otelBufferedRequest) {
+	defer s.flushWG.Done()
+	s.flushSem <- struct{}{}
+	defer func() { <-s.flushSem }()
+	s.flushBatch(batch)
+}
+
+func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
+	if len(batch) == 0 {
+		return
+	}
+	batchCtx, batchCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer batchCancel()
+
+	bs := newOTelFlushBatchState()
+	perReqCompletions := make([]map[string]otelCompletion, len(batch))
+	prepared := make([]preparedOTelTrace, 0, len(batch))
+
+	// Phase A: Pure in-memory directive validation, span sorting, team resolution, and correlation key extraction.
+	corrKeySet := make(map[[2]string]struct{}, len(batch)*2)
+	var corrQueryCompanies, corrQueryKeys []string
+	addCorrKey := func(cid, key string) {
+		if cid == "" || key == "" {
+			return
+		}
+		pair := [2]string{cid, key}
+		if _, exists := corrKeySet[pair]; !exists {
+			corrKeySet[pair] = struct{}{}
+			corrQueryCompanies = append(corrQueryCompanies, cid)
+			corrQueryKeys = append(corrQueryKeys, key)
+		}
+	}
+
+	for reqIdx, item := range batch {
+		if err := item.ctx.Err(); err != nil {
+			item.err = err
+			continue
+		}
+		perReqCompletions[reqIdx] = make(map[string]otelCompletion)
+
+		teamInfo, hasTeam := bs.teams[item.ownerID]
+		if !hasTeam {
+			tid, isDef, err := s.callerTeam(item.ctx, item.ownerID)
+			if err != nil {
+				item.err = err
+				continue
+			}
+			teamInfo = otelResolvedTeam{ownerID: item.ownerID, teamID: tid, isDefault: isDef}
+			bs.teams[item.ownerID] = teamInfo
+		}
+		item.ctx = withOTelCallerTeam(WithOTelWorkflowRunID(item.ctx, item.useWorkflowRunID), item.ownerID, teamInfo.teamID, teamInfo.isDefault)
+
+		traceIDs := make([]string, 0, len(item.groups))
+		for tid := range item.groups {
+			traceIDs = append(traceIDs, tid)
+		}
+		sort.Strings(traceIDs)
+
+		for _, traceID := range traceIDs {
+			spans := item.groups[traceID]
+			if err := validateTraceDirectives(spans); err != nil {
+				item.rejected += int64(len(spans))
+				item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", traceID, err))
+				continue
+			}
+			sort.SliceStable(spans, func(i, j int) bool {
+				return spans[i].span.GetStartTimeUnixNano() < spans[j].span.GetStartTimeUnixNano()
+			})
+
+			threadDescriptor := spans[0]
+			for _, candidate := range spans {
+				if len(candidate.span.GetParentSpanId()) == 0 {
+					threadDescriptor = candidate
+					break
+				}
+			}
+			attrs := mergedAttributes(threadDescriptor.resourceAttrs, threadDescriptor.span.GetAttributes())
+			for _, envelope := range spans {
+				for _, key := range []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.role"} {
+					if value := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())[key]; strings.TrimSpace(attributeString(map[string]*commonpb.AnyValue{key: value}, key)) != "" {
+						attrs[key] = value
+					}
+				}
+			}
+
+			threadToken := strings.TrimSpace(attributeString(attrs, "threadify.thread_token"))
+			explicitThreadID := strings.TrimSpace(attributeString(attrs, "threadify.thread_id"))
+			threadKey := ""
+			if threadToken == "" && explicitThreadID == "" {
+				var tkErr error
+				threadKey, tkErr = threadKeyForTrace(spans, item.useWorkflowRunID)
+				if tkErr != nil {
+					item.rejected += int64(len(spans))
+					item.messages = append(item.messages, tkErr.Error())
+					continue
+				}
+			}
+
+			threadDescriptor.resourceAttrs = attrs
+			if threadKey != "" {
+				threadDescriptor.resourceAttrs["threadify.thread_key"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: threadKey}}
+			}
+
+			scopedTraceKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, traceID)
+			addCorrKey(item.companyID, scopedTraceKey)
+
+			corrID := traceID
+			if explicitThreadID == "" && threadKey != "" {
+				corrID = threadKeyCorrelationID(threadKey)
+			}
+			scopedCorrKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, corrID)
+			addCorrKey(item.companyID, scopedCorrKey)
+
+			prepared = append(prepared, preparedOTelTrace{
+				reqIdx:           reqIdx,
+				ownerID:          item.ownerID,
+				companyID:        item.companyID,
+				teamID:           teamInfo.teamID,
+				isDefault:        teamInfo.isDefault,
+				traceID:          traceID,
+				scopedTraceKey:   scopedTraceKey,
+				scopedCorrKey:    scopedCorrKey,
+				threadToken:      threadToken,
+				explicitThreadID: explicitThreadID,
+				threadKey:        threadKey,
+				traceStartedAt:   spans[0].span.GetStartTimeUnixNano(),
+				descriptor:       threadDescriptor,
+				spans:            spans,
+			})
+		}
+	}
+
+	// Phase B: Single batched correlation lookup across ALL traces in the flushed buffer.
+	if len(corrQueryCompanies) > 0 {
+		loadedCorrs, err := s.correlations.GetTraceCorrelationsBatch(batchCtx, corrQueryCompanies, corrQueryKeys)
+		if err != nil {
+			for _, item := range batch {
+				if item.err == nil {
+					item.err = err
+				}
+				close(item.done)
+			}
+			return
+		}
+		for i := range corrQueryCompanies {
+			pair := [2]string{corrQueryCompanies[i], corrQueryKeys[i]}
+			bs.corrs[pair] = loadedCorrs[pair]
+			bs.corrsKnown[pair] = true
+		}
+	}
+
+	// Phase C: Token join, general-trace filtering, and thread resolution/creation (reusing batch-cached corrs & threads).
+	for i := range prepared {
+		pt := &prepared[i]
+		item := batch[pt.reqIdx]
+		if item.err != nil {
+			pt.skip = true
+			continue
+		}
+		if err := item.ctx.Err(); err != nil {
+			item.err = err
+			pt.skip = true
+			continue
+		}
+
+		if pt.threadToken != "" {
+			existingBound, _, bindErr := s.batchGetTraceCorrelation(item.ctx, pt.companyID, pt.scopedTraceKey, bs)
+			if bindErr != nil {
+				item.err = bindErr
+				pt.skip = true
+				continue
+			}
+			needJoin := true
+			var resolvedThreadID string
+
+			if validator, ok := s.threads.(otelTokenValidator); ok {
+				claims, valErr := validator.ValidateInviteToken(pt.threadToken)
+				if valErr != nil {
+					if existingBound != "" {
+						if pt.explicitThreadID != "" && pt.explicitThreadID != existingBound {
+							item.rejected += int64(len(pt.spans))
+							item.messages = append(item.messages, fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", pt.traceID))
+							pt.skip = true
+							continue
+						}
+						resolvedThreadID = existingBound
+						needJoin = false
+					} else {
+						item.rejected += int64(len(pt.spans))
+						item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", pt.traceID, ErrInvalidThreadToken))
+						pt.skip = true
+						continue
+					}
+				} else {
+					if pt.explicitThreadID != "" && pt.explicitThreadID != claims.ThreadID {
+						item.rejected += int64(len(pt.spans))
+						item.messages = append(item.messages, fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", pt.traceID))
+						pt.skip = true
+						continue
+					}
+					if claims.AccessLevel == domain.AccessLevelObserver {
+						item.rejected += int64(len(pt.spans))
+						item.messages = append(item.messages, fmt.Sprintf("trace %s: observer invitation token cannot be used for telemetry ingestion", pt.traceID))
+						pt.skip = true
+						continue
+					}
+					if existingBound != "" && existingBound != claims.ThreadID {
+						item.rejected += int64(len(pt.spans))
+						item.messages = append(item.messages, fmt.Sprintf("trace %s: correlation conflicts with the existing trace binding", pt.traceID))
+						pt.skip = true
+						continue
+					}
+				}
+			}
+
+			if needJoin {
+				var joinErr error
+				resolvedThreadID, joinErr = s.threads.JoinThreadForIngestion(item.ctx, pt.threadToken, pt.ownerID, pt.companyID)
+				if joinErr != nil {
+					if errors.Is(joinErr, ErrInvalidThreadToken) && existingBound != "" {
+						if pt.explicitThreadID != "" && pt.explicitThreadID != existingBound {
+							item.rejected += int64(len(pt.spans))
+							item.messages = append(item.messages, fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", pt.traceID))
+							pt.skip = true
+							continue
+						}
+						resolvedThreadID = existingBound
+					} else if isPermanentOTelError(joinErr) {
+						item.rejected += int64(len(pt.spans))
+						item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", pt.traceID, joinErr))
+						pt.skip = true
+						continue
+					} else {
+						item.err = joinErr
+						pt.skip = true
+						continue
+					}
+				} else if pt.explicitThreadID != "" && pt.explicitThreadID != resolvedThreadID {
+					item.rejected += int64(len(pt.spans))
+					item.messages = append(item.messages, fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", pt.traceID))
+					pt.skip = true
+					continue
+				}
+				// Clear any stale pre-join access error cached for this thread.
+				delete(bs.threadErrs, [3]string{pt.companyID, pt.ownerID, resolvedThreadID})
+			}
+
+			pt.descriptor.resourceAttrs["threadify.thread_id"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: resolvedThreadID}}
+			pt.explicitThreadID = resolvedThreadID
+		}
+
+		retained, fErr := s.filterGeneralTraceWithBatch(item.ctx, pt.ownerID, pt.companyID, pt.traceID, pt.threadKey, pt.descriptor, pt.spans, item.policy, bs)
+		if fErr != nil {
+			if isPermanentOTelError(fErr) {
+				item.rejected += int64(len(pt.spans))
+				item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", pt.traceID, fErr))
+			} else {
+				item.err = fErr
+			}
+			pt.skip = true
+			continue
+		}
+		if len(retained) == 0 {
+			pt.skip = true
+			continue
+		}
+		pt.spans = retained
+
+		threadID, thread, completed, rErr := s.resolveThreadWithBatch(item.ctx, pt.ownerID, pt.companyID, pt.traceID, pt.descriptor, pt.traceStartedAt, bs)
+		if rErr != nil {
+			if isPermanentOTelError(rErr) {
+				item.rejected += int64(len(pt.spans))
+				item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", pt.traceID, rErr))
+			} else {
+				item.err = rErr
+			}
+			pt.skip = true
+			continue
+		}
+		pt.resolvedThreadID = threadID
+		pt.resolvedThread = thread
+		pt.traceCompleted = completed
+	}
+
+	// Phase D: Batch claim all retained spans across the entire flushed buffer in 1 SQL CTE.
+	var preparedSpans []preparedOTelSpan
+	var batchClaimInputs []domain.OTelSpanClaimInput
+	var batchClaimIndices []int
+	seenSpanInBatch := make(map[[3]string]bool)
+
+	for tIdx := range prepared {
+		pt := &prepared[tIdx]
+		if pt.skip || batch[pt.reqIdx].err != nil {
+			continue
+		}
+		for _, env := range pt.spans {
+			spanID := hex.EncodeToString(env.span.GetSpanId())
+			ps := preparedOTelSpan{
+				traceIdx:       tIdx,
+				spanID:         spanID,
+				envelope:       env,
+				traceCompleted: pt.traceCompleted,
+			}
+			dupKey := [3]string{pt.companyID, pt.scopedTraceKey, spanID}
+			if seenSpanInBatch[dupKey] {
+				ps.duplicate = true
+				preparedSpans = append(preparedSpans, ps)
+				continue
+			}
+			seenSpanInBatch[dupKey] = true
+
+			tok := uuid.NewString()
+			ps.claimToken = tok
+			spanIdx := len(preparedSpans)
+			preparedSpans = append(preparedSpans, ps)
+			batchClaimInputs = append(batchClaimInputs, domain.OTelSpanClaimInput{
+				CompanyID: pt.companyID,
+				TraceID:   pt.scopedTraceKey,
+				SpanID:    spanID,
+				Token:     tok,
+			})
+			batchClaimIndices = append(batchClaimIndices, spanIdx)
+		}
+	}
+
+	if len(batchClaimInputs) > 0 {
+		outcomes, err := s.correlations.ClaimSpansBatch(batchCtx, batchClaimInputs)
+		if err != nil {
+			for _, item := range batch {
+				if item.err == nil {
+					item.err = err
+				}
+				close(item.done)
+			}
+			return
+		}
+		for i, outcome := range outcomes {
+			ps := &preparedSpans[batchClaimIndices[i]]
+			if outcome.AlreadyDone {
+				ps.duplicate = true
+				ps.claimToken = ""
+			} else if outcome.Claimed {
+				ps.claimedInBatch = true
+				ps.traceCompleted = outcome.TraceCompleted
+			} else {
+				// Another concurrent flusher holds an active claim; fall back to polling for this span.
+				ps.claimToken = ""
 			}
 		}
 	}
 
-	resp := &collecttracepb.ExportTraceServiceResponse{}
-	if rejected > 0 {
-		resp.PartialSuccess = &collecttracepb.ExportTracePartialSuccess{
-			RejectedSpans: rejected,
-			ErrorMessage:  otelErrorMessage(messages),
+	// Phase E: Record accepted spans (0 per-span LookupThreadForIngestion or thread_teams queries).
+	var spansToComplete []domain.OTelSpanClaimInput
+	var spansToRelease []domain.OTelSpanClaimInput
+	traceRejectedCounts := make([]int64, len(prepared))
+
+	for i := range preparedSpans {
+		ps := &preparedSpans[i]
+		pt := &prepared[ps.traceIdx]
+		item := batch[pt.reqIdx]
+
+		if item.err != nil {
+			if ps.claimedInBatch && ps.claimToken != "" {
+				spansToRelease = append(spansToRelease, domain.OTelSpanClaimInput{
+					CompanyID: pt.companyID, TraceID: pt.scopedTraceKey, SpanID: ps.spanID, Token: ps.claimToken,
+				})
+			}
+			continue
+		}
+		if ps.duplicate {
+			continue
+		}
+
+		claimToken := ps.claimToken
+		traceCompleted := ps.traceCompleted
+		if !ps.claimedInBatch {
+			var dup bool
+			var cErr error
+			claimToken, dup, traceCompleted, cErr = s.claimSpanAndCheckTrace(item.ctx, pt.companyID, pt.scopedTraceKey, ps.spanID)
+			if cErr != nil {
+				item.err = cErr
+				continue
+			}
+			if dup {
+				continue
+			}
+		}
+
+		accepted, msg, recErr := s.recordClaimedSpan(item.ctx, pt, ps.spanID, ps.envelope, traceCompleted, bs)
+		if recErr != nil {
+			item.err = recErr
+			spansToRelease = append(spansToRelease, domain.OTelSpanClaimInput{
+				CompanyID: pt.companyID, TraceID: pt.scopedTraceKey, SpanID: ps.spanID, Token: claimToken,
+			})
+			continue
+		}
+		if !accepted {
+			traceRejectedCounts[ps.traceIdx]++
+			item.rejected++
+			item.messages = append(item.messages, msg)
+			spansToRelease = append(spansToRelease, domain.OTelSpanClaimInput{
+				CompanyID: pt.companyID, TraceID: pt.scopedTraceKey, SpanID: ps.spanID, Token: claimToken,
+			})
+			continue
+		}
+
+		spansToComplete = append(spansToComplete, domain.OTelSpanClaimInput{
+			CompanyID: pt.companyID, TraceID: pt.scopedTraceKey, SpanID: ps.spanID, Token: claimToken,
+		})
+	}
+
+	// Phase F: Single batched span completion, single batched span release, trace completion, and coalesced filter count writes.
+	if len(spansToRelease) > 0 {
+		if err := s.correlations.ReleaseSpansBatch(batchCtx, spansToRelease); err != nil {
+			s.logger.Warn("failed to batch release OTLP span claims", zap.Error(err))
 		}
 	}
-	return resp, nil
+	if len(spansToComplete) > 0 {
+		if err := s.correlations.CompleteSpansBatch(batchCtx, spansToComplete); err != nil {
+			for _, item := range batch {
+				if item.err == nil {
+					item.err = err
+				}
+			}
+		}
+	}
+
+	// Compute trace completions per request for unrejected root/marked traces.
+	for tIdx := range prepared {
+		pt := &prepared[tIdx]
+		if pt.skip || traceRejectedCounts[tIdx] > 0 || pt.explicitThreadID != "" || pt.threadToken != "" {
+			continue
+		}
+		item := batch[pt.reqIdx]
+		if item.err != nil {
+			continue
+		}
+		var endedAt uint64
+		for _, envelope := range pt.spans {
+			if (pt.resolvedThreadID == correlatedThreadID(pt.companyID, pt.teamID, pt.isDefault, pt.traceID) && len(envelope.span.GetParentSpanId()) == 0) ||
+				attributeString(keyValueMap(envelope.span.GetAttributes()), "threadify.run.complete") == "true" {
+				if end := envelope.span.GetEndTimeUnixNano(); end > endedAt {
+					endedAt = end
+				}
+			}
+		}
+		if endedAt != 0 {
+			comps := perReqCompletions[pt.reqIdx]
+			if previous := comps[pt.resolvedThreadID]; previous.endedAt < endedAt {
+				comps[pt.resolvedThreadID] = otelCompletion{
+					traceID: pt.traceID,
+					endedAt: endedAt,
+					thread:  pt.resolvedThread,
+				}
+			}
+		}
+	}
+
+	type filterCountKey struct {
+		store     ingestion.Store
+		companyID string
+	}
+	type filterCountDelta struct {
+		evaluated int
+		dropped   int
+	}
+	filterTotals := make(map[filterCountKey]filterCountDelta)
+
+	for reqIdx, item := range batch {
+		if item.policy != nil && item.policy.store != nil && item.policy.evaluated > 0 {
+			fk := filterCountKey{store: item.policy.store, companyID: item.companyID}
+			cur := filterTotals[fk]
+			cur.evaluated += item.policy.evaluated
+			cur.dropped += item.policy.Dropped
+			filterTotals[fk] = cur
+		}
+
+		if item.err == nil && item.rejected == 0 {
+			for threadID, completion := range perReqCompletions[reqIdx] {
+				endedTime := time.Unix(0, int64(completion.endedAt)).UTC()
+				var cErr error
+				if ts, ok := s.threads.(*ThreadService); ok && completion.thread != nil {
+					cErr = ts.completeTraceForIngestionWithThread(item.ctx, completion.thread, threadID, item.ownerID, item.companyID, completion.traceID, endedTime)
+				} else {
+					cErr = s.threads.CompleteTraceForIngestion(item.ctx, threadID, item.ownerID, item.companyID, completion.traceID, endedTime)
+				}
+				if cErr != nil {
+					item.err = cErr
+					break
+				}
+			}
+		}
+
+		if item.err == nil {
+			resp := &collecttracepb.ExportTraceServiceResponse{}
+			if item.rejected > 0 {
+				resp.PartialSuccess = &collecttracepb.ExportTracePartialSuccess{
+					RejectedSpans: item.rejected,
+					ErrorMessage:  otelErrorMessage(item.messages),
+				}
+			}
+			item.resp = resp
+		}
+	}
+
+	for fk, delta := range filterTotals {
+		if err := fk.store.Record(batchCtx, fk.companyID, delta.evaluated, delta.dropped); err != nil {
+			s.logger.Warn("record batched OTLP filter counts", zap.Error(err))
+		}
+	}
+
+	for _, item := range batch {
+		close(item.done)
+	}
 }
 
 func groupOTelSpans(req *collecttracepb.ExportTraceServiceRequest) (map[string][]otelSpanEnvelope, int64, []string) {
@@ -145,193 +852,33 @@ func groupOTelSpans(req *collecttracepb.ExportTraceServiceRequest) (map[string][
 	return groups, rejected, messages
 }
 
-func (s *OTelTraceService) ingestTrace(
-	ctx context.Context,
-	ownerID, companyID, traceID string,
-	spans []otelSpanEnvelope,
-	completions map[string]otelCompletion,
-) (int64, []string, error) {
-	if err := validateTraceDirectives(spans); err != nil {
-		return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, err)}, nil
-	}
-
-	// Preserve workflow order as closely as OTLP allows. Export batches are not
-	// guaranteed to be ordered, but start time is a better contract progression
-	// signal than protobuf nesting or span end order.
-	sort.SliceStable(spans, func(i, j int) bool {
-		return spans[i].span.GetStartTimeUnixNano() < spans[j].span.GetStartTimeUnixNano()
-	})
-
-	threadDescriptor := spans[0]
-	for _, candidate := range spans {
-		if len(candidate.span.GetParentSpanId()) == 0 {
-			threadDescriptor = candidate
-			break
-		}
-	}
-
-	// A directive may occur on a child exported before or after its root.
-	attrs := mergedAttributes(threadDescriptor.resourceAttrs, threadDescriptor.span.GetAttributes())
-	for _, envelope := range spans {
-		for _, key := range []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.role"} {
-			if value := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())[key]; strings.TrimSpace(attributeString(map[string]*commonpb.AnyValue{key: value}, key)) != "" {
-				attrs[key] = value
-			}
-		}
-	}
-	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
-	if err != nil {
-		return 0, nil, err
-	}
-	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
-
-	threadToken := strings.TrimSpace(attributeString(attrs, "threadify.thread_token"))
-	explicitThreadID := strings.TrimSpace(attributeString(attrs, "threadify.thread_id"))
-	threadKey := ""
-	if threadToken != "" {
-		existingBound, bindErr := s.correlations.GetThreadID(ctx, companyID, scopedTraceKey)
-		if bindErr != nil {
-			return 0, nil, bindErr
-		}
-
-		needJoin := true
-		var resolvedThreadID string
-
-		if validator, ok := s.threads.(otelTokenValidator); ok {
-			claims, valErr := validator.ValidateInviteToken(threadToken)
-			if valErr != nil {
-				if existingBound != "" {
-					if explicitThreadID != "" && explicitThreadID != existingBound {
-						return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
-					}
-					resolvedThreadID = existingBound
-					needJoin = false
-				} else {
-					return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, ErrInvalidThreadToken)}, nil
-				}
-			} else {
-				if explicitThreadID != "" && explicitThreadID != claims.ThreadID {
-					return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
-				}
-				if claims.AccessLevel == domain.AccessLevelObserver {
-					return int64(len(spans)), []string{fmt.Sprintf("trace %s: observer invitation token cannot be used for telemetry ingestion", traceID)}, nil
-				}
-				if existingBound != "" && existingBound != claims.ThreadID {
-					return int64(len(spans)), []string{fmt.Sprintf("trace %s: correlation conflicts with the existing trace binding", traceID)}, nil
-				}
-			}
-		}
-
-		if needJoin {
-			var joinErr error
-			resolvedThreadID, joinErr = s.threads.JoinThreadForIngestion(ctx, threadToken, ownerID, companyID)
-			if joinErr != nil {
-				if errors.Is(joinErr, ErrInvalidThreadToken) && existingBound != "" {
-					if explicitThreadID != "" && explicitThreadID != existingBound {
-						return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
-					}
-					resolvedThreadID = existingBound
-				} else if isPermanentOTelError(joinErr) {
-					return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, joinErr)}, nil
-				} else {
-					return 0, nil, joinErr
-				}
-			} else if explicitThreadID != "" && explicitThreadID != resolvedThreadID {
-				return int64(len(spans)), []string{fmt.Sprintf("trace %s: threadify.thread_token conflicts with threadify.thread_id", traceID)}, nil
-			}
-		}
-
-		attrs["threadify.thread_id"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: resolvedThreadID}}
-		explicitThreadID = resolvedThreadID
-	} else if explicitThreadID == "" {
-		var err error
-		threadKey, err = threadKeyForTrace(spans, OTelUseWorkflowRunID(ctx))
-		if err != nil {
-			return int64(len(spans)), []string{err.Error()}, nil
-		}
-	}
-	// Copy the descriptor so incoming protobuf messages are never mutated.
-	threadDescriptor.resourceAttrs = attrs
-	if threadKey != "" {
-		threadDescriptor.resourceAttrs["threadify.thread_key"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: threadKey}}
-	}
-	traceStartedAt := spans[0].span.GetStartTimeUnixNano()
-	retained, err := s.filterGeneralTrace(ctx, ownerID, companyID, traceID, threadKey, threadDescriptor, spans)
-	if err != nil {
-		if isPermanentOTelError(err) {
-			return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, err)}, nil
-		}
-		return 0, nil, err
-	}
-	if len(retained) == 0 {
-		return 0, nil, nil
-	}
-	spans = retained
-	threadID, err := s.resolveThread(
-		ctx,
-		ownerID,
-		companyID,
-		traceID,
-		threadDescriptor,
-		traceStartedAt,
-	)
-	if err != nil {
-		if isPermanentOTelError(err) {
-			return int64(len(spans)), []string{fmt.Sprintf("trace %s: %v", traceID, err)}, nil
-		}
-		return 0, nil, err
-	}
-
-	var rejected int64
-	var messages []string
-	for _, envelope := range spans {
-		accepted, message, err := s.recordSpan(ctx, ownerID, companyID, traceID, threadID, envelope)
-		if err != nil {
-			return 0, nil, err
-		}
-		if !accepted {
-			rejected++
-			messages = append(messages, message)
-			continue
-		}
-	}
-	// OTLP exports only ended spans. Root completion is a run boundary, not
-	// proof that every distributed child has arrived. Use a thread key to keep
-	// multi-request work open until an explicit completion marker is received.
-	// A marker supports roots hidden behind an upstream HTTP/server span.
-	if rejected == 0 && explicitThreadID == "" && threadToken == "" {
-		var endedAt uint64
-		for _, envelope := range spans {
-			if (threadID == correlatedThreadID(companyID, teamID, isDefault, traceID) && len(envelope.span.GetParentSpanId()) == 0) || attributeString(keyValueMap(envelope.span.GetAttributes()), "threadify.run.complete") == "true" {
-				if end := envelope.span.GetEndTimeUnixNano(); end > endedAt {
-					endedAt = end
-				}
-			}
-		}
-		if endedAt != 0 {
-			if previous := completions[threadID]; previous.endedAt < endedAt {
-				completions[threadID] = otelCompletion{traceID: traceID, endedAt: endedAt}
-			}
-		}
-	}
-	return rejected, messages, nil
-}
-
 func (s *OTelTraceService) resolveThread(
 	ctx context.Context,
 	ownerID, companyID, traceID string,
 	descriptor otelSpanEnvelope,
 	traceStartedAt uint64,
 ) (string, error) {
+	id, _, _, err := s.resolveThreadWithBatch(ctx, ownerID, companyID, traceID, descriptor, traceStartedAt, nil)
+	return id, err
+}
+
+func (s *OTelTraceService) resolveThreadWithBatch(
+	ctx context.Context,
+	ownerID, companyID, traceID string,
+	descriptor otelSpanEnvelope,
+	traceStartedAt uint64,
+	bs *otelFlushBatchState,
+) (string, *domain.Thread, bool, error) {
 	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
 	if err != nil {
-		return "", err
+		return "", nil, false, err
 	}
 	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
-	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, scopedTraceKey)
+	existing, completed, err := s.batchGetTraceCorrelation(ctx, companyID, scopedTraceKey, bs)
 	if err != nil {
-		return "", err
+		return "", nil, false, err
 	}
+
 	attrs := mergedAttributes(descriptor.resourceAttrs, descriptor.span.GetAttributes())
 	threadKey := attributeString(descriptor.resourceAttrs, "threadify.thread_key")
 	explicitThreadID := strings.TrimSpace(attributeString(descriptor.resourceAttrs, "threadify.thread_id"))
@@ -346,54 +893,81 @@ func (s *OTelTraceService) resolveThread(
 	if threadKey != "" {
 		correlationID = threadKeyCorrelationID(threadKey)
 	}
-	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedTraceKey)
-	if err != nil {
-		return "", err
-	}
+	contractAttr := attributeString(attrs, "threadify.contract")
+
 	// A completed trace may resolve its existing binding for idempotent span
 	// replays, but it must never create a new thread after correlation expiry.
 	if completed && existing == "" {
-		return "", &permanentOTelError{err: errors.New("Cannot add steps to completed thread")}
+		return "", nil, true, &permanentOTelError{err: errors.New("Cannot add steps to completed thread")}
 	}
 	if existing != "" {
 		if (explicitThreadID != "" && explicitThreadID != existing) || (threadKey != "" && existing != correlatedThreadID(companyID, teamID, isDefault, correlationID)) {
-			return "", &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
+			return "", nil, completed, &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
 		}
-		return existing, s.validateCorrelation(ctx, existing, ownerID, companyID, attributeString(attrs, "threadify.contract"))
+		th, err := s.validateCorrelationWithBatch(ctx, existing, ownerID, companyID, contractAttr, bs)
+		return existing, th, completed, err
 	}
 	if explicitThreadID != "" {
-		if err := s.validateCorrelation(ctx, explicitThreadID, ownerID, companyID, attributeString(attrs, "threadify.contract")); err != nil {
-			return "", err
+		th, err := s.validateCorrelationWithBatch(ctx, explicitThreadID, ownerID, companyID, contractAttr, bs)
+		if err != nil {
+			return "", nil, completed, err
 		}
-		return s.bindTrace(ctx, companyID, scopedTraceKey, explicitThreadID)
+		bound, err := s.bindTrace(ctx, companyID, scopedTraceKey, explicitThreadID)
+		if err == nil {
+			s.batchRecordBoundCorrelation(companyID, scopedTraceKey, bound, bs)
+		}
+		return bound, th, completed, err
 	}
 	// External references use a separate namespace and one creation lock across traces.
 	if correlationID != traceID {
-		id, err := s.resolveCorrelation(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt)
+		id, th, err := s.resolveCorrelationWithBatch(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt, bs)
 		if err != nil {
-			return "", err
+			return "", nil, completed, err
 		}
-		if err := s.validateCorrelation(ctx, id, ownerID, companyID, attributeString(attrs, "threadify.contract")); err != nil {
-			return "", err
+		if th == nil || contractAttr != "" {
+			th, err = s.validateCorrelationWithBatch(ctx, id, ownerID, companyID, contractAttr, bs)
+			if err != nil {
+				return "", nil, completed, err
+			}
 		}
-		return s.bindTrace(ctx, companyID, scopedTraceKey, id)
+		bound, err := s.bindTrace(ctx, companyID, scopedTraceKey, id)
+		if err == nil {
+			s.batchRecordBoundCorrelation(companyID, scopedTraceKey, bound, bs)
+		}
+		return bound, th, completed, err
 	}
-	return s.resolveCorrelation(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt)
+	id, th, err := s.resolveCorrelationWithBatch(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt, bs)
+	return id, th, completed, err
 }
 
 // resolveCorrelation serializes creation across Engine replicas.
 func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, companyID, correlationID string, descriptor otelSpanEnvelope, traceStartedAt uint64) (string, error) {
+	id, _, err := s.resolveCorrelationWithBatch(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt, nil)
+	return id, err
+}
+
+func (s *OTelTraceService) resolveCorrelationWithBatch(
+	ctx context.Context,
+	ownerID, companyID, correlationID string,
+	descriptor otelSpanEnvelope,
+	traceStartedAt uint64,
+	bs *otelFlushBatchState,
+) (string, *domain.Thread, error) {
 	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	scopedKey := scopedCorrelationKey(teamID, isDefault, correlationID)
-	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
+	existing, _, err := s.batchGetTraceCorrelation(ctx, companyID, scopedKey, bs)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if existing != "" {
-		return existing, nil
+		th, err := s.batchLookupThread(ctx, existing, ownerID, companyID, bs)
+		if err != nil {
+			return "", nil, err
+		}
+		return existing, th, nil
 	}
 
 	deadline := time.NewTimer(otelCorrelationWait)
@@ -405,38 +979,48 @@ func (s *OTelTraceService) resolveCorrelation(ctx context.Context, ownerID, comp
 	for {
 		acquired, err := s.correlations.AcquireCreationLock(ctx, companyID, scopedKey, token)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if acquired {
-			return s.createCorrelatedThread(ctx, ownerID, companyID, correlationID, token, descriptor, traceStartedAt)
+			id, th, err := s.createCorrelatedThreadWithBatch(ctx, ownerID, companyID, correlationID, token, descriptor, traceStartedAt, bs)
+			if err == nil && id != "" {
+				s.batchRecordBoundCorrelation(companyID, scopedKey, id, bs)
+			}
+			return id, th, err
 		}
 
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", nil, ctx.Err()
 		case <-deadline.C:
-			return "", errOTelCorrelationTimeout
+			return "", nil, errOTelCorrelationTimeout
 		case <-ticker.C:
 			existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			if existing != "" {
-				return existing, nil
+				s.batchRecordBoundCorrelation(companyID, scopedKey, existing, bs)
+				th, lErr := s.batchLookupThread(ctx, existing, ownerID, companyID, bs)
+				if lErr != nil {
+					return "", nil, lErr
+				}
+				return existing, th, nil
 			}
 		}
 	}
 }
 
-func (s *OTelTraceService) createCorrelatedThread(
+func (s *OTelTraceService) createCorrelatedThreadWithBatch(
 	ctx context.Context,
 	ownerID, companyID, correlationID, token string,
 	descriptor otelSpanEnvelope,
 	traceStartedAt uint64,
-) (string, error) {
+	bs *otelFlushBatchState,
+) (string, *domain.Thread, error) {
 	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	scopedKey := scopedCorrelationKey(teamID, isDefault, correlationID)
 	defer func() {
@@ -451,10 +1035,15 @@ func (s *OTelTraceService) createCorrelatedThread(
 	// before this request acquired it.
 	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if existing != "" {
-		return existing, nil
+		s.batchRecordBoundCorrelation(companyID, scopedKey, existing, bs)
+		th, lErr := s.batchLookupThread(ctx, existing, ownerID, companyID, bs)
+		if lErr != nil {
+			return "", nil, lErr
+		}
+		return existing, th, nil
 	}
 
 	attrs := mergedAttributes(descriptor.resourceAttrs, descriptor.span.GetAttributes())
@@ -480,16 +1069,19 @@ func (s *OTelTraceService) createCorrelatedThread(
 		refs["threadify.thread_key"] = attributeString(descriptor.resourceAttrs, "threadify.thread_key")
 		delete(refs, "otel_trace_id")
 	}
-	_, lookupErr := s.threads.LookupThreadForIngestion(ctx, candidateThreadID, ownerID, companyID)
+	recoveredThread, lookupErr := s.validateCorrelationWithBatch(ctx, candidateThreadID, ownerID, companyID, contractName, bs)
 	if lookupErr == nil {
-		if err := s.validateCorrelation(ctx, candidateThreadID, ownerID, companyID, contractName); err != nil {
-			return "", err
+		bound, bErr := s.bindTrace(ctx, companyID, scopedKey, candidateThreadID)
+		if bErr == nil {
+			s.batchRecordBoundCorrelation(companyID, scopedKey, bound, bs)
 		}
-		return s.bindTrace(ctx, companyID, scopedKey, candidateThreadID)
+		return bound, recoveredThread, bErr
 	}
 	if !errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
-		return "", lookupErr
+		return "", nil, lookupErr
 	}
+	startedAt := otelTimestamp(traceStartedAt)
+	tags := attributeStringSlice(attrs, "threadify.tags")
 	resp := s.threads.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
 		Action:       ActionStartThread,
 		ThreadID:     candidateThreadID,
@@ -497,23 +1089,23 @@ func (s *OTelTraceService) createCorrelatedThread(
 		ContractName: contractName,
 		Role:         role,
 		ServiceName:  serviceName,
-		StartedAt:    otelTimestamp(traceStartedAt),
+		StartedAt:    startedAt,
 		Refs:         refs,
-		Tags:         attributeStringSlice(attrs, "threadify.tags"),
+		Tags:         tags,
 	}, ownerID, companyID)
+	if bs != nil {
+		delete(bs.threadErrs, [3]string{companyID, ownerID, candidateThreadID})
+	}
 	if resp == nil || resp.Status != StepStatusSuccess || resp.ThreadID == "" {
 		// A previous process may have created the deterministic thread and exited
 		// before publishing the correlation. Recover that thread before rejecting.
-		if err := s.validateCorrelation(ctx, candidateThreadID, ownerID, companyID, contractName); err == nil {
-			set, setErr := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, candidateThreadID)
-			if setErr != nil {
-				return "", setErr
-			}
-			if set {
-				return candidateThreadID, nil
-			}
-			if existing, getErr := s.correlations.GetThreadID(ctx, companyID, scopedKey); getErr == nil && existing != "" {
-				return existing, nil
+		if recTh, err := s.validateCorrelationWithBatch(ctx, candidateThreadID, ownerID, companyID, contractName, bs); err == nil {
+			if winning, bindErr := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, candidateThreadID); bindErr == nil && winning != "" {
+				s.batchRecordBoundCorrelation(companyID, scopedKey, winning, bs)
+				if winning != candidateThreadID {
+					recTh, _ = s.batchLookupThread(ctx, winning, ownerID, companyID, bs)
+				}
+				return winning, recTh, nil
 			}
 		}
 		message := "failed to start Threadify thread"
@@ -521,88 +1113,64 @@ func (s *OTelTraceService) createCorrelatedThread(
 			message = resp.Message
 		}
 		if isPermanentOTelStartFailure(message) {
-			return "", &permanentOTelError{err: errors.New(message)}
+			return "", nil, &permanentOTelError{err: errors.New(message)}
 		}
-		return "", errors.New(message)
+		return "", nil, errors.New(message)
 	}
 
-	set, err := s.correlations.SetThreadIDIfAbsent(ctx, companyID, scopedKey, resp.ThreadID)
+	createdTh, _ := s.batchLookupThread(ctx, resp.ThreadID, ownerID, companyID, bs)
+	if createdTh != nil {
+		s.batchStoreThread(companyID, ownerID, resp.ThreadID, createdTh, bs)
+	}
+
+	existing, err = s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, resp.ThreadID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if !set {
-		existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
-		if err != nil {
-			return "", err
-		}
-		if existing == "" {
-			return "", errors.New("trace correlation was not available after concurrent creation")
-		}
-		if existing != resp.ThreadID {
-			s.logger.Warn("discarding concurrently-created OTLP thread correlation",
-				zap.String("trace_id", correlationID),
-				zap.String("created_thread_id", resp.ThreadID),
-				zap.String("winning_thread_id", existing),
-			)
-		}
-		return existing, nil
+	if existing == "" {
+		return "", nil, errors.New("trace correlation was not available after concurrent creation")
 	}
-	return resp.ThreadID, nil
+	if existing != resp.ThreadID {
+		s.logger.Warn("discarding concurrently-created OTLP thread correlation",
+			zap.String("trace_id", correlationID),
+			zap.String("created_thread_id", resp.ThreadID),
+			zap.String("winning_thread_id", existing),
+		)
+		createdTh, _ = s.batchLookupThread(ctx, existing, ownerID, companyID, bs)
+	}
+	s.batchRecordBoundCorrelation(companyID, scopedKey, existing, bs)
+	return existing, createdTh, nil
 }
 
-func (s *OTelTraceService) recordSpan(
+func (s *OTelTraceService) recordClaimedSpan(
 	ctx context.Context,
-	ownerID, companyID, traceID, threadID string,
+	pt *preparedOTelTrace,
+	spanID string,
 	envelope otelSpanEnvelope,
+	traceCompleted bool,
+	bs *otelFlushBatchState,
 ) (bool, string, error) {
-	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
-	if err != nil {
-		return false, "", err
-	}
-	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
-	span := envelope.span
-	spanID := hex.EncodeToString(span.GetSpanId())
-	claimToken, duplicate, err := s.claimSpan(ctx, companyID, scopedTraceKey, spanID)
-	if err != nil {
-		return false, "", err
-	}
-	if duplicate {
-		return true, "", nil
-	}
-	claimCompleted := false
-	defer func() {
-		if claimCompleted {
-			return
-		}
-		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if err := s.correlations.ReleaseSpan(releaseCtx, companyID, scopedTraceKey, spanID, claimToken); err != nil {
-			s.logger.Warn("failed to release OTLP span claim", zap.String("trace_id", traceID), zap.String("span_id", spanID), zap.Error(err))
-		}
-	}()
-
-	completed, err := s.correlations.IsTraceCompleted(ctx, companyID, scopedTraceKey)
-	if err != nil {
-		return false, "", err
-	}
-	if completed {
+	if traceCompleted {
 		return false, fmt.Sprintf("span %s: Cannot add steps to completed thread", spanID), nil
 	}
 
-	// A completed claim is safe to replay, but a new span must never write to
-	// a terminal thread. The writer also checks this at admission to close the
-	// race between this lookup and the actual write.
-	thread, err := s.threads.LookupThreadForIngestion(ctx, threadID, ownerID, companyID)
-	if err != nil {
-		if isPermanentOTelError(err) {
-			return false, fmt.Sprintf("span %s: %v", spanID, err), nil
+	thread := pt.resolvedThread
+	if thread == nil {
+		var err error
+		thread, err = s.batchLookupThread(ctx, pt.resolvedThreadID, pt.ownerID, pt.companyID, bs)
+		if err != nil {
+			if isPermanentOTelError(err) {
+				return false, fmt.Sprintf("span %s: %v", spanID, err), nil
+			}
+			return false, "", err
 		}
-		return false, "", err
+		pt.resolvedThread = thread
 	}
 	if err := writableThread(thread); err != nil {
 		return false, fmt.Sprintf("span %s: %v", spanID, err), nil
 	}
 
+	span := envelope.span
 	attrs := mergedAttributes(envelope.resourceAttrs, span.GetAttributes())
 	stepName := attributeString(keyValueMap(span.GetAttributes()), "threadify.step_name")
 	if stepName == "" {
@@ -615,23 +1183,23 @@ func (s *OTelTraceService) recordSpan(
 	}
 
 	refs := otelRefs(attrs)
-	refs["otel_trace_id"] = traceID
-	if threadID != correlatedThreadID(companyID, teamID, isDefault, traceID) {
+	refs["otel_trace_id"] = pt.traceID
+	if pt.resolvedThreadID != correlatedThreadID(pt.companyID, pt.teamID, pt.isDefault, pt.traceID) {
 		delete(refs, "otel_trace_id")
 	}
 	cmd := &domain.RecordEventCmd{
 		InvocationID:   attributeString(keyValueMap(span.GetAttributes()), "threadify.invocation_id"),
 		Action:         ActionRecordThreadEvent,
-		ThreadID:       threadID,
+		ThreadID:       pt.resolvedThreadID,
 		StepName:       stepName,
 		Type:           "otel_span",
 		StartedAt:      otelTimestamp(span.GetStartTimeUnixNano()),
 		FinishedAt:     otelTimestamp(span.GetEndTimeUnixNano()),
-		Context:        otelContext(envelope.resourceAttrs, span.GetAttributes(), traceID, spanID, span.GetParentSpanId()),
+		Context:        otelContext(envelope.resourceAttrs, span.GetAttributes(), pt.traceID, spanID, span.GetParentSpanId()),
 		Refs:           refs,
 		Status:         status,
 		ServiceName:    otelServiceName(attrs, envelope.scope),
-		IdempotencyKey: "otel:" + traceID + ":" + spanID,
+		IdempotencyKey: "otel:" + pt.traceID + ":" + spanID,
 		ThreadifyMetadata: map[string]interface{}{
 			"message": span.GetStatus().GetMessage(),
 			"otel": map[string]interface{}{
@@ -649,12 +1217,8 @@ func (s *OTelTraceService) recordSpan(
 		SubSteps: otelSubSteps(span),
 	}
 
-	resp := s.threads.RecordEventForIngestion(ctx, cmd, ownerID, companyID)
+	resp := s.threads.RecordEventForIngestion(ctx, cmd, pt.ownerID, pt.companyID)
 	if resp != nil && (resp.Status == StepStatusSuccess || resp.IsDuplicate) {
-		if err := s.correlations.CompleteSpan(ctx, companyID, scopedTraceKey, spanID, claimToken); err != nil {
-			return false, "", err
-		}
-		claimCompleted = true
 		return true, "", nil
 	}
 	message := "failed to record span"
@@ -703,7 +1267,7 @@ func isPermanentOTelRecordFailure(message string) bool {
 	return false
 }
 
-func (s *OTelTraceService) claimSpan(ctx context.Context, companyID, traceID, spanID string) (string, bool, error) {
+func (s *OTelTraceService) claimSpanAndCheckTrace(ctx context.Context, companyID, traceID, spanID string) (string, bool, bool, error) {
 	deadline := time.NewTimer(otelCorrelationWait)
 	defer deadline.Stop()
 	ticker := time.NewTicker(25 * time.Millisecond)
@@ -711,28 +1275,22 @@ func (s *OTelTraceService) claimSpan(ctx context.Context, companyID, traceID, sp
 	token := uuid.NewString()
 
 	for {
-		state, err := s.correlations.GetSpanState(ctx, companyID, traceID, spanID)
+		alreadyDone, claimed, traceCompleted, err := s.correlations.ClaimSpanWithTraceCheck(ctx, companyID, traceID, spanID, token)
 		if err != nil {
-			return "", false, err
+			return "", false, false, err
 		}
-		if state == "done" {
-			return "", true, nil
+		if alreadyDone {
+			return "", true, false, nil
 		}
-		if state == "" {
-			claimed, err := s.correlations.ClaimSpan(ctx, companyID, traceID, spanID, token)
-			if err != nil {
-				return "", false, err
-			}
-			if claimed {
-				return token, false, nil
-			}
+		if claimed {
+			return token, false, traceCompleted, nil
 		}
 
 		select {
 		case <-ctx.Done():
-			return "", false, ctx.Err()
+			return "", false, false, ctx.Err()
 		case <-deadline.C:
-			return "", false, errors.New("timed out waiting for concurrent span ingestion")
+			return "", false, false, errors.New("timed out waiting for concurrent span ingestion")
 		case <-ticker.C:
 		}
 	}
