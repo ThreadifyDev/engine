@@ -141,6 +141,24 @@ declare module "@threadify/rules" {
     status?: CloseThreadStatus;
   }
 
+  /**
+   * Augmented automatically by `.threadify/types/rulebook-workflows.d.ts` when
+   * `threadify rule setup`, `threadify workflow init`, or `threadify workflow sync` runs.
+   */
+  export interface ThreadifyWorkflows {}
+
+  /**
+   * Union of hosted `@threadify/workflows` names available in your workspace,
+   * with fallback support for any workflow name string.
+   */
+  export type KnownWorkflowName = keyof ThreadifyWorkflows extends never
+    ? string
+    : Extract<keyof ThreadifyWorkflows, string> | (string & {});
+
+  export type WorkflowInputFor<W extends string> = W extends keyof ThreadifyWorkflows
+    ? ThreadifyWorkflows[W]
+    : Record<string, Json>;
+
   export interface CheckContext {
     readonly thread: Thread;
     /**
@@ -179,7 +197,7 @@ declare module "@threadify/rules" {
      * recorded with the ruling, retried with backoff when it fails, and resumes
      * after an Engine restart without repeating steps already on the ledger.
      */
-    triggerWorkflow(workflow: string, input?: Record<string, Json>): void;
+    triggerWorkflow<W extends KnownWorkflowName>(workflow: W, input?: WorkflowInputFor<W>): void;
   }
 
   export interface RuleOptions {

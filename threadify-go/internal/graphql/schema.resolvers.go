@@ -1248,6 +1248,21 @@ func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
 }
 
+// FusedConnector is the resolver for the fusedConnector field.
+func (r *queryResolver) FusedConnector(ctx context.Context, team *string) (scalars.JSON, error) {
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.FusedConnector(ctx, optionalString(team)) })
+}
+
+// FusedOpenAPI is the resolver for the fusedOpenApi field.
+func (r *queryResolver) FusedOpenAPI(ctx context.Context, team *string) (scalars.JSON, error) {
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.FusedOpenAPI(ctx, optionalString(team)) })
+}
+
+// FusedEventMappings is the resolver for the fusedEventMappings field.
+func (r *queryResolver) FusedEventMappings(ctx context.Context, team *string) (scalars.JSON, error) {
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.FusedEventMappings(ctx, optionalString(team)) })
+}
+
 // Teams is the resolver for the teams field.
 func (r *queryResolver) Teams(ctx context.Context, includeDeleted *bool) ([]*generated.Team, error) {
 	return r.listTeams(ctx, includeDeleted)

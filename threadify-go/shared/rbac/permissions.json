@@ -195,6 +195,16 @@
       "is_wildcard": false
     },
     {
+      "name": "fused_connector.read",
+      "description": "View Fused connector status, operations, and inbound event mappings",
+      "is_wildcard": false
+    },
+    {
+      "name": "fused_connector.update",
+      "description": "Configure Fused Engine connections, switch active app versions, and sync inbound event mappings",
+      "is_wildcard": false
+    },
+    {
       "name": "company.update",
       "description": "Update organization profile settings",
       "is_wildcard": false

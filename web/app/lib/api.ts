@@ -662,6 +662,197 @@ class ApiClient {
       body: JSON.stringify(data),
     });
   }
+
+  // --- Fused Connector ---
+  getFusedConnectorStatus(team?: string): Promise<FusedConnectionStatus> {
+    return graphqlClient.readDocument(
+      'query FusedConnector($team: String) { fusedConnector(team: $team) }',
+      'fusedConnector',
+      { team: team || null },
+    );
+  }
+
+  getFusedEventMappings(team?: string): Promise<{ team: FusedTeamRef; items: FusedEventMapping[] }> {
+    return graphqlClient.readDocument(
+      'query FusedEventMappings($team: String) { fusedEventMappings(team: $team) }',
+      'fusedEventMappings',
+      { team: team || null },
+    );
+  }
+
+  startFusedOAuth(data: {
+    team?: string;
+    engineUrl: string;
+    clientId?: string;
+    clientSecret?: string;
+    redirectUri?: string;
+    scopes?: string[];
+  }): Promise<{ authorizeUrl: string; state: string; redirectUri: string; team: FusedTeamRef }> {
+    return this.request('/connectors/fused/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  exchangeFusedOAuth(data: { code: string; state: string }): Promise<{
+    status: FusedConnectionStatus;
+    apps: FusedAppFamilyItem[];
+  }> {
+    return this.request('/connectors/fused/oauth/exchange', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  listFusedApps(team?: string): Promise<{ items: FusedAppFamilyItem[] }> {
+    const q = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/connectors/fused/apps${q}`, { method: 'GET' });
+  }
+
+  listFusedAppVersions(appFamilyId: string, team?: string): Promise<{ items: FusedAppVersionItem[] }> {
+    const params = new URLSearchParams({ appFamilyId });
+    if (team) params.set('team', team);
+    return this.request(`/connectors/fused/versions?${params.toString()}`, { method: 'GET' });
+  }
+
+  selectFusedApp(data: {
+    team?: string;
+    appFamilyId: string;
+    appName?: string;
+    activeVersionId: string;
+    activeVersionLabel?: string;
+    grpcUrl?: string;
+    webhooksEnabled?: boolean;
+    mintNewToken?: boolean;
+  }): Promise<FusedConnectionStatus> {
+    return this.request('/connectors/fused/select-app', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  saveFusedDirectConnection(data: {
+    team?: string;
+    engineUrl: string;
+    grpcUrl?: string;
+    appFamilyId?: string;
+    appName?: string;
+    activeVersionId: string;
+    activeVersionLabel?: string;
+    executionToken?: string;
+    webhooksEnabled?: boolean;
+    regenerateWebhookSecret?: boolean;
+  }): Promise<FusedConnectionStatus> {
+    return this.request('/connectors/fused', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  switchFusedActiveVersion(data: {
+    team?: string;
+    activeVersionId: string;
+    activeVersionLabel?: string;
+  }): Promise<FusedConnectionStatus> {
+    return this.request('/connectors/fused/switch-version', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  testFusedConnection(team?: string): Promise<{ ok: boolean; error?: string; status: FusedConnectionStatus }> {
+    return this.request('/connectors/fused/test', {
+      method: 'POST',
+      body: JSON.stringify(team ? { team } : {}),
+    });
+  }
+
+  disconnectFused(team?: string): Promise<{ disconnected: boolean }> {
+    return this.request('/connectors/fused', {
+      method: 'DELETE',
+      body: JSON.stringify(team ? { team } : {}),
+    });
+  }
+
+  listWebhookHandlers(team?: string): Promise<{ items: FusedWebhookHandlerSummary[]; totalCount: number }> {
+    const q = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/webhooks${q}`, { method: 'GET' });
+  }
+
+  getWebhookEventTypes(team?: string): Promise<{
+    connected: boolean;
+    sources: string[];
+    events: string[];
+    types: string;
+  }> {
+    const q = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/webhooks/types${q}`, { method: 'GET' });
+  }
+
+  setWebhookHandlerEnabled(data: {
+    name: string;
+    enabled: boolean;
+    team?: string;
+  }): Promise<{ handler: FusedWebhookHandlerSummary }> {
+    return this.request(`/webhooks/${encodeURIComponent(data.name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ team: data.team, enabled: data.enabled }),
+    });
+  }
+
+  upsertFusedEventMappings(data: {
+    team?: string;
+    mappings: Array<{
+      id?: string;
+      name?: string;
+      service: string;
+      event: string;
+      contract: string;
+      step: string;
+      threadRefKey?: string;
+      threadKeyPath?: string;
+      refs?: Record<string, string>;
+      context?: Record<string, string>;
+      status?: string;
+      enabled?: boolean;
+    }>;
+  }): Promise<{ team: FusedTeamRef; items: FusedEventMapping[] }> {
+    return this.request('/connectors/fused/mappings', {
+      method: 'POST',
+      body: JSON.stringify({
+        team: data.team,
+        replaceAll: false,
+        mappings: data.mappings,
+      }),
+    });
+  }
+
+  upsertFusedEventMapping(data: {
+    team?: string;
+    mapping: {
+      id?: string;
+      name?: string;
+      service: string;
+      event: string;
+      contract: string;
+      step: string;
+      threadRefKey?: string;
+      threadKeyPath?: string;
+      refs?: Record<string, string>;
+      context?: Record<string, string>;
+      status?: string;
+      enabled?: boolean;
+    };
+  }): Promise<{ team: FusedTeamRef; items: FusedEventMapping[] }> {
+    return this.upsertFusedEventMappings({ team: data.team, mappings: [data.mapping] });
+  }
+
+  deleteFusedEventMapping(id: string, team?: string): Promise<{ team: FusedTeamRef; items: FusedEventMapping[] }> {
+    const q = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/connectors/fused/mappings/${encodeURIComponent(id)}${q}`, {
+      method: 'DELETE',
+    });
+  }
 }
 
 export interface CustomMetricFilter {
@@ -908,4 +1099,120 @@ export interface IngestionPreview {
   spans: { name: string; drop: boolean; pattern?: string; drop_pattern?: string }[];
   dropped: number;
   kept: number;
+}
+
+export interface FusedTeamRef {
+  id: string;
+  name: string;
+  slug: string;
+  isDefault: boolean;
+}
+
+export interface FusedOperationSummary {
+  name: string;
+  kind: 'physical' | 'unified' | string;
+  summary?: string;
+  description?: string;
+  inputFields?: string[];
+}
+
+export interface FusedAppServiceSummary {
+  serviceId?: string;
+  service: string;
+  serviceName?: string;
+  endpointCount: number;
+  webhookCount: number;
+  webhookSelectAll?: boolean;
+  webhooks: string[];
+}
+
+export interface FusedDiscoveredWebhook {
+  serviceId?: string;
+  service: string;
+  serviceName?: string;
+  event: string;
+  selectAll?: boolean;
+}
+
+export interface FusedWebhookHandlerSummary {
+  id: string;
+  name: string;
+  description?: string;
+  teamSlug?: string;
+  enabled: boolean;
+  latestVersion: number;
+  liveVersion?: number | null;
+  events: string[];
+  declaredSteps?: string[];
+}
+
+export interface FusedConnectionStatus {
+  connected: boolean;
+  can_manage: boolean;
+  team: FusedTeamRef;
+  id?: string;
+  engineUrl?: string;
+  grpcUrl?: string;
+  appFamilyId?: string;
+  appName?: string;
+  activeVersionId?: string;
+  activeVersionLabel?: string;
+  hasExecutionToken: boolean;
+  executionTokenPreview?: string;
+  oauthLinked: boolean;
+  oauthClientId?: string;
+  webhooksEnabled: boolean;
+  hasWebhookSecret: boolean;
+  webhookEndpointUrl?: string;
+  operations: FusedOperationSummary[];
+  operationCount: number;
+  services?: FusedAppServiceSummary[];
+  webhooks?: FusedDiscoveredWebhook[];
+  webhookCount?: number;
+  webhookHandlers?: FusedWebhookHandlerSummary[];
+  webhookHandlersCount?: number;
+  eventMappingsCount: number;
+  lastHealthStatus?: string;
+  lastHealthError?: string;
+  lastHealthCheckedAt?: string;
+  updatedAt?: string;
+  generatedWebhookSecret?: string;
+}
+
+export interface FusedAppFamilyItem {
+  app_family_id: string;
+  name: string;
+  kind: string;
+  delivery_mode?: string;
+  target_language?: string;
+  version_count: number;
+  latest_version?: string;
+  latest_version_id?: string;
+  latest_status?: string;
+}
+
+export interface FusedAppVersionItem {
+  app_family_id: string;
+  app_id: string;
+  name: string;
+  version: string;
+  kind: string;
+  delivery_mode?: string;
+  status: string;
+  created_at: string;
+}
+
+export interface FusedEventMapping {
+  id: string;
+  name: string;
+  service: string;
+  event: string;
+  contract: string;
+  step: string;
+  threadRefKey?: string;
+  threadKeyPath?: string;
+  refs?: Record<string, string>;
+  context?: Record<string, string>;
+  status: string;
+  enabled: boolean;
 }

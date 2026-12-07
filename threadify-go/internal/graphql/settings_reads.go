@@ -30,6 +30,9 @@ type SettingsReads interface {
 	EntityProfileTypes(ctx context.Context) (any, error)
 	MetricsTemplates(ctx context.Context) (any, error)
 	AgentStatus(ctx context.Context) (any, error)
+	FusedConnector(ctx context.Context, team string) (any, error)
+	FusedOpenAPI(ctx context.Context, team string) (any, error)
+	FusedEventMappings(ctx context.Context, team string) (any, error)
 }
 
 // SetSettings wires in the settings and account queries.

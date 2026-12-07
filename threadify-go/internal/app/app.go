@@ -118,10 +118,13 @@ type services struct {
 	plan         domain.PlanService
 	contract     *service.ContractService
 	rulebookAPI  *service.RulebookAPIService
-	profileCode  *service.ProfileCodeService
-	workflow     *service.WorkflowService
-	invitation   *service.InvitationTokenService
-	rbacLoader   *rbac.Loader
+	profileCode     *service.ProfileCodeService
+	workflow        *service.WorkflowService
+	webhook         *service.WebhookService
+	fused           *service.FusedService
+	fusedSubscriber *service.FusedWebhookSubscriberManager
+	invitation      *service.InvitationTokenService
+	rbacLoader      *rbac.Loader
 }
 
 type appHandlers struct {
@@ -131,6 +134,8 @@ type appHandlers struct {
 	rulebookHandler    *handlers.RulebookHandler
 	profileCodeHandler *handlers.ProfileCodeHandler
 	workflowHandler    *handlers.WorkflowHandler
+	webhookHandler     *handlers.WebhookHandler
+	fusedHandler       *handlers.FusedHandler
 	notifRouter        *handlers.NotificationRouter
 	graphqlResolver    *graphql.Resolver
 }
@@ -142,6 +147,9 @@ func (s *services) stopAll(ctx context.Context) error {
 	var result error
 	if s.otelTrace != nil {
 		result = errors.Join(result, s.otelTrace.Stop(ctx))
+	}
+	if s.fusedSubscriber != nil {
+		result = errors.Join(result, s.fusedSubscriber.Stop(ctx))
 	}
 	if s.workflow != nil {
 		// Stop claiming new runs first; in-flight runs finish on the workflow pool.
@@ -254,7 +262,12 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	hdlrs.graphqlResolver.SetSettings(&settingsReads{
 		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
 		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, ingestion: ingestionRules, mappings: actionMappings,
+		fused: svcs.fused,
 	})
+	if hdlrs.fusedHandler != nil {
+		// Give FusedHandler the browser service so OAuth redirect URIs & webhook URLs match request origin.
+		hdlrs.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, browser, logger)
+	}
 	router := browser.ActionMappingsHandler(actionMappings, svcs.thread.ValidateActionMapping,
 		browser.IngestionRulesHandler(ingestionRules, browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
 			agent.ApplyGateway(toBundleGateway(eff))
@@ -417,6 +430,8 @@ type repositories struct {
 	metrics           *postgres.MetricsRepository
 	signingKeys       *postgres.SigningKeyRepository
 	workflow          *postgres.WorkflowRepository
+	webhook           *postgres.WebhookHandlerRepository
+	fused             *postgres.FusedRepository
 
 	// live-state repositories (PostgreSQL-direct with local in-memory cache)
 	threadCache     liveThreadRepo
@@ -475,6 +490,8 @@ func initRepositories(
 	r.entityProfileType = sharedrepo.NewEntityProfileTypeRepository(inf.db.Pool)
 	r.metrics = postgres.NewMetricsRepository(inf.db.Pool, logger)
 	r.workflow = postgres.NewWorkflowRepository(inf.db.Pool)
+	r.webhook = postgres.NewWebhookHandlerRepository(inf.db.Pool)
+	r.fused = postgres.NewFusedRepository(inf.db.Pool)
 
 	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
 	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
@@ -602,6 +619,24 @@ func initServices(
 		cfg.Workflows,
 		logger,
 	)
+	var browserKey []byte
+	if inf.registry != nil {
+		browserKey = inf.registry.BrowserKey()
+	}
+	fusedCipher := service.NewFusedCipher(
+		browserKey,
+		[]byte(strings.TrimSpace(cfg.Security.SigningMasterKey)),
+		[]byte(strings.TrimSpace(cfg.JWT.Secret)),
+	)
+	svcs.webhook = service.NewWebhookService(repos.webhook, logger)
+	svcs.webhook.SetThreadLookup(repos.fused)
+	svcs.fused = service.NewFusedService(repos.fused, fusedCipher, nil, cfg.Server.PublicURL, logger)
+	svcs.fused.SetWebhookService(svcs.webhook)
+	svcs.webhook.RegisterEventProvider(svcs.fused)
+	svcs.fusedSubscriber = service.NewFusedWebhookSubscriberManager(svcs.fused, svcs.thread, logger)
+	svcs.fused.SetOnConnectionSaved(svcs.fusedSubscriber.TriggerSync)
+	svcs.webhook.SetOnChanged(svcs.fusedSubscriber.TriggerSync)
+	svcs.workflow.SetFusedService(svcs.fused)
 	svcs.thread.SetWorkflowTrigger(svcs.workflow.HandleTrigger)
 	svcs.thread.SetWorkflowDispatcher(svcs.workflow)
 	svcs.workflow.SetOutcomeHandler(svcs.thread.PublishWorkflowOutcome)
@@ -614,6 +649,7 @@ func initServices(
 	// Resumes queued, retrying and orphaned workflow runs (including any left
 	// behind by a previous process).
 	svcs.workflow.Start()
+	svcs.fusedSubscriber.Start()
 
 	return svcs, nil
 }
@@ -631,6 +667,12 @@ func initHandlers(
 	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
 	h.profileCodeHandler = handlers.NewProfileCodeHandler(svcs.profileCode, logger)
 	h.workflowHandler = handlers.NewWorkflowHandler(svcs.workflow, logger)
+	if svcs.webhook != nil {
+		h.webhookHandler = handlers.NewWebhookHandler(svcs.webhook, logger)
+	}
+	if svcs.fused != nil {
+		h.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, nil, logger)
+	}
 
 	natsClient := inf.natsPool.GetClient()
 	notifRouter, err := handlers.NewNotificationRouter(natsClient.Conn(), &cfg.NATS, logger)
@@ -752,8 +794,16 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Public v1.
 	v1Public := r.Group("/v1")
 	v1Public.GET("/pricing", pricingHandler(cfg))
+	if fh := hdlrs.fusedHandler; fh != nil {
+		v1Public.GET("/connectors/fused/oauth/callback", fh.OAuthCallbackRedirect)
+		v1Public.POST("/webhooks/fused", fh.HandleWebhook)
+		v1Public.POST("/webhooks/fused/:teamSlug", fh.HandleWebhook)
+	}
 	if wh := hdlrs.workflowHandler; wh != nil {
 		r.GET("/workflows/sdk", wh.WorkflowsSDK)
+	}
+	if wbh := hdlrs.webhookHandler; wbh != nil {
+		r.GET("/webhooks/sdk", wbh.WebhooksSDK)
 	}
 
 	// Authenticated v1.
@@ -781,8 +831,67 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		wf.POST("/test", wfReadGuard, wh.TestWorkflow)
 		wf.POST("/runs/:id/retry", wfWriteGuard, wh.RetryRun)
 	}
+	if wbh := hdlrs.webhookHandler; wbh != nil {
+		whGroup := v1.Group("/webhooks")
+		whReadGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.read", "contract.read.*")
+		whWriteGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "contract.update.*")
+		whGroup.GET("", whReadGuard, wbh.ListWebhooks)
+		whGroup.GET("/types", whReadGuard, wbh.GetWebhookTypes)
+		whGroup.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), whWriteGuard, wbh.SyncWebhook)
+		whGroup.POST("/test", whReadGuard, wbh.TestWebhook)
+		whGroup.GET("/:name", whReadGuard, wbh.GetWebhook)
+		whGroup.GET("/:name/versions", whReadGuard, wbh.ListVersions)
+		whGroup.POST("/:name/versions/:version/status", whWriteGuard, wbh.TransitionStatus)
+		whGroup.PATCH("/:name", whWriteGuard, wbh.SetEnabled)
+	}
+	if fh := hdlrs.fusedHandler; fh != nil {
+		fusedReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.read")
+		fusedWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.update")
+		fusedMappingSyncGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "contract.update.*")
+
+		fc := v1.Group("/connectors/fused")
+		fc.GET("", fusedReadGuard, fh.GetStatus)
+		fc.POST("", fusedWriteGuard, fh.SaveDirect)
+		fc.DELETE("", fusedWriteGuard, fh.Disconnect)
+		fc.POST("/oauth/start", fusedWriteGuard, fh.StartOAuth)
+		fc.POST("/oauth/exchange", fusedWriteGuard, fh.ExchangeOAuth)
+		fc.GET("/apps", fusedReadGuard, fh.ListRemoteApps)
+		fc.GET("/versions", fusedReadGuard, fh.ListRemoteVersions)
+		fc.POST("/select-app", fusedWriteGuard, fh.SelectOAuthApp)
+		fc.POST("/switch-version", fusedWriteGuard, fh.SwitchVersion)
+		fc.POST("/test", fusedReadGuard, fh.TestConnection)
+		fc.GET("/openapi", fusedReadGuard, fh.GetOpenAPI)
+		fc.GET("/mappings", fusedReadGuard, fh.ListMappings)
+		fc.POST("/mappings", middleware.CreditUsageMiddleware(svcs.plan, logger), fusedMappingSyncGuard, fh.SyncMappings)
+		fc.DELETE("/mappings/:id", fusedMappingSyncGuard, fh.DeleteMapping)
+
+		fm := v1.Group("/fused/mappings")
+		fm.GET("", fusedReadGuard, fh.ListMappings)
+		fm.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), fusedMappingSyncGuard, fh.SyncMappings)
+		fm.DELETE("/:id", fusedMappingSyncGuard, fh.DeleteMapping)
+	}
 
 	return r
+}
+
+func anyPermissionRBACMiddleware(rbacLoader *rbac.Loader, permissions ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if rbacLoader == nil {
+			c.Next()
+			return
+		}
+		roles := c.GetStringSlice(sharedauth.CtxRoles)
+		for _, perm := range permissions {
+			if rbacLoader.HasPermission(roles, perm) {
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"error":   "insufficient_permissions",
+			"message": "Insufficient permissions for this Fused operation",
+		})
+	}
 }
 
 func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RBACLoader, plan domain.PlanService, logger *zap.Logger) {

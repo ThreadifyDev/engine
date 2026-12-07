@@ -115,38 +115,43 @@ type StepRecord struct {
 
 // RunInput is the input to Workflow.Run.
 type RunInput struct {
-	RunID      string                      `json:"runId"`
-	Input      map[string]any              `json:"input"`
-	Trigger    WorkflowTriggerContext      `json:"trigger"`
-	Thread     ThreadSnapshot              `json:"thread"`
-	HTTPConfig HTTPConfig                  `json:"-"`
-	DryRun     bool                        `json:"-"`
-	LiveHTTP   bool                        `json:"-"`
-	MockHTTP   map[string]MockHTTPResponse `json:"-"`
+	RunID      string                       `json:"runId"`
+	Input      map[string]any               `json:"input"`
+	Trigger    WorkflowTriggerContext       `json:"trigger"`
+	Thread     ThreadSnapshot               `json:"thread"`
+	HTTPConfig HTTPConfig                   `json:"-"`
+	DryRun     bool                         `json:"-"`
+	LiveHTTP   bool                         `json:"-"`
+	MockHTTP   map[string]MockHTTPResponse  `json:"-"`
+	LiveFused  bool                         `json:"-"`
+	MockFused  map[string]MockFusedResponse `json:"-"`
 }
 
-// RunDeps supplies host callbacks for secrets, ledger checkpoints, and step persistence.
+// RunDeps supplies host callbacks for secrets, Fused target resolution, ledger checkpoints, and step persistence.
 type RunDeps struct {
-	Secret   func(name string) (string, bool)
-	LoadStep func(ctx context.Context, seq int, stepName, idempotencyKey string) (hit bool, result json.RawMessage, err error)
-	SaveStep func(ctx context.Context, rec StepRecord) error
+	Secret       func(name string) (string, bool)
+	ResolveFused func(ctx context.Context) (FusedTargetConfig, error)
+	LoadStep     func(ctx context.Context, seq int, stepName, idempotencyKey string) (hit bool, result json.RawMessage, err error)
+	SaveStep     func(ctx context.Context, rec StepRecord) error
 }
 
 // RunResult summarizes a workflow execution (for both live runs and dry-run tests).
 type RunResult struct {
 	Steps         []StepRecord      `json:"steps"`
 	HTTPCalls     []HTTPCallRecord  `json:"httpCalls"`
+	FusedCalls    []FusedCallRecord `json:"fusedCalls"`
 	ExtractedRefs map[string]string `json:"extractedRefs,omitempty"`
 	DurationMs    int64             `json:"durationMs"`
 }
 
 // Workflow is a compiled, validated `@threadify/workflows` definition safe for concurrent runs.
 type Workflow struct {
-	Name          string
-	Description   string
-	DeclaredSteps []string
-	bytecode      []byte
-	limits        Limits
+	Name             string
+	Description      string
+	DeclaredSteps    []string
+	DeclaredFusedOps []string
+	bytecode         []byte
+	limits           Limits
 }
 
 var (
@@ -223,11 +228,12 @@ func Compile(code string, limits Limits) (*Workflow, error) {
 	}
 
 	return &Workflow{
-		Name:          strings.TrimSpace(described.Name),
-		Description:   described.Description,
-		DeclaredSteps: ExtractDeclaredSteps(code),
-		bytecode:      bytecode,
-		limits:        limits,
+		Name:             strings.TrimSpace(described.Name),
+		Description:      described.Description,
+		DeclaredSteps:    ExtractDeclaredSteps(code),
+		DeclaredFusedOps: ExtractDeclaredFusedOps(code),
+		bytecode:         bytecode,
+		limits:           limits,
 	}, nil
 }
 
@@ -254,6 +260,7 @@ func (w *Workflow) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResu
 	result := &RunResult{
 		Steps:         []StepRecord{},
 		HTTPCalls:     []HTTPCallRecord{},
+		FusedCalls:    []FusedCallRecord{},
 		ExtractedRefs: map[string]string{},
 	}
 
@@ -369,6 +376,26 @@ func (w *Workflow) registerHostFuncs(ctx context.Context, vm *quickjs.VM, in Run
 		b, err := json.Marshal(resp)
 		if err != nil {
 			return `{"error":"failed to encode HTTP response"}`, nil
+		}
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfFused", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"error":"missing Fused request payload"}`, nil
+		}
+		var req fusedExecRequest
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+			b, _ := json.Marshal(fusedExecResponse{Error: err.Error()})
+			return string(b), nil
+		}
+		resp, rec := executeWorkflowFused(ctx, in.RunID, deps.ResolveFused, in.HTTPConfig, in.DryRun, in.LiveFused, in.MockFused, req)
+		result.FusedCalls = append(result.FusedCalls, rec)
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return `{"error":"failed to encode Fused response"}`, nil
 		}
 		return string(b), nil
 	}); err != nil {

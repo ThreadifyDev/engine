@@ -157,6 +157,36 @@
           text: String(res.text || "")
         });
       },
+      fused: async function (operation, opInput, options) {
+        if (!currentStep) {
+          throw new Error("ctx.fused() must only be called inside ctx.step(...)");
+        }
+        if (typeof operation !== "string" || !operation.trim()) {
+          throw new TypeError("ctx.fused(operation, input, options) requires a non-empty operation name");
+        }
+        var callIdx = currentStep.fusedIdx++;
+        var raw = globalThis.__threadifyWfFused(stringify({
+          seq: currentStep.seq,
+          stepName: currentStep.name,
+          callIdx: callIdx,
+          operation: operation.trim(),
+          input: opInput === undefined || opInput === null ? {} : opInput,
+          options: options || {}
+        }));
+        var res = parse(raw);
+        if (res.error) {
+          throw new Error(res.error);
+        }
+        var out = {
+          ok: Boolean(res.ok),
+          status: Number(res.status || 0),
+          data: res.data === undefined ? null : deepFreeze(res.data)
+        };
+        if (res.kind) {
+          out.kind = String(res.kind);
+        }
+        return Object.freeze(out);
+      },
       step: async function (name, fn, options) {
         if (typeof name !== "string" || !name.trim()) {
           throw new TypeError("ctx.step(name, fn) requires a non-empty step name");
@@ -176,7 +206,7 @@
         }
 
         var prevStep = currentStep;
-        currentStep = { seq: seq, name: name };
+        currentStep = { seq: seq, name: name, fusedIdx: 0 };
         var res;
         try {
           res = await fn();
@@ -216,9 +246,21 @@
             }
             refsVal = {};
             Object.keys(r).forEach(function (k) {
-              if (r[k] !== undefined && r[k] !== null) {
-                refsVal[k] = String(r[k]);
+              var trimmedKey = String(k).trim();
+              if (!trimmedKey || r[k] === undefined || r[k] === null) {
+                return;
               }
+              var lowerKey = trimmedKey.toLowerCase();
+              if (lowerKey.indexOf("threadify.") === 0 || lowerKey.indexOf("linkedthread:") === 0) {
+                throw new Error(
+                  'ctx.step("' +
+                    name +
+                    '") options.refs() cannot set reserved ref "' +
+                    trimmedKey +
+                    '" (prefixes "threadify." and "linkedThread:" are reserved)'
+                );
+              }
+              refsVal[trimmedKey] = String(r[k]);
             });
           }
         }

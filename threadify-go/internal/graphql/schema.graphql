@@ -352,6 +352,12 @@ type Query {
   metricsTemplates: JSON!
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
+  # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
+  fusedConnector(team: String): JSON!
+  # Fused App OpenAPI schema and generated TypeScript declaration for @threadify/workflows.
+  fusedOpenApi(team: String): JSON!
+  # Declarative inbound Fused webhook event-to-step mappings for a team.
+  fusedEventMappings(team: String): JSON!
 
   # Teams in the caller's company. Only admins can include deleted teams.
   teams(includeDeleted: Boolean): [Team!]!

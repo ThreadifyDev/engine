@@ -30,6 +30,8 @@
         "ingestion_rules.update",
         "action_mappings.read",
         "action_mappings.update",
+        "fused_connector.read",
+        "fused_connector.update",
         "company.update",
         "oauth_client.manage",
         "agent.use",
@@ -66,6 +68,7 @@
         "engine_settings.read",
         "ingestion_rules.read",
         "action_mappings.read",
+        "fused_connector.read",
         "agent.use",
         "thread.read",
         "thread.write",
@@ -128,6 +131,7 @@
         "engine_settings.read",
         "ingestion_rules.read",
         "action_mappings.read",
+        "fused_connector.read",
         "team.read"
       ]
     },
@@ -174,6 +178,7 @@
         "contract.read.*",
         "contract.create",
         "contract.update.*",
+        "fused_connector.read",
         "entity_profile_type.read",
         "entity_profile_type.create",
         "entity_profile_type.update",
