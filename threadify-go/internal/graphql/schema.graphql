@@ -101,9 +101,6 @@ type Thread {
   # observer or external party. Always false for service accounts, which invite
   # through the SDK.
   viewerCanInvite: Boolean!
-  # Whether the caller may record steps on this thread: it is active and the
-  # caller has thread.write access to it (the check WebSocket writes and `can` use).
-  viewerCanWrite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus

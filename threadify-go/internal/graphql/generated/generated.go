@@ -736,7 +736,6 @@ type ComplexityRoot struct {
 		ThreadChain         func(childComplexity int, maxDepth *int) int
 		ValidationResults   func(childComplexity int, options *domain.ValidationQueryOptions) int
 		ViewerCanInvite     func(childComplexity int) int
-		ViewerCanWrite      func(childComplexity int) int
 	}
 
 	ThreadConnection struct {
@@ -1011,7 +1010,6 @@ type ThreadResolver interface {
 	ThreadChain(ctx context.Context, obj *domain.Thread, maxDepth *int) ([]*domain.Thread, error)
 	Teams(ctx context.Context, obj *domain.Thread) ([]*TeamRef, error)
 	ViewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error)
-	ViewerCanWrite(ctx context.Context, obj *domain.Thread) (bool, error)
 	HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error)
 	HashChainStatus(ctx context.Context, obj *domain.Thread) (*domain.HashChainStatus, error)
 }
@@ -4317,12 +4315,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.ViewerCanInvite(childComplexity), true
-	case "Thread.viewerCanWrite":
-		if e.ComplexityRoot.Thread.ViewerCanWrite == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Thread.ViewerCanWrite(childComplexity), true
 
 	case "ThreadConnection.threads":
 		if e.ComplexityRoot.ThreadConnection.Threads == nil {
@@ -5170,9 +5162,6 @@ type Thread {
   # observer or external party. Always false for service accounts, which invite
   # through the SDK.
   viewerCanInvite: Boolean!
-  # Whether the caller may record steps on this thread: it is active and the
-  # caller has thread.write access to it (the check WebSocket writes and ` + "`" + `can` + "`" + ` use).
-  viewerCanWrite: Boolean!
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
@@ -13093,8 +13082,6 @@ func (ec *executionContext) fieldContext_Query_thread(ctx context.Context, field
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
-			case "viewerCanWrite":
-				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -13374,8 +13361,6 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
-			case "viewerCanWrite":
-				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -23949,8 +23934,6 @@ func (ec *executionContext) fieldContext_Thread_threadChain(ctx context.Context,
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
-			case "viewerCanWrite":
-				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -24031,35 +24014,6 @@ func (ec *executionContext) _Thread_viewerCanInvite(ctx context.Context, field g
 }
 
 func (ec *executionContext) fieldContext_Thread_viewerCanInvite(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Thread",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type Boolean does not have child fields")
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Thread_viewerCanWrite(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		ec.fieldContext_Thread_viewerCanWrite,
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Thread().ViewerCanWrite(ctx, obj)
-		},
-		nil,
-		ec.marshalNBoolean2bool,
-		true,
-		true,
-	)
-}
-
-func (ec *executionContext) fieldContext_Thread_viewerCanWrite(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Thread",
 		Field:      field,
@@ -24220,8 +24174,6 @@ func (ec *executionContext) fieldContext_ThreadConnection_threads(_ context.Cont
 				return ec.fieldContext_Thread_teams(ctx, field)
 			case "viewerCanInvite":
 				return ec.fieldContext_Thread_viewerCanInvite(ctx, field)
-			case "viewerCanWrite":
-				return ec.fieldContext_Thread_viewerCanWrite(ctx, field)
 			case "hashChainVerified":
 				return ec.fieldContext_Thread_hashChainVerified(ctx, field)
 			case "hashChainStatus":
@@ -35801,42 +35753,6 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 					}
 				}()
 				res = ec._Thread_viewerCanInvite(ctx, field, obj)
-				if res == graphql.Null {
-					atomic.AddUint32(&fs.Invalids, 1)
-				}
-				return res
-			}
-
-			if field.Deferrable != nil {
-				dfs, ok := deferred[field.Deferrable.Label]
-				di := 0
-				if ok {
-					dfs.AddField(field)
-					di = len(dfs.Values) - 1
-				} else {
-					dfs = graphql.NewFieldSet([]graphql.CollectedField{field})
-					deferred[field.Deferrable.Label] = dfs
-				}
-				dfs.Concurrently(di, func(ctx context.Context) graphql.Marshaler {
-					return innerFunc(ctx, dfs)
-				})
-
-				// don't run the out.Concurrently() call below
-				out.Values[i] = graphql.Null
-				continue
-			}
-
-			out.Concurrently(i, func(ctx context.Context) graphql.Marshaler { return innerFunc(ctx, out) })
-		case "viewerCanWrite":
-			field := field
-
-			innerFunc := func(ctx context.Context, fs *graphql.FieldSet) (res graphql.Marshaler) {
-				defer func() {
-					if r := recover(); r != nil {
-						ec.Error(ctx, ec.Recover(ctx, r))
-					}
-				}()
-				res = ec._Thread_viewerCanWrite(ctx, field, obj)
 				if res == graphql.Null {
 					atomic.AddUint32(&fs.Invalids, 1)
 				}

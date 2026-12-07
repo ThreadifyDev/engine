@@ -39,8 +39,6 @@ models:
     fields:
       viewerCanInvite:
         resolver: true
-      viewerCanWrite:
-        resolver: true
   EntityProfile:
     fields:
       computedMetrics:

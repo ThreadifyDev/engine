@@ -1895,11 +1895,6 @@ func (r *threadResolver) ViewerCanInvite(ctx context.Context, obj *domain.Thread
 	return r.viewerCanInvite(ctx, obj)
 }
 
-// ViewerCanWrite is the resolver for the viewerCanWrite field.
-func (r *threadResolver) ViewerCanWrite(ctx context.Context, obj *domain.Thread) (bool, error) {
-	return r.viewerCanWrite(ctx, obj)
-}
-
 // HashChainVerified is the resolver for the hashChainVerified field.
 func (r *threadResolver) HashChainVerified(ctx context.Context, obj *domain.Thread) (*bool, error) {
 	// Only compute when explicitly requested in GraphQL query (memoized when queried alongside hashChainStatus)
