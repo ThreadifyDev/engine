@@ -8,7 +8,7 @@ description: Give accurate Threadify CLI installation, sign-in, team, contract, 
 Use this skill when a user asks how to run `threadify` or wants terminal
 commands for managing a Threadify Engine. Call
 `get_developer_reference("cli", "commands")` to read the published public command
-guide. If the guide lacks a flag or detail, use `threadify help` as a
+guide. If the guide lacks a flag or detail, use `threadify help <command>` (or `threadify help all` for every flag) as a
 suggestion to the user instead of inventing a command. The published guide may
 differ from the installed CLI; ask for `threadify --version` if compatibility matters.
 

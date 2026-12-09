@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/threadify/engine/internal/domain"
@@ -76,23 +77,49 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 	args = append(args, recent)
 
 	out := &RulebookResults{Rules: []RulebookRuleCount{}, Recent: []RulebookRecentViolation{}}
-	query := fmt.Sprintf(`
+	query := buildVersionResultsQuery(checkedThreads, recentIdx)
+
+	var rulesRaw, recentRaw []byte
+	c := &out.Threads
+	if err := r.pool.QueryRow(ctx, query, args...).Scan(
+		&c.Total, &c.Violated, &c.Clean, &c.Running, &c.Failed, &rulesRaw, &recentRaw,
+	); err != nil {
+		return nil, fmt.Errorf("count rulebook results: %w", err)
+	}
+	if c.Violated == 0 {
+		return out, nil
+	}
+	if len(rulesRaw) > 0 {
+		if err := json.Unmarshal(rulesRaw, &out.Rules); err != nil {
+			return nil, fmt.Errorf("read rulebook violations by rule: %w", err)
+		}
+	}
+	if len(recentRaw) > 0 {
+		if err := json.Unmarshal(recentRaw, &out.Recent); err != nil {
+			return nil, fmt.Errorf("read recent rulebook violations: %w", err)
+		}
+	}
+	return out, nil
+}
+
+func buildVersionResultsQuery(checkedThreads string, recentIdx int) string {
+	return `
 		WITH checked AS MATERIALIZED (
-			`+checkedThreads+`
+			` + checkedThreads + `
 		),
 		viols AS MATERIALIZED (
 			SELECT n.notification_id,
 			       n.thread_id,
 			       COALESCE(c.label, '') AS thread_label,
 			       n.step_name,
-			       `+rulebookRuleName+` AS rule,
+			       ` + rulebookRuleName + ` AS rule,
 			       COALESCE(n.severity, '') AS severity,
-			       `+rulebookSeverityRank+` AS sev_rank,
+			       ` + rulebookSeverityRank + ` AS sev_rank,
 			       n.message,
 			       n.timestamp
 			  FROM thread_notifications n
 			  JOIN checked c ON c.id = n.thread_id
-			 WHERE `+rulebookViolationFilter+`
+			 WHERE ` + rulebookViolationFilter + `
 		),
 		flagged AS (
 			SELECT DISTINCT thread_id FROM viols
@@ -100,9 +127,9 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		counts AS (
 			SELECT count(*) AS total,
 			       count(*) FILTER (WHERE f.thread_id IS NOT NULL) AS violated,
-			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, `+domain.SQLThreadStatusActive+`) IN (`+domain.SQLThreadStatusTerminalList+`)) AS clean,
-			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, `+domain.SQLThreadStatusActive+`) NOT IN (`+domain.SQLThreadStatusTerminalList+`)) AS running,
-			       count(*) FILTER (WHERE c.status = `+domain.SQLThreadStatusFailed+`) AS failed
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, ` + domain.SQLThreadStatusActive + `) IN (` + domain.SQLThreadStatusTerminalList + `)) AS clean,
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, ` + domain.SQLThreadStatusActive + `) NOT IN (` + domain.SQLThreadStatusTerminalList + `)) AS running,
+			       count(*) FILTER (WHERE c.status = ` + domain.SQLThreadStatusFailed + `) AS failed
 			  FROM checked c
 			  LEFT JOIN flagged f ON f.thread_id = c.id
 		),
@@ -121,7 +148,7 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 			SELECT v.thread_id, v.thread_label, v.step_name, v.rule, v.severity, v.message, v.timestamp
 			  FROM viols v
 			 ORDER BY v.timestamp DESC, v.notification_id
-			 LIMIT $%d
+			 LIMIT $` + strconv.Itoa(recentIdx) + `
 		)
 		SELECT cnt.total,
 		       cnt.violated,
@@ -150,27 +177,5 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		           ))
 		           FROM recent_viols rv
 		       ), '[]'::jsonb)
-		  FROM counts cnt`, recentIdx)
-
-	var rulesRaw, recentRaw []byte
-	c := &out.Threads
-	if err := r.pool.QueryRow(ctx, query, args...).Scan(
-		&c.Total, &c.Violated, &c.Clean, &c.Running, &c.Failed, &rulesRaw, &recentRaw,
-	); err != nil {
-		return nil, fmt.Errorf("count rulebook results: %w", err)
-	}
-	if c.Violated == 0 {
-		return out, nil
-	}
-	if len(rulesRaw) > 0 {
-		if err := json.Unmarshal(rulesRaw, &out.Rules); err != nil {
-			return nil, fmt.Errorf("read rulebook violations by rule: %w", err)
-		}
-	}
-	if len(recentRaw) > 0 {
-		if err := json.Unmarshal(recentRaw, &out.Recent); err != nil {
-			return nil, fmt.Errorf("read recent rulebook violations: %w", err)
-		}
-	}
-	return out, nil
+		  FROM counts cnt`
 }

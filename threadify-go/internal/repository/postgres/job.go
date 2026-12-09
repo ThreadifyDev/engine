@@ -955,11 +955,11 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 				w.job_name, w.job_version, w.trigger_thread_id, w.target_thread_id,
 				w.trigger_type, w.trigger_event_id, w.trigger_payload_json, w.trigger_context_json,
 				w.causation_depth, w.status, w.attempt_count, w.error,
-				(w.next_attempt_at AT TIME ZONE 'UTC') AS next_attempt_at,
-				(w.lease_until AT TIME ZONE 'UTC') AS lease_until,
-				(w.started_at AT TIME ZONE 'UTC') AS started_at,
-				(w.completed_at AT TIME ZONE 'UTC') AS completed_at,
-				(w.created_at AT TIME ZONE 'UTC') AS created_at
+				w.next_attempt_at,
+				w.lease_until,
+				w.started_at,
+				w.completed_at,
+				w.created_at
 		)
 		SELECT
 			EXISTS (SELECT 1 FROM cur),
@@ -1110,7 +1110,7 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 		               'context_json', s.context_json,
 		               'refs_json', s.refs_json,
 		               'error', s.error,
-		               'created_at', (s.created_at AT TIME ZONE 'UTC')
+		               'created_at', s.created_at
 		           ) ORDER BY s.seq ASC)
 		           FROM job_run_steps s
 		           WHERE s.run_id = p.id::uuid

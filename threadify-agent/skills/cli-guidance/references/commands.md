@@ -35,7 +35,7 @@ threadify rule delete payments --yes                                    # Delete
 ```sh
 threadify job init refund_notify                      # Scaffold threadify/jobs/refund_notify.job.ts & install types
 threadify job pull [name] [--version N]               # Pull jobs into threadify/jobs/
-threadify job test threadify/jobs/refund_notify.job.ts [--payload JSON] [--mock-fused mocks.json]
+threadify job test threadify/jobs/refund_notify.job.ts [--input JSON] [--mock-fused mocks.json]
 threadify job diff threadify/jobs/refund_notify.job.ts [--against N]
 threadify job sync threadify/jobs/refund_notify.job.ts [--team <slug>] [--publish]
 threadify job publish refund_notify --version 1
@@ -90,6 +90,6 @@ threadify otel operations
 threadify otel status
 ```
 
-Use `threadify help` or the public command guide for flags beyond these.
+Use `threadify help <command>`, `threadify help all` or the public command guide for flags beyond these.
 The CLI emits resource JSON to stdout and errors to stderr. It does not record
 runtime step events directly; use a Threadify SDK or `threadify-otel` for those.

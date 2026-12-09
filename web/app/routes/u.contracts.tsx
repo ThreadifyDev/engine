@@ -126,7 +126,7 @@ export default function Contracts() {
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-200 text-ink ring-2 ring-inset ring-ink"><Layers3 className="h-4 w-4" /></span>
             <div>
-              <h2 className="text-sm font-semibold text-stone-900">Published rulebooks</h2>
+              <h2 className="text-sm font-semibold text-stone-900">Rulebooks</h2>
               <p className="text-xs text-stone-500">{total} {(debouncedSearch || teamFilter) ? (total === 1 ? 'matching rulebook' : 'matching rulebooks') : (total === 1 ? 'rulebook in this workspace' : 'rulebooks in this workspace')}</p>
             </div>
           </div>
@@ -175,6 +175,9 @@ export default function Contracts() {
             {contracts.map(contract => {
               const canManageRow = canAssignTeam || contract.sharing !== undefined;
               const isShared = contract.sharing === 'teams' || contract.sharing === 'engine' || !canManageRow;
+              const hasLive = Boolean(contract.liveVersion && contract.liveVersion > 0);
+              const latestVer = contract.latestVersion || 1;
+              const hasNewerDraft = hasLive && latestVer > (contract.liveVersion ?? 0);
               const hasDeprecatedImport = (contract.deprecatedImports?.length ?? 0) > 0;
               const hasUnsharedImport = (contract.unsharedImports?.length ?? 0) > 0;
               return (
@@ -184,6 +187,20 @@ export default function Contracts() {
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold text-stone-900">{contract.name}</span>
+                      {hasLive ? (
+                        <span className="rounded-md bg-emerald-200 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                          {hasNewerDraft ? `Live v${contract.liveVersion}` : 'Live'}
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-sun-light px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                          Draft
+                        </span>
+                      )}
+                      {hasNewerDraft && (
+                        <span className="rounded-md bg-sun-light px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                          v{latestVer} draft
+                        </span>
+                      )}
                       {contract.team && <TeamChip team={contract.team} compact />}
                       {isShared && (
                         <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/30">
@@ -206,10 +223,18 @@ export default function Contracts() {
                         </span>
                       )}
                     </span>
-                    <span className="mt-1 block truncate text-xs text-stone-500">{contract.description && contract.description !== contract.name ? contract.description : 'Published rulebook'}</span>
+                    <span className="mt-1 block truncate text-xs text-stone-500">
+                      {contract.description && contract.description !== contract.name
+                        ? contract.description
+                        : !hasLive
+                          ? 'Draft only — not live yet'
+                          : hasNewerDraft
+                            ? 'Live rulebook · newer draft waiting'
+                            : 'Live rulebook'}
+                    </span>
                   </span>
                   <span className="hidden text-xs text-stone-500 md:block">Created {displayDate(contract.createdAt)}</span>
-                  <span className="shrink-0 rounded-md border-2 border-ink bg-emerald-200 px-2 py-1 text-xs font-semibold text-ink">v{contract.latestVersion || 1}</span>
+                  <span className={`shrink-0 rounded-md border-2 border-ink px-2 py-1 text-xs font-semibold text-ink ${hasLive ? 'bg-emerald-200' : 'bg-sun-light'}`}>v{latestVer}</span>
                   <ArrowRight className="h-4 w-4 shrink-0 text-stone-400 transition-transform group-hover:translate-x-0.5 group-hover:text-stone-700" />
                 </Link>
                 {canDelete && contract.isOwner !== false && canManageRow && (

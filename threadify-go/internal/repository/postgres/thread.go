@@ -50,7 +50,7 @@ const threadBaseCols = `t.id, t.label, t.contract_id, t.contract_name, t.contrac
 // threadSelectCols is the canonical column list for full thread SELECT queries.
 const threadSelectCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
 	t.owner_id, t.company_id, t.status, t.error,
-	COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal,
+	COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 	t.created_at, t.updated_at, t.completed_at,
 	(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) as tags`
 

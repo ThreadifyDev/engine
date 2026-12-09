@@ -33,10 +33,11 @@ func testManagementCLI(t *testing.T, base, key, company string, pool *pgxpool.Po
 	dir := t.TempDir()
 	cliConfig := filepath.Join(dir, "cli.yaml")
 	environment := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "THREADIFY_CLI_CONFIG=" + cliConfig, "THREADIFY_API_KEY=" + key}
+	// Output is readable text by default; --json gives the full result for parsing.
 	run := func(input string, args ...string) (map[string]any, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, append([]string{"--api-url", base}, args...)...)
+		cmd := exec.CommandContext(ctx, binary, append(append([]string{"--api-url", base}, args...), "--json")...)
 		cmd.Env = environment
 		cmd.Stdin = strings.NewReader(input)
 		var stdout, stderr bytes.Buffer
