@@ -223,7 +223,7 @@ func (s *FusedService) IngestWebhookEvent(
 		}, nil
 	}
 
-	// Ensure ThreadService attaches team.ID in thread_teams and enforces team-scoped rulebooks/workflows.
+	// Ensure ThreadService attaches team.ID in thread_teams and enforces team-scoped rulebooks/jobs.
 	ingestCtx := context.WithValue(ctx, sharedauth.CtxCompanyID, team.CompanyID)
 	ingestCtx = context.WithValue(ingestCtx, sharedauth.CtxTeamID, team.ID)
 

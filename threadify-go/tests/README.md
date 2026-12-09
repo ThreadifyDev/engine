@@ -26,7 +26,7 @@ The directory must contain the instance's `config.yaml`, including a direct loca
 PostgreSQL connection URL and `server.host: 127.0.0.1`. This mode creates a separate
 test company, temporary service-account key, and test credit balance. It preserves
 test records for inspection, revokes the temporary key, and writes
-`workflow-verification.json`. The target instance remains running.
+`job-verification.json`. The target instance remains running.
 
 The tests in `e2e/` check:
 

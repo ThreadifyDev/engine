@@ -16,7 +16,7 @@ command arguments.
 ## Code rulebooks (`@threadify/rules`)
 
 ```sh
-threadify rule setup                                  # Download .threadify/rules.d.ts & rulebook-workflows.d.ts
+threadify rule setup                                  # Download .threadify/rules.d.ts & rulebook-jobs.d.ts
 threadify rule pull [name] [--version N]              # Pull rulebooks into threadify/rulebooks/
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on new-violations>0
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --fail-on deprecated-imports
@@ -30,17 +30,17 @@ threadify rule deprecate payments --message "Use payments-v2" --date 2027-01-31 
 threadify rule delete payments --yes                                    # Delete rulebook (blocked if active importers exist)
 ```
 
-## Hosted workflows (`@threadify/workflows`)
+## Hosted jobs (`@threadify/jobs`)
 
 ```sh
-threadify workflow init refund_notify                 # Scaffold threadify/workflows/refund_notify.workflow.ts & install types
-threadify workflow pull [name] [--version N]          # Pull workflows into threadify/workflows/
-threadify workflow test threadify/workflows/refund_notify.workflow.ts [--payload JSON] [--mock-fused mocks.json]
-threadify workflow diff threadify/workflows/refund_notify.workflow.ts [--against N]
-threadify workflow sync threadify/workflows/refund_notify.workflow.ts [--team <slug>] [--publish]
-threadify workflow publish refund_notify --version 1
-threadify workflow runs [name] [--thread-id ID] [--status STATUS]
-threadify workflow graph [--contract <name>] [--include-drafts]
+threadify job init refund_notify                      # Scaffold threadify/jobs/refund_notify.job.ts & install types
+threadify job pull [name] [--version N]               # Pull jobs into threadify/jobs/
+threadify job test threadify/jobs/refund_notify.job.ts [--payload JSON] [--mock-fused mocks.json]
+threadify job diff threadify/jobs/refund_notify.job.ts [--against N]
+threadify job sync threadify/jobs/refund_notify.job.ts [--team <slug>] [--publish]
+threadify job publish refund_notify --version 1
+threadify job runs [name] [--thread-id ID] [--status STATUS]
+threadify job graph [--contract <name>] [--include-drafts]
 ```
 
 ## Inbound webhooks (`@threadify/webhooks`)

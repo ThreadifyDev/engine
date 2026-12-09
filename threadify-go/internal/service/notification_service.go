@@ -41,8 +41,8 @@ type NotificationService struct {
 	notificationPool      *workerpool.Pool
 	timeoutMonitor        domain.TimeoutMonitor
 	threadCloser          func(ctx context.Context, threadID string, status domain.ThreadStatus, reason string, recordedAt time.Time) (bool, error)
-	workflowTrigger       func(ctx context.Context, event domain.WorkflowTriggerEvent)
-	workflowDispatcher    WorkflowDispatcher
+	jobTrigger            func(ctx context.Context, event domain.JobTriggerEvent)
+	jobDispatcher         JobDispatcher
 	stepCausation         sync.Map // stepID -> int
 	threadValMu           sync.Mutex
 	threadValQueues       map[string]*threadValidationQueue
@@ -118,36 +118,36 @@ func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threa
 	s.threadCloser = fn
 }
 
-// SetWorkflowTrigger registers the callback used to dispatch hosted workflows
-// invoked by rulebooks via ctx.triggerWorkflow(...).
-func (s *NotificationService) SetWorkflowTrigger(fn func(ctx context.Context, event domain.WorkflowTriggerEvent)) {
-	s.workflowTrigger = fn
+// SetJobTrigger registers the callback used to dispatch hosted jobs
+// invoked by rulebooks via ctx.triggerJob(...).
+func (s *NotificationService) SetJobTrigger(fn func(ctx context.Context, event domain.JobTriggerEvent)) {
+	s.jobTrigger = fn
 }
 
-// WorkflowDispatcher turns rule triggers into durable workflow runs. On the
+// JobDispatcher turns rule triggers into durable job runs. On the
 // step path, prepared runs are written in the same transaction as the ruling
 // and started after it commits.
-type WorkflowDispatcher interface {
-	PrepareRuns(ctx context.Context, events []domain.WorkflowTriggerEvent) []domain.WorkflowRun
-	KickRuns(runs []domain.WorkflowRun)
+type JobDispatcher interface {
+	PrepareRuns(ctx context.Context, events []domain.JobTriggerEvent) []domain.JobRun
+	KickRuns(runs []domain.JobRun)
 	ThreadCausationDepth(ctx context.Context, threadID string) int
 }
 
-// SetWorkflowDispatcher registers the durable workflow dispatcher.
-func (s *NotificationService) SetWorkflowDispatcher(d WorkflowDispatcher) {
-	s.workflowDispatcher = d
+// SetJobDispatcher registers the durable job dispatcher.
+func (s *NotificationService) SetJobDispatcher(d JobDispatcher) {
+	s.jobDispatcher = d
 }
 
 // threadCausationDepth is the causation depth for thread-level events (thread
-// end): one more than the deepest workflow run that wrote to the thread.
+// end): one more than the deepest job run that wrote to the thread.
 func (s *NotificationService) threadCausationDepth(ctx context.Context, threadID string) int {
-	if s == nil || s.workflowDispatcher == nil {
+	if s == nil || s.jobDispatcher == nil {
 		return 0
 	}
-	return s.workflowDispatcher.ThreadCausationDepth(ctx, threadID)
+	return s.jobDispatcher.ThreadCausationDepth(ctx, threadID)
 }
 
-// RecordStepCausation records the causation depth for a workflow-recorded step.
+// RecordStepCausation records the causation depth for a job-recorded step.
 func (s *NotificationService) RecordStepCausation(stepID string, depth int) {
 	if s == nil {
 		return
@@ -1355,9 +1355,9 @@ func highestViolationSeverity(violations []map[string]interface{}) string {
 	return highest
 }
 
-// ruleTriggerEvents turns a rule evaluation's ctx.triggerWorkflow(...) calls into
+// ruleTriggerEvents turns a rule evaluation's ctx.triggerJob(...) calls into
 // trigger events with deterministic IDs, so re-evaluating the same step never
-// dispatches a workflow twice.
+// dispatches a job twice.
 func ruleTriggerEvents(
 	thread *domain.Thread,
 	evalKey string,
@@ -1367,24 +1367,24 @@ func ruleTriggerEvents(
 	causationDepth int,
 	triggers []rulebook.TriggerAction,
 	at time.Time,
-) []domain.WorkflowTriggerEvent {
+) []domain.JobTriggerEvent {
 	if thread == nil || thread.CompanyID == "" || len(triggers) == 0 {
 		return nil
 	}
-	events := make([]domain.WorkflowTriggerEvent, 0, len(triggers))
+	events := make([]domain.JobTriggerEvent, 0, len(triggers))
 	for idx, tr := range triggers {
-		wfName := strings.TrimSpace(tr.Workflow)
+		wfName := strings.TrimSpace(tr.Job)
 		if wfName == "" {
 			continue
 		}
 		eventID := fmt.Sprintf("rule-trigger:%s:%s:%s:%s:%s:%d",
 			thread.ID, evalKey, tr.SourceRulebook, tr.Rule, wfName, idx,
 		)
-		events = append(events, domain.WorkflowTriggerEvent{
+		events = append(events, domain.JobTriggerEvent{
 			CompanyID:             thread.CompanyID,
 			ThreadID:              thread.ID,
 			ContractName:          thread.ContractName,
-			WorkflowName:          wfName,
+			JobName:               wfName,
 			TriggerType:           triggerType,
 			EventID:               eventID,
 			StepID:                stepID,
@@ -1401,8 +1401,8 @@ func ruleTriggerEvents(
 	return events
 }
 
-// dispatchRuleTriggers forwards explicit rulebook `ctx.triggerWorkflow(...)` actions
-// to the registered hosted workflow dispatcher.
+// dispatchRuleTriggers forwards explicit rulebook `ctx.triggerJob(...)` actions
+// to the registered hosted job dispatcher.
 func (s *NotificationService) dispatchRuleTriggers(
 	ctx context.Context,
 	thread *domain.Thread,
@@ -1414,17 +1414,17 @@ func (s *NotificationService) dispatchRuleTriggers(
 	triggers []rulebook.TriggerAction,
 	at time.Time,
 ) {
-	if s == nil || s.workflowTrigger == nil {
+	if s == nil || s.jobTrigger == nil {
 		return
 	}
 	for _, ev := range ruleTriggerEvents(thread, evalKey, triggerType, stepID, stepName, causationDepth, triggers, at) {
-		s.workflowTrigger(ctx, ev)
+		s.jobTrigger(ctx, ev)
 	}
 }
 
-// prepareStepWorkflowRuns prepares the runs a step's rule evaluation triggers,
+// prepareStepJobRuns prepares the runs a step's rule evaluation triggers,
 // to be inserted by the step-commit transaction.
-func (s *NotificationService) prepareStepWorkflowRuns(
+func (s *NotificationService) prepareStepJobRuns(
 	ctx context.Context,
 	thread *domain.Thread,
 	evalKey, stepID, stepName string,
@@ -1432,8 +1432,8 @@ func (s *NotificationService) prepareStepWorkflowRuns(
 	triggers []rulebook.TriggerAction,
 	threadClosing bool,
 	at time.Time,
-) []domain.WorkflowRun {
-	if s == nil || s.workflowDispatcher == nil || len(triggers) == 0 {
+) []domain.JobRun {
+	if s == nil || s.jobDispatcher == nil || len(triggers) == 0 {
 		return nil
 	}
 	events := ruleTriggerEvents(thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, causationDepth, triggers, at)
@@ -1445,7 +1445,7 @@ func (s *NotificationService) prepareStepWorkflowRuns(
 			events[i].TriggerThreadWritable = false
 		}
 	}
-	return s.workflowDispatcher.PrepareRuns(ctx, events)
+	return s.jobDispatcher.PrepareRuns(ctx, events)
 }
 
 func (s *NotificationService) causationDepthForStep(stepID string, req *domain.RecordEventCmd) int {

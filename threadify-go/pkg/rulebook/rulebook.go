@@ -56,7 +56,7 @@ const (
 	TriggerThreadStart Trigger = "thread_start" // the thread started; runs rules `on` "$thread.started"
 	TriggerThreadEnd   Trigger = "thread_end"   // the thread ended; runs rules `on` "$thread.completed", "$thread.cancelled" or "$thread.*" (Thread.Status says which)
 	TriggerAfter       Trigger = "after"        // a timer expired; runs `after` rules
-	TriggerWorkflow    Trigger = "workflow"     // a triggered workflow run finished; runs rules `on` "$workflow.completed", "$workflow.failed" or "$workflow.*"
+	TriggerJob         Trigger = "job"          // a triggered job run finished; runs rules `on` "$job.completed", "$job.failed" or "$job.*"
 )
 
 // Verdict outcomes.
@@ -140,7 +140,7 @@ type NextTargetSpec struct {
 type Rule struct {
 	Name        string           `json:"name"`
 	Description string           `json:"description"`
-	On          []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and workflow events ("$workflow.completed", "$workflow.failed", "$workflow.*")
+	On          []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and job events ("$job.completed", "$job.failed", "$job.*")
 	Before      []string         `json:"before"`
 	After       *AfterSpec       `json:"after,omitempty"`
 	Severity    string           `json:"severity"`
@@ -191,12 +191,12 @@ type Input struct {
 	Relations RelationResolver `json:"-"`
 	// PrivateKeys are context keys whose values checks may read but never report.
 	PrivateKeys []string `json:"-"`
-	// Workflow describes the finished run for TriggerWorkflow evaluations (ctx.workflow).
-	Workflow *WorkflowOutcome `json:"workflow,omitempty"`
+	// Job describes the finished run for TriggerJob evaluations (ctx.job).
+	Job *JobOutcome `json:"job,omitempty"`
 }
 
-// WorkflowOutcome is a finished hosted workflow run, exposed to rules as ctx.workflow.
-type WorkflowOutcome struct {
+// JobOutcome is a finished hosted job run, exposed to rules as ctx.job.
+type JobOutcome struct {
 	Name     string         `json:"name"`
 	RunID    string         `json:"runId"`
 	Version  int            `json:"version"`
@@ -217,9 +217,9 @@ type CloseThreadAction struct {
 	SourceVersion  int    `json:"sourceVersion,omitempty"`
 }
 
-// TriggerAction requests dispatching a hosted workflow asynchronously when a rule check finishes.
+// TriggerAction requests dispatching a hosted job asynchronously when a rule check finishes.
 type TriggerAction struct {
-	Workflow       string         `json:"workflow"`
+	Job            string         `json:"job"`
 	Input          map[string]any `json:"input,omitempty"`
 	Rule           string         `json:"rule,omitempty"`
 	SourceRulebook string         `json:"sourceRulebook,omitempty"`
@@ -249,7 +249,7 @@ type Result struct {
 	// CloseThread is set when any rule called ctx.closeThread(...) during
 	// TriggerStep or TriggerAfter evaluation (first rule wins).
 	CloseThread *CloseThreadAction
-	// Triggers lists all workflow dispatch actions emitted via ctx.triggerWorkflow(...).
+	// Triggers lists all job dispatch actions emitted via ctx.triggerJob(...).
 	Triggers []TriggerAction
 	// NextSteps lists all next-step expectations emitted via ctx.next(...) (or
 	// active STRICT expectations that caused a TriggerBefore denial).
@@ -481,9 +481,9 @@ func (rb *Rulebook) evaluateRules(ctx context.Context, in Input) (*Result, error
 			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
 		}
 	case TriggerThreadStart, TriggerThreadEnd, TriggerAfter:
-	case TriggerWorkflow:
-		if in.Workflow == nil {
-			return nil, fmt.Errorf("rulebook: %s evaluation needs a workflow outcome", in.Trigger)
+	case TriggerJob:
+		if in.Job == nil {
+			return nil, fmt.Errorf("rulebook: %s evaluation needs a job outcome", in.Trigger)
 		}
 	default:
 		return nil, fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)

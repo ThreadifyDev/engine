@@ -14,82 +14,32 @@ type ComparisonFlowEdge struct {
 	Kind     string  `json:"kind"`
 	Label    *string `json:"label,omitempty"`
 	Status   string  `json:"status"`
-	Expected bool    `json:"expected"`
-	Actual   bool    `json:"actual"`
 	Animated bool    `json:"animated"`
 }
 
 type ComparisonFlowNode struct {
-	ID              string       `json:"id"`
-	Kind            string       `json:"kind"`
-	Label           string       `json:"label"`
-	Subtitle        *string      `json:"subtitle,omitempty"`
-	Status          string       `json:"status"`
-	Expected        bool         `json:"expected"`
-	Actual          bool         `json:"actual"`
-	Rulebook        *string      `json:"rulebook,omitempty"`
-	RulebookVersion *int         `json:"rulebookVersion,omitempty"`
-	Severity        *string      `json:"severity,omitempty"`
-	StepName        *string      `json:"stepName,omitempty"`
-	IdempotencyKey  *string      `json:"idempotencyKey,omitempty"`
-	StepStatus      *string      `json:"stepStatus,omitempty"`
-	ActorService    *string      `json:"actorService,omitempty"`
-	RetryCount      int          `json:"retryCount"`
-	StartedAt       *string      `json:"startedAt,omitempty"`
-	FinishedAt      *string      `json:"finishedAt,omitempty"`
-	ViolationCount  int          `json:"violationCount"`
-	DenialCount     int          `json:"denialCount"`
-	RunCount        int          `json:"runCount"`
-	TimerDeadlineAt *string      `json:"timerDeadlineAt,omitempty"`
-	TimerWait       *string      `json:"timerWait,omitempty"`
-	NextMode        *string      `json:"nextMode,omitempty"`
-	NextReason      *string      `json:"nextReason,omitempty"`
-	Metadata        scalars.JSON `json:"metadata,omitempty"`
+	ID       string       `json:"id"`
+	Kind     string       `json:"kind"`
+	Label    string       `json:"label"`
+	Subtitle *string      `json:"subtitle,omitempty"`
+	Status   string       `json:"status"`
+	Expected bool         `json:"expected"`
+	Actual   bool         `json:"actual"`
+	Metadata scalars.JSON `json:"metadata,omitempty"`
 }
 
 type ComparisonRulebookInfo struct {
-	Name        string               `json:"name"`
-	Version     int                  `json:"version"`
-	IsRoot      bool                 `json:"isRoot"`
-	MaxDuration *string              `json:"maxDuration,omitempty"`
-	StepScope   *ComparisonStepScope `json:"stepScope,omitempty"`
-	RuleCount   int                  `json:"ruleCount"`
-}
-
-type ComparisonStepScope struct {
-	AllowMode string   `json:"allowMode"`
-	Allow     []string `json:"allow"`
-	Ignore    []string `json:"ignore"`
-	OnUnknown *string  `json:"onUnknown,omitempty"`
-}
-
-type ComparisonSummary struct {
-	ExpectedSteps         int `json:"expectedSteps"`
-	MatchedSteps          int `json:"matchedSteps"`
-	UnreachedSteps        int `json:"unreachedSteps"`
-	UnexpectedSteps       int `json:"unexpectedSteps"`
-	ViolatedSteps         int `json:"violatedSteps"`
-	FailedSteps           int `json:"failedSteps"`
-	RulesTotal            int `json:"rulesTotal"`
-	RulesPassed           int `json:"rulesPassed"`
-	RulesViolated         int `json:"rulesViolated"`
-	RulesDenied           int `json:"rulesDenied"`
-	RulesNotTriggered     int `json:"rulesNotTriggered"`
-	WorkflowsExpected     int `json:"workflowsExpected"`
-	WorkflowsTriggered    int `json:"workflowsTriggered"`
-	WorkflowsCompleted    int `json:"workflowsCompleted"`
-	WorkflowsFailed       int `json:"workflowsFailed"`
-	WorkflowsNotTriggered int `json:"workflowsNotTriggered"`
-	DenialsCount          int `json:"denialsCount"`
-	OmittedCount          int `json:"omittedCount"`
-	PendingNextCount      int `json:"pendingNextCount"`
-	PendingTimersCount    int `json:"pendingTimersCount"`
+	Name        string       `json:"name"`
+	Version     int          `json:"version"`
+	IsRoot      bool         `json:"isRoot"`
+	MaxDuration *string      `json:"maxDuration,omitempty"`
+	StepScope   scalars.JSON `json:"stepScope,omitempty"`
+	RuleCount   int          `json:"ruleCount"`
 }
 
 type ComparisonTimer struct {
 	Rule        string  `json:"rule"`
 	Rulebook    string  `json:"rulebook"`
-	Severity    string  `json:"severity"`
 	Wait        string  `json:"wait"`
 	TriggerStep *string `json:"triggerStep,omitempty"`
 	DeadlineAt  *string `json:"deadlineAt,omitempty"`
@@ -182,7 +132,7 @@ type FlowGraphNode struct {
 type FlowGraphSummary struct {
 	Rulebooks int `json:"rulebooks"`
 	Rules     int `json:"rules"`
-	Workflows int `json:"workflows"`
+	Jobs      int `json:"jobs"`
 	Inputs    int `json:"inputs"`
 	Steps     int `json:"steps"`
 }
@@ -192,6 +142,93 @@ type FlowGraphWarning struct {
 	Severity string   `json:"severity"`
 	Message  string   `json:"message"`
 	Nodes    []string `json:"nodes"`
+}
+
+type JobDef struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   *string  `json:"description,omitempty"`
+	LatestVersion int      `json:"latestVersion"`
+	LiveVersion   *int     `json:"liveVersion,omitempty"`
+	Team          *TeamRef `json:"team,omitempty"`
+	CreatedBy     string   `json:"createdBy"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+}
+
+type JobDefVersion struct {
+	ID            string   `json:"id"`
+	JobID         string   `json:"jobId"`
+	Name          string   `json:"name"`
+	Version       int      `json:"version"`
+	Status        string   `json:"status"`
+	Origin        *string  `json:"origin,omitempty"`
+	GitCommit     *string  `json:"gitCommit,omitempty"`
+	Source        string   `json:"source"`
+	Compiled      string   `json:"compiled"`
+	ContentHash   string   `json:"contentHash"`
+	DeclaredSteps []string `json:"declaredSteps"`
+	CreatedBy     string   `json:"createdBy"`
+	PublishedAt   *string  `json:"publishedAt,omitempty"`
+	PublishedBy   *string  `json:"publishedBy,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
+}
+
+type JobFlowGraph struct {
+	Contract      *string             `json:"contract,omitempty"`
+	IncludeDrafts bool                `json:"includeDrafts"`
+	Nodes         []*FlowGraphNode    `json:"nodes"`
+	Edges         []*FlowGraphEdge    `json:"edges"`
+	Warnings      []*FlowGraphWarning `json:"warnings"`
+	Summary       *FlowGraphSummary   `json:"summary"`
+}
+
+type JobList struct {
+	Items      []*JobDef `json:"items"`
+	TotalCount int       `json:"totalCount"`
+}
+
+type JobRunInfo struct {
+	ID              string            `json:"id"`
+	JobID           string            `json:"jobId"`
+	JobName         string            `json:"jobName"`
+	JobVersion      int               `json:"jobVersion"`
+	TriggerThreadID string            `json:"triggerThreadId"`
+	TargetThreadID  *string           `json:"targetThreadId,omitempty"`
+	TriggerType     string            `json:"triggerType"`
+	TriggerEventID  string            `json:"triggerEventId"`
+	TriggerPayload  scalars.JSON      `json:"triggerPayload,omitempty"`
+	CausationDepth  int               `json:"causationDepth"`
+	Status          string            `json:"status"`
+	AttemptCount    int               `json:"attemptCount"`
+	Error           *string           `json:"error,omitempty"`
+	StartedAt       *string           `json:"startedAt,omitempty"`
+	CompletedAt     *string           `json:"completedAt,omitempty"`
+	CreatedAt       string            `json:"createdAt"`
+	Steps           []*JobRunStepInfo `json:"steps"`
+}
+
+type JobRunStepInfo struct {
+	RunID          string       `json:"runId"`
+	Seq            int          `json:"seq"`
+	StepName       string       `json:"stepName"`
+	IdempotencyKey string       `json:"idempotencyKey"`
+	Status         string       `json:"status"`
+	Output         scalars.JSON `json:"output,omitempty"`
+	Context        scalars.JSON `json:"context,omitempty"`
+	Refs           scalars.JSON `json:"refs,omitempty"`
+	Error          *string      `json:"error,omitempty"`
+	CreatedAt      string       `json:"createdAt"`
+}
+
+type JobWithVersion struct {
+	Job     *JobDef        `json:"job"`
+	Version *JobDefVersion `json:"version"`
+}
+
+type JobsSdk struct {
+	Etag  string `json:"etag"`
+	Types string `json:"types"`
 }
 
 type Mutation struct {
@@ -659,99 +696,11 @@ type ThreadComparisonFlow struct {
 	ContractVersion *int                      `json:"contractVersion,omitempty"`
 	HasRulebook     bool                      `json:"hasRulebook"`
 	Rulebooks       []*ComparisonRulebookInfo `json:"rulebooks"`
-	Summary         *ComparisonSummary        `json:"summary"`
 	Nodes           []*ComparisonFlowNode     `json:"nodes"`
 	Edges           []*ComparisonFlowEdge     `json:"edges"`
 	Denials         []*StepDenial             `json:"denials"`
 	OmittedSteps    scalars.JSON              `json:"omittedSteps,omitempty"`
 	NextSteps       []*NextStepExpectation    `json:"nextSteps"`
 	Timers          []*ComparisonTimer        `json:"timers"`
-	WorkflowRuns    []*WorkflowRunInfo        `json:"workflowRuns"`
-}
-
-type WorkflowDef struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Description   *string  `json:"description,omitempty"`
-	LatestVersion int      `json:"latestVersion"`
-	LiveVersion   *int     `json:"liveVersion,omitempty"`
-	Team          *TeamRef `json:"team,omitempty"`
-	CreatedBy     string   `json:"createdBy"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
-}
-
-type WorkflowDefVersion struct {
-	ID            string   `json:"id"`
-	WorkflowID    string   `json:"workflowId"`
-	Name          string   `json:"name"`
-	Version       int      `json:"version"`
-	Status        string   `json:"status"`
-	Origin        *string  `json:"origin,omitempty"`
-	GitCommit     *string  `json:"gitCommit,omitempty"`
-	Source        string   `json:"source"`
-	Compiled      string   `json:"compiled"`
-	ContentHash   string   `json:"contentHash"`
-	DeclaredSteps []string `json:"declaredSteps"`
-	CreatedBy     string   `json:"createdBy"`
-	PublishedAt   *string  `json:"publishedAt,omitempty"`
-	PublishedBy   *string  `json:"publishedBy,omitempty"`
-	CreatedAt     string   `json:"createdAt"`
-}
-
-type WorkflowFlowGraph struct {
-	Contract      *string             `json:"contract,omitempty"`
-	IncludeDrafts bool                `json:"includeDrafts"`
-	Nodes         []*FlowGraphNode    `json:"nodes"`
-	Edges         []*FlowGraphEdge    `json:"edges"`
-	Warnings      []*FlowGraphWarning `json:"warnings"`
-	Summary       *FlowGraphSummary   `json:"summary"`
-}
-
-type WorkflowList struct {
-	Items      []*WorkflowDef `json:"items"`
-	TotalCount int            `json:"totalCount"`
-}
-
-type WorkflowRunInfo struct {
-	ID              string                 `json:"id"`
-	WorkflowID      string                 `json:"workflowId"`
-	WorkflowName    string                 `json:"workflowName"`
-	WorkflowVersion int                    `json:"workflowVersion"`
-	TriggerThreadID string                 `json:"triggerThreadId"`
-	TargetThreadID  *string                `json:"targetThreadId,omitempty"`
-	TriggerType     string                 `json:"triggerType"`
-	TriggerEventID  string                 `json:"triggerEventId"`
-	TriggerPayload  scalars.JSON           `json:"triggerPayload,omitempty"`
-	CausationDepth  int                    `json:"causationDepth"`
-	Status          string                 `json:"status"`
-	AttemptCount    int                    `json:"attemptCount"`
-	Error           *string                `json:"error,omitempty"`
-	StartedAt       *string                `json:"startedAt,omitempty"`
-	CompletedAt     *string                `json:"completedAt,omitempty"`
-	CreatedAt       string                 `json:"createdAt"`
-	Steps           []*WorkflowRunStepInfo `json:"steps"`
-}
-
-type WorkflowRunStepInfo struct {
-	RunID          string       `json:"runId"`
-	Seq            int          `json:"seq"`
-	StepName       string       `json:"stepName"`
-	IdempotencyKey string       `json:"idempotencyKey"`
-	Status         string       `json:"status"`
-	Output         scalars.JSON `json:"output,omitempty"`
-	Context        scalars.JSON `json:"context,omitempty"`
-	Refs           scalars.JSON `json:"refs,omitempty"`
-	Error          *string      `json:"error,omitempty"`
-	CreatedAt      string       `json:"createdAt"`
-}
-
-type WorkflowWithVersion struct {
-	Workflow *WorkflowDef        `json:"workflow"`
-	Version  *WorkflowDefVersion `json:"version"`
-}
-
-type WorkflowsSdk struct {
-	Etag  string `json:"etag"`
-	Types string `json:"types"`
+	JobRuns         []*JobRunInfo             `json:"jobRuns"`
 }

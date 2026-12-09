@@ -824,18 +824,18 @@ func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *ruleboo
 	})
 }
 
-// EvaluateWorkflowEvent runs rules `on` "$workflow.completed", "$workflow.failed"
-// or "$workflow.*" for a finished workflow run triggered on thread.
-func (s *CodeRulebookService) EvaluateWorkflowEvent(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, outcome rulebook.WorkflowOutcome) (*rulebook.Result, error) {
+// EvaluateJobEvent runs rules `on` "$job.completed", "$job.failed"
+// or "$job.*" for a finished job run triggered on thread.
+func (s *CodeRulebookService) EvaluateJobEvent(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, outcome rulebook.JobOutcome) (*rulebook.Result, error) {
 	history, err := s.steps.List(ctx, thread.ID)
 	if err != nil {
 		return nil, err
 	}
 	return rb.Evaluate(ctx, rulebook.Input{
-		Trigger:   rulebook.TriggerWorkflow,
+		Trigger:   rulebook.TriggerJob,
 		Thread:    s.buildRuleThread(ctx, thread, history),
 		Relations: s.relationResolverFor(thread),
-		Workflow:  &outcome,
+		Job:       &outcome,
 	})
 }
 

@@ -1726,18 +1726,18 @@ func (s *ThreadService) GetCodeRulebooks() *CodeRulebookService {
 	return s.codeRulebooks
 }
 
-// SetWorkflowTrigger wires workflow event dispatch onto the thread notification service.
-func (s *ThreadService) SetWorkflowTrigger(fn func(ctx context.Context, event domain.WorkflowTriggerEvent)) {
+// SetJobTrigger wires job event dispatch onto the thread notification service.
+func (s *ThreadService) SetJobTrigger(fn func(ctx context.Context, event domain.JobTriggerEvent)) {
 	if s != nil && s.notificationService != nil {
-		s.notificationService.SetWorkflowTrigger(fn)
+		s.notificationService.SetJobTrigger(fn)
 	}
 }
 
-// SetWorkflowDispatcher wires durable workflow dispatch (runs committed with
+// SetJobDispatcher wires durable job dispatch (runs committed with
 // the step's ruling) onto the thread notification service.
-func (s *ThreadService) SetWorkflowDispatcher(d WorkflowDispatcher) {
+func (s *ThreadService) SetJobDispatcher(d JobDispatcher) {
 	if s != nil && s.notificationService != nil {
-		s.notificationService.SetWorkflowDispatcher(d)
+		s.notificationService.SetJobDispatcher(d)
 	}
 }
 

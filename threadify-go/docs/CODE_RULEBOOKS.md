@@ -162,7 +162,7 @@ Rulebooks have a `sharing` visibility setting: `private` (default), `teams`
 company; admin-only). Sharing is for **imports only** — recipient teams can read
 the shared rulebook (code, versions, explanation) and run `rule test`, but
 sharing never grants thread access and never changes who acts. If a shared rule
-calls `ctx.triggerWorkflow` for an owning-team workflow, that trigger is skipped
+calls `ctx.triggerJob` for an owning-team job, that trigger is skipped
 on an importer's thread because the owning team isn't on the thread.
 
 - **Edge-by-edge sharing check:** Every import edge (including transitive ones)
@@ -251,7 +251,7 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
 - `internal/service/rulebook_sharing_test.go`: sharing matrix, admin no-bypass,
   transitive edges, unsharing and cache invalidation, running-thread completion,
   shared reads vs writes, delete guards, ingestion refusal, deprecation, and
-  workflow trigger skipping on importer threads.
+  job trigger skipping on importer threads.
 - `internal/handlers/rulebooks_test.go` and
   `internal/repository/postgres/rulebook_sharing_pg_test.go`: REST/GraphQL
   sharing & deprecation endpoints, `RulebookReadClause` vs `ContractClause`,

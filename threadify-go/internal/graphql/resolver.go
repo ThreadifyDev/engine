@@ -51,7 +51,7 @@ type Resolver struct {
 	planService           domain.PlanService
 	rulebooks             *service.RulebookAPIService // Code rulebook views (results, generation)
 	profileCode           *service.ProfileCodeService // Code entity profiles (reads, backtest)
-	workflows             *service.WorkflowService    // Hosted workflows (reads, runs, flow graph)
+	jobs                  *service.JobService         // Hosted jobs (reads, runs, flow graph)
 	settings              SettingsReads               // Settings and account queries
 	rbac                  domain.RBACLoader
 	logger                *zap.Logger
@@ -64,8 +64,8 @@ func (r *Resolver) SetProfileCode(svc *service.ProfileCodeService, rbacLoader do
 	}
 }
 
-func (r *Resolver) SetWorkflows(svc *service.WorkflowService, rbacLoader domain.RBACLoader) {
-	r.workflows = svc
+func (r *Resolver) SetJobs(svc *service.JobService, rbacLoader domain.RBACLoader) {
+	r.jobs = svc
 	if rbacLoader != nil {
 		r.rbac = rbacLoader
 	}

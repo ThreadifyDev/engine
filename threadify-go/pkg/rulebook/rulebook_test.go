@@ -977,7 +977,7 @@ func TestRulebookMaxDurationAndCloseThread(t *testing.T) {
 	})
 }
 
-func TestRulebookTriggerWorkflows(t *testing.T) {
+func TestRulebookTriggerJobs(t *testing.T) {
 	t.Run("happy path, violation+close, after, thread_end, before error, and static extraction", func(t *testing.T) {
 		code := `
 			const { rulebook, buildRule } = require("@threadify/rules");
@@ -985,34 +985,34 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 				buildRule("notify_on_paid", {
 					on: "order_paid",
 					check(ctx) {
-						ctx.triggerWorkflow("send_receipt", { orderId: ctx.step.context.orderId, secretToken: ctx.step.context.apiKey });
-						ctx.triggerWorkflow("analytics_sync");
+						ctx.triggerJob("send_receipt", { orderId: ctx.step.context.orderId, secretToken: ctx.step.context.apiKey });
+						ctx.triggerJob("analytics_sync");
 					},
 				}),
 				buildRule("escalate_fraud", {
 					on: "fraud_check",
-					check({ violate, triggerWorkflow, closeThread }) {
+					check({ violate, triggerJob, closeThread }) {
 						violate("Fraud detected");
-						triggerWorkflow("freeze_account", { severity: "high" });
+						triggerJob("freeze_account", { severity: "high" });
 						closeThread("Fraud block", { status: "cancelled" });
 					},
 				}),
 				buildRule("sla_breach_wf", {
 					after: "5m",
 					check(ctx) {
-						ctx.triggerWorkflow("page_oncall", { threadId: ctx.thread.id });
+						ctx.triggerJob("page_oncall", { threadId: ctx.thread.id });
 					},
 				}),
 				buildRule("cleanup_on_end", {
 					on: "$thread.*",
 					check(ctx) {
-						ctx.triggerWorkflow("archive_thread", { status: ctx.thread.status });
+						ctx.triggerJob("archive_thread", { status: ctx.thread.status });
 					},
 				}),
 				buildRule("no_trigger_in_before", {
 					before: "guarded_step",
 					check(ctx) {
-						ctx.triggerWorkflow("should_fail");
+						ctx.triggerJob("should_fail");
 					},
 				}),
 			]);
@@ -1054,17 +1054,17 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 		if len(res.Triggers) != 2 {
 			t.Fatalf("expected 2 triggers, got %+v", res.Triggers)
 		}
-		if res.Triggers[0].Workflow != "send_receipt" || res.Triggers[0].Input["orderId"] != "ord-1" || res.Triggers[0].Rule != "notify_on_paid" {
+		if res.Triggers[0].Job != "send_receipt" || res.Triggers[0].Input["orderId"] != "ord-1" || res.Triggers[0].Rule != "notify_on_paid" {
 			t.Fatalf("unexpected first trigger: %+v", res.Triggers[0])
 		}
-		// Raw Result.Triggers preserves actual value for workflow input, while Verdict.Triggers is scrubbed.
+		// Raw Result.Triggers preserves actual value for job input, while Verdict.Triggers is scrubbed.
 		if res.Triggers[0].Input["secretToken"] != "tok-super-secret" {
 			t.Fatalf("expected unscrubbed Result.Triggers input for runtime execution, got %+v", res.Triggers[0].Input)
 		}
 		if len(res.Verdicts[0].Triggers) != 2 || res.Verdicts[0].Triggers[0].Input["secretToken"] != "[private]" {
 			t.Fatalf("expected scrubbed Verdict.Triggers input, got %+v", res.Verdicts[0].Triggers)
 		}
-		if res.Triggers[1].Workflow != "analytics_sync" || len(res.Triggers[1].Input) != 0 {
+		if res.Triggers[1].Job != "analytics_sync" || len(res.Triggers[1].Input) != 0 {
 			t.Fatalf("unexpected second trigger: %+v", res.Triggers[1])
 		}
 
@@ -1080,7 +1080,7 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 		if res.CloseThread == nil || res.CloseThread.Status != "cancelled" {
 			t.Fatalf("expected closeThread cancelled, got %+v", res.CloseThread)
 		}
-		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "freeze_account" || res.Triggers[0].Input["severity"] != "high" {
+		if len(res.Triggers) != 1 || res.Triggers[0].Job != "freeze_account" || res.Triggers[0].Input["severity"] != "high" {
 			t.Fatalf("unexpected fraud triggers: %+v", res.Triggers)
 		}
 
@@ -1091,7 +1091,7 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 		if err != nil {
 			t.Fatalf("eval after failed: %v", err)
 		}
-		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "page_oncall" || res.Triggers[0].Input["threadId"] != "th-sla-1" {
+		if len(res.Triggers) != 1 || res.Triggers[0].Job != "page_oncall" || res.Triggers[0].Input["threadId"] != "th-sla-1" {
 			t.Fatalf("unexpected after triggers: %+v", res.Triggers)
 		}
 
@@ -1101,7 +1101,7 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 		if err != nil {
 			t.Fatalf("eval thread_end failed: %v", err)
 		}
-		if len(res.Triggers) != 1 || res.Triggers[0].Workflow != "archive_thread" || res.Triggers[0].Input["status"] != "completed" {
+		if len(res.Triggers) != 1 || res.Triggers[0].Job != "archive_thread" || res.Triggers[0].Input["status"] != "completed" {
 			t.Fatalf("unexpected thread_end triggers: %+v", res.Triggers)
 		}
 
@@ -1119,21 +1119,21 @@ func TestRulebookTriggerWorkflows(t *testing.T) {
 		}
 	})
 
-	t.Run("validates workflow name, plain object input, max triggers, and bundle tagging", func(t *testing.T) {
+	t.Run("validates job name, plain object input, max triggers, and bundle tagging", func(t *testing.T) {
 		code := `
 			const { rulebook, buildRule } = require("@threadify/rules");
 			module.exports = rulebook("validation", [
-				buildRule("empty_wf", { on: "s1", check(ctx) { ctx.triggerWorkflow("   "); } }),
-				buildRule("bad_input", { on: "s2", check(ctx) { ctx.triggerWorkflow("wf", ["not-object"]); } }),
+				buildRule("empty_wf", { on: "s1", check(ctx) { ctx.triggerJob("   "); } }),
+				buildRule("bad_input", { on: "s2", check(ctx) { ctx.triggerJob("wf", ["not-object"]); } }),
 				buildRule("too_many", {
 					on: "s3",
 					check(ctx) {
 						for (let i = 0; i < 17; i++) {
-							ctx.triggerWorkflow("wf_" + i);
+							ctx.triggerJob("wf_" + i);
 						}
 					},
 				}),
-				buildRule("good", { on: "s4", check(ctx) { ctx.triggerWorkflow("wf_ok", { a: 1 }); } }),
+				buildRule("good", { on: "s4", check(ctx) { ctx.triggerJob("wf_ok", { a: 1 }); } }),
 			]);
 		`
 		rb, err := Compile(code, DefaultLimits)
@@ -1185,7 +1185,7 @@ module.exports = rulebook("pool_check", [
         function deep(n) { return deep(n + 1) + 1; }
         deep(0);
       }
-      ctx.triggerWorkflow("wf_pool", { worker: ctx.step.context.worker });
+      ctx.triggerJob("wf_pool", { worker: ctx.step.context.worker });
     }
   })
 ]);`

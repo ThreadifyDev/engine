@@ -24,10 +24,10 @@ Engine-side compatibility checks accept a separately built client:
 # From threadify-go/tests:
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
 THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
-  go test ./e2e -run '^TestStandaloneWorkflows$/^management_cli$' -v -count=1
+  go test ./e2e -run '^TestStandaloneJobs$/^management_cli$' -v -count=1
 ```
 
-The CLI workflow can perform this compatibility test when Engine integration is
+The CLI job can perform this compatibility test when Engine integration is
 enabled with its private module deploy key. Interactive login also requires the
 updated external UI and the Engine's configured `server.browser_origin`.
 

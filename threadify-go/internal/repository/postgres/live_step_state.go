@@ -171,10 +171,10 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			  AND thread_step_grants.decision = 'allowed'
 		),
 		wf AS (
-			INSERT INTO workflow_runs (`+WorkflowRunInsertColumns+`)
-			SELECT rs.* FROM (`+WorkflowRunRecordsetSQL("$18::jsonb")+`) rs
+			INSERT INTO job_runs (`+JobRunInsertColumns+`)
+			SELECT rs.* FROM (`+JobRunRecordsetSQL("$18::jsonb")+`) rs
 			WHERE EXISTS (SELECT 1 FROM t WHERE t.status = `+domain.SQLThreadStatusActive+`)
-			ON CONFLICT (company_id, workflow_name, trigger_event_id) DO NOTHING
+			ON CONFLICT (company_id, job_name, trigger_event_id) DO NOTHING
 		)
 		SELECT t.status,
 		       COALESCE((SELECT retry_count FROM ins), 0),
@@ -188,7 +188,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
 		stepJSON, waitResult.InvocationID, waitResult.Decision, waitJSON, pendingState,
-		clearBarrier, waitChangesChannel, notifyPayload, workflowRunsParam(params.WorkflowRunsJSON),
+		clearBarrier, waitChangesChannel, notifyPayload, jobRunsParam(params.JobRunsJSON),
 	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder, &newStateVer, &stepSeq, new(interface{}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
@@ -574,9 +574,9 @@ func indexColon(s string) int {
 	return -1
 }
 
-// workflowRunsParam passes queued workflow runs to the step-commit CTE as a
+// jobRunsParam passes queued job runs to the step-commit CTE as a
 // jsonb array, or NULL (no rows) when the rule evaluation triggered nothing.
-func workflowRunsParam(raw []byte) *string {
+func jobRunsParam(raw []byte) *string {
 	if len(raw) == 0 {
 		return nil
 	}

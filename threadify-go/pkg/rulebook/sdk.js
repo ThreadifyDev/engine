@@ -44,10 +44,10 @@
   // with a "$", so they can't be mistaken for step names: names starting with "$"
   // in `on` are always events, never steps.
   var THREAD_EVENTS = ["$thread.started", "$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
-  // Hosted workflow outcomes: a run triggered by ctx.triggerWorkflow(...) on this
+  // Hosted job outcomes: a run triggered by ctx.triggerJob(...) on this
   // thread finished for good (completed, or failed after its last retry).
-  var WORKFLOW_EVENTS = ["$workflow.completed", "$workflow.failed", "$workflow.*"];
-  var ON_EVENTS = THREAD_EVENTS.concat(WORKFLOW_EVENTS);
+  var JOB_EVENTS = ["$job.completed", "$job.failed", "$job.*"];
+  var ON_EVENTS = THREAD_EVENTS.concat(JOB_EVENTS);
   var CLOSE_STATUSES = ["closed", "completed", "cancelled"];
   var MAX_TRIGGERS_PER_RULE = 16;
 
@@ -179,7 +179,7 @@
     var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
       return lit || " ";
     });
-    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerWorkflow\s*\(\s*["']([^"']+)["']/g;
+    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerJob\s*\(\s*["']([^"']+)["']/g;
     var out = [];
     var seen = {};
     var m;
@@ -562,9 +562,9 @@
       return rule.on.indexOf("$thread.*") >= 0 ||
         (trigger.status !== "" && rule.on.indexOf("$thread." + trigger.status) >= 0);
     }
-    if (trigger.kind === "workflow") {
-      return rule.on.indexOf("$workflow.*") >= 0 ||
-        (trigger.workflowStatus !== "" && rule.on.indexOf("$workflow." + trigger.workflowStatus) >= 0);
+    if (trigger.kind === "job") {
+      return rule.on.indexOf("$job.*") >= 0 ||
+        (trigger.jobStatus !== "" && rule.on.indexOf("$job." + trigger.jobStatus) >= 0);
     }
     if (trigger.kind === "after") {
       if (!rule.after) return false;
@@ -610,7 +610,7 @@
       kind: input.trigger,
       step: input.step ? input.step.name : "",
       status: input.thread && input.thread.status ? String(input.thread.status) : "",
-      workflowStatus: input.workflow && input.workflow.status ? String(input.workflow.status) : "",
+      jobStatus: input.job && input.job.status ? String(input.job.status) : "",
       ruleName: input.ruleName || ""
     };
     current = {
@@ -618,7 +618,7 @@
       kind: input.trigger,
       step: input.step ? deepFreeze(input.step) : null,
       deadlineAt: input.deadlineAt || null,
-      workflow: input.workflow ? deepFreeze(input.workflow) : null,
+      job: input.job ? deepFreeze(input.job) : null,
       thread: threadView(input.thread || {})
     };
     var indexes = [];
@@ -636,7 +636,7 @@
       step: current.step,
       trigger: current.kind,
       deadlineAt: current.deadlineAt,
-      workflow: current.workflow,
+      job: current.job,
       violate: function (text, options) {
         if (verdict.outcome !== "passed") return;
         verdict.outcome = "violated";
@@ -712,24 +712,24 @@
         var reasonText = reason === undefined || reason === null ? "" : message(reason);
         verdict.closeThread = { status: closeStatus, reason: reasonText };
       },
-      triggerWorkflow: function (workflowName, input) {
+      triggerJob: function (jobName, input) {
         if (isBefore) {
-          throw new Error("triggerWorkflow() cannot be called in a before rule.");
+          throw new Error("triggerJob() cannot be called in a before rule.");
         }
-        if (typeof workflowName !== "string" || !workflowName.trim()) {
-          throw new TypeError("triggerWorkflow(workflow, input?) requires a non-empty workflow name");
+        if (typeof jobName !== "string" || !jobName.trim()) {
+          throw new TypeError("triggerJob(job, input?) requires a non-empty job name");
         }
         if (verdictTriggers.length >= MAX_TRIGGERS_PER_RULE) {
-          throw new Error('Rule "' + rule.name + '" exceeded maximum of ' + MAX_TRIGGERS_PER_RULE + ' triggerWorkflow() calls');
+          throw new Error('Rule "' + rule.name + '" exceeded maximum of ' + MAX_TRIGGERS_PER_RULE + ' triggerJob() calls');
         }
         var clonedInput = {};
         if (input !== undefined && input !== null) {
           if (!isPlainObject(input)) {
-            throw new TypeError("triggerWorkflow(workflow, input?) input must be a plain JSON object");
+            throw new TypeError("triggerJob(job, input?) input must be a plain JSON object");
           }
           clonedInput = parse(stringify(input));
         }
-        verdictTriggers.push({ workflow: workflowName.trim(), input: clonedInput });
+        verdictTriggers.push({ job: jobName.trim(), input: clonedInput });
       }
     });
     try {

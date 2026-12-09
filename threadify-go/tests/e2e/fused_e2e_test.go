@@ -511,10 +511,10 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	require.Equal(t, true, testOut["ok"])
 
 	// 4. Use `threadify-cli` to generate `.threadify/types/fused-operations.d.ts`, sync declarative mappings,
-	//    dry-run test with `--mock-fused`, and publish the rulebook & workflow!
+	//    dry-run test with `--mock-fused`, and publish the rulebook & job!
 	workDir := filepath.Join(dir, "fused-workspace")
 	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "threadify", "rulebooks"), 0755))
-	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "threadify", "workflows"), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "threadify", "jobs"), 0755))
 
 	runCLI := func(args ...string) string {
 		cctx, ccancel := context.WithTimeout(ctx, 30*time.Second)
@@ -535,7 +535,7 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 		return stdout.String()
 	}
 
-	runCLI("workflow", "setup")
+	runCLI("job", "setup")
 	generatedDTSBytes, err := os.ReadFile(filepath.Join(workDir, ".threadify", "types", "fused-operations.d.ts"))
 	require.NoError(t, err)
 	generatedDTS := string(generatedDTSBytes)
@@ -569,7 +569,7 @@ mappings:
 	listMappingsJSON := runCLI("fused", "list", "--json")
 	require.Contains(t, listMappingsJSON, `"stripe-charge-disputed"`)
 
-	// Write Rulebook (`dispute_resolution`) & Workflow (`resolve_dispute`).
+	// Write Rulebook (`dispute_resolution`) & Job (`resolve_dispute`).
 	rulebookPath := filepath.Join(workDir, "threadify", "rulebooks", "dispute_resolution.rulebook.ts")
 	require.NoError(t, os.WriteFile(rulebookPath, []byte(`import { buildRule, rulebook } from "@threadify/rules";
 
@@ -583,7 +583,7 @@ export default rulebook("dispute_resolution", [
         ctx.violate("Dispute amount must be positive");
         return;
       }
-      ctx.triggerWorkflow("resolve_dispute", {
+      ctx.triggerJob("resolve_dispute", {
         chargeId: ctx.thread.refs.charge_id ?? "",
         customerId: ctx.thread.refs.customer_id ?? "",
         amount,
@@ -609,10 +609,10 @@ export default rulebook("dispute_resolution", [
 ]);
 `), 0644))
 
-	workflowPath := filepath.Join(workDir, "threadify", "workflows", "resolve_dispute.workflow.ts")
-	require.NoError(t, os.WriteFile(workflowPath, []byte(`import { workflow } from "@threadify/workflows";
+	jobPath := filepath.Join(workDir, "threadify", "jobs", "resolve_dispute.job.ts")
+	require.NoError(t, os.WriteFile(jobPath, []byte(`import { job } from "@threadify/jobs";
 
-export default workflow("resolve_dispute", {
+export default job("resolve_dispute", {
   description: "Issue refund and post Slack dispute alert through the team's Fused App",
   async run(ctx) {
     const refund = await ctx.step(
@@ -675,7 +675,7 @@ export default workflow("resolve_dispute", {
   "slack_post_alert": { "status": 200, "data": { "alertId": "alrt_mock_1", "channel": "#disputes" } }
 }`), 0644))
 	dryRunOut := runCLI(
-		"workflow", "test", workflowPath,
+		"job", "test", jobPath,
 		"--input", `{"chargeId":"ch_dry","customerId":"cus_dry","amount":1500}`,
 		"--mock-fused", mockFile,
 	)
@@ -683,14 +683,14 @@ export default workflow("resolve_dispute", {
 	require.Contains(t, dryRunOut, "stripe_create_refund")
 	require.Contains(t, dryRunOut, "slack_post_alert")
 	execMu.Lock()
-	require.Empty(t, liveExecs, "dry-run workflow test must not hit live Fused Engine")
+	require.Empty(t, liveExecs, "dry-run job test must not hit live Fused Engine")
 	execMu.Unlock()
 
-	// Sync & publish rulebook + workflow.
+	// Sync & publish rulebook + job.
 	runCLI("rule", "sync", "threadify/rulebooks", "--publish", "--yes")
-	runCLI("workflow", "sync", "threadify/workflows", "--publish", "--yes")
+	runCLI("job", "sync", "threadify/jobs", "--publish", "--yes")
 
-	// Verify `workflowFlowGraph` surfaces both inbound Fused mappings and outbound `fused_operation` nodes!
+	// Verify `jobFlowGraph` surfaces both inbound Fused mappings and outbound `fused_operation` nodes!
 	gqlClient := &http.Client{Timeout: 15 * time.Second}
 	queryGraphQL := func(query string, vars map[string]any) map[string]any {
 		qBody, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
@@ -707,16 +707,16 @@ export default workflow("resolve_dispute", {
 		return doc["data"].(map[string]any)
 	}
 
-	fgData := queryGraphQL(`query($c:String){workflowFlowGraph(contract:$c){nodes{id kind label} edges{from to kind}}}`, map[string]any{
+	fgData := queryGraphQL(`query($c:String){jobFlowGraph(contract:$c){nodes{id kind label} edges{from to kind}}}`, map[string]any{
 		"c": "dispute_resolution",
 	})
-	fgRaw, _ := json.Marshal(fgData["workflowFlowGraph"])
+	fgRaw, _ := json.Marshal(fgData["jobFlowGraph"])
 	require.Contains(t, string(fgRaw), "fused:stripe_create_refund")
 	require.Contains(t, string(fgRaw), "fused:slack_post_alert")
 	require.Contains(t, string(fgRaw), "fused:stripe.charge.disputed")
 	require.Contains(t, string(fgRaw), "calls_fused")
 
-	// 5. Send signed inbound Fused webhook event -> verify deduplication -> verify rulebook triggers workflow ->
+	// 5. Send signed inbound Fused webhook event -> verify deduplication -> verify rulebook triggers job ->
 	//    verify `ctx.fused(...)` calls v1.2.0 with Bearer token & Idempotency-Key -> verify downstream step & PQ seal!
 	webhookPayload := []byte(`{
   "id": "evt_dispute_9001",
@@ -762,7 +762,7 @@ export default workflow("resolve_dispute", {
 	replayIngest := sendSignedWebhook("deliv_e2e_9001")
 	require.Equal(t, true, replayIngest["duplicate"])
 
-	// Wait for the thread to settle to `completed` after workflow runs & downstream rule closes it.
+	// Wait for the thread to settle to `completed` after job runs & downstream rule closes it.
 	if !assertEventuallyBool(20*time.Second, 50*time.Millisecond, func() bool {
 		var status string
 		_ = pool.QueryRow(ctx, `SELECT status FROM threads WHERE id=$1`, threadID).Scan(&status)
@@ -770,12 +770,12 @@ export default workflow("resolve_dispute", {
 	}) {
 		var thStatus, wfStatus, wfErr string
 		_ = pool.QueryRow(ctx, `SELECT status FROM threads WHERE id=$1`, threadID).Scan(&thStatus)
-		_ = pool.QueryRow(ctx, `SELECT status, COALESCE(error, '') FROM workflow_runs LIMIT 1`).Scan(&wfStatus, &wfErr)
-		t.Fatalf("thread %s did not complete: threadStatus=%q workflowStatus=%q workflowError=%q", threadID, thStatus, wfStatus, wfErr)
+		_ = pool.QueryRow(ctx, `SELECT status, COALESCE(error, '') FROM job_runs LIMIT 1`).Scan(&wfStatus, &wfErr)
+		t.Fatalf("thread %s did not complete: threadStatus=%q jobStatus=%q jobError=%q", threadID, thStatus, wfStatus, wfErr)
 	}
 
 	var completedRuns, failedRuns int
-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='failed') FROM workflow_runs`).Scan(&completedRuns, &failedRuns))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='failed') FROM job_runs`).Scan(&completedRuns, &failedRuns))
 	require.Equal(t, 1, completedRuns)
 	require.Equal(t, 0, failedRuns)
 

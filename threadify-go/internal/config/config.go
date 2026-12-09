@@ -32,32 +32,32 @@ type Config struct {
 	Performance         PerformanceConfig        `yaml:"performance" mapstructure:"performance"`
 	JWKS                JWKSSettings             `yaml:"jwks" mapstructure:"jwks"`
 	Rules               RulesConfig              `yaml:"rules" mapstructure:"rules"`
-	Workflows           WorkflowsConfig          `yaml:"workflows" mapstructure:"workflows"`
+	Jobs                JobsConfig               `yaml:"jobs" mapstructure:"jobs"`
 }
 
-// WorkflowsConfig configures hosted workflow secrets, env allowlisting and
+// JobsConfig configures hosted job secrets, env allowlisting and
 // outbound HTTP egress.
-type WorkflowsConfig struct {
-	// Secrets and AllowedSecretEnv are installation-wide. Only workflows in the
+type JobsConfig struct {
+	// Secrets and AllowedSecretEnv are installation-wide. Only jobs in the
 	// default team can read them unless ShareGlobalSecrets is true.
 	Secrets          map[string]string `yaml:"secrets" mapstructure:"secrets"`
 	AllowedSecretEnv []string          `yaml:"allowed_secret_env" mapstructure:"allowed_secret_env"`
 	// TeamSecrets holds per-team secrets keyed by team slug or ID.
 	TeamSecrets map[string]map[string]string `yaml:"team_secrets" mapstructure:"team_secrets"`
-	// ShareGlobalSecrets lets workflows in every team read Secrets and AllowedSecretEnv.
+	// ShareGlobalSecrets lets jobs in every team read Secrets and AllowedSecretEnv.
 	ShareGlobalSecrets bool `yaml:"share_global_secrets" mapstructure:"share_global_secrets"`
 	// HTTP controls where ctx.http(...) may connect.
-	HTTP WorkflowHTTPConfig `yaml:"http" mapstructure:"http"`
+	HTTP JobHTTPConfig `yaml:"http" mapstructure:"http"`
 }
 
-// WorkflowHTTPConfig is the egress policy for hosted workflow ctx.http(...) calls.
+// JobHTTPConfig is the egress policy for hosted job ctx.http(...) calls.
 // Public hosts are reachable by default. Loopback, private and link-local
 // addresses are blocked unless the host is listed in an allowlist (or
 // AllowPrivateNetworks is set); cloud metadata addresses are always blocked.
-type WorkflowHTTPConfig struct {
+type JobHTTPConfig struct {
 	// AllowedHosts applies to every team. Entries are host names ("billing.internal"),
 	// wildcards ("*.internal.example.com"), IPs or CIDRs ("10.0.0.0/8"). When any
-	// allowlist applies to a team, its workflows may only call matching hosts.
+	// allowlist applies to a team, its jobs may only call matching hosts.
 	AllowedHosts []string `yaml:"allowed_hosts" mapstructure:"allowed_hosts"`
 	// TeamAllowedHosts adds entries per team, keyed by team slug or ID.
 	TeamAllowedHosts map[string][]string `yaml:"team_allowed_hosts" mapstructure:"team_allowed_hosts"`

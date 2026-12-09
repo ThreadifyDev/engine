@@ -92,9 +92,9 @@ export default rulebook(
   thread is created (`trigger === "thread_start"`, ideal for setting initial
   `next(...)` steps); `on: "$thread.completed"`, `"$thread.cancelled"`,
   `"$thread.closed"`, or `"$thread.*"` runs when the thread ends
-  (`trigger === "thread_end"`, does not fire on start); `on: "$workflow.completed"`,
-  `"$workflow.failed"`, or `"$workflow.*"` runs when a triggered hosted workflow
-  finishes (`trigger === "workflow"`, with `ctx.workflow`). Use `$thread.completed`
+  (`trigger === "thread_end"`, does not fire on start); `on: "$job.completed"`,
+  `"$job.failed"`, or `"$job.*"` runs when a triggered hosted job
+  finishes (`trigger === "job"`, with `ctx.job`). Use `$thread.completed`
   for "did it do the right things" and `$thread.cancelled` for "did it clean up"
   (e.g. payment taken, no refund). Names in `on` starting with `$` are always
   events, never steps.
@@ -116,7 +116,7 @@ export default rulebook(
   coalesced denial counts), `has(name)`, `succeeded(name)`, and lazy relation
   helpers `parent()`, `children(contract?)`, `child(contract?)`.
 - **`step`** (`Step | null`): `name`, `status`, `context`, `actor`, `service`,
-  `at` (ISO-8601 time), `retries`. `null` on thread events, `$workflow.*`, and
+  `at` (ISO-8601 time), `retries`. `null` on thread events, `$job.*`, and
   thread-start `after`.
   **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
   service name or human user ID); use `step.service` for the SDK `serviceName`, and
@@ -131,11 +131,11 @@ export default rulebook(
   next non-ignored step in the thread must match one of `steps`, denying other
   `can()` calls with `"$next.strict"` and rejecting other recordings with
   `code: "unexpected_next_step"` until a matching step succeeds; allowed in `on`,
-  `$thread.started`, `$workflow.*`, `after`, and `before`, disallowed in terminal
+  `$thread.started`, `$job.*`, `after`, and `before`, disallowed in terminal
   `$thread.*`). `closeThread(reason?, { status? })` ends the thread in `on` (step)
-  and `after` rules. `triggerWorkflow(name, input?)` launches a hosted
-  `@threadify/workflows` workflow asynchronously (allowed in `on`, `after`,
-  `$thread.*`, and `$workflow.*` rules; disallowed in `before` rules). A check
+  and `after` rules. `triggerJob(name, input?)` launches a hosted
+  `@threadify/jobs` job asynchronously (allowed in `on`, `after`,
+  `$thread.*`, and `$job.*` rules; disallowed in `before` rules). A check
   that calls neither `violate` nor `deny` passes.
 - **Lifetime**: Pass `{ maxDuration: "24h" }` (`100ms`–`7d`) to `rulebook(...)` to
   record a timeout violation and auto-close threads that stay active too long.
@@ -147,7 +147,7 @@ export default rulebook(
   Cross-team imports require the imported rulebook to be shared (`teams` or
   admin-only `engine`, default `private`) with the importing rulebook's owning
   team — sharing grants read access for imports only (never thread visibility),
-  and shared-rule `triggerWorkflow` calls for owning-team workflows are skipped
+  and shared-rule `triggerJob` calls for owning-team jobs are skipped
   on importer threads. Unsharing blocks new threads and publishing while running
   threads finish; deprecate first (`threadify rule deprecate`) to warn importers.
 - **Sandbox**: Checks are synchronous and deterministic with no network,

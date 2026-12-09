@@ -227,7 +227,7 @@ func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) 
 // Matches rulebooks owned by the scope's teams, shared engine-wide, or explicitly
 // shared with one of the scope's teams via contract_shares. An empty restricted scope
 // fails closed and matches nothing.
-// ContractClause must remain unchanged for workflows and entity profile types.
+// ContractClause must remain unchanged for jobs and entity profile types.
 func (s TeamScope) RulebookReadClause(alias string, argIdx int) (string, any, bool) {
 	if s.All {
 		return "", nil, false

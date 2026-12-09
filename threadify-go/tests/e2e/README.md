@@ -8,7 +8,7 @@ or set `THREADIFY_E2E_BINARY` to a release binary. CI supplies the dashboard art
 `TestEmbeddedDashboard` checks static assets, deep-link refreshes, API route
 isolation, same-origin cookie sign-in, authenticated GraphQL and CSRF rejection.
 It also exercises profile-type configuration, profile/company updates, API keys,
-service accounts, immediate key revocation, and management permission checks. Workflow tests verify that company users can
+service accounts, immediate key revocation, and management permission checks. Job tests verify that company users can
 open contracts created by a different service identity.
 Frontend route matching and session clients are also tested in `web/tests`.
 
@@ -37,7 +37,7 @@ separate expiring API keys and independent WebSocket connections. It covers:
 
 `TestStandaloneMultiSystemJoin` uses contract-free threads. It does
 not simulate separate OS processes, cross-company access, or distributed OTEL
-context propagation. Contract and OTEL coverage lives in `TestStandaloneWorkflows`.
+context propagation. Contract and OTEL coverage lives in `TestStandaloneJobs`.
 
 For an existing **local** combined engine, set `THREADIFY_LIVE_DIR` to its config
 directory instead. `THREADIFY_E2E_COMPANY_ID` optionally selects an existing test
@@ -83,7 +83,7 @@ isolated PostgreSQL schemas in `shared/auth`; those checks run in Engine CI.
 
 ## Management CLI
 
-`TestStandaloneWorkflows/management_cli` runs the independently compiled client
+`TestStandaloneJobs/management_cli` runs the independently compiled client
 selected by `THREADIFY_E2E_CLI_BINARY` against a disposable Engine selected by
 `THREADIFY_E2E_BINARY`. It skips when the client path is not provided. It creates contracts and profile types, explicitly
 creates/updates profiles, derives a profile from thread refs, finds and closes a
@@ -111,7 +111,7 @@ steps, waits, and queries use public APIs.
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify-engine \
 THREADIFY_E2E_PYTHON=/absolute/path/to/venv/bin/python \
 THREADIFY_E2E_GO_SDK_BINARY=/tmp/threadify-go-parity \
-  go test ./e2e -run '^TestStandaloneWorkflows$/^sdk_parity$' -v -count=1
+  go test ./e2e -run '^TestStandaloneJobs$/^sdk_parity$' -v -count=1
 ```
 
 Run these commands from `threadify-go/tests`. The test uses the Python source
@@ -127,7 +127,7 @@ From `threadify-go/tests`, using freshly built Engine and CLI binaries:
 ```sh
 THREADIFY_E2E_BINARY=/absolute/path/to/threadify \
 THREADIFY_E2E_CLI_BINARY=/absolute/path/to/threadify \
-go test ./e2e -run '^TestStandaloneWorkflows$/^ingestion_filters$' -v -count=1 -timeout=4m
+go test ./e2e -run '^TestStandaloneJobs$/^ingestion_filters$' -v -count=1 -timeout=4m
 ```
 
 This disposable-only scenario saves and previews rules through the CLI, checks

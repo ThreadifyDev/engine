@@ -117,7 +117,7 @@ type services struct {
 	contract     *service.ContractService
 	rulebookAPI  *service.RulebookAPIService
 	profileCode     *service.ProfileCodeService
-	workflow        *service.WorkflowService
+	job        *service.JobService
 	webhook         *service.WebhookService
 	fused           *service.FusedService
 	fusedSubscriber *service.FusedWebhookSubscriberManager
@@ -130,7 +130,7 @@ type appHandlers struct {
 	contractHandler    *handlers.ContractHandler
 	rulebookHandler    *handlers.RulebookHandler
 	profileCodeHandler *handlers.ProfileCodeHandler
-	workflowHandler    *handlers.WorkflowHandler
+	jobHandler    *handlers.JobHandler
 	webhookHandler     *handlers.WebhookHandler
 	fusedHandler       *handlers.FusedHandler
 	notifRouter        *handlers.NotificationRouter
@@ -145,9 +145,9 @@ func (s *services) stopAll(ctx context.Context) error {
 	if s.fusedSubscriber != nil {
 		result = errors.Join(result, s.fusedSubscriber.Stop(ctx))
 	}
-	if s.workflow != nil {
-		// Stop claiming new runs first; in-flight runs finish on the workflow pool.
-		result = errors.Join(result, s.workflow.Stop(ctx))
+	if s.job != nil {
+		// Stop claiming new runs first; in-flight runs finish on the job pool.
+		result = errors.Join(result, s.job.Stop(ctx))
 	}
 	if s.thread != nil {
 		result = errors.Join(result, s.thread.StopContext(ctx), s.thread.WaitBackground(ctx))
@@ -313,7 +313,7 @@ func (a *App) Close(ctx context.Context) error {
 		// Producers finish while the broker and persistence consumers are still live.
 		if a.infra.workerPools != nil {
 			pools := a.infra.workerPools
-			for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack, pools.Workflow} {
+			for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack, pools.Job} {
 				if pool != nil {
 					a.closeErr = errors.Join(a.closeErr, pool.Shutdown(ctx))
 				}
@@ -414,7 +414,7 @@ type repositories struct {
 	entityProfileType sharedrepo.EntityProfileTypeRepository
 	metrics           *postgres.MetricsRepository
 	signingKeys       *postgres.SigningKeyRepository
-	workflow          *postgres.WorkflowRepository
+	job          *postgres.JobRepository
 	webhook           *postgres.WebhookHandlerRepository
 	fused             *postgres.FusedRepository
 
@@ -474,7 +474,7 @@ func initRepositories(
 	r.entityProfile = sharedrepo.NewEntityProfileRepo(inf.db.Pool)
 	r.entityProfileType = sharedrepo.NewEntityProfileTypeRepository(inf.db.Pool)
 	r.metrics = postgres.NewMetricsRepository(inf.db.Pool, logger)
-	r.workflow = postgres.NewWorkflowRepository(inf.db.Pool)
+	r.job = postgres.NewJobRepository(inf.db.Pool)
 	r.webhook = postgres.NewWebhookHandlerRepository(inf.db.Pool)
 	r.fused = postgres.NewFusedRepository(inf.db.Pool)
 
@@ -590,14 +590,14 @@ func initServices(
 	}
 	svcs.threadKey = service.NewThreadKeyService(svcs.thread, repos.threadKey, logger)
 
-	wfLedger := service.NewThreadWorkflowLedger(svcs.thread, repos.workflow, repos.ruleSteps)
-	svcs.workflow = service.NewWorkflowService(
-		repos.workflow,
+	wfLedger := service.NewThreadJobLedger(svcs.thread, repos.job, repos.ruleSteps)
+	svcs.job = service.NewJobService(
+		repos.job,
 		wfLedger,
 		repos.contract,
 		planSvc,
-		inf.workerPools.Workflow,
-		cfg.Workflows,
+		inf.workerPools.Job,
+		cfg.Jobs,
 		logger,
 	)
 	var browserKey []byte
@@ -617,19 +617,19 @@ func initServices(
 	svcs.fusedSubscriber = service.NewFusedWebhookSubscriberManager(svcs.fused, svcs.thread, logger)
 	svcs.fused.SetOnConnectionSaved(svcs.fusedSubscriber.TriggerSync)
 	svcs.webhook.SetOnChanged(svcs.fusedSubscriber.TriggerSync)
-	svcs.workflow.SetFusedService(svcs.fused)
-	svcs.thread.SetWorkflowTrigger(svcs.workflow.HandleTrigger)
-	svcs.thread.SetWorkflowDispatcher(svcs.workflow)
-	svcs.workflow.SetOutcomeHandler(svcs.thread.PublishWorkflowOutcome)
+	svcs.job.SetFusedService(svcs.fused)
+	svcs.thread.SetJobTrigger(svcs.job.HandleTrigger)
+	svcs.thread.SetJobDispatcher(svcs.job)
+	svcs.job.SetOutcomeHandler(svcs.thread.PublishJobOutcome)
 
 	svcs.invitation = service.NewInvitationTokenService(cfg.JWT.Secret, cfg.JWT.Issuer)
 
 	if err := sm.StartAll(); err != nil {
 		return nil, fmt.Errorf("start background services: %w", err)
 	}
-	// Resumes queued, retrying and orphaned workflow runs (including any left
+	// Resumes queued, retrying and orphaned job runs (including any left
 	// behind by a previous process).
-	svcs.workflow.Start()
+	svcs.job.Start()
 	svcs.fusedSubscriber.Start()
 
 	return svcs, nil
@@ -647,7 +647,7 @@ func initHandlers(
 	h.contractHandler = handlers.NewContractHandler(svcs.contract, logger)
 	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
 	h.profileCodeHandler = handlers.NewProfileCodeHandler(svcs.profileCode, logger)
-	h.workflowHandler = handlers.NewWorkflowHandler(svcs.workflow, logger)
+	h.jobHandler = handlers.NewJobHandler(svcs.job, logger)
 	if svcs.webhook != nil {
 		h.webhookHandler = handlers.NewWebhookHandler(svcs.webhook, logger)
 	}
@@ -680,7 +680,7 @@ func initHandlers(
 	)
 	h.graphqlResolver.SetRulebooks(svcs.rulebookAPI, svcs.rbacLoader)
 	h.graphqlResolver.SetProfileCode(svcs.profileCode, svcs.rbacLoader)
-	h.graphqlResolver.SetWorkflows(svcs.workflow, svcs.rbacLoader)
+	h.graphqlResolver.SetJobs(svcs.job, svcs.rbacLoader)
 
 	return h, nil
 }
@@ -759,8 +759,8 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		v1Public.POST("/webhooks/fused", fh.HandleWebhook)
 		v1Public.POST("/webhooks/fused/:teamSlug", fh.HandleWebhook)
 	}
-	if wh := hdlrs.workflowHandler; wh != nil {
-		r.GET("/workflows/sdk", wh.WorkflowsSDK)
+	if wh := hdlrs.jobHandler; wh != nil {
+		r.GET("/jobs/sdk", wh.JobsSDK)
 	}
 	if wbh := hdlrs.webhookHandler; wbh != nil {
 		r.GET("/webhooks/sdk", wbh.WebhooksSDK)
@@ -782,13 +782,13 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		profiles.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), profileWriteGuard, ph.SyncProfile)
 		profiles.POST("/:slug/versions/:version/status", profileWriteGuard, ph.TransitionStatus)
 	}
-	if wh := hdlrs.workflowHandler; wh != nil {
-		wf := v1.Group("/workflows")
+	if wh := hdlrs.jobHandler; wh != nil {
+		wf := v1.Group("/jobs")
 		wfReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.read.*")
 		wfWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.update.*")
-		wf.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), wfWriteGuard, wh.SyncWorkflow)
+		wf.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), wfWriteGuard, wh.SyncJob)
 		wf.POST("/:name/versions/:version/status", wfWriteGuard, wh.TransitionStatus)
-		wf.POST("/test", wfReadGuard, wh.TestWorkflow)
+		wf.POST("/test", wfReadGuard, wh.TestJob)
 		wf.POST("/runs/:id/retry", wfWriteGuard, wh.RetryRun)
 	}
 	if wbh := hdlrs.webhookHandler; wbh != nil {

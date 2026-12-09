@@ -102,7 +102,7 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
   and only continues if the contract allows it. Agents can ask what they're
   allowed to do next, and human approvals are part of the contract.
 - **Blow the whistle—and act.** Subscribe to broken rules, outcomes and finished
-  threads, or trigger durable hosted TypeScript workflows (`@threadify/workflows`)
+  threads, or trigger durable hosted TypeScript jobs (`@threadify/jobs`)
   directly from rulebooks to run checkpointed HTTP or Fused (`ctx.fused`) actions.
 - **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
   the threads that share a customer, partner or agent, with custom metrics and
@@ -123,7 +123,7 @@ tells you when something breaks.
 | Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-contracts) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
-| Run hosted workflows | [Hosted workflows](https://docs.threadify.dev/core-concepts/hosted-workflows) |
+| Run hosted jobs | [Hosted jobs](https://docs.threadify.dev/core-concepts/hosted-jobs) |
 | Connect Fused & providers | [Connectors & Fused](https://docs.threadify.dev/connectors) |
 | Map inbound webhooks | [Inbound webhooks](https://docs.threadify.dev/core-concepts/webhooks) |
 | Follow a customer, partner or agent | [Entity profiles](https://docs.threadify.dev/entity-profiles/overview) |

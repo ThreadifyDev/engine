@@ -104,7 +104,7 @@ to save, or `DELETE /v1/engine/settings` to restore the config default.
 
 ## Engine CI and releases
 
-The engine uses `.github/workflows/engine-ci.yml` and `engine-release.yml`.
+The engine uses `.github/jobs/engine-ci.yml` and `engine-release.yml`.
 CI builds the Vite/React dashboard once on Node 24 and shares the static artifact
 between validation and publication. Go embeds those files in all three binaries;
 the Docker wrapper inherits the same UI. Generated assets are not committed.
@@ -131,7 +131,7 @@ An engine change pushed to `main` runs the same checks before tagging and
 publishing. Versioning follows the Fused engine-release convention: `feat:` bumps
 minor, a conventional `!:` or `BREAKING CHANGE:` footer bumps major, and other
 changes bump patch. Only engine-related commits determine the bump. Stable
-engine tags use `vMAJOR.MINOR.PATCH`; SDK tags and SDK release workflows stay
+engine tags use `vMAJOR.MINOR.PATCH`; SDK tags and SDK release jobs stay
 independent. Pushing an explicit stable engine tag runs the same release gate.
 Re-running a failed release reuses its existing tag and replaces uploaded assets.
 
@@ -150,7 +150,7 @@ Every archive contains `threadify` (`threadify.exe` on Windows), this guide, and
 `.\threadify.exe --config .\config\config.yaml`). `--version` prints the version
 and source commit without connecting to services.
 
-The workflow also publishes `ghcr.io/threadifydev/engine:vVERSION`
+The job also publishes `ghcr.io/threadifydev/engine:vVERSION`
 and `:latest`. This multi-arch Linux AMD64/ARM64 image wraps the exact Linux release executables;
 `Dockerfile.goreleaser` does not compile it again. It runs as UID 65532, exposes
 port 8081, and stores NATS in `/data/jetstream` on a persistent
@@ -160,8 +160,8 @@ same environment variables as a native deployment. PostgreSQL remains external.
 GoReleaser is pinned to v2.18.0. Builds run one target at a time with two compiler
 workers to bound memory use. GitHub Actions uses `GITHUB_TOKEN` with
 `contents: write` for tags/releases and `packages: write` for GHCR; repository
-rules must permit the workflow to create `v*` tags. No separate registry secret
-is required. These workflows publish only after they are committed and pushed
+rules must permit the job to create `v*` tags. No separate registry secret
+is required. These jobs publish only after they are committed and pushed
 to `main` (or a matching release tag).
 
 To validate packaging locally without publishing, from `threadify-go` run:

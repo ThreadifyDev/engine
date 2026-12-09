@@ -539,12 +539,12 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-stone-300 bg-white px-2 py-0.5 font-mono text-[11px] text-stone-800">
-                  <span>threadify workflow init</span>
+                  <span>threadify job init</span>
                   <button
                     type="button"
-                    onClick={() => copyText('cli:wf-init', 'threadify workflow init')}
-                    aria-label="Copy threadify workflow init command"
-                    title="Copy workflow init command"
+                    onClick={() => copyText('cli:wf-init', 'threadify job init')}
+                    aria-label="Copy threadify job init command"
+                    title="Copy job init command"
                     className="rounded p-0.5 text-stone-500 hover:bg-stone-100 hover:text-ink"
                   >
                     {copiedKey === 'cli:wf-init' ? (
@@ -574,7 +574,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
             </div>
           </div>
 
-          {/* Full-width Callable Operations (@threadify/workflows) */}
+          {/* Full-width Callable Operations (@threadify/jobs) */}
           <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-sm font-bold flex items-center gap-2">

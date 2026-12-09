@@ -20,7 +20,7 @@ import (
 func TestTeamScope_ContractClauseUnchangedVsRulebookReadClause(t *testing.T) {
 	scope := TeamScope{All: false, TeamIDs: []string{"team-b"}}
 
-	// ContractClause must stay team_id-only for workflows and entity profile types.
+	// ContractClause must stay team_id-only for jobs and entity profile types.
 	cClause, cArg, cOK := scope.ContractClause("w", 2)
 	require.True(t, cOK)
 	require.Equal(t, "w.team_id = ANY($2)", cClause)

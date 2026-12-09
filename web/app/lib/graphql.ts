@@ -282,7 +282,7 @@ export interface NextStepExpectation {
   setAt?: string;
 }
 
-export interface WorkflowRunStepInfo {
+export interface JobRunStepInfo {
   runId: string;
   seq: number;
   stepName: string;
@@ -295,11 +295,11 @@ export interface WorkflowRunStepInfo {
   createdAt: string;
 }
 
-export interface WorkflowRunInfo {
+export interface JobRunInfo {
   id: string;
-  workflowId: string;
-  workflowName: string;
-  workflowVersion: number;
+  jobId: string;
+  jobName: string;
+  jobVersion: number;
   triggerThreadId: string;
   targetThreadId?: string;
   triggerType: string;
@@ -312,14 +312,7 @@ export interface WorkflowRunInfo {
   startedAt?: string;
   completedAt?: string;
   createdAt: string;
-  steps: WorkflowRunStepInfo[];
-}
-
-export interface ComparisonStepScope {
-  allowMode: string;
-  allow: string[];
-  ignore: string[];
-  onUnknown?: string;
+  steps: JobRunStepInfo[];
 }
 
 export interface ComparisonRulebookInfo {
@@ -327,14 +320,18 @@ export interface ComparisonRulebookInfo {
   version: number;
   isRoot: boolean;
   maxDuration?: string;
-  stepScope?: ComparisonStepScope;
+  stepScope?: {
+    allowMode: string;
+    allow?: string[];
+    ignore?: string[];
+    onUnknown?: string;
+  };
   ruleCount: number;
 }
 
 export interface ComparisonTimer {
   rule: string;
   rulebook: string;
-  severity: string;
   wait: string;
   triggerStep?: string;
   deadlineAt?: string;
@@ -342,54 +339,14 @@ export interface ComparisonTimer {
   message?: string;
 }
 
-export interface ComparisonSummary {
-  expectedSteps: number;
-  matchedSteps: number;
-  unreachedSteps: number;
-  unexpectedSteps: number;
-  violatedSteps: number;
-  failedSteps: number;
-  rulesTotal: number;
-  rulesPassed: number;
-  rulesViolated: number;
-  rulesDenied: number;
-  rulesNotTriggered: number;
-  workflowsExpected: number;
-  workflowsTriggered: number;
-  workflowsCompleted: number;
-  workflowsFailed: number;
-  workflowsNotTriggered: number;
-  denialsCount: number;
-  omittedCount: number;
-  pendingNextCount: number;
-  pendingTimersCount: number;
-}
-
 export interface ComparisonFlowNode {
   id: string;
-  kind: 'event' | 'step' | 'rule' | 'workflow';
+  kind: 'event' | 'step' | 'rule' | 'job';
   label: string;
   subtitle?: string;
   status: string;
   expected: boolean;
   actual: boolean;
-  rulebook?: string;
-  rulebookVersion?: number;
-  severity?: string;
-  stepName?: string;
-  idempotencyKey?: string;
-  stepStatus?: string;
-  actorService?: string;
-  retryCount: number;
-  startedAt?: string;
-  finishedAt?: string;
-  violationCount: number;
-  denialCount: number;
-  runCount: number;
-  timerDeadlineAt?: string;
-  timerWait?: string;
-  nextMode?: string;
-  nextReason?: string;
   metadata?: Record<string, any>;
 }
 
@@ -397,11 +354,9 @@ export interface ComparisonFlowEdge {
   id: string;
   from: string;
   to: string;
-  kind: 'actual_sequence' | 'evaluates_rule' | 'expects_next' | 'triggers_workflow' | 'records_step' | 'denied_attempt' | 'emits_event';
+  kind: 'actual_sequence' | 'evaluates_rule' | 'expects_next' | 'triggers_job' | 'records_step' | 'denied_attempt' | 'emits_event';
   label?: string;
   status: string;
-  expected: boolean;
-  actual: boolean;
   animated: boolean;
 }
 
@@ -412,14 +367,13 @@ export interface ThreadComparisonFlow {
   contractVersion?: number;
   hasRulebook: boolean;
   rulebooks: ComparisonRulebookInfo[];
-  summary: ComparisonSummary;
   nodes: ComparisonFlowNode[];
   edges: ComparisonFlowEdge[];
   denials: StepDenial[];
   omittedSteps?: Record<string, number>;
   nextSteps: NextStepExpectation[];
   timers: ComparisonTimer[];
-  workflowRuns: WorkflowRunInfo[];
+  jobRuns: JobRunInfo[];
 }
 
 export interface Thread {
@@ -1260,132 +1214,18 @@ class GraphQLClient {
           contractName
           contractVersion
           hasRulebook
-          rulebooks {
-            name
-            version
-            isRoot
-            maxDuration
-            ruleCount
-            stepScope {
-              allowMode
-              allow
-              ignore
-              onUnknown
-            }
-          }
-          summary {
-            expectedSteps
-            matchedSteps
-            unreachedSteps
-            unexpectedSteps
-            violatedSteps
-            failedSteps
-            rulesTotal
-            rulesPassed
-            rulesViolated
-            rulesDenied
-            rulesNotTriggered
-            workflowsExpected
-            workflowsTriggered
-            workflowsCompleted
-            workflowsFailed
-            workflowsNotTriggered
-            denialsCount
-            omittedCount
-            pendingNextCount
-            pendingTimersCount
-          }
-          nodes {
-            id
-            kind
-            label
-            subtitle
-            status
-            expected
-            actual
-            rulebook
-            rulebookVersion
-            severity
-            stepName
-            idempotencyKey
-            stepStatus
-            actorService
-            retryCount
-            startedAt
-            finishedAt
-            violationCount
-            denialCount
-            runCount
-            timerDeadlineAt
-            timerWait
-            nextMode
-            nextReason
-            metadata
-          }
-          edges {
-            id
-            from
-            to
-            kind
-            label
-            status
-            expected
-            actual
-            animated
-          }
-          denials {
-            step
-            rule
-            message
-            actor
-            count
-            firstAt
-            lastAt
-          }
+          rulebooks { name version isRoot maxDuration stepScope ruleCount }
+          nodes { id kind label subtitle status expected actual metadata }
+          edges { id from to kind label status animated }
+          denials { step rule message actor count firstAt lastAt }
           omittedSteps
-          nextSteps {
-            steps
-            mode
-            reason
-            rule
-            rulebook
-            setAt
-          }
-          timers {
-            rule
-            rulebook
-            severity
-            wait
-            triggerStep
-            deadlineAt
-            status
-            message
-          }
-          workflowRuns {
-            id
-            workflowId
-            workflowName
-            workflowVersion
-            triggerThreadId
-            targetThreadId
-            triggerType
-            triggerEventId
-            causationDepth
-            status
-            attemptCount
-            error
-            startedAt
-            completedAt
-            createdAt
-            steps {
-              runId
-              seq
-              stepName
-              idempotencyKey
-              status
-              error
-              createdAt
-            }
+          nextSteps { steps mode reason rule rulebook setAt }
+          timers { rule rulebook wait triggerStep deadlineAt status message }
+          jobRuns {
+            id jobId jobName jobVersion triggerThreadId targetThreadId
+            triggerType triggerEventId causationDepth status attemptCount error
+            startedAt completedAt createdAt
+            steps { runId seq stepName idempotencyKey status error createdAt }
           }
         }
       }

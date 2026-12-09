@@ -1285,29 +1285,29 @@ func (r *queryResolver) ProfileTest(ctx context.Context, input generated.Profile
 	return r.profileBacktest(ctx, input)
 }
 
-// WorkflowsSdk is the resolver for the workflowsSdk field.
-func (r *queryResolver) WorkflowsSdk(ctx context.Context) (*generated.WorkflowsSdk, error) {
-	return r.workflowsSdkTypes(ctx)
+// JobsSdk is the resolver for the jobsSdk field.
+func (r *queryResolver) JobsSdk(ctx context.Context) (*generated.JobsSdk, error) {
+	return r.jobsSdkTypes(ctx)
 }
 
-// Workflows is the resolver for the workflows field.
-func (r *queryResolver) Workflows(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.WorkflowList, error) {
-	return r.workflowList(ctx, search, team, limit, offset)
+// Jobs is the resolver for the jobs field.
+func (r *queryResolver) Jobs(ctx context.Context, search *string, team *string, limit *int, offset *int) (*generated.JobList, error) {
+	return r.jobList(ctx, search, team, limit, offset)
 }
 
-// Workflow is the resolver for the workflow field.
-func (r *queryResolver) Workflow(ctx context.Context, name string, version *int, status *string) (*generated.WorkflowWithVersion, error) {
-	return r.workflowOne(ctx, name, version, status)
+// Job is the resolver for the job field.
+func (r *queryResolver) Job(ctx context.Context, name string, version *int, status *string) (*generated.JobWithVersion, error) {
+	return r.jobOne(ctx, name, version, status)
 }
 
-// WorkflowRuns is the resolver for the workflowRuns field.
-func (r *queryResolver) WorkflowRuns(ctx context.Context, workflow *string, threadID *string, status *string, limit *int) ([]*generated.WorkflowRunInfo, error) {
-	return r.workflowRunList(ctx, workflow, threadID, status, limit)
+// JobRuns is the resolver for the jobRuns field.
+func (r *queryResolver) JobRuns(ctx context.Context, job *string, threadID *string, status *string, limit *int) ([]*generated.JobRunInfo, error) {
+	return r.jobRunList(ctx, job, threadID, status, limit)
 }
 
-// WorkflowFlowGraph is the resolver for the workflowFlowGraph field.
-func (r *queryResolver) WorkflowFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*generated.WorkflowFlowGraph, error) {
-	return r.workflowFlowGraphQuery(ctx, contract, includeDrafts)
+// JobFlowGraph is the resolver for the jobFlowGraph field.
+func (r *queryResolver) JobFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*generated.JobFlowGraph, error) {
+	return r.jobFlowGraphQuery(ctx, contract, includeDrafts)
 }
 
 // ThreadComparisonFlow is the resolver for the threadComparisonFlow field.

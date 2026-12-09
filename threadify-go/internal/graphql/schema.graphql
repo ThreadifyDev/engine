@@ -336,7 +336,7 @@ type Query {
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
   fusedConnector(team: String): JSON!
-  # Fused App OpenAPI schema and generated TypeScript declaration for @threadify/workflows.
+  # Fused App OpenAPI schema and generated TypeScript declaration for @threadify/jobs.
   fusedOpenApi(team: String): JSON!
   # Declarative inbound Fused webhook event-to-step mappings for a team.
   fusedEventMappings(team: String): JSON!
@@ -387,24 +387,24 @@ type Query {
   # Backtest unsynced profile code read-only against historical entities.
   profileTest(input: ProfileTestInput!): ProfileBacktest!
 
-  # ---------- Hosted workflows ----------
+  # ---------- Hosted jobs ----------
 
-  # TypeScript types for the workflows SDK (@threadify/workflows) shipped with this Engine.
-  workflowsSdk: WorkflowsSdk!
+  # TypeScript types for the jobs SDK (@threadify/jobs) shipped with this Engine.
+  jobsSdk: JobsSdk!
 
-  # Hosted workflows in the caller's company.
-  workflows(search: String, team: String, limit: Int, offset: Int): WorkflowList!
+  # Hosted jobs in the caller's company.
+  jobs(search: String, team: String, limit: Int, offset: Int): JobList!
 
-  # One version of a hosted workflow by name. Without a version: the live one when status is "live", else latest.
-  workflow(name: String!, version: Int, status: String): WorkflowWithVersion!
+  # One version of a hosted job by name. Without a version: the live one when status is "live", else latest.
+  job(name: String!, version: Int, status: String): JobWithVersion!
 
-  # Recent workflow runs and checkpointed steps.
-  workflowRuns(workflow: String, threadId: String, status: String, limit: Int): [WorkflowRunInfo!]!
+  # Recent job runs and checkpointed steps.
+  jobRuns(job: String, threadId: String, status: String, limit: Int): [JobRunInfo!]!
 
-  # Dynamic topology graph stitching inputs, rulebooks/rules, workflows, HTTP hosts, and workflow steps.
-  workflowFlowGraph(contract: String, includeDrafts: Boolean): WorkflowFlowGraph!
+  # Dynamic topology graph stitching inputs, rulebooks/rules, jobs, HTTP hosts, and job steps.
+  jobFlowGraph(contract: String, includeDrafts: Boolean): JobFlowGraph!
 
-  # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and workflows.
+  # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and jobs.
   threadComparisonFlow(threadId: ID!): ThreadComparisonFlow!
 
   # What one code rulebook version caught on real threads over the last `days`
@@ -1093,14 +1093,14 @@ type ProfileBacktest {
   warnings: [String!]!
 }
 
-# ---------- Hosted workflows ----------
+# ---------- Hosted jobs ----------
 
-type WorkflowsSdk {
+type JobsSdk {
   etag: String!
   types: String!
 }
 
-type WorkflowDef {
+type JobDef {
   id: ID!
   name: String!
   description: String
@@ -1112,14 +1112,14 @@ type WorkflowDef {
   updatedAt: String!
 }
 
-type WorkflowList {
-  items: [WorkflowDef!]!
+type JobList {
+  items: [JobDef!]!
   totalCount: Int!
 }
 
-type WorkflowDefVersion {
+type JobDefVersion {
   id: ID!
-  workflowId: ID!
+  jobId: ID!
   name: String!
   version: Int!
   status: String!
@@ -1135,12 +1135,12 @@ type WorkflowDefVersion {
   createdAt: String!
 }
 
-type WorkflowWithVersion {
-  workflow: WorkflowDef!
-  version: WorkflowDefVersion!
+type JobWithVersion {
+  job: JobDef!
+  version: JobDefVersion!
 }
 
-type WorkflowRunStepInfo {
+type JobRunStepInfo {
   runId: ID!
   seq: Int!
   stepName: String!
@@ -1153,11 +1153,11 @@ type WorkflowRunStepInfo {
   createdAt: String!
 }
 
-type WorkflowRunInfo {
+type JobRunInfo {
   id: ID!
-  workflowId: ID!
-  workflowName: String!
-  workflowVersion: Int!
+  jobId: ID!
+  jobName: String!
+  jobVersion: Int!
   triggerThreadId: String!
   targetThreadId: String
   triggerType: String!
@@ -1170,7 +1170,7 @@ type WorkflowRunInfo {
   startedAt: String
   completedAt: String
   createdAt: String!
-  steps: [WorkflowRunStepInfo!]!
+  steps: [JobRunStepInfo!]!
 }
 
 type FlowGraphNode {
@@ -1201,12 +1201,12 @@ type FlowGraphWarning {
 type FlowGraphSummary {
   rulebooks: Int!
   rules: Int!
-  workflows: Int!
+  jobs: Int!
   inputs: Int!
   steps: Int!
 }
 
-type WorkflowFlowGraph {
+type JobFlowGraph {
   contract: String
   includeDrafts: Boolean!
   nodes: [FlowGraphNode!]!
@@ -1217,54 +1217,23 @@ type WorkflowFlowGraph {
 
 # ---------- Thread expected-vs-actual comparison flow ----------
 
-type ComparisonStepScope {
-  allowMode: String!
-  allow: [String!]!
-  ignore: [String!]!
-  onUnknown: String
-}
-
 type ComparisonRulebookInfo {
   name: String!
   version: Int!
   isRoot: Boolean!
   maxDuration: String
-  stepScope: ComparisonStepScope
+  stepScope: JSON
   ruleCount: Int!
 }
 
 type ComparisonTimer {
   rule: String!
   rulebook: String!
-  severity: String!
   wait: String!
   triggerStep: String
   deadlineAt: String
   status: String!
   message: String
-}
-
-type ComparisonSummary {
-  expectedSteps: Int!
-  matchedSteps: Int!
-  unreachedSteps: Int!
-  unexpectedSteps: Int!
-  violatedSteps: Int!
-  failedSteps: Int!
-  rulesTotal: Int!
-  rulesPassed: Int!
-  rulesViolated: Int!
-  rulesDenied: Int!
-  rulesNotTriggered: Int!
-  workflowsExpected: Int!
-  workflowsTriggered: Int!
-  workflowsCompleted: Int!
-  workflowsFailed: Int!
-  workflowsNotTriggered: Int!
-  denialsCount: Int!
-  omittedCount: Int!
-  pendingNextCount: Int!
-  pendingTimersCount: Int!
 }
 
 type ComparisonFlowNode {
@@ -1275,23 +1244,6 @@ type ComparisonFlowNode {
   status: String!
   expected: Boolean!
   actual: Boolean!
-  rulebook: String
-  rulebookVersion: Int
-  severity: String
-  stepName: String
-  idempotencyKey: String
-  stepStatus: String
-  actorService: String
-  retryCount: Int!
-  startedAt: String
-  finishedAt: String
-  violationCount: Int!
-  denialCount: Int!
-  runCount: Int!
-  timerDeadlineAt: String
-  timerWait: String
-  nextMode: String
-  nextReason: String
   metadata: JSON
 }
 
@@ -1302,8 +1254,6 @@ type ComparisonFlowEdge {
   kind: String!
   label: String
   status: String!
-  expected: Boolean!
-  actual: Boolean!
   animated: Boolean!
 }
 
@@ -1314,12 +1264,11 @@ type ThreadComparisonFlow {
   contractVersion: Int
   hasRulebook: Boolean!
   rulebooks: [ComparisonRulebookInfo!]!
-  summary: ComparisonSummary!
   nodes: [ComparisonFlowNode!]!
   edges: [ComparisonFlowEdge!]!
   denials: [StepDenial!]!
   omittedSteps: JSON
   nextSteps: [NextStepExpectation!]!
   timers: [ComparisonTimer!]!
-  workflowRuns: [WorkflowRunInfo!]!
+  jobRuns: [JobRunInfo!]!
 }

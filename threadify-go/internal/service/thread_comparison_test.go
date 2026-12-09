@@ -25,10 +25,10 @@ module.exports = rulebook("order_fulfillment", [
   buildRule("Payment triggers fulfillment", {
     on: "authorize_payment",
     severity: "critical",
-    check({ step, violate, next, triggerWorkflow }) {
+    check({ step, violate, next, triggerJob }) {
       if (Number(step.context.amount) <= 0) violate("Amount must be positive");
       next("ship_order", { mode: threadify.STRICT, reason: "Ship after payment" });
-      triggerWorkflow("notify_warehouse", { order: step.context.orderId });
+      triggerJob("notify_warehouse", { order: step.context.orderId });
     }
   }),
   buildRule("Ship gate", {
@@ -46,8 +46,8 @@ module.exports = rulebook("order_fulfillment", [
   }),
   buildRule("Unused cancel handler", {
     on: "$thread.cancelled",
-    check({ triggerWorkflow }) {
-      triggerWorkflow("send_cancel_email");
+    check({ triggerJob }) {
+      triggerJob("send_cancel_email");
     }
   })
 ], {
@@ -173,25 +173,25 @@ module.exports = rulebook("fraud_checks", [
 				Rulebook: "order_fulfillment",
 			},
 		},
-		WorkflowRuns: []domain.WorkflowRun{
+		JobRuns: []domain.JobRun{
 			{
 				ID:                 "run-1",
-				WorkflowName:       "notify_warehouse",
-				WorkflowVersion:    1,
+				JobName:            "notify_warehouse",
+				JobVersion:         1,
 				TriggerThreadID:    "th-1",
 				TriggerType:        "step",
 				TriggerContextJSON: trigCtx,
-				Status:             domain.WorkflowRunStatusCompleted,
+				Status:             domain.JobRunStatusCompleted,
 				AttemptCount:       1,
 				StartedAt:          &wfStart,
 				CompletedAt:        &wfDone,
 				CreatedAt:          wfStart,
-				Steps: []domain.WorkflowRunStep{
-					{RunID: "run-1", Seq: 1, StepName: "warehouse_notified", Status: domain.WorkflowStepStatusCompleted},
+				Steps: []domain.JobRunStep{
+					{RunID: "run-1", Seq: 1, StepName: "warehouse_notified", Status: domain.JobStepStatusCompleted},
 				},
 			},
 		},
-		WorkflowSpecs: map[string]ComparisonWorkflowSpec{
+		JobSpecs: map[string]ComparisonJobSpec{
 			"notify_warehouse": {
 				Name:          "notify_warehouse",
 				Version:       1,
@@ -216,7 +216,7 @@ module.exports = rulebook("fraud_checks", [
 	}
 
 	// authorize_payment ran and had a warning violation from imported fraud_checks
-	if n := nodesByID["step:authorize_payment"]; n.Status != "violated" || !n.Expected || !n.Actual || n.ViolationCount != 1 {
+	if n := nodesByID["step:authorize_payment"]; n.Status != "violated" || !n.Expected || !n.Actual || n.Metadata["violationCount"] != 1 {
 		t.Fatalf("unexpected authorize_payment node: %+v", n)
 	}
 	// adhoc_audit_note ran without being declared
@@ -224,45 +224,34 @@ module.exports = rulebook("fraud_checks", [
 		t.Fatalf("unexpected adhoc_audit_note node: %+v", n)
 	}
 	// ship_order is pending strict next AND had 2 denied attempts
-	if n := nodesByID["step:ship_order"]; n.Status != "pending_next" || n.NextMode != string(rulebook.NextStepModeStrict) || n.DenialCount != 2 {
+	if n := nodesByID["step:ship_order"]; n.Status != "pending_next" || n.Metadata["nextMode"] != string(rulebook.NextStepModeStrict) || n.Metadata["denialCount"] != 2 {
 		t.Fatalf("unexpected ship_order node: %+v", n)
 	}
 	// Imported rule "High value check" is violated
-	if n := nodesByID["rule:fraud_checks:High value check"]; n.Status != "violated" || n.ViolationCount != 1 {
+	if n := nodesByID["rule:fraud_checks:High value check"]; n.Status != "violated" || n.Metadata["violationCount"] != 1 {
 		t.Fatalf("unexpected imported rule node: %+v", n)
 	}
 	// Ship gate rule recorded denials
-	if n := nodesByID["rule:order_fulfillment:Ship gate"]; n.Status != "denied" || n.DenialCount != 2 {
+	if n := nodesByID["rule:order_fulfillment:Ship gate"]; n.Status != "denied" || n.Metadata["denialCount"] != 2 {
 		t.Fatalf("unexpected Ship gate node: %+v", n)
 	}
 	// Ship SLA timer is pending (now = +10m < +30m)
-	if n := nodesByID["rule:order_fulfillment:Ship SLA"]; n.Status != "timer_pending" || n.TimerWait != "30m" || n.TimerDeadlineAt == "" {
+	if n := nodesByID["rule:order_fulfillment:Ship SLA"]; n.Status != "timer_pending" || n.Metadata["timerWait"] != "30m" || n.Metadata["timerDeadlineAt"] == "" {
 		t.Fatalf("unexpected Ship SLA node: %+v", n)
 	}
-	// notify_warehouse workflow completed
-	if n := nodesByID["workflow:notify_warehouse"]; n.Status != "completed" || n.RunCount != 1 || !n.Expected || !n.Actual {
+	// notify_warehouse job completed
+	if n := nodesByID["job:notify_warehouse"]; n.Status != "completed" || n.Metadata["runCount"] != 1 || !n.Expected || !n.Actual {
 		t.Fatalf("unexpected notify_warehouse node: %+v", n)
 	}
-	// send_cancel_email workflow is missing and not triggered
-	if n := nodesByID["workflow:send_cancel_email"]; n.Status != "missing" || !n.Expected || n.Actual {
+	// send_cancel_email job is missing and not triggered
+	if n := nodesByID["job:send_cancel_email"]; n.Status != "missing" || !n.Expected || n.Actual {
 		t.Fatalf("unexpected send_cancel_email node: %+v", n)
 	}
-
-	// Verify summary counters
-	if flow.Summary.UnexpectedSteps != 1 {
-		t.Fatalf("expected UnexpectedSteps=1, got %+v", flow.Summary)
+	if len(flow.Timers) != 1 || flow.Timers[0].Status != "pending" {
+		t.Fatalf("expected 1 pending timer, got %+v", flow.Timers)
 	}
-	if flow.Summary.DenialsCount != 2 {
-		t.Fatalf("expected DenialsCount=2, got %+v", flow.Summary)
-	}
-	if flow.Summary.OmittedCount != 3 {
-		t.Fatalf("expected OmittedCount=3, got %+v", flow.Summary)
-	}
-	if flow.Summary.PendingTimersCount != 1 {
-		t.Fatalf("expected PendingTimersCount=1, got %+v", flow.Summary)
-	}
-	if flow.Summary.WorkflowsCompleted != 1 || flow.Summary.WorkflowsNotTriggered != 1 {
-		t.Fatalf("unexpected workflow summary: %+v", flow.Summary)
+	if flow.OmittedSteps["debug:ping"] != 3 {
+		t.Fatalf("expected omitted debug:ping=3, got %+v", flow.OmittedSteps)
 	}
 }
 
@@ -286,10 +275,12 @@ func TestBuildThreadComparisonFlowWithoutRulebook(t *testing.T) {
 	if flow.HasRulebook {
 		t.Fatal("expected HasRulebook=false")
 	}
-	if flow.Summary.UnexpectedSteps != 0 {
-		t.Fatalf("steps without a rulebook should not be flagged unexpected, got %+v", flow.Summary)
-	}
-	if flow.Summary.FailedSteps != 1 {
-		t.Fatalf("expected FailedSteps=1, got %+v", flow.Summary)
+	for _, n := range flow.Nodes {
+		if n.Kind == "step" && n.Status == "unexpected" {
+			t.Fatalf("steps without a rulebook should not be flagged unexpected: %+v", n)
+		}
+		if n.ID == "step:step_b" && n.Status != "failed" {
+			t.Fatalf("expected step_b failed, got %+v", n)
+		}
 	}
 }

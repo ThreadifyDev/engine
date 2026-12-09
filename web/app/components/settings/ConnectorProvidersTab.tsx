@@ -83,7 +83,7 @@ export function ConnectorProvidersView({
             </div>
 
             <p className="text-xs leading-5 text-stone-600">
-              Connect a Fused App via OAuth or execution token to invoke typed <code>ctx.fused(...)</code> operations in workflows and stream subscribed webhooks onto threads.
+              Connect a Fused App via OAuth or execution token to invoke typed <code>ctx.fused(...)</code> operations in jobs and stream subscribed webhooks onto threads.
             </p>
 
             {fusedConnected && fusedStatus && (
@@ -127,7 +127,7 @@ export function ConnectorProvidersView({
             </div>
 
             <p className="text-xs leading-5 text-stone-500">
-              Connect your Nango environment to trigger Nango actions from workflows and route forwarded provider webhooks into <code>@threadify/webhooks</code>.
+              Connect your Nango environment to trigger Nango actions from jobs and route forwarded provider webhooks into <code>@threadify/webhooks</code>.
             </p>
           </div>
 

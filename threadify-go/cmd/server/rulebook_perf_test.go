@@ -44,9 +44,9 @@ type perfPercentiles struct {
 
 type perfSweepResult struct {
 	Concurrency    int             `json:"concurrency"`
-	Workflows      int             `json:"workflows"`
+	Jobs      int             `json:"jobs"`
 	DurationSec    float64         `json:"duration_sec"`
-	WorkflowsPerS  float64         `json:"workflows_per_sec"`
+	JobsPerS  float64         `json:"jobs_per_sec"`
 	OpsPerSec      float64         `json:"ops_per_sec"`
 	Errors         int             `json:"errors"`
 	StartThread    perfPercentiles `json:"start_thread"`
@@ -54,7 +54,7 @@ type perfSweepResult struct {
 	RecordStep     perfPercentiles `json:"record_step"`
 	WaitAllowed    perfPercentiles `json:"wait_allowed"`
 	ThreadEnd      perfPercentiles `json:"thread_end"`
-	FullWorkflow   perfPercentiles `json:"full_workflow"`
+	FullJob   perfPercentiles `json:"full_job"`
 }
 
 type perfLongThreadResult struct {
@@ -414,7 +414,7 @@ module.exports = rulebook("refunds", [
 	syncRulebook(paymentsJS)
 	syncRulebook(refundsJS)
 
-	runSweep := func(urls []string, concurrency, totalWorkflows int) perfSweepResult {
+	runSweep := func(urls []string, concurrency, totalJobs int) perfSweepResult {
 		var mu sync.Mutex
 		var startS, denyS, stepS, allowS, endS, fullS []float64
 		var errCount atomic.Int64
@@ -436,8 +436,8 @@ module.exports = rulebook("refunds", [
 			}
 		}()
 
-		jobs := make(chan int, totalWorkflows)
-		for i := 0; i < totalWorkflows; i++ {
+		jobs := make(chan int, totalJobs)
+		for i := 0; i < totalJobs; i++ {
 			jobs <- i
 		}
 		close(jobs)
@@ -549,9 +549,9 @@ module.exports = rulebook("refunds", [
 		totalOps := len(startS) + len(denyS) + len(stepS) + len(allowS) + len(endS)
 		return perfSweepResult{
 			Concurrency:   concurrency,
-			Workflows:     wfCount,
+			Jobs:     wfCount,
 			DurationSec:   round3(dur),
-			WorkflowsPerS: round3(float64(wfCount) / dur),
+			JobsPerS: round3(float64(wfCount) / dur),
 			OpsPerSec:     round3(float64(totalOps) / dur),
 			Errors:        int(errCount.Load()),
 			StartThread:   summarizeMs(startS),
@@ -559,7 +559,7 @@ module.exports = rulebook("refunds", [
 			RecordStep:    summarizeMs(stepS),
 			WaitAllowed:   summarizeMs(allowS),
 			ThreadEnd:     summarizeMs(endS),
-			FullWorkflow:  summarizeMs(fullS),
+			FullJob:  summarizeMs(fullS),
 		}
 	}
 
@@ -578,7 +578,7 @@ module.exports = rulebook("refunds", [
 		res := runSweep([]string{engineAURL}, cfg.c, cfg.n)
 		report.SingleEngine.Sweeps = append(report.SingleEngine.Sweeps, res)
 		t.Logf("1-Engine c=%d: %.1f wf/s (%.1f ops/s) | waitAllowed p50=%.2fms p95=%.2fms p99=%.2fms | step p50=%.2fms p95=%.2fms | errs=%d",
-			cfg.c, res.WorkflowsPerS, res.OpsPerSec, res.WaitAllowed.P50Ms, res.WaitAllowed.P95Ms, res.WaitAllowed.P99Ms, res.RecordStep.P50Ms, res.RecordStep.P95Ms, res.Errors)
+			cfg.c, res.JobsPerS, res.OpsPerSec, res.WaitAllowed.P50Ms, res.WaitAllowed.P95Ms, res.WaitAllowed.P99Ms, res.RecordStep.P50Ms, res.RecordStep.P95Ms, res.Errors)
 	}
 
 	// Long thread (200 steps on 1 thread)
@@ -631,10 +631,10 @@ module.exports = rulebook("refunds", [
 			report.SingleEngine.LongThread.Steps151To200.P50Ms, report.SingleEngine.LongThread.Steps151To200.P95Ms)
 	}
 
-	// No-contract thread sweep (c=32, 192 workflows x [startThread + 3 steps + threadEnd]):
+	// No-contract thread sweep (c=32, 192 jobs x [startThread + 3 steps + threadEnd]):
 	// measures the zero-read / no-wait-barrier fast path for threads without a rulebook.
 	{
-		const concurrency, totalWorkflows = 32, 192
+		const concurrency, totalJobs = 32, 192
 		var mu sync.Mutex
 		var startS, stepS, endS, fullS []float64
 		var errCount, completed atomic.Int64
@@ -642,8 +642,8 @@ module.exports = rulebook("refunds", [
 		for w := 0; w < concurrency; w++ {
 			conns[w] = dialPerfWS(t, engineAURL, apiKey, fmt.Sprintf("nocontract-w%d", w))
 		}
-		jobs := make(chan int, totalWorkflows)
-		for i := 0; i < totalWorkflows; i++ {
+		jobs := make(chan int, totalJobs)
+		for i := 0; i < totalJobs; i++ {
 			jobs <- i
 		}
 		close(jobs)
@@ -711,19 +711,19 @@ module.exports = rulebook("refunds", [
 		totalOps := len(startS) + len(stepS) + len(endS)
 		nc := perfSweepResult{
 			Concurrency:   concurrency,
-			Workflows:     wfCount,
+			Jobs:     wfCount,
 			DurationSec:   round3(dur),
-			WorkflowsPerS: round3(float64(wfCount) / dur),
+			JobsPerS: round3(float64(wfCount) / dur),
 			OpsPerSec:     round3(float64(totalOps) / dur),
 			Errors:        int(errCount.Load()),
 			StartThread:   summarizeMs(startS),
 			RecordStep:    summarizeMs(stepS),
 			ThreadEnd:     summarizeMs(endS),
-			FullWorkflow:  summarizeMs(fullS),
+			FullJob:  summarizeMs(fullS),
 		}
 		report.SingleEngine.NoContractC32 = &nc
 		t.Logf("1-Engine NoContract c=32: %.1f wf/s (%.1f ops/s) | start p50=%.2fms | step p50=%.2fms p95=%.2fms | end p50=%.2fms | errs=%d",
-			nc.WorkflowsPerS, nc.OpsPerSec, nc.StartThread.P50Ms, nc.RecordStep.P50Ms, nc.RecordStep.P95Ms, nc.ThreadEnd.P50Ms, nc.Errors)
+			nc.JobsPerS, nc.OpsPerSec, nc.StartThread.P50Ms, nc.RecordStep.P50Ms, nc.RecordStep.P95Ms, nc.ThreadEnd.P50Ms, nc.Errors)
 	}
 
 	// --- SUITE B: 2-Engine Multi-Instance Benchmark ---
@@ -802,7 +802,7 @@ module.exports = rulebook("refunds", [
 	res2 := runSweep([]string{engineAURL, engineBURL}, 32, 192)
 	report.TwoEngine.Concurrent32 = res2
 	t.Logf("2-Engine c=32: %.1f wf/s (%.1f ops/s) | waitAllowed p50=%.2fms p95=%.2fms p99=%.2fms | step p50=%.2fms p95=%.2fms | errs=%d",
-		res2.WorkflowsPerS, res2.OpsPerSec, res2.WaitAllowed.P50Ms, res2.WaitAllowed.P95Ms, res2.WaitAllowed.P99Ms, res2.RecordStep.P50Ms, res2.RecordStep.P95Ms, res2.Errors)
+		res2.JobsPerS, res2.OpsPerSec, res2.WaitAllowed.P50Ms, res2.WaitAllowed.P95Ms, res2.WaitAllowed.P99Ms, res2.RecordStep.P50Ms, res2.RecordStep.P95Ms, res2.Errors)
 
 	// B3. Mid-thread failover: start & record take_payment on Engine A -> SIGTERM Engine A -> finish on Engine B
 	{

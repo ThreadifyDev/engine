@@ -122,10 +122,10 @@ type ValidateStepParams struct {
 	TerminalSteps          []string
 	AllowMultipleTerminals bool
 	Actor                  string // User who recorded this step (for .own permission filtering)
-	// WorkflowRunsJSON is a JSON array of queued workflow runs (see
-	// domain.WorkflowRun) to insert in the same transaction as the step commit,
-	// so a rule's ctx.triggerWorkflow(...) can't be lost after its ruling commits.
-	WorkflowRunsJSON []byte
+	// JobRunsJSON is a JSON array of queued job runs (see
+	// domain.JobRun) to insert in the same transaction as the step commit,
+	// so a rule's ctx.triggerJob(...) can't be lost after its ruling commits.
+	JobRunsJSON []byte
 }
 
 // Violation represents a validation violation

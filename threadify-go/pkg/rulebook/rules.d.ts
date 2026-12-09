@@ -155,19 +155,19 @@ declare module "@threadify/rules" {
     | "$thread.*";
 
   /**
-   * Workflow events. A hosted workflow started by `ctx.triggerWorkflow(...)` on
+   * Job events. A hosted job started by `ctx.triggerJob(...)` on
    * this thread finished for good:
-   * - `"$workflow.completed"`: every step succeeded.
-   * - `"$workflow.failed"`: the run failed after its last automatic retry.
-   * - `"$workflow.*"`: either.
+   * - `"$job.completed"`: every step succeeded.
+   * - `"$job.failed"`: the run failed after its last automatic retry.
+   * - `"$job.*"`: either.
    *
-   * `ctx.workflow` says which workflow and run; check `ctx.workflow.name` to
-   * react to one workflow only.
+   * `ctx.job` says which job and run; check `ctx.job.name` to
+   * react to one job only.
    */
-  export type WorkflowEvent = "$workflow.completed" | "$workflow.failed" | "$workflow.*";
+  export type JobEvent = "$job.completed" | "$job.failed" | "$job.*";
 
-  /** A finished workflow run, available as `ctx.workflow` in `$workflow.*` rules. */
-  export interface WorkflowOutcome {
+  /** A finished job run, available as `ctx.job` in `$job.*` rules. */
+  export interface JobOutcome {
     readonly name: string;
     readonly runId: string;
     readonly version: number;
@@ -175,14 +175,14 @@ declare module "@threadify/rules" {
     /** The last error, for failed runs. */
     readonly error?: string;
     readonly attempts: number;
-    /** The rule and rulebook whose `ctx.triggerWorkflow(...)` started the run. */
+    /** The rule and rulebook whose `ctx.triggerJob(...)` started the run. */
     readonly rule?: string;
     readonly rulebook?: string;
     readonly input: Readonly<Record<string, Json>>;
   }
 
-  /** A step name, a thread event, or a workflow event. */
-  export type OnTrigger = ThreadEvent | WorkflowEvent | (string & {});
+  /** A step name, a thread event, or a job event. */
+  export type OnTrigger = ThreadEvent | JobEvent | (string & {});
 
   /** Duration string using ms, s, m, h or d (100ms–7d), e.g. "30s", "15m", "1h30m", "2d". */
   export type Duration = string;
@@ -266,21 +266,21 @@ declare module "@threadify/rules" {
   }
 
   /**
-   * Augmented automatically by `.threadify/types/rulebook-workflows.d.ts` when
-   * `threadify rule setup`, `threadify workflow init`, or `threadify workflow sync` runs.
+   * Augmented automatically by `.threadify/types/rulebook-jobs.d.ts` when
+   * `threadify rule setup`, `threadify job init`, or `threadify job sync` runs.
    */
-  export interface ThreadifyWorkflows {}
+  export interface ThreadifyJobs {}
 
   /**
-   * Union of hosted `@threadify/workflows` names available in your workspace,
-   * with fallback support for any workflow name string.
+   * Union of hosted `@threadify/jobs` names available in your workspace,
+   * with fallback support for any job name string.
    */
-  export type KnownWorkflowName = keyof ThreadifyWorkflows extends never
+  export type KnownJobName = keyof ThreadifyJobs extends never
     ? string
-    : Extract<keyof ThreadifyWorkflows, string> | (string & {});
+    : Extract<keyof ThreadifyJobs, string> | (string & {});
 
-  export type WorkflowInputFor<W extends string> = W extends keyof ThreadifyWorkflows
-    ? ThreadifyWorkflows[W]
+  export type JobInputFor<W extends string> = W extends keyof ThreadifyJobs
+    ? ThreadifyJobs[W]
     : Record<string, Json>;
 
   export interface CheckContext {
@@ -294,11 +294,11 @@ declare module "@threadify/rules" {
     /**
      * `"thread_start"` for `"$thread.started"`;
      * `"thread_end"` for terminal thread events (check `thread.status` to see how it ended);
-     * `"workflow"` for workflow events (check `workflow`).
+     * `"job"` for job events (check `job`).
      */
-    readonly trigger: "step" | "before" | "thread_start" | "thread_end" | "after" | "workflow";
-    /** For `$workflow.*` rules, the finished run. Null otherwise. */
-    readonly workflow: WorkflowOutcome | null;
+    readonly trigger: "step" | "before" | "thread_start" | "thread_end" | "after" | "job";
+    /** For `$job.*` rules, the finished run. Null otherwise. */
+    readonly job: JobOutcome | null;
     /** For `after` rules, the ISO 8601 timestamp when the timer expired. Null otherwise. */
     readonly deadlineAt: string | null;
     /**
@@ -317,24 +317,24 @@ declare module "@threadify/rules" {
      * - `mode: threadify.STRICT`: enforces that the very next step in the thread must match
      *   one of `steps` (denies other `can()` calls and rejects other step recordings until satisfied).
      *
-     * Allowed in `on` (step, `$thread.started`, `$workflow.*`), `after`, and `before` rules;
+     * Allowed in `on` (step, `$thread.started`, `$job.*`), `after`, and `before` rules;
      * disallowed in terminal `$thread.completed`/`$thread.cancelled`/`$thread.closed`/`$thread.*` rules.
      */
     next(steps: string | readonly string[], options?: NextStepOptions): void;
     /**
      * Close the thread from an `on` (step) or `after` (timer) rule.
      * Defaults to status `"closed"`; can be combined with `violate(...)`.
-     * Cannot be called in `before`, `$thread.*` or `$workflow.*` rules.
+     * Cannot be called in `before`, `$thread.*` or `$job.*` rules.
      */
     closeThread(reason?: string, options?: CloseThreadOptions): void;
     /**
-     * Trigger a hosted `@threadify/workflows` workflow asynchronously (non-blocking).
-     * Allowed in `on` (step), `after` (timer), `$thread.*` and `$workflow.*` rules on
+     * Trigger a hosted `@threadify/jobs` job asynchronously (non-blocking).
+     * Allowed in `on` (step), `after` (timer), `$thread.*` and `$job.*` rules on
      * both passing and violating paths; disallowed in `before` rules. The run is
      * recorded with the ruling, retried with backoff when it fails, and resumes
      * after an Engine restart without repeating steps already on the ledger.
      */
-    triggerWorkflow<W extends KnownWorkflowName>(workflow: W, input?: WorkflowInputFor<W>): void;
+    triggerJob<W extends KnownJobName>(job: W, input?: JobInputFor<W>): void;
   }
 
   export interface RuleOptions {
@@ -344,7 +344,7 @@ declare module "@threadify/rules" {
      * Run when one of these steps lands (supports exact names and `*`/`?` glob
      * patterns such as `"mcp:stripe:*"`), on a thread event
      * (`"$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"`), or on a
-     * workflow event (`"$workflow.completed"`, `"$workflow.failed"` or `"$workflow.*"`).
+     * job event (`"$job.completed"`, `"$job.failed"` or `"$job.*"`).
      */
     on?: OnTrigger | OnTrigger[];
     /**

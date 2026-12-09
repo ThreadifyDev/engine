@@ -5,251 +5,197 @@ export type LayoutDirection = 'LR' | 'TB';
 
 export interface ComparisonLayoutOptions {
   showRules: boolean;
-  showWorkflows: boolean;
+  showJobs: boolean;
   showUnreached: boolean;
   showActualPath: boolean;
   direction: LayoutDirection;
   selectedService?: string | null;
 }
 
-export interface PositionedComparisonNode {
-  node: ComparisonFlowNode;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  dimmed: boolean;
-}
-
-export interface PositionedComparisonGraph {
-  nodes: PositionedComparisonNode[];
-  edges: ComparisonFlowEdge[];
+export interface ComparisonSummaryStats {
+  expectedSteps: number;
+  matchedSteps: number;
+  unexpectedSteps: number;
+  violatedSteps: number;
+  failedSteps: number;
+  rulesViolated: number;
+  jobsExpected: number;
+  jobsTriggered: number;
+  jobsFailed: number;
+  denialsCount: number;
+  omittedCount: number;
+  pendingNextCount: number;
+  pendingTimersCount: number;
 }
 
 export const NODE_DIMENSIONS: Record<ComparisonFlowNode['kind'], { width: number; height: number }> = {
   event: { width: 196, height: 56 },
   step: { width: 244, height: 92 },
   rule: { width: 238, height: 86 },
-  workflow: { width: 238, height: 88 },
+  job: { width: 238, height: 88 },
 };
 
 const EDGE_PRIORITY: Record<string, number> = {
-  violated: 6,
-  denied: 5,
-  pending: 4,
-  unexpected: 3,
-  matched: 2,
-  actual: 2,
-  unreached: 1,
+  violated: 6, denied: 5, pending: 4, unexpected: 3, matched: 2, actual: 2, unreached: 1,
 };
 
-function isActiveOrObserved(node: ComparisonFlowNode): boolean {
-  if (node.actual) return true;
-  if (node.id === 'event:$thread.started') return true;
-  if (node.denialCount > 0) return true;
-  if (
-    node.status === 'denied' ||
-    node.status === 'pending_next' ||
-    node.status === 'timer_pending' ||
-    node.status === 'violated' ||
-    node.status === 'failed' ||
-    node.status === 'running'
-  ) {
-    return true;
-  }
-  return false;
+export function nodeMeta(node: ComparisonFlowNode): Record<string, any> {
+  return node.metadata ?? {};
 }
 
-/**
- * Filters a ThreadComparisonFlow according to view toggles, contracts edges
- * across hidden rule nodes so the process stays connected, and computes
- * deterministic Dagre coordinates.
- */
-export function buildComparisonLayout(
-  flow: ThreadComparisonFlow,
-  options: ComparisonLayoutOptions,
-): PositionedComparisonGraph {
+export function summarizeComparisonFlow(flow: ThreadComparisonFlow): ComparisonSummaryStats {
+  const s: ComparisonSummaryStats = {
+    expectedSteps: 0, matchedSteps: 0, unexpectedSteps: 0, violatedSteps: 0, failedSteps: 0,
+    rulesViolated: 0, jobsExpected: 0, jobsTriggered: 0, jobsFailed: 0,
+    denialsCount: (flow.denials ?? []).reduce((sum, d) => sum + (d.count || 1), 0),
+    omittedCount: Object.values(flow.omittedSteps ?? {}).reduce((sum, n) => sum + Number(n || 0), 0),
+    pendingNextCount: (flow.nextSteps ?? []).reduce((sum, n) => sum + n.steps.length, 0),
+    pendingTimersCount: (flow.timers ?? []).filter(t => t.status === 'pending').length,
+  };
+  for (const n of flow.nodes ?? []) {
+    if (n.kind === 'step') {
+      if (n.expected) {
+        s.expectedSteps++;
+        if (n.actual) s.matchedSteps++;
+      } else if (n.actual && flow.hasRulebook) {
+        s.unexpectedSteps++;
+      }
+      if (n.status === 'violated') s.violatedSteps++;
+      else if (n.status === 'failed') s.failedSteps++;
+    } else if (n.kind === 'rule' && n.status === 'violated') {
+      s.rulesViolated++;
+    } else if (n.kind === 'job') {
+      if (n.expected) s.jobsExpected++;
+      if (n.actual) {
+        s.jobsTriggered++;
+        if (n.status === 'failed') s.jobsFailed++;
+      }
+    }
+  }
+  return s;
+}
+
+function isObserved(n: ComparisonFlowNode): boolean {
+  return (
+    n.actual ||
+    n.id === 'event:$thread.started' ||
+    Number(n.metadata?.denialCount ?? 0) > 0 ||
+    ['denied', 'pending_next', 'timer_pending', 'violated', 'failed', 'running'].includes(n.status)
+  );
+}
+
+export function buildComparisonLayout(flow: ThreadComparisonFlow, opts: ComparisonLayoutOptions) {
   const rawNodes = flow.nodes ?? [];
   const rawEdges = flow.edges ?? [];
+  const byId = new Map(rawNodes.map(n => [n.id, n]));
 
-  const nodeById = new Map<string, ComparisonFlowNode>();
-  for (const n of rawNodes) nodeById.set(n.id, n);
+  const visibleIds = new Set(
+    rawNodes
+      .filter(n => (opts.showRules || n.kind !== 'rule') && (opts.showJobs || n.kind !== 'job') && (opts.showUnreached || isObserved(n)))
+      .map(n => n.id),
+  );
 
-  // 1. Determine visible nodes.
-  const visibleNodeIds = new Set<string>();
-  for (const n of rawNodes) {
-    if (n.kind === 'rule' && !options.showRules) continue;
-    if (n.kind === 'workflow' && !options.showWorkflows) continue;
-    if (!options.showUnreached && !isActiveOrObserved(n)) continue;
-    visibleNodeIds.add(n.id);
-  }
-
-  // 2. Collect edges between visible nodes, plus contracted edges across hidden rule nodes.
   const edgeMap = new Map<string, ComparisonFlowEdge>();
-  const addEdge = (edge: ComparisonFlowEdge) => {
-    if (edge.from === edge.to) return;
-    if (!visibleNodeIds.has(edge.from) || !visibleNodeIds.has(edge.to)) return;
-    if (edge.kind === 'actual_sequence' && !options.showActualPath) return;
-
-    const key = `${edge.from}\0${edge.to}\0${edge.kind}`;
-    const existing = edgeMap.get(key);
-    if (!existing) {
-      edgeMap.set(key, edge);
+  const addEdge = (e: ComparisonFlowEdge) => {
+    if (e.from === e.to || !visibleIds.has(e.from) || !visibleIds.has(e.to)) return;
+    if (e.kind === 'actual_sequence' && !opts.showActualPath) return;
+    const key = `${e.from}\0${e.to}\0${e.kind}`;
+    const prev = edgeMap.get(key);
+    if (!prev) {
+      edgeMap.set(key, e);
       return;
     }
-    const existingPrio = EDGE_PRIORITY[existing.status] ?? 0;
-    const nextPrio = EDGE_PRIORITY[edge.status] ?? 0;
     edgeMap.set(key, {
-      ...existing,
-      status: nextPrio > existingPrio ? edge.status : existing.status,
-      expected: existing.expected || edge.expected,
-      actual: existing.actual || edge.actual,
-      animated: existing.animated || edge.animated,
-      label: existing.label || edge.label,
+      ...prev,
+      status: (EDGE_PRIORITY[e.status] ?? 0) > (EDGE_PRIORITY[prev.status] ?? 0) ? e.status : prev.status,
+      animated: prev.animated || e.animated,
+      label: prev.label || e.label,
     });
   };
 
-  for (const e of rawEdges) {
-    if (visibleNodeIds.has(e.from) && visibleNodeIds.has(e.to)) {
-      addEdge(e);
-    }
-  }
+  for (const e of rawEdges) addEdge(e);
 
-  // When rules are hidden, bridge (source -> hidden rule -> target) so expected next
-  // and workflow trigger connections stay intact.
-  if (!options.showRules) {
-    const incomingToRule = new Map<string, ComparisonFlowEdge[]>();
-    const outgoingFromRule = new Map<string, ComparisonFlowEdge[]>();
+  // Contract (source -> hidden rule -> target) when rules are toggled off.
+  if (!opts.showRules) {
+    const incoming = new Map<string, ComparisonFlowEdge[]>();
+    const outgoing = new Map<string, ComparisonFlowEdge[]>();
     for (const e of rawEdges) {
-      const toNode = nodeById.get(e.to);
-      const fromNode = nodeById.get(e.from);
-      if (toNode?.kind === 'rule' && !visibleNodeIds.has(e.to)) {
-        const list = incomingToRule.get(e.to) ?? [];
-        list.push(e);
-        incomingToRule.set(e.to, list);
+      if (byId.get(e.to)?.kind === 'rule' && !visibleIds.has(e.to)) {
+        (incoming.get(e.to) ?? incoming.set(e.to, []).get(e.to)!).push(e);
       }
-      if (fromNode?.kind === 'rule' && !visibleNodeIds.has(e.from)) {
-        const list = outgoingFromRule.get(e.from) ?? [];
-        list.push(e);
-        outgoingFromRule.set(e.from, list);
+      if (byId.get(e.from)?.kind === 'rule' && !visibleIds.has(e.from)) {
+        (outgoing.get(e.from) ?? outgoing.set(e.from, []).get(e.from)!).push(e);
       }
     }
-    for (const [ruleId, inEdges] of incomingToRule.entries()) {
-      const outEdges = outgoingFromRule.get(ruleId) ?? [];
-      for (const inE of inEdges) {
-        for (const outE of outEdges) {
-          if (!visibleNodeIds.has(inE.from) || !visibleNodeIds.has(outE.to)) continue;
-          const combinedStatus =
-            (EDGE_PRIORITY[outE.status] ?? 0) >= (EDGE_PRIORITY[inE.status] ?? 0)
-              ? outE.status
-              : inE.status;
+    for (const [ruleId, inList] of incoming) {
+      for (const inE of inList) {
+        for (const outE of outgoing.get(ruleId) ?? []) {
+          const status = (EDGE_PRIORITY[outE.status] ?? 0) >= (EDGE_PRIORITY[inE.status] ?? 0) ? outE.status : inE.status;
           addEdge({
             id: `bridge:${inE.from}:${ruleId}:${outE.to}:${outE.kind}`,
-            from: inE.from,
-            to: outE.to,
-            kind: outE.kind,
-            label: outE.label,
-            status: combinedStatus,
-            expected: inE.expected || outE.expected,
-            actual: inE.actual && outE.actual,
-            animated: inE.animated || outE.animated,
+            from: inE.from, to: outE.to, kind: outE.kind, label: outE.label,
+            status, animated: inE.animated || outE.animated,
           });
         }
       }
     }
   }
 
-  // Drop orphan non-start event nodes that have no remaining visible edges.
-  const connectedIds = new Set<string>();
+  const connected = new Set<string>();
   for (const e of edgeMap.values()) {
-    connectedIds.add(e.from);
-    connectedIds.add(e.to);
+    connected.add(e.from);
+    connected.add(e.to);
   }
-  const visibleNodes = rawNodes.filter(n => {
-    if (!visibleNodeIds.has(n.id)) return false;
-    if (n.kind === 'event' && n.id !== 'event:$thread.started' && !connectedIds.has(n.id)) {
-      return false;
-    }
-    return true;
-  });
-  const finalVisibleIds = new Set(visibleNodes.map(n => n.id));
-  const finalEdges = Array.from(edgeMap.values()).filter(
-    e => finalVisibleIds.has(e.from) && finalVisibleIds.has(e.to),
+  const visibleNodes = rawNodes.filter(
+    n => visibleIds.has(n.id) && (n.kind !== 'event' || n.id === 'event:$thread.started' || connected.has(n.id)),
   );
+  const finalIds = new Set(visibleNodes.map(n => n.id));
+  const edges = Array.from(edgeMap.values()).filter(e => finalIds.has(e.from) && finalIds.has(e.to));
 
-  // 3. Layout with Dagre.
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
   g.setGraph({
-    rankdir: options.direction,
-    ranksep: options.direction === 'LR' ? 96 : 74,
-    nodesep: options.direction === 'LR' ? 38 : 48,
+    rankdir: opts.direction,
+    ranksep: opts.direction === 'LR' ? 96 : 74,
+    nodesep: opts.direction === 'LR' ? 38 : 48,
     marginx: 32,
     marginy: 32,
   });
-
-  for (const n of visibleNodes) {
-    const dim = NODE_DIMENSIONS[n.kind] ?? { width: 220, height: 80 };
-    g.setNode(n.id, { width: dim.width, height: dim.height });
-  }
-  for (const e of finalEdges) {
-    g.setEdge(e.from, e.to);
-  }
-
+  for (const n of visibleNodes) g.setNode(n.id, NODE_DIMENSIONS[n.kind]);
+  for (const e of edges) g.setEdge(e.from, e.to);
   dagre.layout(g);
 
-  const positionedNodes: PositionedComparisonNode[] = visibleNodes.map(node => {
-    const dim = NODE_DIMENSIONS[node.kind] ?? { width: 220, height: 80 };
+  const nodes = visibleNodes.map(node => {
+    const dim = NODE_DIMENSIONS[node.kind];
     const pos = g.node(node.id);
-    const dimmed = Boolean(
-      options.selectedService &&
-        node.kind === 'step' &&
-        node.actorService &&
-        node.actorService !== options.selectedService,
-    );
+    const service = node.metadata?.actorService as string | undefined;
     return {
       node,
       x: (pos?.x ?? 0) - dim.width / 2,
       y: (pos?.y ?? 0) - dim.height / 2,
-      width: dim.width,
-      height: dim.height,
-      dimmed,
+      dimmed: Boolean(opts.selectedService && node.kind === 'step' && service && service !== opts.selectedService),
     };
   });
-
-  return {
-    nodes: positionedNodes,
-    edges: finalEdges,
-  };
+  return { nodes, edges };
 }
 
-/** Human-friendly countdown / elapsed string for an `after` rule deadline. */
-export function formatTimerDelta(deadlineIso?: string, nowMs: number = Date.now()): string | null {
+export function formatTimerDelta(deadlineIso?: string, nowMs = Date.now()): string | null {
   if (!deadlineIso) return null;
   const target = new Date(deadlineIso).getTime();
   if (Number.isNaN(target)) return null;
   const diff = target - nowMs;
-  const abs = Math.abs(diff);
-  const secs = Math.floor(abs / 1000);
+  const secs = Math.floor(Math.abs(diff) / 1000);
   const mins = Math.floor(secs / 60);
   const hours = Math.floor(mins / 60);
   const days = Math.floor(hours / 24);
-
-  let span: string;
-  if (days > 0) span = `${days}d ${hours % 24}h`;
-  else if (hours > 0) span = `${hours}h ${mins % 60}m`;
-  else if (mins > 0) span = `${mins}m ${secs % 60}s`;
-  else span = `${secs}s`;
-
+  const span = days > 0 ? `${days}d ${hours % 24}h` : hours > 0 ? `${hours}h ${mins % 60}m` : mins > 0 ? `${mins}m ${secs % 60}s` : `${secs}s`;
   return diff >= 0 ? `due in ${span}` : `${span} ago`;
 }
 
 export function formatStepDuration(startedAt?: string, finishedAt?: string): string | null {
   if (!startedAt || !finishedAt) return null;
-  const start = new Date(startedAt).getTime();
-  const end = new Date(finishedAt).getTime();
-  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
-  const ms = end - start;
+  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
+  if (Number.isNaN(ms) || ms < 0) return null;
   if (ms === 0) return '<1ms';
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`;

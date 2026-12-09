@@ -593,14 +593,12 @@ export default function ThreadDetailPage() {
                 error={comparisonError instanceof Error ? comparisonError : null}
                 selectedService={selectedService}
                 onNodeSelect={(node) => {
-                  // For actual executed steps with no special comparison-only overlays (or when clicking directly),
-                  // open ComparisonNodeDetail which also offers a one-click jump to Step Details — or jump straight
-                  // to Step Details if it's a clean actual step with no denials.
-                  if (node.kind === 'step' && node.actual && node.denialCount === 0 && !node.nextMode && node.expected) {
+                  const meta = node.metadata ?? {};
+                  if (node.kind === 'step' && node.actual && Number(meta.denialCount ?? 0) === 0 && !meta.nextMode && node.expected) {
                     const matched = (thread.steps ?? []).find(
                       s =>
-                        s.stepName === node.stepName &&
-                        (!node.idempotencyKey || s.idempotencyKey === node.idempotencyKey),
+                        s.stepName === (meta.stepName ?? node.label) &&
+                        (!meta.idempotencyKey || s.idempotencyKey === meta.idempotencyKey),
                     );
                     if (matched) {
                       setSelectedStep(matched);
@@ -859,8 +857,8 @@ export default function ThreadDetailPage() {
             title={
               currentComparisonNode.kind === 'rule'
                 ? 'Rule Comparison'
-                : currentComparisonNode.kind === 'workflow'
-                  ? 'Workflow Comparison'
+                : currentComparisonNode.kind === 'job'
+                  ? 'Job Comparison'
                   : currentComparisonNode.kind === 'event'
                     ? 'Lifecycle Event'
                     : 'Step Comparison'
@@ -869,7 +867,7 @@ export default function ThreadDetailPage() {
           >
             <ComparisonNodeDetail
               node={currentComparisonNode}
-              workflowRuns={comparisonFlow.workflowRuns}
+              jobRuns={comparisonFlow.jobRuns}
               timers={comparisonFlow.timers}
               onOpenActualStep={(stepName, idempotencyKey) => {
                 const matched = (thread.steps ?? []).find(

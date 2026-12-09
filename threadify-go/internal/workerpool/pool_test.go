@@ -297,14 +297,14 @@ func TestNotificationPoolConfig(t *testing.T) {
 	}
 }
 
-func TestWorkflowPoolConfig(t *testing.T) {
-	cfg := WorkflowPoolConfig()
+func TestJobPoolConfig(t *testing.T) {
+	cfg := JobPoolConfig()
 
-	if cfg.Name != "workflow" {
-		t.Errorf("Expected name 'workflow', got '%s'", cfg.Name)
+	if cfg.Name != "job" {
+		t.Errorf("Expected name 'job', got '%s'", cfg.Name)
 	}
 	if cfg.MinWorkers < 16 || cfg.MinWorkers < ValidationPoolConfig().MinWorkers*2 {
-		t.Errorf("Workflow pool should be sized for HTTP I/O, got MinWorkers=%d", cfg.MinWorkers)
+		t.Errorf("Job pool should be sized for HTTP I/O, got MinWorkers=%d", cfg.MinWorkers)
 	}
 	if cfg.MaxWorkers < 128 || cfg.MaxWorkers < cfg.MinWorkers {
 		t.Errorf("Unexpected MaxWorkers=%d", cfg.MaxWorkers)
@@ -333,8 +333,8 @@ func TestNewPools(t *testing.T) {
 	if pools.Activity == nil {
 		t.Error("Activity pool should not be nil")
 	}
-	if pools.Workflow == nil {
-		t.Error("Workflow pool should not be nil")
+	if pools.Job == nil {
+		t.Error("Job pool should not be nil")
 	}
 
 	if !pools.IsHealthy() {

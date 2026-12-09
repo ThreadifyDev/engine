@@ -1,0 +1,496 @@
+// Package job runs Threadify Hosted Jobs (`@threadify/jobs`):
+// TypeScript jobs compiled to CommonJS JavaScript by the CLI and executed
+// inside a bounded QuickJS sandbox with checkpointed steps and outbound HTTP.
+package job
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"modernc.org/quickjs"
+)
+
+//go:embed sdk.js
+var sdkSource string
+
+//go:embed jobs.d.ts
+var typeDefinitions string
+
+// TypeDefinitions returns the TypeScript types for "@threadify/jobs",
+// served by the Engine at GET /jobs/sdk and installed by the CLI.
+func TypeDefinitions() string { return typeDefinitions }
+
+// Limits bound what one job compilation or execution may consume.
+type Limits struct {
+	Load   time.Duration // time allowed to load/describe the job code
+	Run    time.Duration // total time allowed for job execution
+	Memory uintptr       // memory for the whole VM, in bytes
+	Stack  uintptr       // maximum stack size, in bytes
+}
+
+// DefaultLimits provides safe execution bounds for QuickJS job runs.
+var DefaultLimits = Limits{
+	Load:   200 * time.Millisecond,
+	Run:    60 * time.Second,
+	Memory: 32 << 20,
+	Stack:  512 << 10,
+}
+
+func effectiveLimits(l Limits) Limits {
+	if l.Load <= 0 {
+		l.Load = DefaultLimits.Load
+	}
+	if l.Run <= 0 {
+		l.Run = DefaultLimits.Run
+	}
+	if l.Memory == 0 {
+		l.Memory = DefaultLimits.Memory
+	}
+	if l.Stack == 0 {
+		l.Stack = DefaultLimits.Stack
+	}
+	return l
+}
+
+// ErrInvalidJob wraps every problem found while compiling or validating job code.
+var ErrInvalidJob = errors.New("invalid job")
+
+// JobTriggerContext describes the rule evaluation that triggered a job run.
+type JobTriggerContext struct {
+	Rulebook        string `json:"rulebook"`
+	RulebookVersion int    `json:"rulebookVersion"`
+	Rule            string `json:"rule"`
+	TriggerType     string `json:"triggerType"` // "step" | "after" | "thread_end" | "manual"
+	EventID         string `json:"eventId"`
+	StepName        string `json:"stepName,omitempty"`
+}
+
+// Step mirrors a recorded step in the ThreadSnapshot exposed to job code.
+type Step struct {
+	Name    string         `json:"name"`
+	Status  string         `json:"status"`
+	Context map[string]any `json:"context"`
+	Actor   string         `json:"actor"`
+	Service string         `json:"service"`
+	At      string         `json:"at"`
+	Retries int            `json:"retries"`
+}
+
+// ThreadSnapshot is the read-only thread view passed to ctx.thread.
+type ThreadSnapshot struct {
+	ID        string            `json:"id"`
+	Contract  string            `json:"contract"`
+	Status    string            `json:"status"`
+	StartedAt string            `json:"startedAt,omitempty"`
+	ParentID  string            `json:"parentId,omitempty"`
+	Refs      map[string]string `json:"refs"`
+	Tags      []string          `json:"tags"`
+	Steps     []Step            `json:"steps"`
+}
+
+// StepIdempotencyKey computes the deterministic idempotency key for a job step.
+func StepIdempotencyKey(runID string, seq int, stepName string) string {
+	return fmt.Sprintf("wf:%s:%d:%s", runID, seq, stepName)
+}
+
+// StepRecord describes a completed ctx.step(...) invocation to persist on the thread ledger and run journal.
+type StepRecord struct {
+	Seq              int               `json:"seq"`
+	StepName         string            `json:"stepName"`
+	IdempotencyKey   string            `json:"idempotencyKey"`
+	Result           json.RawMessage   `json:"result"`
+	Context          map[string]any    `json:"context"`
+	Refs             map[string]string `json:"refs,omitempty"`
+	PrivateKeys      []string          `json:"privateKeys,omitempty"`
+	WrappedResult    bool              `json:"wrappedResult,omitempty"`
+	HasCustomContext bool              `json:"hasCustomContext,omitempty"`
+	Replayed         bool              `json:"replayed,omitempty"`
+}
+
+// RunInput is the input to Job.Run.
+type RunInput struct {
+	RunID      string                       `json:"runId"`
+	Input      map[string]any               `json:"input"`
+	Trigger    JobTriggerContext            `json:"trigger"`
+	Thread     ThreadSnapshot               `json:"thread"`
+	HTTPConfig HTTPConfig                   `json:"-"`
+	DryRun     bool                         `json:"-"`
+	LiveHTTP   bool                         `json:"-"`
+	MockHTTP   map[string]MockHTTPResponse  `json:"-"`
+	LiveFused  bool                         `json:"-"`
+	MockFused  map[string]MockFusedResponse `json:"-"`
+}
+
+// RunDeps supplies host callbacks for secrets, Fused target resolution, ledger checkpoints, and step persistence.
+type RunDeps struct {
+	Secret       func(name string) (string, bool)
+	ResolveFused func(ctx context.Context) (FusedTargetConfig, error)
+	LoadStep     func(ctx context.Context, seq int, stepName, idempotencyKey string) (hit bool, result json.RawMessage, err error)
+	SaveStep     func(ctx context.Context, rec StepRecord) error
+}
+
+// RunResult summarizes a job execution (for both live runs and dry-run tests).
+type RunResult struct {
+	Steps         []StepRecord      `json:"steps"`
+	HTTPCalls     []HTTPCallRecord  `json:"httpCalls"`
+	FusedCalls    []FusedCallRecord `json:"fusedCalls"`
+	ExtractedRefs map[string]string `json:"extractedRefs,omitempty"`
+	DurationMs    int64             `json:"durationMs"`
+}
+
+// Job is a compiled, validated `@threadify/jobs` definition safe for concurrent runs.
+type Job struct {
+	Name             string
+	Description      string
+	DeclaredSteps    []string
+	DeclaredFusedOps []string
+	bytecode         []byte
+	limits           Limits
+}
+
+var (
+	sdkOnce     sync.Once
+	sdkBytecode []byte
+	sdkErr      error
+)
+
+func compiledSDK() ([]byte, error) {
+	sdkOnce.Do(func() {
+		vm, err := quickjs.NewVM()
+		if err != nil {
+			sdkErr = err
+			return
+		}
+		defer vm.Close()
+		sdkBytecode, sdkErr = vm.Compile(sdkSource, quickjs.EvalGlobal)
+	})
+	return sdkBytecode, sdkErr
+}
+
+func wrap(code string) string {
+	return "(function (module, exports, require) {\n" + code +
+		"\n})(__threadifyModule, __threadifyModule.exports, __threadifyRequire);"
+}
+
+func acquireVM(limits Limits) (*quickjs.VM, error) {
+	return defaultVMPool.acquire(limits)
+}
+
+func releaseVM(vm *quickjs.VM) {
+	defaultVMPool.release(vm)
+}
+
+// Compile validates compiled CommonJS job code in a fresh QuickJS VM and
+// extracts its metadata and statically declared steps.
+func Compile(code string, limits Limits) (*Job, error) {
+	if strings.TrimSpace(code) == "" {
+		return nil, fmt.Errorf("%w: the file is empty", ErrInvalidJob)
+	}
+	limits = effectiveLimits(limits)
+
+	vm, err := acquireVM(limits)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseVM(vm)
+
+	script := wrap(code)
+	bytecode, err := vm.Compile(script, quickjs.EvalGlobal)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidJob, err)
+	}
+	if err := vm.SetEvalTimeout(limits.Load); err != nil {
+		return nil, err
+	}
+	if _, err := vm.EvalBytecode(bytecode); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidJob, err)
+	}
+	raw, err := vm.Call("__threadifyJobDescribe")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidJob, err)
+	}
+
+	var described struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidJob, err)
+	}
+	if strings.TrimSpace(described.Name) == "" {
+		return nil, fmt.Errorf("%w: job name is required", ErrInvalidJob)
+	}
+
+	return &Job{
+		Name:             strings.TrimSpace(described.Name),
+		Description:      described.Description,
+		DeclaredSteps:    ExtractDeclaredSteps(code),
+		DeclaredFusedOps: ExtractDeclaredFusedOps(code),
+		bytecode:         bytecode,
+		limits:           limits,
+	}, nil
+}
+
+// Run executes the job in a fresh QuickJS VM, pumping pending Promise jobs
+// until async `run(ctx)` settles or hits timeout / memory / context limits.
+func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, error) {
+	if w == nil {
+		return nil, errors.New("job is nil")
+	}
+	if in.Input == nil {
+		in.Input = map[string]any{}
+	}
+	if in.Thread.Refs == nil {
+		in.Thread.Refs = map[string]string{}
+	}
+	if in.Thread.Tags == nil {
+		in.Thread.Tags = []string{}
+	}
+	if in.Thread.Steps == nil {
+		in.Thread.Steps = []Step{}
+	}
+
+	started := time.Now()
+	result := &RunResult{
+		Steps:         []StepRecord{},
+		HTTPCalls:     []HTTPCallRecord{},
+		FusedCalls:    []FusedCallRecord{},
+		ExtractedRefs: map[string]string{},
+	}
+
+	vm, err := acquireVM(w.limits)
+	if err != nil {
+		return result, err
+	}
+	defer releaseVM(vm)
+
+	stopInterrupt := context.AfterFunc(ctx, vm.Interrupt)
+	defer stopInterrupt()
+
+	if err := w.registerHostFuncs(ctx, vm, in, deps, result); err != nil {
+		return result, fmt.Errorf("job %q: register host funcs: %w", w.Name, err)
+	}
+
+	if err := vm.SetEvalTimeout(w.limits.Load); err != nil {
+		return result, err
+	}
+	if _, err := vm.EvalBytecode(w.bytecode); err != nil {
+		return result, fmt.Errorf("job %q: load: %w", w.Name, err)
+	}
+
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return result, fmt.Errorf("job %q: encode input: %w", w.Name, err)
+	}
+
+	if err := vm.SetEvalTimeout(w.limits.Run); err != nil {
+		return result, err
+	}
+	if _, err := vm.Call("__threadifyJobStart", string(payload)); err != nil {
+		return result, w.formatRunErr(err)
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			result.DurationMs = time.Since(started).Milliseconds()
+			return result, err
+		}
+		if _, err := vm.ExecutePendingJobs(); err != nil {
+			result.DurationMs = time.Since(started).Milliseconds()
+			return result, w.formatRunErr(err)
+		}
+		rawStatus, err := vm.Call("__threadifyJobStatus")
+		if err != nil {
+			result.DurationMs = time.Since(started).Milliseconds()
+			return result, w.formatRunErr(err)
+		}
+		var st struct {
+			Done  bool   `json:"done"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(fmt.Sprint(rawStatus)), &st); err != nil {
+			result.DurationMs = time.Since(started).Milliseconds()
+			return result, fmt.Errorf("job %q: unreadable status: %w", w.Name, err)
+		}
+		if st.Done {
+			result.DurationMs = time.Since(started).Milliseconds()
+			if st.Error != "" {
+				return result, fmt.Errorf("job %q failed: %s", w.Name, st.Error)
+			}
+			return result, nil
+		}
+		// Prevent infinite busy loop if an external unresolved promise somehow lingers.
+		result.DurationMs = time.Since(started).Milliseconds()
+		return result, fmt.Errorf("job %q did not settle (unresolved pending promise)", w.Name)
+	}
+}
+
+func (w *Job) formatRunErr(err error) error {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "interrupted"):
+		return fmt.Errorf("job %q timed out after %s", w.Name, w.limits.Run)
+	case strings.Contains(msg, "out of memory"):
+		return fmt.Errorf("job %q exceeded memory limit", w.Name)
+	default:
+		return fmt.Errorf("job %q: %w", w.Name, err)
+	}
+}
+
+func (w *Job) registerHostFuncs(ctx context.Context, vm *quickjs.VM, in RunInput, deps RunDeps, result *RunResult) error {
+	if err := vm.RegisterHostFunc("__threadifyWfSecret", func(args []any) (any, error) {
+		if len(args) < 1 || deps.Secret == nil {
+			return `{"found":false}`, nil
+		}
+		name := strings.TrimSpace(fmt.Sprint(args[0]))
+		val, ok := deps.Secret(name)
+		if !ok {
+			return `{"found":false}`, nil
+		}
+		b, _ := json.Marshal(struct {
+			Found bool   `json:"found"`
+			Value string `json:"value"`
+		}{Found: true, Value: val})
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfHttp", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"error":"missing HTTP request payload"}`, nil
+		}
+		var req httpExecRequest
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+			b, _ := json.Marshal(httpExecResponse{Error: err.Error()})
+			return string(b), nil
+		}
+		resp, rec := executeJobHTTP(ctx, in.RunID, in.HTTPConfig, in.DryRun, in.LiveHTTP, in.MockHTTP, req)
+		result.HTTPCalls = append(result.HTTPCalls, rec)
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return `{"error":"failed to encode HTTP response"}`, nil
+		}
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfFused", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"error":"missing Fused request payload"}`, nil
+		}
+		var req fusedExecRequest
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+			b, _ := json.Marshal(fusedExecResponse{Error: err.Error()})
+			return string(b), nil
+		}
+		resp, rec := executeJobFused(ctx, in.RunID, deps.ResolveFused, in.HTTPConfig, in.DryRun, in.LiveFused, in.MockFused, req)
+		result.FusedCalls = append(result.FusedCalls, rec)
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return `{"error":"failed to encode Fused response"}`, nil
+		}
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfStepLoad", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"hit":false}`, nil
+		}
+		var req struct {
+			Seq  int    `json:"seq"`
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(b), nil
+		}
+		if deps.LoadStep == nil {
+			return `{"hit":false}`, nil
+		}
+		idempKey := StepIdempotencyKey(in.RunID, req.Seq, req.Name)
+		hit, resJSON, err := deps.LoadStep(ctx, req.Seq, req.Name, idempKey)
+		if err != nil {
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(b), nil
+		}
+		if !hit {
+			return `{"hit":false}`, nil
+		}
+		if len(resJSON) == 0 {
+			resJSON = json.RawMessage("null")
+		}
+		result.Steps = append(result.Steps, StepRecord{
+			Seq:            req.Seq,
+			StepName:       req.Name,
+			IdempotencyKey: idempKey,
+			Result:         resJSON,
+			Replayed:       true,
+		})
+		b, _ := json.Marshal(struct {
+			Hit    bool            `json:"hit"`
+			Result json.RawMessage `json:"result"`
+		}{Hit: true, Result: resJSON})
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfStepSave", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"error":"missing step save payload"}`, nil
+		}
+		var payload struct {
+			Seq              int               `json:"seq"`
+			Name             string            `json:"name"`
+			Result           json.RawMessage   `json:"result"`
+			Context          map[string]any    `json:"context"`
+			Refs             map[string]string `json:"refs"`
+			PrivateKeys      []string          `json:"privateKeys"`
+			WrappedResult    bool              `json:"wrappedResult"`
+			HasCustomContext bool              `json:"hasCustomContext"`
+		}
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &payload); err != nil {
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(b), nil
+		}
+		rec := StepRecord{
+			Seq:              payload.Seq,
+			StepName:         payload.Name,
+			IdempotencyKey:   StepIdempotencyKey(in.RunID, payload.Seq, payload.Name),
+			Result:           payload.Result,
+			Context:          payload.Context,
+			Refs:             payload.Refs,
+			PrivateKeys:      payload.PrivateKeys,
+			WrappedResult:    payload.WrappedResult,
+			HasCustomContext: payload.HasCustomContext,
+		}
+		if rec.Context == nil {
+			rec.Context = map[string]any{"ok": true}
+		}
+		for k, v := range rec.Refs {
+			result.ExtractedRefs[k] = v
+		}
+		if deps.SaveStep != nil {
+			if err := deps.SaveStep(ctx, rec); err != nil {
+				b, _ := json.Marshal(map[string]any{"error": err.Error()})
+				return string(b), nil
+			}
+		}
+		result.Steps = append(result.Steps, rec)
+		return `{"ok":true}`, nil
+	}); err != nil {
+		return err
+	}
+
+	return nil
+}

@@ -532,7 +532,7 @@ type noopPlanService struct{}
 
 func (noopPlanService) CheckCompany(context.Context, string) error { return nil }
 func (noopPlanService) EnforceRulebooks(context.Context, string) error { return nil }
-func (noopPlanService) EnforceWorkflows(context.Context, string) error { return nil }
+func (noopPlanService) EnforceJobs(context.Context, string) error { return nil }
 func (noopPlanService) EnforceThreads(context.Context, string) error { return nil }
 func (noopPlanService) EnforceUsers(context.Context, string) error { return nil }
 func (noopPlanService) EnforceServiceAccounts(context.Context, string) error { return nil }
@@ -633,7 +633,7 @@ func TestRulebookSharing_DeprecationWarningsAndImpact(t *testing.T) {
 	require.Empty(t, btRaw.(BacktestRulebookResponse).Warnings)
 }
 
-func TestRulebookSharing_SharedRuleWorkflowTriggerSkippedOnImporterThread(t *testing.T) {
+func TestRulebookSharing_SharedRuleJobTriggerSkippedOnImporterThread(t *testing.T) {
 	store := newNotifyingRulebookStore(map[string]*teams.Team{
 		"team-a": {ID: "team-a-id", Name: "Team A", Slug: "team-a"},
 		"team-b": {ID: "team-b-id", Name: "Team B", Slug: "team-b"},
@@ -644,20 +644,20 @@ func TestRulebookSharing_SharedRuleWorkflowTriggerSkippedOnImporterThread(t *tes
 	teamACtx := sharingTestCtx("team-a-id", false)
 	teamBCtx := sharingTestCtx("team-b-id", false)
 
-	// Team A's shared rulebook calls ctx.triggerWorkflow("owner_wf").
+	// Team A's shared rulebook calls ctx.triggerJob("owner_wf").
 	sharedJS := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("shared_wf_rb", [
   buildRule("trigger_owner", {
     on: "take_payment",
-    check(ctx) { ctx.triggerWorkflow("owner_wf", { ok: true }); }
+    check(ctx) { ctx.triggerJob("owner_wf", { ok: true }); }
   })
 ]);`
-	// Team B's importing rulebook calls ctx.triggerWorkflow("importer_wf").
+	// Team B's importing rulebook calls ctx.triggerJob("importer_wf").
 	importerJS := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("importer_wf_rb", [
   buildRule("trigger_importer", {
     on: "take_payment",
-    check(ctx) { ctx.triggerWorkflow("importer_wf", { ok: true }); }
+    check(ctx) { ctx.triggerJob("importer_wf", { ok: true }); }
   })
 ], { imports: ["shared_wf_rb"] });`
 
@@ -682,36 +682,36 @@ module.exports = rulebook("importer_wf_rb", [
 	require.NoError(t, err)
 	require.Len(t, evalRes.Triggers, 2)
 
-	// Register owner_wf (Team A) and importer_wf (Team B) in workflow store; thread th-b belongs only to Team B.
-	wfStore := newMemWorkflowStore()
+	// Register owner_wf (Team A) and importer_wf (Team B) in job store; thread th-b belongs only to Team B.
+	wfStore := newMemJobStore()
 	live1 := 1
 	wfJS := func(name string) string {
-		return fmt.Sprintf(`const { workflow } = require("@threadify/workflows");
-module.exports = workflow(%q, { run() { return { ok: true }; } });`, name)
+		return fmt.Sprintf(`const { job } = require("@threadify/jobs");
+module.exports = job(%q, { run() { return { ok: true }; } });`, name)
 	}
-	wfStore.wfs["wf-a"] = &domain.Workflow{ID: "wf-a", Name: "owner_wf", CompanyID: "co", TeamID: "team-a-id", LatestVersion: 1, LiveVersion: &live1}
-	wfStore.versions["wf-a"] = map[int]*domain.WorkflowVersion{1: {ID: "wv-a1", WorkflowID: "wf-a", Version: 1, Status: domain.WorkflowVersionStatusLive, CompiledJS: wfJS("owner_wf")}}
-	wfStore.wfs["wf-b"] = &domain.Workflow{ID: "wf-b", Name: "importer_wf", CompanyID: "co", TeamID: "team-b-id", LatestVersion: 1, LiveVersion: &live1}
-	wfStore.versions["wf-b"] = map[int]*domain.WorkflowVersion{1: {ID: "wv-b1", WorkflowID: "wf-b", Version: 1, Status: domain.WorkflowVersionStatusLive, CompiledJS: wfJS("importer_wf")}}
+	wfStore.wfs["wf-a"] = &domain.Job{ID: "wf-a", Name: "owner_wf", CompanyID: "co", TeamID: "team-a-id", LatestVersion: 1, LiveVersion: &live1}
+	wfStore.versions["wf-a"] = map[int]*domain.JobVersion{1: {ID: "wv-a1", JobID: "wf-a", Version: 1, Status: domain.JobVersionStatusLive, CompiledJS: wfJS("owner_wf")}}
+	wfStore.wfs["wf-b"] = &domain.Job{ID: "wf-b", Name: "importer_wf", CompanyID: "co", TeamID: "team-b-id", LatestVersion: 1, LiveVersion: &live1}
+	wfStore.versions["wf-b"] = map[int]*domain.JobVersion{1: {ID: "wv-b1", JobID: "wf-b", Version: 1, Status: domain.JobVersionStatusLive, CompiledJS: wfJS("importer_wf")}}
 
-	baseLedger := newMemWorkflowLedger()
+	baseLedger := newMemJobLedger()
 	baseLedger.threads["th-b"] = th
-	ledger := &teamScopedWorkflowLedger{
-		memWorkflowLedger: baseLedger,
+	ledger := &teamScopedJobLedger{
+		memJobLedger: baseLedger,
 		teams:             map[string][]string{"th-b": {"team-b-id"}},
 	}
-	wfSvc := NewWorkflowService(wfStore, ledger, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	wfSvc := NewJobService(wfStore, ledger, nil, nil, nil, config.JobsConfig{}, zap.NewNop())
 
-	var events []domain.WorkflowTriggerEvent
+	var events []domain.JobTriggerEvent
 	for i, tr := range evalRes.Triggers {
-		events = append(events, domain.WorkflowTriggerEvent{
+		events = append(events, domain.JobTriggerEvent{
 			CompanyID:    "co",
 			ThreadID:     "th-b",
 			TeamID:       "team-b-id",
 			ContractName: "importer_wf_rb",
 			RulebookName: tr.SourceRulebook,
 			Rule:         tr.Rule,
-			WorkflowName: tr.Workflow,
+			JobName: tr.Job,
 			EventID:      fmt.Sprintf("ev-%d", i),
 			Input:        tr.Input,
 		})
@@ -719,20 +719,20 @@ module.exports = workflow(%q, { run() { return { ok: true }; } });`, name)
 	runs := wfSvc.PrepareRuns(context.Background(), events)
 	require.Len(t, runs, 2)
 
-	byName := map[string]domain.WorkflowRun{}
+	byName := map[string]domain.JobRun{}
 	for _, r := range runs {
-		byName[r.WorkflowName] = r
+		byName[r.JobName] = r
 	}
-	require.Equal(t, domain.WorkflowRunStatusSkipped, byName["owner_wf"].Status, "owner's workflow must be skipped on importer's thread")
+	require.Equal(t, domain.JobRunStatusSkipped, byName["owner_wf"].Status, "owner's job must be skipped on importer's thread")
 	require.Contains(t, byName["owner_wf"].Error, "belongs to a team")
-	require.Equal(t, domain.WorkflowRunStatusQueued, byName["importer_wf"].Status, "importer's own workflow must run as normal")
+	require.Equal(t, domain.JobRunStatusQueued, byName["importer_wf"].Status, "importer's own job must run as normal")
 }
 
-type teamScopedWorkflowLedger struct {
-	*memWorkflowLedger
+type teamScopedJobLedger struct {
+	*memJobLedger
 	teams map[string][]string
 }
 
-func (l *teamScopedWorkflowLedger) ThreadTeamIDs(_ context.Context, threadID string) ([]string, error) {
+func (l *teamScopedJobLedger) ThreadTeamIDs(_ context.Context, threadID string) ([]string, error) {
 	return l.teams[threadID], nil
 }

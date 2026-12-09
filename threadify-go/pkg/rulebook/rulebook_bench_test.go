@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func BenchmarkRulebookEvaluateBaselineVsTriggerWorkflow(b *testing.B) {
+func BenchmarkRulebookEvaluateBaselineVsTriggerJob(b *testing.B) {
 	baselineCode := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("order_fulfillment", [
   buildRule("validate_payment", {
@@ -31,7 +31,7 @@ module.exports = rulebook("order_fulfillment", [
         ctx.violate("Amount must be positive");
         return;
       }
-      ctx.triggerWorkflow("fulfill_paid_order", {
+      ctx.triggerJob("fulfill_paid_order", {
         orderId: ctx.thread.refs.order_id || "",
         customerId: ctx.thread.refs.customer_id || "",
         sku: String(ctx.step.context.sku || "SKU-1"),
@@ -83,7 +83,7 @@ module.exports = rulebook("order_fulfillment", [
 		}
 	})
 
-	b.Run("rule_with_triggerWorkflow", func(b *testing.B) {
+	b.Run("rule_with_triggerJob", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			res, evalErr := rbTrig.Evaluate(ctx, in)

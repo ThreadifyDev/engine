@@ -200,9 +200,9 @@ test('FusedConnectorView renders decluttered connected bar with Actions dropdown
   assert.match(html, /2 available on this Fused App/);
   assert.match(html, /href="\/u\/connectors\/webhooks(\?team=[^"]+)?"/);
   // Minimal 1-line CLI hint bar for both TypeScript SDKs
-  assert.match(html, /threadify workflow init/);
+  assert.match(html, /threadify job init/);
   assert.match(html, /threadify webhook init/);
-  assert.doesNotMatch(html, /threadify workflow setup/);
+  assert.doesNotMatch(html, /threadify job setup/);
   assert.doesNotMatch(html, /threadify fused init/);
   assert.doesNotMatch(html, /Save your inbound Fused webhook signing secret/);
 
