@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"threadify-go/shared/actionmapping"
 	shderrors "threadify-go/shared/errors"
 
 	"github.com/threadify/engine/internal/config"
@@ -578,7 +577,7 @@ func TestWorkflowServiceActiveThreadSealedChildAndLedgerResume(t *testing.T) {
 	store := newMemWorkflowStore()
 	ledger := newMemWorkflowLedger()
 	// httptest listens on loopback, which workflow egress blocks unless allowlisted.
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
 
 	// Seed an active thread and a sealed completed thread.
 	ledger.threads["th-active"] = &domain.Thread{
@@ -666,7 +665,7 @@ module.exports = workflow("invoice_sync", {
 func TestCausationDepthGuardAndShadowIgnore(t *testing.T) {
 	store := newMemWorkflowStore()
 	ledger := newMemWorkflowLedger()
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
 
 	ledger.threads["th-loop"] = &domain.Thread{
 		ID: "th-loop", CompanyID: "co-1", ContractName: "orders", OwnerID: "sa-1",
@@ -760,15 +759,6 @@ func (s *stubFlowContracts) ListForFlowGraph(_ context.Context, companyID, contr
 	return out, nil
 }
 
-type stubFlowActionStore struct{ rules []actionmapping.Rule }
-
-func (s *stubFlowActionStore) Load(context.Context, string) (actionmapping.Settings, error) {
-	return actionmapping.Settings{Rules: s.rules}, nil
-}
-func (s *stubFlowActionStore) Save(context.Context, string, string, []actionmapping.Rule) (actionmapping.Settings, error) {
-	return actionmapping.Settings{}, nil
-}
-
 func TestWorkflowFlowGraphAndDiagnostics(t *testing.T) {
 	liveVer := 1
 	rbGraph, _ := json.Marshal(codeRulebookGraph{
@@ -787,14 +777,8 @@ func TestWorkflowFlowGraphAndDiagnostics(t *testing.T) {
 			"c1@1": {ID: "v1", ContractID: "c1", Version: 1, Status: "live", Graph: rbGraph},
 		},
 	}
-	actions := &stubFlowActionStore{
-		rules: []actionmapping.Rule{
-			{Action: "checkout_submit", Contract: "orders", Version: 1, Step: "order_paid"},
-		},
-	}
-
 	store := newMemWorkflowStore()
-	svc := NewWorkflowService(store, nil, contracts, actions, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	svc := NewWorkflowService(store, nil, contracts, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
 
 	// Workflow 1: triggered by check_paid -> writes "customer_notified" (evaluates check_notified!)
 	wf1 := `const { workflow } = require("@threadify/workflows");
@@ -839,7 +823,7 @@ module.exports = workflow("orphan_wf", {
 	require.Equal(t, 1, g.Summary.Rulebooks)
 	require.Equal(t, 2, g.Summary.Rules)
 	require.Equal(t, 2, g.Summary.Workflows)
-	require.Equal(t, 1, g.Summary.Inputs)
+	require.Equal(t, 0, g.Summary.Inputs)
 
 	hasEdge := func(from, to, kind string) bool {
 		for _, e := range g.Edges {
@@ -849,7 +833,6 @@ module.exports = workflow("orphan_wf", {
 		}
 		return false
 	}
-	require.True(t, hasEdge("input:orders:checkout_submit", "step:orders:order_paid", "maps_to_step"))
 	require.True(t, hasEdge("step:orders:order_paid", "rule:orders:check_paid", "evaluates_rule"))
 	require.True(t, hasEdge("rule:orders:check_paid", "workflow:notify_customer", "triggers_workflow"))
 	require.True(t, hasEdge("workflow:notify_customer", "step:orders:customer_notified", "records_step"))
@@ -881,7 +864,7 @@ module.exports = workflow("orphan_wf", {
 func TestCodeRulebookDispatchRuleTriggers(t *testing.T) {
 	store := newMemWorkflowStore()
 	ledger := newMemWorkflowLedger()
-	wfSvc := NewWorkflowService(store, ledger, nil, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	wfSvc := NewWorkflowService(store, ledger, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
 
 	compiledWf := `const { workflow } = require("@threadify/workflows");
 module.exports = workflow("receipt_wf", {

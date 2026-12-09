@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Code2, FileText, Layers3, Route, Search, Trash2 } from 'lucide-react';
-import { api } from '~/lib/api';
+import { api, RulebookHasImportersError } from '~/lib/api';
 import { graphqlClient, type RulebookSummary } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import WorkspacePage from '~/components/WorkspacePage';
@@ -11,6 +11,8 @@ import { TeamSelect } from '~/components/TeamSelect';
 import ContractDraftEditor from '~/components/contracts/ContractDraftEditor';
 import RulebookCliGuide from '~/components/contracts/RulebookCliGuide';
 import RulebookGettingStarted from '~/components/contracts/RulebookGettingStarted';
+import { DeleteBlockedModal } from '~/components/contracts/RulebookSharingModals';
+import type { RulebookImporter } from '~/components/contracts/rulebook';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
@@ -44,6 +46,7 @@ export default function Contracts() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [teamFilter, setTeamFilter] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [deleteBlocked, setDeleteBlocked] = useState<{ name: string; importers: RulebookImporter[] } | null>(null);
   const { contractDraft, setContractEditorOpen } = useAgent();
   const hasDraft = Boolean(contractDraft.source.trim());
 
@@ -88,6 +91,10 @@ export default function Contracts() {
       if (contracts.length === 1 && offset > 0) setOffset(Math.max(0, offset - PAGE_SIZE));
       setRefresh(value => value + 1);
     } catch (cause) {
+      if (cause instanceof RulebookHasImportersError) {
+        setDeleteBlocked({ name: contract.name, importers: cause.importers });
+        return;
+      }
       setError(formatTeamError(cause, 'Failed to delete rulebook'));
     }
   };
@@ -106,11 +113,11 @@ export default function Contracts() {
     <WorkspacePage eyebrow="Workflow library" title="Rulebooks"
       description="Each process has its own rulebook. They live in your repo as code; every upload becomes a new version here."
       actions={canCreate && (
-        <div className="flex flex-wrap gap-3">
-          <button type="button" onClick={() => setContractEditorOpen(true)} className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm press focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"><Code2 className="h-4 w-4" />{hasDraft ? 'Continue draft' : 'Write code'}</button>
+        <div className="flex flex-wrap gap-2 sm:gap-3">
+          <button type="button" onClick={() => setContractEditorOpen(true)} className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm press focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"><Code2 className="h-4 w-4" />{hasDraft ? 'Continue draft' : 'Write code'}</button>
           <Link to="/u/rulebooks/generate"
-            className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
-            <Route className="h-4 w-4" /> Generate from threads
+            className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
+            <Route className="h-4 w-4" /> <span className="sm:hidden">Generate</span><span className="hidden sm:inline">Generate from threads</span>
           </Link>
         </div>
       )}>
@@ -165,7 +172,12 @@ export default function Contracts() {
           </div>
         ) : (
           <ul className="divide-y divide-stone-100">
-            {contracts.map(contract => (
+            {contracts.map(contract => {
+              const canManageRow = canAssignTeam || contract.sharing !== undefined;
+              const isShared = contract.sharing === 'teams' || contract.sharing === 'engine' || !canManageRow;
+              const hasDeprecatedImport = (contract.deprecatedImports?.length ?? 0) > 0;
+              const hasUnsharedImport = (contract.unsharedImports?.length ?? 0) > 0;
+              return (
               <li key={contract.id} className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-stone-50 sm:px-4">
                 <Link to={'/u/rulebooks/' + contract.id} className="flex min-w-0 flex-1 items-center gap-4 rounded-lg px-2 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark sm:px-3">
                   <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-white text-stone-500 sm:flex"><FileText className="h-4 w-4" /></span>
@@ -173,6 +185,26 @@ export default function Contracts() {
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold text-stone-900">{contract.name}</span>
                       {contract.team && <TeamChip team={contract.team} compact />}
+                      {isShared && (
+                        <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/30">
+                          {contract.sharing === 'engine' ? 'Shared · Engine' : !canManageRow ? 'Shared (read-only)' : 'Shared'}
+                        </span>
+                      )}
+                      {contract.deprecation && (
+                        <span className="rounded-md bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink ring-1 ring-ink/40">
+                          Deprecated
+                        </span>
+                      )}
+                      {hasDeprecatedImport && (
+                        <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-950 ring-1 ring-amber-400">
+                          Deprecated import
+                        </span>
+                      )}
+                      {hasUnsharedImport && (
+                        <span className="rounded-md bg-red-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-red-900 ring-1 ring-red-400">
+                          Unshared import
+                        </span>
+                      )}
                     </span>
                     <span className="mt-1 block truncate text-xs text-stone-500">{contract.description && contract.description !== contract.name ? contract.description : 'Published rulebook'}</span>
                   </span>
@@ -180,14 +212,15 @@ export default function Contracts() {
                   <span className="shrink-0 rounded-md border-2 border-ink bg-emerald-200 px-2 py-1 text-xs font-semibold text-ink">v{contract.latestVersion || 1}</span>
                   <ArrowRight className="h-4 w-4 shrink-0 text-stone-400 transition-transform group-hover:translate-x-0.5 group-hover:text-stone-700" />
                 </Link>
-                {canDelete && contract.isOwner !== false && (
+                {canDelete && contract.isOwner !== false && canManageRow && (
                   <button type="button" onClick={() => handleDelete(contract)} aria-label={'Delete ' + contract.name}
                     className="rounded-lg p-2 text-stone-400 hover:bg-red-50 hover:text-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">
                     <Trash2 className="h-4 w-4" />
                   </button>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
 
@@ -206,6 +239,12 @@ export default function Contracts() {
           <RulebookCliGuide />
         </GuideDisclosure>
       )}
+      <DeleteBlockedModal
+        open={deleteBlocked !== null}
+        onClose={() => setDeleteBlocked(null)}
+        rulebookName={deleteBlocked?.name ?? ''}
+        importers={deleteBlocked?.importers ?? []}
+      />
     </WorkspacePage>
   );
 }

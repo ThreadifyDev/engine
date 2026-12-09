@@ -91,6 +91,9 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 		if metricsRepo != nil {
 			metricsRepo.ClearCache()
 		}
+		if svcs != nil && svcs.rulebookAPI != nil {
+			svcs.rulebookAPI.InvalidateLiveCache()
+		}
 		c.JSON(http.StatusOK, gin.H{"deleted": true})
 	})
 
@@ -125,6 +128,9 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 		if metricsRepo != nil {
 			metricsRepo.ClearCache()
 		}
+		if svcs != nil && svcs.rulebookAPI != nil {
+			svcs.rulebookAPI.InvalidateLiveCache()
+		}
 		c.JSON(http.StatusOK, gin.H{"updated": true})
 	})
 
@@ -140,6 +146,9 @@ func mountTeamRoutes(v1 *gin.RouterGroup, inf *infra, svcs *services, metricsRep
 		}
 		if metricsRepo != nil {
 			metricsRepo.ClearCache()
+		}
+		if svcs != nil && svcs.rulebookAPI != nil {
+			svcs.rulebookAPI.InvalidateLiveCache()
 		}
 		c.JSON(http.StatusOK, gin.H{"updated": true})
 	})

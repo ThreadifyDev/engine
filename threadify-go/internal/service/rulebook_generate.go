@@ -198,11 +198,7 @@ type cohort struct {
 }
 
 func finishedStatus(s domain.ThreadStatus) bool {
-	switch s {
-	case domain.ThreadStatusCompleted, domain.ThreadStatusFailed, domain.ThreadStatusCancelled, domain.ThreadStatusClosed:
-		return true
-	}
-	return false
+	return s.IsTerminal()
 }
 
 func newThreadRun(item postgres.BacktestThreadData) *threadRun {
@@ -510,7 +506,7 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 	}
 	scope := postgres.TeamScopeFromContext(ctx)
 	if sel.Contract != "" && !scope.All && s.store != nil {
-		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Contract, companyID); cErr == nil && c != nil && !scope.AllowsTeam(c.TeamID) {
+		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Contract, companyID); cErr == nil && c != nil && !scope.AllowsRulebookRead(c) {
 			return cohort{}, 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 		}
 	}

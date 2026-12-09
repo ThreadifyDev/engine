@@ -6,7 +6,7 @@ import (
 	"threadify-go/shared/teams"
 )
 
-// ThreadStatus represents the current state of a thread
+// ThreadStatus represents the current lifecycle state of a thread.
 type ThreadStatus string
 
 const (
@@ -16,6 +16,120 @@ const (
 	ThreadStatusCancelled ThreadStatus = "cancelled"
 	ThreadStatusClosed    ThreadStatus = "closed"
 )
+
+// SQL fragments derived from the canonical ThreadStatus enum values so SQL
+// queries share one source of truth instead of duplicating literal lists.
+// Consistency with ThreadStatus predicates is verified by unit tests.
+const (
+	SQLThreadStatusActive                = "'active'"
+	SQLThreadStatusCompleted             = "'completed'"
+	SQLThreadStatusFailed                = "'failed'"
+	SQLThreadStatusTerminalList          = "'completed', 'cancelled', 'closed', 'failed'"
+	SQLThreadStatusClosedAtList          = "'cancelled', 'closed', 'failed'"
+	SQLThreadStatusFailedOrCancelledList = "'failed', 'cancelled'"
+)
+
+// AllThreadStatuses returns every valid ThreadStatus enum value.
+func AllThreadStatuses() []ThreadStatus {
+	return []ThreadStatus{
+		ThreadStatusActive,
+		ThreadStatusCompleted,
+		ThreadStatusFailed,
+		ThreadStatusCancelled,
+		ThreadStatusClosed,
+	}
+}
+
+// String returns the wire/storage string value of the thread status.
+func (s ThreadStatus) String() string {
+	return string(s)
+}
+
+// NormalizeThreadStatus maps an empty stored status to ThreadStatusActive and
+// preserves any other value as a typed ThreadStatus.
+func NormalizeThreadStatus(raw string) ThreadStatus {
+	if raw == "" {
+		return ThreadStatusActive
+	}
+	return ThreadStatus(raw)
+}
+
+// ParseThreadStatus parses and validates a raw status string into a ThreadStatus.
+func ParseThreadStatus(raw string) (ThreadStatus, bool) {
+	status := ThreadStatus(raw)
+	if !status.IsValid() {
+		return "", false
+	}
+	return status, true
+}
+
+// IsValid reports whether s is a known ThreadStatus enum value.
+func (s ThreadStatus) IsValid() bool {
+	switch s {
+	case ThreadStatusActive,
+		ThreadStatusCompleted,
+		ThreadStatusFailed,
+		ThreadStatusCancelled,
+		ThreadStatusClosed:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTerminal reports whether the thread has reached a final state that cannot
+// transition further (eligible for terminal sealing, archival, and retention).
+func (s ThreadStatus) IsTerminal() bool {
+	switch s {
+	case ThreadStatusCompleted,
+		ThreadStatusFailed,
+		ThreadStatusCancelled,
+		ThreadStatusClosed:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsOpen reports whether the thread has not reached a terminal state.
+func (s ThreadStatus) IsOpen() bool {
+	return !s.IsTerminal()
+}
+
+// AcceptsSteps reports whether new steps, `can` grants, and active timers may
+// proceed for a thread in this status. An empty status defaults to active.
+func (s ThreadStatus) AcceptsSteps() bool {
+	return s == "" || s == ThreadStatusActive
+}
+
+// CanEnd reports whether a thread in this status may transition to a terminal state.
+func (s ThreadStatus) CanEnd() bool {
+	return !s.IsTerminal()
+}
+
+// IsValidEndStatus reports whether s is a permitted target status for EndThread.
+// When allowClosed is true, system lifecycle rules may also transition to closed.
+func (s ThreadStatus) IsValidEndStatus(allowClosed bool) bool {
+	switch s {
+	case ThreadStatusCancelled, ThreadStatusCompleted:
+		return true
+	case ThreadStatusClosed:
+		return allowClosed
+	default:
+		return false
+	}
+}
+
+// RecordsClosedAt reports whether transitioning into s records closed_at
+// (as opposed to completed_at for ThreadStatusCompleted).
+func (s ThreadStatus) RecordsClosedAt() bool {
+	switch s {
+	case ThreadStatusCancelled, ThreadStatusClosed, ThreadStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
 
 // StepStatus represents the current state of a step
 type StepStatus string
@@ -125,16 +239,29 @@ func (t *Thread) Cancel() {
 	t.CompletedAt = &now
 }
 
-// IsActive returns true if the thread is active
+// IsActive returns true if the thread is active.
 func (t *Thread) IsActive() bool {
 	return t.Status == ThreadStatusActive
 }
 
-// IsCompleted returns true if the thread is completed (success or failure)
+// AcceptsSteps reports whether the thread currently accepts new steps and grants.
+func (t *Thread) AcceptsSteps() bool {
+	return t.Status.AcceptsSteps()
+}
+
+// IsTerminal reports whether the thread has reached a terminal state.
+func (t *Thread) IsTerminal() bool {
+	return t.Status.IsTerminal()
+}
+
+// IsOpen reports whether the thread has not reached a terminal state.
+func (t *Thread) IsOpen() bool {
+	return t.Status.IsOpen()
+}
+
+// IsCompleted returns true if the thread has reached any terminal state.
 func (t *Thread) IsCompleted() bool {
-	return t.Status == ThreadStatusCompleted ||
-		t.Status == ThreadStatusFailed ||
-		t.Status == ThreadStatusCancelled
+	return t.Status.IsTerminal()
 }
 
 // ThreadEvent represents an event in a thread's activity queue

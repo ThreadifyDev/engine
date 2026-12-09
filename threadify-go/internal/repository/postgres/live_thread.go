@@ -188,7 +188,7 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 		thread.ContractVersion = contractVersion
 	}
 	if status != nil {
-		thread.Status = domain.ThreadStatus(*status)
+		thread.Status = domain.NormalizeThreadStatus(*status)
 	} else {
 		thread.Status = domain.ThreadStatusActive
 	}
@@ -303,7 +303,7 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 		thread.ContractVersion = contractVersion
 	}
 	if status != nil {
-		thread.Status = domain.ThreadStatus(*status)
+		thread.Status = domain.NormalizeThreadStatus(*status)
 	} else {
 		thread.Status = domain.ThreadStatusActive
 	}
@@ -384,35 +384,16 @@ func (r *LiveThreadRepository) GetCompletedSteps(ctx context.Context, threadID s
 	return steps, rows.Err()
 }
 
-func (r *LiveThreadRepository) GetLatestCompletedStep(ctx context.Context, threadID string) (string, error) {
-	var name, key string
-	err := r.pool.QueryRow(ctx, `
-		SELECT step_name, idempotency_key
-		FROM thread_live_step_states
-		WHERE thread_id = $1 AND status IN ('success', 'completed')
-		ORDER BY last_updated_at DESC
-		LIMIT 1`,
-		threadID,
-	).Scan(&name, &key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return name + ":" + key, nil
-}
-
-// UpdateThreadStatus atomically transitions an active thread to a terminal state,
+// UpdateThreadStatus atomically transitions a non-terminal thread to a terminal state,
 // re-seals its hybrid PQ integrity seal, resolves any pending waits/grants, and
 // notifies subscribers across all Engine instances in a single SQL CTE.
-func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID string, status string, timestamp time.Time) error {
-	return r.UpdateTerminalStatusAndWaits(ctx, threadID, status, "Thread "+status, timestamp)
+func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID string, status domain.ThreadStatus, timestamp time.Time) error {
+	return r.UpdateTerminalStatusAndWaits(ctx, threadID, status, "Thread "+status.String(), timestamp)
 }
 
 // UpdateTerminalStatusAndWaits pre-signs the PQ integrity seal outside any DB lock
 // and commits the terminal status update + wait/grant cancellation + pg_notify in 1 optimistic CAS CTE.
-func (r *LiveThreadRepository) UpdateTerminalStatusAndWaits(ctx context.Context, threadID, status, waitMessage string, timestamp time.Time) error {
+func (r *LiveThreadRepository) UpdateTerminalStatusAndWaits(ctx context.Context, threadID string, status domain.ThreadStatus, waitMessage string, timestamp time.Time) error {
 	return r.updateTerminalStatusAndWaits(ctx, threadID, status, waitMessage, timestamp, "", "", 0)
 }
 
@@ -422,18 +403,20 @@ func (r *LiveThreadRepository) CompleteOTelThreadAndTrace(ctx context.Context, t
 	if mapTTL <= 0 {
 		mapTTL = 24 * time.Hour
 	}
-	return r.updateTerminalStatusAndWaits(ctx, threadID, "completed", "Thread completed", timestamp, companyID, scopedTraceKey, mapTTL)
+	return r.updateTerminalStatusAndWaits(ctx, threadID, domain.ThreadStatusCompleted, "Thread "+domain.ThreadStatusCompleted.String(), timestamp, companyID, scopedTraceKey, mapTTL)
 }
 
 func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 	ctx context.Context,
-	threadID, status, waitMessage string,
+	threadID string,
+	status domain.ThreadStatus,
+	waitMessage string,
 	timestamp time.Time,
 	otelCompanyID, otelTraceKey string,
 	otelTTL time.Duration,
 ) error {
 	if waitMessage == "" {
-		waitMessage = "Thread " + status
+		waitMessage = "Thread " + status.String()
 	}
 	notifyPayload := ""
 	if r.notifier != nil {
@@ -442,9 +425,10 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 	hasOTelCorr := otelCompanyID != "" && otelTraceKey != ""
 	otelExp := time.Now().UTC().Add(otelTTL)
 
-	hintHash, hintStatus, hintCount, hasHint := r.mirror.GetHashHint(threadID)
-	if hasHint && isLiveTerminalStatus(hintStatus) {
-		if hasOTelCorr && hintStatus == "completed" {
+	hintHash, hintStatusRaw, hintCount, hasHint := r.mirror.GetHashHint(threadID)
+	hintStatus := domain.NormalizeThreadStatus(hintStatusRaw)
+	if hasHint && hintStatus.IsTerminal() {
+		if hasOTelCorr && hintStatus == domain.ThreadStatusCompleted {
 			_, err := r.pool.Exec(ctx, `
 				INSERT INTO otel_trace_correlations (company_id, trace_id, thread_id, completed, expires_at, updated_at)
 				VALUES ($1, $2, '', TRUE, $3, NOW())
@@ -460,19 +444,20 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 	}
 	if !hasHint {
 		err := r.pool.QueryRow(ctx, `
-			SELECT COALESCE(status, 'active'), COALESCE(last_hash, ''), hash_event_count
+			SELECT COALESCE(status, `+domain.SQLThreadStatusActive+`), COALESCE(last_hash, ''), hash_event_count
 			FROM threads
 			WHERE id = $1`,
 			threadID,
-		).Scan(&hintStatus, &hintHash, &hintCount)
+		).Scan(&hintStatusRaw, &hintHash, &hintCount)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("query thread for status update: %w", err)
 		}
-		if isLiveTerminalStatus(hintStatus) {
-			if hasOTelCorr && hintStatus == "completed" {
+		hintStatus = domain.NormalizeThreadStatus(hintStatusRaw)
+		if hintStatus.IsTerminal() {
+			if hasOTelCorr && hintStatus == domain.ThreadStatusCompleted {
 				_, err := r.pool.Exec(ctx, `
 					INSERT INTO otel_trace_correlations (company_id, trace_id, thread_id, completed, expires_at, updated_at)
 					VALUES ($1, $2, '', TRUE, $3, NOW())
@@ -500,15 +485,15 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 		}
 
 		var (
-			curStatus string
-			curHash   string
-			curCount  int
-			updated   bool
-			newVer    int64
+			curStatusRaw string
+			curHash      string
+			curCount     int
+			updated      bool
+			newVer       int64
 		)
 		err = r.pool.QueryRow(ctx, `
 			WITH cur AS (
-				SELECT COALESCE(status, 'active') AS status,
+				SELECT COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status,
 				       COALESCE(last_hash, '') AS last_hash,
 				       hash_event_count
 				FROM threads
@@ -520,12 +505,12 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 				SET status = $2::varchar,
 				    integrity_seal = COALESCE($6::jsonb, integrity_seal),
 				    state_version = state_version + 1,
-				    completed_at = CASE WHEN $2::varchar = 'completed' THEN COALESCE(completed_at, $3) ELSE completed_at END,
-				    closed_at = CASE WHEN $2::varchar IN ('cancelled', 'closed', 'failed') THEN COALESCE(closed_at, $3) ELSE closed_at END,
+				    completed_at = CASE WHEN $2::varchar = `+domain.SQLThreadStatusCompleted+` THEN COALESCE(completed_at, $3) ELSE completed_at END,
+				    closed_at = CASE WHEN $2::varchar IN (`+domain.SQLThreadStatusClosedAtList+`) THEN COALESCE(closed_at, $3) ELSE closed_at END,
 				    updated_at = $3
 				FROM cur
 				WHERE threads.id = $1
-				  AND cur.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+				  AND cur.status NOT IN (`+domain.SQLThreadStatusTerminalList+`)
 				  AND cur.last_hash = $7
 				  AND cur.hash_event_count = $8
 				RETURNING threads.state_version
@@ -561,7 +546,7 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 				SELECT $11, $12, '', TRUE, $13, NOW()
 				FROM cur
 				WHERE $10::boolean
-				  AND (EXISTS (SELECT 1 FROM upd) OR cur.status = 'completed')
+				  AND (EXISTS (SELECT 1 FROM upd) OR cur.status = `+domain.SQLThreadStatusCompleted+`)
 				ON CONFLICT (company_id, trace_id) DO UPDATE SET
 					completed = TRUE,
 					expires_at = EXCLUDED.expires_at,
@@ -574,10 +559,10 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 			       COALESCE((SELECT state_version FROM upd), 0),
 			       CASE WHEN EXISTS(SELECT 1 FROM upd) AND $5 <> '' THEN pg_notify($4, $5) END
 			FROM cur`,
-			threadID, status, timestamp.UTC(), waitChangesChannel, notifyPayload, sealJSON,
+			threadID, status.String(), timestamp.UTC(), waitChangesChannel, notifyPayload, sealJSON,
 			hintHash, hintCount, waitMessage,
 			hasOTelCorr, otelCompanyID, otelTraceKey, otelExp,
-		).Scan(&curStatus, &curHash, &curCount, &updated, &newVer, new(interface{}))
+		).Scan(&curStatusRaw, &curHash, &curCount, &updated, &newVer, new(interface{}))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -591,7 +576,8 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 			}
 			return nil
 		}
-		if isLiveTerminalStatus(curStatus) {
+		curStatus := domain.NormalizeThreadStatus(curStatusRaw)
+		if curStatus.IsTerminal() {
 			return nil
 		}
 		hintStatus, hintHash, hintCount = curStatus, curHash, curCount
@@ -696,7 +682,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 	oldHash, curStatus, oldCount, hasHint := r.mirror.GetHashHint(threadID)
 	if !hasHint {
 		err := r.pool.QueryRow(ctx, `
-			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, 'active')
+			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, `+domain.SQLThreadStatusActive+`)
 			FROM threads
 			WHERE id = $1`,
 			threadID,
@@ -711,11 +697,9 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 
 	const maxAttempts = 8
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if curStatus == "" {
-			curStatus = "active"
-		}
-		if isLiveTerminalStatus(curStatus) {
-			return "", "", fmt.Errorf("Cannot add steps to %s thread", curStatus)
+		threadStatus := domain.NormalizeThreadStatus(curStatus)
+		if !threadStatus.AcceptsSteps() {
+			return "", "", fmt.Errorf("Cannot add steps to %s thread", threadStatus)
 		}
 
 		newHash, err := compute(oldHash)
@@ -725,7 +709,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 		nextCount := oldCount + 1
 		var sealJSON []byte
 		if r.signingKeys != nil {
-			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, curStatus)
+			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
 			if err != nil {
 				return "", "", fmt.Errorf("seal thread after step advance: %w", err)
 			}
@@ -743,7 +727,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 				WITH cur AS (
 					SELECT COALESCE(last_hash, '') AS last_hash,
 					       hash_event_count,
-					       COALESCE(status, 'active') AS status
+					       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
 					FROM threads
 					WHERE id = $1
 				),
@@ -758,8 +742,8 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 					WHERE id = $1
 					  AND COALESCE(last_hash, '') = $6
 					  AND hash_event_count = $7
-					  AND COALESCE(status, 'active') = $8
-					  AND status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+					  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
+					  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
 					RETURNING state_version
 				)
 				SELECT EXISTS(SELECT 1 FROM upd),
@@ -768,7 +752,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 				       cur.hash_event_count,
 				       cur.status
 				FROM cur`,
-				threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, curStatus,
+				threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, threadStatus.String(),
 			).Scan(&updated, &newVer, &freshHash, &freshCnt, &freshStat)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return "", "", errors.New("Thread not found")
@@ -798,7 +782,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 			WITH cur AS (
 				SELECT COALESCE(last_hash, '') AS last_hash,
 				       hash_event_count,
-				       COALESCE(status, 'active') AS status
+				       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
 				FROM threads
 				WHERE id = $1
 			),
@@ -829,8 +813,8 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 				WHERE id = $1
 				  AND COALESCE(last_hash, '') = $6
 				  AND hash_event_count = $7
-				  AND COALESCE(status, 'active') = $8
-				  AND status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
+				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
 				  AND (NOT $9::boolean OR EXISTS (SELECT 1 FROM g_ok))
 				RETURNING state_version
 			),
@@ -905,7 +889,7 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 	return "", "", fmt.Errorf("failed to advance hash after %d attempts", maxAttempts)
 }
 
-func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, lastHash string, eventCount int, status string) ([]byte, error) {
+func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, lastHash string, eventCount int, status domain.ThreadStatus) ([]byte, error) {
 	if r.signingKeys == nil || lastHash == "" {
 		return nil, nil
 	}
@@ -917,7 +901,7 @@ func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, last
 		ThreadID:   threadID,
 		LastHash:   lastHash,
 		EventCount: eventCount,
-		Status:     status,
+		Status:     status.String(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sign thread seal: %w", err)
@@ -927,13 +911,4 @@ func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, last
 		return nil, fmt.Errorf("marshal thread seal: %w", err)
 	}
 	return sealJSON, nil
-}
-
-func isLiveTerminalStatus(status string) bool {
-	switch status {
-	case "completed", "cancelled", "closed", "failed":
-		return true
-	default:
-		return false
-	}
 }

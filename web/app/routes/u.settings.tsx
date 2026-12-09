@@ -92,11 +92,6 @@ export default function Settings() {
       navigate('/u/account', { replace: true });
       return;
     }
-    if (tabParam === 'traces') {
-      // Trace ingestion rules moved to Connectors → OpenTelemetry.
-      navigate('/u/connectors?tab=opentelemetry', { replace: true });
-      return;
-    }
     if (tabParam === 'team') {
       setActiveTab('members');
       const next = new URLSearchParams(searchParams);
@@ -351,7 +346,7 @@ export default function Settings() {
           </p>
         ) : (
         <>
-        <TabBar label="Settings" value={effectiveTab} onChange={tab => navigate(`?tab=${tab}`)} panelId="settings-panel" className="mb-6"
+        <TabBar label="Settings" value={effectiveTab} onChange={tab => navigate(`?tab=${tab}`)} panelId="settings-panel" className="mb-6" selectOnMobile
           items={visibleTabs} />
         <div id="settings-panel" role="tabpanel" aria-label="Settings content">
 

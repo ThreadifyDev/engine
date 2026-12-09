@@ -1,22 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowDownToLine, CalendarDays, Code2, MousePointerClick, X } from 'lucide-react';
+import { ArrowDownToLine, CalendarDays, Code2 } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
-import { BrowserActionMappings } from '~/components/contracts/BrowserActionMappings';
 import RulebookLifecycle from '~/components/contracts/RulebookLifecycle';
 import RulebookResults from '~/components/contracts/RulebookResults';
 import {
-  codeRules, defaultVersion, displayDate, displayStatus, rulebookLink, rulebookSteps, ruleTiming,
+  codeRules, defaultVersion, displayDate, displayStatus, rulebookLink, ruleTiming,
   type CodeRule, type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
 } from '~/components/contracts/rulebook';
 import { actorIds, actorName, importedVersion, versionTab, type VersionTab } from '~/components/contracts/results';
-import { usePermissions } from '~/components/SessionProvider';
 
 /** What the version view needs to show a rulebook's status, imports and reach. */
-export type LifecycleProps = { name: string; info?: RulebookVersionsInfo; onChanged: () => Promise<void> };
+export type LifecycleProps = {
+  name: string;
+  info?: RulebookVersionsInfo;
+  onChanged: () => Promise<void>;
+  canManage?: boolean;
+  onOpenDeprecate?: () => void;
+};
 
 const severityClass: Record<string, string> = {
   critical: 'bg-red-200 text-ink ring-ink ring-2 ring-inset',
@@ -25,32 +27,6 @@ const severityClass: Record<string, string> = {
   warning: 'bg-yellow-200 text-ink ring-ink ring-2 ring-inset',
   info: 'bg-stone-100 text-stone-600 ring-stone-200',
 };
-
-function ActionLinksSidebar({ contractName, version, steps, onClose }: { contractName: string; version: number; steps: string[]; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    dialog?.showModal();
-    return () => { if (dialog?.open) dialog.close(); };
-  }, []);
-  return createPortal(
-    <dialog ref={dialogRef} aria-labelledby="action-links-sidebar-title" onClose={onClose} className="fixed inset-y-0 right-0 left-auto m-0 ml-auto h-dvh max-h-dvh w-full max-w-xl border-0 border-l-[3px] border-ink bg-cream p-0 backdrop:bg-stone-950/35">
-      <div className="flex h-full flex-col">
-        <header className="flex items-start justify-between gap-4 border-b border-stone-200 bg-white px-5 py-5 sm:px-6">
-          <div>
-            <p className="eyebrow mb-1">{contractName} · Version {version}</p>
-            <h2 id="action-links-sidebar-title" className="text-xl font-semibold text-stone-950">Input config</h2>
-            <p className="mt-1 text-sm text-stone-500">OTel spans and auto-captured browser actions.</p>
-          </div>
-          <button type="button" onClick={() => dialogRef.current?.close()} aria-label="Close input config" className="rounded-lg p-2 text-stone-500 hover:bg-stone-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"><X className="h-5 w-5" /></button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <BrowserActionMappings contractName={contractName} version={version} steps={steps} />
-        </div>
-      </div>
-    </dialog>, document.body,
-  );
-}
 
 function RuleList({ rules, muted = false }: { rules: CodeRule[]; muted?: boolean }) {
   return (
@@ -186,9 +162,6 @@ function VersionTabs({ current }: { current: VersionTab }) {
 
 /** One version of a code rulebook: its rules, code, and lifecycle controls. */
 export default function RulebookVersionView({ id, version, lifecycle }: { id: string; version: number; lifecycle?: LifecycleProps }) {
-  const { can } = usePermissions();
-  const canReadMappings = can('action_mappings.read');
-  const [actionLinksOpen, setActionLinksOpen] = useState(false);
   const { data: versionData, isLoading, error } = useQuery({
     queryKey: ['contract', id, 'version', version],
     queryFn: (): Promise<RulebookVersion> => graphqlClient.getRulebookVersion({ id, version }).then(res => res.version),
@@ -225,11 +198,6 @@ export default function RulebookVersionView({ id, version, lifecycle }: { id: st
       <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-stone-600">
         <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5"><CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Uploaded {displayDate(versionData?.createdAt)}{uploadedBy && <> by <span className="font-medium text-stone-800">{uploadedBy}</span></>}</span>
         <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5">Code rulebook</span>
-        {canReadMappings && versionData?.contractName && (
-          <button type="button" onClick={() => setActionLinksOpen(true)} className="ml-auto inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark press">
-            <MousePointerClick className="h-4 w-4" /> Input config
-          </button>
-        )}
       </div>
 
       {lifecycle ? (
@@ -247,11 +215,6 @@ export default function RulebookVersionView({ id, version, lifecycle }: { id: st
         <CodeRulebookBody versionData={versionData ?? {}} />
       )}
 
-      {actionLinksOpen && versionData?.contractName && <ActionLinksSidebar
-        contractName={versionData.contractName}
-        version={version}
-        steps={rulebookSteps(versionData)}
-        onClose={() => setActionLinksOpen(false)} />}
     </>
   );
 }

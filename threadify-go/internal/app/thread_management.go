@@ -271,7 +271,7 @@ func (h *threadManagementHandler) deleteBatch(
 	// but send nothing and cancel no timers until the delete has committed.
 	for _, tgt := range targets {
 		batchIDs = append(batchIDs, tgt.ID)
-		if tgt.Status == string(domain.ThreadStatusActive) {
+		if domain.NormalizeThreadStatus(tgt.Status).IsOpen() {
 			runningIDs = append(runningIDs, tgt.ID)
 			wasRunning[tgt.ID] = true
 			deletedRunning++
@@ -327,13 +327,15 @@ func (h *threadManagementHandler) EndThread(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	status := strings.TrimSpace(req.Status)
-	if status == "" {
-		status = string(domain.ThreadStatusCancelled)
-	}
-	if status != string(domain.ThreadStatusCancelled) && status != string(domain.ThreadStatusCompleted) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
-		return
+	rawStatus := strings.TrimSpace(req.Status)
+	status := domain.ThreadStatusCancelled
+	if rawStatus != "" {
+		parsed, ok := domain.ParseThreadStatus(rawStatus)
+		if !ok || !parsed.IsValidEndStatus(false) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
+			return
+		}
+		status = parsed
 	}
 
 	ctx := sharedauth.ContextFromGin(c)
@@ -382,7 +384,7 @@ func (h *threadManagementHandler) EndThread(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"threadId": threadID, "status": status})
+	c.JSON(http.StatusOK, gin.H{"threadId": threadID, "status": status.String()})
 }
 
 func callerLabel(c *gin.Context) string {
@@ -431,16 +433,10 @@ func normalizeDeleteFilter(f *deleteThreadsFilterRequest) (*postgres.ThreadFilte
 		return nil, errors.New("contractVersion requires contractName")
 	}
 	if s := trimOptString(f.Status); s != nil {
-		switch domain.ThreadStatus(*s) {
-		case domain.ThreadStatusActive,
-			domain.ThreadStatusCompleted,
-			domain.ThreadStatusCancelled,
-			domain.ThreadStatusClosed,
-			domain.ThreadStatusFailed:
-			out.Status = s
-		default:
+		if _, ok := domain.ParseThreadStatus(*s); !ok {
 			return nil, fmt.Errorf("invalid status %q", *s)
 		}
+		out.Status = s
 	}
 	if len(f.Refs) > 0 {
 		out.Refs = make(map[string]string, len(f.Refs))

@@ -316,7 +316,7 @@ func (r *ActivityRepository) ArchiveValidationResults(
 	return nil
 }
 
-func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status string) error {
+func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status domain.ThreadStatus) error {
 	contractVersion := "0"
 	if thread.ContractVersion != nil {
 		contractVersion = fmt.Sprintf("%d", *thread.ContractVersion)
@@ -330,7 +330,7 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 	completedAt := ""
 	if thread.CompletedAt != nil {
 		completedAt = thread.CompletedAt.Format(time.RFC3339)
-	} else if status == "completed" {
+	} else if status == domain.ThreadStatusCompleted {
 		completedAt = time.Now().Format(time.RFC3339)
 	}
 
@@ -346,7 +346,7 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 			"contractId":      contractID,
 			"contractVersion": contractVersion,
 			"contractName":    thread.ContractName,
-			"status":          status,
+			"status":          status.String(),
 			"lastHash":        thread.LastHash,
 			"startedAt":       thread.StartedAt.Format(time.RFC3339),
 			"completedAt":     completedAt,
@@ -354,12 +354,12 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 	}); err != nil {
 		r.logger.Error("failed to publish thread metadata to NATS",
 			zap.String("thread_id", thread.ID),
-			zap.String("status", status),
+			zap.String("status", status.String()),
 			zap.Error(err),
 		)
 	}
 
-	if status != "completed" {
+	if status != domain.ThreadStatusCompleted {
 		return nil
 	}
 
@@ -369,7 +369,7 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 			"threadId":     thread.ID,
 			"actor":        thread.OwnerID,
 			"actorService": "system",
-			"finalStatus":  status,
+			"finalStatus":  status.String(),
 			"lastHash":     thread.LastHash,
 			"completedAt":  completedAt,
 			"timestamp":    time.Now().Format(time.RFC3339),

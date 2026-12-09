@@ -50,7 +50,6 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "engine_settings.read"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "ai_settings.read"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "ingestion_rules.read"))
-	assert.False(t, loader.HasPermission([]string{"viewer"}, "action_mappings.read"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "fused_connector.read"))
 	assert.True(t, loader.HasPermission([]string{"member"}, "fused_connector.read"))
 	assert.False(t, loader.HasPermission([]string{"member"}, "fused_connector.update"))

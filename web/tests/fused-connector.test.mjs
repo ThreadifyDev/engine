@@ -195,10 +195,10 @@ test('FusedConnectorView renders decluttered connected bar with Actions dropdown
   assert.doesNotMatch(html, /_headers/);
   assert.match(html, /\+2 more/);
   assert.match(html, /aria-label="Copy ctx\.fused\(&quot;createChatCompletion&quot;\) call"/);
-  // Compact link to dedicated Connectors -> Webhooks tab (no UI form builder!)
+  // Compact link to the inbound webhooks page under Connectors (no UI form builder!)
   assert.match(html, /Inbound Webhooks \(1 synced\)/);
   assert.match(html, /2 available on this Fused App/);
-  assert.match(html, /\/u\/connectors\?tab=webhooks/);
+  assert.match(html, /href="\/u\/connectors\/webhooks(\?team=[^"]+)?"/);
   // Minimal 1-line CLI hint bar for both TypeScript SDKs
   assert.match(html, /threadify workflow init/);
   assert.match(html, /threadify webhook init/);

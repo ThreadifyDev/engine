@@ -134,7 +134,7 @@ export default function ThreadSearchFilters({
           <Search className="mr-1 inline h-4 w-4" />
           {label}
         </label>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-row gap-2">
           <input
             type="text"
             placeholder={placeholder}
@@ -147,22 +147,22 @@ export default function ThreadSearchFilters({
             type="button"
             onClick={onSubmit}
             disabled={isLoading}
-            className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg border-[2.5px] border-ink bg-pitch px-6 py-3 text-sm font-extrabold text-ink shadow-sm press disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-3 sm:px-6 text-sm font-extrabold text-ink shadow-sm press disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isLoading ? (
               <>
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-ink/25 border-t-ink" />
-                {loadingLabel}
+                <span className="sr-only sm:not-sr-only">{loadingLabel}</span>
               </>
             ) : (
               <>
                 {submitIcon ?? <Search className="h-4 w-4" />}
-                {submitLabel}
+                <span className="sr-only sm:not-sr-only">{submitLabel}</span>
               </>
             )}
           </button>
         </div>
-        <p className="mt-1.5 break-words text-xs text-gray-500">
+        <p className="mt-1.5 hidden break-words text-xs text-gray-500 sm:block">
           {tip ?? (
             <>
               <b>Tip</b>: Use{' '}
@@ -184,7 +184,8 @@ export default function ThreadSearchFilters({
         >
           <Filter className="h-4 w-4" />
           {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          {showAdvanced ? 'Hide' : 'Show'} Advanced Filters
+          <span className="sm:hidden">Filters</span>
+          <span className="hidden sm:inline">{showAdvanced ? 'Hide' : 'Show'} Advanced Filters</span>
         </button>
         {onClear && hasActiveThreadFilters(filters) && (
           <button

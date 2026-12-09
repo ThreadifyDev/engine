@@ -262,7 +262,7 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 			threadID: testThreadID,
 			setupMock: func(d *MockedEngineHandlers) {
 				d.ThreadSvc.EXPECT().
-					EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, "completed", gomock.Any(), gomock.Any()).
+					EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, domain.ThreadStatusCompleted, gomock.Any(), gomock.Any()).
 					Return(nil)
 			},
 			wantResp: map[string]interface{}{
@@ -278,7 +278,7 @@ func TestWebSocketHandler_HandleThreadEnd(t *testing.T) {
 			threadID: testThreadID,
 			setupMock: func(d *MockedEngineHandlers) {
 				d.ThreadSvc.EXPECT().
-					EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, "completed", gomock.Any(), gomock.Any()).
+					EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, domain.ThreadStatusCompleted, gomock.Any(), gomock.Any()).
 					Return(errors.New("end error"))
 			},
 			wantResp: dto.ErrorResponse{
@@ -378,8 +378,8 @@ func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
 			assertTeamCtx(ctx)
 			return &domain.JoinThreadResponse{Action: ActionJoinThread, Status: StatusSuccess, ThreadID: testThreadID}, nil
 		})
-	d.ThreadSvc.EXPECT().EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, "completed", gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, _, _, _, _, _ string, _ time.Time) error {
+	d.ThreadSvc.EXPECT().EndThread(gomock.Any(), testThreadID, testUserID, service.ActorServiceRuleEngine, domain.ThreadStatusCompleted, gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _, _, _ string, _ domain.ThreadStatus, _ string, _ time.Time) error {
 			assertTeamCtx(ctx)
 			return nil
 		})

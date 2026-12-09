@@ -48,21 +48,15 @@ func readAs(t *testing.T, s *BrowserService, token, key string, read func(*Token
 
 func TestSettingsWriteHandlersPassThroughReadsAs404(t *testing.T) {
 	s := &BrowserService{}
-	h := s.ActionMappingsHandler(nil, nil,
-		s.IngestionRulesHandler(nil,
-			s.AISettingsHandler(AIGatewayDefaults{}, nil,
-				s.EngineSettingsHandler("",
-					s.UserManagement(http.NotFoundHandler())))))
+	h := s.AISettingsHandler(AIGatewayDefaults{}, nil,
+		s.EngineSettingsHandler("",
+			s.UserManagement(http.NotFoundHandler())))
 
 	paths := []string{
 		"/v1/engine/settings",
 		"/v1/engine/settings/retention",
 		"/v1/engine/settings/ai",
 		"/v1/engine/settings/ai/test",
-		"/v1/engine/ingestion-rules",
-		"/v1/engine/ingestion-rules/preview",
-		"/v1/engine/browser-action-mappings",
-		"/v1/engine/browser-action-mappings/observed",
 		"/v1/users",
 		"/v1/users/user-123",
 	}

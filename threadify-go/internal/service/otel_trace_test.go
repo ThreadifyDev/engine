@@ -15,7 +15,6 @@ import (
 	"go.uber.org/zap"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
-	"threadify-go/shared/ingestion"
 
 	"github.com/threadify/engine/internal/domain"
 )
@@ -719,16 +718,15 @@ func TestOTelThreadTokenRedeemedBeforeFilterStrippedAndSkipsAutoComplete(t *test
 		otelKV("threadify.run.complete", otelString("true")),
 		otelKV("custom.attr", otelString("keep-me")),
 	}
-	store := &traceFilterStore{settings: ingestion.Settings{Mode: ingestion.ModeInclude}}
+	store := newMemoryOTelOpsStore()
 	ctx, policy := WithOTelIngestionRules(withTeamCtx("team-b", false), store)
 
 	resp, err := svc.Ingest(ctx, otelRequest(span, nil), "owner-b", "company-1")
 	require.NoError(t, err)
 	require.Nil(t, resp.GetPartialSuccess())
 	require.GreaterOrEqual(t, len(callOrder), 2)
-	require.Equal(t, "join", callOrder[0], "threadify.thread_token must be redeemed BEFORE filterGeneralTrace lookup")
+	require.Equal(t, "join", callOrder[0], "threadify.thread_token must be redeemed BEFORE lookup")
 	require.Equal(t, "lookup", callOrder[1])
-	require.Zero(t, store.loads, "joined contract thread must bypass general ingestion filters")
 	require.Zero(t, policy.Dropped)
 	require.Len(t, writer.records, 1)
 	require.Equal(t, targetThreadID, writer.records[0].ThreadID)

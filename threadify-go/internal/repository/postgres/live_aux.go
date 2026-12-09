@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"threadify-go/shared/actionmapping"
 	"threadify-go/shared/ingestion"
 
 	"github.com/google/uuid"
@@ -421,84 +420,110 @@ func (r *LiveOTelTraceRepository) ReleaseSpansBatch(ctx context.Context, claims 
 	return err
 }
 
-type cachedIngestionMatcher struct {
-	matcher   *ingestion.Matcher
+type cachedTeamPolicy struct {
+	policy    *ingestion.CompiledTeamPolicy
 	expiresAt time.Time
 }
 
-// LiveIngestionRules implements ingestion.Store in PostgreSQL with a short-lived
-// compiled matcher cache for OTLP batch filtering.
-type LiveIngestionRules struct {
-	pool     *pgxpool.Pool
-	cacheMu  sync.RWMutex
-	matchers map[string]cachedIngestionMatcher
+type cachedTeamOps struct {
+	ops       map[ingestion.OperationKey]struct{}
+	expiresAt time.Time
 }
 
-func NewLiveIngestionRules(pool *pgxpool.Pool) *LiveIngestionRules {
-	return &LiveIngestionRules{
-		pool:     pool,
-		matchers: make(map[string]cachedIngestionMatcher),
+// LiveOTelOperations implements ingestion.Store in PostgreSQL with a short-lived
+// compiled per-team policy cache and bounded-cardinality rolling-window tallies.
+type LiveOTelOperations struct {
+	pool      *pgxpool.Pool
+	cacheMu   sync.RWMutex
+	policies  map[[2]string]cachedTeamPolicy
+	knownMu   sync.Mutex
+	knownOps  map[[2]string]cachedTeamOps
+	lastPrune map[[2]string]time.Time
+}
+
+func NewLiveOTelOperations(pool *pgxpool.Pool) *LiveOTelOperations {
+	return &LiveOTelOperations{
+		pool:      pool,
+		policies:  make(map[[2]string]cachedTeamPolicy),
+		knownOps:  make(map[[2]string]cachedTeamOps),
+		lastPrune: make(map[[2]string]time.Time),
 	}
 }
 
-// LoadMatcher returns a cached compiled ingestion.Matcher for company (reloading after 2s TTL or Save).
-func (s *LiveIngestionRules) LoadMatcher(ctx context.Context, company string) (*ingestion.Matcher, error) {
+// LoadPolicy returns a cached compiled per-team policy (reloading after 2s TTL or SaveConfig).
+func (s *LiveOTelOperations) LoadPolicy(ctx context.Context, companyID, teamID string) (*ingestion.CompiledTeamPolicy, error) {
+	key := [2]string{companyID, teamID}
 	now := time.Now()
 	s.cacheMu.RLock()
-	entry, ok := s.matchers[company]
+	entry, ok := s.policies[key]
 	s.cacheMu.RUnlock()
-	if ok && now.Before(entry.expiresAt) && entry.matcher != nil {
-		return entry.matcher, nil
+	if ok && now.Before(entry.expiresAt) && entry.policy != nil {
+		return entry.policy, nil
 	}
-	settings, err := s.Load(ctx, company)
+	cfg, err := s.LoadConfig(ctx, companyID, teamID)
 	if err != nil {
 		return nil, err
 	}
-	m, err := ingestion.Compile(settings)
+	p, err := ingestion.CompileTeamPolicy(cfg)
 	if err != nil {
 		return nil, err
 	}
 	s.cacheMu.Lock()
-	s.matchers[company] = cachedIngestionMatcher{
-		matcher:   m,
+	s.policies[key] = cachedTeamPolicy{
+		policy:    p,
 		expiresAt: time.Now().Add(2 * time.Second),
 	}
 	s.cacheMu.Unlock()
-	return m, nil
+	return p, nil
 }
 
-func (s *LiveIngestionRules) Load(ctx context.Context, company string) (ingestion.Settings, error) {
-	result := ingestion.Settings{Filters: []string{"*"}, Exclude: []string{}, Mode: ingestion.ModeInclude}
-	var filtersRaw, excludeRaw []byte
+// LoadConfig loads the persisted per-team OTel operation config.
+// New teams start with nothing ticked and no advanced patterns.
+func (s *LiveOTelOperations) LoadConfig(ctx context.Context, companyID, teamID string) (ingestion.TeamConfig, error) {
+	result := ingestion.TeamConfig{
+		TeamID: teamID,
+		Rows:   []ingestion.OperationRule{},
+		Advanced: ingestion.AdvancedPatterns{
+			Include: []string{},
+			Exclude: []string{},
+		},
+	}
+	var rowsRaw, incRaw, excRaw []byte
 	var updatedAt sql.NullTime
 	err := s.pool.QueryRow(ctx, `
-		SELECT revision, mode, filters, exclude, updated_at, evaluated, dropped
-		FROM ingestion_rules_state WHERE company_id = $1`,
-		company,
-	).Scan(&result.Revision, &result.Mode, &filtersRaw, &excludeRaw, &updatedAt, &result.EvaluatedSpans, &result.DroppedSpans)
+		SELECT revision, rows, advanced_include, advanced_exclude, updated_at
+		FROM otel_team_ingestion_config
+		WHERE company_id = $1 AND team_id = $2`,
+		companyID, teamID,
+	).Scan(&result.Revision, &rowsRaw, &incRaw, &excRaw, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, nil
 	}
 	if err != nil {
 		return result, err
 	}
-	if len(filtersRaw) > 0 {
-		if err := json.Unmarshal(filtersRaw, &result.Filters); err != nil {
+	if len(rowsRaw) > 0 {
+		if err := json.Unmarshal(rowsRaw, &result.Rows); err != nil {
 			return result, err
 		}
-		result.Filters, err = ingestion.Normalize(result.Filters)
+		result.Rows, err = ingestion.NormalizeRows(result.Rows)
 		if err != nil {
 			return result, err
 		}
 	}
-	if len(excludeRaw) > 0 {
-		if err := json.Unmarshal(excludeRaw, &result.Exclude); err != nil {
+	if len(incRaw) > 0 {
+		if err := json.Unmarshal(incRaw, &result.Advanced.Include); err != nil {
 			return result, err
 		}
-		result.Exclude, err = ingestion.Normalize(result.Exclude)
-		if err != nil {
+	}
+	if len(excRaw) > 0 {
+		if err := json.Unmarshal(excRaw, &result.Advanced.Exclude); err != nil {
 			return result, err
 		}
+	}
+	result.Advanced, err = ingestion.NormalizeAdvanced(result.Advanced)
+	if err != nil {
+		return result, err
 	}
 	if updatedAt.Valid {
 		t := updatedAt.Time
@@ -507,197 +532,360 @@ func (s *LiveIngestionRules) Load(ctx context.Context, company string) (ingestio
 	return result, nil
 }
 
-func (s *LiveIngestionRules) Save(ctx context.Context, company, revision string, filters, exclusions []string) (ingestion.Settings, error) {
-	normalized, err := ingestion.Normalize(filters)
+// SaveConfig persists per-team operation rows and advanced patterns using optimistic locking on revision.
+func (s *LiveOTelOperations) SaveConfig(
+	ctx context.Context,
+	companyID, teamID, revision string,
+	rows []ingestion.OperationRule,
+	advanced ingestion.AdvancedPatterns,
+) (ingestion.TeamConfig, error) {
+	normRows, err := ingestion.NormalizeRows(rows)
 	if err != nil {
-		return ingestion.Settings{}, err
+		return ingestion.TeamConfig{}, err
 	}
-	filtersJSON, err := json.Marshal(normalized)
+	normAdv, err := ingestion.NormalizeAdvanced(advanced)
 	if err != nil {
-		return ingestion.Settings{}, err
+		return ingestion.TeamConfig{}, err
 	}
-	var excludeArg any
-	if exclusions != nil {
-		exclusions, err = ingestion.Normalize(exclusions)
-		if err != nil {
-			return ingestion.Settings{}, err
-		}
-		excludeBytes, mErr := json.Marshal(exclusions)
-		if mErr != nil {
-			return ingestion.Settings{}, mErr
-		}
-		excludeArg = excludeBytes
+	rowsJSON, err := json.Marshal(normRows)
+	if err != nil {
+		return ingestion.TeamConfig{}, err
 	}
+	incJSON, err := json.Marshal(normAdv.Include)
+	if err != nil {
+		return ingestion.TeamConfig{}, err
+	}
+	excJSON, err := json.Marshal(normAdv.Exclude)
+	if err != nil {
+		return ingestion.TeamConfig{}, err
+	}
+
 	next := uuid.NewString()
 	now := time.Now().UTC()
 
-	var excludeRaw []byte
-	var evaluated, dropped int64
+	var savedRev string
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO ingestion_rules_state (company_id, revision, mode, filters, exclude, updated_at)
-		VALUES ($1, $2, 'include', $3::jsonb, COALESCE($4::jsonb, '[]'::jsonb), $5)
-		ON CONFLICT (company_id) DO UPDATE SET
+		INSERT INTO otel_team_ingestion_config (company_id, team_id, revision, rows, advanced_include, advanced_exclude, updated_at)
+		VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7)
+		ON CONFLICT (company_id, team_id) DO UPDATE SET
 			revision = EXCLUDED.revision,
-			mode = 'include',
-			filters = EXCLUDED.filters,
-			exclude = COALESCE($4::jsonb, ingestion_rules_state.exclude),
+			rows = EXCLUDED.rows,
+			advanced_include = EXCLUDED.advanced_include,
+			advanced_exclude = EXCLUDED.advanced_exclude,
 			updated_at = EXCLUDED.updated_at
-		WHERE ingestion_rules_state.revision = $6
-		RETURNING exclude, evaluated, dropped`,
-		company, next, filtersJSON, excludeArg, now, revision,
-	).Scan(&excludeRaw, &evaluated, &dropped)
+		WHERE otel_team_ingestion_config.revision = $8
+		RETURNING revision`,
+		companyID, teamID, next, rowsJSON, incJSON, excJSON, now, revision,
+	).Scan(&savedRev)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ingestion.Settings{}, ingestion.ErrConflict
+		return ingestion.TeamConfig{}, ingestion.ErrConflict
 	}
 	if err != nil {
-		return ingestion.Settings{}, err
+		return ingestion.TeamConfig{}, err
 	}
-	outExclusions := exclusions
-	if outExclusions == nil {
-		outExclusions = []string{}
-		if len(excludeRaw) > 0 {
-			if err := json.Unmarshal(excludeRaw, &outExclusions); err == nil {
-				outExclusions, _ = ingestion.Normalize(outExclusions)
-			}
-		}
+
+	cfg := ingestion.TeamConfig{
+		TeamID:    teamID,
+		Revision:  savedRev,
+		Rows:      normRows,
+		Advanced:  normAdv,
+		UpdatedAt: &now,
 	}
-	res := ingestion.Settings{
-		Filters:        normalized,
-		Exclude:        outExclusions,
-		Mode:           ingestion.ModeInclude,
-		Revision:       next,
-		UpdatedAt:      &now,
-		EvaluatedSpans: evaluated,
-		DroppedSpans:   dropped,
-	}
-	if m, cErr := ingestion.Compile(res); cErr == nil {
+	key := [2]string{companyID, teamID}
+	if p, cErr := ingestion.CompileTeamPolicy(cfg); cErr == nil {
 		s.cacheMu.Lock()
-		s.matchers[company] = cachedIngestionMatcher{matcher: m, expiresAt: time.Now().Add(2 * time.Second)}
+		s.policies[key] = cachedTeamPolicy{policy: p, expiresAt: time.Now().Add(2 * time.Second)}
 		s.cacheMu.Unlock()
 	} else {
 		s.cacheMu.Lock()
-		delete(s.matchers, company)
+		delete(s.policies, key)
 		s.cacheMu.Unlock()
 	}
-	return res, nil
+	return cfg, nil
 }
 
-func (s *LiveIngestionRules) Record(ctx context.Context, company string, evaluated, dropped int) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO ingestion_rules_state (company_id, evaluated, dropped)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (company_id) DO UPDATE SET
-			evaluated = ingestion_rules_state.evaluated + EXCLUDED.evaluated,
-			dropped = ingestion_rules_state.dropped + EXCLUDED.dropped`,
-		company, evaluated, dropped,
-	)
-	return err
-}
-
-// LiveBrowserActionMappings implements actionmapping.Store in PostgreSQL with a short TTL cache.
-type LiveBrowserActionMappings struct {
-	pool      *pgxpool.Pool
-	cacheMu   sync.RWMutex
-	cached    actionmapping.Settings
-	expiresAt time.Time
-}
-
-func NewLiveBrowserActionMappings(pool *pgxpool.Pool) *LiveBrowserActionMappings {
-	return &LiveBrowserActionMappings{pool: pool}
-}
-
-func cloneActionMappingSettings(src actionmapping.Settings) actionmapping.Settings {
-	cp := src
-	cp.Rules = make([]actionmapping.Rule, len(src.Rules))
-	copy(cp.Rules, src.Rules)
-	if src.UpdatedAt != nil {
-		t := *src.UpdatedAt
-		cp.UpdatedAt = &t
+// RecordTallies upserts hourly rolling-window tallies for observed operations.
+// Cardinality is bounded per team (MaxOperationsPerTeam) and per operation (MaxAttributesPerOperation).
+// Attribute values are never accepted or stored.
+func (s *LiveOTelOperations) RecordTallies(ctx context.Context, companyID, teamID string, deltas []ingestion.TallyDelta) error {
+	if len(deltas) == 0 || companyID == "" || teamID == "" {
+		return nil
 	}
-	return cp
+	if err := s.ensureKnownOpsLoaded(ctx, companyID, teamID); err != nil {
+		return err
+	}
+
+	batch := &pgx.Batch{}
+	queued := 0
+	for _, d := range deltas {
+		if d.Service == "" || d.Operation == "" || d.SpanCount <= 0 {
+			continue
+		}
+		opKey := ingestion.OperationKey{Service: d.Service, Operation: d.Operation}
+		if !s.allowKnownOp(companyID, teamID, opKey) {
+			continue
+		}
+		ts := d.LastSeenAt
+		if ts.IsZero() {
+			ts = time.Now().UTC()
+		} else {
+			ts = ts.UTC()
+		}
+		bucket := ts.Truncate(time.Hour)
+		attrCounts := trimAttributeCounts(d.AttributeCounts, ingestion.MaxAttributesPerOperation)
+		attrJSON, mErr := json.Marshal(attrCounts)
+		if mErr != nil {
+			continue
+		}
+		batch.Queue(`
+			INSERT INTO otel_operation_tallies (
+				company_id, team_id, bucket_hour, service, operation,
+				span_count, trace_count, marked, default_step_name, attribute_counts,
+				first_seen_at, last_seen_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $11)
+			ON CONFLICT (company_id, team_id, bucket_hour, service, operation) DO UPDATE SET
+				span_count = otel_operation_tallies.span_count + EXCLUDED.span_count,
+				trace_count = otel_operation_tallies.trace_count + EXCLUDED.trace_count,
+				marked = otel_operation_tallies.marked OR EXCLUDED.marked,
+				default_step_name = CASE
+					WHEN EXCLUDED.default_step_name <> '' THEN EXCLUDED.default_step_name
+					ELSE otel_operation_tallies.default_step_name
+				END,
+				attribute_counts = (
+					SELECT COALESCE(jsonb_object_agg(k, v), '{}'::jsonb)
+					FROM (
+						SELECT k, SUM(val)::bigint AS v
+						FROM (
+							SELECT key AS k, value::bigint AS val FROM jsonb_each_text(otel_operation_tallies.attribute_counts)
+							UNION ALL
+							SELECT key AS k, value::bigint AS val FROM jsonb_each_text(EXCLUDED.attribute_counts)
+						) merged
+						GROUP BY k
+						ORDER BY SUM(val) DESC, k ASC
+						LIMIT $12
+					) bounded
+				),
+				first_seen_at = LEAST(otel_operation_tallies.first_seen_at, EXCLUDED.first_seen_at),
+				last_seen_at = GREATEST(otel_operation_tallies.last_seen_at, EXCLUDED.last_seen_at)`,
+			companyID, teamID, bucket, d.Service, d.Operation,
+			d.SpanCount, d.TraceCount, d.Marked, d.DefaultStepName, attrJSON,
+			ts, ingestion.MaxAttributesPerOperation,
+		)
+		queued++
+	}
+	if queued == 0 {
+		return nil
+	}
+	br := s.pool.SendBatch(ctx, batch)
+	for i := 0; i < queued; i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
+			return err
+		}
+	}
+	if err := br.Close(); err != nil {
+		return err
+	}
+	s.maybePruneTallies(ctx, companyID, teamID)
+	return nil
 }
 
-func (s *LiveBrowserActionMappings) Load(ctx context.Context, _ string) (actionmapping.Settings, error) {
+// LoadTallies aggregates rolling-window tallies for one team over the last windowHours hours.
+func (s *LiveOTelOperations) LoadTallies(ctx context.Context, companyID, teamID string, windowHours int) ([]ingestion.ObservedOperation, error) {
+	if windowHours <= 0 {
+		windowHours = ingestion.DefaultWindowHours
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(windowHours) * time.Hour).Truncate(time.Hour)
+	rows, err := s.pool.Query(ctx, `
+		SELECT service, operation, span_count, trace_count, marked, default_step_name, attribute_counts, first_seen_at, last_seen_at
+		FROM otel_operation_tallies
+		WHERE company_id = $1 AND team_id = $2 AND bucket_hour >= $3
+		ORDER BY bucket_hour ASC`,
+		companyID, teamID, cutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	agg := make(map[ingestion.OperationKey]*ingestion.ObservedOperation)
+	for rows.Next() {
+		var svc, op, defStep string
+		var spanCnt, traceCnt int64
+		var marked bool
+		var attrRaw []byte
+		var firstAt, lastAt time.Time
+		if err := rows.Scan(&svc, &op, &spanCnt, &traceCnt, &marked, &defStep, &attrRaw, &firstAt, &lastAt); err != nil {
+			return nil, err
+		}
+		k := ingestion.OperationKey{Service: svc, Operation: op}
+		entry, ok := agg[k]
+		if !ok {
+			f := firstAt
+			l := lastAt
+			entry = &ingestion.ObservedOperation{
+				Service:         svc,
+				Operation:       op,
+				DefaultStepName: defStep,
+				AttributeCounts: make(map[string]int64),
+				FirstSeenAt:     &f,
+				LastSeenAt:      &l,
+			}
+			agg[k] = entry
+		}
+		entry.SpanCount += spanCnt
+		entry.TraceCount += traceCnt
+		if marked {
+			entry.Marked = true
+		}
+		if defStep != "" {
+			entry.DefaultStepName = defStep
+		}
+		if firstAt.Before(*entry.FirstSeenAt) {
+			f := firstAt
+			entry.FirstSeenAt = &f
+		}
+		if lastAt.After(*entry.LastSeenAt) {
+			l := lastAt
+			entry.LastSeenAt = &l
+		}
+		if len(attrRaw) > 0 {
+			var attrs map[string]int64
+			if err := json.Unmarshal(attrRaw, &attrs); err == nil {
+				for ak, av := range attrs {
+					entry.AttributeCounts[ak] += av
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]ingestion.ObservedOperation, 0, len(agg))
+	for _, entry := range agg {
+		entry.AttributeCounts = trimAttributeCounts(entry.AttributeCounts, ingestion.MaxAttributesPerOperation)
+		out = append(out, *entry)
+	}
+	return out, nil
+}
+
+func (s *LiveOTelOperations) ensureKnownOpsLoaded(ctx context.Context, companyID, teamID string) error {
+	key := [2]string{companyID, teamID}
 	now := time.Now()
-	s.cacheMu.RLock()
-	if now.Before(s.expiresAt) {
-		cp := cloneActionMappingSettings(s.cached)
-		s.cacheMu.RUnlock()
-		return cp, nil
+	s.knownMu.Lock()
+	if entry, ok := s.knownOps[key]; ok && now.Before(entry.expiresAt) {
+		s.knownMu.Unlock()
+		return nil
 	}
-	s.cacheMu.RUnlock()
+	s.knownMu.Unlock()
 
-	result := actionmapping.Settings{Rules: []actionmapping.Rule{}}
-	var rulesRaw []byte
-	var updatedAt sql.NullTime
-	err := s.pool.QueryRow(ctx, `
-		SELECT revision, rules, updated_at FROM browser_action_mappings_state WHERE id = 'default'`,
-	).Scan(&result.Revision, &rulesRaw, &updatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		s.cacheMu.Lock()
-		s.cached = cloneActionMappingSettings(result)
-		s.expiresAt = time.Now().Add(2 * time.Second)
-		s.cacheMu.Unlock()
-		return result, nil
-	}
-	if err != nil {
-		return result, err
-	}
-	if len(rulesRaw) > 0 {
-		if err := json.Unmarshal(rulesRaw, &result.Rules); err != nil {
-			return result, err
-		}
-		result.Rules, err = actionmapping.Normalize(result.Rules)
-		if err != nil {
-			return result, err
-		}
-	}
-	if updatedAt.Valid {
-		t := updatedAt.Time
-		result.UpdatedAt = &t
-	}
-	s.cacheMu.Lock()
-	s.cached = cloneActionMappingSettings(result)
-	s.expiresAt = time.Now().Add(2 * time.Second)
-	s.cacheMu.Unlock()
-	return result, nil
-}
-
-func (s *LiveBrowserActionMappings) Save(ctx context.Context, _ string, revision string, rules []actionmapping.Rule) (actionmapping.Settings, error) {
-	normalized, err := actionmapping.Normalize(rules)
-	if err != nil {
-		return actionmapping.Settings{}, err
-	}
-	payload, err := json.Marshal(normalized)
-	if err != nil {
-		return actionmapping.Settings{}, err
-	}
-	next := uuid.NewString()
-	now := time.Now().UTC()
-
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO browser_action_mappings_state (id, revision, rules, updated_at)
-		VALUES ('default', $1, $2::jsonb, $3)
-		ON CONFLICT (id) DO UPDATE SET
-			revision = EXCLUDED.revision,
-			rules = EXCLUDED.rules,
-			updated_at = EXCLUDED.updated_at
-		WHERE browser_action_mappings_state.revision = $4`,
-		next, payload, now, revision,
+	cutoff := time.Now().UTC().Add(-time.Duration(ingestion.DefaultWindowHours) * time.Hour).Truncate(time.Hour)
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT service, operation
+		FROM otel_operation_tallies
+		WHERE company_id = $1 AND team_id = $2 AND bucket_hour >= $3`,
+		companyID, teamID, cutoff,
 	)
 	if err != nil {
-		return actionmapping.Settings{}, err
+		return err
 	}
-	if tag.RowsAffected() == 0 {
-		s.cacheMu.Lock()
-		s.expiresAt = time.Time{}
-		s.cacheMu.Unlock()
-		return actionmapping.Settings{}, actionmapping.ErrConflict
+	defer rows.Close()
+
+	ops := make(map[ingestion.OperationKey]struct{})
+	for rows.Next() {
+		var svc, op string
+		if err := rows.Scan(&svc, &op); err != nil {
+			return err
+		}
+		ops[ingestion.OperationKey{Service: svc, Operation: op}] = struct{}{}
 	}
-	res := actionmapping.Settings{Rules: normalized, Revision: next, UpdatedAt: &now}
-	s.cacheMu.Lock()
-	s.cached = cloneActionMappingSettings(res)
-	s.expiresAt = time.Now().Add(2 * time.Second)
-	s.cacheMu.Unlock()
-	return res, nil
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	s.knownMu.Lock()
+	s.knownOps[key] = cachedTeamOps{ops: ops, expiresAt: time.Now().Add(30 * time.Second)}
+	s.knownMu.Unlock()
+	return nil
+}
+
+// allowKnownOp caps tallied operations per team, marked or not. The cap only
+// limits what the list counts; capture is decided by the team policy.
+func (s *LiveOTelOperations) allowKnownOp(companyID, teamID string, opKey ingestion.OperationKey) bool {
+	key := [2]string{companyID, teamID}
+	s.knownMu.Lock()
+	defer s.knownMu.Unlock()
+	entry, ok := s.knownOps[key]
+	if !ok || entry.ops == nil {
+		entry = cachedTeamOps{ops: make(map[ingestion.OperationKey]struct{}), expiresAt: time.Now().Add(30 * time.Second)}
+	}
+	if _, exists := entry.ops[opKey]; exists {
+		return true
+	}
+	if len(entry.ops) >= ingestion.MaxOperationsPerTeam {
+		return false
+	}
+	entry.ops[opKey] = struct{}{}
+	s.knownOps[key] = entry
+	return true
+}
+
+func (s *LiveOTelOperations) maybePruneTallies(ctx context.Context, companyID, teamID string) {
+	key := [2]string{companyID, teamID}
+	now := time.Now()
+	s.knownMu.Lock()
+	if last, ok := s.lastPrune[key]; ok && now.Sub(last) < 10*time.Minute {
+		s.knownMu.Unlock()
+		return
+	}
+	s.lastPrune[key] = now
+	s.knownMu.Unlock()
+
+	cutoff := now.UTC().Add(-time.Duration(ingestion.DefaultWindowHours+1) * time.Hour).Truncate(time.Hour)
+	_, _ = s.pool.Exec(ctx, `
+		DELETE FROM otel_operation_tallies
+		WHERE company_id = $1 AND team_id = $2 AND bucket_hour < $3`,
+		companyID, teamID, cutoff,
+	)
+}
+
+func trimAttributeCounts(attrs map[string]int64, limit int) map[string]int64 {
+	if len(attrs) == 0 {
+		return map[string]int64{}
+	}
+	if len(attrs) <= limit {
+		out := make(map[string]int64, len(attrs))
+		for k, v := range attrs {
+			if k != "" && v > 0 {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	type kv struct {
+		k string
+		v int64
+	}
+	list := make([]kv, 0, len(attrs))
+	for k, v := range attrs {
+		if k != "" && v > 0 {
+			list = append(list, kv{k: k, v: v})
+		}
+	}
+	// Simple partial sort by count DESC, name ASC.
+	for i := 0; i < len(list); i++ {
+		for j := i + 1; j < len(list); j++ {
+			if list[j].v > list[i].v || (list[j].v == list[i].v && list[j].k < list[i].k) {
+				list[i], list[j] = list[j], list[i]
+			}
+		}
+	}
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	out := make(map[string]int64, len(list))
+	for _, item := range list {
+		out[item.k] = item.v
+	}
+	return out
 }

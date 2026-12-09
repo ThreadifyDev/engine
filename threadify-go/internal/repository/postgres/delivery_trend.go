@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/threadify/engine/internal/domain"
 )
 
 // DeliveryOutcomeTrend counts current outcomes by UTC creation day. EXISTS avoids
@@ -33,8 +35,8 @@ WITH days AS (
     (@end_time::timestamptz AT TIME ZONE 'UTC')::date, interval '1 day')::date AS day
 ), outcomes AS (
   SELECT t.created_at::date AS day,
-    COUNT(*) FILTER (WHERE t.status = 'completed') AS completed,
-    COUNT(*) FILTER (WHERE t.status IN ('failed', 'cancelled')) AS failed,
+    COUNT(*) FILTER (WHERE t.status = ` + domain.SQLThreadStatusCompleted + `) AS completed,
+    COUNT(*) FILTER (WHERE t.status IN (` + domain.SQLThreadStatusFailedOrCancelledList + `)) AS failed,
     COUNT(*) AS total
   FROM threads t
   WHERE t.company_id = @company_id

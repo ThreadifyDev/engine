@@ -116,7 +116,7 @@ func lookBackDecision(req domain.WaitRequest, threadStatus domain.ThreadStatus, 
 		if result != nil {
 			reply.StepID = result.StepID
 		}
-		if threadStatus != domain.ThreadStatusActive {
+		if threadStatus.IsTerminal() {
 			reply.Decision = "unavailable"
 			reply.Message = fmt.Sprintf("Thread is %s and %s was never judged", threadStatus, req.StepName)
 			return reply

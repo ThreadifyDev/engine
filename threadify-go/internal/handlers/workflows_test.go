@@ -318,7 +318,7 @@ func TestWorkflowHandlersAndGraphQLReads(t *testing.T) {
 		},
 	}
 
-	svc := service.NewWorkflowService(store, ledger, nil, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	svc := service.NewWorkflowService(store, ledger, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
 	h := NewWorkflowHandler(svc, zap.NewNop())
 	loader, err := rbac.NewEmbeddedLoader()
 	require.NoError(t, err)

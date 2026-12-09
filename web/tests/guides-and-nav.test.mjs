@@ -60,14 +60,26 @@ const {
   renderRulebookGettingStarted,
 } = compiled.exports;
 
-test('SideNav includes Documentation external link in both expanded and compact states', () => {
+test('SideNav places Dashboard first and consolidates footer utilities in an expandable menu', () => {
   const expanded = renderSideNav({ isCollapsed: false });
   assert.match(expanded, /href="https:\/\/docs\.threadify\.dev"/);
   assert.match(expanded, /Documentation/);
+  assert.match(expanded, /aria-controls="sidenav-footer-menu"/);
+  assert.match(expanded, /aria-expanded="false"/);
+  // Dashboard must appear before Threads in the primary navigation list.
+  const navStart = expanded.indexOf('aria-label="Main"');
+  const dashboardIndex = expanded.indexOf('Dashboard', navStart);
+  assert.ok(dashboardIndex > navStart, 'Dashboard should be rendered inside Main nav');
+  const threadsIndex = expanded.indexOf('Threads', navStart);
+  if (threadsIndex !== -1) {
+    assert.ok(dashboardIndex < threadsIndex, 'Dashboard should appear before Threads');
+  }
 
   const compact = renderSideNav({ isCollapsed: true });
   assert.match(compact, /href="https:\/\/docs\.threadify\.dev"/);
   assert.match(compact, /aria-label="Documentation"/);
+  assert.match(compact, /aria-label="More options"/);
+  assert.match(compact, /id="sidenav-footer-menu" hidden=""/);
 });
 
 test('ThreadsGettingStarted renders Rulebook-style cards for empty threads', () => {

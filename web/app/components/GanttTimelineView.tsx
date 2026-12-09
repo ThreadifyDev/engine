@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { useMemo, useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
 import { CheckCircle2, XCircle, Clock, AlertTriangle, RefreshCw, ZoomIn, ZoomOut, Search, X, XOctagon } from 'lucide-react';
 import type { StepStateInfo } from '~/lib/graphql';
 
@@ -19,7 +19,6 @@ const MIN_BAR_WIDTH = 40;
 // Max characters in the left gutter label
 const MAX_LABEL_CHARS = 15;
 // Fixed left label gutter width — fits 15-char names at 11px comfortably
-const LABEL_WIDTH = 120;
 // Right-side padding so the last bar isn't flush against the edge
 const CHART_PADDING_RIGHT = 56;
 // Gap between label gutter and first bar
@@ -465,13 +464,16 @@ export default function GanttTimelineView({
       )}
 
       {/* Body: fixed label column + scrollable chart */}
-      <div className="flex h-[480px] overflow-hidden sm:h-[600px]">
+      {/* On phones the body shrinks to fit short threads instead of leaving a tall empty chart. */}
+      <div
+        className="flex h-[min(480px,var(--gantt-fit))] overflow-hidden sm:h-[600px]"
+        style={{ '--gantt-fit': `${48 + sortedSteps.length * ROW_HEIGHT + 16}px` } as CSSProperties}
+      >
 
         {/* ── LEFT: label column — scrolls vertically with chart ── */}
         <div
           ref={leftColRef}
-          className="flex-shrink-0 overflow-y-auto overflow-x-hidden flex flex-col border-r-2 border-gray-500 scrollbar-hide"
-          style={{ width: LABEL_WIDTH }}
+          className="w-24 flex-shrink-0 overflow-y-auto overflow-x-hidden flex flex-col border-r-2 border-gray-500 scrollbar-hide sm:w-[120px]"
           onScroll={handleLeftScroll}
         >
           {/* Spacer matching ruler height */}

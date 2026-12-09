@@ -1,9 +1,16 @@
-import type { KeyboardEvent, ReactNode } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
-type TabItem<T extends string> = { value: T; label: ReactNode };
+type TabItem<T extends string> = {
+  value: T;
+  label: ReactNode;
+  /** Shorter label for phones, where the row has to fit without scrolling. */
+  shortLabel?: ReactNode;
+  /** Plain-text name for the phone dropdown when label isn't a string. */
+  text?: string;
+};
 
 /** Keyboard accessible content navigation shared by every tabbed view. */
-export function TabBar<T extends string>({ label, value, items, onChange, panelId, className = '', surface = true }: {
+export function TabBar<T extends string>({ label, value, items, onChange, panelId, className = '', surface = true, selectOnMobile = false }: {
   label: string;
   value: T;
   items: TabItem<T>[];
@@ -11,7 +18,20 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
   panelId: string;
   className?: string;
   surface?: boolean;
+  /** Show a single dropdown on phones instead of a long row of tabs. */
+  selectOnMobile?: boolean;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  // Keep the selected tab visible when the row scrolls sideways on narrow screens.
+  useEffect(() => {
+    const container = list.current;
+    const tab = container?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!container || !tab || container.scrollWidth <= container.clientWidth) return;
+    const box = container.getBoundingClientRect();
+    const rect = tab.getBoundingClientRect();
+    if (rect.left >= box.left && rect.right <= box.right) return;
+    container.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2;
+  }, [value]);
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next = index;
     if (event.key === 'ArrowRight') next = (index + 1) % items.length;
@@ -24,7 +44,7 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
     const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     tabs?.[next]?.focus();
   }
-  return <div role="tablist" aria-label={label} className={`scrollbar-hide flex min-w-0 max-w-full items-center gap-1 overflow-x-auto ${surface ? 'w-full rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md' : ''} ${className}`}>
+  const tabs = <div ref={list} role="tablist" aria-label={label} className={`${selectOnMobile ? 'hidden sm:flex' : 'flex'} scrollbar-hide min-w-0 max-w-full items-center gap-1 overflow-x-auto ${surface ? 'w-full rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md' : ''} ${className}`}>
     {items.map((item, index) => <button
       key={item.value}
       type="button"
@@ -34,9 +54,24 @@ export function TabBar<T extends string>({ label, value, items, onChange, panelI
       tabIndex={value === item.value ? 0 : -1}
       onClick={() => onChange(item.value)}
       onKeyDown={event => navigate(event, index)}
-      className={`inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border-[2.5px] px-4 py-2 text-sm font-extrabold leading-5 transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-cloud focus-visible:ring-offset-2 ${value === item.value
+      className={`inline-flex flex-1 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border-[2.5px] px-3 py-2 text-sm sm:flex-none sm:px-4 font-extrabold leading-5 transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-cloud focus-visible:ring-offset-2 ${value === item.value
         ? 'border-ink bg-sun text-ink shadow-sm'
         : 'border-transparent text-stone-600 hover:border-ink hover:bg-cream hover:text-ink'}`}
-    ><span aria-hidden="true" className={`h-2 w-2 rounded-full border-2 ${value === item.value ? 'border-ink bg-coral' : 'border-transparent bg-transparent'}`} />{item.label}</button>)}
+    ><span aria-hidden="true" className={`hidden h-2 w-2 rounded-full border-2 sm:block ${value === item.value ? 'border-ink bg-coral' : 'border-transparent bg-transparent'}`} />{item.shortLabel ? <><span className="sm:hidden">{item.shortLabel}</span><span className="hidden items-center gap-2 sm:inline-flex">{item.label}</span></> : item.label}</button>)}
   </div>;
+  if (!selectOnMobile) return tabs;
+  return <>
+    <label className={`block sm:hidden ${className}`}>
+      <span className="sr-only">{label}</span>
+      <select
+        value={value}
+        onChange={event => onChange(event.target.value as T)}
+        aria-controls={panelId}
+        className="w-full rounded-xl border-[2.5px] border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-cloud"
+      >
+        {items.map(item => <option key={item.value} value={item.value}>{item.text ?? (typeof item.label === 'string' ? item.label : item.value)}</option>)}
+      </select>
+    </label>
+    {tabs}
+  </>;
 }

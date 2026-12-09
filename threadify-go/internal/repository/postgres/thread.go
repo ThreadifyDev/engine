@@ -109,7 +109,7 @@ func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 		thread.ContractVersion = contractVersion
 	}
 	if status != nil {
-		thread.Status = domain.ThreadStatus(*status)
+		thread.Status = domain.NormalizeThreadStatus(*status)
 	} else {
 		thread.Status = domain.ThreadStatusActive
 	}
@@ -532,10 +532,10 @@ func buildDeleteScope(ctx context.Context, companyID string, ids []string, filte
 	return b
 }
 
-// CountThreadsForDelete returns total matched threads and how many of them are currently running (status='active').
+// CountThreadsForDelete returns total matched threads and how many of them are currently open (non-terminal).
 func (r *ThreadRepository) CountThreadsForDelete(ctx context.Context, companyID string, ids []string, filter *ThreadFilter) (matched int, running int, err error) {
 	b := buildDeleteScope(ctx, companyID, ids, filter)
-	query := "SELECT COUNT(*), COUNT(*) FILTER (WHERE COALESCE(t.status, 'active') = 'active') FROM threads t WHERE " + b.where
+	query := "SELECT COUNT(*), COUNT(*) FILTER (WHERE COALESCE(t.status, " + domain.SQLThreadStatusActive + ") NOT IN (" + domain.SQLThreadStatusTerminalList + ")) FROM threads t WHERE " + b.where
 	if err := r.pool.QueryRow(ctx, query, b.args...).Scan(&matched, &running); err != nil {
 		return 0, 0, fmt.Errorf("count threads for delete: %w", err)
 	}
@@ -554,11 +554,11 @@ func (r *ThreadRepository) SelectThreadsForDeleteTx(
 ) ([]DeleteTarget, error) {
 	b := buildDeleteScope(ctx, companyID, ids, filter)
 	if !includeRunning {
-		b.where += " AND t.status IN ('completed','cancelled','closed','failed')"
+		b.where += " AND t.status IN (" + domain.SQLThreadStatusTerminalList + ")"
 	}
 	query := fmt.Sprintf(
-		"SELECT t.id, COALESCE(t.status, 'active') FROM threads t WHERE %s ORDER BY t.created_at, t.id LIMIT $%d FOR UPDATE SKIP LOCKED",
-		b.where, b.argIdx,
+		"SELECT t.id, COALESCE(t.status, %s) FROM threads t WHERE %s ORDER BY t.created_at, t.id LIMIT $%d FOR UPDATE SKIP LOCKED",
+		domain.SQLThreadStatusActive, b.where, b.argIdx,
 	)
 	args := append(b.args, limit)
 	rows, err := tx.Query(ctx, query, args...)
@@ -592,12 +592,12 @@ func (r *ThreadRepository) Count(ctx context.Context, ownerID string) (int, erro
 	return count, nil
 }
 
-func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, status string, timestamp time.Time) error {
-	var currentStatus string
+func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID string, status domain.ThreadStatus, timestamp time.Time) error {
+	var currentStatusRaw string
 	var updated bool
 	err := r.pool.QueryRow(ctx, `
 		WITH cur AS (
-			SELECT id, COALESCE(status, 'active') AS status
+			SELECT id, COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
 			FROM threads
 			WHERE id = $5
 			FOR NO KEY UPDATE
@@ -605,19 +605,19 @@ func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, sta
 		upd AS (
 			UPDATE threads t SET
 				status       = $1,
-				closed_at    = CASE WHEN $3 THEN $2 ELSE t.closed_at END,
-				completed_at = CASE WHEN $4 THEN $2 ELSE t.completed_at END,
+				closed_at    = CASE WHEN $3 THEN COALESCE(t.closed_at, $2) ELSE t.closed_at END,
+				completed_at = CASE WHEN $4 THEN COALESCE(t.completed_at, $2) ELSE t.completed_at END,
 				updated_at   = $2
 			FROM cur
 			WHERE t.id = cur.id
-			  AND cur.status NOT IN ('closed', 'completed')
+			  AND cur.status NOT IN (`+domain.SQLThreadStatusTerminalList+`)
 			RETURNING t.id
 		)
 		SELECT cur.status, (upd.id IS NOT NULL)
 		FROM cur
 		LEFT JOIN upd ON true`,
-		status, timestamp, status == "closed", status == "completed", threadID,
-	).Scan(&currentStatus, &updated)
+		status.String(), timestamp, status.RecordsClosedAt(), status == domain.ThreadStatusCompleted, threadID,
+	).Scan(&currentStatusRaw, &updated)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return shderrors.ErrThreadNotFound
@@ -625,13 +625,14 @@ func (r *ThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, sta
 		return fmt.Errorf("update thread status: %w", err)
 	}
 
+	currentStatus := domain.NormalizeThreadStatus(currentStatusRaw)
 	switch {
-	case currentStatus == "closed":
-		return fmt.Errorf("thread already closed")
-	case currentStatus == "completed" && status == "completed":
+	case currentStatus == domain.ThreadStatusCompleted && status == domain.ThreadStatusCompleted:
 		return nil // idempotent
-	case currentStatus == "completed":
-		return fmt.Errorf("thread already completed, cannot change to %s", status)
+	case currentStatus == domain.ThreadStatusClosed:
+		return fmt.Errorf("thread already closed")
+	case currentStatus.IsTerminal():
+		return fmt.Errorf("thread already %s, cannot change to %s", currentStatus, status)
 	}
 	return nil
 }
@@ -827,7 +828,7 @@ func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.
 			thread.ContractVersion = contractVersion
 		}
 		if status != nil {
-			thread.Status = domain.ThreadStatus(*status)
+			thread.Status = domain.NormalizeThreadStatus(*status)
 		} else {
 			thread.Status = domain.ThreadStatusActive
 		}

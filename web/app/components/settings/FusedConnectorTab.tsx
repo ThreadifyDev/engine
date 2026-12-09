@@ -680,7 +680,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
             )}
           </div>
 
-          {/* Compact Inbound Webhooks Link Banner (handlers live in Connectors -> Webhooks tab) */}
+          {/* Compact Inbound Webhooks Link Banner (handlers have their own page under Connectors) */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-ink bg-white px-5 py-3.5 text-xs shadow-sm">
             <div className="flex flex-wrap items-center gap-2 text-stone-700">
               <Webhook size={15} aria-hidden="true" className="text-ink shrink-0" />
@@ -694,10 +694,10 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
               )}
             </div>
             <a
-              href="/u/connectors?tab=webhooks"
+              href={`/u/connectors/webhooks${props.selectedTeam ? `?team=${encodeURIComponent(props.selectedTeam)}` : ''}`}
               className="inline-flex items-center gap-1 font-bold text-ink hover:underline"
             >
-              Manage in Webhooks
+              Manage inbound webhooks
               <ArrowRight size={13} aria-hidden="true" />
             </a>
           </div>

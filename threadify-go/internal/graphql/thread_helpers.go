@@ -279,14 +279,14 @@ func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*doma
 			}
 		} else if sharedauth.CallerSeesAllTeams(ctx) {
 			for _, th := range threads {
-				th.ViewerCanInvite = th.ID != "" && th.Status == domain.ThreadStatusActive
+				th.ViewerCanInvite = th.ID != "" && th.AcceptsSteps()
 				th.ViewerCanInviteLoaded = true
 			}
 		} else {
 			callerTeam := sharedauth.CallerTeamID(ctx)
 			var activeIDs []string
 			for _, th := range threads {
-				if th.ID != "" && th.Status == domain.ThreadStatusActive && !th.ViewerCanInviteLoaded {
+				if th.ID != "" && th.AcceptsSteps() && !th.ViewerCanInviteLoaded {
 					activeIDs = append(activeIDs, th.ID)
 				} else if !th.ViewerCanInviteLoaded {
 					th.ViewerCanInvite = false

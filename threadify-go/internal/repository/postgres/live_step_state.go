@@ -105,7 +105,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 
 	err = r.pool.QueryRow(ctx, `
 		WITH t AS (
-			SELECT id, status, success_order, last_step_key, state_version
+			SELECT id, COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status, success_order, last_step_key, state_version
 			FROM threads
 			WHERE id = $1
 			FOR NO KEY UPDATE
@@ -114,7 +114,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			INSERT INTO thread_live_steps (thread_id, step_json)
 			SELECT t.id, $10::jsonb
 			FROM t
-			WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			RETURNING seq
 		),
 		ins AS (
@@ -124,7 +124,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			)
 			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
 			FROM t
-			WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 				latest_step_id = EXCLUDED.latest_step_id,
 				status = EXCLUDED.status,
@@ -143,7 +143,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			    updated_at = NOW()
 			FROM t
 			WHERE threads.id = t.id
-			  AND t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			  AND t.status = `+domain.SQLThreadStatusActive+`
 			RETURNING threads.success_order, threads.state_version
 		),
 		val AS (
@@ -152,7 +152,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			)
 			SELECT t.id, $4::varchar, $2::varchar, NULLIF($11::varchar, ''), $12::varchar, $13::jsonb, $14::varchar, NOW(), NOW()
 			FROM t
-			WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_id) DO UPDATE SET
 				decision = EXCLUDED.decision,
 				payload = EXCLUDED.payload,
@@ -163,7 +163,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			UPDATE thread_step_grants
 			SET decision = 'consumed', updated_at = NOW()
 			FROM t
-			WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE t.status = `+domain.SQLThreadStatusActive+`
 			  AND $15::boolean
 			  AND $11::varchar <> ''
 			  AND thread_step_grants.thread_id = $1
@@ -173,7 +173,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		wf AS (
 			INSERT INTO workflow_runs (`+WorkflowRunInsertColumns+`)
 			SELECT rs.* FROM (`+WorkflowRunRecordsetSQL("$18::jsonb")+`) rs
-			WHERE EXISTS (SELECT 1 FROM t WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed'))
+			WHERE EXISTS (SELECT 1 FROM t WHERE t.status = `+domain.SQLThreadStatusActive+`)
 			ON CONFLICT (company_id, workflow_name, trigger_event_id) DO NOTHING
 		)
 		SELECT t.status,
@@ -183,7 +183,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		       COALESCE((SELECT success_order FROM upd), 0),
 		       COALESCE((SELECT state_version FROM upd), t.state_version),
 		       COALESCE((SELECT seq FROM step_log), 0),
-		       CASE WHEN t.status NOT IN ('completed', 'cancelled', 'closed', 'failed') THEN pg_notify($16, $17) END
+		       CASE WHEN t.status = `+domain.SQLThreadStatusActive+` THEN pg_notify($16, $17) END
 		FROM t`,
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
@@ -196,7 +196,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 	if err != nil {
 		return nil, err
 	}
-	if isLiveTerminalStatus(threadStatus) {
+	if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
 		return &domain.StepStateResult{
 			Status:               "violated",
 			HasCriticalViolation: true,
@@ -261,7 +261,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 		var newSuccessOrder int64
 		err := r.pool.QueryRow(ctx, `
 			WITH t AS (
-				SELECT id, status, success_order, last_step_key
+				SELECT id, COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status, success_order, last_step_key
 				FROM threads
 				WHERE id = $1
 				FOR NO KEY UPDATE
@@ -273,7 +273,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 				)
 				SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
 				FROM t
-				WHERE t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+				WHERE t.status = `+domain.SQLThreadStatusActive+`
 				ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 					latest_step_id = EXCLUDED.latest_step_id,
 					status = EXCLUDED.status,
@@ -291,7 +291,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 				    updated_at = NOW()
 				FROM t
 				WHERE threads.id = t.id
-				  AND t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+				  AND t.status = `+domain.SQLThreadStatusActive+`
 				  AND $5::varchar = 'success'
 				RETURNING threads.success_order
 			)
@@ -310,7 +310,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 		if err != nil {
 			return nil, err
 		}
-		if isLiveTerminalStatus(threadStatus) {
+		if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
 			return &domain.StepStateResult{
 				Status:               "violated",
 				HasCriticalViolation: true,
@@ -369,7 +369,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 	err := r.pool.QueryRow(ctx, `
 		WITH t AS (
 			SELECT id,
-			       status,
+			       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status,
 			       success_order,
 			       COALESCE(last_step_key, '') AS last_step_key,
 			       CASE
@@ -428,7 +428,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 				d.id, $2::varchar, $3::varchar, $4::varchar, d.final_status,
 				d.retry_cnt, d.first_seen, $6::timestamptz, d.last_step_key, $7::varchar
 			FROM decided d
-			WHERE d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE d.thread_status = `+domain.SQLThreadStatusActive+`
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 				latest_step_id  = EXCLUDED.latest_step_id,
 				status          = EXCLUDED.status,
@@ -445,7 +445,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 			    updated_at             = NOW()
 			FROM decided d
 			WHERE threads.id = d.id
-			  AND d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			  AND d.thread_status = `+domain.SQLThreadStatusActive+`
 			  AND d.final_status = 'success'
 			  AND NOT d.has_crit
 			RETURNING threads.success_order
@@ -456,7 +456,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 			)
 			SELECT d.id, $2::varchar, $4::varchar, d.next_ord, NULLIF($14::text, '')::jsonb
 			FROM decided d
-			WHERE d.thread_status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+			WHERE d.thread_status = `+domain.SQLThreadStatusActive+`
 			  AND d.final_status = 'success'
 			  AND NOT d.has_crit
 			  AND $14::text <> ''
@@ -492,7 +492,7 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 		return nil, fmt.Errorf("validate and update step state: %w", err)
 	}
 
-	if isLiveTerminalStatus(threadStatus) {
+	if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
 		return &domain.StepStateResult{
 			Status:               "violated",
 			HasCriticalViolation: true,

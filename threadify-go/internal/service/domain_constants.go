@@ -1,7 +1,5 @@
 package service
 
-import "github.com/threadify/engine/internal/domain"
-
 const (
 	ActionConnect           = "connect"
 	ActionStartThread       = "startThread"
@@ -10,14 +8,6 @@ const (
 	ActionJoinThread        = "joinThread"
 	ActionCloseConnection   = "closeConnection"
 	ActionAddRefs           = "addRefs"
-)
-
-const (
-	ThreadStatusCompleted = string(domain.ThreadStatusCompleted)
-	ThreadStatusCancelled = string(domain.ThreadStatusCancelled)
-	ThreadStatusClosed    = string(domain.ThreadStatusClosed)
-	ThreadStatusActive    = string(domain.ThreadStatusActive)
-	ThreadStatusFailed    = string(domain.ThreadStatusFailed)
 )
 
 const (

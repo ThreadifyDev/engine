@@ -417,7 +417,7 @@ export default function ThreadDetailPage() {
           {/* Tabs */}
           <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border-2 border-ink bg-white shadow-sm" />
-            <TabBar label="Thread view" value={activeTab} onChange={setActiveTab} panelId="thread-panel" surface={false} className="relative w-full p-1.5 sm:flex-1"
+            <TabBar label="Thread view" value={activeTab} onChange={setActiveTab} panelId="thread-panel" surface={false} className="relative hidden w-full p-1.5 sm:flex sm:flex-1"
               items={[{value:'timeline',label:'Timeline'}]} />
 
             {/* Action Buttons */}
@@ -435,15 +435,16 @@ export default function ThreadDetailPage() {
                     }
                   }}
                   disabled={!thread.contractName}
-                  className={`w-full min-w-0 justify-center px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 sm:w-auto sm:px-4 ${
+                  className={`w-full min-w-0 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 sm:w-auto sm:px-4 ${
                     thread.contractName
                       ? 'text-gray-700 hover:text-gray-900 hover:bg-gray-100'
                       : 'text-gray-400 cursor-not-allowed'
                   }`}
                   title={!thread.contractName ? 'Thread is not attached to a contract' : ''}
                 >
-                  <AlertTriangle className="w-4 h-4" />
-                  Contract Validations
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="sm:hidden">Validations</span>
+                  <span className="hidden sm:inline">Contract Validations</span>
                   {thread.notificationSummary && (thread.notificationSummary.hasCritical || thread.notificationSummary.hasWarnings) && (
                     <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-200 text-ink ring-2 ring-inset ring-ink">
                       {thread.notificationSummary.criticalCount + thread.notificationSummary.warningCount}
@@ -463,7 +464,7 @@ export default function ThreadDetailPage() {
                   setSelectedStep(null);
                   setPreviousView(null);
                 }}
-                className="min-w-0 flex-1 justify-center px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
+                className="min-w-0 flex-1 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
               >
                 <Users className="w-4 h-4" />
                 Participants
@@ -472,7 +473,7 @@ export default function ThreadDetailPage() {
                 <button
                   type="button"
                   onClick={handleOpenInviteModal}
-                  className="min-w-0 flex-1 justify-center px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
+                  className="min-w-0 flex-1 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
                 >
                   <UserPlus className="w-4 h-4" />
                   Invite a team / party

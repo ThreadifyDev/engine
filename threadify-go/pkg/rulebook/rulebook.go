@@ -51,11 +51,12 @@ var DefaultLimits = Limits{
 type Trigger string
 
 const (
-	TriggerStep      Trigger = "step"       // a step landed; runs `on` rules
-	TriggerBefore    Trigger = "before"     // a step asks to run; runs `before` rules
-	TriggerThreadEnd Trigger = "thread_end" // the thread ended; runs rules `on` "$thread.completed", "$thread.cancelled" or "$thread.*" (Thread.Status says which)
-	TriggerAfter     Trigger = "after"      // a timer expired; runs `after` rules
-	TriggerWorkflow  Trigger = "workflow"   // a triggered workflow run finished; runs rules `on` "$workflow.completed", "$workflow.failed" or "$workflow.*"
+	TriggerStep        Trigger = "step"         // a step landed; runs `on` rules
+	TriggerBefore      Trigger = "before"       // a step asks to run; runs `before` rules
+	TriggerThreadStart Trigger = "thread_start" // the thread started; runs rules `on` "$thread.started"
+	TriggerThreadEnd   Trigger = "thread_end"   // the thread ended; runs rules `on` "$thread.completed", "$thread.cancelled" or "$thread.*" (Thread.Status says which)
+	TriggerAfter       Trigger = "after"        // a timer expired; runs `after` rules
+	TriggerWorkflow    Trigger = "workflow"     // a triggered workflow run finished; runs rules `on` "$workflow.completed", "$workflow.failed" or "$workflow.*"
 )
 
 // Verdict outcomes.
@@ -121,7 +122,7 @@ func (a *AfterSpec) MatchesStep(stepName, status string) bool {
 		return false
 	}
 	for _, s := range a.Steps {
-		if s == stepName {
+		if MatchStepPattern(s, stepName) {
 			return true
 		}
 	}
@@ -152,13 +153,16 @@ type Step struct {
 
 // Thread is the thread as rules see it. Steps are oldest first.
 type Thread struct {
-	ID        string            `json:"id"`
-	Contract  string            `json:"contract"`
-	Status    string            `json:"status"`
-	StartedAt string            `json:"startedAt,omitempty"`
-	Refs      map[string]string `json:"refs"`
-	Tags      []string          `json:"tags"`
-	Steps     []Step            `json:"steps"`
+	ID           string                `json:"id"`
+	Contract     string                `json:"contract"`
+	Status       string                `json:"status"`
+	StartedAt    string                `json:"startedAt,omitempty"`
+	Refs         map[string]string     `json:"refs"`
+	Tags         []string              `json:"tags"`
+	Steps        []Step                `json:"steps"`
+	Denials      []StepDenial          `json:"denials,omitempty"`
+	OmittedSteps map[string]int64      `json:"omittedSteps,omitempty"`
+	NextSteps    []NextStepExpectation `json:"nextSteps,omitempty"`
 }
 
 // Input is one evaluation request.
@@ -216,15 +220,16 @@ type TriggerAction struct {
 
 // Verdict is one rule's result.
 type Verdict struct {
-	Rule           string             `json:"rule"`
-	Outcome        string             `json:"outcome"`
-	Severity       string             `json:"severity"`
-	Message        string             `json:"message,omitempty"`
-	Evidence       any                `json:"evidence,omitempty"`
-	CloseThread    *CloseThreadAction `json:"closeThread,omitempty"`
-	Triggers       []TriggerAction    `json:"triggers,omitempty"`
-	SourceRulebook string             `json:"sourceRulebook,omitempty"`
-	SourceVersion  int                `json:"sourceVersion,omitempty"`
+	Rule           string               `json:"rule"`
+	Outcome        string               `json:"outcome"`
+	Severity       string               `json:"severity"`
+	Message        string               `json:"message,omitempty"`
+	Evidence       any                  `json:"evidence,omitempty"`
+	CloseThread    *CloseThreadAction   `json:"closeThread,omitempty"`
+	Triggers       []TriggerAction      `json:"triggers,omitempty"`
+	NextStep       *NextStepExpectation `json:"nextStep,omitempty"`
+	SourceRulebook string               `json:"sourceRulebook,omitempty"`
+	SourceVersion  int                  `json:"sourceVersion,omitempty"`
 }
 
 // Result is the outcome of one evaluation.
@@ -238,6 +243,9 @@ type Result struct {
 	CloseThread *CloseThreadAction
 	// Triggers lists all workflow dispatch actions emitted via ctx.triggerWorkflow(...).
 	Triggers []TriggerAction
+	// NextSteps lists all next-step expectations emitted via ctx.next(...) (or
+	// active STRICT expectations that caused a TriggerBefore denial).
+	NextSteps []NextStepExpectation
 }
 
 // Rulebook is compiled rulebook code, safe to evaluate from many goroutines.
@@ -247,6 +255,7 @@ type Rulebook struct {
 	Imports       []ImportRef
 	MaxDuration   string
 	MaxDurationMs int64
+	Steps         *StepScope
 	bytecode      []byte
 	limits        Limits
 }
@@ -286,6 +295,20 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 	if b == nil || len(b.Members) == 0 {
 		return nil, errors.New("rulebook: empty bundle")
 	}
+	if in.Trigger == TriggerBefore && in.Step != nil {
+		if scopeCheck := b.CheckStepScope(in.Step.Name); scopeCheck.Action == StepScopeDeny {
+			return scopeDenyResult(scopeCheck), nil
+		}
+		if strictCheck := CheckStrictNextStep(in.Thread.NextSteps, in.Step.Name); strictCheck.Action == StepScopeDeny {
+			res := scopeDenyResult(strictCheck)
+			for _, exp := range in.Thread.NextSteps {
+				if exp.Mode == NextStepModeStrict {
+					res.NextSteps = append(res.NextSteps, cloneNextStepExpectation(exp))
+				}
+			}
+			return res, nil
+		}
+	}
 	combined := &Result{Verdicts: make([]Verdict, 0)}
 	for _, m := range b.Members {
 		if m.Rulebook == nil {
@@ -294,7 +317,7 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		if in.Trigger == TriggerAfter && in.SourceRulebook != "" && m.Rulebook.Name != in.SourceRulebook {
 			continue
 		}
-		res, err := m.Rulebook.Evaluate(ctx, in)
+		res, err := m.Rulebook.evaluateRules(ctx, in)
 		if err != nil {
 			return nil, err
 		}
@@ -314,6 +337,11 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 				v.Triggers[j].Rule = v.Rule
 				v.Triggers[j].SourceRulebook = m.Rulebook.Name
 				v.Triggers[j].SourceVersion = m.Version
+			}
+			if v.NextStep != nil {
+				v.NextStep.Rule = v.Rule
+				v.NextStep.Rulebook = m.Rulebook.Name
+				combined.NextSteps = append(combined.NextSteps, cloneNextStepExpectation(*v.NextStep))
 			}
 			combined.Verdicts = append(combined.Verdicts, v)
 		}
@@ -400,6 +428,7 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 		Imports       []ImportRef `json:"imports"`
 		MaxDuration   string      `json:"maxDuration"`
 		MaxDurationMs int64       `json:"maxDurationMs"`
+		Steps         *StepScope  `json:"steps"`
 	}
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
@@ -410,6 +439,7 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 		Imports:       described.Imports,
 		MaxDuration:   described.MaxDuration,
 		MaxDurationMs: described.MaxDurationMs,
+		Steps:         described.Steps,
 		bytecode:      bytecode,
 		limits:        limits,
 	}, nil
@@ -419,12 +449,30 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 // fresh VM; a rule that throws, runs too long or uses too much memory gets an
 // error verdict and the other rules still run.
 func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
+	if in.Trigger == TriggerBefore && in.Step != nil {
+		if scopeCheck := rb.CheckStepScope(in.Step.Name); scopeCheck.Action == StepScopeDeny {
+			return scopeDenyResult(scopeCheck), nil
+		}
+		if strictCheck := CheckStrictNextStep(in.Thread.NextSteps, in.Step.Name); strictCheck.Action == StepScopeDeny {
+			res := scopeDenyResult(strictCheck)
+			for _, exp := range in.Thread.NextSteps {
+				if exp.Mode == NextStepModeStrict {
+					res.NextSteps = append(res.NextSteps, cloneNextStepExpectation(exp))
+				}
+			}
+			return res, nil
+		}
+	}
+	return rb.evaluateRules(ctx, in)
+}
+
+func (rb *Rulebook) evaluateRules(ctx context.Context, in Input) (*Result, error) {
 	switch in.Trigger {
 	case TriggerStep, TriggerBefore:
 		if in.Step == nil {
 			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
 		}
-	case TriggerThreadEnd, TriggerAfter:
+	case TriggerThreadStart, TriggerThreadEnd, TriggerAfter:
 	case TriggerWorkflow:
 		if in.Workflow == nil {
 			return nil, fmt.Errorf("rulebook: %s evaluation needs a workflow outcome", in.Trigger)
@@ -479,6 +527,11 @@ func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
 			v.Triggers[j].Rule = v.Rule
 			v.Triggers[j].SourceRulebook = rb.Name
 			result.Triggers = append(result.Triggers, cloneTriggerAction(v.Triggers[j]))
+		}
+		if v.NextStep != nil {
+			v.NextStep.Rule = v.Rule
+			v.NextStep.Rulebook = rb.Name
+			result.NextSteps = append(result.NextSteps, cloneNextStepExpectation(*v.NextStep))
 		}
 		result.Verdicts = append(result.Verdicts, v)
 	}

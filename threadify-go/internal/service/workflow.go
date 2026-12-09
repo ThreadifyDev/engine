@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 
-	"threadify-go/shared/actionmapping"
 	"threadify-go/shared/teams"
 
 	"github.com/threadify/engine/internal/config"
@@ -169,18 +168,17 @@ func (l *ThreadWorkflowLedger) LoadWorkflowStepFromLedger(ctx context.Context, t
 
 // WorkflowService manages workflow definitions, dry-run testing, runtime dispatch, and flow graph introspection.
 type WorkflowService struct {
-	store          domain.WorkflowStore
-	ledger         WorkflowLedger
-	contracts      domain.ContractRepository
-	actionMappings actionmapping.Store
-	fusedSvc       *FusedService
-	planSvc        domain.PlanService
-	pool           *workerpool.Pool
-	cfg            config.WorkflowsConfig
-	limits         workflow.Limits
-	logger         *zap.Logger
-	compiledCache  sync.Map // company/wfID/name/version -> *workflow.Workflow
-	teamSlugCache  sync.Map // teamID -> cachedTeamSlug
+	store         domain.WorkflowStore
+	ledger        WorkflowLedger
+	contracts     domain.ContractRepository
+	fusedSvc      *FusedService
+	planSvc       domain.PlanService
+	pool          *workerpool.Pool
+	cfg           config.WorkflowsConfig
+	limits        workflow.Limits
+	logger        *zap.Logger
+	compiledCache sync.Map // company/wfID/name/version -> *workflow.Workflow
+	teamSlugCache sync.Map // teamID -> cachedTeamSlug
 
 	onOutcome WorkflowOutcomeFunc
 
@@ -211,7 +209,6 @@ func NewWorkflowService(
 	store domain.WorkflowStore,
 	ledger WorkflowLedger,
 	contracts domain.ContractRepository,
-	actionMappings actionmapping.Store,
 	planSvc domain.PlanService,
 	pool *workerpool.Pool,
 	cfg config.WorkflowsConfig,
@@ -221,21 +218,14 @@ func NewWorkflowService(
 		logger = zap.NewNop()
 	}
 	return &WorkflowService{
-		store:          store,
-		ledger:         ledger,
-		contracts:      contracts,
-		actionMappings: actionMappings,
-		planSvc:        planSvc,
-		pool:           pool,
-		cfg:            cfg,
-		limits:         workflow.DefaultLimits,
-		logger:         logger,
-	}
-}
-
-func (s *WorkflowService) SetActionMappings(store actionmapping.Store) {
-	if s != nil {
-		s.actionMappings = store
+		store:     store,
+		ledger:    ledger,
+		contracts: contracts,
+		planSvc:   planSvc,
+		pool:      pool,
+		cfg:       cfg,
+		limits:    workflow.DefaultLimits,
+		logger:    logger,
 	}
 }
 
@@ -707,7 +697,7 @@ func (s *WorkflowService) TestWorkflow(ctx context.Context, companyID string, re
 		snap = workflow.ThreadSnapshot{
 			ID:        "dry-run-thread",
 			Contract:  req.Rulebook,
-			Status:    "active",
+			Status:    domain.ThreadStatusActive.String(),
 			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 			Refs:      map[string]string{},
 			Tags:      []string{},

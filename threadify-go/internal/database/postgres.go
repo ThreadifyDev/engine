@@ -140,6 +140,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		latest_version INT NOT NULL DEFAULT 1,
 		owner_id VARCHAR(255) NOT NULL,
 		is_public BOOLEAN NOT NULL DEFAULT FALSE,
+		sharing VARCHAR(16) NOT NULL DEFAULT 'private',
 		is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -150,6 +151,29 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
 	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
 	CREATE INDEX IF NOT EXISTS idx_contracts_team_id ON contracts(team_id) WHERE is_deleted = false;
+
+	-- Rulebook sharing (private | teams | engine)
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS sharing VARCHAR(16) NOT NULL DEFAULT 'private';
+	DO $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contracts_sharing_check') THEN
+			ALTER TABLE contracts ADD CONSTRAINT contracts_sharing_check CHECK (sharing IN ('private', 'teams', 'engine'));
+		END IF;
+	END $$;
+
+	CREATE TABLE IF NOT EXISTS contract_shares (
+		contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+		team_id     VARCHAR(255) NOT NULL REFERENCES teams(id),
+		shared_by   VARCHAR(255),
+		shared_at   TIMESTAMP NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (contract_id, team_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_contract_shares_team ON contract_shares(team_id);
+
+	-- Rulebook deprecation (notice only)
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecated_at TIMESTAMP;
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecated_by VARCHAR(255);
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecation_message TEXT;
+	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecation_date DATE;
 
 	-- Add live_version column and backfill once for existing contracts
 	DO $$ BEGIN
@@ -255,6 +279,8 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_validated_success BIGINT NOT NULL DEFAULT 0;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS last_step_key VARCHAR(512) NOT NULL DEFAULT '';
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS state_version BIGINT NOT NULL DEFAULT 0;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS omitted_steps JSONB NOT NULL DEFAULT '{}'::jsonb;
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS next_steps JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 	CREATE TABLE IF NOT EXISTS signing_keys (
 		key_id VARCHAR(64) PRIMARY KEY,
@@ -836,6 +862,20 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		PRIMARY KEY (thread_id, seq)
 	);
 
+	CREATE TABLE IF NOT EXISTS thread_denials (
+		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		seq BIGSERIAL NOT NULL,
+		step_name VARCHAR(255) NOT NULL,
+		rule_name VARCHAR(255) NOT NULL,
+		message TEXT NOT NULL DEFAULT '',
+		actor VARCHAR(255) NOT NULL DEFAULT '',
+		count INT NOT NULL DEFAULT 1,
+		first_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, seq)
+	);
+	CREATE INDEX IF NOT EXISTS idx_thread_denials_thread_seq ON thread_denials(thread_id, seq DESC);
+
 	CREATE TABLE IF NOT EXISTS thread_live_step_states (
 		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
 		step_name VARCHAR(255) NOT NULL,
@@ -915,23 +955,39 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	);
 	ALTER TABLE otel_span_states ALTER COLUMN state TYPE VARCHAR(255);
 
-	CREATE TABLE IF NOT EXISTS ingestion_rules_state (
-		company_id VARCHAR(255) PRIMARY KEY,
+	DROP TABLE IF EXISTS ingestion_rules_state;
+
+	CREATE TABLE IF NOT EXISTS otel_team_ingestion_config (
+		company_id VARCHAR(255) NOT NULL,
+		team_id VARCHAR(255) NOT NULL,
 		revision VARCHAR(255) NOT NULL DEFAULT '',
-		mode VARCHAR(32) NOT NULL DEFAULT 'include',
-		filters JSONB NOT NULL DEFAULT '["*"]'::jsonb,
-		exclude JSONB NOT NULL DEFAULT '[]'::jsonb,
-		updated_at TIMESTAMP,
-		evaluated BIGINT NOT NULL DEFAULT 0,
-		dropped BIGINT NOT NULL DEFAULT 0
+		rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+		advanced_include JSONB NOT NULL DEFAULT '[]'::jsonb,
+		advanced_exclude JSONB NOT NULL DEFAULT '[]'::jsonb,
+		updated_at TIMESTAMPTZ,
+		PRIMARY KEY (company_id, team_id)
 	);
 
-	CREATE TABLE IF NOT EXISTS browser_action_mappings_state (
-		id VARCHAR(64) PRIMARY KEY,
-		revision VARCHAR(255) NOT NULL DEFAULT '',
-		rules JSONB NOT NULL DEFAULT '[]'::jsonb,
-		updated_at TIMESTAMP
+	CREATE TABLE IF NOT EXISTS otel_operation_tallies (
+		company_id VARCHAR(255) NOT NULL,
+		team_id VARCHAR(255) NOT NULL,
+		bucket_hour TIMESTAMPTZ NOT NULL,
+		service VARCHAR(255) NOT NULL,
+		operation VARCHAR(512) NOT NULL,
+		span_count BIGINT NOT NULL DEFAULT 0,
+		trace_count BIGINT NOT NULL DEFAULT 0,
+		marked BOOLEAN NOT NULL DEFAULT FALSE,
+		default_step_name VARCHAR(512) NOT NULL DEFAULT '',
+		attribute_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
+		first_seen_at TIMESTAMPTZ NOT NULL,
+		last_seen_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (company_id, team_id, bucket_hour, service, operation)
 	);
+	CREATE INDEX IF NOT EXISTS idx_otel_op_tallies_team_bucket
+		ON otel_operation_tallies (company_id, team_id, bucket_hour DESC);
+
+	-- Browser steps are declared in code; dashboard input mappings were removed.
+	DROP TABLE IF EXISTS browser_action_mappings_state;
 
 	-- ========================================
 	-- WEB API TABLES

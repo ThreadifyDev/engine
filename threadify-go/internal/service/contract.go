@@ -4,10 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 
 	"go.uber.org/zap"
-
-	"threadify-go/shared/actionmapping"
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/dto"
@@ -16,10 +15,9 @@ import (
 )
 
 type ContractService struct {
-	repo           domain.ContractRepository
-	planSvc        domain.PlanService
-	actionMappings actionmapping.Store
-	logger         *zap.Logger
+	repo    domain.ContractRepository
+	planSvc domain.PlanService
+	logger  *zap.Logger
 }
 
 type ContractResponse struct {
@@ -39,10 +37,6 @@ func NewContractService(repo domain.ContractRepository, planSvc domain.PlanServi
 		planSvc: planSvc,
 		logger:  logger,
 	}
-}
-
-func (s *ContractService) SetActionMappings(store actionmapping.Store) {
-	s.actionMappings = store
 }
 
 // enforceCredits verifies that the deployment's Registry license permits mutations for companyID.
@@ -74,7 +68,7 @@ func (s *ContractService) GetContract(ctx context.Context, contractID, companyID
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
 	}
-	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	if err != nil || contractVersion == nil {
@@ -100,6 +94,17 @@ func (s *ContractService) DeleteContract(ctx context.Context, contractID, compan
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	case 404:
 		return 404, map[string]string{"message": "Contract not found or you don't have permission to delete it"}
+	case 409:
+		importers := []domain.RulebookImporter{}
+		var impErr *domain.RulebookHasImportersError
+		if errors.As(err, &impErr) && impErr.Importers != nil {
+			importers = impErr.Importers
+		}
+		return 409, map[string]any{
+			"error":     "rulebook_has_importers",
+			"message":   "Cannot delete rulebook while it has active importers",
+			"importers": importers,
+		}
 	default:
 		_ = err
 		return 500, map[string]string{"message": "Failed to delete contract"}
@@ -132,7 +137,7 @@ func (s *ContractService) GetAllContractVersions(ctx context.Context, contractID
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
 	}
-	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 
@@ -171,7 +176,7 @@ func (s *ContractService) GetContractVersion(ctx context.Context, contractID str
 	if !contract.IsPublic && !isOwner {
 		return 403, map[string]string{"message": "Access denied. This contract is private."}
 	}
-	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	if err != nil || contractVersion == nil {
@@ -203,6 +208,17 @@ func (s *ContractService) DeleteContractVersion(ctx context.Context, contractID 
 			return 404, map[string]string{"message": "Contract version not found"}
 		}
 		return 404, map[string]string{"message": "Contract not found or you don't have permission"}
+	case 409:
+		importers := []domain.RulebookImporter{}
+		var impErr *domain.RulebookHasImportersError
+		if errors.As(err, &impErr) && impErr.Importers != nil {
+			importers = impErr.Importers
+		}
+		return 409, map[string]any{
+			"error":     "rulebook_has_importers",
+			"message":   "Cannot delete rulebook version while it has active importers",
+			"importers": importers,
+		}
 	default:
 		_ = err
 		return 500, map[string]string{"message": "Failed to delete contract version"}

@@ -57,13 +57,15 @@ export default function Dashboard() {
           <span className="rounded-full border-2 border-ink bg-mint px-2.5 py-0.5 text-[11px] font-extrabold text-ink">Your setup</span>
         </div>
         <div className="grid gap-px bg-stone-100 sm:grid-cols-3">
-          {statuses.map(item => <div key={item.label} className="bg-white px-5 py-5 sm:px-6">
-            <div className="mb-5 flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-ink bg-sun text-ink"><item.icon className="h-4 w-4" strokeWidth={2.5} /></div>
-            <p className="text-xs text-stone-500">{item.label}</p>
-            <p className="mt-1 flex items-center gap-2 text-sm font-semibold text-stone-900">
-              {item.complete ? <CheckCircle2 className="h-4 w-4 text-emerald-700" /> : <Circle className="h-4 w-4 text-amber-600" />}
-              {item.value}
-            </p>
+          {statuses.map(item => <div key={item.label} className="flex items-center gap-4 bg-white px-5 py-3.5 sm:block sm:px-6 sm:py-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[2.5px] border-ink bg-sun text-ink sm:mb-5"><item.icon className="h-4 w-4" strokeWidth={2.5} /></div>
+            <div className="min-w-0">
+              <p className="text-xs text-stone-500">{item.label}</p>
+              <p className="mt-1 flex items-center gap-2 text-sm font-semibold text-stone-900">
+                {item.complete ? <CheckCircle2 className="h-4 w-4 text-emerald-700" /> : <Circle className="h-4 w-4 text-amber-600" />}
+                {item.value}
+              </p>
+            </div>
           </div>)}
         </div>
       </section>
@@ -75,15 +77,16 @@ export default function Dashboard() {
         </div>
         <div className="grid gap-px bg-stone-100 md:grid-cols-3">
           {visibleSteps.map(step => <Link key={step.href} to={step.href}
-            className="group flex min-h-44 flex-col bg-white p-5 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-cloud-dark sm:p-6">
-            <span className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl border-[2.5px] border-ink bg-cloud-light text-ink shadow-sm transition-transform group-hover:-rotate-6 motion-reduce:transition-none"><step.icon className="h-5 w-5" strokeWidth={2.2} /></span>
+            className="group flex flex-col bg-white p-5 md:min-h-44 transition-colors hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-cloud-dark sm:p-6">
+            <span className="mb-4 flex h-11 w-11 items-center md:mb-6 justify-center rounded-xl border-[2.5px] border-ink bg-cloud-light text-ink shadow-sm transition-transform group-hover:-rotate-6 motion-reduce:transition-none"><step.icon className="h-5 w-5" strokeWidth={2.2} /></span>
             <span className="flex items-center gap-2 text-sm font-semibold text-stone-900">{step.title}<ArrowUpRight className="h-4 w-4 text-stone-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></span>
             <span className="mt-2 text-xs leading-5 text-stone-500">{step.description}</span>
           </Link>)}
         </div>
       </section>
 
-      <DashboardSetupGuides />
+      {/* Setup guides are terminal work, so phones skip them. */}
+      <div className="hidden sm:block"><DashboardSetupGuides /></div>
     </WorkspacePage>
   );
 }

@@ -107,6 +107,15 @@ type FlowGraphWarning struct {
 type Mutation struct {
 }
 
+type NextStepExpectation struct {
+	Steps    []string `json:"steps"`
+	Mode     string   `json:"mode"`
+	Reason   *string  `json:"reason,omitempty"`
+	Rule     *string  `json:"rule,omitempty"`
+	Rulebook *string  `json:"rulebook,omitempty"`
+	SetAt    *string  `json:"setAt,omitempty"`
+}
+
 type ProfileBacktest struct {
 	Slug                string                   `json:"slug"`
 	Name                string                   `json:"name"`
@@ -221,15 +230,20 @@ type Query struct {
 }
 
 type Rulebook struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Description   *string  `json:"description,omitempty"`
-	LatestVersion int      `json:"latestVersion"`
-	LiveVersion   *int     `json:"liveVersion,omitempty"`
-	IsOwner       bool     `json:"isOwner"`
-	Team          *TeamRef `json:"team"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
+	ID                string                      `json:"id"`
+	Name              string                      `json:"name"`
+	Description       *string                     `json:"description,omitempty"`
+	LatestVersion     int                         `json:"latestVersion"`
+	LiveVersion       *int                        `json:"liveVersion,omitempty"`
+	IsOwner           bool                        `json:"isOwner"`
+	Team              *TeamRef                    `json:"team"`
+	Sharing           *string                     `json:"sharing,omitempty"`
+	SharedWith        []*TeamRef                  `json:"sharedWith"`
+	Deprecation       *domain.RulebookDeprecation `json:"deprecation,omitempty"`
+	DeprecatedImports []*RulebookImportRef        `json:"deprecatedImports"`
+	UnsharedImports   []*RulebookImportRef        `json:"unsharedImports"`
+	CreatedAt         string                      `json:"createdAt"`
+	UpdatedAt         string                      `json:"updatedAt"`
 }
 
 type RulebookBacktest struct {
@@ -245,6 +259,8 @@ type RulebookBacktest struct {
 	ResolvedViolations  int                        `json:"resolvedViolations"`
 	UnchangedViolations int                        `json:"unchangedViolations"`
 	Examples            []*RulebookBacktestExample `json:"examples"`
+	DeprecatedImports   []*RulebookImportRef       `json:"deprecatedImports"`
+	Warnings            []string                   `json:"warnings"`
 }
 
 type RulebookBacktestExample struct {
@@ -316,8 +332,9 @@ type RulebookDraftSuggestion struct {
 }
 
 type RulebookImportRef struct {
-	Name    string `json:"name"`
-	Version *int   `json:"version,omitempty"`
+	Name        string                      `json:"name"`
+	Version     *int                        `json:"version,omitempty"`
+	Deprecation *domain.RulebookDeprecation `json:"deprecation,omitempty"`
 }
 
 type RulebookList struct {
@@ -496,6 +513,16 @@ type RulebookWithVersions struct {
 type RulesSdk struct {
 	Etag  string `json:"etag"`
 	Types string `json:"types"`
+}
+
+type StepDenial struct {
+	Step    string `json:"step"`
+	Rule    string `json:"rule"`
+	Message string `json:"message"`
+	Actor   string `json:"actor"`
+	Count   int    `json:"count"`
+	FirstAt string `json:"firstAt"`
+	LastAt  string `json:"lastAt"`
 }
 
 type Team struct {

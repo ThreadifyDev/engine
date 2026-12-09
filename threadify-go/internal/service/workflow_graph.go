@@ -120,7 +120,7 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 		items, _ := s.contracts.ListForFlowGraph(ctx, companyID, contractFilter, includeDrafts, 200)
 		for i := range items {
 			c, ver := &items[i].Contract, &items[i].Version
-			if c.IsDeleted || !scope.AllowsTeam(c.TeamID) {
+			if c.IsDeleted || !scope.AllowsRulebookRead(c) {
 				continue
 			}
 			var parsed codeRulebookGraph
@@ -221,27 +221,7 @@ func (s *WorkflowService) FlowGraph(ctx context.Context, companyID, contractFilt
 		}
 	}
 
-	// 2. Load Input Mappings (Browser / OTel Action Mappings + Fused Event Mappings)
-	if s.actionMappings != nil {
-		if settings, err := s.actionMappings.Load(ctx, companyID); err == nil {
-			for _, m := range settings.Rules {
-				if contractFilter != "" && m.Contract != contractFilter {
-					continue
-				}
-				inID := "input:" + m.Contract + ":" + m.Action
-				stID := stepNodeID(m.Contract, m.Step)
-				addNode(FlowGraphNode{
-					ID:       inID,
-					Kind:     "input",
-					Label:    m.Action,
-					Contract: m.Contract,
-					Version:  m.Version,
-				})
-				addNode(FlowGraphNode{ID: stID, Kind: "step", Label: m.Step, Contract: m.Contract})
-				addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "maps_to", Contract: m.Contract})
-			}
-		}
-	}
+	// 2. Load Input Mappings (Fused Event Mappings)
 	if s.fusedSvc != nil && s.fusedSvc.store != nil {
 		if fusedMappings, err := s.fusedSvc.store.ListAllEventMappingsByCompany(ctx, companyID); err == nil {
 			for _, m := range fusedMappings {

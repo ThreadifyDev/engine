@@ -26,14 +26,14 @@ deterministically inside an isolated JavaScript sandbox.
 ## Authoring code rulebooks (`@threadify/rules`)
 
 ```ts
-import { rulebook, buildRule } from "@threadify/rules";
+import { rulebook, buildRule, threadify } from "@threadify/rules";
 
 export default rulebook(
   "refunds",
   [
     buildRule("Refund no more than paid", {
       description: "A refund can't be bigger than the payment",
-      on: "issue_refund",          // string | string[] (steps or thread events); or before: "ship_order"
+      on: "issue_refund",          // string | string[] (exact names, `*`/`?` globs, or `$` events); or before: "ship_order"
       severity: "critical",        // "critical" | "major" (default) | "minor" | "warning" | "info"
       check({ thread, step, violate }) {
         const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
@@ -47,13 +47,15 @@ export default rulebook(
     }),
     buildRule("Require fresh approval before refund", {
       before: "issue_refund",
-      check({ thread, deny }) {
+      check({ thread, deny, next }) {
         const approval = thread.step("approval");
         const lastRefund = thread.step("issue_refund");
         if (!approval || approval.status !== "success") {
           deny("approval must succeed before issue_refund");
+          next("approval", { reason: "Collect manager approval first" });
         } else if (lastRefund && approval.at <= lastRefund.at) {
           deny("A fresh approval is required before each issue_refund");
+          next("approval", { reason: "Collect a fresh approval before refunding again" });
         }
       },
     }),
@@ -68,40 +70,86 @@ export default rulebook(
   {
     // Optional: include reusable rulebooks ("name" follows latest live; "name@3" or { name, version } pins)
     imports: ["identity_checks"],
+    // Optional: max active thread lifetime (100ms–7d); auto-closes with timeout violation
+    maxDuration: "24h",
+    // Optional: restrict allowed steps and filter noisy chatter (always use threadify.* enums)
+    steps: {
+      allow: threadify.DECLARED, // or threadify.ALL or ["take_payment", "mcp:stripe:*"]
+      ignore: ["llm.*", "debug.*"],
+      onUnknown: threadify.DENY, // or threadify.IGNORE
+    },
   },
 );
 ```
 
-- **Triggers**: `on` runs when a step lands (`trigger === "step"`); `before` runs
-  before a step executes, when code calls `can` (`trigger === "before"`);
+- **Triggers**: Step triggers (`on` for non-`$` names, `before`, and `after.step`)
+  support exact names as well as `*` and `?` glob wildcards (e.g. `"mcp:stripe:*"`,
+  `"*"`). `on` runs when a matching step lands (`trigger === "step"`); `before`
+  runs before a step executes when code calls `can` (`trigger === "before"`);
   `after` runs after a duration (`after: "10m"` from thread start or
-  `after: { step: "approval", wait: "30m" }` after a step lands, `trigger === "after"`,
-  with `deadlineAt`); `on: "$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"` (either)
-  runs when the thread ends (`trigger === "thread_end"`); `on: "$workflow.completed"`,
-  `"$workflow.failed"` or `"$workflow.*"` runs when a triggered hosted workflow finishes
-  (`trigger === "workflow"`, with `ctx.workflow`). Use `$thread.completed` for "did it do
-  the right things" and `$thread.cancelled` for "did it clean up" (e.g. payment taken, no refund).
-  Names in `on` starting with `$` are always events, never steps.
-- **`thread`**: `id`, `contract`, `status`, `startedAt`, `refs`, `tags`, `steps` (oldest first),
-  `step(name)` (latest or `null`), `stepsNamed(name)`, `has(name)`, `succeeded(name)`.
+  `after: { step: "approval", wait: "30m" }` after a matching step lands,
+  `trigger === "after"`, with `deadlineAt`); `on: "$thread.started"` runs when a
+  thread is created (`trigger === "thread_start"`, ideal for setting initial
+  `next(...)` steps); `on: "$thread.completed"`, `"$thread.cancelled"`,
+  `"$thread.closed"`, or `"$thread.*"` runs when the thread ends
+  (`trigger === "thread_end"`, does not fire on start); `on: "$workflow.completed"`,
+  `"$workflow.failed"`, or `"$workflow.*"` runs when a triggered hosted workflow
+  finishes (`trigger === "workflow"`, with `ctx.workflow`). Use `$thread.completed`
+  for "did it do the right things" and `$thread.cancelled` for "did it clean up"
+  (e.g. payment taken, no refund). Names in `on` starting with `$` are always
+  events, never steps.
+- **Step scope & `threadify.*` enums**: Use `RulebookOptions.steps` and the frozen
+  `threadify` enum namespace (never raw strings like `"declared"`, `"deny"`, or
+  `"strict"`, which are rejected): `allow` accepts `threadify.ALL`,
+  `threadify.DECLARED` (auto-derived from all `on`, `before`, and `after.step`
+  patterns across this rulebook and its `imports`, excluding bare `"*"` catch-all
+  guards), or a list of exact/glob patterns; `ignore` drops noisy steps at ingest
+  into the thread's capped `omittedSteps` counter map (max 32 keys + `"_other"`);
+  `onUnknown` accepts `threadify.DENY` (denies `can()` with `"$steps.allow"` and
+  rejects direct recording with `code: "step_not_allowed"`, logging a coalesced
+  denial) or `threadify.IGNORE` (drops into `omittedSteps`).
+- **`thread`**: `id`, `contract`, `status`, `startedAt`, `parentId`, `refs`, `tags`,
+  `steps` (oldest first), `denials` (coalesced denied `can` / disallowed step
+  attempts), `omittedSteps` (capped counter map), `nextSteps` (active `ctx.next(...)`
+  expectations), `step(name)` (latest or `null`), `stepsNamed(name)`,
+  `stepsMatching(pattern)` (glob filter), `denialCount(stepPattern?)` (sum of
+  coalesced denial counts), `has(name)`, `succeeded(name)`, and lazy relation
+  helpers `parent()`, `children(contract?)`, `child(contract?)`.
 - **`step`** (`Step | null`): `name`, `status`, `context`, `actor`, `service`,
-  `at` (ISO-8601 time), `retries`. `null` on thread events and thread-start `after`.
+  `at` (ISO-8601 time), `retries`. `null` on thread events, `$workflow.*`, and
+  thread-start `after`.
   **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
   service name or human user ID); use `step.service` for the SDK `serviceName`, and
   read human/business user IDs from `step.context` when enforcing separation of duties.
 - **Verdicts & actions**: `violate(message, { severity, evidence })` records a violation —
   **only the first call in a check is recorded**, so aggregate multiple issues into
   one message or split them into separate `buildRule(...)` definitions. `deny(message)`
-  blocks the step and only works in `before` rules. `closeThread(reason?, { status? })`
-  ends the thread in `on` (step) and `after` rules. `triggerWorkflow(name, input?)`
-  launches a hosted `@threadify/workflows` workflow asynchronously (allowed in `on`,
-  `after`, `$thread.*`, and `$workflow.*` rules; disallowed in `before` rules). A check
+  blocks the step in `before` rules and records a coalesced denial on the thread.
+  `next(steps, { reason?, mode? })` declares what the next step should be using
+  `threadify.GUIDED` (default advisory guidance surfaced on `thread.nextSteps`,
+  `can()` responses, and GraphQL) or `threadify.STRICT` (enforces that the very
+  next non-ignored step in the thread must match one of `steps`, denying other
+  `can()` calls with `"$next.strict"` and rejecting other recordings with
+  `code: "unexpected_next_step"` until a matching step succeeds; allowed in `on`,
+  `$thread.started`, `$workflow.*`, `after`, and `before`, disallowed in terminal
+  `$thread.*`). `closeThread(reason?, { status? })` ends the thread in `on` (step)
+  and `after` rules. `triggerWorkflow(name, input?)` launches a hosted
+  `@threadify/workflows` workflow asynchronously (allowed in `on`, `after`,
+  `$thread.*`, and `$workflow.*` rules; disallowed in `before` rules). A check
   that calls neither `violate` nor `deny` passes.
-- **Composition**: Pass `{ imports: ["payments", "fraud@3"] }` as the third
-  argument to `rulebook(...)` to reuse shared rulebooks without duplicating rules.
+- **Lifetime**: Pass `{ maxDuration: "24h" }` (`100ms`–`7d`) to `rulebook(...)` to
+  record a timeout violation and auto-close threads that stay active too long.
+- **Composition & sharing**: Pass `{ imports: ["payments", "fraud@3"] }` as the third
+  argument to `rulebook(...)` to reuse rulebooks without duplicating rules.
   Unpinned imports follow the latest published `live` version (publish shared rulebooks
   before live threads depend on them); backtest a shared rulebook against a parent
   workflow with `threadify rule test <shared>.rulebook.ts --contract <parent>`.
+  Cross-team imports require the imported rulebook to be shared (`teams` or
+  admin-only `engine`, default `private`) with the importing rulebook's owning
+  team — sharing grants read access for imports only (never thread visibility),
+  and shared-rule `triggerWorkflow` calls for owning-team workflows are skipped
+  on importer threads. Unsharing blocks new threads and publishing while running
+  threads finish; deprecate first (`threadify rule deprecate`) to warn importers.
 - **Sandbox**: Checks are synchronous and deterministic with no network,
   environment, randomness, or clock: `Date.now()` and `new Date()` throw, so use
   step timestamps (`new Date(step.at)` or ISO string comparison). Only

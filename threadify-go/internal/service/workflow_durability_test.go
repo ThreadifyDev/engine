@@ -73,7 +73,7 @@ func TestWorkflowRetryResumesAfterCompletedSteps(t *testing.T) {
 	defer srv.Close()
 
 	store, ledger := newMemWorkflowStore(), newMemWorkflowLedger()
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
 	syncLive(t, svc, twoStepHTTPWorkflow)
 	seedActiveThread(ledger, "th-retry")
 
@@ -120,7 +120,7 @@ func TestWorkflowSweeperReclaimsOrphanedRun(t *testing.T) {
 	defer srv.Close()
 
 	store, ledger := newMemWorkflowStore(), newMemWorkflowLedger()
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
 	syncLive(t, svc, twoStepHTTPWorkflow)
 	seedActiveThread(ledger, "th-orphan")
 
@@ -165,7 +165,7 @@ func TestWorkflowSkippedFailedOutcomeAndManualRetry(t *testing.T) {
 	defer srv.Close()
 
 	store, ledger := newMemWorkflowStore(), newMemWorkflowLedger()
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, loopbackWorkflowsConfig(), zap.NewNop())
 	syncLive(t, svc, twoStepHTTPWorkflow)
 	seedActiveThread(ledger, "th-out")
 
@@ -248,7 +248,7 @@ func TestWorkflowSecretsAreTeamScoped(t *testing.T) {
 		Secrets:     map[string]string{"GLOBAL_KEY": "global"},
 		TeamSecrets: map[string]map[string]string{"payments": {"STRIPE_KEY": "sk_team"}},
 	}
-	svc := NewWorkflowService(newMemWorkflowStore(), newMemWorkflowLedger(), nil, nil, nil, nil, cfg, zap.NewNop())
+	svc := NewWorkflowService(newMemWorkflowStore(), newMemWorkflowLedger(), nil, nil, nil, cfg, zap.NewNop())
 	ctx := context.Background()
 
 	payments := svc.secretResolver(svc.teamFor(ctx, "team-payments", "payments"))
@@ -271,7 +271,7 @@ func TestWorkflowSecretsAreTeamScoped(t *testing.T) {
 	require.False(t, ok, "teams can't read each other's secrets")
 
 	cfg.ShareGlobalSecrets = true
-	shared := NewWorkflowService(newMemWorkflowStore(), newMemWorkflowLedger(), nil, nil, nil, nil, cfg, zap.NewNop())
+	shared := NewWorkflowService(newMemWorkflowStore(), newMemWorkflowLedger(), nil, nil, nil, cfg, zap.NewNop())
 	v, ok = shared.secretResolver(shared.teamFor(ctx, "team-payments", "payments"))("GLOBAL_KEY")
 	require.True(t, ok)
 	require.Equal(t, "global", v)
@@ -288,7 +288,7 @@ func TestWorkflowEgressBlocksLoopbackByDefault(t *testing.T) {
 	defer srv.Close()
 
 	store, ledger := newMemWorkflowStore(), newMemWorkflowLedger()
-	svc := NewWorkflowService(store, ledger, nil, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
+	svc := NewWorkflowService(store, ledger, nil, nil, nil, config.WorkflowsConfig{}, zap.NewNop())
 	syncLive(t, svc, twoStepHTTPWorkflow)
 	seedActiveThread(ledger, "th-egress")
 

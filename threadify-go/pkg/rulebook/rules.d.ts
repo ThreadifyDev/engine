@@ -28,17 +28,131 @@ declare module "@threadify/rules" {
   }
 
   /**
-   * Thread events. They match the SDK's `thread.completed` / `thread.cancelled` / `thread.closed`
-   * events, with a `$` so they can't be mistaken for step names:
+   * Built-in Threadify enums for rulebook configuration. Always use these
+   * constants instead of raw strings so typos are caught at compile/sync time.
+   */
+  export const threadify: {
+    /** Allow any step name on the thread (default when `steps.allow` is omitted). */
+    readonly ALL: "$threadify.all";
+    /**
+     * Auto-derive allowed steps from all `on`, `before`, and `after.step` patterns
+     * declared in this rulebook and its `imports` (excluding bare `"*"` catch-all triggers).
+     */
+    readonly DECLARED: "$threadify.declared";
+    /**
+     * For `steps.onUnknown`: reject unlisted steps (`can()` returns deny and direct
+     * step recording is rejected, recording a coalesced denial on the thread).
+     */
+    readonly DENY: "$threadify.deny";
+    /**
+     * For `steps.onUnknown`: drop unlisted steps at ingest and increment the thread's
+     * capped `omittedSteps` counter map instead of creating step rows.
+     */
+    readonly IGNORE: "$threadify.ignore";
+    /**
+     * For `ctx.next(...)`: advisory guidance — surfaces the expected next step(s)
+     * on `thread.nextSteps`, `can()` replies, and GraphQL without blocking other steps.
+     */
+    readonly GUIDED: "$threadify.guided";
+    /**
+     * For `ctx.next(...)`: enforced — the very next step in the thread MUST match
+     * one of the declared next step patterns (other `can()` calls are denied and
+     * other step recordings are rejected until satisfied).
+     */
+    readonly STRICT: "$threadify.strict";
+  };
+
+  export type StepAllowMode = typeof threadify.ALL | typeof threadify.DECLARED;
+  export type UnknownStepPolicy = typeof threadify.DENY | typeof threadify.IGNORE;
+  export type NextStepMode = typeof threadify.GUIDED | typeof threadify.STRICT;
+
+  export interface NextStepOptions {
+    /** Human/agent-readable explanation of why this step should happen next. */
+    readonly reason?: string;
+    /**
+     * - `threadify.GUIDED` (default): advisory guidance without blocking other steps.
+     * - `threadify.STRICT`: the very next step in the thread must match one of the
+     *   declared step patterns until satisfied.
+     */
+    readonly mode?: NextStepMode;
+  }
+
+  /** An expected next step currently pending on a thread (set via `ctx.next(...)`). */
+  export interface ExpectedNextStep {
+    readonly steps: readonly string[];
+    readonly mode: NextStepMode;
+    readonly reason?: string;
+    readonly rule?: string;
+    readonly rulebook?: string;
+    readonly setAt?: string;
+  }
+
+  /**
+   * Controls which step names may enter a thread following this rulebook.
+   * Exact step names and glob patterns (`*` matches any characters, `?` matches
+   * one character, e.g. `"mcp:stripe:*"`) are supported.
+   */
+  export interface StepScopeOptions {
+    /**
+     * Which steps belong to this thread's contract:
+     * - `threadify.ALL`: allow all steps (default when omitted).
+     * - `threadify.DECLARED`: auto-derive from all `on`, `before`, and `after.step`
+     *   patterns declared in this rulebook and its `imports`.
+     * - `readonly string[]`: explicit list of exact step names and/or glob patterns.
+     */
+    readonly allow?: StepAllowMode | readonly string[];
+    /**
+     * Explicit step names or glob patterns to always ignore (evaluated first).
+     * Ignored steps are dropped at ingest and counted in the thread's capped
+     * `omittedSteps` counter map instead of creating step rows.
+     */
+    readonly ignore?: readonly string[];
+    /**
+     * What happens when a step does not match `allow` (and is not in `ignore`):
+     * - `threadify.DENY` (default when `allow` is restricted): `can()` denies
+     *   the step and direct recording is rejected; both record a coalesced denial.
+     * - `threadify.IGNORE`: step recording is dropped at ingest and counted in
+     *   `omittedSteps`.
+     */
+    readonly onUnknown?: UnknownStepPolicy;
+  }
+
+  export interface StepScope {
+    readonly allowMode: StepAllowMode | "$threadify.list";
+    readonly allow?: readonly string[];
+    readonly ignore?: readonly string[];
+    readonly onUnknown: UnknownStepPolicy;
+  }
+
+  /** A coalesced record of denied `can` (or disallowed step) attempts on a thread. */
+  export interface StepDenial {
+    readonly step: string;
+    readonly rule: string;
+    readonly message: string;
+    readonly actor: string;
+    readonly count: number;
+    readonly firstAt: string;
+    readonly lastAt: string;
+  }
+
+  /**
+   * Thread events. They match thread lifecycle transitions, with a `$` so they
+   * can't be mistaken for step names:
+   * - `"$thread.started"`: the thread was just created (ideal for setting initial `next(...)` steps).
    * - `"$thread.completed"`: the thread was completed.
    * - `"$thread.cancelled"`: the thread was cancelled.
    * - `"$thread.closed"`: the thread was automatically or rule-closed.
-   * - `"$thread.*"`: the thread ended in any terminal status.
+   * - `"$thread.*"`: the thread ended in any terminal status (does not fire on start).
    *
    * Any name in `on` that starts with `"$"` is read as an event, never as a
    * step name.
    */
-  export type ThreadEvent = "$thread.completed" | "$thread.cancelled" | "$thread.closed" | "$thread.*";
+  export type ThreadEvent =
+    | "$thread.started"
+    | "$thread.completed"
+    | "$thread.cancelled"
+    | "$thread.closed"
+    | "$thread.*";
 
   /**
    * Workflow events. A hosted workflow started by `ctx.triggerWorkflow(...)` on
@@ -103,10 +217,20 @@ declare module "@threadify/rules" {
     readonly tags: readonly string[];
     /** Steps recorded so far, oldest first. */
     readonly steps: readonly Step[];
+    /** Coalesced denied `can` / disallowed step attempts on this thread, oldest first. */
+    readonly denials: readonly StepDenial[];
+    /** Capped counter map of steps dropped by `steps.ignore` / `onUnknown: threadify.IGNORE` (max 32 keys + `"_other"`). */
+    readonly omittedSteps: Readonly<Record<string, number>>;
+    /** Expected next step(s) currently pending on this thread (set via `ctx.next(...)`). */
+    readonly nextSteps: readonly ExpectedNextStep[];
     /** The latest step with this name, or null. */
     step(name: string): Step | null;
     /** Every step with this name, oldest first. */
     stepsNamed(name: string): readonly Step[];
+    /** Every step whose name matches a glob pattern (`*` and `?`), oldest first. */
+    stepsMatching(pattern: string): readonly Step[];
+    /** Total denied attempts (summing coalesced counts), optionally filtered by step name or glob pattern. */
+    denialCount(stepPattern?: string): number;
     has(name: string): boolean;
     /** True when the latest step with this name succeeded. */
     succeeded(name: string): boolean;
@@ -168,10 +292,11 @@ declare module "@threadify/rules" {
      */
     readonly step: Step | null;
     /**
-     * `"thread_end"` for thread events (check `thread.status` to see how it ended);
+     * `"thread_start"` for `"$thread.started"`;
+     * `"thread_end"` for terminal thread events (check `thread.status` to see how it ended);
      * `"workflow"` for workflow events (check `workflow`).
      */
-    readonly trigger: "step" | "before" | "thread_end" | "after" | "workflow";
+    readonly trigger: "step" | "before" | "thread_start" | "thread_end" | "after" | "workflow";
     /** For `$workflow.*` rules, the finished run. Null otherwise. */
     readonly workflow: WorkflowOutcome | null;
     /** For `after` rules, the ISO 8601 timestamp when the timer expired. Null otherwise. */
@@ -184,6 +309,18 @@ declare module "@threadify/rules" {
     violate(message: string, options?: ViolationOptions): void;
     /** Before rules only: stop the step from running (`can` rejects with THREADIFY_PERMISSION_DENIED). */
     deny(message: string): void;
+    /**
+     * Declare what the next step in the thread should be (exact name, glob pattern,
+     * or array of alternatives).
+     * - `mode: threadify.GUIDED` (default): advisory guidance surfaced on `thread.nextSteps`,
+     *   `can()` replies, and GraphQL without blocking other steps.
+     * - `mode: threadify.STRICT`: enforces that the very next step in the thread must match
+     *   one of `steps` (denies other `can()` calls and rejects other step recordings until satisfied).
+     *
+     * Allowed in `on` (step, `$thread.started`, `$workflow.*`), `after`, and `before` rules;
+     * disallowed in terminal `$thread.completed`/`$thread.cancelled`/`$thread.closed`/`$thread.*` rules.
+     */
+    next(steps: string | readonly string[], options?: NextStepOptions): void;
     /**
      * Close the thread from an `on` (step) or `after` (timer) rule.
      * Defaults to status `"closed"`; can be combined with `violate(...)`.
@@ -204,12 +341,17 @@ declare module "@threadify/rules" {
     /** Plain-English summary, shown with the rule. */
     description?: string;
     /**
-     * Run when one of these steps lands, on a thread event
+     * Run when one of these steps lands (supports exact names and `*`/`?` glob
+     * patterns such as `"mcp:stripe:*"`), on a thread event
      * (`"$thread.completed"`, `"$thread.cancelled"` or `"$thread.*"`), or on a
      * workflow event (`"$workflow.completed"`, `"$workflow.failed"` or `"$workflow.*"`).
      */
     on?: OnTrigger | OnTrigger[];
-    /** Run before one of these steps runs, to answer `can`. `step.context` is the data sent with `can`. */
+    /**
+     * Run before one of these steps runs, to answer `can`. Supports exact names
+     * and `*`/`?` glob patterns (e.g. `"*"`, `"mcp:stripe:*"`). `step.context` is
+     * the data sent with `can`.
+     */
     before?: string | string[];
     /** Run after a period of time from thread start or from a step landing. */
     after?: AfterTrigger;
@@ -253,6 +395,12 @@ declare module "@threadify/rules" {
      * and automatically closes the thread with status `"closed"`.
      */
     maxDuration?: Duration;
+    /**
+     * Restrict which steps may enter the thread (and/or ignore noisy steps so they
+     * don't bloat the ledger). Use `threadify.ALL`, `threadify.DECLARED`,
+     * `threadify.DENY`, and `threadify.IGNORE`.
+     */
+    steps?: StepScopeOptions;
   }
 
   export interface Rulebook {
@@ -261,6 +409,7 @@ declare module "@threadify/rules" {
     readonly imports: readonly RulebookImportRef[];
     readonly maxDuration?: string;
     readonly maxDurationMs?: number;
+    readonly steps?: StepScope;
   }
 
   export function buildRule(name: string, options: RuleOptions): Rule;

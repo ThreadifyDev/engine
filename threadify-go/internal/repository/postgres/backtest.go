@@ -184,7 +184,7 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 			thread.ContractVersion = contractVersion
 		}
 		if status != nil {
-			thread.Status = domain.ThreadStatus(*status)
+			thread.Status = domain.NormalizeThreadStatus(*status)
 		} else {
 			thread.Status = domain.ThreadStatusActive
 		}

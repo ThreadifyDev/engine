@@ -185,16 +185,6 @@
       "is_wildcard": false
     },
     {
-      "name": "action_mappings.read",
-      "description": "View browser and span action mappings",
-      "is_wildcard": false
-    },
-    {
-      "name": "action_mappings.update",
-      "description": "Update browser and span action mappings and view observed actions",
-      "is_wildcard": false
-    },
-    {
       "name": "fused_connector.read",
       "description": "View Fused connector status, operations, and inbound event mappings",
       "is_wildcard": false

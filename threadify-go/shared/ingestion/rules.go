@@ -1,8 +1,7 @@
-// Package ingestion defines span-name rules shared by management and OTLP ingestion.
+// Package ingestion defines per-team OTel operation rules, tallies, and advanced span patterns.
 package ingestion
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -12,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-var ErrConflict = errors.New("ingestion rules changed; reload before saving")
+var ErrConflict = errors.New("otel operations changed; reload before saving")
 
 const MaxFilters = 100
 const MaxPatternBytes = 256
@@ -26,12 +25,6 @@ type Settings struct {
 	UpdatedAt      *time.Time `json:"updated_at,omitempty"`
 	EvaluatedSpans int64      `json:"evaluated_spans"`
 	DroppedSpans   int64      `json:"dropped_spans"`
-}
-
-type Store interface {
-	Load(context.Context, string) (Settings, error)
-	Save(context.Context, string, string, []string, []string) (Settings, error)
-	Record(context.Context, string, int, int) error
 }
 
 // Normalize validates exact, trailing-wildcard, and explicit regex patterns.

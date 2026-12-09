@@ -20,6 +20,15 @@ type threadMirrorEntry struct {
 	lastStepSeq      int64
 	hasSteps         bool
 	stepsDirty       bool
+	denials          []rulebook.StepDenial
+	hasDenials       bool
+	denialsDirty     bool
+	omittedSteps     map[string]int64
+	hasOmitted       bool
+	omittedDirty     bool
+	nextSteps        []rulebook.NextStepExpectation
+	hasNextSteps     bool
+	nextStepsDirty   bool
 	seenKeys         map[string]struct{}
 	seenKeysComplete bool
 	access           map[string]domain.UserAccess
@@ -141,6 +150,15 @@ func (s *ThreadMirrorStore) SeedCreatedWithAccess(thread *domain.Thread, creator
 		e.hasSteps = true
 		e.stepsDirty = false
 	}
+	e.denials = []rulebook.StepDenial{}
+	e.hasDenials = true
+	e.denialsDirty = false
+	e.omittedSteps = map[string]int64{}
+	e.hasOmitted = true
+	e.omittedDirty = false
+	e.nextSteps = []rulebook.NextStepExpectation{}
+	e.hasNextSteps = true
+	e.nextStepsDirty = false
 	if creatorID != "" && access != nil {
 		e.access = map[string]domain.UserAccess{
 			creatorID: cloneUserAccess(*access),
@@ -479,17 +497,17 @@ func (s *ThreadMirrorStore) MergeRefs(threadID string, refs map[string]string, n
 }
 
 // UpdateStatus updates cached thread status and terminal integrity seal after a committed transition.
-func (s *ThreadMirrorStore) UpdateStatus(threadID, status string, at time.Time, sealJSON []byte, newVer int64) {
+func (s *ThreadMirrorStore) UpdateStatus(threadID string, status domain.ThreadStatus, at time.Time, sealJSON []byte, newVer int64) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	if e, ok := s.entries[threadID]; ok && e.hasMeta {
-		e.thread.Status = domain.ThreadStatus(status)
+		e.thread.Status = status
 		if len(sealJSON) > 0 {
 			e.thread.IntegritySeal = append([]byte(nil), sealJSON...)
 		}
-		if status == "completed" && e.thread.CompletedAt == nil {
+		if status == domain.ThreadStatusCompleted && e.thread.CompletedAt == nil {
 			t := at
 			e.thread.CompletedAt = &t
 		}
@@ -600,6 +618,9 @@ func (s *ThreadMirrorStore) MarkDirty(threadID string) {
 	if e, ok := s.entries[threadID]; ok {
 		e.metaDirty = true
 		e.stepsDirty = true
+		e.denialsDirty = true
+		e.omittedDirty = true
+		e.nextStepsDirty = true
 		e.accessDirty = true
 		e.teamsDirty = true
 		e.seenKeysComplete = false
@@ -617,9 +638,156 @@ func (s *ThreadMirrorStore) MarkAllDirty() {
 	for _, e := range s.entries {
 		e.metaDirty = true
 		e.stepsDirty = true
+		e.denialsDirty = true
+		e.omittedDirty = true
+		e.nextStepsDirty = true
 		e.accessDirty = true
 		e.teamsDirty = true
 		e.seenKeysComplete = false
 	}
+	s.mu.Unlock()
+}
+
+// GetCleanDenials returns a copy of cached denials if present and clean.
+func (s *ThreadMirrorStore) GetCleanDenials(threadID string) ([]rulebook.StepDenial, bool) {
+	if s == nil || threadID == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	e, ok := s.entries[threadID]
+	if !ok || !e.hasDenials || e.denialsDirty {
+		s.mu.RUnlock()
+		return nil, false
+	}
+	cp := make([]rulebook.StepDenial, len(e.denials))
+	copy(cp, e.denials)
+	s.mu.RUnlock()
+	return cp, true
+}
+
+// StoreDenials caches a thread's coalesced denials if no remote invalidation occurred since startEpoch.
+func (s *ThreadMirrorStore) StoreDenials(threadID string, denials []rulebook.StepDenial, startEpoch uint64) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	e := s.ensureEntryLocked(threadID)
+	cp := make([]rulebook.StepDenial, len(denials))
+	copy(cp, denials)
+	e.denials = cp
+	e.hasDenials = true
+	e.denialsDirty = s.epoch != startEpoch
+	s.mu.Unlock()
+}
+
+// ApplyLocalDenial coalesces a denial written by this Engine directly into its clean local mirror.
+func (s *ThreadMirrorStore) ApplyLocalDenial(threadID string, denial rulebook.StepDenial, maxRows int) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	if e, ok := s.entries[threadID]; ok {
+		if e.hasDenials && !e.denialsDirty {
+			n := len(e.denials)
+			if n > 0 &&
+				e.denials[n-1].Step == denial.Step &&
+				e.denials[n-1].Rule == denial.Rule &&
+				e.denials[n-1].Actor == denial.Actor {
+				e.denials[n-1].Count += max(denial.Count, 1)
+				if denial.Message != "" {
+					e.denials[n-1].Message = denial.Message
+				}
+				if denial.LastAt != "" {
+					e.denials[n-1].LastAt = denial.LastAt
+				}
+			} else {
+				if denial.Count <= 0 {
+					denial.Count = 1
+				}
+				e.denials = append(e.denials, denial)
+				if maxRows > 0 && len(e.denials) > maxRows {
+					e.denials = e.denials[len(e.denials)-maxRows:]
+				}
+			}
+		} else {
+			e.denialsDirty = true
+		}
+	}
+	s.mu.Unlock()
+}
+
+// GetCleanOmittedSteps returns a copy of the thread's omittedSteps counter map if clean.
+func (s *ThreadMirrorStore) GetCleanOmittedSteps(threadID string) (map[string]int64, bool) {
+	if s == nil || threadID == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	e, ok := s.entries[threadID]
+	if !ok || !e.hasOmitted || e.omittedDirty {
+		s.mu.RUnlock()
+		return nil, false
+	}
+	cp := make(map[string]int64, len(e.omittedSteps))
+	for k, v := range e.omittedSteps {
+		cp[k] = v
+	}
+	s.mu.RUnlock()
+	return cp, true
+}
+
+// StoreOmittedSteps caches the thread's omittedSteps counter map if no remote invalidation occurred since startEpoch.
+func (s *ThreadMirrorStore) StoreOmittedSteps(threadID string, omitted map[string]int64, startEpoch uint64) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	e := s.ensureEntryLocked(threadID)
+	cp := make(map[string]int64, len(omitted))
+	for k, v := range omitted {
+		cp[k] = v
+	}
+	e.omittedSteps = cp
+	e.hasOmitted = true
+	e.omittedDirty = s.epoch != startEpoch
+	s.mu.Unlock()
+}
+
+func cloneNextStepsSlice(src []rulebook.NextStepExpectation) []rulebook.NextStepExpectation {
+	cp := make([]rulebook.NextStepExpectation, len(src))
+	for i, item := range src {
+		cp[i] = item
+		if len(item.Steps) > 0 {
+			cp[i].Steps = append([]string(nil), item.Steps...)
+		}
+	}
+	return cp
+}
+
+// GetCleanNextSteps returns a copy of the thread's pending nextSteps if clean.
+func (s *ThreadMirrorStore) GetCleanNextSteps(threadID string) ([]rulebook.NextStepExpectation, bool) {
+	if s == nil || threadID == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	e, ok := s.entries[threadID]
+	if !ok || !e.hasNextSteps || e.nextStepsDirty {
+		s.mu.RUnlock()
+		return nil, false
+	}
+	cp := cloneNextStepsSlice(e.nextSteps)
+	s.mu.RUnlock()
+	return cp, true
+}
+
+// StoreNextSteps caches the thread's pending nextSteps if no remote invalidation occurred since startEpoch.
+func (s *ThreadMirrorStore) StoreNextSteps(threadID string, next []rulebook.NextStepExpectation, startEpoch uint64) {
+	if s == nil || threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	e := s.ensureEntryLocked(threadID)
+	e.nextSteps = cloneNextStepsSlice(next)
+	e.hasNextSteps = true
+	e.nextStepsDirty = s.epoch != startEpoch
 	s.mu.Unlock()
 }

@@ -104,6 +104,31 @@ type Thread {
   # Hash chain integrity verification (lazy-loaded, only computed when requested)
   hashChainVerified: Boolean
   hashChainStatus: HashChainStatus
+  # Capped counter map of steps omitted by the rulebook's step scope (max 32 keys + "_other")
+  omittedSteps: JSON
+  # Coalesced denied `can` / disallowed step attempts on this thread, oldest first
+  denials: [StepDenial!]!
+  # Expected next step(s) currently pending on this thread (set via `ctx.next(...)`)
+  nextSteps: [NextStepExpectation!]!
+}
+
+type NextStepExpectation {
+  steps: [String!]!
+  mode: String!
+  reason: String
+  rule: String
+  rulebook: String
+  setAt: String
+}
+
+type StepDenial {
+  step: String!
+  rule: String!
+  message: String!
+  actor: String!
+  count: Int!
+  firstAt: String!
+  lastAt: String!
 }
 
 # Wrapper type for paginated thread results
@@ -183,7 +208,8 @@ type Query {
     contractVersion: Int
     status: String
     tags: [String!]
-    refs: JSON
+    # Exact ref pairs to match, e.g. { order_id: "ORD-1" }. Values must be strings.
+    refs: Map
     refKey: String
     refValue: String
     startedAfter: String
@@ -290,12 +316,8 @@ type Query {
   engineSettings: JSON!
   # AI provider settings. Keys and certificates are never returned.
   aiSettings: JSON!
-  # OpenTelemetry ingestion rules and their revision.
-  ingestionRules: JSON!
-  # How OTel spans and browser actions map onto rulebook steps.
-  browserActionMappings: JSON!
-  # Span and browser action names seen recently (admins only).
-  observedBrowserActions: JSON!
+  # Per-team OpenTelemetry operations list, tallies, rulebook links, and advanced patterns.
+  otelOperations(team: String): JSON!
   # People with access to this Engine.
   engineUsers: JSON!
   # The signed-in person's profile and company.
@@ -339,6 +361,9 @@ type Query {
 
   # The rulebooks that import this one, following its live version or pinned.
   rulebookReach(name: String!): RulebookReach!
+
+  # Active importers that would lose access under a proposed sharing change.
+  rulebookSharingImpact(name: String!, sharing: String!, teams: [String!]): [RulebookImporter!]!
 
   # Backtest unsynced rulebook code on recorded threads. Saves nothing.
   rulebookTest(input: RulebookTestInput!): RulebookBacktest!
@@ -426,6 +451,8 @@ type StepIntegrityStatus {
 }
 
 scalar JSON
+# A JSON object. Unlike JSON, an omitted Map argument is a nil map rather than a nil interface.
+scalar Map
 
 type ValidationResultInfo {
   validationId: String!
@@ -773,6 +800,15 @@ type RulebookBacktest {
   resolvedViolations: Int!
   unchangedViolations: Int!
   examples: [RulebookBacktestExample!]!
+  deprecatedImports: [RulebookImportRef!]!
+  warnings: [String!]!
+}
+
+type RulebookDeprecation {
+  message: String!
+  date: String
+  deprecatedAt: String!
+  deprecatedBy: String
 }
 
 # A rulebook: one process's rules, kept as numbered versions.
@@ -786,6 +822,16 @@ type Rulebook {
   # False for a public rulebook from another company.
   isOwner: Boolean!
   team: TeamRef!
+  # Visible to the owning team and admins: private, teams or engine.
+  sharing: String
+  # Teams this rulebook is explicitly shared with (visible to owning team and admins).
+  sharedWith: [TeamRef!]!
+  # Optional deprecation notice, visible to anyone who can read the rulebook.
+  deprecation: RulebookDeprecation
+  # Imported rulebooks (direct or transitive) that are deprecated.
+  deprecatedImports: [RulebookImportRef!]!
+  # Imported rulebooks (direct or transitive) that are no longer shared with this rulebook's team.
+  unsharedImports: [RulebookImportRef!]!
   createdAt: String!
   updatedAt: String!
 }
@@ -817,6 +863,7 @@ type RulebookRule {
 type RulebookImportRef {
   name: String!
   version: Int
+  deprecation: RulebookDeprecation
 }
 
 type RulebookVersion {
@@ -859,6 +906,7 @@ type RulebookImporter {
   version: Int!
   status: String!
   pinnedVersion: Int
+  team: TeamRef
 }
 
 type RulebookReach {

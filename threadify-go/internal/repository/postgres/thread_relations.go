@@ -238,7 +238,7 @@ func (r *pgRelationResolver) relationSelectCols(args *[]any) (string, bool) {
 	cols := `
 		t.id,
 		COALESCE(t.contract_name, ''),
-		COALESCE(t.status, 'active'),
+		COALESCE(t.status, ` + domain.SQLThreadStatusActive + `),
 		t.created_at,
 		t.completed_at,
 		(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) AS tags,

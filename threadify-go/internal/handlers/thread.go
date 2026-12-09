@@ -28,28 +28,24 @@ import (
 )
 
 const (
-	ActionConnect             = "connect"
-	ActionStartThread         = "startThread"
-	ActionRecordThreadEvent   = "recordThreadEvent"
-	ActionRecordBrowserAction = "recordBrowserAction"
-	ActionAddRefs             = "addRefs"
-	ActionCloseConnection     = "closeConnection"
-	ActionInviteParty         = "inviteParty"
-	ActionJoinThread          = "joinThread"
-	ActionAckNotification     = "ack_notification"
-	ActionSubscribe           = "subscribe"
-	ActionUnsubscribe         = "unsubscribe"
-	ActionCloseThread         = "closeThread"
-	ActionThreadEnd           = "threadEnd"
-	ActionHeartbeat           = "heartbeat"
+	ActionConnect           = "connect"
+	ActionStartThread       = "startThread"
+	ActionRecordThreadEvent = "recordThreadEvent"
+	ActionAddRefs           = "addRefs"
+	ActionCloseConnection   = "closeConnection"
+	ActionInviteParty       = "inviteParty"
+	ActionJoinThread        = "joinThread"
+	ActionAckNotification   = "ack_notification"
+	ActionSubscribe         = "subscribe"
+	ActionUnsubscribe       = "unsubscribe"
+	ActionCloseThread       = "closeThread"
+	ActionThreadEnd         = "threadEnd"
+	ActionHeartbeat         = "heartbeat"
 )
 
 const (
 	StatusSuccess = "success"
 	StatusError   = "error"
-
-	ThreadStatusCancelled = string(domain.ThreadStatusCancelled)
-	ThreadStatusCompleted = string(domain.ThreadStatusCompleted)
 
 	defaultWebSocketReadLimitBytes = int64(2 * 1024 * 1024) // 2MB safety cap before auth/plan resolution
 	readLimitOverheadBytes         = int64(64 * 1024)       // JSON envelope overhead allowance
@@ -768,26 +764,6 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 		return out
 
-	case ActionRecordBrowserAction:
-		if !session.canWrite() {
-			return h.newErrorResponse(action, "Insufficient permissions: thread.write required", "")
-		}
-		var req dto.BrowserActionRequest
-		if err := json.Unmarshal(msgBytes, &req); err != nil {
-			return h.newErrorResponse(action, "Invalid request format", "")
-		}
-		recorder, ok := h.threadService.(interface {
-			RecordBrowserAction(context.Context, *dto.BrowserActionRequest, string, string) (*dto.BrowserActionResponse, error)
-		})
-		if !ok {
-			return h.newErrorResponse(action, "Browser action recording unavailable", "")
-		}
-		result, err := recorder.RecordBrowserAction(ctx, &req, session.ownerID, session.companyID)
-		if err != nil {
-			return h.newErrorResponse(action, err.Error(), "")
-		}
-		return map[string]any{"action": action, "status": StatusSuccess, "classification": result.Classification, "mappedStep": result.MappedStep, "stepId": result.StepID, "message": result.Message}
-
 	case ActionAddRefs:
 		if !session.canWrite() {
 			return h.newErrorResponse(ActionAddRefs, "Insufficient permissions: thread.write required", "")
@@ -998,8 +974,13 @@ func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status,
 	if threadID == "" {
 		return h.newErrorResponse(ActionThreadEnd, "Thread ID is required", "")
 	}
-	if status != "" && status != ThreadStatusCancelled && status != ThreadStatusCompleted {
-		return h.newErrorResponse(ActionThreadEnd, "Status must be 'cancelled' or 'completed'", "")
+	finalStatus := domain.ThreadStatusCancelled
+	if status != "" {
+		parsed, ok := domain.ParseThreadStatus(status)
+		if !ok || !parsed.IsValidEndStatus(false) {
+			return h.newErrorResponse(ActionThreadEnd, "Status must be 'cancelled' or 'completed'", "")
+		}
+		finalStatus = parsed
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1007,16 +988,12 @@ func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status,
 	ctx = session.withTeamContext(ctx)
 
 	recordedAt := time.Now()
-	if err := h.threadService.EndThread(ctx, threadID, session.ownerID, service.ActorServiceRuleEngine, status, reason, recordedAt); err != nil {
+	if err := h.threadService.EndThread(ctx, threadID, session.ownerID, service.ActorServiceRuleEngine, finalStatus, reason, recordedAt); err != nil {
 		return h.newErrorResponse(ActionThreadEnd, "Failed to end thread: "+err.Error(), "")
 	}
 
-	finalStatus := status
-	if finalStatus == "" {
-		finalStatus = ThreadStatusCancelled
-	}
 	timestampField := "cancelledAt"
-	if finalStatus == ThreadStatusCompleted {
+	if finalStatus == domain.ThreadStatusCompleted {
 		timestampField = "completedAt"
 	}
 
@@ -1024,9 +1001,9 @@ func (h *WebSocketHandler) handleThreadEnd(session *WSSession, threadID, status,
 		"action":       ActionThreadEnd,
 		"status":       StatusSuccess,
 		"threadId":     threadID,
-		"threadStatus": finalStatus,
+		"threadStatus": finalStatus.String(),
 		timestampField: recordedAt.Format(time.RFC3339),
-		"message":      "Thread " + finalStatus + " successfully",
+		"message":      "Thread " + finalStatus.String() + " successfully",
 	}
 }
 

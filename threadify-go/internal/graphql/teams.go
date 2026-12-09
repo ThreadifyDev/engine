@@ -393,7 +393,7 @@ func (r *Resolver) preloadTeamChildren(ctx context.Context, pool *pgxpool.Pool, 
 						CreatedAt:     row.CreatedAt,
 						UpdatedAt:     row.UpdatedAt,
 					}
-					rb := toGraphRulebook(&c, companyID)
+					rb := toGraphRulebook(&c, companyID, postgres.TeamScopeFromContext(ctx))
 					if ref := teamRefs[row.TeamID]; ref != nil {
 						rb.Team = ref
 					}
@@ -607,7 +607,7 @@ func (r *teamResolver) teamRulebooks(ctx context.Context, obj *generated.Team) (
 		if err := rows.Scan(&c.ID, &c.Name, &c.Description, &c.LatestVersion, &c.LiveVersion, &c.CompanyID, &c.TeamID, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
-		rb := toGraphRulebook(&c, authCtx.CompanyID)
+		rb := toGraphRulebook(&c, authCtx.CompanyID, postgres.TeamScopeFromContext(ctx))
 		rb.Team = ref
 		out = append(out, rb)
 	}
@@ -677,7 +677,7 @@ func (r *teamResolver) teamProfileTypes(ctx context.Context, obj *generated.Team
 // viewerCanInvite mirrors the checks of POST /v1/threads/:id/invites for a
 // signed-in person, so the dashboard only offers invites that will succeed.
 func (r *threadResolver) viewerCanInvite(ctx context.Context, obj *domain.Thread) (bool, error) {
-	if obj == nil || obj.ID == "" || obj.Status != domain.ThreadStatusActive {
+	if obj == nil || obj.ID == "" || !obj.AcceptsSteps() {
 		return false, nil
 	}
 	if obj.ViewerCanInviteLoaded {

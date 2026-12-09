@@ -666,7 +666,7 @@ func (m *MockThreadService) EXPECT() *MockThreadServiceMockRecorder {
 }
 
 // EndThread mocks base method.
-func (m *MockThreadService) EndThread(ctx context.Context, threadID, actorID, actorService, status, reason string, recordedAt time.Time) error {
+func (m *MockThreadService) EndThread(ctx context.Context, threadID, actorID, actorService string, status domain.ThreadStatus, reason string, recordedAt time.Time) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "EndThread", ctx, threadID, actorID, actorService, status, reason, recordedAt)
 	ret0, _ := ret[0].(error)

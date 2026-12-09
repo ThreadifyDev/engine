@@ -260,7 +260,7 @@ export function ServiceAccountsTab() {
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
-          <table className="w-full min-w-[900px]">
+          <table className="stack-table w-full sm:min-w-[900px]">
             <thead className="border-b-2 border-ink bg-cream">
               <tr>
                 <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Name</th>
@@ -296,7 +296,7 @@ export function ServiceAccountsTab() {
                       )}
                     </div>
                   </td>
-                  <td className="px-4 sm:px-6 py-4">
+                  <td data-label="Team" className="px-4 sm:px-6 py-4">
                     {canEditSaTeam ? (
                       <TeamSelect
                         aria-label={`Team for ${sa.name}`}
@@ -312,12 +312,12 @@ export function ServiceAccountsTab() {
                       <span className="text-xs text-stone-400">—</span>
                     )}
                   </td>
-                  <td className="px-4 sm:px-6 py-4">
+                  <td data-label="Role" className="px-4 sm:px-6 py-4">
                     <span className={`inline-flex items-center whitespace-nowrap px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full border-2 ${getRoleBadgeColor(sa.role || 'standard_service')}`}>
                       {getRoleDisplayName(sa.role || 'standard_service')}
                     </span>
                   </td>
-                  <td className="px-4 sm:px-6 py-4">
+                  <td data-label="Status" className="px-4 sm:px-6 py-4">
                     <span className={`inline-flex items-center whitespace-nowrap px-2 sm:px-3 py-1 text-xs font-extrabold rounded-full ${
                       sa.is_active 
                         ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' 
@@ -326,13 +326,13 @@ export function ServiceAccountsTab() {
                       {sa.is_active ? 'Active' : 'Inactive'}
                     </span>
                   </td>
-                  <td className="px-4 sm:px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Last used" className="px-4 sm:px-6 py-4 text-sm text-gray-600">
                     {formatDate(sa.last_used_at)}
                   </td>
-                  <td className="px-4 sm:px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Created" className="px-4 sm:px-6 py-4 text-sm text-gray-600">
                     {formatDate(sa.created_at)}
                   </td>
-                  <td className="px-4 sm:px-6 py-4 text-right">
+                  <td data-label="Actions" className="px-4 sm:px-6 py-4 text-right">
                     <div className="flex flex-col sm:flex-row gap-4 justify-end items-center">
                       <button
                         onClick={() => handleViewPermissions(sa.role || 'standard_service')}

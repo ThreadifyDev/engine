@@ -81,7 +81,7 @@ type otelFlushBatchState struct {
 	corrsKnown map[[2]string]bool
 	threads    map[[3]string]*domain.Thread
 	threadErrs map[[3]string]error
-	matchers   map[string]*ingestion.Matcher
+	policies   map[[2]string]*ingestion.CompiledTeamPolicy
 	teams      map[string]otelResolvedTeam
 }
 
@@ -91,7 +91,7 @@ func newOTelFlushBatchState() *otelFlushBatchState {
 		corrsKnown: make(map[[2]string]bool),
 		threads:    make(map[[3]string]*domain.Thread),
 		threadErrs: make(map[[3]string]error),
-		matchers:   make(map[string]*ingestion.Matcher),
+		policies:   make(map[[2]string]*ingestion.CompiledTeamPolicy),
 		teams:      make(map[string]otelResolvedTeam),
 	}
 }
@@ -268,14 +268,12 @@ func (s *OTelTraceService) validateCorrelationWithBatch(ctx context.Context, id,
 	return thread, nil
 }
 
-// Terminal threads retain their key permanently and never accept further steps.
+// Threads that do not accept steps (e.g. terminal threads) reject new writes.
 func writableThread(thread *domain.Thread) error {
-	switch thread.Status {
-	case domain.ThreadStatusCompleted, domain.ThreadStatusCancelled, domain.ThreadStatusClosed, domain.ThreadStatusFailed:
+	if !thread.AcceptsSteps() {
 		return fmt.Errorf("Cannot add steps to %s thread", thread.Status)
-	default:
-		return nil
 	}
+	return nil
 }
 
 func validateThreadKeyRefs(thread *domain.Thread, refs map[string]string) error {

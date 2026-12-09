@@ -92,6 +92,9 @@ type otelSpanEnvelope struct {
 	resourceSchemaURL string
 	scope             *commonpb.InstrumentationScope
 	scopeSchemaURL    string
+	stepOverride      string
+	defaultStep       string
+	threadKeyAttr     string
 }
 
 type otelCompletion struct {
@@ -112,6 +115,8 @@ type preparedOTelTrace struct {
 	threadToken      string
 	explicitThreadID string
 	threadKey        string
+	keyFromDirective bool
+	ambiguousSplit   bool
 	traceStartedAt   uint64
 	descriptor       otelSpanEnvelope
 	spans            []otelSpanEnvelope
@@ -322,7 +327,16 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 	perReqCompletions := make([]map[string]otelCompletion, len(batch))
 	prepared := make([]preparedOTelTrace, 0, len(batch))
 
-	// Phase A: Pure in-memory directive validation, span sorting, team resolution, and correlation key extraction.
+	// Phase A: Team resolution from API key, per-team row lookup & tallying (dropping unticked spans
+	// before thread creation), directive validation, and per-span thread key grouping / ambiguity split.
+	type tallyBucketKey struct {
+		store     ingestion.Store
+		companyID string
+		teamID    string
+	}
+	batchTallies := make(map[tallyBucketKey]map[ingestion.OperationKey]*ingestion.TallyDelta)
+	nowUTC := time.Now().UTC()
+
 	corrKeySet := make(map[[2]string]struct{}, len(batch)*2)
 	var corrQueryCompanies, corrQueryKeys []string
 	addCorrKey := func(cid, key string) {
@@ -335,6 +349,32 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 			corrQueryCompanies = append(corrQueryCompanies, cid)
 			corrQueryKeys = append(corrQueryKeys, key)
 		}
+	}
+
+	buildDescriptor := func(groupSpans []otelSpanEnvelope, threadKey string) otelSpanEnvelope {
+		desc := groupSpans[0]
+		for _, candidate := range groupSpans {
+			if len(candidate.span.GetParentSpanId()) == 0 {
+				desc = candidate
+				break
+			}
+		}
+		attrs := mergedAttributes(desc.resourceAttrs, desc.span.GetAttributes())
+		for _, envelope := range groupSpans {
+			merged := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())
+			for _, key := range []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.role"} {
+				if value := merged[key]; strings.TrimSpace(attributeString(map[string]*commonpb.AnyValue{key: value}, key)) != "" {
+					attrs[key] = value
+				}
+			}
+		}
+		desc.resourceAttrs = attrs
+		if threadKey != "" {
+			desc.resourceAttrs["threadify.thread_key"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: threadKey}}
+		} else {
+			delete(desc.resourceAttrs, "threadify.thread_key")
+		}
+		return desc
 	}
 
 	for reqIdx, item := range batch {
@@ -356,6 +396,17 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 		}
 		item.ctx = withOTelCallerTeam(WithOTelWorkflowRunID(item.ctx, item.useWorkflowRunID), item.ownerID, teamInfo.teamID, teamInfo.isDefault)
 
+		var teamPolicy *ingestion.CompiledTeamPolicy
+		hasPolicyStore := item.policy != nil && item.policy.store != nil
+		if hasPolicyStore {
+			var pErr error
+			teamPolicy, pErr = s.loadTeamPolicyWithBatch(item.ctx, item.policy.store, item.companyID, teamInfo.teamID, bs)
+			if pErr != nil {
+				item.err = pErr
+				continue
+			}
+		}
+
 		traceIDs := make([]string, 0, len(item.groups))
 		for tid := range item.groups {
 			traceIDs = append(traceIDs, tid)
@@ -363,76 +414,277 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 		sort.Strings(traceIDs)
 
 		for _, traceID := range traceIDs {
-			spans := item.groups[traceID]
-			if err := validateTraceDirectives(spans); err != nil {
-				item.rejected += int64(len(spans))
+			rawSpans := item.groups[traceID]
+			sort.SliceStable(rawSpans, func(i, j int) bool {
+				return rawSpans[i].span.GetStartTimeUnixNano() < rawSpans[j].span.GetStartTimeUnixNano()
+			})
+
+			// Step 1: Tally ALL observed spans (unticked and ticked, attribute NAMES only) and drop unticked spans.
+			captured := make([]otelSpanEnvelope, 0, len(rawSpans))
+			if hasPolicyStore {
+				tbk := tallyBucketKey{store: item.policy.store, companyID: item.companyID, teamID: teamInfo.teamID}
+				opMap := batchTallies[tbk]
+				if opMap == nil {
+					opMap = make(map[ingestion.OperationKey]*ingestion.TallyDelta)
+					batchTallies[tbk] = opMap
+				}
+				seenInTrace := make(map[ingestion.OperationKey]struct{})
+				for _, env := range rawSpans {
+					merged := mergedAttributes(env.resourceAttrs, env.span.GetAttributes())
+					svc, op, defStep, marked, attrNames := otelSpanOperation(env, merged)
+					opKey := ingestion.OperationKey{Service: svc, Operation: op}
+					delta := opMap[opKey]
+					if delta == nil {
+						delta = &ingestion.TallyDelta{
+							Service:         svc,
+							Operation:       op,
+							DefaultStepName: defStep,
+							AttributeCounts: make(map[string]int64, len(attrNames)),
+							LastSeenAt:      nowUTC,
+						}
+						opMap[opKey] = delta
+					}
+					delta.SpanCount++
+					if _, seen := seenInTrace[opKey]; !seen {
+						seenInTrace[opKey] = struct{}{}
+						delta.TraceCount++
+					}
+					if marked {
+						delta.Marked = true
+					}
+					if defStep != "" {
+						delta.DefaultStepName = defStep
+					}
+					delta.LastSeenAt = nowUTC
+					for _, attrName := range attrNames {
+						delta.AttributeCounts[attrName]++
+					}
+
+					decision := teamPolicy.Evaluate(svc, op, marked)
+					if !decision.Capture {
+						item.policy.Dropped++
+						continue
+					}
+					env.stepOverride = decision.StepName
+					env.defaultStep = defStep
+					env.threadKeyAttr = decision.ThreadKeyAttribute
+					captured = append(captured, env)
+				}
+			} else {
+				captured = rawSpans
+			}
+
+			if len(captured) == 0 {
+				continue
+			}
+
+			if err := validateTraceDirectives(captured); err != nil {
+				item.rejected += int64(len(captured))
 				item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", traceID, err))
 				continue
 			}
-			sort.SliceStable(spans, func(i, j int) bool {
-				return spans[i].span.GetStartTimeUnixNano() < spans[j].span.GetStartTimeUnixNano()
-			})
 
-			threadDescriptor := spans[0]
-			for _, candidate := range spans {
-				if len(candidate.span.GetParentSpanId()) == 0 {
-					threadDescriptor = candidate
-					break
+			// Extract trace-level explicit thread targets (token / thread_id).
+			var threadToken, explicitThreadID string
+			for _, envelope := range captured {
+				merged := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())
+				if v := strings.TrimSpace(attributeString(merged, "threadify.thread_token")); v != "" {
+					threadToken = v
 				}
-			}
-			attrs := mergedAttributes(threadDescriptor.resourceAttrs, threadDescriptor.span.GetAttributes())
-			for _, envelope := range spans {
-				for _, key := range []string{"threadify.thread_id", "threadify.thread_token", "threadify.contract", "threadify.role"} {
-					if value := mergedAttributes(envelope.resourceAttrs, envelope.span.GetAttributes())[key]; strings.TrimSpace(attributeString(map[string]*commonpb.AnyValue{key: value}, key)) != "" {
-						attrs[key] = value
-					}
+				if v := strings.TrimSpace(attributeString(merged, "threadify.thread_id")); v != "" {
+					explicitThreadID = v
 				}
-			}
-
-			threadToken := strings.TrimSpace(attributeString(attrs, "threadify.thread_token"))
-			explicitThreadID := strings.TrimSpace(attributeString(attrs, "threadify.thread_id"))
-			threadKey := ""
-			if threadToken == "" && explicitThreadID == "" {
-				var tkErr error
-				threadKey, tkErr = threadKeyForTrace(spans, item.useWorkflowRunID)
-				if tkErr != nil {
-					item.rejected += int64(len(spans))
-					item.messages = append(item.messages, tkErr.Error())
-					continue
-				}
-			}
-
-			threadDescriptor.resourceAttrs = attrs
-			if threadKey != "" {
-				threadDescriptor.resourceAttrs["threadify.thread_key"] = &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: threadKey}}
 			}
 
 			scopedTraceKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, traceID)
-			addCorrKey(item.companyID, scopedTraceKey)
 
-			corrID := traceID
-			if explicitThreadID == "" && threadKey != "" {
-				corrID = threadKeyCorrelationID(threadKey)
+			// Explicit thread_token / thread_id keeps single-target trace routing.
+			if threadToken != "" || explicitThreadID != "" {
+				desc := buildDescriptor(captured, "")
+				addCorrKey(item.companyID, scopedTraceKey)
+				prepared = append(prepared, preparedOTelTrace{
+					reqIdx:           reqIdx,
+					ownerID:          item.ownerID,
+					companyID:        item.companyID,
+					teamID:           teamInfo.teamID,
+					isDefault:        teamInfo.isDefault,
+					traceID:          traceID,
+					scopedTraceKey:   scopedTraceKey,
+					scopedCorrKey:    scopedTraceKey,
+					threadToken:      threadToken,
+					explicitThreadID: explicitThreadID,
+					traceStartedAt:   captured[0].span.GetStartTimeUnixNano(),
+					descriptor:       desc,
+					spans:            captured,
+				})
+				continue
 			}
-			scopedCorrKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, corrID)
-			addCorrKey(item.companyID, scopedCorrKey)
 
-			prepared = append(prepared, preparedOTelTrace{
-				reqIdx:           reqIdx,
-				ownerID:          item.ownerID,
-				companyID:        item.companyID,
-				teamID:           teamInfo.teamID,
-				isDefault:        teamInfo.isDefault,
-				traceID:          traceID,
-				scopedTraceKey:   scopedTraceKey,
-				scopedCorrKey:    scopedCorrKey,
-				threadToken:      threadToken,
-				explicitThreadID: explicitThreadID,
-				threadKey:        threadKey,
-				traceStartedAt:   spans[0].span.GetStartTimeUnixNano(),
-				descriptor:       threadDescriptor,
-				spans:            spans,
-			})
+			// Per-span thread key resolution in spec priority order:
+			// 1. threadify.thread_key on the span (marked in code)
+			// 2. workflow.run_id (when useWorkflowRunID is enabled)
+			// 3. row's thread_key_attribute (e.g. order.id -> order:<value>)
+			// 4. otherwise unkeyed (one thread per trace or follows bound trace thread)
+			spanKeys := make([]string, len(captured))
+			spanKeyFromDir := make([]bool, len(captured))
+			distinctKeysSet := make(map[string]struct{})
+			invalidKeyErr := error(nil)
+
+			for idx, env := range captured {
+				merged := mergedAttributes(env.resourceAttrs, env.span.GetAttributes())
+				if rawVal, present := merged["threadify.thread_key"]; present {
+					text, ok := rawVal.GetValue().(*commonpb.AnyValue_StringValue)
+					if !ok {
+						invalidKeyErr = errors.New("threadify.thread_key must be a string")
+						break
+					}
+					tk := strings.TrimSpace(text.StringValue)
+					if len(tk) > 1024 {
+						invalidKeyErr = errors.New("threadify.thread_key exceeds 1024 bytes")
+						break
+					}
+					if tk == "" {
+						invalidKeyErr = errors.New("threadKey must be a non-empty string")
+						break
+					}
+					spanKeys[idx] = tk
+					spanKeyFromDir[idx] = true
+					distinctKeysSet[tk] = struct{}{}
+					continue
+				}
+				if item.useWorkflowRunID {
+					if rawVal, present := merged["workflow.run_id"]; present {
+						text, ok := rawVal.GetValue().(*commonpb.AnyValue_StringValue)
+						if !ok {
+							invalidKeyErr = errors.New("workflow.run_id must be a string")
+							break
+						}
+						tk := strings.TrimSpace(text.StringValue)
+						if len(tk) > 1024 {
+							invalidKeyErr = errors.New("workflow.run_id exceeds 1024 bytes")
+							break
+						}
+						if tk != "" {
+							spanKeys[idx] = tk
+							spanKeyFromDir[idx] = true
+							distinctKeysSet[tk] = struct{}{}
+							continue
+						}
+					}
+				}
+				if env.threadKeyAttr != "" {
+					if val := strings.TrimSpace(attributeString(merged, env.threadKeyAttr)); val != "" {
+						if tk := ingestion.FormatThreadKey(env.threadKeyAttr, val); tk != "" {
+							spanKeys[idx] = tk
+							distinctKeysSet[tk] = struct{}{}
+						}
+					}
+				}
+			}
+			if invalidKeyErr != nil {
+				item.rejected += int64(len(captured))
+				item.messages = append(item.messages, invalidKeyErr.Error())
+				continue
+			}
+
+			if len(distinctKeysSet) <= 1 {
+				// 0 or 1 unique key across the trace: all captured spans share one thread
+				// and bind scopedTraceKey so other/later spans without the attribute follow it.
+				singleKey := ""
+				fromDirective := false
+				for k := range distinctKeysSet {
+					singleKey = k
+				}
+				for _, fd := range spanKeyFromDir {
+					if fd {
+						fromDirective = true
+						break
+					}
+				}
+				desc := buildDescriptor(captured, singleKey)
+				addCorrKey(item.companyID, scopedTraceKey)
+				corrID := traceID
+				if singleKey != "" {
+					corrID = threadKeyCorrelationID(singleKey)
+				}
+				scopedCorrKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, corrID)
+				addCorrKey(item.companyID, scopedCorrKey)
+				prepared = append(prepared, preparedOTelTrace{
+					reqIdx:           reqIdx,
+					ownerID:          item.ownerID,
+					companyID:        item.companyID,
+					teamID:           teamInfo.teamID,
+					isDefault:        teamInfo.isDefault,
+					traceID:          traceID,
+					scopedTraceKey:   scopedTraceKey,
+					scopedCorrKey:    scopedCorrKey,
+					threadKey:        singleKey,
+					keyFromDirective: fromDirective,
+					traceStartedAt:   captured[0].span.GetStartTimeUnixNano(),
+					descriptor:       desc,
+					spans:            captured,
+				})
+				continue
+			}
+
+			// Multiple different keys in one trace (e.g. a batch job over many orders):
+			// Ambiguous — spans with their own key go to their own thread, spans without a key
+			// stay on a thread for the trace. Do not bind the trace to any single key.
+			byKey := make(map[string][]otelSpanEnvelope, len(distinctKeysSet)+1)
+			var unkeyed []otelSpanEnvelope
+			for idx, env := range captured {
+				if spanKeys[idx] == "" {
+					unkeyed = append(unkeyed, env)
+				} else {
+					byKey[spanKeys[idx]] = append(byKey[spanKeys[idx]], env)
+				}
+			}
+			sortedKeys := make([]string, 0, len(byKey))
+			for k := range byKey {
+				sortedKeys = append(sortedKeys, k)
+			}
+			sort.Strings(sortedKeys)
+
+			for _, k := range sortedKeys {
+				grp := byKey[k]
+				desc := buildDescriptor(grp, k)
+				corrID := threadKeyCorrelationID(k)
+				scopedCorrKey := scopedCorrelationKey(teamInfo.teamID, teamInfo.isDefault, corrID)
+				addCorrKey(item.companyID, scopedCorrKey)
+				prepared = append(prepared, preparedOTelTrace{
+					reqIdx:         reqIdx,
+					ownerID:        item.ownerID,
+					companyID:      item.companyID,
+					teamID:         teamInfo.teamID,
+					isDefault:      teamInfo.isDefault,
+					traceID:        traceID,
+					scopedTraceKey: scopedTraceKey,
+					scopedCorrKey:  scopedCorrKey,
+					threadKey:      k,
+					ambiguousSplit: true,
+					traceStartedAt: grp[0].span.GetStartTimeUnixNano(),
+					descriptor:     desc,
+					spans:          grp,
+				})
+			}
+			if len(unkeyed) > 0 {
+				desc := buildDescriptor(unkeyed, "")
+				addCorrKey(item.companyID, scopedTraceKey)
+				prepared = append(prepared, preparedOTelTrace{
+					reqIdx:         reqIdx,
+					ownerID:        item.ownerID,
+					companyID:      item.companyID,
+					teamID:         teamInfo.teamID,
+					isDefault:      teamInfo.isDefault,
+					traceID:        traceID,
+					scopedTraceKey: scopedTraceKey,
+					scopedCorrKey:  scopedTraceKey,
+					ambiguousSplit: true,
+					traceStartedAt: unkeyed[0].span.GetStartTimeUnixNano(),
+					descriptor:     desc,
+					spans:          unkeyed,
+				})
+			}
 		}
 	}
 
@@ -555,24 +807,17 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 			pt.explicitThreadID = resolvedThreadID
 		}
 
-		retained, fErr := s.filterGeneralTraceWithBatch(item.ctx, pt.ownerID, pt.companyID, pt.traceID, pt.threadKey, pt.descriptor, pt.spans, item.policy, bs)
-		if fErr != nil {
-			if isPermanentOTelError(fErr) {
-				item.rejected += int64(len(pt.spans))
-				item.messages = append(item.messages, fmt.Sprintf("trace %s: %v", pt.traceID, fErr))
-			} else {
-				item.err = fErr
-			}
-			pt.skip = true
-			continue
+		var (
+			threadID  string
+			thread    *domain.Thread
+			completed bool
+			rErr      error
+		)
+		if pt.ambiguousSplit {
+			threadID, thread, completed, rErr = s.resolveAmbiguousGroupWithBatch(item.ctx, pt, bs)
+		} else {
+			threadID, thread, completed, rErr = s.resolveThreadWithBatchOptions(item.ctx, pt.ownerID, pt.companyID, pt.traceID, pt.descriptor, pt.traceStartedAt, pt.keyFromDirective, bs)
 		}
-		if len(retained) == 0 {
-			pt.skip = true
-			continue
-		}
-		pt.spans = retained
-
-		threadID, thread, completed, rErr := s.resolveThreadWithBatch(item.ctx, pt.ownerID, pt.companyID, pt.traceID, pt.descriptor, pt.traceStartedAt, bs)
 		if rErr != nil {
 			if isPermanentOTelError(rErr) {
 				item.rejected += int64(len(pt.spans))
@@ -762,25 +1007,7 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 		}
 	}
 
-	type filterCountKey struct {
-		store     ingestion.Store
-		companyID string
-	}
-	type filterCountDelta struct {
-		evaluated int
-		dropped   int
-	}
-	filterTotals := make(map[filterCountKey]filterCountDelta)
-
 	for reqIdx, item := range batch {
-		if item.policy != nil && item.policy.store != nil && item.policy.evaluated > 0 {
-			fk := filterCountKey{store: item.policy.store, companyID: item.companyID}
-			cur := filterTotals[fk]
-			cur.evaluated += item.policy.evaluated
-			cur.dropped += item.policy.Dropped
-			filterTotals[fk] = cur
-		}
-
 		if item.err == nil && item.rejected == 0 {
 			for threadID, completion := range perReqCompletions[reqIdx] {
 				endedTime := time.Unix(0, int64(completion.endedAt)).UTC()
@@ -809,9 +1036,14 @@ func (s *OTelTraceService) flushBatch(batch []*otelBufferedRequest) {
 		}
 	}
 
-	for fk, delta := range filterTotals {
-		if err := fk.store.Record(batchCtx, fk.companyID, delta.evaluated, delta.dropped); err != nil {
-			s.logger.Warn("record batched OTLP filter counts", zap.Error(err))
+	// Flush coalesced per-team operation tallies (for BOTH unticked and ticked spans; attribute names only).
+	for tbk, opMap := range batchTallies {
+		deltas := make([]ingestion.TallyDelta, 0, len(opMap))
+		for _, d := range opMap {
+			deltas = append(deltas, *d)
+		}
+		if err := tbk.store.RecordTallies(batchCtx, tbk.companyID, tbk.teamID, deltas); err != nil {
+			s.logger.Warn("record batched OTLP operation tallies", zap.Error(err))
 		}
 	}
 
@@ -862,11 +1094,46 @@ func (s *OTelTraceService) resolveThread(
 	return id, err
 }
 
+func (s *OTelTraceService) resolveAmbiguousGroupWithBatch(
+	ctx context.Context,
+	pt *preparedOTelTrace,
+	bs *otelFlushBatchState,
+) (string, *domain.Thread, bool, error) {
+	attrs := mergedAttributes(pt.descriptor.resourceAttrs, pt.descriptor.span.GetAttributes())
+	contractAttr := attributeString(attrs, "threadify.contract")
+	correlationID := pt.traceID
+	if pt.threadKey != "" {
+		correlationID = threadKeyCorrelationID(pt.threadKey)
+	}
+	id, th, err := s.resolveCorrelationWithBatch(ctx, pt.ownerID, pt.companyID, correlationID, pt.descriptor, pt.traceStartedAt, bs)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if th == nil || contractAttr != "" {
+		th, err = s.validateCorrelationWithBatch(ctx, id, pt.ownerID, pt.companyID, contractAttr, bs)
+		if err != nil {
+			return "", nil, false, err
+		}
+	}
+	return id, th, false, nil
+}
+
 func (s *OTelTraceService) resolveThreadWithBatch(
 	ctx context.Context,
 	ownerID, companyID, traceID string,
 	descriptor otelSpanEnvelope,
 	traceStartedAt uint64,
+	bs *otelFlushBatchState,
+) (string, *domain.Thread, bool, error) {
+	return s.resolveThreadWithBatchOptions(ctx, ownerID, companyID, traceID, descriptor, traceStartedAt, true, bs)
+}
+
+func (s *OTelTraceService) resolveThreadWithBatchOptions(
+	ctx context.Context,
+	ownerID, companyID, traceID string,
+	descriptor otelSpanEnvelope,
+	traceStartedAt uint64,
+	keyFromDirective bool,
 	bs *otelFlushBatchState,
 ) (string, *domain.Thread, bool, error) {
 	teamID, isDefault, err := s.callerTeam(ctx, ownerID)
@@ -901,7 +1168,25 @@ func (s *OTelTraceService) resolveThreadWithBatch(
 		return "", nil, true, &permanentOTelError{err: errors.New("Cannot add steps to completed thread")}
 	}
 	if existing != "" {
-		if (explicitThreadID != "" && explicitThreadID != existing) || (threadKey != "" && existing != correlatedThreadID(companyID, teamID, isDefault, correlationID)) {
+		if explicitThreadID != "" && explicitThreadID != existing {
+			return "", nil, completed, &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
+		}
+		if threadKey != "" && existing != correlatedThreadID(companyID, teamID, isDefault, correlationID) {
+			// If a row key attribute resolved to a different key in a later batch of the same trace,
+			// treat it as an ambiguous multi-key trace: route this span to its own keyed thread without rebinding.
+			if !keyFromDirective {
+				id, th, err := s.resolveCorrelationWithBatch(ctx, ownerID, companyID, correlationID, descriptor, traceStartedAt, bs)
+				if err != nil {
+					return "", nil, false, err
+				}
+				if th == nil || contractAttr != "" {
+					th, err = s.validateCorrelationWithBatch(ctx, id, ownerID, companyID, contractAttr, bs)
+					if err != nil {
+						return "", nil, false, err
+					}
+				}
+				return id, th, false, nil
+			}
 			return "", nil, completed, &permanentOTelError{err: errors.New("correlation conflicts with the existing trace binding")}
 		}
 		th, err := s.validateCorrelationWithBatch(ctx, existing, ownerID, companyID, contractAttr, bs)
@@ -1172,7 +1457,15 @@ func (s *OTelTraceService) recordClaimedSpan(
 
 	span := envelope.span
 	attrs := mergedAttributes(envelope.resourceAttrs, span.GetAttributes())
-	stepName := attributeString(keyValueMap(span.GetAttributes()), "threadify.step_name")
+	// A row rename wins, then the default the list shows (code-set step name or
+	// normalised operation). Without an operations store, fall back to the span.
+	stepName := envelope.stepOverride
+	if stepName == "" {
+		stepName = envelope.defaultStep
+	}
+	if stepName == "" {
+		stepName = attributeString(keyValueMap(span.GetAttributes()), "threadify.step_name")
+	}
 	if stepName == "" {
 		stepName = span.GetName()
 	}
@@ -1225,6 +1518,9 @@ func (s *OTelTraceService) recordClaimedSpan(
 	if resp != nil && resp.Message != "" {
 		message = resp.Message
 	}
+	if resp != nil && (resp.Code == "step_not_allowed" || resp.Code == "unexpected_next_step") {
+		return false, fmt.Sprintf("span %s: %s", spanID, message), nil
+	}
 	if !isPermanentOTelRecordFailure(message) {
 		return false, "", fmt.Errorf("record span %s: %s", spanID, message)
 	}
@@ -1255,6 +1551,7 @@ func isPermanentOTelRecordFailure(message string) bool {
 		"invite_required",
 		"Cannot add steps to completed thread",
 		"Step '",
+		"Step \"",
 		"Thread must start with one of the entry points",
 		"Step validation failed",
 		"mapped step is not in this thread's contract version",

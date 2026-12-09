@@ -28,8 +28,6 @@
         "ai_settings.update",
         "ingestion_rules.read",
         "ingestion_rules.update",
-        "action_mappings.read",
-        "action_mappings.update",
         "fused_connector.read",
         "fused_connector.update",
         "company.update",
@@ -67,7 +65,6 @@
         "member.view",
         "engine_settings.read",
         "ingestion_rules.read",
-        "action_mappings.read",
         "fused_connector.read",
         "agent.use",
         "thread.read",
@@ -130,7 +127,6 @@
         "entity_profile_type.delete",
         "engine_settings.read",
         "ingestion_rules.read",
-        "action_mappings.read",
         "fused_connector.read",
         "team.read"
       ]

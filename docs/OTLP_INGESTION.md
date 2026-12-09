@@ -128,79 +128,71 @@ SDK exporter options such as `filters` and the exporter-level `refs` mapping do
 not apply to direct OTLP ingestion. Use `threadify.ref.*` attributes for direct
 ref mapping.
 
-## Contract input config
+## Team operations list
 
-Contract version **Input config** maps OTel span names and auto-captured browser
-actions to contract steps. Exact mappings win over prefix mappings; the longest
-prefix wins, followed by the first matching `regex:` mapping in authored order.
-For example, `regex:(?i)^POST /checkout=order_placed` maps case-insensitively to
-`order_placed`. Use one regex per line; the final `=` separates its target step.
-Regex uses the same Go/RE2 syntax as trace filters and is validated on save.
-Mapped spans use normal contract validation and retain their trace
-timestamps, context, status, and idempotency key. Explicit `threadify.step_name`
-and unmapped spans already named for a contract step still use the normal step path.
-Unmapped names use Jev, when configured, to suggest a step; candidates and unmatched
-inputs are stored as activity evidence without completing steps. Direct Threadify
-SDK events bypass input mappings and continue through normal contract validation.
+Each team decides what `/v1/traces` turns into threads in **Connectors ->
+OpenTelemetry**. The team comes from the API key that sends the spans, never from
+span attributes. Contract and contract-free traffic go through the same list.
 
-## Trace ingestion keep list
+Every span is first reduced to an operation: `http.route` with its method
+(`http.request.method`, or `http.method`) when present, otherwise the span name,
+with IDs replaced by `:id` (UUIDs, numeric and long hex or token segments). Rows
+are keyed by `service.name` and operation, so the same operation from two
+services is two rows.
 
-The Engine's Trace ingestion setting controls OTLP span names for general threads
-without contracts. Contract threads bypass this keep list and use the input
-mappings for their pinned contract version.
-It defaults to `*`, which keeps every span. Set exact names or prefix patterns
-such as `checkout.*` to keep only matching spans. An empty list keeps no spans.
-Plain matching is case-sensitive and uses the original span name. Excluded spans are
-acknowledged so exporters do not retry them. Direct SDK events are unaffected.
+For each span, in order:
 
-The **Span filters** editor uses two sections. Both accept exact span names,
-one trailing `*`, or an explicit `regex:` expression, one pattern per line:
+1. **A saved row** for the (service, operation) decides: ticked spans are
+   captured, unticked ones are dropped. A row can rename the step and name a
+   thread key attribute.
+2. **Marked spans** are captured when no row says otherwise. A span is marked
+   when the span itself carries `threadify.step_name`, `threadify.thread_key`,
+   `threadify.thread_id`, `threadify.thread_token` or `threadify.contract`.
+   Resource-level `threadify.*` attributes don't mark spans.
+3. **Advanced patterns** (exact, trailing `*`, or `regex:` on the operation
+   name, with include and exclude lists) can capture unmarked operations that
+   have no row.
+4. **Everything else is dropped.** A new team captures nothing.
 
-```text
-[keep spans]
-*
+Dropped spans are acknowledged so exporters don't retry them, and
+`X-Threadify-Filtered-Spans` reports how many each request dropped.
 
-[drop spans]
-regex:(?i)^POST /graphql
-regex:(?i)health|heartbeat
-internal.*
-```
+Captured spans are recorded under the row's step name, otherwise the span-level
+`threadify.step_name`, otherwise the operation shown in the list.
 
-A span must match **keep spans** and must not match **drop spans**. Drop patterns
-win regardless of section order. Empty **keep spans** keeps nothing; empty
-**drop spans** excludes nothing further. Unheaded lines at the start are treated
-as keep-span patterns; unknown headers are rejected.
+Thread keys, after `threadify.thread_token` and `threadify.thread_id`: the
+span's `threadify.thread_key`, then `workflow.run_id` (when enabled), then the
+row's thread key attribute (`order.id = ORD-1` -> `order:ORD-1`; a trailing
+`.id` or `_id` is dropped from the prefix), then the trace. When one key is found
+in a trace, the trace is bound to that thread and its other spans follow it.
+When a trace carries several different keys, each keyed span goes to its own
+thread and unkeyed spans stay on a thread for the trace.
 
-Regex uses Go's RE2 syntax. `(?i)` enables case-insensitive matching. Regex
-matches anywhere in the name unless anchored with `^` or `$`; plain patterns
-remain case-sensitive. Lookarounds and backreferences are unsupported. Invalid
-expressions are rejected on save and preview. Compiled matchers are reused
-throughout each ingestion batch.
+### Tallies
 
-Filtering uses the original OTel span name. A span name that looks like a path
-or URL is still matched as a name: `POST /graphql*` matches the method and path
-together. URL attributes and the optional `threadify.step_name` display override
-do not affect these rules.
+The Engine counts every span (captured or not) per team, service and operation
+in hourly buckets over a rolling 24 hours: span count, trace count, last seen,
+whether any span was marked, and how often each attribute **name** appears.
+Attribute values are never stored. Each team tallies at most 500 operations and
+64 attribute names per operation; marked operations count towards the cap.
 
-**Test your rules** accepts one span name per line and identifies matching drop
-patterns. Rules apply to future exports; existing records are unchanged.
+The daily thread estimate is an upper bound: it sums traces per ticked
+operation, so thread keys and traces that hit several ticked operations make the
+real number lower.
 
-The settings API accepts `filters`, optional `exclude`, and `revision`:
+### APIs
 
-```json
-{
-  "filters": ["*"],
-  "exclude": ["regex:(?i)^POST /graphql", "internal.*"],
-  "revision": "<current revision>"
-}
-```
+- Read: GraphQL `otelOperations(team: String)`.
+- Save: `PUT /v1/engine/otel-operations` with `team` (optional), `revision`,
+  `rows` (`service`, `operation`, `ticked`, `step_name`,
+  `thread_key_attribute`) and `advanced` (`include`, `exclude`). A stale
+  `revision` returns `409`.
+- Preview: `POST /v1/engine/otel-operations/preview` with `team`, `rows`,
+  `advanced` and optional `sample_spans`; nothing is saved.
 
-Omitting `exclude` preserves the saved value; an empty array clears it. The
-preview API accepts `filters`, `exclude`, and `span_names`.
-
-Previously saved exclusion policies retain their behavior. The editor carries
-their span patterns into **drop spans** with `*` in **keep spans**, so saving
-preserves the same filtering.
+Saving needs `ingestion_rules.update` and previewing needs
+`ingestion_rules.read`. The CLI wraps all three as `threadify otel-operations
+get|set|preview`.
 
 ## Collector example
 

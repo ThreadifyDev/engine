@@ -467,7 +467,7 @@ func (mr *MockThreadRepositoryMockRecorder) Save(ctx, thread interface{}) *gomoc
 }
 
 // UpdateThreadStatus mocks base method.
-func (m *MockThreadRepository) UpdateThreadStatus(ctx context.Context, threadID, status string, timestamp time.Time) error {
+func (m *MockThreadRepository) UpdateThreadStatus(ctx context.Context, threadID string, status domain.ThreadStatus, timestamp time.Time) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateThreadStatus", ctx, threadID, status, timestamp)
 	ret0, _ := ret[0].(error)
@@ -965,7 +965,7 @@ func (mr *MockActivityArchiveRepositoryMockRecorder) ArchiveStepState(ctx, stepS
 }
 
 // ArchiveThreadMetadata mocks base method.
-func (m *MockActivityArchiveRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status string) error {
+func (m *MockActivityArchiveRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status domain.ThreadStatus) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ArchiveThreadMetadata", ctx, thread, status)
 	ret0, _ := ret[0].(error)
@@ -1045,7 +1045,7 @@ func (mr *MockActivityRepositoryMockRecorder) ArchiveStepState(ctx, stepState in
 }
 
 // ArchiveThreadMetadata mocks base method.
-func (m *MockActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status string) error {
+func (m *MockActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status domain.ThreadStatus) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ArchiveThreadMetadata", ctx, thread, status)
 	ret0, _ := ret[0].(error)

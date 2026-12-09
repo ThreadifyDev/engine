@@ -12,6 +12,7 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/teams"
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
@@ -29,8 +30,8 @@ const (
 	maxRulebookPage     = 200
 )
 
-func toGraphRulebook(c *domain.Contract, companyID string) *generated.Rulebook {
-	return &generated.Rulebook{
+func toGraphRulebook(c *domain.Contract, companyID string, scope postgres.TeamScope) *generated.Rulebook {
+	rb := &generated.Rulebook{
 		ID:            c.ID,
 		Name:          c.Name,
 		Description:   nonEmptyPtr(c.Description),
@@ -44,8 +45,100 @@ func toGraphRulebook(c *domain.Contract, companyID string) *generated.Rulebook {
 			IsDefault: c.TeamIsDefault,
 			Deleted:   c.TeamDeleted,
 		},
-		CreatedAt: timeString(c.CreatedAt),
-		UpdatedAt: timeString(c.UpdatedAt),
+		SharedWith:        []*generated.TeamRef{},
+		Deprecation:       c.Deprecation(),
+		DeprecatedImports: []*generated.RulebookImportRef{},
+		UnsharedImports:   []*generated.RulebookImportRef{},
+		CreatedAt:         timeString(c.CreatedAt),
+		UpdatedAt:         timeString(c.UpdatedAt),
+	}
+	if scope.AllowsTeam(c.TeamID) {
+		sh := c.EffectiveSharing()
+		rb.Sharing = &sh
+		if sh == domain.RulebookSharingTeams && len(c.SharedTeamIDs) > 0 {
+			rb.SharedWith = make([]*generated.TeamRef, 0, len(c.SharedTeamIDs))
+			for _, tid := range c.SharedTeamIDs {
+				rb.SharedWith = append(rb.SharedWith, &generated.TeamRef{ID: tid})
+			}
+		}
+	}
+	return rb
+}
+
+func (r *queryResolver) enrichRulebooks(ctx context.Context, companyID string, items ...*generated.Rulebook) {
+	if len(items) == 0 {
+		return
+	}
+	r.attachRulebookTeams(ctx, companyID, items...)
+
+	// Resolve team names/slugs for sharedWith refs in one batch query.
+	if pool := r.dbPool(); pool != nil {
+		seen := map[string]struct{}{}
+		var teamIDs []string
+		for _, rb := range items {
+			if rb == nil {
+				continue
+			}
+			for _, tr := range rb.SharedWith {
+				if tr != nil && tr.ID != "" && tr.Name == "" {
+					if _, ok := seen[tr.ID]; !ok {
+						seen[tr.ID] = struct{}{}
+						teamIDs = append(teamIDs, tr.ID)
+					}
+				}
+			}
+		}
+		if len(teamIDs) > 0 {
+			if refs, err := teams.GetByIDs(ctx, pool, companyID, teamIDs); err == nil {
+				for _, rb := range items {
+					if rb == nil {
+						continue
+					}
+					for i, tr := range rb.SharedWith {
+						if tr != nil {
+							if full, ok := refs[tr.ID]; ok {
+								rb.SharedWith[i] = toGraphTeamRef(full)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Populate deprecatedImports and unsharedImports in one batch query.
+	ids := make([]string, 0, len(items))
+	for _, rb := range items {
+		if rb != nil && rb.ID != "" {
+			ids = append(ids, rb.ID)
+		}
+	}
+	if len(ids) > 0 && r.rulebooks != nil && r.rulebooks.Store() != nil {
+		if statuses, err := r.rulebooks.Store().GetImportStatusesBatch(ctx, companyID, ids); err == nil {
+			for _, rb := range items {
+				if rb == nil {
+					continue
+				}
+				st, ok := statuses[rb.ID]
+				if !ok {
+					continue
+				}
+				for _, d := range st.Deprecated {
+					depCopy := d.Deprecation
+					rb.DeprecatedImports = append(rb.DeprecatedImports, &generated.RulebookImportRef{
+						Name:        d.Name,
+						Version:     d.Version,
+						Deprecation: &depCopy,
+					})
+				}
+				for _, u := range st.Unshared {
+					rb.UnsharedImports = append(rb.UnsharedImports, &generated.RulebookImportRef{
+						Name:    u.Name,
+						Version: u.Version,
+					})
+				}
+			}
+		}
 	}
 }
 
@@ -171,11 +264,12 @@ func (r *queryResolver) rulebookList(ctx context.Context, search *string, team *
 	if err != nil {
 		return nil, gqlerror.Errorf("Failed to list rulebooks")
 	}
+	scope := postgres.TeamScopeFromContext(ctx)
 	out := &generated.RulebookList{Items: make([]*generated.Rulebook, 0, len(res.Contracts)), TotalCount: res.TotalCount}
 	for _, c := range res.Contracts {
-		out.Items = append(out.Items, toGraphRulebook(c, companyID))
+		out.Items = append(out.Items, toGraphRulebook(c, companyID, scope))
 	}
-	r.attachRulebookTeams(ctx, companyID, out.Items...)
+	r.enrichRulebooks(ctx, companyID, out.Items...)
 	return out, nil
 }
 
@@ -220,7 +314,7 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 		if c.CompanyID != companyID && !c.IsPublic {
 			return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
 		}
-		if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
+		if c.CompanyID == companyID && !scope.AllowsRulebookRead(c) {
 			return nil, &gqlerror.Error{
 				Message:    "Access denied. This rulebook belongs to another team.",
 				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
@@ -238,7 +332,7 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 			}
 			return nil, gqlerror.Errorf("Rulebook %q not found", n)
 		}
-		if !scope.AllowsTeam(c.TeamID) {
+		if !scope.AllowsRulebookRead(c) {
 			return nil, &gqlerror.Error{
 				Message:    "Access denied. This rulebook belongs to another team.",
 				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
@@ -261,8 +355,8 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	if err != nil {
 		return nil, err
 	}
-	rb := toGraphRulebook(c, companyID)
-	r.attachRulebookTeams(ctx, companyID, rb)
+	rb := toGraphRulebook(c, companyID, scope)
+	r.enrichRulebooks(ctx, companyID, rb)
 	var reach *domain.RulebookReach
 	if ExtractFieldSelections(ctx).Has("reach") {
 		reach = r.reachOf(ctx, store, companyID, c.Name)
@@ -306,7 +400,7 @@ func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *strin
 	if c.CompanyID != companyID && !c.IsPublic {
 		return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
 	}
-	if c.CompanyID == companyID && !scope.AllowsTeam(c.TeamID) {
+	if c.CompanyID == companyID && !scope.AllowsRulebookRead(c) {
 		return nil, &gqlerror.Error{
 			Message:    "Access denied. This rulebook belongs to another team.",
 			Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
@@ -318,8 +412,8 @@ func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *strin
 			Pinned:          []domain.RulebookImporter{},
 		}
 	}
-	rb := toGraphRulebook(c, companyID)
-	r.attachRulebookTeams(ctx, companyID, rb)
+	rb := toGraphRulebook(c, companyID, scope)
+	r.enrichRulebooks(ctx, companyID, rb)
 	out := &generated.RulebookWithVersions{
 		Rulebook: rb,
 		Versions: make([]*generated.RulebookVersion, 0, len(versions)),
@@ -352,7 +446,7 @@ func (r *queryResolver) rulebookReachOf(ctx context.Context, name string) (*doma
 		}
 		return nil, gqlerror.Errorf("Rulebook %q not found", trimmed)
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
+	if !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(c) {
 		return nil, &gqlerror.Error{
 			Message:    "Access denied. This rulebook belongs to another team.",
 			Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
@@ -361,13 +455,49 @@ func (r *queryResolver) rulebookReachOf(ctx context.Context, name string) (*doma
 	return reach, nil
 }
 
+func (r *queryResolver) rulebookSharingImpact(ctx context.Context, name string, sharing string, teamRefs []string) ([]*domain.RulebookImporter, error) {
+	companyID, err := r.rulebookReader(ctx)
+	if err != nil {
+		return nil, err
+	}
+	status, body := r.rulebooks.GetSharingImpact(ctx, companyID, strings.TrimSpace(name), sharing, teamRefs)
+	if status != 200 {
+		return nil, rulebookError(status, body)
+	}
+	importers, ok := body.([]domain.RulebookImporter)
+	if !ok {
+		return nil, gqlerror.Errorf("Failed to compute rulebook sharing impact")
+	}
+	out := make([]*domain.RulebookImporter, 0, len(importers))
+	for i := range importers {
+		imp := importers[i]
+		out = append(out, &imp)
+	}
+	return out, nil
+}
+
 func toGraphBacktest(bt service.BacktestRulebookResponse) *generated.RulebookBacktest {
+	depImports := make([]*generated.RulebookImportRef, 0, len(bt.DeprecatedImports))
+	for _, d := range bt.DeprecatedImports {
+		depCopy := d.Deprecation
+		depImports = append(depImports, &generated.RulebookImportRef{
+			Name:        d.Name,
+			Version:     d.Version,
+			Deprecation: &depCopy,
+		})
+	}
+	warnings := append([]string{}, bt.Warnings...)
+	if warnings == nil {
+		warnings = []string{}
+	}
 	out := &generated.RulebookBacktest{
 		Rulebook: bt.Rulebook, BaselineVersion: bt.BaselineVersion, OverridesUsed: append([]string{}, bt.OverridesUsed...),
 		ThreadsEvaluated: bt.ThreadsEvaluated, WouldPass: bt.WouldPass, WouldFail: bt.WouldFail,
 		BaselineViolations: bt.BaselineViolations, CandidateViolations: bt.CandidateViolations,
 		NewViolations: bt.NewViolations, ResolvedViolations: bt.ResolvedViolations, UnchangedViolations: bt.UnchangedViolations,
-		Examples: make([]*generated.RulebookBacktestExample, 0, len(bt.Examples)),
+		Examples:          make([]*generated.RulebookBacktestExample, 0, len(bt.Examples)),
+		DeprecatedImports: depImports,
+		Warnings:          warnings,
 	}
 	for _, ex := range bt.Examples {
 		ge := &generated.RulebookBacktestExample{

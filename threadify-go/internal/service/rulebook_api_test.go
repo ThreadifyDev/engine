@@ -195,10 +195,11 @@ func (m *memoryRulebookStore) ListForFlowGraph(_ context.Context, companyID, con
 	return out, nil
 }
 
-func (m *memoryRulebookStore) GetAllByCompany(_ context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
+func (m *memoryRulebookStore) GetAllByCompany(ctx context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
+	scope := postgres.TeamScopeFromContext(ctx)
 	var list []*domain.Contract
 	for _, c := range m.contracts {
-		if c.CompanyID == companyID && !c.IsDeleted {
+		if c.CompanyID == companyID && !c.IsDeleted && scope.AllowsRulebookRead(c) {
 			cp := *c
 			list = append(list, &cp)
 		}
@@ -240,6 +241,13 @@ func (m *memoryRulebookStore) SoftDeleteScoped(ctx context.Context, contractID, 
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
 		return 403, nil
 	}
+	importers, err := m.ActiveImporters(ctx, companyID, c.Name, domain.ActiveImportersFilter{})
+	if err != nil {
+		return 500, err
+	}
+	if len(importers) > 0 {
+		return 409, &domain.RulebookHasImportersError{Importers: importers}
+	}
 	c.IsDeleted = true
 	return 200, nil
 }
@@ -256,8 +264,189 @@ func (m *memoryRulebookStore) SoftDeleteVersionScoped(ctx context.Context, contr
 	if !ok || v.IsDeleted {
 		return 404, "version_not_found", nil
 	}
+	isLive := (c.LiveVersion != nil && *c.LiveVersion == version) || v.Status == domain.ContractVersionStatusLive
+	verCopy := version
+	importers, err := m.ActiveImporters(ctx, companyID, c.Name, domain.ActiveImportersFilter{
+		PinnedVersion:        &verCopy,
+		IncludeFollowingLive: isLive,
+	})
+	if err != nil {
+		return 500, "", err
+	}
+	if len(importers) > 0 {
+		return 409, "rulebook_has_importers", &domain.RulebookHasImportersError{Importers: importers}
+	}
 	v.IsDeleted = true
 	return 200, v.ID, nil
+}
+
+func (m *memoryRulebookStore) ActiveImporters(_ context.Context, companyID, targetName string, filter domain.ActiveImportersFilter) ([]domain.RulebookImporter, error) {
+	out := []domain.RulebookImporter{}
+	for _, c := range m.contracts {
+		if c.CompanyID != companyID || c.IsDeleted {
+			continue
+		}
+		if len(filter.OnlyTeamIDs) > 0 {
+			found := false
+			for _, t := range filter.OnlyTeamIDs {
+				if c.TeamID == t {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		if len(filter.ExcludeTeamIDs) > 0 {
+			excluded := false
+			for _, t := range filter.ExcludeTeamIDs {
+				if c.TeamID == t {
+					excluded = true
+					break
+				}
+			}
+			if excluded {
+				continue
+			}
+		}
+		for _, v := range m.versions[c.ID] {
+			if v == nil || v.IsDeleted {
+				continue
+			}
+			switch v.Status {
+			case domain.ContractVersionStatusLive, domain.ContractVersionStatusTesting, domain.ContractVersionStatusDraft:
+			default:
+				continue
+			}
+			for _, imp := range v.Imports {
+				if imp.TargetName != targetName {
+					continue
+				}
+				if filter.PinnedVersion != nil {
+					matchesPinned := imp.PinnedVersion != nil && *imp.PinnedVersion == *filter.PinnedVersion
+					matchesLive := filter.IncludeFollowingLive && imp.PinnedVersion == nil
+					if !matchesPinned && !matchesLive {
+						continue
+					}
+				} else if filter.IncludeFollowingLive && imp.PinnedVersion != nil {
+					continue
+				}
+				out = append(out, domain.RulebookImporter{
+					Name:          c.Name,
+					Version:       v.Version,
+					Status:        v.Status,
+					PinnedVersion: imp.PinnedVersion,
+					TeamID:        c.TeamID,
+					TeamName:      c.TeamName,
+					TeamSlug:      c.TeamSlug,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryRulebookStore) UpdateRulebookSharing(ctx context.Context, companyID, contractID, sharing string, teamIDs []string, _ string) (*domain.Contract, []domain.RulebookImporter, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	oldState := c.SharingState()
+	var cleaned []string
+	if sharing == domain.RulebookSharingTeams {
+		for _, tid := range teamIDs {
+			if tid != "" && tid != c.TeamID {
+				cleaned = append(cleaned, tid)
+			}
+		}
+	}
+	c.Sharing = sharing
+	c.SharedTeamIDs = cleaned
+	newState := c.SharingState()
+
+	allActive, err := m.ActiveImporters(ctx, companyID, c.Name, domain.ActiveImportersFilter{})
+	if err != nil {
+		return nil, nil, err
+	}
+	affected := []domain.RulebookImporter{}
+	for _, imp := range allActive {
+		if oldState.AllowsTeamImport(imp.TeamID) && !newState.AllowsTeamImport(imp.TeamID) {
+			affected = append(affected, imp)
+		}
+	}
+	cp := *c
+	cp.SharedTeamIDs = append([]string(nil), c.SharedTeamIDs...)
+	return &cp, affected, nil
+}
+
+func (m *memoryRulebookStore) SetRulebookDeprecation(_ context.Context, companyID, contractID, message string, date *string, actorID string) (*domain.Contract, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, shderrors.ErrContractNotFound
+	}
+	now := time.Now().UTC()
+	c.DeprecatedAt = &now
+	c.DeprecatedBy = &actorID
+	c.DeprecationMessage = &message
+	c.DeprecationDate = date
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) ClearRulebookDeprecation(_ context.Context, companyID, contractID string) (*domain.Contract, error) {
+	c, ok := m.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, shderrors.ErrContractNotFound
+	}
+	c.DeprecatedAt = nil
+	c.DeprecatedBy = nil
+	c.DeprecationMessage = nil
+	c.DeprecationDate = nil
+	cp := *c
+	return &cp, nil
+}
+
+func (m *memoryRulebookStore) GetImportStatusesBatch(_ context.Context, companyID string, contractIDs []string) (map[string]domain.RulebookImportStatuses, error) {
+	out := make(map[string]domain.RulebookImportStatuses, len(contractIDs))
+	for _, id := range contractIDs {
+		ic, ok := m.contracts[id]
+		if !ok || ic.CompanyID != companyID || ic.IsDeleted {
+			continue
+		}
+		verNum := ic.LatestVersion
+		if ic.LiveVersion != nil && *ic.LiveVersion > 0 {
+			verNum = *ic.LiveVersion
+		}
+		v := m.versions[ic.ID][verNum]
+		if v == nil {
+			continue
+		}
+		var st domain.RulebookImportStatuses
+		for _, imp := range v.Imports {
+			tc := m.byName[m.key(companyID, imp.TargetName)]
+			if tc == nil || tc.IsDeleted {
+				continue
+			}
+			if dep := tc.Deprecation(); dep != nil {
+				st.Deprecated = append(st.Deprecated, domain.DeprecatedImportWarning{
+					Name:        tc.Name,
+					Version:     imp.PinnedVersion,
+					Deprecation: *dep,
+				})
+			}
+			if !tc.AllowsTeamImport(ic.TeamID) {
+				st.Unshared = append(st.Unshared, domain.UnsharedImportWarning{
+					Name:    tc.Name,
+					Version: imp.PinnedVersion,
+				})
+			}
+		}
+		if len(st.Deprecated) > 0 || len(st.Unshared) > 0 {
+			out[id] = st
+		}
+	}
+	return out, nil
 }
 
 func (m *memoryRulebookStore) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error) {
@@ -930,7 +1119,15 @@ module.exports = rulebook("cand_a", [buildRule("r", { on: "take_payment", check(
 
 	st, resp := api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{Compiled: secretJS, Publish: true, Team: "team-b"})
 	require.Equal(t, 200, st, "%v", resp)
+	// Admins do not bypass sharing checks: syncing team-a's bridge importing private team-b secret_b is refused.
+	st, _ = api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{Compiled: bridgeJS, Publish: true, Team: "team-a"})
+	require.Equal(t, 403, st)
+	// Share secret_b with team-a, publish bridge_a, then unshare secret_b to simulate a revoked transitive share.
+	st, resp = api.UpdateSharing(adminCtx, "co", "admin", "secret_b", UpdateRulebookSharingRequest{Sharing: domain.RulebookSharingTeams, Teams: []string{"team-a"}})
+	require.Equal(t, 200, st, "%v", resp)
 	st, resp = api.SyncRulebook(adminCtx, "admin", "co", "admin", SyncRulebookRequest{Compiled: bridgeJS, Publish: true, Team: "team-a"})
+	require.Equal(t, 200, st, "%v", resp)
+	st, resp = api.UpdateSharing(adminCtx, "co", "admin", "secret_b", UpdateRulebookSharingRequest{Sharing: domain.RulebookSharingPrivate})
 	require.Equal(t, 200, st, "%v", resp)
 
 	// 1. Transitive import of team-b's rulebook via team-a's bridge_a must return 403.

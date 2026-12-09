@@ -58,3 +58,42 @@ func (h *RulebookHandler) TransitionStatus(c *gin.Context) {
 	code, resp := h.svc.TransitionStatus(c.Request.Context(), companyID, actorID, c.Param("name"), version, req.Status)
 	c.JSON(code, resp)
 }
+
+func (h *RulebookHandler) UpdateSharing(c *gin.Context) {
+	companyID, ok := claimsCompanyID(c)
+	if !ok {
+		return
+	}
+	var req service.UpdateRulebookSharingRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid JSON payload"})
+		return
+	}
+	actorID := c.GetString(sharedauth.CtxUserID)
+	code, resp := h.svc.UpdateSharing(c.Request.Context(), companyID, actorID, c.Param("name"), req)
+	c.JSON(code, resp)
+}
+
+func (h *RulebookHandler) SetDeprecation(c *gin.Context) {
+	companyID, ok := claimsCompanyID(c)
+	if !ok {
+		return
+	}
+	var req service.SetRulebookDeprecationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid JSON payload"})
+		return
+	}
+	actorID := c.GetString(sharedauth.CtxUserID)
+	code, resp := h.svc.SetDeprecation(c.Request.Context(), companyID, actorID, c.Param("name"), req)
+	c.JSON(code, resp)
+}
+
+func (h *RulebookHandler) ClearDeprecation(c *gin.Context) {
+	companyID, ok := claimsCompanyID(c)
+	if !ok {
+		return
+	}
+	code, resp := h.svc.ClearDeprecation(c.Request.Context(), companyID, c.Param("name"))
+	c.JSON(code, resp)
+}

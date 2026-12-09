@@ -11,6 +11,8 @@ import (
 
 	"go.uber.org/zap"
 
+	shderrors "threadify-go/shared/errors"
+
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/pkg/rulebook"
 )
@@ -37,12 +39,37 @@ var ErrNoLiveRulebookVersion = errors.New("rulebook has no live published versio
 // ErrCircularRulebookImport is returned when rulebook imports form a cycle.
 var ErrCircularRulebookImport = errors.New("circular rulebook import")
 
+// ImportNotSharedError indicates a rulebook import is not permitted by sharing rules.
+// It matches shderrors.ErrAccessDenied via errors.Is while preserving the exact user-facing message.
+type ImportNotSharedError struct {
+	Message string
+}
+
+func (e *ImportNotSharedError) Error() string { return e.Message }
+
+func (e *ImportNotSharedError) Is(target error) bool { return target == shderrors.ErrAccessDenied }
+
+type resolveBundleOptions struct {
+	checkSharing bool
+}
+
+// ResolveBundleOption customizes ResolveBundle behavior.
+type ResolveBundleOption func(*resolveBundleOptions)
+
+// WithCheckSharing enforces rulebook sharing rules on every import edge in the
+// resolved bundle. Used at thread start; omitted on per-step evaluation so
+// already-running threads finish cleanly if a shared rulebook is later unshared.
+func WithCheckSharing() ResolveBundleOption {
+	return func(o *resolveBundleOptions) { o.checkSharing = true }
+}
+
 // codeRulebookGraph is stored in contract_versions.graph for code rulebooks.
 type codeRulebookGraph struct {
 	Format   string               `json:"format"`
 	Rulebook string               `json:"rulebook"`
 	Rules    []rulebook.Rule      `json:"rules"`
 	Imports  []rulebook.ImportRef `json:"imports,omitempty"`
+	Steps    *rulebook.StepScope  `json:"steps,omitempty"`
 }
 
 func codeRulebookGraphJSON(rb *rulebook.Rulebook) (json.RawMessage, error) {
@@ -51,6 +78,7 @@ func codeRulebookGraphJSON(rb *rulebook.Rulebook) (json.RawMessage, error) {
 		Rulebook: rb.Name,
 		Rules:    rb.Rules,
 		Imports:  rb.Imports,
+		Steps:    rb.Steps,
 	})
 }
 
@@ -81,6 +109,18 @@ type RuleStepLog interface {
 	List(ctx context.Context, threadID string) ([]rulebook.Step, error)
 }
 
+// ThreadGuardrailStore persists a thread's capped omitted-step counters,
+// coalesced denied `can` / disallowed step attempts, and active `ctx.next(...)`
+// expectations. Implemented by postgres.LiveRuleStepRepository.
+type ThreadGuardrailStore interface {
+	RecordOmittedStep(ctx context.Context, threadID, stepName string) (map[string]int64, error)
+	GetOmittedSteps(ctx context.Context, threadID string) (map[string]int64, error)
+	RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) error
+	ListDenials(ctx context.Context, threadID string) ([]rulebook.StepDenial, error)
+	SetNextSteps(ctx context.Context, threadID string, next []rulebook.NextStepExpectation) error
+	GetNextSteps(ctx context.Context, threadID string) ([]rulebook.NextStepExpectation, error)
+}
+
 type ruleStepLog = RuleStepLog
 
 // contractRepo is the narrow contract persistence interface needed by CodeRulebookService.
@@ -98,6 +138,10 @@ type contractMutateNotifier interface {
 	OnMutate(fn func())
 }
 
+type rulebookSharingReader interface {
+	GetRulebookSharing(ctx context.Context, companyID, name string) (domain.RulebookSharingState, error)
+}
+
 const liveRulebookCacheTTL = 1 * time.Second
 
 type cachedLiveRulebook struct {
@@ -113,16 +157,23 @@ type cachedRulebookBundle struct {
 	expiresAt   time.Time
 }
 
+type cachedRulebookSharing struct {
+	state     domain.RulebookSharingState
+	expiresAt time.Time
+}
+
 // CodeRulebookService loads compiled rulebooks and runs them for threads.
 type CodeRulebookService struct {
-	contracts   contractRepo
-	steps       ruleStepLog
-	relations   ThreadRelationProvider
-	limits      rulebook.Limits
-	logger      *zap.Logger
-	cache       sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
-	liveCache   sync.Map // company/name -> cachedLiveRulebook (only when contracts notifies mutations)
-	bundleCache sync.Map // company/name/reqVersion -> cachedRulebookBundle
+	contracts    contractRepo
+	steps        ruleStepLog
+	guardrails   ThreadGuardrailStore
+	relations    ThreadRelationProvider
+	limits       rulebook.Limits
+	logger       *zap.Logger
+	cache        sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
+	liveCache    sync.Map // company/name -> cachedLiveRulebook (only when contracts notifies mutations)
+	bundleCache  sync.Map // company/name/reqVersion -> cachedRulebookBundle
+	sharingCache sync.Map // company/name -> cachedRulebookSharing (only when contracts notifies mutations)
 }
 
 // NewCodeRulebookService creates the service. Versions are immutable, so
@@ -132,19 +183,113 @@ func NewCodeRulebookService(contracts contractRepo, steps ruleStepLog, logger *z
 		logger = zap.NewNop()
 	}
 	s := &CodeRulebookService{contracts: contracts, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
+	if gs, ok := steps.(ThreadGuardrailStore); ok {
+		s.guardrails = gs
+	}
 	if notifier, ok := contracts.(contractMutateNotifier); ok {
 		notifier.OnMutate(s.InvalidateLiveCache)
 	}
 	return s
 }
 
-// InvalidateLiveCache clears cached live-version pointers and unpinned bundles.
+// SetGuardrailStore configures the store used for omitted-step counters and
+// coalesced denied `can` attempts.
+func (s *CodeRulebookService) SetGuardrailStore(store ThreadGuardrailStore) {
+	if s != nil {
+		s.guardrails = store
+	}
+}
+
+// RecordOmittedStep bumps the capped omitted_steps counter map for threadID.
+func (s *CodeRulebookService) RecordOmittedStep(ctx context.Context, threadID, stepName string) (map[string]int64, error) {
+	if s == nil || s.guardrails == nil {
+		return nil, nil
+	}
+	return s.guardrails.RecordOmittedStep(ctx, threadID, stepName)
+}
+
+// GetOmittedSteps returns the thread's capped omitted_steps counter map.
+func (s *CodeRulebookService) GetOmittedSteps(ctx context.Context, threadID string) (map[string]int64, error) {
+	if s == nil || s.guardrails == nil {
+		return map[string]int64{}, nil
+	}
+	return s.guardrails.GetOmittedSteps(ctx, threadID)
+}
+
+// RecordDenial records (and coalesces consecutive identical) denied attempts on threadID.
+func (s *CodeRulebookService) RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) error {
+	if s == nil || s.guardrails == nil {
+		return nil
+	}
+	return s.guardrails.RecordDenial(ctx, threadID, denial)
+}
+
+// ListDenials returns the thread's coalesced denied attempts, oldest first.
+func (s *CodeRulebookService) ListDenials(ctx context.Context, threadID string) ([]rulebook.StepDenial, error) {
+	if s == nil || s.guardrails == nil {
+		return []rulebook.StepDenial{}, nil
+	}
+	return s.guardrails.ListDenials(ctx, threadID)
+}
+
+// GetNextSteps returns the thread's active `ctx.next(...)` expectations.
+func (s *CodeRulebookService) GetNextSteps(ctx context.Context, threadID string) ([]rulebook.NextStepExpectation, error) {
+	if s == nil || s.guardrails == nil {
+		return []rulebook.NextStepExpectation{}, nil
+	}
+	return s.guardrails.GetNextSteps(ctx, threadID)
+}
+
+// SetNextSteps persists the thread's active `ctx.next(...)` expectations.
+func (s *CodeRulebookService) SetNextSteps(ctx context.Context, threadID string, next []rulebook.NextStepExpectation) error {
+	if s == nil || s.guardrails == nil {
+		return nil
+	}
+	return s.guardrails.SetNextSteps(ctx, threadID, next)
+}
+
+// ApplyNextStepTransition updates the thread's pending next-step expectations
+// after a step lands and/or rules emit new `ctx.next(...)` declarations,
+// skipping persistence when nothing changed.
+func (s *CodeRulebookService) ApplyNextStepTransition(
+	ctx context.Context,
+	threadID string,
+	landedStep *rulebook.Step,
+	emitted []rulebook.NextStepExpectation,
+	at time.Time,
+) error {
+	if s == nil || s.guardrails == nil || threadID == "" {
+		return nil
+	}
+	current, err := s.guardrails.GetNextSteps(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if len(current) == 0 && len(emitted) == 0 {
+		return nil
+	}
+	setAt := ""
+	if !at.IsZero() {
+		setAt = at.UTC().Format(time.RFC3339Nano)
+	}
+	updated := rulebook.ApplyNextStepTransition(current, landedStep, emitted, setAt)
+	if rulebook.NextStepsEqual(current, updated) {
+		return nil
+	}
+	return s.guardrails.SetNextSteps(ctx, threadID, updated)
+}
+
+// InvalidateLiveCache clears cached live-version pointers, sharing state, and unpinned bundles.
 func (s *CodeRulebookService) InvalidateLiveCache() {
 	if s == nil {
 		return
 	}
 	s.liveCache.Range(func(k, _ any) bool {
 		s.liveCache.Delete(k)
+		return true
+	})
+	s.sharingCache.Range(func(k, _ any) bool {
+		s.sharingCache.Delete(k)
 		return true
 	})
 	s.bundleCache.Range(func(k, v any) bool {
@@ -175,9 +320,10 @@ func rulebookCacheKey(companyID, name string, version int) string {
 
 // Resolve returns the root rulebook for a contract name and version. Version 0
 // means the live published version; the resolved version is returned so a new
-// thread can pin it. Also validates that transitive imports resolve without cycles.
+// thread can pin it. Also validates that transitive imports resolve without cycles
+// and satisfy sharing permissions for every import edge.
 func (s *CodeRulebookService) Resolve(ctx context.Context, name string, version int, companyID string) (int, *rulebook.Rulebook, error) {
-	resolvedVersion, bundle, err := s.ResolveBundle(ctx, name, version, companyID, nil)
+	resolvedVersion, bundle, err := s.ResolveBundle(ctx, name, version, companyID, nil, WithCheckSharing())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -207,6 +353,12 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	contract, stored, err := s.contracts.GetContractAndVersionByName(ctx, name, companyID, version)
 	if err != nil && contract == nil {
 		return 0, nil, fmt.Errorf("rulebook %q: %w", name, err)
+	}
+	if hasNotifier && contract != nil {
+		s.sharingCache.Store(liveKey, cachedRulebookSharing{
+			state:     contract.SharingState(),
+			expiresAt: time.Now().Add(liveRulebookCacheTTL),
+		})
 	}
 	if wantLive {
 		if contract.LiveVersion != nil && *contract.LiveVersion > 0 {
@@ -271,13 +423,26 @@ func (s *CodeRulebookService) ResolveBundle(
 	version int,
 	companyID string,
 	overrides map[string]*rulebook.Rulebook,
+	opts ...ResolveBundleOption,
 ) (int, *rulebook.Bundle, error) {
+	var cfg resolveBundleOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
 	_, hasNotifier := s.contracts.(contractMutateNotifier)
 	bundleKey := rulebookCacheKey(companyID, name, version)
 	if len(overrides) == 0 {
 		if raw, ok := s.bundleCache.Load(bundleKey); ok {
 			entry := raw.(cachedRulebookBundle)
 			if entry.immutable || (hasNotifier && time.Now().Before(entry.expiresAt)) {
+				if cfg.checkSharing {
+					if err := s.verifyBundleSharing(ctx, companyID, entry.bundle, nil); err != nil {
+						return 0, nil, err
+					}
+				}
 				return entry.rootVersion, entry.bundle, nil
 			}
 		}
@@ -310,7 +475,101 @@ func (s *CodeRulebookService) ResolveBundle(
 			})
 		}
 	}
+	if cfg.checkSharing {
+		if err := s.verifyBundleSharing(ctx, companyID, bundle, overrides); err != nil {
+			return 0, nil, err
+		}
+	}
 	return rootVersion, bundle, nil
+}
+
+func (s *CodeRulebookService) getSharingState(ctx context.Context, companyID, name string) (domain.RulebookSharingState, error) {
+	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	key := companyID + "\x00" + name
+	if hasNotifier {
+		if raw, ok := s.sharingCache.Load(key); ok {
+			if entry := raw.(cachedRulebookSharing); time.Now().Before(entry.expiresAt) {
+				return entry.state, nil
+			}
+		}
+	}
+	var (
+		st  domain.RulebookSharingState
+		err error
+	)
+	if sr, ok := s.contracts.(rulebookSharingReader); ok {
+		st, err = sr.GetRulebookSharing(ctx, companyID, name)
+		if err != nil {
+			return domain.RulebookSharingState{}, fmt.Errorf("rulebook %q: %w", name, err)
+		}
+	} else {
+		c, _, gErr := s.contracts.GetContractAndVersionByName(ctx, name, companyID, -1)
+		if gErr != nil && c == nil {
+			return domain.RulebookSharingState{}, fmt.Errorf("rulebook %q: %w", name, gErr)
+		}
+		if c == nil {
+			return domain.RulebookSharingState{}, fmt.Errorf("rulebook %q not found", name)
+		}
+		st = c.SharingState()
+	}
+	if hasNotifier {
+		s.sharingCache.Store(key, cachedRulebookSharing{
+			state:     st,
+			expiresAt: time.Now().Add(liveRulebookCacheTTL),
+		})
+	}
+	return st, nil
+}
+
+func (s *CodeRulebookService) verifyBundleSharing(
+	ctx context.Context,
+	companyID string,
+	bundle *rulebook.Bundle,
+	overrides map[string]*rulebook.Rulebook,
+) error {
+	if bundle == nil || len(bundle.Members) == 0 {
+		return nil
+	}
+	states := make(map[string]domain.RulebookSharingState, len(bundle.Members))
+	loadState := func(name string) (domain.RulebookSharingState, error) {
+		if st, ok := states[name]; ok {
+			return st, nil
+		}
+		st, err := s.getSharingState(ctx, companyID, name)
+		if err != nil {
+			return domain.RulebookSharingState{}, err
+		}
+		states[name] = st
+		return st, nil
+	}
+
+	for _, member := range bundle.Members {
+		if member.Rulebook == nil || len(member.Rulebook.Imports) == 0 {
+			continue
+		}
+		if overrides != nil && overrides[member.Rulebook.Name] != nil {
+			continue
+		}
+		parentState, err := loadState(member.Rulebook.Name)
+		if err != nil {
+			return err
+		}
+		for _, imp := range member.Rulebook.Imports {
+			if overrides != nil && overrides[imp.Name] != nil {
+				continue
+			}
+			targetState, err := loadState(imp.Name)
+			if err != nil {
+				return err
+			}
+			if !targetState.AllowsTeamImport(parentState.TeamID) {
+				return &ImportNotSharedError{
+					Message: fmt.Sprintf("%s imports %s, which is no longer shared with team %s.", member.Rulebook.Name, imp.Name, parentState.TeamLabel()),
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // BuildBundleForCandidate resolves transitive imports for an unsynced compiled
@@ -442,6 +701,31 @@ func ruleThread(thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
 	}
 }
 
+// buildRuleThread enriches ruleThread with the thread's coalesced denials and
+// capped omitted-step counters (zero DB queries when cached in ThreadMirrorStore).
+func (s *CodeRulebookService) buildRuleThread(ctx context.Context, thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
+	rt := ruleThread(thread, steps)
+	if s == nil || s.guardrails == nil || thread == nil || thread.ID == "" {
+		return rt
+	}
+	if denials, err := s.guardrails.ListDenials(ctx, thread.ID); err == nil && len(denials) > 0 {
+		rt.Denials = denials
+	} else if err != nil {
+		s.logger.Debug("failed to load thread denials for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
+	}
+	if omitted, err := s.guardrails.GetOmittedSteps(ctx, thread.ID); err == nil && len(omitted) > 0 {
+		rt.OmittedSteps = omitted
+	} else if err != nil {
+		s.logger.Debug("failed to load thread omitted steps for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
+	}
+	if nextSteps, err := s.guardrails.GetNextSteps(ctx, thread.ID); err == nil && len(nextSteps) > 0 {
+		rt.NextSteps = nextSteps
+	} else if err != nil {
+		s.logger.Debug("failed to load thread next steps for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
+	}
+	return rt
+}
+
 // ruleStepFromEvent describes a recorded step for rules. Retries counts the
 // earlier attempts of the same step that didn't succeed.
 func ruleStepFromEvent(req *domain.RecordEventCmd, ownerID string, history []rulebook.Step) rulebook.Step {
@@ -475,7 +759,7 @@ func (s *CodeRulebookService) EvaluateStepOnly(ctx context.Context, rb *rulebook
 	result, err := rb.Evaluate(ctx, rulebook.Input{
 		Trigger:   rulebook.TriggerStep,
 		Step:      &step,
-		Thread:    ruleThread(thread, append(history, step)),
+		Thread:    s.buildRuleThread(ctx, thread, append(history, step)),
 		Relations: s.relationResolverFor(thread),
 	})
 	if err != nil {
@@ -511,7 +795,16 @@ func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.B
 	return rb.Evaluate(ctx, rulebook.Input{
 		Trigger:   rulebook.TriggerBefore,
 		Step:      &step,
-		Thread:    ruleThread(thread, history),
+		Thread:    s.buildRuleThread(ctx, thread, history),
+		Relations: s.relationResolverFor(thread),
+	})
+}
+
+// EvaluateThreadStart runs rules `on` "$thread.started" when a thread is created.
+func (s *CodeRulebookService) EvaluateThreadStart(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread) (*rulebook.Result, error) {
+	return rb.Evaluate(ctx, rulebook.Input{
+		Trigger:   rulebook.TriggerThreadStart,
+		Thread:    s.buildRuleThread(ctx, thread, nil),
 		Relations: s.relationResolverFor(thread),
 	})
 }
@@ -525,7 +818,7 @@ func (s *CodeRulebookService) EvaluateThreadEnd(ctx context.Context, rb *ruleboo
 	}
 	return rb.Evaluate(ctx, rulebook.Input{
 		Trigger:   rulebook.TriggerThreadEnd,
-		Thread:    ruleThread(thread, history),
+		Thread:    s.buildRuleThread(ctx, thread, history),
 		Relations: s.relationResolverFor(thread),
 	})
 }
@@ -539,7 +832,7 @@ func (s *CodeRulebookService) EvaluateWorkflowEvent(ctx context.Context, rb *rul
 	}
 	return rb.Evaluate(ctx, rulebook.Input{
 		Trigger:   rulebook.TriggerWorkflow,
-		Thread:    ruleThread(thread, history),
+		Thread:    s.buildRuleThread(ctx, thread, history),
 		Relations: s.relationResolverFor(thread),
 		Workflow:  &outcome,
 	})
@@ -564,7 +857,7 @@ func (s *CodeRulebookService) EvaluateAfter(
 		RuleName:       ruleName,
 		SourceRulebook: sourceRulebook,
 		DeadlineAt:     deadlineAt.UTC().Format(time.RFC3339Nano),
-		Thread:         ruleThread(thread, history),
+		Thread:         s.buildRuleThread(ctx, thread, history),
 		Relations:      s.relationResolverFor(thread),
 	})
 }

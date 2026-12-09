@@ -75,7 +75,7 @@ func (s *ThreadService) completeTraceForIngestionWithThread(ctx context.Context,
 		"action":   "otel_completed",
 		"threadId": threadID, "companyId": companyID, "ownerId": thread.OwnerID,
 		"label": thread.Label, "contractVersion": "0", "error": thread.Error,
-		"status":      ThreadStatusCompleted,
+		"status":      domain.ThreadStatusCompleted.String(),
 		"startedAt":   thread.StartedAt.Format(time.RFC3339Nano),
 		"completedAt": endedAt.Format(time.RFC3339Nano),
 	}); err != nil {
@@ -93,7 +93,7 @@ func (s *ThreadService) completeTraceForIngestionWithThread(ctx context.Context,
 			}
 		}
 	}
-	if err := s.repo.UpdateThreadStatus(ctx, threadID, ThreadStatusCompleted, endedAt); err != nil {
+	if err := s.repo.UpdateThreadStatus(ctx, threadID, domain.ThreadStatusCompleted, endedAt); err != nil {
 		return err
 	}
 	if s.otelTrace != nil {

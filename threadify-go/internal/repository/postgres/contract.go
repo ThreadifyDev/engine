@@ -22,8 +22,10 @@ import (
 
 // contractCols and versionCols are the canonical SELECT column lists,
 // kept in sync with the Scan calls in scanContract and scanVersion.
-const contractCols = `id, name, company_id, team_id, description, content_hash, latest_version, live_version, owner_id, is_public, is_deleted, created_at, updated_at`
-const contractWithTeamCols = `c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash, c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted, c.created_at, c.updated_at, COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)`
+const contractSharedTeamIDsExpr = `CASE WHEN c.sharing = 'teams' THEN COALESCE((SELECT array_agg(cs.team_id ORDER BY cs.team_id) FROM contract_shares cs WHERE cs.contract_id = c.id), '{}'::text[]) ELSE '{}'::text[] END`
+const contractDeprecationCols = `c.deprecated_at, c.deprecated_by, c.deprecation_message, to_char(c.deprecation_date, 'YYYY-MM-DD')`
+const contractCols = `id, name, company_id, team_id, description, content_hash, latest_version, live_version, owner_id, is_public, sharing, is_deleted, created_at, updated_at`
+const contractWithTeamCols = `c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash, c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, ` + contractSharedTeamIDsExpr + `, ` + contractDeprecationCols + `, c.is_deleted, c.created_at, c.updated_at, COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)`
 const versionCols = `id, version, content, source, content_hash, contract_id, created_by, graph, expected_duration_ms, status, origin, git_commit, published_at, published_by, is_deleted, created_at, updated_at`
 
 const (
@@ -75,7 +77,7 @@ func (r *ContractRepository) Pool() *pgxpool.Pool {
 func scanContract(row pgx.Row, c *domain.Contract) error {
 	return row.Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.IsDeleted,
 		&c.CreatedAt, &c.UpdatedAt,
 	)
 }
@@ -83,8 +85,9 @@ func scanContract(row pgx.Row, c *domain.Contract) error {
 func scanContractWithTeam(row pgx.Row, c *domain.Contract) error {
 	return row.Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 	)
 }
@@ -217,7 +220,7 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 		),
 		ins AS (
 			INSERT INTO contracts (`+contractCols+`)
-			SELECT $1::uuid, $2, $3, ct.id, $5, $6, $7, $8, $9, $10, $11, $12, $13
+			SELECT $1::uuid, $2, $3, ct.id, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 			  FROM chosen_team ct
 			 WHERE NOT ct.deleted
 			RETURNING team_id
@@ -230,7 +233,7 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 			COALESCE((SELECT slug FROM chosen_team), ''),
 			COALESCE((SELECT is_default FROM chosen_team), false)`,
 		contract.ID, contract.Name, contract.CompanyID, contract.TeamID, contract.Description, contract.ContentHash,
-		contract.LatestVersion, liveVersion, contract.OwnerID, contract.IsPublic, contract.IsDeleted,
+		contract.LatestVersion, liveVersion, contract.OwnerID, contract.IsPublic, contract.EffectiveSharing(), contract.IsDeleted,
 		contract.CreatedAt, contract.UpdatedAt,
 	)
 	batch.Queue(`
@@ -290,6 +293,7 @@ func (r *ContractRepository) CreateContractWithVersion(ctx context.Context, cont
 	if errClose != nil {
 		return errClose
 	}
+	contract.Sharing = contract.EffectiveSharing()
 	contract.TeamID = teamID
 	contract.TeamName = teamName
 	contract.TeamSlug = teamSlug
@@ -334,7 +338,7 @@ func (r *ContractRepository) UpdateAndCreateVersion(
 			UPDATE contracts
 			SET description = $1, content_hash = $2, latest_version = $3, live_version = COALESCE($4, live_version), updated_at = $5
 			WHERE id = $6::uuid AND latest_version = $7 AND is_deleted = false
-			RETURNING `+contractCols+`
+			RETURNING `+contractCols+`, deprecated_at, deprecated_by, deprecation_message, to_char(deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str
 		),
 		rep_live AS (
 			UPDATE contract_versions
@@ -373,6 +377,12 @@ func (r *ContractRepository) UpdateAndCreateVersion(
 			u.live_version,
 			COALESCE(u.owner_id, ''),
 			COALESCE(u.is_public, false),
+			COALESCE(u.sharing, 'private'),
+			CASE WHEN u.sharing = 'teams' THEN COALESCE((SELECT array_agg(cs.team_id ORDER BY cs.team_id) FROM contract_shares cs WHERE cs.contract_id = u.id), '{}'::text[]) ELSE '{}'::text[] END,
+			u.deprecated_at,
+			u.deprecated_by,
+			u.deprecation_message,
+			u.deprecation_date_str,
 			COALESCE(u.is_deleted, false),
 			COALESCE(u.created_at, $5),
 			COALESCE(u.updated_at, $5),
@@ -392,8 +402,9 @@ func (r *ContractRepository) UpdateAndCreateVersion(
 	).Scan(
 		&exists, &updated,
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 	)
 	if err != nil {
@@ -439,8 +450,9 @@ func (r *ContractRepository) GetContractAndVersionByName(ctx context.Context, na
 		name, companyID, version,
 	).Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 		&cvID, &v.Version, &v.Content, &v.Source,
 		&v.ContentHash, &v.ContractID, &v.CreatedBy,
@@ -487,8 +499,9 @@ func (r *ContractRepository) GetContractAndVersionByID(ctx context.Context, cont
 		contractID, version,
 	).Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 		&cvID, &v.Version, &v.Content, &v.Source,
 		&v.ContentHash, &v.ContractID, &v.CreatedBy,
@@ -549,7 +562,7 @@ func (r *ContractRepository) ListForFlowGraph(ctx context.Context, companyID, co
 	}
 	where := `WHERE c.company_id = $1 AND c.is_deleted = false`
 	args := []any{companyID}
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("c", len(args)+1); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookReadClause("c", len(args)+1); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -565,7 +578,7 @@ func (r *ContractRepository) ListForFlowGraph(ctx context.Context, companyID, co
 	query := fmt.Sprintf(`
 		SELECT
 			c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-			c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
+			c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+`, c.is_deleted,
 			c.created_at, c.updated_at,
 			cv.id, cv.version, cv.content, cv.source, cv.content_hash,
 			cv.contract_id, cv.created_by, cv.graph, cv.expected_duration_ms,
@@ -596,6 +609,7 @@ func (r *ContractRepository) ListForFlowGraph(ctx context.Context, companyID, co
 			&item.Contract.ID, &item.Contract.Name, &item.Contract.CompanyID, &item.Contract.TeamID,
 			&item.Contract.Description, &item.Contract.ContentHash, &item.Contract.LatestVersion,
 			&item.Contract.LiveVersion, &item.Contract.OwnerID, &item.Contract.IsPublic,
+			&item.Contract.Sharing, &item.Contract.SharedTeamIDs,
 			&item.Contract.IsDeleted, &item.Contract.CreatedAt, &item.Contract.UpdatedAt,
 			&item.Version.ID, &item.Version.Version, &item.Version.Content, &item.Version.Source,
 			&item.Version.ContentHash, &item.Version.ContractID, &item.Version.CreatedBy,
@@ -630,8 +644,9 @@ func (r *ContractRepository) GetContractsAndVersionsBatch(
 			req.req_name,
 			req.req_ver,
 			c.id::text, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-			c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
+			c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+`, `+contractDeprecationCols+`, c.is_deleted,
 			c.created_at, c.updated_at,
+			COALESCE(tm.name, ''), COALESCE(tm.slug, ''),
 			cv.id::text, COALESCE(cv.version, 0), COALESCE(cv.content, ''), COALESCE(cv.source, ''),
 			COALESCE(cv.content_hash, ''), COALESCE(cv.contract_id::text, ''), COALESCE(cv.created_by, ''),
 			cv.graph, cv.expected_duration_ms, COALESCE(cv.status, ''), COALESCE(cv.origin, ''),
@@ -639,6 +654,7 @@ func (r *ContractRepository) GetContractsAndVersionsBatch(
 			COALESCE(cv.created_at, c.created_at), COALESCE(cv.updated_at, c.updated_at)
 		FROM unnest($2::text[], $3::int[]) AS req(req_name, req_ver)
 		JOIN contracts c ON c.company_id = $1 AND c.name = req.req_name AND c.is_deleted = false
+		LEFT JOIN teams tm ON tm.id = c.team_id
 		LEFT JOIN contract_versions cv
 			ON cv.contract_id = c.id
 			AND cv.is_deleted = false
@@ -666,7 +682,10 @@ func (r *ContractRepository) GetContractsAndVersionsBatch(
 			&item.Contract.ID, &item.Contract.Name, &item.Contract.CompanyID, &item.Contract.TeamID,
 			&item.Contract.Description, &item.Contract.ContentHash, &item.Contract.LatestVersion,
 			&item.Contract.LiveVersion, &item.Contract.OwnerID, &item.Contract.IsPublic,
+			&item.Contract.Sharing, &item.Contract.SharedTeamIDs,
+			&item.Contract.DeprecatedAt, &item.Contract.DeprecatedBy, &item.Contract.DeprecationMessage, &item.Contract.DeprecationDate,
 			&item.Contract.IsDeleted, &item.Contract.CreatedAt, &item.Contract.UpdatedAt,
+			&item.Contract.TeamName, &item.Contract.TeamSlug,
 			&cvID, &item.Version.Version, &item.Version.Content, &item.Version.Source,
 			&item.Version.ContentHash, &item.Version.ContractID, &item.Version.CreatedBy,
 			&item.Version.Graph, &item.Version.ExpectedDurationMs, &item.Version.Status,
@@ -687,100 +706,137 @@ func (r *ContractRepository) GetContractsAndVersionsBatch(
 	return withVer, contractsByName, rows.Err()
 }
 
-// SoftDeleteScoped checks contract ownership + TeamScope and soft-deletes in 1 SQL CTE.
-// Returns (statusCode: 200, 403, 404).
+// SoftDeleteScoped checks contract ownership, TeamScope, and active importers
+// in a single transaction, refusing with 409 + *domain.RulebookHasImportersError
+// while any active importer (live, testing, or draft) references this rulebook.
+// Returns (statusCode: 200, 403, 404, 409).
 func (r *ContractRepository) SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error) {
 	scope := TeamScopeFromContext(ctx)
-	teamIDs := scope.TeamIDs
-	if teamIDs == nil {
-		teamIDs = []string{}
-	}
-	var (
-		found   bool
-		allowed bool
-		deleted bool
-	)
-	err := r.pool.QueryRow(ctx, `
-		WITH cur AS (
-			SELECT id, COALESCE(team_id, '') AS team_id
-			  FROM contracts
-			 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
-		),
-		upd AS (
-			UPDATE contracts
-			   SET is_deleted = true, updated_at = NOW()
-			  FROM cur
-			 WHERE contracts.id = cur.id
-			   AND ($3::boolean OR cur.team_id = ANY($4::text[]))
-			RETURNING contracts.id
-		)
-		SELECT
-			EXISTS (SELECT 1 FROM cur),
-			EXISTS (SELECT 1 FROM cur WHERE $3::boolean OR cur.team_id = ANY($4::text[])),
-			EXISTS (SELECT 1 FROM upd)`,
-		contractID, companyID, scope.All, teamIDs,
-	).Scan(&found, &allowed, &deleted)
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return 500, fmt.Errorf("begin soft delete contract tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		name   string
+		teamID string
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT name, COALESCE(team_id, '')
+		  FROM contracts
+		 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
+		 FOR UPDATE`,
+		contractID, companyID,
+	).Scan(&name, &teamID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 404, nil
+		}
 		return 500, contractErr(err)
 	}
-	if !found {
-		return 404, nil
-	}
-	if !allowed {
+	if !scope.AllowsTeam(teamID) {
 		return 403, nil
 	}
-	if deleted {
-		r.notifyMutate()
+
+	importers, err := queryActiveImporters(ctx, tx, companyID, name, domain.ActiveImportersFilter{})
+	if err != nil {
+		return 500, err
 	}
+	if len(importers) > 0 {
+		return 409, &domain.RulebookHasImportersError{Importers: importers}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE contracts
+		   SET is_deleted = true, updated_at = NOW()
+		 WHERE id = $1::uuid AND is_deleted = false`,
+		contractID,
+	); err != nil {
+		return 500, contractErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 500, fmt.Errorf("commit soft delete contract tx: %w", err)
+	}
+	r.notifyMutate()
 	return 200, nil
 }
 
-// SoftDeleteVersionScoped checks contract ownership + TeamScope + version existence and soft-deletes
-// the version in 1 single SQL CTE round-trip.
+// SoftDeleteVersionScoped checks contract ownership, TeamScope, version existence,
+// and active importers (any active importer pinning this version, or following live
+// when this is the live version) in a single transaction.
+// Returns (statusCode: 200, 403, 404, 409).
 func (r *ContractRepository) SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error) {
 	scope := TeamScopeFromContext(ctx)
-	teamIDs := scope.TeamIDs
-	if teamIDs == nil {
-		teamIDs = []string{}
-	}
-	var (
-		conFound bool
-		allowed  bool
-		verID    string
-	)
-	err := r.pool.QueryRow(ctx, `
-		WITH cur AS (
-			SELECT id, COALESCE(team_id, '') AS team_id
-			  FROM contracts
-			 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
-		),
-		upd AS (
-			UPDATE contract_versions cv
-			   SET is_deleted = true, updated_at = NOW()
-			  FROM cur
-			 WHERE cv.contract_id = cur.id
-			   AND cv.version = $3
-			   AND cv.is_deleted = false
-			   AND ($4::boolean OR cur.team_id = ANY($5::text[]))
-			RETURNING cv.id::text
-		)
-		SELECT
-			EXISTS (SELECT 1 FROM cur),
-			EXISTS (SELECT 1 FROM cur WHERE $4::boolean OR cur.team_id = ANY($5::text[])),
-			COALESCE((SELECT id FROM upd), '')`,
-		contractID, companyID, version, scope.All, teamIDs,
-	).Scan(&conFound, &allowed, &verID)
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
+		return 500, "", fmt.Errorf("begin soft delete version tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		name        string
+		teamID      string
+		liveVersion *int
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT name, COALESCE(team_id, ''), live_version
+		  FROM contracts
+		 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
+		 FOR UPDATE`,
+		contractID, companyID,
+	).Scan(&name, &teamID, &liveVersion)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 404, "contract_not_found", nil
+		}
 		return 500, "", versionErr(err)
 	}
-	if !conFound {
-		return 404, "contract_not_found", nil
-	}
-	if !allowed {
+	if !scope.AllowsTeam(teamID) {
 		return 403, "forbidden", nil
 	}
-	if verID == "" {
-		return 404, "version_not_found", nil
+
+	var (
+		verID     string
+		verStatus string
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT id::text, status
+		  FROM contract_versions
+		 WHERE contract_id = $1::uuid AND version = $2 AND is_deleted = false
+		 FOR UPDATE`,
+		contractID, version,
+	).Scan(&verID, &verStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 404, "version_not_found", nil
+		}
+		return 500, "", versionErr(err)
+	}
+
+	isLive := (liveVersion != nil && *liveVersion == version) || verStatus == domain.ContractVersionStatusLive
+	verCopy := version
+	importers, err := queryActiveImporters(ctx, tx, companyID, name, domain.ActiveImportersFilter{
+		PinnedVersion:        &verCopy,
+		IncludeFollowingLive: isLive,
+	})
+	if err != nil {
+		return 500, "", err
+	}
+	if len(importers) > 0 {
+		return 409, "rulebook_has_importers", &domain.RulebookHasImportersError{Importers: importers}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE contract_versions
+		   SET is_deleted = true, updated_at = NOW()
+		 WHERE id = $1::uuid AND is_deleted = false`,
+		verID,
+	); err != nil {
+		return 500, "", versionErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 500, "", fmt.Errorf("commit soft delete version tx: %w", err)
 	}
 	r.notifyMutate()
 	return 200, verID, nil
@@ -790,7 +846,7 @@ func (r *ContractRepository) GetAllByCompany(ctx context.Context, companyID stri
 	where := `WHERE c.company_id=$1 AND c.is_deleted=false`
 	args := []interface{}{companyID}
 
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("c", len(args)+1); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookReadClause("c", len(args)+1); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -820,8 +876,9 @@ func (r *ContractRepository) GetAllByCompany(ctx context.Context, companyID stri
 		var c domain.Contract
 		if err := rows.Scan(
 			&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-			&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-			&c.CreatedAt, &c.UpdatedAt,
+			&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+			&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+			&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 			&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 			&total,
 		); err != nil {
@@ -877,11 +934,12 @@ func (r *ContractRepository) SetVersionStatus(
 				UPDATE contracts
 				SET live_version=$6, updated_at=$4
 				WHERE id=$5 AND is_deleted=false AND EXISTS (SELECT 1 FROM upd_ver)
-				RETURNING ` + contractCols + `
+				RETURNING ` + contractCols + `, deprecated_at, deprecated_by, deprecation_message, to_char(deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str
 			)
 			SELECT
 				c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-				c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
+				c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, ` + contractSharedTeamIDsExpr + `,
+				c.deprecated_at, c.deprecated_by, c.deprecation_message, c.deprecation_date_str, c.is_deleted,
 				c.created_at, c.updated_at,
 				v.id, v.version, v.content, v.source, v.content_hash,
 				v.contract_id, v.created_by, v.graph, v.expected_duration_ms,
@@ -898,7 +956,8 @@ func (r *ContractRepository) SetVersionStatus(
 			)
 			SELECT
 				c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-				c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
+				c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, ` + contractSharedTeamIDsExpr + `,
+				` + contractDeprecationCols + `, c.is_deleted,
 				c.created_at, c.updated_at,
 				v.id, v.version, v.content, v.source, v.content_hash,
 				v.contract_id, v.created_by, v.graph, v.expected_duration_ms,
@@ -910,8 +969,9 @@ func (r *ContractRepository) SetVersionStatus(
 
 	err := r.pool.QueryRow(ctx, query, status, publishedBy, publishedAt, now, contractID, version).Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&v.ID, &v.Version, &v.Content, &v.Source, &v.ContentHash,
 		&v.ContractID, &v.CreatedBy, &v.Graph, &v.ExpectedDurationMs,
 		&v.Status, &v.Origin, &v.GitCommit, &v.PublishedAt, &v.PublishedBy,
@@ -926,8 +986,9 @@ func (r *ContractRepository) SetVersionStatus(
 
 // GetImporters returns all active rulebooks in the company visible to the caller's TeamScope
 // whose live (or latest) version imports targetName, separated into latest-followers and
-// version-pinned importers, plus the count of importers hidden by team visibility,
-// pushing hidden-importer filtering and counting directly into SQL.
+// version-pinned importers, plus the count of importers hidden by team visibility.
+// The owning team of targetName (and admins) see every importer by name with its team;
+// other callers only see their own team's importers and a hidden count for other teams.
 func (r *ContractRepository) GetImporters(ctx context.Context, companyID, targetName string) (*domain.RulebookReach, error) {
 	scope := TeamScopeFromContext(ctx)
 	teamIDs := scope.TeamIDs
@@ -935,18 +996,32 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 		teamIDs = []string{}
 	}
 	rows, err := r.pool.Query(ctx, `
-		WITH all_imp AS (
+		WITH target_owner AS (
+			SELECT COALESCE(team_id, '') AS team_id
+			  FROM contracts
+			 WHERE company_id = $1 AND name = $2 AND is_deleted = false
+			 LIMIT 1
+		),
+		all_imp AS (
 			SELECT c.name,
 			       cv.version,
 			       cv.status,
 			       ri.pinned_version,
-			       ($3::boolean OR COALESCE(c.team_id, '') = ANY($4::text[])) AS visible
+			       COALESCE(c.team_id, '') AS team_id,
+			       COALESCE(itm.name, '') AS team_name,
+			       COALESCE(itm.slug, '') AS team_slug,
+			       COALESCE(itm.is_default, false) AS team_is_default,
+			       (itm.deleted_at IS NOT NULL) AS team_deleted,
+			       ($3::boolean
+			         OR EXISTS (SELECT 1 FROM target_owner _to WHERE _to.team_id = ANY($4::text[]))
+			         OR COALESCE(c.team_id, '') = ANY($4::text[])) AS visible
 			FROM rulebook_imports ri
 			JOIN contracts c ON c.id = ri.importer_contract_id AND c.is_deleted = false
 			JOIN contract_versions cv ON cv.contract_id = c.id
 				AND cv.version = COALESCE(c.live_version, c.latest_version)
 				AND cv.is_deleted = false
 				AND ri.importer_version = cv.version
+			LEFT JOIN teams itm ON itm.id = c.team_id
 			WHERE ri.company_id = $1 AND ri.target_name = $2
 		),
 		hidden_cnt AS (
@@ -956,6 +1031,11 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 		       COALESCE(v.version, 0),
 		       COALESCE(v.status, ''),
 		       v.pinned_version,
+		       COALESCE(v.team_id, ''),
+		       COALESCE(v.team_name, ''),
+		       COALESCE(v.team_slug, ''),
+		       COALESCE(v.team_is_default, false),
+		       COALESCE(v.team_deleted, false),
 		       (v.name IS NOT NULL) AS has_row,
 		       hc.cnt
 		FROM hidden_cnt hc
@@ -975,7 +1055,11 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 		var imp domain.RulebookImporter
 		var hasRow bool
 		var hidden int
-		if err := rows.Scan(&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion, &hasRow, &hidden); err != nil {
+		if err := rows.Scan(
+			&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion,
+			&imp.TeamID, &imp.TeamName, &imp.TeamSlug, &imp.TeamIsDefault, &imp.TeamDeleted,
+			&hasRow, &hidden,
+		); err != nil {
 			return nil, fmt.Errorf("scan rulebook importer: %w", err)
 		}
 		reach.HiddenImporters = hidden
@@ -996,6 +1080,7 @@ func (r *ContractRepository) GetImporters(ctx context.Context, companyID, target
 
 // GetRulebookReachByName verifies target rulebook existence (returning the target Contract)
 // AND loads visible importers + hidden importer count in a single SQL CTE round-trip.
+// The owning team and admins see every importer by name with its team.
 func (r *ContractRepository) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error) {
 	scope := TeamScopeFromContext(ctx)
 	teamIDs := scope.TeamIDs
@@ -1004,7 +1089,12 @@ func (r *ContractRepository) GetRulebookReachByName(ctx context.Context, company
 	}
 	rows, err := r.pool.Query(ctx, `
 		WITH target AS (
-			SELECT `+contractWithTeamCols+`
+			SELECT c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
+			       c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+` AS shared_team_ids,
+			       c.deprecated_at, c.deprecated_by, c.deprecation_message, to_char(c.deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str,
+			       c.is_deleted, c.created_at, c.updated_at,
+			       COALESCE(tm.name, '') AS team_name, COALESCE(tm.slug, '') AS team_slug,
+			       COALESCE(tm.is_default, false) AS team_is_default, (tm.deleted_at IS NOT NULL) AS team_deleted
 			FROM contracts c
 			LEFT JOIN teams tm ON tm.id = c.team_id
 			WHERE c.name = $2 AND c.company_id = $1 AND c.is_deleted = false
@@ -1014,7 +1104,12 @@ func (r *ContractRepository) GetRulebookReachByName(ctx context.Context, company
 			       cv.version,
 			       cv.status,
 			       ri.pinned_version,
-			       ($3::boolean OR COALESCE(ic.team_id, '') = ANY($4::text[])) AS visible
+			       COALESCE(ic.team_id, '') AS team_id,
+			       COALESCE(itm.name, '') AS team_name,
+			       COALESCE(itm.slug, '') AS team_slug,
+			       COALESCE(itm.is_default, false) AS team_is_default,
+			       (itm.deleted_at IS NOT NULL) AS team_deleted,
+			       ($3::boolean OR COALESCE(t.team_id, '') = ANY($4::text[]) OR COALESCE(ic.team_id, '') = ANY($4::text[])) AS visible
 			FROM target t
 			JOIN rulebook_imports ri ON ri.company_id = $1 AND ri.target_name = t.name
 			JOIN contracts ic ON ic.id = ri.importer_contract_id AND ic.is_deleted = false
@@ -1022,27 +1117,23 @@ func (r *ContractRepository) GetRulebookReachByName(ctx context.Context, company
 				AND cv.version = COALESCE(ic.live_version, ic.latest_version)
 				AND cv.is_deleted = false
 				AND ri.importer_version = cv.version
+			LEFT JOIN teams itm ON itm.id = ic.team_id
 		),
 		hidden_cnt AS (
 			SELECT COUNT(*)::int AS cnt FROM all_imp WHERE NOT visible
 		)
 		SELECT
 			t.id, t.name, t.company_id, t.team_id, t.description, t.content_hash,
-			t.latest_version, t.live_version, t.owner_id, t.is_public, t.is_deleted,
-			t.created_at, t.updated_at,
-			t.name_1, t.slug, t.is_default, t.deleted,
+			t.latest_version, t.live_version, t.owner_id, t.is_public, t.sharing, t.shared_team_ids,
+			t.deprecated_at, t.deprecated_by, t.deprecation_message, t.deprecation_date_str,
+			t.is_deleted, t.created_at, t.updated_at,
+			t.team_name, t.team_slug, t.team_is_default, t.team_deleted,
 			COALESCE(v.name, ''), COALESCE(v.version, 0), COALESCE(v.status, ''),
-			v.pinned_version, (v.name IS NOT NULL) AS has_imp, hc.cnt
-		FROM (
-			SELECT c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-			       c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
-			       c.created_at, c.updated_at,
-			       COALESCE(tm.name, '') AS name_1, COALESCE(tm.slug, '') AS slug,
-			       COALESCE(tm.is_default, false) AS is_default, (tm.deleted_at IS NOT NULL) AS deleted
-			FROM contracts c
-			LEFT JOIN teams tm ON tm.id = c.team_id
-			WHERE c.name = $2 AND c.company_id = $1 AND c.is_deleted = false
-		) t
+			v.pinned_version,
+			COALESCE(v.team_id, ''), COALESCE(v.team_name, ''), COALESCE(v.team_slug, ''),
+			COALESCE(v.team_is_default, false), COALESCE(v.team_deleted, false),
+			(v.name IS NOT NULL) AS has_imp, hc.cnt
+		FROM target t
 		CROSS JOIN hidden_cnt hc
 		LEFT JOIN (SELECT * FROM all_imp WHERE visible ORDER BY name ASC) v ON true`,
 		companyID, targetName, scope.All, teamIDs,
@@ -1064,10 +1155,13 @@ func (r *ContractRepository) GetRulebookReachByName(ctx context.Context, company
 		var hidden int
 		if err := rows.Scan(
 			&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-			&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-			&c.CreatedAt, &c.UpdatedAt,
+			&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+			&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+			&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 			&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
-			&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion, &hasImp, &hidden,
+			&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion,
+			&imp.TeamID, &imp.TeamName, &imp.TeamSlug, &imp.TeamIsDefault, &imp.TeamDeleted,
+			&hasImp, &hidden,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan rulebook reach by name: %w", err)
 		}
@@ -1130,8 +1224,9 @@ func (r *ContractRepository) GetContractWithAllVersions(
 		WITH target AS (
 			SELECT
 				c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
-				c.latest_version, c.live_version, c.owner_id, c.is_public, c.is_deleted,
-				c.created_at, c.updated_at,
+				c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+` AS shared_team_ids,
+				c.deprecated_at, c.deprecated_by, c.deprecation_message, to_char(c.deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str,
+				c.is_deleted, c.created_at, c.updated_at,
 				COALESCE(tm.name, '') AS team_name, COALESCE(tm.slug, '') AS team_slug,
 				COALESCE(tm.is_default, false) AS team_is_default, (tm.deleted_at IS NOT NULL) AS team_deleted
 			FROM contracts c
@@ -1143,7 +1238,12 @@ func (r *ContractRepository) GetContractWithAllVersions(
 			       cv.version,
 			       cv.status,
 			       ri.pinned_version,
-			       ($3::boolean OR COALESCE(ic.team_id, '') = ANY($4::text[])) AS visible
+			       COALESCE(ic.team_id, '') AS team_id,
+			       COALESCE(itm.name, '') AS team_name,
+			       COALESCE(itm.slug, '') AS team_slug,
+			       COALESCE(itm.is_default, false) AS team_is_default,
+			       (itm.deleted_at IS NOT NULL) AS team_deleted,
+			       ($3::boolean OR COALESCE(t.team_id, '') = ANY($4::text[]) OR COALESCE(ic.team_id, '') = ANY($4::text[])) AS visible
 			FROM target t
 			JOIN rulebook_imports ri ON $5::boolean AND ri.company_id = $1 AND ri.target_name = t.name
 			JOIN contracts ic ON ic.id = ri.importer_contract_id AND ic.is_deleted = false
@@ -1151,11 +1251,13 @@ func (r *ContractRepository) GetContractWithAllVersions(
 				AND cv.version = COALESCE(ic.live_version, ic.latest_version)
 				AND cv.is_deleted = false
 				AND ri.importer_version = cv.version
+			LEFT JOIN teams itm ON itm.id = ic.team_id
 		)
 		SELECT
 			t.id::text, t.name, t.company_id, t.team_id, t.description, t.content_hash,
-			t.latest_version, t.live_version, t.owner_id, t.is_public, t.is_deleted,
-			t.created_at, t.updated_at,
+			t.latest_version, t.live_version, t.owner_id, t.is_public, t.sharing, t.shared_team_ids,
+			t.deprecated_at, t.deprecated_by, t.deprecation_message, t.deprecation_date_str,
+			t.is_deleted, t.created_at, t.updated_at,
 			t.team_name, t.team_slug, t.team_is_default, t.team_deleted,
 			COALESCE((
 				SELECT jsonb_agg(jsonb_build_object(
@@ -1185,7 +1287,12 @@ func (r *ContractRepository) GetContractWithAllVersions(
 					'name', ai.name,
 					'version', ai.version,
 					'status', ai.status,
-					'pinned_version', ai.pinned_version
+					'pinned_version', ai.pinned_version,
+					'team_id', ai.team_id,
+					'team_name', ai.team_name,
+					'team_slug', ai.team_slug,
+					'team_is_default', ai.team_is_default,
+					'team_deleted', ai.team_deleted
 				) ORDER BY ai.name ASC)
 				FROM all_imp ai
 				WHERE ai.visible
@@ -1195,8 +1302,9 @@ func (r *ContractRepository) GetContractWithAllVersions(
 		companyID, targetArg, scope.All, teamIDs, includeReach,
 	).Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.IsDeleted,
-		&c.CreatedAt, &c.UpdatedAt,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
 		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
 		&versionsJSON, &reachRaw, &hiddenCount,
 	)
@@ -1264,6 +1372,11 @@ func (r *ContractRepository) GetContractWithAllVersions(
 			Version       int    `json:"version"`
 			Status        string `json:"status"`
 			PinnedVersion *int   `json:"pinned_version"`
+			TeamID        string `json:"team_id"`
+			TeamName      string `json:"team_name"`
+			TeamSlug      string `json:"team_slug"`
+			TeamIsDefault bool   `json:"team_is_default"`
+			TeamDeleted   bool   `json:"team_deleted"`
 		}
 		var rawImps []encodedImp
 		if len(reachRaw) > 0 {
@@ -1275,6 +1388,11 @@ func (r *ContractRepository) GetContractWithAllVersions(
 				Version:       ri.Version,
 				Status:        ri.Status,
 				PinnedVersion: ri.PinnedVersion,
+				TeamID:        ri.TeamID,
+				TeamName:      ri.TeamName,
+				TeamSlug:      ri.TeamSlug,
+				TeamIsDefault: ri.TeamIsDefault,
+				TeamDeleted:   ri.TeamDeleted,
 			}
 			if ri.PinnedVersion == nil {
 				reach.FollowingLatest = append(reach.FollowingLatest, imp)
@@ -1331,4 +1449,442 @@ func (r *ContractRepository) GetVersionsPage(ctx context.Context, contractID str
 		}
 	}
 	return versions, total, nil
+}
+
+type pgQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func queryActiveImporters(
+	ctx context.Context,
+	q pgQuerier,
+	companyID, targetName string,
+	filter domain.ActiveImportersFilter,
+) ([]domain.RulebookImporter, error) {
+	where := `WHERE ri.company_id = $1 AND ri.target_name = $2`
+	args := []any{companyID, targetName}
+
+	if len(filter.OnlyTeamIDs) > 0 {
+		where += fmt.Sprintf(" AND COALESCE(ic.team_id, '') = ANY($%d::text[])", len(args)+1)
+		args = append(args, filter.OnlyTeamIDs)
+	}
+	if len(filter.ExcludeTeamIDs) > 0 {
+		where += fmt.Sprintf(" AND NOT (COALESCE(ic.team_id, '') = ANY($%d::text[]))", len(args)+1)
+		args = append(args, filter.ExcludeTeamIDs)
+	}
+	if filter.PinnedVersion != nil {
+		if filter.IncludeFollowingLive {
+			where += fmt.Sprintf(" AND (ri.pinned_version = $%d OR ri.pinned_version IS NULL)", len(args)+1)
+		} else {
+			where += fmt.Sprintf(" AND ri.pinned_version = $%d", len(args)+1)
+		}
+		args = append(args, *filter.PinnedVersion)
+	} else if filter.IncludeFollowingLive {
+		where += " AND ri.pinned_version IS NULL"
+	}
+
+	query := `
+		SELECT
+			ic.name,
+			cv.version,
+			cv.status,
+			ri.pinned_version,
+			COALESCE(ic.team_id, ''),
+			COALESCE(tm.name, ''),
+			COALESCE(tm.slug, ''),
+			COALESCE(tm.is_default, false),
+			(tm.deleted_at IS NOT NULL)
+		FROM rulebook_imports ri
+		JOIN contracts ic ON ic.id = ri.importer_contract_id AND ic.is_deleted = false
+		JOIN contract_versions cv ON cv.contract_id = ic.id
+			AND cv.version = ri.importer_version
+			AND cv.is_deleted = false
+			AND cv.status IN ('live', 'testing', 'draft')
+		LEFT JOIN teams tm ON tm.id = ic.team_id
+		` + where + `
+		ORDER BY ic.name ASC, cv.version DESC`
+
+	rows, err := q.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query active rulebook importers: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.RulebookImporter{}
+	for rows.Next() {
+		var imp domain.RulebookImporter
+		if err := rows.Scan(
+			&imp.Name, &imp.Version, &imp.Status, &imp.PinnedVersion,
+			&imp.TeamID, &imp.TeamName, &imp.TeamSlug, &imp.TeamIsDefault, &imp.TeamDeleted,
+		); err != nil {
+			return nil, fmt.Errorf("scan active rulebook importer: %w", err)
+		}
+		out = append(out, imp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate active rulebook importers: %w", err)
+	}
+	return out, nil
+}
+
+// ActiveImporters returns all active (live, testing, or draft) importer versions
+// referencing targetName in companyID, optionally filtered by team or version.
+func (r *ContractRepository) ActiveImporters(
+	ctx context.Context,
+	companyID, targetName string,
+	filter domain.ActiveImportersFilter,
+) ([]domain.RulebookImporter, error) {
+	return queryActiveImporters(ctx, r.pool, companyID, targetName, filter)
+}
+
+// GetRulebookSharing returns the lightweight sharing state for a rulebook,
+// used to populate the thread-start sharing cache without loading version blobs.
+func (r *ContractRepository) GetRulebookSharing(ctx context.Context, companyID, name string) (domain.RulebookSharingState, error) {
+	var st domain.RulebookSharingState
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+			COALESCE(c.team_id, ''),
+			COALESCE(tm.name, ''),
+			COALESCE(tm.slug, ''),
+			c.sharing,
+			`+contractSharedTeamIDsExpr+`
+		FROM contracts c
+		LEFT JOIN teams tm ON tm.id = c.team_id
+		WHERE c.company_id = $1 AND c.name = $2 AND c.is_deleted = false`,
+		companyID, name,
+	).Scan(&st.TeamID, &st.TeamName, &st.TeamSlug, &st.Sharing, &st.SharedTeamIDs)
+	if err != nil {
+		return domain.RulebookSharingState{}, contractErr(err)
+	}
+	return st, nil
+}
+
+// UpdateRulebookSharing atomically updates a rulebook's sharing mode and explicit team shares,
+// returning the updated contract and any active importers that lose access because of the change.
+func (r *ContractRepository) UpdateRulebookSharing(
+	ctx context.Context,
+	companyID, contractID, sharing string,
+	teamIDs []string,
+	actorID string,
+) (*domain.Contract, []domain.RulebookImporter, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("begin update rulebook sharing tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var (
+		c            domain.Contract
+		oldSharing   string
+		oldSharedIDs []string
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT `+contractWithTeamCols+`
+		  FROM contracts c
+		  LEFT JOIN teams tm ON tm.id = c.team_id
+		 WHERE c.id = $1::uuid AND c.company_id = $2 AND c.is_deleted = false
+		 FOR UPDATE OF c`,
+		contractID, companyID,
+	).Scan(
+		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
+		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
+	)
+	if err != nil {
+		return nil, nil, contractErr(err)
+	}
+	oldSharing = c.EffectiveSharing()
+	oldSharedIDs = append([]string(nil), c.SharedTeamIDs...)
+
+	var cleanedTeams []string
+	if sharing == domain.RulebookSharingTeams {
+		seen := make(map[string]struct{}, len(teamIDs))
+		for _, tid := range teamIDs {
+			tid = strings.TrimSpace(tid)
+			if tid == "" || tid == c.TeamID {
+				continue
+			}
+			if _, ok := seen[tid]; ok {
+				continue
+			}
+			seen[tid] = struct{}{}
+			cleanedTeams = append(cleanedTeams, tid)
+		}
+	}
+
+	now := time.Now()
+	if _, err := tx.Exec(ctx, `
+		UPDATE contracts
+		   SET sharing = $2, updated_at = $3
+		 WHERE id = $1::uuid AND is_deleted = false`,
+		contractID, sharing, now,
+	); err != nil {
+		return nil, nil, contractErr(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM contract_shares WHERE contract_id = $1::uuid`, contractID); err != nil {
+		return nil, nil, fmt.Errorf("clear contract shares: %w", err)
+	}
+	if sharing == domain.RulebookSharingTeams && len(cleanedTeams) > 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO contract_shares (contract_id, team_id, shared_by)
+			SELECT $1::uuid, u.team_id, $2
+			  FROM UNNEST($3::text[]) AS u(team_id)
+			ON CONFLICT (contract_id, team_id) DO NOTHING`,
+			contractID, actorID, cleanedTeams,
+		); err != nil {
+			return nil, nil, fmt.Errorf("insert contract shares: %w", err)
+		}
+	}
+
+	allActive, err := queryActiveImporters(ctx, tx, companyID, c.Name, domain.ActiveImportersFilter{})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	oldState := domain.RulebookSharingState{
+		TeamID:        c.TeamID,
+		Sharing:       oldSharing,
+		SharedTeamIDs: oldSharedIDs,
+	}
+	newState := domain.RulebookSharingState{
+		TeamID:        c.TeamID,
+		Sharing:       sharing,
+		SharedTeamIDs: cleanedTeams,
+	}
+	affected := []domain.RulebookImporter{}
+	for _, imp := range allActive {
+		if oldState.AllowsTeamImport(imp.TeamID) && !newState.AllowsTeamImport(imp.TeamID) {
+			affected = append(affected, imp)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, fmt.Errorf("commit update rulebook sharing tx: %w", err)
+	}
+	c.Sharing = sharing
+	if cleanedTeams == nil {
+		cleanedTeams = []string{}
+	}
+	c.SharedTeamIDs = cleanedTeams
+	c.UpdatedAt = now
+	r.notifyMutate()
+	return &c, affected, nil
+}
+
+// SetRulebookDeprecation sets (or updates) a deprecation notice on a rulebook.
+func (r *ContractRepository) SetRulebookDeprecation(
+	ctx context.Context,
+	companyID, contractID, message string,
+	date *string,
+	actorID string,
+) (*domain.Contract, error) {
+	now := time.Now().UTC()
+	var c domain.Contract
+	err := r.pool.QueryRow(ctx, `
+		WITH upd AS (
+			UPDATE contracts
+			   SET deprecated_at = $3,
+			       deprecated_by = $4,
+			       deprecation_message = $5,
+			       deprecation_date = $6::date,
+			       updated_at = $3
+			 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
+			RETURNING `+contractCols+`, deprecated_at, deprecated_by, deprecation_message, to_char(deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str
+		)
+		SELECT
+			c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
+			c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+`,
+			c.deprecated_at, c.deprecated_by, c.deprecation_message, c.deprecation_date_str,
+			c.is_deleted, c.created_at, c.updated_at,
+			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
+		  FROM upd c
+		  LEFT JOIN teams tm ON tm.id = c.team_id`,
+		contractID, companyID, now, actorID, message, date,
+	).Scan(
+		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
+		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
+	)
+	if err != nil {
+		return nil, contractErr(err)
+	}
+	r.notifyMutate()
+	return &c, nil
+}
+
+// ClearRulebookDeprecation removes a deprecation notice from a rulebook.
+func (r *ContractRepository) ClearRulebookDeprecation(ctx context.Context, companyID, contractID string) (*domain.Contract, error) {
+	now := time.Now().UTC()
+	var c domain.Contract
+	err := r.pool.QueryRow(ctx, `
+		WITH upd AS (
+			UPDATE contracts
+			   SET deprecated_at = NULL,
+			       deprecated_by = NULL,
+			       deprecation_message = NULL,
+			       deprecation_date = NULL,
+			       updated_at = $3
+			 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
+			RETURNING `+contractCols+`, deprecated_at, deprecated_by, deprecation_message, to_char(deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str
+		)
+		SELECT
+			c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
+			c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+contractSharedTeamIDsExpr+`,
+			c.deprecated_at, c.deprecated_by, c.deprecation_message, c.deprecation_date_str,
+			c.is_deleted, c.created_at, c.updated_at,
+			COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL)
+		  FROM upd c
+		  LEFT JOIN teams tm ON tm.id = c.team_id`,
+		contractID, companyID, now,
+	).Scan(
+		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
+		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
+	)
+	if err != nil {
+		return nil, contractErr(err)
+	}
+	r.notifyMutate()
+	return &c, nil
+}
+
+// GetImportStatusesBatch returns deprecated and unshared imports (direct and transitive)
+// for a batch of contract IDs (evaluating each contract's live or latest version) in one query.
+func (r *ContractRepository) GetImportStatusesBatch(
+	ctx context.Context,
+	companyID string,
+	contractIDs []string,
+) (map[string]domain.RulebookImportStatuses, error) {
+	out := make(map[string]domain.RulebookImportStatuses, len(contractIDs))
+	if len(contractIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+		WITH RECURSIVE edges AS (
+			SELECT ic.id::text AS root_id,
+			       COALESCE(ic.team_id, '') AS parent_team_id,
+			       ri.target_name,
+			       ri.pinned_version,
+			       1 AS depth,
+			       ARRAY[ic.name, ri.target_name]::text[] AS path
+			  FROM contracts ic
+			  JOIN rulebook_imports ri
+			    ON ri.importer_contract_id = ic.id
+			   AND ri.importer_version = COALESCE(ic.live_version, ic.latest_version)
+			 WHERE ic.company_id = $1
+			   AND ic.id = ANY($2::uuid[])
+			   AND ic.is_deleted = false
+			UNION ALL
+			SELECT e.root_id,
+			       COALESCE(tc.team_id, '') AS parent_team_id,
+			       ri2.target_name,
+			       ri2.pinned_version,
+			       e.depth + 1,
+			       e.path || ri2.target_name
+			  FROM edges e
+			  JOIN contracts tc
+			    ON tc.company_id = $1 AND tc.name = e.target_name AND tc.is_deleted = false
+			  JOIN rulebook_imports ri2
+			    ON ri2.importer_contract_id = tc.id
+			   AND ri2.importer_version = COALESCE(e.pinned_version, tc.live_version, tc.latest_version)
+			 WHERE e.depth < 8
+			   AND NOT (ri2.target_name = ANY(e.path))
+		),
+		evaluated AS (
+			SELECT e.root_id,
+			       e.target_name,
+			       e.pinned_version,
+			       tc.deprecated_at,
+			       tc.deprecated_by,
+			       tc.deprecation_message,
+			       to_char(tc.deprecation_date, 'YYYY-MM-DD') AS deprecation_date_str,
+			       (tc.id IS NOT NULL AND NOT (
+			           COALESCE(tc.team_id, '') = e.parent_team_id
+			           OR tc.sharing = 'engine'
+			           OR (tc.sharing = 'teams' AND EXISTS (
+			               SELECT 1 FROM contract_shares cs
+			                WHERE cs.contract_id = tc.id AND cs.team_id = e.parent_team_id
+			           ))
+			       )) AS is_unshared
+			  FROM edges e
+			  LEFT JOIN contracts tc
+			    ON tc.company_id = $1 AND tc.name = e.target_name AND tc.is_deleted = false
+		)
+		SELECT root_id,
+		       target_name,
+		       pinned_version,
+		       deprecated_at,
+		       deprecated_by,
+		       deprecation_message,
+		       deprecation_date_str,
+		       is_unshared
+		  FROM evaluated
+		 WHERE deprecated_at IS NOT NULL OR is_unshared
+		 ORDER BY root_id, target_name ASC`,
+		companyID, contractIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query rulebook import statuses: %w", err)
+	}
+	defer rows.Close()
+
+	seenDep := map[string]map[string]bool{}
+	seenUnshared := map[string]map[string]bool{}
+	for rows.Next() {
+		var (
+			rootID, targetName string
+			pinnedVer          *int
+			depAt              *time.Time
+			depBy              *string
+			depMsg             *string
+			depDate            *string
+			isUnshared         bool
+		)
+		if err := rows.Scan(&rootID, &targetName, &pinnedVer, &depAt, &depBy, &depMsg, &depDate, &isUnshared); err != nil {
+			return nil, fmt.Errorf("scan rulebook import status: %w", err)
+		}
+		st := out[rootID]
+		if depAt != nil {
+			if seenDep[rootID] == nil {
+				seenDep[rootID] = map[string]bool{}
+			}
+			if !seenDep[rootID][targetName] {
+				seenDep[rootID][targetName] = true
+				msg := ""
+				if depMsg != nil {
+					msg = *depMsg
+				}
+				st.Deprecated = append(st.Deprecated, domain.DeprecatedImportWarning{
+					Name:    targetName,
+					Version: pinnedVer,
+					Deprecation: domain.RulebookDeprecation{
+						Message:      msg,
+						Date:         depDate,
+						DeprecatedAt: *depAt,
+						DeprecatedBy: depBy,
+					},
+				})
+			}
+		}
+		if isUnshared {
+			if seenUnshared[rootID] == nil {
+				seenUnshared[rootID] = map[string]bool{}
+			}
+			if !seenUnshared[rootID][targetName] {
+				seenUnshared[rootID][targetName] = true
+				st.Unshared = append(st.Unshared, domain.UnsharedImportWarning{
+					Name:    targetName,
+					Version: pinnedVer,
+				})
+			}
+		}
+		out[rootID] = st
+	}
+	return out, rows.Err()
 }

@@ -10,9 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
-	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
-	"threadify-go/shared/ingestion"
 	mgmtdto "threadify-go/shared/management/dto"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/registry"
@@ -33,8 +31,7 @@ type settingsReads struct {
 	agent      *agentConnection
 	publicURL  string
 	aiDefaults sharedauth.AIGatewayDefaults
-	ingestion  ingestion.Store
-	mappings   actionmapping.Store
+	otelOps    *service.OTelOperationsService
 	fused      *service.FusedService
 }
 
@@ -104,28 +101,17 @@ func (s *settingsReads) AISettings(ctx context.Context) (any, error) {
 	return s.browser.AISettingsFor(ctx, actor, s.aiDefaults)
 }
 
-func (s *settingsReads) IngestionRules(ctx context.Context) (any, error) {
-	actor, err := s.actor(ctx)
+func (s *settingsReads) OTelOperations(ctx context.Context, team string) (any, error) {
+	who, err := s.permitted(ctx, "ingestion_rules.read")
 	if err != nil {
 		return nil, err
 	}
-	return s.browser.IngestionRulesFor(ctx, actor, s.ingestion)
-}
-
-func (s *settingsReads) BrowserActionMappings(ctx context.Context) (any, error) {
-	actor, err := s.actor(ctx)
-	if err != nil {
-		return nil, err
+	if s.otelOps == nil {
+		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "otel_operations_unavailable")
 	}
-	return s.browser.BrowserActionMappingsFor(ctx, actor, s.mappings)
-}
-
-func (s *settingsReads) ObservedBrowserActions(ctx context.Context) (any, error) {
-	actor, err := s.actor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.browser.ObservedBrowserActionsFor(ctx, actor)
+	canManage := s.roles == nil || s.roles.HasPermission(who.roles, "ingestion_rules.update")
+	code, body := s.otelOps.GetOperations(ctx, who.companyID, team, canManage)
+	return fusedServiceReadResult(code, body)
 }
 
 func (s *settingsReads) EngineUsers(ctx context.Context) (any, error) {

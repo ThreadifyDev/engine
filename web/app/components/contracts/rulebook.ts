@@ -1,4 +1,4 @@
-import type { RulebookSummary } from '~/lib/graphql';
+import type { RulebookSummary, TeamRef } from '~/lib/graphql';
 
 export type CodeRuleAfter = {
   steps?: string[];
@@ -19,8 +19,26 @@ export type CodeRule = {
 };
 
 export type VersionStatus = 'draft' | 'testing' | 'live' | 'archived' | 'replaced';
-export type RulebookImport = { name: string; version?: number };
-export type RulebookImporter = { name: string; version: number; status: string; pinnedVersion?: number };
+export type RulebookSharing = 'private' | 'teams' | 'engine';
+export type RulebookDeprecation = {
+  message: string;
+  date?: string;
+  deprecatedAt: string;
+  deprecatedBy?: string;
+};
+export type RulebookImport = { name: string; version?: number; deprecation?: RulebookDeprecation };
+export type RulebookImporter = {
+  name: string;
+  version: number;
+  status: string;
+  pinnedVersion?: number;
+  team?: TeamRef;
+  teamId?: string;
+  teamName?: string;
+  teamSlug?: string;
+  teamIsDefault?: boolean;
+  teamDeleted?: boolean;
+};
 export type RulebookReach = { followingLatest?: RulebookImporter[]; pinned?: RulebookImporter[]; hiddenImporters?: number };
 
 /** A published version as the Engine returns it. */
@@ -69,17 +87,6 @@ const threadEventLabels: Record<string, string> = {
 /** True for "$…" names in `on`, which are events rather than steps. */
 export function isThreadEvent(name: string): boolean {
   return name.startsWith('$');
-}
-
-/** Step names a version refers to, for mapping inputs onto steps. */
-export function rulebookSteps(version: VersionData): string[] {
-  const names = new Set<string>();
-  for (const rule of codeRules(version)) {
-    [...(rule.on ?? []), ...(rule.before ?? []), ...(rule.after?.steps ?? [])]
-      .filter(name => !isThreadEvent(name))
-      .forEach(name => names.add(name));
-  }
-  return [...names].sort();
 }
 
 /** Plain description of when a rule runs. */

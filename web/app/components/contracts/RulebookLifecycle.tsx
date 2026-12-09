@@ -1,11 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowDownToLine, ArrowUpFromLine, CircleDot, GitCommitHorizontal, Loader2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, CircleDot, GitCommitHorizontal, Globe, Loader2, Lock, Share2, Users } from 'lucide-react';
 import { api } from '~/lib/api';
+import { graphqlClient } from '~/lib/graphql';
 import { usePermissions } from '~/components/SessionProvider';
+import { TeamChip } from '~/components/TeamChip';
+import { useTeams } from '~/hooks/useTeams';
+import { UnshareConfirmModal } from '~/components/contracts/RulebookSharingModals';
 import {
   defaultVersion, displayDate, displayStatus, nextStatuses, originLabel, reachSummary, rulebookLink, statusLabel,
-  type DisplayStatus, type RulebookVersion, type RulebookVersionsInfo, type VersionStatus,
+  type DisplayStatus, type RulebookImporter, type RulebookSharing, type RulebookVersion, type RulebookVersionsInfo, type VersionStatus,
 } from '~/components/contracts/rulebook';
 
 const statusClass: Record<DisplayStatus, string> = {
@@ -34,12 +38,12 @@ function confirmText(target: VersionStatus, info: RulebookVersionsInfo | undefin
   return 'Archived versions can’t be published again.';
 }
 
-function StatusCard({ id, name, version, versionData, info, onChanged, publishedBy }: {
+function StatusCard({ id, name, version, versionData, info, onChanged, publishedBy, canManage }: {
   id: string; name: string; version: number; versionData: RulebookVersion; info?: RulebookVersionsInfo; onChanged: () => Promise<void>;
-  publishedBy?: string | null;
+  publishedBy?: string | null; canManage?: boolean;
 }) {
   const { can } = usePermissions();
-  const canTransition = can('contract.update.*');
+  const canTransition = can('contract.update.*') && (canManage ?? info?.contract.sharing !== undefined);
   const [confirming, setConfirming] = useState<VersionStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -107,6 +111,205 @@ function StatusCard({ id, name, version, versionData, info, onChanged, published
   );
 }
 
+function SharingCard({
+  name,
+  info,
+  onChanged,
+  onOpenDeprecate,
+}: {
+  name: string;
+  info: RulebookVersionsInfo;
+  onChanged: () => Promise<void>;
+  onOpenDeprecate?: () => void;
+}) {
+  const { can } = usePermissions();
+  const isAdmin = can('team.assign');
+  const canUpdate = can('contract.update.*');
+  const currentSharing: RulebookSharing = info.contract.sharing ?? 'private';
+  const currentTeamIds = (info.contract.sharedWith ?? []).map(t => t.id).sort();
+  const ownerTeamId = info.contract.team?.id;
+
+  const { activeTeams, isLoading: teamsLoading } = useTeams({
+    includeDeleted: false,
+    enabled: canUpdate,
+  });
+  const selectableTeams = activeTeams.filter(t => t.id !== ownerTeamId);
+
+  const [mode, setMode] = useState<RulebookSharing>(currentSharing);
+  const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>(currentTeamIds);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [impactImporters, setImpactImporters] = useState<RulebookImporter[]>([]);
+
+  const currentTeamKey = currentTeamIds.join(',');
+  useEffect(() => {
+    setMode(currentSharing);
+    setSelectedTeamIds(currentTeamIds);
+    setError('');
+  }, [currentSharing, currentTeamKey]);
+
+  const sortedSelected = [...selectedTeamIds].sort();
+  const dirty = mode !== currentSharing || (mode === 'teams' && sortedSelected.join(',') !== currentTeamKey);
+
+  const isNarrowing = () => {
+    if (currentSharing === 'private') return false;
+    if (mode === 'private') return true;
+    if (currentSharing === 'engine' && mode === 'teams') return true;
+    if (currentSharing === 'teams' && mode === 'teams') {
+      return currentTeamIds.some(tid => !selectedTeamIds.includes(tid));
+    }
+    return false;
+  };
+
+  const applySharing = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.updateRulebookSharing(name, {
+        sharing: mode,
+        teams: mode === 'teams' ? selectedTeamIds : undefined,
+      });
+      await onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update sharing.');
+      throw cause;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setError('');
+    if (isNarrowing()) {
+      setBusy(true);
+      try {
+        const impact = await graphqlClient.getRulebookSharingImpact(
+          name,
+          mode,
+          mode === 'teams' ? selectedTeamIds : undefined,
+        );
+        setImpactImporters(impact);
+        setConfirmOpen(true);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not check sharing impact.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    try {
+      await applySharing();
+    } catch {
+      // error already set
+    }
+  };
+
+  const toggleTeam = (teamId: string) => {
+    setSelectedTeamIds(prev => (prev.includes(teamId) ? prev.filter(id => id !== teamId) : [...prev, teamId]));
+  };
+
+  return (
+    <section aria-labelledby="sharing-heading" className={card}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="sharing-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+          <Share2 className="h-4 w-4 text-stone-400" aria-hidden="true" /> Sharing
+        </h2>
+        <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-stone-700 ring-1 ring-stone-200">
+          {currentSharing === 'engine' ? 'Whole engine' : currentSharing === 'teams' ? 'Specific teams' : 'Private'}
+        </span>
+      </div>
+      <p className="mt-2 text-xs leading-5 text-stone-500">
+        Controls which teams can read and import this rulebook. Never shares threads.
+      </p>
+
+      {canUpdate ? (
+        <div className="mt-3 space-y-2">
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-2 text-xs font-medium text-stone-900">
+            <input type="radio" name={`sharing-${name}`} checked={mode === 'private'} onChange={() => setMode('private')} disabled={busy} />
+            <Lock className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+            <span>Private (owning team only)</span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-2 text-xs font-medium text-stone-900">
+            <input type="radio" name={`sharing-${name}`} checked={mode === 'teams'} onChange={() => setMode('teams')} disabled={busy} />
+            <Users className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+            <span>Specific teams</span>
+          </label>
+          {mode === 'teams' && (
+            <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border-2 border-ink/40 bg-stone-50 p-2.5">
+              {teamsLoading ? (
+                <p className="text-xs text-stone-500">Loading teams…</p>
+              ) : selectableTeams.length === 0 ? (
+                <p className="text-xs text-stone-500">No other active teams available.</p>
+              ) : (
+                selectableTeams.map(team => (
+                  <label key={team.id} className="flex cursor-pointer items-center gap-2 text-xs text-stone-800">
+                    <input
+                      type="checkbox"
+                      checked={selectedTeamIds.includes(team.id)}
+                      onChange={() => toggleTeam(team.id)}
+                      disabled={busy}
+                      className="h-3.5 w-3.5 rounded border-ink"
+                    />
+                    <span className="truncate font-medium">{team.name}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          )}
+          {(isAdmin || currentSharing === 'engine') && (
+            <label className={`flex items-center gap-2 rounded-lg border-2 border-ink px-3 py-2 text-xs font-medium ${isAdmin ? 'cursor-pointer bg-white text-stone-900' : 'cursor-not-allowed bg-stone-50 text-stone-400'}`}>
+              <input
+                type="radio"
+                name={`sharing-${name}`}
+                checked={mode === 'engine'}
+                onChange={() => isAdmin && setMode('engine')}
+                disabled={busy || !isAdmin}
+              />
+              <Globe className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+              <span>Whole engine{!isAdmin ? ' (admins only)' : ''}</span>
+            </label>
+          )}
+
+          {dirty && (
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSave}
+                className={`inline-flex items-center gap-1.5 rounded-lg border-[2.5px] border-ink bg-pitch px-3 py-2 text-xs font-extrabold text-ink shadow-sm disabled:opacity-50 press ${focus}`}
+              >
+                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                Save sharing
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { setMode(currentSharing); setSelectedTeamIds(currentTeamIds); setError(''); }}
+                className={`rounded-lg border-2 border-ink bg-white px-3 py-2 text-xs font-extrabold text-ink hover:bg-stone-50 shadow-sm press ${focus}`}
+              >
+                Reset
+              </button>
+            </div>
+          )}
+          {error && <p role="alert" className="mt-2 rounded-lg border-2 border-ink bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+        </div>
+      ) : null}
+
+      <UnshareConfirmModal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        rulebookName={name}
+        targetSharing={mode}
+        importers={impactImporters}
+        isDeprecated={Boolean(info.contract.deprecation)}
+        onDeprecateInstead={onOpenDeprecate}
+        onConfirm={applySharing}
+      />
+    </section>
+  );
+}
+
 /**
  * A code rulebook version's place in the lifecycle (Draft → Testing → Live,
  * or Archived), where it came from, what it imports and what imports it.
@@ -120,14 +323,21 @@ export default function RulebookLifecycle(props: {
   onChanged: () => Promise<void>;
   /** Who published this version, when known. */
   publishedBy?: string | null;
+  canManage?: boolean;
+  onOpenDeprecate?: () => void;
 }) {
-  const { versionData, info } = props;
+  const { versionData, info, canManage, onOpenDeprecate } = props;
   const importers = [...(info?.reach?.followingLatest ?? []), ...(info?.reach?.pinned ?? [])];
   const origin = originLabel(versionData.origin);
+  const showSharing = Boolean(info && (canManage ?? info.contract.sharing !== undefined));
 
   return (
     <aside className="space-y-4">
       <StatusCard {...props} />
+
+      {showSharing && info && (
+        <SharingCard name={props.name} info={info} onChanged={props.onChanged} onOpenDeprecate={onOpenDeprecate} />
+      )}
 
       {origin && (
         <section aria-labelledby="origin-heading" className={card}>
@@ -164,8 +374,11 @@ export default function RulebookLifecycle(props: {
           {importers.length ? (
             <ul className="mt-3 space-y-2">
               {importers.map(item => (
-                <li key={item.name + ':' + item.version} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border-2 border-ink bg-stone-50 px-3 py-2 text-xs">
-                  <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name} v{item.version}</Link>
+                <li key={item.name + ':' + item.version} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-lg border-2 border-ink bg-stone-50 px-3 py-2 text-xs">
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <Link to={rulebookLink(item.name, item.version)} className="min-w-0 break-all font-medium text-stone-800 underline-offset-2 hover:underline">{item.name} v{item.version}</Link>
+                    {item.team && <TeamChip team={item.team} compact />}
+                  </span>
                   <span className="shrink-0 text-stone-500">{item.pinnedVersion ? `pinned to v${item.pinnedVersion}` : 'uses the live version'}</span>
                 </li>
               ))}

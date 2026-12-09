@@ -166,12 +166,12 @@ export default function EntityProfileDetail() {
           </details>
         </header>
 
-        <TabBar label="Entity profile" value={activeTab} onChange={tab => setSearchParams(prev => { prev.set('tab', tab); return prev; })} panelId="profile-panel" className="mb-6"
+        <TabBar label="Entity profile" value={activeTab} onChange={tab => setSearchParams(prev => { prev.set('tab', tab); return prev; })} panelId="profile-panel" className="mb-6" selectOnMobile
           items={[
-            {value:'overview',label:<><LayoutDashboard className="h-4 w-4" />Overview</>},
-            {value:'delivery-health',label:<><BarChart2 className="h-4 w-4" />Delivery Health</>},
-            {value:'metrics',label:<><BarChart2 className="h-4 w-4" />Metrics</>},
-            {value:'history',label:<><HistoryIcon className="h-4 w-4" />History</>}
+            {value:'overview',text:'Overview',label:<><LayoutDashboard className="h-4 w-4" />Overview</>},
+            {value:'delivery-health',text:'Delivery Health',label:<><BarChart2 className="h-4 w-4" />Delivery Health</>},
+            {value:'metrics',text:'Metrics',label:<><BarChart2 className="h-4 w-4" />Metrics</>},
+            {value:'history',text:'History',label:<><HistoryIcon className="h-4 w-4" />History</>}
           ]} />
 
         <div id="profile-panel" role="tabpanel" aria-label="Entity profile content" className="min-w-0 mt-4">

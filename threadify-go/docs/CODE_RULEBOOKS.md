@@ -155,6 +155,36 @@ Imported rulebooks run in the same sandboxed evaluation pipeline and keep their
 own `sourceRulebook` and `sourceVersion` attribution on verdicts. Circular
 imports are rejected on sync and publish.
 
+### Sharing, deprecation, and deletion guards
+
+Rulebooks have a `sharing` visibility setting: `private` (default), `teams`
+(shared with listed teams via `contract_shares`), or `engine` (every team in the
+company; admin-only). Sharing is for **imports only** — recipient teams can read
+the shared rulebook (code, versions, explanation) and run `rule test`, but
+sharing never grants thread access and never changes who acts. If a shared rule
+calls `ctx.triggerWorkflow` for an owning-team workflow, that trigger is skipped
+on an importer's thread because the owning team isn't on the thread.
+
+- **Edge-by-edge sharing check:** Every import edge (including transitive ones)
+  is checked against the importing rulebook's owning team on sync, publish,
+  status transitions, backtests, and thread start (`WithCheckSharing()`). Admins
+  do not bypass it. Per-step evaluation (`ForThread`) does not re-check sharing,
+  so threads already running finish cleanly after an unshare.
+- **Caching:** Sharing state is cached on `CodeRulebookService` alongside live
+  versions and invalidated via `contractMutateNotifier` whenever sharing,
+  ownership, or teams change.
+- **Unsharing:** Blocks new threads (including OTel/Fused ingestion) and
+  publishing/syncing while the import remains; active running threads finish.
+- **Deprecation:** Owning teams or admins can mark a rulebook deprecated with a
+  required message and optional `YYYY-MM-DD` date (`PUT`/`DELETE
+  /v1/rulebooks/:name/deprecation`). Deprecation is notice-only — it surfaces in
+  the dashboard, GraphQL, and CLI warnings (`--fail-on deprecated-imports` exits
+  non-zero in CI).
+- **Delete guard:** Deleting a rulebook or a referenced version fails with `409`
+  (`rulebook_has_importers`) in the same transaction while any active importer
+  version (`live`, `testing`, or `draft`) still imports it (`archived` and
+  `replaced` versions do not block deletion).
+
 ## Rulebook APIs and CLI (`threadify rule`)
 
 The CLI, the dashboard and the agent use the same APIs: every read is a GraphQL
@@ -167,10 +197,11 @@ permission: `contract.read.*` for reads, `contract.update.*` for writes.
 | --- | --- |
 | `rulesSdk { etag types }` | The `@threadify/rules` TypeScript definitions (`rules.d.ts`) that ship with this Engine |
 | `rulebooks(search, limit, offset)` | Company rulebooks with `latestVersion` and `liveVersion` (limit defaults to 50, at most 200) |
-| `rulebook(id \| name, version, status)` | One version, by id or name: `version`, or `status: "live"`, otherwise the latest. Includes the TypeScript `source`, the `compiled` CommonJS, `rules`, `imports`, status, origin, `gitCommit`, who uploaded and published it, and the rulebook's `reach` |
+| `rulebook(id \| name, version, status)` | One version, by id or name: `version`, or `status: "live"`, otherwise the latest. Includes the TypeScript `source`, the `compiled` CommonJS, `rules`, `imports`, status, origin, `gitCommit`, who uploaded and published it, `sharing`, `sharedWith`, `deprecation`, `deprecatedImports`, `unsharedImports`, and the rulebook's `reach` |
 | `rulebookVersions(id \| name)` | Every version newest-first, with the rulebook's `reach` |
-| `rulebookReach(name)` | Importers (`followingLatest` and `pinned`) of a shared rulebook |
-| `rulebookTest(input)` | Backtest unsynced compiled JS (plus local import `overrides`) on recorded threads selected by contract, refs, step, tag, status and date range (`since`/`until` as RFC 3339 strings) |
+| `rulebookReach(name)` | Importers (`followingLatest` and `pinned`, with `team` visible to owning team and admins) of a shared rulebook |
+| `rulebookSharingImpact(name, sharing, teams)` | Read-only preview of active importers (`live`, `testing`, `draft`) that would lose access under the proposed sharing setting |
+| `rulebookTest(input)` | Backtest unsynced compiled JS (plus local import `overrides`) on recorded threads selected by contract, refs, step, tag, status and date range (`since`/`until` as RFC 3339 strings); includes `deprecatedImports` and `warnings` |
 | `rulebookResults(name, version, days)` | What one version caught on real threads over the last `days` (default 30, up to 365): threads checked, split into broke a rule, finished clean and still running, plus how many ended failed; rules broken most; the 20 latest violations with thread IDs. Without `version`: the live version, otherwise the latest |
 | `rulebookPaths(selectors, thresholds)` | Map the paths a set of finished threads took (same selectors as `rulebookTest`) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
 | `rulebookDraft(input)` | Draft a rulebook (TypeScript `source` and CommonJS `compiled`) from the paths that are right, after every unsure path is decided in `decisions` (`[{pathId, decision}]`), and backtest it on the same threads. Save it with `/sync` and `origin: "generated"` |
@@ -179,18 +210,24 @@ permission: `contract.read.*` for reads, `contract.update.*` for writes.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /v1/rulebooks/sync` | Compile-check and upload TS `source` + compiled JS as a `draft` by default (`publish: true` goes `live`), with optimistic `baseVersion` conflict detection (`409`) |
+| `POST /v1/rulebooks/sync` | Compile-check and upload TS `source` + compiled JS as a `draft` by default (`publish: true` goes `live`), with optimistic `baseVersion` conflict detection (`409`) and `deprecatedImports` warnings |
 | `POST /v1/rulebooks/:name/versions/:version/status` | Transition version status (`draft` → `testing` → `live` → `archived`). Publishing marks the previous live version `replaced`, which can go live again to roll back; the live version can't be archived |
-| `DELETE /v1/contracts/:id` | Delete a rulebook |
-| `DELETE /v1/contracts/:id/versions/:version` | Delete one version |
+| `PUT /v1/rulebooks/:name/sharing` | Update rulebook sharing (`private`, `teams` with team slugs/IDs, or admin-only `engine`) |
+| `PUT /v1/rulebooks/:name/deprecation` | Mark a rulebook deprecated with a required `message` and optional `date` (`YYYY-MM-DD`) |
+| `DELETE /v1/rulebooks/:name/deprecation` | Remove a rulebook's deprecation notice |
+| `DELETE /v1/contracts/:id` | Delete a rulebook (returns `409 rulebook_has_importers` if active importers exist) |
+| `DELETE /v1/contracts/:id/versions/:version` | Delete one version (returns `409 rulebook_has_importers` if pinned by an active importer or live while an active importer follows live) |
 
 The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-process
 (no Node.js required) and provides:
 - `threadify rule setup` — downloads `.threadify/rules.d.ts` and starter `.threadify/tsconfig.json`
 - `threadify rule pull [name] [--version N]` — downloads `.rulebook.ts` files and updates `.threadify/rulebooks.lock.json`
 - `threadify rule diff [file | name@v1 name@v2] [--against N]` — git-style unified diff plus rule/import summary
-- `threadify rule test <file> [selectors...] [--fail-on new-violations>0]` — backtests unsynced code (auto-detecting local sibling import overrides)
-- `threadify rule sync [file | folder] [--publish] [--y] [--force]` — syncs as draft by default, warns on shared reach before publish; a folder (default `threadify/rulebooks`) previews every changed rulebook and its new version, then asks onceing, catches remote conflicts
+- `threadify rule test <file> [selectors...] [--fail-on new-violations>0] [--fail-on deprecated-imports]` — backtests unsynced code (auto-detecting local sibling import overrides) and warns on deprecated imports
+- `threadify rule sync [file | folder] [--publish] [--y] [--force] [--fail-on deprecated-imports]` — syncs as draft by default, warns on shared reach and deprecated imports; a folder (default `threadify/rulebooks`) previews every changed rulebook and its new version, then asks once, catching remote conflicts
+- `threadify rule share <name> --private | --teams <slug,...> | --engine [--yes]` — updates sharing visibility (previews affected active importers before narrowing/unsharing)
+- `threadify rule deprecate <name> --message "..." [--date YYYY-MM-DD] | --clear` — marks or clears deprecation on a rulebook
+- `threadify rule delete <name> [--version N] [--yes]` — deletes a rulebook or version and lists blocking active importers on `409`
 
 ## Not done yet
 
@@ -211,4 +248,12 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
 - `internal/service/code_rulebooks_test.go`: version resolution and caching,
   step history and retries, `before` and thread-end decisions, verdict
   mapping, the open step-state call, and uploads.
+- `internal/service/rulebook_sharing_test.go`: sharing matrix, admin no-bypass,
+  transitive edges, unsharing and cache invalidation, running-thread completion,
+  shared reads vs writes, delete guards, ingestion refusal, deprecation, and
+  workflow trigger skipping on importer threads.
+- `internal/handlers/rulebooks_test.go` and
+  `internal/repository/postgres/rulebook_sharing_pg_test.go`: REST/GraphQL
+  sharing & deprecation endpoints, `RulebookReadClause` vs `ContractClause`,
+  and PostgreSQL transactional delete guards.
 - `internal/config/rules_test.go`: the engine setting.

@@ -35,6 +35,7 @@ test('deep links preserve thread, contract version and decoded entity identifier
     ['/u/connectors?tab=browser', '/u/connectors', {}],
     ['/u/connectors?tab=providers', '/u/connectors', {}],
     ['/u/connectors?tab=webhooks', '/u/connectors', {}],
+    ['/u/connectors/webhooks?team=payments', '/u/connectors/webhooks', {}],
     ['/u/connectors/providers/fused', '/u/connectors/providers/:provider', {provider: 'fused'}],
     ['/u/profiles/E2E%20Customers/customer_123?tab=delivery-health', '/u/profiles/:type/:refKey', {type: 'E2E Customers', refKey: 'customer_123'}],
     ['/u/settings?tab=engine', '/u/settings', {}],

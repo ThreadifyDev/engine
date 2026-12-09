@@ -198,7 +198,7 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		SELECT
 			COALESCE(t.last_hash, ''),
 			t.hash_event_count,
-			COALESCE(t.status, 'active'),
+			COALESCE(t.status, ` + domain.SQLThreadStatusActive + `),
 			t.integrity_seal,
 			(ta.id IS NOT NULL) AS has_activity,
 			COALESCE(ta.hash, '') AS hash,

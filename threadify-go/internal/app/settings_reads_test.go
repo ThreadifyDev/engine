@@ -13,15 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
-	"github.com/threadify/engine/internal/config"
-	"github.com/threadify/engine/internal/domain"
-	"github.com/threadify/engine/internal/middleware"
 	sharedauth "threadify-go/shared/auth"
 	mgmtdomain "threadify-go/shared/management/domain"
 	mgmtdto "threadify-go/shared/management/dto"
 	mh "threadify-go/shared/management/handlers"
 	ms "threadify-go/shared/management/service"
 	"threadify-go/shared/rbac"
+
+	"github.com/threadify/engine/internal/config"
+	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/middleware"
 )
 
 type stubDualAuth struct {
@@ -170,22 +171,20 @@ func TestSettingsReadsOAuthDeniedAndPermissions(t *testing.T) {
 		ctx = context.WithValue(ctx, sharedauth.CtxRoles, []string{"admin"})
 
 		for name, call := range map[string]func() (any, error){
-			"engineSettings":         func() (any, error) { return reads.EngineSettings(ctx) },
-			"aiSettings":             func() (any, error) { return reads.AISettings(ctx) },
-			"ingestionRules":         func() (any, error) { return reads.IngestionRules(ctx) },
-			"browserActionMappings":  func() (any, error) { return reads.BrowserActionMappings(ctx) },
-			"observedBrowserActions": func() (any, error) { return reads.ObservedBrowserActions(ctx) },
-			"engineUsers":            func() (any, error) { return reads.EngineUsers(ctx) },
-			"userProfile":            func() (any, error) { return reads.UserProfile(ctx, false) },
-			"serviceAccounts":        func() (any, error) { return reads.ServiceAccounts(ctx) },
-			"roles":                  func() (any, error) { return reads.Roles(ctx, "app_level") },
-			"apiKeys":                func() (any, error) { return reads.APIKeys(ctx) },
-			"codeSamples":            func() (any, error) { return reads.CodeSamples(ctx, "") },
-			"billingPlan":            func() (any, error) { return reads.BillingPlan(ctx) },
-			"entityProfileView":      func() (any, error) { return reads.EntityProfileView(ctx, "id") },
-			"entityProfileTypes":     func() (any, error) { return reads.EntityProfileTypes(ctx) },
-			"metricsTemplates":       func() (any, error) { return reads.MetricsTemplates(ctx) },
-			"agentStatus":            func() (any, error) { return reads.AgentStatus(ctx) },
+			"engineSettings":     func() (any, error) { return reads.EngineSettings(ctx) },
+			"aiSettings":         func() (any, error) { return reads.AISettings(ctx) },
+			"otelOperations":     func() (any, error) { return reads.OTelOperations(ctx, "") },
+			"engineUsers":        func() (any, error) { return reads.EngineUsers(ctx) },
+			"userProfile":        func() (any, error) { return reads.UserProfile(ctx, false) },
+			"serviceAccounts":    func() (any, error) { return reads.ServiceAccounts(ctx) },
+			"roles":              func() (any, error) { return reads.Roles(ctx, "app_level") },
+			"apiKeys":            func() (any, error) { return reads.APIKeys(ctx) },
+			"codeSamples":        func() (any, error) { return reads.CodeSamples(ctx, "") },
+			"billingPlan":        func() (any, error) { return reads.BillingPlan(ctx) },
+			"entityProfileView":  func() (any, error) { return reads.EntityProfileView(ctx, "id") },
+			"entityProfileTypes": func() (any, error) { return reads.EntityProfileTypes(ctx) },
+			"metricsTemplates":   func() (any, error) { return reads.MetricsTemplates(ctx) },
+			"agentStatus":        func() (any, error) { return reads.AgentStatus(ctx) },
 		} {
 			t.Run(name, func(t *testing.T) {
 				_, err := call()

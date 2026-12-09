@@ -2,28 +2,20 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"strings"
 
-	shderrors "threadify-go/shared/errors"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"threadify-go/shared/ingestion"
-
-	"go.uber.org/zap"
 )
 
 type otelIngestionPolicyKey struct{}
 
-type cachedIngestionMatcherLoader interface {
-	LoadMatcher(ctx context.Context, company string) (*ingestion.Matcher, error)
-}
-
-// OTelIngestionPolicy is request-scoped. Settings apply only to general threads;
-// contract inputs are governed by the thread's contract version instead.
+// OTelIngestionPolicy is request-scoped and tracks per-request dropped spans
+// for the X-Threadify-Filtered-Spans response header.
 type OTelIngestionPolicy struct {
-	store     ingestion.Store
-	matcher   *ingestion.Matcher
-	evaluated int
-	Dropped   int
+	store   ingestion.Store
+	Dropped int
 }
 
 func WithOTelIngestionRules(ctx context.Context, store ingestion.Store) (context.Context, *OTelIngestionPolicy) {
@@ -31,101 +23,86 @@ func WithOTelIngestionRules(ctx context.Context, store ingestion.Store) (context
 	return context.WithValue(ctx, otelIngestionPolicyKey{}, policy), policy
 }
 
-func (s *OTelTraceService) filterGeneralTraceWithBatch(
-	ctx context.Context,
-	owner, company, traceID, threadKey string,
-	descriptor otelSpanEnvelope,
-	spans []otelSpanEnvelope,
-	policy *OTelIngestionPolicy,
-	bs *otelFlushBatchState,
-) ([]otelSpanEnvelope, error) {
-	if policy == nil {
-		policy, _ = ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
+func otelPolicyFromContext(ctx context.Context) *OTelIngestionPolicy {
+	if ctx == nil {
+		return nil
 	}
-	if policy == nil || policy.store == nil {
-		return spans, nil
-	}
-	attrs := descriptor.resourceAttrs
-	if attributeString(attrs, "threadify.contract") != "" {
-		return spans, nil
-	}
-
-	// Inspect the existing binding without creating a thread. This covers explicit
-	// IDs, later batches without directives, workflow references, and cache expiry.
-	teamID, isDefault, err := s.callerTeam(ctx, owner)
-	if err != nil {
-		return nil, err
-	}
-	scopedTraceKey := scopedCorrelationKey(teamID, isDefault, traceID)
-	id := attributeString(attrs, "threadify.thread_id")
-	if id == "" {
-		var err error
-		id, _, err = s.batchGetTraceCorrelation(ctx, company, scopedTraceKey, bs)
-		if err != nil {
-			return nil, err
-		}
-		if id == "" {
-			correlationID := traceID
-			if threadKey != "" {
-				correlationID = threadKeyCorrelationID(threadKey)
-			}
-			id = correlatedThreadID(company, teamID, isDefault, correlationID)
-		}
-	}
-	thread, err := s.batchLookupThread(ctx, id, owner, company, bs)
-	if err != nil && !errors.Is(err, shderrors.ErrThreadNotFound) {
-		return nil, err
-	}
-	if thread != nil && thread.ContractName != "" {
-		return spans, nil
-	}
-
-	if policy.matcher == nil {
-		if bs != nil {
-			if m, ok := bs.matchers[company]; ok {
-				policy.matcher = m
-			}
-		}
-		if policy.matcher == nil {
-			if loader, ok := policy.store.(cachedIngestionMatcherLoader); ok {
-				m, err := loader.LoadMatcher(ctx, company)
-				if err != nil {
-					return nil, fmt.Errorf("trace ingestion rules unavailable: %w", err)
-				}
-				policy.matcher = m
-			} else {
-				settings, err := policy.store.Load(ctx, company)
-				if err != nil {
-					return nil, fmt.Errorf("trace ingestion rules unavailable: %w", err)
-				}
-				policy.matcher, err = ingestion.Compile(settings)
-				if err != nil {
-					return nil, fmt.Errorf("invalid trace ingestion rules: %w", err)
-				}
-			}
-			if bs != nil && policy.matcher != nil {
-				bs.matchers[company] = policy.matcher
-			}
-		}
-	}
-	kept := make([]otelSpanEnvelope, 0, len(spans))
-	for _, span := range spans {
-		policy.evaluated++
-		if policy.matcher.Evaluate(span.span.GetName()).Drop {
-			policy.Dropped++
-		} else {
-			kept = append(kept, span)
-		}
-	}
-	return kept, nil
+	policy, _ := ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
+	return policy
 }
 
-func (s *OTelTraceService) recordFilterCounts(ctx context.Context, company string) {
-	policy, _ := ctx.Value(otelIngestionPolicyKey{}).(*OTelIngestionPolicy)
-	if policy == nil || policy.store == nil || policy.evaluated == 0 {
-		return
+func (s *OTelTraceService) loadTeamPolicyWithBatch(
+	ctx context.Context,
+	store ingestion.Store,
+	companyID, teamID string,
+	bs *otelFlushBatchState,
+) (*ingestion.CompiledTeamPolicy, error) {
+	if store == nil {
+		return nil, nil
 	}
-	if err := policy.store.Record(ctx, company, policy.evaluated, policy.Dropped); err != nil {
-		s.logger.Warn("record OTLP filter counts", zap.Error(err))
+	key := [2]string{companyID, teamID}
+	if bs != nil {
+		if cached, ok := bs.policies[key]; ok {
+			return cached, nil
+		}
 	}
+	policy, err := store.LoadPolicy(ctx, companyID, teamID)
+	if err != nil {
+		return nil, fmt.Errorf("otel team operations unavailable: %w", err)
+	}
+	if bs != nil && policy != nil {
+		bs.policies[key] = policy
+	}
+	return policy, nil
+}
+
+// isMarkedOTelSpan reports whether a span was marked in code: it carries a
+// span-level threadify.step_name or threadify.thread_key (what the SDKs' mark()
+// helper sets), or another span-level routing directive set on purpose
+// (threadify.thread_id / threadify.thread_token to join a known thread,
+// threadify.contract to start a contracted one). Resource-level threadify.*
+// attributes apply to every span of a service and never mark a span.
+func isMarkedOTelSpan(spanAttrs map[string]*commonpb.AnyValue) bool {
+	for _, key := range []string{"threadify.step_name", "threadify.thread_key", "threadify.thread_id", "threadify.thread_token", "threadify.contract"} {
+		if strings.TrimSpace(attributeString(spanAttrs, key)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// otelSpanOperation extracts service, ID-normalised operation name, default step name,
+// marked status, and attribute NAMES (never values) for tallying and row lookup.
+// attrs are the span's merged resource and span attributes.
+func otelSpanOperation(envelope otelSpanEnvelope, attrs map[string]*commonpb.AnyValue) (serviceName, operation, defaultStep string, marked bool, attrNames []string) {
+	serviceName = otelServiceName(attrs, envelope.scope)
+	httpRoute := attributeString(attrs, "http.route")
+	httpMethod := attributeString(attrs, "http.request.method")
+	if httpMethod == "" {
+		httpMethod = attributeString(attrs, "http.method")
+	}
+	operation = ingestion.OperationName(envelope.span.GetName(), httpRoute, httpMethod)
+	spanAttrs := keyValueMap(envelope.span.GetAttributes())
+	marked = isMarkedOTelSpan(spanAttrs)
+
+	// The step a ticked row records when it isn't renamed: the step name set in
+	// code, otherwise the normalised operation shown in the list (never the raw
+	// span name, which can carry IDs).
+	defaultStep = strings.TrimSpace(attributeString(spanAttrs, "threadify.step_name"))
+	if defaultStep == "" {
+		defaultStep = operation
+	}
+
+	// Collect attribute NAMES only (never values) for key-attribute dropdown suggestions.
+	attrNames = make([]string, 0, len(attrs))
+	for k := range attrs {
+		if k == "" || strings.HasPrefix(k, "threadify.") || strings.HasPrefix(k, "otel.") {
+			continue
+		}
+		if len(k) > ingestion.MaxAttrNameBytes {
+			continue
+		}
+		attrNames = append(attrNames, k)
+	}
+	return serviceName, operation, defaultStep, marked, attrNames
 }

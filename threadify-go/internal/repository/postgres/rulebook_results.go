@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/threadify/engine/internal/domain"
 )
 
 // RulebookResultCounts splits the threads one rulebook version checked into
@@ -98,9 +100,9 @@ func (r *BacktestRepository) VersionResults(ctx context.Context, companyID, name
 		counts AS (
 			SELECT count(*) AS total,
 			       count(*) FILTER (WHERE f.thread_id IS NOT NULL) AS violated,
-			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') <> 'active') AS clean,
-			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, 'active') = 'active') AS running,
-			       count(*) FILTER (WHERE c.status = 'failed') AS failed
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, `+domain.SQLThreadStatusActive+`) IN (`+domain.SQLThreadStatusTerminalList+`)) AS clean,
+			       count(*) FILTER (WHERE f.thread_id IS NULL AND COALESCE(c.status, `+domain.SQLThreadStatusActive+`) NOT IN (`+domain.SQLThreadStatusTerminalList+`)) AS running,
+			       count(*) FILTER (WHERE c.status = `+domain.SQLThreadStatusFailed+`) AS failed
 			  FROM checked c
 			  LEFT JOIN flagged f ON f.thread_id = c.id
 		),

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/threadify/engine/internal/domain"
 
 	"go.uber.org/zap"
 )
@@ -112,12 +113,12 @@ func partitionThreadEvents(events []StreamEvent) (insert, completion, ref []Stre
 			for key, value := range e.Data {
 				initial.Data[key] = value
 			}
-			initial.Data["status"] = "active"
+			initial.Data["status"] = domain.ThreadStatusActive.String()
 			otelInitial[e.Data["threadId"]] = initial
 			completion = append(completion, e)
 		case e.Data["action"] == "ref_added":
 			ref = append(ref, e)
-		case isTerminalStatus(e.Data["status"]):
+		case domain.ThreadStatus(e.Data["status"]).IsTerminal():
 			completion = append(completion, e)
 		default:
 			insert = append(insert, e)
@@ -130,15 +131,6 @@ func partitionThreadEvents(events []StreamEvent) (insert, completion, ref []Stre
 		insert = append(insert, event)
 	}
 	return
-}
-
-func isTerminalStatus(status string) bool {
-	switch status {
-	case "completed", "cancelled", "closed", "failed":
-		return true
-	default:
-		return false
-	}
 }
 
 func (w *PostgresWriter) WriteThreadMetadata(ctx context.Context, events []StreamEvent) ([]string, error) {
@@ -226,7 +218,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			ts = e.Data["startedAt"]
 		}
 		var terminalArchivedAt interface{}
-		if isTerminalStatus(e.Data["status"]) {
+		if domain.ThreadStatus(e.Data["status"]).IsTerminal() {
 			terminalArchivedAt = time.Now().UTC()
 		}
 
@@ -317,18 +309,18 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			contract_version = EXCLUDED.contract_version,
 			owner_id = COALESCE(EXCLUDED.owner_id, threads.owner_id),
 			error = EXCLUDED.error,
-			status = CASE WHEN threads.status IN ('completed', 'cancelled', 'closed', 'failed') THEN threads.status ELSE EXCLUDED.status END,
+			status = CASE WHEN threads.status IN (` + domain.SQLThreadStatusTerminalList + `) THEN threads.status ELSE EXCLUDED.status END,
 			updated_at = COALESCE(EXCLUDED.updated_at, NOW()),
 			label = EXCLUDED.label,
-			terminal_archived_at = CASE WHEN EXCLUDED.status IN ('completed','cancelled','closed','failed')
-				AND threads.status NOT IN ('completed','cancelled','closed','failed') THEN NOW() ELSE threads.terminal_archived_at END
+			terminal_archived_at = CASE WHEN EXCLUDED.status IN (` + domain.SQLThreadStatusTerminalList + `)
+				AND threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `) THEN NOW() ELSE threads.terminal_archived_at END
 		WHERE threads.company_id IS DISTINCT FROM EXCLUDED.company_id
 		   OR threads.contract_id IS DISTINCT FROM EXCLUDED.contract_id
 		   OR threads.contract_name IS DISTINCT FROM EXCLUDED.contract_name
 		   OR threads.contract_version IS DISTINCT FROM EXCLUDED.contract_version
 		   OR (threads.owner_id IS NULL AND EXCLUDED.owner_id IS NOT NULL)
 		   OR threads.error IS DISTINCT FROM EXCLUDED.error
-		   OR (threads.status NOT IN ('completed', 'cancelled', 'closed', 'failed') AND threads.status IS DISTINCT FROM EXCLUDED.status)
+		   OR (threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `) AND threads.status IS DISTINCT FROM EXCLUDED.status)
 		   OR threads.label IS DISTINCT FROM EXCLUDED.label`
 
 	childrenQuery := `
@@ -478,14 +470,14 @@ func (w *PostgresWriter) batchUpdateThreadStatus(ctx context.Context, events []S
 
 	query := `UPDATE threads SET
 		status       = v.status,
-		completed_at = CASE WHEN v.status = 'completed' THEN COALESCE(threads.completed_at, v.completed_at::timestamptz) ELSE threads.completed_at END,
-		closed_at    = CASE WHEN v.status IN ('cancelled', 'closed', 'failed') THEN COALESCE(threads.closed_at, v.completed_at::timestamptz) ELSE threads.closed_at END,
+		completed_at = CASE WHEN v.status = ` + domain.SQLThreadStatusCompleted + ` THEN COALESCE(threads.completed_at, v.completed_at::timestamptz) ELSE threads.completed_at END,
+		closed_at    = CASE WHEN v.status IN (` + domain.SQLThreadStatusClosedAtList + `) THEN COALESCE(threads.closed_at, v.completed_at::timestamptz) ELSE threads.closed_at END,
 		updated_at   = v.completed_at::timestamptz,
 		terminal_archived_at = NOW(),
 		company_id   = COALESCE(v.company_id, threads.company_id)
 	FROM (VALUES ` + rb.placeholders() + `) AS v(thread_id, status, completed_at, company_id)
 	WHERE threads.id::text = v.thread_id
-	  AND threads.status NOT IN ('completed', 'cancelled', 'closed', 'failed')`
+	  AND threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `)`
 
 	if err := w.batchExec(ctx, "batch update thread status", query, rb.Values); err != nil {
 		return err

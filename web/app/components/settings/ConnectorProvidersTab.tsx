@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { ArrowRight, CheckCircle2, Layers, Plug } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Layers, Plug, Webhook } from 'lucide-react';
 import { api, type FusedConnectionStatus } from '~/lib/api';
 import { useTeams } from '~/hooks/useTeams';
 
@@ -140,17 +140,29 @@ export function ConnectorProvidersView({
   );
 }
 
-export function ConnectorProvidersTab() {
+// ConnectorProvidersTab combines external provider integrations with the inbound webhook handlers they deliver to Threadify.
+export function ConnectorProvidersTab({
+  showProviders = true,
+  showWebhooks = true,
+}: {
+  showProviders?: boolean;
+  showWebhooks?: boolean;
+} = {}) {
   const { activeTeams } = useTeams();
   const defaultSlug = activeTeams.find(t => t.isDefault)?.slug ?? activeTeams[0]?.slug ?? '';
 
   const [selectedTeam, setSelectedTeam] = useState<string>('');
   const [fusedStatus, setFusedStatus] = useState<FusedConnectionStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(showProviders);
 
   const effectiveTeam = selectedTeam || defaultSlug;
 
   useEffect(() => {
+    // Skip provider status requests when the actor can only inspect webhook handlers.
+    if (!showProviders) {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     api
@@ -167,15 +179,34 @@ export function ConnectorProvidersTab() {
     return () => {
       active = false;
     };
-  }, [effectiveTeam]);
+  }, [effectiveTeam, showProviders]);
 
   return (
-    <ConnectorProvidersView
-      fusedStatus={fusedStatus}
-      fusedLoading={loading}
-      teams={activeTeams}
-      selectedTeam={effectiveTeam}
-      onSelectTeam={setSelectedTeam}
-    />
+    <div className="space-y-8">
+      {showProviders && (
+        <ConnectorProvidersView
+          fusedStatus={fusedStatus}
+          fusedLoading={loading}
+          teams={activeTeams}
+          selectedTeam={effectiveTeam}
+          onSelectTeam={setSelectedTeam}
+        />
+      )}
+      {showWebhooks && (
+        <Link
+          to={`/u/connectors/webhooks${effectiveTeam ? `?team=${encodeURIComponent(effectiveTeam)}` : ''}`}
+          className="group flex items-center gap-3 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-cream text-ink">
+            <Webhook size={18} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-extrabold text-ink">Inbound webhooks</span>
+            <span className="mt-0.5 block text-xs text-stone-500">How connected providers reach Threadify and route events onto threads.</span>
+          </span>
+          <ArrowRight size={16} className="shrink-0 text-ink transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        </Link>
+      )}
+    </div>
   );
 }

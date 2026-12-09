@@ -52,7 +52,7 @@ type ThreadRepository interface {
 	GetStepStatus(ctx context.Context, query StepStatusQuery, opts ...ThreadReadOptions) (string, error)
 	GetCompletedSteps(ctx context.Context, threadID string, opts ...ThreadReadOptions) ([]string, error)
 
-	UpdateThreadStatus(ctx context.Context, threadID string, status string, timestamp time.Time) error
+	UpdateThreadStatus(ctx context.Context, threadID string, status ThreadStatus, timestamp time.Time) error
 }
 
 type AccessRepository interface {
@@ -97,7 +97,7 @@ type ActivityEventRepository interface {
 
 type ActivityArchiveRepository interface {
 	ArchiveValidationResults(ctx context.Context, threadID string, stepID string, stepName string, idempotencyKey string, notifications []ValidationNotification, finalStatus string, hasCriticalViolation bool) error
-	ArchiveThreadMetadata(ctx context.Context, thread *Thread, status string) error
+	ArchiveThreadMetadata(ctx context.Context, thread *Thread, status ThreadStatus) error
 	ArchiveStepState(ctx context.Context, stepState *StepStateSnapshot) error
 	GetActivityLog(ctx context.Context, threadID string) ([]map[string]interface{}, error)
 }

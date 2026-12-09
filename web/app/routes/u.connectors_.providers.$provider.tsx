@@ -68,7 +68,7 @@ export default function ConnectorProviderDetails() {
         <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600 space-y-2">
           <p className="font-bold text-ink">Nango integration is coming soon.</p>
           <p className="text-xs text-stone-500">
-            Once enabled, you&apos;ll configure your Nango Secret Key here, invoke Nango actions in workflows, and manage inbound handlers in the Webhooks tab.
+            Once enabled, you&apos;ll configure your Nango Secret Key here, invoke Nango actions in workflows, and manage inbound handlers on the Inbound webhooks page.
           </p>
         </div>
       ) : (

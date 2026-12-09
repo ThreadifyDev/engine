@@ -327,7 +327,7 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 			)
 			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), NOW(), NOW()
 			FROM t, pv
-			WHERE t.status = 'active'
+			WHERE COALESCE(t.status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
 				AND NOT EXISTS (SELECT 1 FROM eg)
 				AND NOT pv.has_pend
 				AND NOT EXISTS (SELECT 1 FROM ag)

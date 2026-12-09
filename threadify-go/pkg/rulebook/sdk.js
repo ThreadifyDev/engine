@@ -43,13 +43,128 @@
   // Events a rule can run on. They're the SDK's thread.completed / thread.cancelled
   // with a "$", so they can't be mistaken for step names: names starting with "$"
   // in `on` are always events, never steps.
-  var THREAD_EVENTS = ["$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
+  var THREAD_EVENTS = ["$thread.started", "$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
   // Hosted workflow outcomes: a run triggered by ctx.triggerWorkflow(...) on this
   // thread finished for good (completed, or failed after its last retry).
   var WORKFLOW_EVENTS = ["$workflow.completed", "$workflow.failed", "$workflow.*"];
   var ON_EVENTS = THREAD_EVENTS.concat(WORKFLOW_EVENTS);
   var CLOSE_STATUSES = ["closed", "completed", "cancelled"];
   var MAX_TRIGGERS_PER_RULE = 16;
+
+  // Built-in enums for rulebook step-scope configuration. Prefixed with "$threadify."
+  // so they can never collide with user step names.
+  var STEP_ALLOW_ALL = "$threadify.all";
+  var STEP_ALLOW_DECLARED = "$threadify.declared";
+  var STEP_ALLOW_LIST = "$threadify.list";
+  var UNKNOWN_STEP_DENY = "$threadify.deny";
+  var UNKNOWN_STEP_IGNORE = "$threadify.ignore";
+  var NEXT_STEP_GUIDED = "$threadify.guided";
+  var NEXT_STEP_STRICT = "$threadify.strict";
+
+  var threadify = Object.freeze({
+    ALL: STEP_ALLOW_ALL,
+    DECLARED: STEP_ALLOW_DECLARED,
+    DENY: UNKNOWN_STEP_DENY,
+    IGNORE: UNKNOWN_STEP_IGNORE,
+    GUIDED: NEXT_STEP_GUIDED,
+    STRICT: NEXT_STEP_STRICT
+  });
+
+  // Non-backtracking glob matcher supporting '*' (zero or more chars) and '?' (one char).
+  function matchGlob(pattern, value) {
+    if (pattern === value) return true;
+    if (pattern === "*") return true;
+    var pi = 0, vi = 0, starIdx = -1, matchIdx = 0;
+    var plen = pattern.length, vlen = value.length;
+    while (vi < vlen) {
+      if (pi < plen && (pattern.charAt(pi) === "?" || pattern.charAt(pi) === value.charAt(vi))) {
+        pi++;
+        vi++;
+      } else if (pi < plen && pattern.charAt(pi) === "*") {
+        starIdx = pi;
+        matchIdx = vi;
+        pi++;
+      } else if (starIdx !== -1) {
+        pi = starIdx + 1;
+        matchIdx++;
+        vi = matchIdx;
+      } else {
+        return false;
+      }
+    }
+    while (pi < plen && pattern.charAt(pi) === "*") pi++;
+    return pi === plen;
+  }
+
+  function matchAnyPattern(patterns, value) {
+    for (var i = 0; i < patterns.length; i++) {
+      if (matchGlob(patterns[i], value)) return true;
+    }
+    return false;
+  }
+
+  function parseStepPatterns(raw, field, bookName) {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) {
+      throw new TypeError('Rulebook "' + bookName + '": ' + field + " must be an array of step names or glob patterns");
+    }
+    var seen = {};
+    var out = [];
+    raw.forEach(function (item) {
+      if (typeof item !== "string" || !item.trim()) {
+        throw new TypeError('Rulebook "' + bookName + '": ' + field + " entries must be non-empty strings");
+      }
+      var trimmed = item.trim();
+      if (trimmed.charAt(0) === "$") {
+        throw new TypeError('Rulebook "' + bookName + '": ' + field + ' cannot contain event or internal names ("' + trimmed + '")');
+      }
+      if (!seen[trimmed]) {
+        seen[trimmed] = true;
+        out.push(trimmed);
+      }
+    });
+    return out;
+  }
+
+  function parseStepsScope(raw, bookName) {
+    if (raw === undefined || raw === null) return null;
+    if (!isPlainObject(raw)) {
+      throw new TypeError('Rulebook "' + bookName + '": steps must be an object ({ allow?, ignore?, onUnknown? })');
+    }
+    var allowMode = STEP_ALLOW_ALL;
+    var allow = [];
+    if (raw.allow !== undefined && raw.allow !== null) {
+      if (raw.allow === STEP_ALLOW_ALL) {
+        allowMode = STEP_ALLOW_ALL;
+      } else if (raw.allow === STEP_ALLOW_DECLARED) {
+        allowMode = STEP_ALLOW_DECLARED;
+      } else if (Array.isArray(raw.allow)) {
+        allowMode = STEP_ALLOW_LIST;
+        allow = parseStepPatterns(raw.allow, "steps.allow", bookName);
+      } else {
+        throw new TypeError(
+          'Rulebook "' + bookName + '": steps.allow must be threadify.ALL, threadify.DECLARED, or an array of step patterns'
+        );
+      }
+    }
+    var ignore = parseStepPatterns(raw.ignore, "steps.ignore", bookName);
+    var onUnknown = allowMode === STEP_ALLOW_ALL ? UNKNOWN_STEP_IGNORE : UNKNOWN_STEP_DENY;
+    if (raw.onUnknown !== undefined && raw.onUnknown !== null) {
+      if (raw.onUnknown !== UNKNOWN_STEP_DENY && raw.onUnknown !== UNKNOWN_STEP_IGNORE) {
+        throw new TypeError(
+          'Rulebook "' + bookName + '": steps.onUnknown must be threadify.DENY or threadify.IGNORE'
+        );
+      }
+      onUnknown = raw.onUnknown;
+    }
+    var scope = {
+      allowMode: allowMode,
+      onUnknown: onUnknown
+    };
+    if (allow.length > 0) scope.allow = Object.freeze(allow);
+    if (ignore.length > 0) scope.ignore = Object.freeze(ignore);
+    return Object.freeze(scope);
+  }
 
   function isPlainObject(v) {
     if (!v || typeof v !== "object" || Array.isArray(v)) return false;
@@ -248,8 +363,9 @@
       maxDuration = md.wait;
       maxDurationMs = md.waitMs;
     }
-    if (rules.length === 0 && imports.length === 0 && !maxDuration) {
-      throw new TypeError('Rulebook "' + name + '" needs at least one rule, import, or maxDuration');
+    var stepsScope = parseStepsScope(options && options.steps, name);
+    if (rules.length === 0 && imports.length === 0 && !maxDuration && !stepsScope) {
+      throw new TypeError('Rulebook "' + name + '" needs at least one rule, import, maxDuration, or steps scope');
     }
     var seen = {};
     rules.forEach(function (rule) {
@@ -262,11 +378,14 @@
       book.maxDuration = maxDuration;
       book.maxDurationMs = maxDurationMs;
     }
+    if (stepsScope) {
+      book.steps = stepsScope;
+    }
     Object.defineProperty(book, MARK, { value: true });
     return Object.freeze(book);
   }
 
-  var sdk = Object.freeze({ rulebook: rulebook, buildRule: buildRule });
+  var sdk = Object.freeze({ rulebook: rulebook, buildRule: buildRule, threadify: threadify });
 
   function requireModule(id) {
     if (id === "@threadify/rules") return sdk;
@@ -283,6 +402,9 @@
 
   function threadView(data) {
     var steps = (data.steps || []).map(deepFreeze);
+    var denials = (data.denials || []).map(deepFreeze);
+    var omittedSteps = deepFreeze(data.omittedSteps || {});
+    var nextSteps = (data.nextSteps || []).map(deepFreeze);
     var refs = deepFreeze(data.refs || {});
     var rawParentId = refs["linkedThread:parent"];
     var parentId = typeof rawParentId === "string" && rawParentId.trim() ? rawParentId.trim() : null;
@@ -334,8 +456,29 @@
       refs: refs,
       tags: deepFreeze(data.tags || []),
       steps: Object.freeze(steps),
+      denials: Object.freeze(denials),
+      omittedSteps: omittedSteps,
+      nextSteps: Object.freeze(nextSteps),
       step: latest,
       stepsNamed: function (name) { return steps.filter(function (s) { return s.name === name; }); },
+      stepsMatching: function (pattern) {
+        if (typeof pattern !== "string" || !pattern) return [];
+        return steps.filter(function (s) { return matchGlob(pattern, s.name); });
+      },
+      denialCount: function (pattern) {
+        var total = 0;
+        var hasPattern = pattern !== undefined && pattern !== null && pattern !== "";
+        if (hasPattern && typeof pattern !== "string") {
+          throw new TypeError("thread.denialCount(stepPattern) expects a string");
+        }
+        for (var i = 0; i < denials.length; i++) {
+          var d = denials[i];
+          if (!hasPattern || matchGlob(pattern, d.step || "")) {
+            total += typeof d.count === "number" && d.count > 0 ? d.count : 1;
+          }
+        }
+        return total;
+      },
       has: function (name) { return latest(name) !== null; },
       succeeded: function (name) { var s = latest(name); return s !== null && s.status === "success"; },
       parent: loadParent,
@@ -366,9 +509,17 @@
   function matches(rule, trigger) {
     if (trigger.kind === "step") {
       // A step whose name starts with "$" can't be targeted: `on` reads that as an event.
-      return trigger.step.charAt(0) !== "$" && rule.on.indexOf(trigger.step) >= 0;
+      if (trigger.step.charAt(0) === "$") return false;
+      for (var i = 0; i < rule.on.length; i++) {
+        var pat = rule.on[i];
+        if (pat.charAt(0) !== "$" && matchGlob(pat, trigger.step)) return true;
+      }
+      return false;
     }
-    if (trigger.kind === "before") return rule.before.indexOf(trigger.step) >= 0;
+    if (trigger.kind === "before") return matchAnyPattern(rule.before, trigger.step);
+    if (trigger.kind === "thread_start") {
+      return rule.on.indexOf("$thread.started") >= 0;
+    }
     if (trigger.kind === "thread_end") {
       return rule.on.indexOf("$thread.*") >= 0 ||
         (trigger.status !== "" && rule.on.indexOf("$thread." + trigger.status) >= 0);
@@ -406,6 +557,9 @@
     if (book.maxDuration) {
       out.maxDuration = book.maxDuration;
       out.maxDurationMs = book.maxDurationMs;
+    }
+    if (book.steps) {
+      out.steps = book.steps;
     }
     return stringify(out);
   }
@@ -455,6 +609,49 @@
         if (!isBefore) throw new Error("deny() only works in a before rule. Use violate() instead.");
         verdict.outcome = "denied";
         verdict.message = message(text);
+      },
+      next: function (stepsArg, options) {
+        if (current.kind === "thread_end") {
+          throw new Error("next() cannot be called in a terminal thread-end rule.");
+        }
+        var rawSteps = Array.isArray(stepsArg) ? stepsArg.slice() : [stepsArg];
+        if (rawSteps.length === 0) {
+          throw new TypeError("next(steps, options?) requires at least one step name or glob pattern");
+        }
+        var seenNext = {};
+        var cleanSteps = [];
+        rawSteps.forEach(function (item) {
+          if (typeof item !== "string" || !item.trim()) {
+            throw new TypeError("next(steps, options?) entries must be non-empty strings");
+          }
+          var trimmed = item.trim();
+          if (trimmed.charAt(0) === "$") {
+            throw new TypeError('next(steps, options?) cannot contain event or internal names ("' + trimmed + '")');
+          }
+          if (!seenNext[trimmed]) {
+            seenNext[trimmed] = true;
+            cleanSteps.push(trimmed);
+          }
+        });
+        var mode = NEXT_STEP_GUIDED;
+        var reason = "";
+        if (options !== undefined && options !== null) {
+          if (!isPlainObject(options)) {
+            throw new TypeError("next() options must be a plain object ({ reason?, mode? })");
+          }
+          if (options.mode !== undefined && options.mode !== null) {
+            if (options.mode !== NEXT_STEP_GUIDED && options.mode !== NEXT_STEP_STRICT) {
+              throw new TypeError("next() options.mode must be threadify.GUIDED or threadify.STRICT");
+            }
+            mode = options.mode;
+          }
+          if (options.reason !== undefined && options.reason !== null) {
+            reason = message(options.reason);
+          }
+        }
+        var exp = { steps: cleanSteps, mode: mode };
+        if (reason) exp.reason = reason;
+        verdict.nextStep = exp;
       },
       closeThread: function (reason, options) {
         if (current.kind !== "step" && current.kind !== "after") {

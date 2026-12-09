@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRightLeft, GitCompare } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, GitCompare, ShieldAlert } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
+import { DeprecateRulebookModal } from '~/components/contracts/RulebookSharingModals';
 import { usePermissions } from '~/components/SessionProvider';
 import { TeamChip } from '~/components/TeamChip';
+import OverflowMenu from '~/components/OverflowMenu';
 import { useTeams } from '~/hooks/useTeams';
 import RulebookVersionView from '~/components/contracts/RulebookVersionView';
 import { comparedWith, displayDate, displayStatus, statusLabel } from '~/components/contracts/rulebook';
@@ -23,8 +25,10 @@ export default function ContractDetail() {
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const canAssignTeam = can('team.assign');
+  const canUpdate = can('contract.update.*');
   const { activeTeams, isLoading: teamsLoading } = useTeams({ includeDeleted: false, enabled: canAssignTeam });
   const [showMoveModal, setShowMoveModal] = useState(false);
+  const [showDeprecateModal, setShowDeprecateModal] = useState(false);
 
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');
@@ -70,6 +74,25 @@ export default function ContractDetail() {
     ]);
   };
 
+  const detailContract = lifecycleInfo?.contract ?? contract;
+  const canManage = Boolean(canUpdate && (canAssignTeam || detailContract?.sharing !== undefined));
+  const isSharedOut = detailContract?.sharing === 'teams' || detailContract?.sharing === 'engine';
+  const isSharedFromOtherTeam = detailContract != null && detailContract.sharing === undefined && !canAssignTeam;
+  const deprecatedImports = detailContract?.deprecatedImports ?? [];
+  const unsharedImports = detailContract?.unsharedImports ?? [];
+
+  const handleSaveDeprecation = async (message: string, date?: string) => {
+    if (!contract?.name) return;
+    await api.setRulebookDeprecation(contract.name, { message, date });
+    await refreshLifecycle();
+  };
+
+  const handleRemoveDeprecation = async () => {
+    if (!contract?.name) return;
+    await api.clearRulebookDeprecation(contract.name);
+    await refreshLifecycle();
+  };
+
   return (
     <AppLayout>
       <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
@@ -96,6 +119,16 @@ export default function ContractDetail() {
                   <div className="flex flex-wrap items-center gap-3">
                     <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{contract?.name || id}</h1>
                     {contract?.team && <TeamChip team={contract.team} />}
+                    {(isSharedOut || isSharedFromOtherTeam) && (
+                      <span className="rounded-md bg-sky-100 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">
+                        {detailContract?.sharing === 'engine' ? 'Shared · Engine' : 'Shared'}
+                      </span>
+                    )}
+                    {detailContract?.deprecation && (
+                      <span className="rounded-md bg-amber-200 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">
+                        Deprecated
+                      </span>
+                    )}
                   </div>
                   {contract?.description && contract.description !== contract.name && <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">{contract.description}</p>}
                 </div>
@@ -119,23 +152,73 @@ export default function ContractDetail() {
                       <GitCompare className="h-4 w-4" aria-hidden="true" /> Compare
                     </Link>
                   )}
+                  {canManage && contract?.name && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDeprecateModal(true)}
+                      className="hidden items-center gap-2 rounded-lg sm:inline-flex border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
+                    >
+                      <ShieldAlert className="h-4 w-4" aria-hidden="true" /> {detailContract?.deprecation ? 'Deprecation' : 'Deprecate'}
+                    </button>
+                  )}
                   {canAssignTeam && contract?.name && (
                     <button
                       type="button"
                       onClick={() => setShowMoveModal(true)}
-                      className="inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
+                      className="hidden items-center gap-2 rounded-lg sm:inline-flex border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
                     >
                       <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Move to team
                     </button>
                   )}
+                  {(canAssignTeam || canManage) && contract?.name && (
+                    <OverflowMenu className="sm:hidden" label="More rulebook actions"
+                      items={[
+                        ...(canManage ? [{ label: detailContract?.deprecation ? 'Edit deprecation' : 'Deprecate', icon: <ShieldAlert className="h-4 w-4" />, onClick: () => setShowDeprecateModal(true) }] : []),
+                        ...(canAssignTeam ? [{ label: 'Move to team', icon: <ArrowRightLeft className="h-4 w-4" />, onClick: () => setShowMoveModal(true) }] : []),
+                      ]} />
+                  )}
                 </div>
               </header>
-              <p className="mb-6 rounded-xl border-2 border-ink bg-white px-4 py-3 text-sm text-stone-600">
-                Rulebook code is read-only here. It&apos;s edited in your repo, and each upload becomes a new version.
+              {detailContract?.deprecation && (
+                <div role="status" className="mb-4 rounded-xl border-2 border-ink bg-amber-100 px-4 py-3 text-sm text-amber-950">
+                  <span className="font-bold">Deprecated:</span> {detailContract.deprecation.message}
+                  {detailContract.deprecation.date && <span className="ml-2 font-mono text-xs font-semibold">({detailContract.deprecation.date})</span>}
+                </div>
+              )}
+              {unsharedImports.length > 0 && (
+                <div role="alert" className="mb-4 rounded-xl border-2 border-ink bg-red-100 px-4 py-3 text-sm text-red-950">
+                  <p className="font-bold">Unshared import — new threads are refused</p>
+                  <ul className="mt-1 list-disc pl-5 text-xs leading-5">
+                    {unsharedImports.map(imp => (
+                      <li key={imp.name}>
+                        <span className="font-mono font-semibold">{imp.name}</span> is no longer shared with this rulebook&apos;s team. Remove the import to publish and start new threads.
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {deprecatedImports.length > 0 && (
+                <div role="status" className="mb-4 rounded-xl border-2 border-ink bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                  <p className="font-bold">Imports a deprecated rulebook</p>
+                  <ul className="mt-1 list-disc pl-5 text-xs leading-5">
+                    {deprecatedImports.map(imp => (
+                      <li key={imp.name}>
+                        <span className="font-mono font-semibold">{imp.name}</span>
+                        {imp.deprecation?.message ? `: ${imp.deprecation.message}` : ''}
+                        {imp.deprecation?.date ? ` (target date: ${imp.deprecation.date})` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <p className="mb-6 hidden rounded-xl border-2 border-ink bg-white px-4 py-3 text-sm text-stone-600 sm:block">
+                {isSharedFromOtherTeam
+                  ? `Shared from ${detailContract?.team?.name ?? 'another team'} (read-only). You can inspect its rules and import it from your team's rulebooks.`
+                  : "Rulebook code is read-only here. It's edited in your repo, and each upload becomes a new version."}
               </p>
               {id && selectedVersion > 0
                 ? <RulebookVersionView id={id} version={selectedVersion}
-                    lifecycle={name ? { name, info: lifecycleInfo, onChanged: refreshLifecycle } : undefined} />
+                    lifecycle={name ? { name, info: lifecycleInfo, onChanged: refreshLifecycle, canManage, onOpenDeprecate: canManage ? () => setShowDeprecateModal(true) : undefined } : undefined} />
                 : <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-500">No versions are available for this rulebook.</p>}
             </>
           )}
@@ -158,6 +241,15 @@ export default function ContractDetail() {
           <>{current} members stop seeing the rulebook.</>,
         ]}
         onConfirm={handleMoveTeam}
+      />
+
+      <DeprecateRulebookModal
+        open={showDeprecateModal && canManage && Boolean(contract?.name)}
+        onClose={() => setShowDeprecateModal(false)}
+        rulebookName={contract?.name ?? ''}
+        existing={detailContract?.deprecation}
+        onSave={handleSaveDeprecation}
+        onRemove={detailContract?.deprecation ? handleRemoveDeprecation : undefined}
       />
     </AppLayout>
   );

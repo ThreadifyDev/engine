@@ -43,7 +43,7 @@ help: ## Show this help
 install: ## Install dependencies
 	go mod download
 	go mod tidy
-	go install github.com/99designs/gqlgen@v0.17.85
+	go install github.com/99designs/gqlgen@v0.17.98
 	go install github.com/golang/mock/mockgen@v1.6.0
 
 generate-graphql: ## Generate GraphQL code from schema

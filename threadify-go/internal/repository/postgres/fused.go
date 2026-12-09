@@ -582,7 +582,7 @@ func (r *FusedRepository) FindActiveThreadByRef(ctx context.Context, companyID, 
 		 WHERE t.company_id = $1
 		   AND tr.ref_key = $2
 		   AND tr.ref_value = $3
-		   AND t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+		   AND COALESCE(t.status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
 		   AND ($4 = '' OR t.contract_name = $4)
 		   AND EXISTS (
 		       SELECT 1 FROM thread_teams tt
@@ -617,7 +617,7 @@ func (r *FusedRepository) FindActiveThreadSummaryByRef(ctx context.Context, comp
 		 WHERE t.company_id = $1
 		   AND tr.ref_key = $2
 		   AND tr.ref_value = $3
-		   AND t.status NOT IN ('completed', 'cancelled', 'closed', 'failed')
+		   AND COALESCE(t.status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
 		   AND EXISTS (
 		       SELECT 1 FROM thread_teams tt
 		        WHERE tt.thread_id = t.id

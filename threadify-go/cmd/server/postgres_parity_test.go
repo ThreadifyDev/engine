@@ -31,7 +31,6 @@ import (
 
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
-	"threadify-go/shared/actionmapping"
 	"threadify-go/shared/ingestion"
 	"threadify-go/shared/testutil/registryfixture"
 )
@@ -611,7 +610,7 @@ module.exports = rulebook("parity_flow", [
 		}
 	})
 
-	// 5. OTLP /v1/traces cross-instance correlation + LiveIngestionRules + LiveBrowserActionMappings CAS.
+	// 5. OTLP /v1/traces cross-instance correlation + LiveIngestionRules.
 	t.Run("OTelTraceCorrelationAndAuxStores", func(t *testing.T) {
 		traceID := []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01}
 		span1 := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01}
@@ -658,6 +657,21 @@ module.exports = rulebook("parity_flow", [
 			}
 		}
 
+		// Nothing is captured until the team ticks it: tick both operations for the
+		// owner key's team (the default team) through the shared Postgres store, so
+		// both Engines load the same policy.
+		var ownerTeamID string
+		if err := pool.QueryRow(ctx, `SELECT id FROM teams WHERE company_id = $1 AND is_default = true`, company).Scan(&ownerTeamID); err != nil {
+			t.Fatalf("load owner team: %v", err)
+		}
+		opsStore := postgres.NewLiveOTelOperations(pool)
+		if _, err := opsStore.SaveConfig(ctx, company, ownerTeamID, "", []ingestion.OperationRule{
+			{Service: "checkout-svc", Operation: "checkout.charge", Ticked: true},
+			{Service: "checkout-svc", Operation: "checkout.root", Ticked: true},
+		}, ingestion.AdvancedPatterns{}); err != nil {
+			t.Fatalf("tick checkout operations: %v", err)
+		}
+
 		// Child span1 on Engine A creates correlated thread (non-root so trace stays open);
 		// root span2 on Engine B correlates to the SAME thread and completes it; duplicate span2 dedupes.
 		postTrace(engineA, span1, span2, "checkout.charge")
@@ -680,44 +694,58 @@ module.exports = rulebook("parity_flow", [
 			t.Fatalf("expected 2 completed spans in otel_span_states, got count=%d err=%v", spanDoneCount, err)
 		}
 
-		// Verify LiveIngestionRules CAS + Record counters (including the 3 live /v1/traces spans evaluated above!).
-		ing := postgres.NewLiveIngestionRules(pool)
-		s0, err := ing.Load(ctx, company)
-		if err != nil || s0.Revision != "" || s0.EvaluatedSpans != 3 {
-			t.Fatalf("initial ingestion load (expected 3 evaluated from live OTLP): %v %+v", err, s0)
+		// Unticked operations are only tallied: an unticked span on another trace
+		// creates no thread, and both operations above were counted.
+		otherTrace := []byte{0x21, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x02}
+		saved := traceID
+		traceID = otherTrace
+		postTrace(engineB, []byte{0x09, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01}, nil, "checkout.health")
+		traceID = saved
+		var untickedThreads int
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM otel_trace_correlations
+			WHERE company_id = $1 AND trace_id = $2`, company, hex.EncodeToString(otherTrace),
+		).Scan(&untickedThreads); err != nil || untickedThreads != 0 {
+			t.Fatalf("unticked operation must not create a thread, got %d err=%v", untickedThreads, err)
 		}
-		s1, err := ing.Save(ctx, company, "", []string{"checkout.*"}, []string{"health.*"})
-		if err != nil || s1.Revision == "" {
-			t.Fatalf("save ingestion rules: %v %+v", err, s1)
+		teamTallies, err := opsStore.LoadTallies(ctx, company, ownerTeamID, 24)
+		if err != nil {
+			t.Fatalf("load owner team tallies: %v", err)
 		}
-		if _, err := ing.Save(ctx, company, "stale-rev", []string{"*"}, []string{}); !errors.Is(err, ingestion.ErrConflict) {
-			t.Fatalf("expected ingestion.ErrConflict on stale revision, got %v", err)
+		seenOps := map[string]bool{}
+		for _, obs := range teamTallies {
+			seenOps[obs.Operation] = true
 		}
-		if err := ing.Record(ctx, company, 10, 3); err != nil {
-			t.Fatalf("record ingestion counters: %v", err)
-		}
-		s2, err := ing.Load(ctx, company)
-		if err != nil || s2.EvaluatedSpans != s0.EvaluatedSpans+10 || s2.DroppedSpans != s0.DroppedSpans+3 {
-			t.Fatalf("reloaded ingestion counters mismatch: %+v err=%v", s2, err)
+		for _, op := range []string{"checkout.charge", "checkout.root", "checkout.health"} {
+			if !seenOps[op] {
+				t.Fatalf("expected %s in team tallies, got %+v", op, teamTallies)
+			}
 		}
 
-		// Verify LiveBrowserActionMappings CAS.
-		am := postgres.NewLiveBrowserActionMappings(pool)
-		m0, err := am.Load(ctx, company)
-		if err != nil || m0.Revision != "" {
-			t.Fatalf("initial action mappings load: %v %+v", err, m0)
+		// Verify LiveOTelOperations per-team CAS + RecordTallies/LoadTallies.
+		ing := postgres.NewLiveOTelOperations(pool)
+		c0, err := ing.LoadConfig(ctx, company, "default")
+		if err != nil || c0.Revision != "" || len(c0.Rows) != 0 {
+			t.Fatalf("initial otel operations config load: %v %+v", err, c0)
 		}
-		m1, err := am.Save(ctx, company, "", []actionmapping.Rule{{
-			Action:   "click #pay-btn",
-			Contract: "parity_flow",
-			Version:  1,
-			Step:     "take_payment",
-		}})
-		if err != nil || m1.Revision == "" {
-			t.Fatalf("save action mappings: %v %+v", err, m1)
+		c1, err := ing.SaveConfig(ctx, company, "default", "", []ingestion.OperationRule{{
+			Service: "checkout", Operation: "POST /orders", Ticked: true, StepName: "order_placed", ThreadKeyAttribute: "order.id",
+		}}, ingestion.AdvancedPatterns{Include: []string{"checkout.*"}, Exclude: []string{"health.*"}})
+		if err != nil || c1.Revision == "" {
+			t.Fatalf("save otel operations config: %v %+v", err, c1)
 		}
-		if _, err := am.Save(ctx, company, "stale-rev", []actionmapping.Rule{}); !errors.Is(err, actionmapping.ErrConflict) {
-			t.Fatalf("expected actionmapping.ErrConflict on stale revision, got %v", err)
+		if _, err := ing.SaveConfig(ctx, company, "default", "stale-rev", nil, ingestion.AdvancedPatterns{}); !errors.Is(err, ingestion.ErrConflict) {
+			t.Fatalf("expected ingestion.ErrConflict on stale revision, got %v", err)
+		}
+		if err := ing.RecordTallies(ctx, company, "default", []ingestion.TallyDelta{{
+			Service: "checkout", Operation: "POST /orders", SpanCount: 10, TraceCount: 8,
+			AttributeCounts: map[string]int64{"order.id": 9}, LastSeenAt: time.Now().UTC(),
+		}}); err != nil {
+			t.Fatalf("record otel operation tallies: %v", err)
+		}
+		tallies, err := ing.LoadTallies(ctx, company, "default", 24)
+		if err != nil || len(tallies) == 0 {
+			t.Fatalf("reload otel operation tallies: %+v err=%v", tallies, err)
 		}
 	})
 

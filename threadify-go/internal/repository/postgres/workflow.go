@@ -879,9 +879,28 @@ func (r *WorkflowRepository) ClaimDueRuns(ctx context.Context, limit int, lease 
 	return out, rows.Err()
 }
 
-// qualifyRunCols prefixes workflowRunCols with a table alias for UPDATE ... FROM.
+// qualifyRunCols prefixes workflowRunCols with a table alias for UPDATE ... FROM,
+// splitting only on top-level commas so function arguments like COALESCE(col, '') stay intact.
 func qualifyRunCols(alias string) string {
-	cols := strings.Split(workflowRunCols, ",")
+	var cols []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(workflowRunCols); i++ {
+		switch workflowRunCols[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				cols = append(cols, workflowRunCols[start:i])
+				start = i + 1
+			}
+		}
+	}
+	cols = append(cols, workflowRunCols[start:])
 	for i, c := range cols {
 		c = strings.TrimSpace(c)
 		if strings.HasPrefix(c, "COALESCE(") {

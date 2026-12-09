@@ -36,6 +36,17 @@ export interface ProfileViewResponse {
   can_manage: boolean;
 }
 
+import type { RulebookDeprecation, RulebookImporter, RulebookSharing } from '~/components/contracts/rulebook';
+
+export class RulebookHasImportersError extends Error {
+  importers: RulebookImporter[];
+  constructor(message: string, importers: RulebookImporter[]) {
+    super(message);
+    this.name = 'RulebookHasImportersError';
+    this.importers = importers;
+  }
+}
+
 export class ValidationError extends Error {
   details?: Array<{ field: string; message: string }>;
 
@@ -244,6 +255,10 @@ class ApiClient {
         }
       }
 
+      if (response.status === 409 && data.error === 'rulebook_has_importers' && Array.isArray(data.importers)) {
+        throw new RulebookHasImportersError(errorMessage, data.importers as RulebookImporter[]);
+      }
+
       // If we have validation details, throw ValidationError
       const errorDetails = data.details || data.errors;
       if (errorDetails && Array.isArray(errorDetails)) {
@@ -274,28 +289,36 @@ class ApiClient {
     return session;
   }
 
-  getIngestionRules(): Promise<IngestionRules> {
-    return graphqlClient.readDocument('query IngestionRules { ingestionRules }', 'ingestionRules');
+  getOTelOperations(team?: string): Promise<OTelTeamOperationsResponse> {
+    return graphqlClient.readDocument(
+      'query OTelOperations($team: String) { otelOperations(team: $team) }',
+      'otelOperations',
+      team ? { team } : {},
+    );
   }
 
-  saveIngestionRules(filters: string[], revision: string, exclude?: string[]): Promise<IngestionRules> {
-    return this.request('/engine/ingestion-rules', { method: 'PUT', body: JSON.stringify({ filters, revision, exclude }) });
+  saveOTelOperations(payload: {
+    team?: string;
+    revision: string;
+    rows: OTelOperationRule[];
+    advanced: OTelAdvancedPatterns;
+  }): Promise<OTelTeamOperationsResponse> {
+    return this.request('/engine/otel-operations', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   }
 
-  previewIngestionRules(filters: string[], spanNames: string[], exclude: string[] = []): Promise<IngestionPreview> {
-    return this.request('/engine/ingestion-rules/preview', { method: 'POST', body: JSON.stringify({ filters, span_names: spanNames, exclude }) });
-  }
-
-  getBrowserActionMappings(): Promise<BrowserActionMappings> {
-    return graphqlClient.readDocument('query BrowserActionMappings { browserActionMappings }', 'browserActionMappings');
-  }
-
-  getObservedBrowserActions(): Promise<{ actions: ObservedBrowserAction[] }> {
-    return graphqlClient.readDocument('query ObservedBrowserActions { observedBrowserActions }', 'observedBrowserActions');
-  }
-
-  saveBrowserActionMappings(rules: BrowserActionMappingRule[], revision: string): Promise<BrowserActionMappings> {
-    return this.request('/engine/browser-action-mappings', { method: 'PUT', body: JSON.stringify({ rules, revision }) });
+  previewOTelOperations(payload: {
+    team?: string;
+    rows: OTelOperationRule[];
+    advanced: OTelAdvancedPatterns;
+    sample_spans?: string[];
+  }): Promise<OTelPreviewResponse> {
+    return this.request('/engine/otel-operations/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   getEngineSettings(): Promise<EngineSettings> {
@@ -454,6 +477,35 @@ class ApiClient {
     return this.request(`/rulebooks/${encodeURIComponent(name)}/versions/${version}/status`, {
       method: 'POST',
       body: JSON.stringify({ status }),
+    });
+  }
+
+  /** Update a rulebook's sharing mode (private, teams, or engine). */
+  async updateRulebookSharing(
+    name: string,
+    body: { sharing: RulebookSharing; teams?: string[] },
+  ): Promise<{ sharing: RulebookSharing; sharedTeams: string[]; affectedImporters: RulebookImporter[] }> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/sharing`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Mark a rulebook deprecated with a notice message and optional YYYY-MM-DD date. */
+  async setRulebookDeprecation(
+    name: string,
+    body: { message: string; date?: string },
+  ): Promise<{ deprecation: RulebookDeprecation }> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/deprecation`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Remove a rulebook's deprecation notice. */
+  async clearRulebookDeprecation(name: string): Promise<{ deprecation: null }> {
+    return this.request(`/rulebooks/${encodeURIComponent(name)}/deprecation`, {
+      method: 'DELETE',
     });
   }
 
@@ -1067,40 +1119,83 @@ export interface DeleteThreadsResponse {
   remaining: number;
 }
 
-export interface IngestionRules {
-  exclude?: string[];
-  filters: string[];
-  mode: 'include';
-  revision: string;
-  updated_at?: string;
-  evaluated_spans: number;
-  dropped_spans: number;
-  can_manage: boolean;
-}
-export interface BrowserActionMappingRule {
-  action: string;
-  contract: string;
-  version: number;
-  step: string;
-}
-export interface BrowserActionMappings {
-  rules: BrowserActionMappingRule[];
-  revision: string;
-  updated_at?: string;
-  can_manage: boolean;
-}
-export interface ObservedBrowserAction {
-  name: string;
-  contract: string;
-  version: number;
-  count: number;
-}
-export interface IngestionPreview {
-  spans: { name: string; drop: boolean; pattern?: string; drop_pattern?: string }[];
-  dropped: number;
-  kept: number;
+export interface OTelOperationRule {
+  service: string;
+  operation: string;
+  ticked: boolean;
+  step_name?: string;
+  thread_key_attribute?: string;
 }
 
+export interface OTelAdvancedPatterns {
+  include: string[];
+  exclude: string[];
+}
+
+export interface OTelAttributeStat {
+  name: string;
+  count: number;
+  percent: number;
+}
+
+export interface OTelRulebookRef {
+  id: string;
+  name: string;
+}
+
+export interface OTelUnproducedStep {
+  step_name: string;
+  rulebooks: OTelRulebookRef[];
+}
+
+export interface OTelOperationView {
+  service: string;
+  operation: string;
+  ticked: boolean;
+  explicit: boolean;
+  marked: boolean;
+  default_step_name: string;
+  step_name?: string;
+  thread_key_attribute?: string;
+  span_count: number;
+  trace_count: number;
+  last_seen_at?: string;
+  first_seen_at?: string;
+  attributes: OTelAttributeStat[];
+  used_by_rulebooks: OTelRulebookRef[];
+  matched_by_advanced?: string;
+}
+
+export interface OTelTeamOperationsResponse {
+  team_id: string;
+  team_name?: string;
+  team_slug?: string;
+  revision: string;
+  updated_at?: string;
+  can_manage: boolean;
+  window_hours: number;
+  operations: OTelOperationView[];
+  advanced: OTelAdvancedPatterns;
+  unproduced_rulebook_steps: OTelUnproducedStep[];
+  estimated_threads_per_day: number;
+  estimated_spans_per_day: number;
+}
+
+export interface OTelPreviewSpan {
+  name: string;
+  drop: boolean;
+  pattern?: string;
+  drop_pattern?: string;
+}
+
+export interface OTelPreviewResponse {
+  estimated_threads_per_day: number;
+  estimated_spans_per_day: number;
+  ticked_operations: number;
+  total_operations: number;
+  unproduced_rulebook_steps: OTelUnproducedStep[];
+  sample_results?: OTelPreviewSpan[];
+}
 export interface FusedTeamRef {
   id: string;
   name: string;

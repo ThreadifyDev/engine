@@ -34,6 +34,14 @@ type rulebookStore struct {
 	service.RulebookStore
 }
 
+func (rulebookStore) GetImporters(context.Context, string, string) (*domain.RulebookReach, error) {
+	return &domain.RulebookReach{FollowingLatest: []domain.RulebookImporter{}, Pinned: []domain.RulebookImporter{}}, nil
+}
+
+func (rulebookStore) GetImportStatusesBatch(context.Context, string, []string) (map[string]domain.RulebookImportStatuses, error) {
+	return map[string]domain.RulebookImportStatuses{}, nil
+}
+
 func (rulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
 	if name != "refunds" || companyID != "co-1" {
 		return nil, sharedErrors.ErrContractNotFound

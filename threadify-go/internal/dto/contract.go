@@ -3,6 +3,8 @@ package dto
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/threadify/engine/internal/domain"
 )
 
 // Contract represents a workflow contract or rulebook for JSON serialization
@@ -15,8 +17,10 @@ type Contract struct {
 	LatestVersion int       `json:"latestVersion"`
 	LiveVersion   *int      `json:"liveVersion,omitempty"`
 	OwnerID       string    `json:"ownerId"`
-	IsPublic      bool      `json:"isPublic"`
-	IsDeleted     bool      `json:"isDeleted"`
+	IsPublic      bool                        `json:"isPublic"`
+	Sharing       string                      `json:"sharing,omitempty"`
+	Deprecation   *domain.RulebookDeprecation `json:"deprecation,omitempty"`
+	IsDeleted     bool                        `json:"isDeleted"`
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }

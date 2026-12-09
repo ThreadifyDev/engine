@@ -2,18 +2,20 @@ import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
 import type { RulebookResults } from '../components/contracts/results';
-import type { RulebookReach, RulebookVersion, RulebookVersionsInfo } from '../components/contracts/rulebook';
+import type { RulebookDeprecation, RulebookImport, RulebookImporter, RulebookReach, RulebookSharing, RulebookVersion, RulebookVersionsInfo } from '../components/contracts/rulebook';
 import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/contracts/generate';
 
 const GRAPHQL_ENDPOINT = '/graphql';
 
 const TEAM_REF_FIELDS = 'id name slug isDefault deleted';
 // Rulebook reads, shared with the CLI and the agent. Writes go through the REST API.
-const RULEBOOK_FIELDS = `id name description latestVersion liveVersion isOwner team { ${TEAM_REF_FIELDS} } createdAt updatedAt`;
+const RULEBOOK_DEPRECATION_FIELDS = 'message date deprecatedAt deprecatedBy';
+const RULEBOOK_FIELDS = `id name description latestVersion liveVersion isOwner team { ${TEAM_REF_FIELDS} } sharing sharedWith { ${TEAM_REF_FIELDS} } deprecation { ${RULEBOOK_DEPRECATION_FIELDS} } deprecatedImports { name version deprecation { ${RULEBOOK_DEPRECATION_FIELDS} } } unsharedImports { name version } createdAt updatedAt`;
 const RULEBOOK_VERSION_FIELDS = `id version name status origin gitCommit source compiled sourceFormat contentHash
   createdAt createdBy publishedAt publishedBy imports { name version }
   rules { name description severity on before after { steps stepStatus wait waitMs } }`;
-const RULEBOOK_REACH_FIELDS = 'followingLatest { name version status pinnedVersion } pinned { name version status pinnedVersion } hiddenImporters';
+const RULEBOOK_IMPORTER_FIELDS = `name version status pinnedVersion team { ${TEAM_REF_FIELDS} }`;
+const RULEBOOK_REACH_FIELDS = `followingLatest { ${RULEBOOK_IMPORTER_FIELDS} } pinned { ${RULEBOOK_IMPORTER_FIELDS} } hiddenImporters`;
 
 export interface TeamRef {
   id: string;
@@ -61,6 +63,11 @@ export type RulebookSummary = {
   liveVersion?: number;
   isOwner?: boolean;
   team?: TeamRef;
+  sharing?: RulebookSharing;
+  sharedWith?: TeamRef[];
+  deprecation?: RulebookDeprecation;
+  deprecatedImports?: RulebookImport[];
+  unsharedImports?: RulebookImport[];
   createdAt?: string;
   updatedAt?: string;
 };
@@ -683,6 +690,23 @@ class GraphQLClient {
     return { contract: res.rulebook, version: toRulebookVersion(res.version), reach: res.reach };
   }
 
+  /** Active importers that would lose access under a proposed sharing change (read-only). */
+  async getRulebookSharingImpact(name: string, sharing: RulebookSharing, teams?: string[]): Promise<RulebookImporter[]> {
+    const query = `
+      query RulebookSharingImpact($name: String!, $sharing: String!, $teams: [String!]) {
+        rulebookSharingImpact(name: $name, sharing: $sharing, teams: $teams) {
+          ${RULEBOOK_IMPORTER_FIELDS}
+        }
+      }
+    `;
+    const data = await this.request<{ rulebookSharingImpact: RulebookImporter[] }>(query, {
+      name,
+      sharing,
+      teams: teams ?? null,
+    });
+    return withoutNulls(data.rulebookSharingImpact ?? []);
+  }
+
   /** What one rulebook version caught on real threads over the last `days` days. */
   async getRulebookResults(name: string, version: number, days: number): Promise<RulebookResults> {
     const query = `
@@ -787,7 +811,7 @@ class GraphQLClient {
         $contractVersion: Int
         $status: String
         $tags: [String!]
-        $refs: JSON
+        $refs: Map
         $refKey: String
         $refValue: String
         $team: String

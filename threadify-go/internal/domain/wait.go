@@ -1,6 +1,10 @@
 package domain
 
-import "context"
+import (
+	"context"
+
+	"github.com/threadify/engine/pkg/rulebook"
+)
 
 // Wait actions. `can` looks forward: may this step run next (runs `before`
 // rules and reserves the step)? `waitFor` looks back: has this step happened
@@ -36,9 +40,10 @@ type WaitResult struct {
 	InvocationID string `json:"invocationId,omitempty"`
 	// StepStatus is the status the event was reported with (success, failed, error).
 	StepStatus string      `json:"stepStatus,omitempty"`
-	Decision   string      `json:"decision"` // allowed, denied, pending, passed, violated, failed, unvalidated, cancelled, timed_out, unavailable
-	Message    string      `json:"message,omitempty"`
-	Violations []Violation `json:"violations,omitempty"`
+	Decision   string                         `json:"decision"` // allowed, denied, pending, passed, violated, failed, unvalidated, cancelled, timed_out, unavailable
+	Message    string                         `json:"message,omitempty"`
+	Violations []Violation                    `json:"violations,omitempty"`
+	NextSteps  []rulebook.NextStepExpectation `json:"nextSteps,omitempty"`
 }
 
 type WaitService interface {

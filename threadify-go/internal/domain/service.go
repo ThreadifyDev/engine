@@ -88,7 +88,7 @@ type ThreadService interface {
 	HandleInviteParty(ctx context.Context, req *InvitePartyCmd, ownerID, companyID string, threadIDs []string) (*InvitePartyResponse, error)
 	HandleJoinThread(ctx context.Context, req *JoinThreadCmd, userID, companyID string) (*JoinThreadResponse, error)
 	HandleClose(ownerID string) *CloseConnectionResponse
-	EndThread(ctx context.Context, threadID, actorID, actorService, status, reason string, recordedAt time.Time) error
+	EndThread(ctx context.Context, threadID, actorID, actorService string, status ThreadStatus, reason string, recordedAt time.Time) error
 }
 
 // OTelThreadWriter exposes the existing thread write path to stateless,

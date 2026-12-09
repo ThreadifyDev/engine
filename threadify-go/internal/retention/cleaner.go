@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
 )
 
@@ -104,7 +105,7 @@ func (c *Cleaner) Sweep(ctx context.Context, now time.Time) (int, error) {
 			FROM threads t
 			JOIN co ON co.days > 0 AND co.days <= 36500
 			WHERE t.company_id = $1
-			  AND t.status IN ('completed', 'cancelled', 'closed', 'failed')
+			  AND t.status IN (` + domain.SQLThreadStatusTerminalList + `)
 			  AND COALESCE(t.terminal_archived_at, t.updated_at) <
 			      ((($2::timestamptz AT TIME ZONE 'UTC') - make_interval(days => co.days)) AT TIME ZONE 'UTC')
 			ORDER BY COALESCE(t.terminal_archived_at, t.updated_at), t.id

@@ -125,3 +125,46 @@
     background: theme('colors.stone.500');
   }
 }
+
+/* Tables marked .stack-table turn each row into a labelled card on phones.
+   Cells name their column with data-label; the first cell is the card title. */
+@media (max-width: 639px) {
+  .stack-table,
+  .stack-table tbody,
+  .stack-table tr,
+  .stack-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .stack-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .stack-table tr {
+    padding: 0.875rem 1rem;
+  }
+  .stack-table td {
+    padding: 0.25rem 0;
+    text-align: left;
+  }
+  .stack-table td[data-label] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+  }
+  .stack-table td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 6.5rem;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #827E96;
+  }
+}

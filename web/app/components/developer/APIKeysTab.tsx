@@ -242,7 +242,7 @@ export function APIKeysTab() {
         </div>
       ) : (
         <div className="max-w-full overflow-x-auto rounded-2xl border-[3px] border-ink bg-white shadow-md">
-          <table className="w-full">
+          <table className="stack-table w-full">
             <thead className="border-b-2 border-ink bg-cream">
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Name</th>
@@ -263,25 +263,25 @@ export function APIKeysTab() {
                   }`}
                 >
                   <td className="px-6 py-4 font-medium text-gray-900">{key.name}</td>
-                  <td className="px-6 py-4">
+                  <td data-label="Key" className="px-6 py-4">
                     <code className="text-sm rounded-md bg-stone-100 px-2 py-1 font-mono text-gray-700">
                       {key.key_prefix}...
                     </code>
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Service account" className="px-6 py-4 text-sm text-gray-600">
                     {getServiceAccountName(key.service_account_id)}
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Last used" className="px-6 py-4 text-sm text-gray-600">
                     {formatDate(key.last_used_at)}
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Expires" className="px-6 py-4 text-sm text-gray-600">
                     {formatDate(key.expires_at)}
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
+                  <td data-label="Created" className="px-6 py-4 text-sm text-gray-600">
                     {formatDate(key.created_at)}
                   </td>
                   {canDeleteKey && (
-                    <td className="px-6 py-4 text-right">
+                    <td data-label="Actions" className="px-6 py-4 text-right">
                       <button
                         onClick={() => handleRevokeKey(key.id, key.name)}
                         className="text-red-700 hover:text-red-800 font-medium transition-colors text-sm"

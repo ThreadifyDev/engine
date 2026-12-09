@@ -145,6 +145,8 @@ export function TeamTab() {
     team_id: '',
   });
   const [editingUser, setEditingUser] = useState<EngineUser | null>(null);
+  // Phones show the invite form only on request so the member list stays in view.
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [editingRoles, setEditingRoles] = useState<string[]>([]);
 
   const inviteHasAdmin = form.roles.includes('admin');
@@ -258,11 +260,14 @@ export function TeamTab() {
 
         {canInvite && canManage && (
           <section className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-            <div className="border-b border-stone-100 px-6 py-5">
-              <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-emerald-700" /><h2 className="text-lg font-semibold tracking-tight text-stone-900">Invite a teammate</h2></div>
-              <p className="mt-1 text-sm text-stone-500">They can activate their invitation by signing in with the email you enter.</p>
+            <div className={`px-5 py-4 sm:border-b sm:border-stone-100 sm:px-6 sm:py-5 ${inviteOpen ? 'border-b border-stone-100' : ''}`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2"><Mail className="h-4 w-4 text-emerald-700" /><h2 className="text-lg font-semibold tracking-tight text-stone-900">Invite a teammate</h2></div>
+                <button type="button" onClick={() => setInviteOpen(open => !open)} aria-expanded={inviteOpen} aria-controls="invite-teammate-panel" className="rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press sm:hidden">{inviteOpen ? 'Close' : 'Invite'}</button>
+              </div>
+              <p className="mt-1 hidden text-sm text-stone-500 sm:block">They can activate their invitation by signing in with the email you enter.</p>
             </div>
-            <div className="space-y-5 p-6">
+            <div id="invite-teammate-panel" className={`space-y-5 p-5 sm:block sm:p-6 ${inviteOpen ? '' : 'hidden'}`}>
               <form onSubmit={invite} className="space-y-4">
                 <div className={`grid gap-4 ${canAssignTeam ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                   <label className="text-xs font-semibold uppercase tracking-wide text-stone-500">Email address<input aria-label="Email" type="email" required maxLength={255} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={fieldClass} placeholder="teammate@example.com" /></label>
@@ -321,7 +326,7 @@ export function TeamTab() {
             <label className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wide text-stone-500">Status<select aria-label="User status filter" value={filter} onChange={e => setFilter(e.target.value)} className="rounded-lg border-2 border-ink bg-white px-3 py-2 text-sm font-normal capitalize text-stone-700 outline-none focus:border-ink">{['all', 'invited', 'active', 'suspended', 'archived'].map(status => <option key={status} value={status}>{status === 'all' ? 'All statuses' : status}</option>)}</select></label>
           </div>
           {loading ? <p role="status" className="px-6 py-12 text-center text-sm text-stone-500">Loading members…</p> : error && users.length === 0 ? <p className="px-6 py-10 text-center text-sm text-stone-500">Members could not be loaded.</p> : shown.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border-[2.5px] border-ink bg-mint shadow-sm"><Users className="h-6 w-6 text-emerald-700" /></div><p className="font-medium text-stone-900">No members in this view</p><p className="mt-1 text-sm text-stone-500">Try another status or invite a teammate.</p></div> : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[780px] text-left text-sm"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{(hasRowActions && canManage ? ['Member', 'Team', 'Roles', 'Status', 'Actions'] : ['Member', 'Team', 'Roles', 'Status']).map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => {
+            <div className="overflow-x-auto"><table className="stack-table w-full text-left text-sm sm:min-w-[780px]"><thead className="border-b-2 border-ink bg-cream text-xs font-extrabold uppercase tracking-wide text-stone-600"><tr>{(hasRowActions && canManage ? ['Member', 'Team', 'Roles', 'Status', 'Actions'] : ['Member', 'Team', 'Roles', 'Status']).map(title => <th key={title} className="px-6 py-3">{title}</th>)}</tr></thead><tbody className="divide-y divide-stone-100">{shown.map(user => {
               const userRoles = user.roles ?? [];
               const isUserAdmin = userRoles.includes('admin');
               const userTeam = resolveTeamRef(user.team_id, teamById, currentUser);
@@ -335,7 +340,7 @@ export function TeamTab() {
               return (
                 <tr key={user.id} className="hover:bg-stone-50/70">
                   <td className="px-6 py-4"><div className="font-medium text-stone-900">{user.full_name || user.email}</div><div className="mt-0.5 text-xs text-stone-500">{user.email}</div></td>
-                  <td className="px-6 py-4">
+                  <td data-label="Team" className="px-6 py-4">
                     {isUserAdmin ? (
                       <span
                         title="Admins always belong to the default team"
@@ -365,7 +370,7 @@ export function TeamTab() {
                       <span className="text-xs text-stone-400">—</span>
                     )}
                   </td>
-                  <td className="px-6 py-4">
+                  <td data-label="Roles" className="px-6 py-4">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {userRoles.map(roleKey => (
                         <span
@@ -392,8 +397,8 @@ export function TeamTab() {
                       )}
                     </div>
                   </td>
-                  <td className="px-6 py-4"><span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold capitalize ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
-                  {hasRowActions && canManage && <td className="px-6 py-4">{user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{canUpdate && user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{canUpdate && user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}{canDelete && <button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button>}</div>}</td>}
+                  <td data-label="Status" className="px-6 py-4"><span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-extrabold capitalize ${statusClass[user.status] || statusClass.archived}`}>{user.status}</span></td>
+                  {hasRowActions && canManage && <td data-label="Actions" className="px-6 py-4">{user.status !== 'archived' && <div className="flex flex-wrap gap-3 text-xs font-medium">{canUpdate && user.status === 'active' && <button disabled={busy} onClick={() => change(user, { status: 'suspended' })} className="text-stone-700 hover:text-stone-900 disabled:opacity-50">Suspend</button>}{canUpdate && user.status === 'suspended' && <button disabled={busy} onClick={() => change(user, { status: 'active' })} className="text-emerald-700 hover:text-emerald-900 disabled:opacity-50">Reactivate</button>}{canDelete && <button disabled={busy} onClick={() => { if (window.confirm(`Archive ${user.email}? This ends their access and cannot be undone.`)) void change(user, { status: 'archived' }); }} className="text-red-700 hover:text-red-900 disabled:opacity-50">{user.status === 'invited' ? 'Cancel invitation' : 'Archive'}</button>}</div>}</td>}
                 </tr>
               );
             })}</tbody></table></div>

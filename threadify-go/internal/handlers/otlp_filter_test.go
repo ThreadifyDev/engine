@@ -21,22 +21,29 @@ import (
 )
 
 type filterFixture struct {
-	filters            []string
-	mode               string
-	err                error
-	evaluated, dropped int
+	cfg     ingestion.TeamConfig
+	err     error
+	tallies []ingestion.TallyDelta
 }
 
-func (f *filterFixture) Load(context.Context, string) (ingestion.Settings, error) {
-	return ingestion.Settings{Filters: f.filters, Mode: f.mode}, f.err
+func (f *filterFixture) LoadConfig(context.Context, string, string) (ingestion.TeamConfig, error) {
+	return f.cfg, f.err
 }
-func (f *filterFixture) Save(context.Context, string, string, []string, []string) (ingestion.Settings, error) {
+func (f *filterFixture) LoadPolicy(context.Context, string, string) (*ingestion.CompiledTeamPolicy, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return ingestion.CompileTeamPolicy(f.cfg)
+}
+func (f *filterFixture) SaveConfig(context.Context, string, string, string, []ingestion.OperationRule, ingestion.AdvancedPatterns) (ingestion.TeamConfig, error) {
 	panic("not used")
 }
-func (f *filterFixture) Record(_ context.Context, _ string, evaluated, dropped int) error {
-	f.evaluated += evaluated
-	f.dropped += dropped
+func (f *filterFixture) RecordTallies(_ context.Context, _, _ string, deltas []ingestion.TallyDelta) error {
+	f.tallies = append(f.tallies, deltas...)
 	return nil
+}
+func (f *filterFixture) LoadTallies(context.Context, string, string, int) ([]ingestion.ObservedOperation, error) {
+	return nil, nil
 }
 func filterBatch(names ...string) *collecttracepb.ExportTraceServiceRequest {
 	spans := make([]*tracepb.Span, 0, len(names))
@@ -74,7 +81,7 @@ func TestOTLPFilteringDelegatesToIngester(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 	require.Equal(t, 1, calls)
 	require.Equal(t, "0", w.Header().Get("X-Threadify-Filtered-Spans"))
-	require.Zero(t, store.evaluated)
+	require.Empty(t, store.tallies)
 }
 func TestOTLPFilterDoesNotRunBeforeAuthentication(t *testing.T) {
 	handler := NewOTLPTraceHandler(&fakeOTelTraceIngester{}, nil, nil, zap.NewNop()).WithIngestionRules(&filterFixture{err: errors.New("should not reach policy")})

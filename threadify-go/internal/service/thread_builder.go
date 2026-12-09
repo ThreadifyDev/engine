@@ -29,6 +29,8 @@ type ThreadServiceBuilder struct {
 	liveNotifier          *postgres.LiveNotifier
 	threadMirror          *postgres.ThreadMirrorStore
 	ruleStepLog           ruleStepLog
+	contractRepo          *postgres.ContractRepository
+	codeRulebooks         *CodeRulebookService
 	stepEventService      *StepEventService
 	threadRepo            domain.ThreadRepository
 	contractTTLSeconds    int
@@ -127,6 +129,16 @@ func (b *ThreadServiceBuilder) WithLogger(logger *zap.Logger) *ThreadServiceBuil
 	return b
 }
 
+func (b *ThreadServiceBuilder) WithContractRepository(repo *postgres.ContractRepository) *ThreadServiceBuilder {
+	b.contractRepo = repo
+	return b
+}
+
+func (b *ThreadServiceBuilder) WithCodeRulebooks(svc *CodeRulebookService) *ThreadServiceBuilder {
+	b.codeRulebooks = svc
+	return b
+}
+
 // Build constructs a ThreadService with all dependencies wired up.
 func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	if err := b.validate(); err != nil {
@@ -135,7 +147,10 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 
 	// --- Repositories ---
 
-	contractRepo := postgres.NewContractRepository(b.db.Pool)
+	contractRepo := b.contractRepo
+	if contractRepo == nil {
+		contractRepo = postgres.NewContractRepository(b.db.Pool)
+	}
 	postgresAccessRepo := postgres.NewAccessRepository(b.db.Pool)
 	activityRepo := natsrepo.NewActivityRepository(b.natsArchivalPublisher, b.logger)
 
@@ -206,9 +221,12 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	)
 
 	notificationService.waitRepo = waitRepo
-	codeRulebooks := NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
-	if b.db != nil && b.db.Pool != nil {
-		codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
+	codeRulebooks := b.codeRulebooks
+	if codeRulebooks == nil {
+		codeRulebooks = NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
+		if b.db != nil && b.db.Pool != nil {
+			codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
+		}
 	}
 	notificationService.codeRulebooks = codeRulebooks
 	if timeoutMonitor != nil {
@@ -257,7 +275,7 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	if timeoutMonitor != nil {
 		timeoutMonitor.SetMaxDurationHandler(func(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
 			reason := fmt.Sprintf("Thread exceeded rulebook maxDuration of %s", event.Timeout)
-			return svc.AutoCloseThread(ctx, event.ThreadID, ThreadStatusClosed, reason, event.DeadlineAt.UTC())
+			return svc.AutoCloseThread(ctx, event.ThreadID, domain.ThreadStatusClosed, reason, event.DeadlineAt.UTC())
 		})
 	}
 	return svc, nil

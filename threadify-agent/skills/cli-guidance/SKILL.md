@@ -1,6 +1,6 @@
 ---
 name: cli-guidance
-description: Give accurate Threadify CLI installation, sign-in, team, contract, profile, thread, ingestion-rule, and scripting commands on request.
+description: Give accurate Threadify CLI installation, sign-in, team, contract, profile, thread, OpenTelemetry operations, and scripting commands on request.
 ---
 
 # Threadify CLI guidance
@@ -18,12 +18,16 @@ copyable command sequence for the requested task. Call `get_engine_settings`
 for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` is a separate client binary from the
 `threadify` Engine server. The CLI manages rulebooks/contracts, teams, profiles,
-threads, and ingestion rules; use an SDK or OTEL to record runtime events.
+threads, and the team's OpenTelemetry operations list (`threadify otel-operations
+get|set|preview`); use an SDK or OTEL to record runtime events.
 Use `threadify teams list` to list active workspace teams (and slugs). When
 syncing a new rulebook or entity profile, non-admins sync into their own team;
 admins default to the `Default` team or can pass
 `threadify rule sync <file> --team <slug>` /
-`threadify profile sync <file> --team <slug>`. Entity profile definitions are
+`threadify profile sync <file> --team <slug>`. Manage cross-team rulebook
+sharing, deprecation notices, and deletion with `threadify rule share`,
+`threadify rule deprecate`, and `threadify rule delete`; use
+`--fail-on deprecated-imports` on `rule sync` / `rule test` in CI. Entity profile definitions are
 managed as TypeScript code (`@threadify/profiles`, `threadify profile ...`), not
 YAML files (`threadify profile-types` was removed).
 

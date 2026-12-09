@@ -16,9 +16,7 @@ import (
 type SettingsReads interface {
 	EngineSettings(ctx context.Context) (any, error)
 	AISettings(ctx context.Context) (any, error)
-	IngestionRules(ctx context.Context) (any, error)
-	BrowserActionMappings(ctx context.Context) (any, error)
-	ObservedBrowserActions(ctx context.Context) (any, error)
+	OTelOperations(ctx context.Context, team string) (any, error)
 	EngineUsers(ctx context.Context) (any, error)
 	UserProfile(ctx context.Context, minimal bool) (any, error)
 	ServiceAccounts(ctx context.Context) (any, error)

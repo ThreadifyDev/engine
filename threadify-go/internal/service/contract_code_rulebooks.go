@@ -21,20 +21,24 @@ import (
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
-// validateImportTeamScope rejects importing any non-overridden rulebook
-// (directly or transitively, including through local overrides) owned by a
-// team outside the caller's TeamScope.
-func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository, companyID string, rb *rulebook.Rulebook, overrides map[string]*rulebook.Rulebook) error {
+// validateImportSharing rejects importing any non-overridden rulebook
+// (directly or transitively, including through local overrides) when the
+// target rulebook is not shared with the importing rulebook's owning team.
+// Admins do not bypass this check.
+func validateImportSharing(
+	ctx context.Context,
+	repo domain.ContractRepository,
+	companyID string,
+	rootTeamID string,
+	rb *rulebook.Rulebook,
+	overrides map[string]*rulebook.Rulebook,
+) error {
 	if rb == nil || len(rb.Imports) == 0 || repo == nil {
 		return nil
 	}
-	scope := postgres.TeamScopeFromContext(ctx)
-	if scope.All {
-		return nil
-	}
 	visited := map[string]bool{}
-	var walk func(imports []rulebook.ImportRef, depth int) error
-	walk = func(imports []rulebook.ImportRef, depth int) error {
+	var walk func(parentName, parentTeamID, parentTeamLabel string, imports []rulebook.ImportRef, depth int) error
+	walk = func(parentName, parentTeamID, parentTeamLabel string, imports []rulebook.ImportRef, depth int) error {
 		if depth > rulebook.MaxImportDepth {
 			return nil
 		}
@@ -55,7 +59,11 @@ func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository
 				bVers = append(bVers, reqVer)
 			}
 			if len(bNames) > 0 {
-				batchItems, batchContracts, _ = repo.GetContractsAndVersionsBatch(ctx, companyID, bNames, bVers)
+				var err error
+				batchItems, batchContracts, err = repo.GetContractsAndVersionsBatch(ctx, companyID, bNames, bVers)
+				if err != nil {
+					return err
+				}
 			}
 		}
 
@@ -67,7 +75,7 @@ func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository
 				}
 				visited[key] = true
 				if len(ov.Imports) > 0 {
-					if err := walk(ov.Imports, depth+1); err != nil {
+					if err := walk(ov.Name, rootTeamID, parentTeamLabel, ov.Imports, depth+1); err != nil {
 						return err
 					}
 				}
@@ -77,8 +85,19 @@ func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository
 			if c == nil {
 				continue
 			}
-			if !scope.AllowsTeam(c.TeamID) {
-				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
+			if !c.AllowsTeamImport(parentTeamID) {
+				if depth == 1 {
+					return &ImportNotSharedError{
+						Message: fmt.Sprintf("%s is no longer shared with your team. Remove the import to publish.", imp.Name),
+					}
+				}
+				label := parentTeamLabel
+				if label == "" {
+					label = parentTeamID
+				}
+				return &ImportNotSharedError{
+					Message: fmt.Sprintf("%s imports %s, which is no longer shared with team %s.", parentName, imp.Name, label),
+				}
 			}
 			verNum := c.LatestVersion
 			reqVer := 0
@@ -105,13 +124,13 @@ func validateImportTeamScope(ctx context.Context, repo domain.ContractRepository
 			if err != nil || len(depRB.Imports) == 0 {
 				continue
 			}
-			if err := walk(depRB.Imports, depth+1); err != nil {
+			if err := walk(c.Name, c.TeamID, c.SharingState().TeamLabel(), depRB.Imports, depth+1); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return walk(rb.Imports, 1)
+	return walk(rb.Name, rootTeamID, "", rb.Imports, 1)
 }
 
 // compileUpload checks uploaded rulebook code in the sandbox. The upload is
@@ -136,7 +155,15 @@ func (s *ContractService) createCodeRulebook(ctx context.Context, ownerID, compa
 	if status != 0 {
 		return status, resp
 	}
-	if err := validateImportTeamScope(ctx, s.repo, companyID, compiled, nil); err != nil {
+	importerTeamID := callerTeamID
+	if importerTeamID == "" {
+		if pp, ok := s.repo.(rulebookPoolProvider); ok && pp.Pool() != nil {
+			if defID, err := teams.DefaultID(ctx, pp.Pool(), companyID); err == nil {
+				importerTeamID = defID
+			}
+		}
+	}
+	if err := validateImportSharing(ctx, s.repo, companyID, importerTeamID, compiled, nil); err != nil {
 		return 403, map[string]string{"message": err.Error()}
 	}
 	if status, resp := s.enforceCredits(ctx, companyID); status != 0 {
@@ -208,7 +235,7 @@ func (s *ContractService) updateCodeRulebook(ctx context.Context, contractID, co
 	if status != 0 {
 		return status, resp
 	}
-	if err := validateImportTeamScope(ctx, s.repo, existing.CompanyID, compiled, nil); err != nil {
+	if err := validateImportSharing(ctx, s.repo, existing.CompanyID, existing.TeamID, compiled, nil); err != nil {
 		return 403, map[string]string{"message": err.Error()}
 	}
 	if compiled.Name != existing.Name {

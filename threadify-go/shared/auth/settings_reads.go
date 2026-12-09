@@ -3,10 +3,6 @@ package auth
 import (
 	"context"
 	"net/http"
-	"strings"
-
-	"threadify-go/shared/actionmapping"
-	"threadify-go/shared/ingestion"
 )
 
 // Settings and account reads are GraphQL queries. The resolvers call these
@@ -72,96 +68,6 @@ func (s *BrowserService) AISettingsFor(ctx context.Context, actor *TokenClaims, 
 		return AISettings{}, s.readUserError(err)
 	}
 	return view, nil
-}
-
-// IngestionRulesFor is the ingestionRules query.
-func (s *BrowserService) IngestionRulesFor(ctx context.Context, actor *TokenClaims, store ingestion.Store) (any, error) {
-	if actor == nil {
-		return nil, authenticationRequired()
-	}
-	if actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "ingestion_rules.read") {
-		return nil, readFailed(403, "forbidden")
-	}
-	result, err := store.Load(ctx, actor.CompanyID)
-	if err != nil {
-		return nil, readFailed(503, "ingestion_rules_unavailable")
-	}
-	return struct {
-		ingestion.Settings
-		CanManage bool `json:"can_manage"`
-	}{result, actorHasPermission(actor, "ingestion_rules.update")}, nil
-}
-
-// BrowserActionMappingsFor is the browserActionMappings query.
-func (s *BrowserService) BrowserActionMappingsFor(ctx context.Context, actor *TokenClaims, store actionmapping.Store) (any, error) {
-	if actor == nil {
-		return nil, authenticationRequired()
-	}
-	if actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "action_mappings.read") {
-		return nil, readFailed(403, "forbidden")
-	}
-	result, err := store.Load(ctx, actor.CompanyID)
-	if err != nil {
-		return nil, readFailed(503, "action_mappings_unavailable")
-	}
-	return struct {
-		actionmapping.Settings
-		CanManage bool `json:"can_manage"`
-	}{result, actorHasPermission(actor, "action_mappings.update")}, nil
-}
-
-// ObservedBrowserAction is one browser action name recently seen on threads.
-type ObservedBrowserAction struct {
-	Name     string `json:"name"`
-	Contract string `json:"contract"`
-	Version  int    `json:"version"`
-	Count    int64  `json:"count"`
-}
-
-// ObservedBrowserActionsFor is the observedBrowserActions query.
-func (s *BrowserService) ObservedBrowserActionsFor(ctx context.Context, actor *TokenClaims) (any, error) {
-	if actor == nil {
-		return nil, authenticationRequired()
-	}
-	if actor.CompanyID != s.registry.CompanyID() || !actorHasPermission(actor, "action_mappings.update") {
-		return nil, readFailed(403, "forbidden")
-	}
-	teamFilter := ""
-	args := []any{actor.CompanyID}
-	seesAll := actor.SeesAllTeams || SeesAllTeams(actor.Roles)
-	if !seesAll {
-		teamID := strings.TrimSpace(actor.TeamID)
-		if teamID == "" {
-			return map[string]any{"actions": []ObservedBrowserAction{}}, nil
-		}
-		teamFilter = " AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = $2)"
-		args = append(args, teamID)
-	}
-	rows, err := s.pool.Query(ctx, `WITH recent AS (
-		SELECT a.payload->>'name' AS name, COALESCE(t.contract_name,'') AS contract,
-			COALESCE(t.contract_version,0) AS version, a.recorded_at
-		FROM thread_activities a JOIN threads t ON t.id=a.thread_id
-		WHERE a.activity_type IN ('browser_action', 'trace_input') AND t.company_id=$1`+teamFilter+`
-		ORDER BY a.recorded_at DESC LIMIT 2000
-	)
-	SELECT name,contract,version,COUNT(*) FROM recent WHERE name IS NOT NULL AND name<>''
-	GROUP BY name,contract,version ORDER BY MAX(recorded_at) DESC LIMIT 100`, args...)
-	if err != nil {
-		return nil, readFailed(503, "observed_actions_unavailable")
-	}
-	defer rows.Close()
-	actions := make([]ObservedBrowserAction, 0)
-	for rows.Next() {
-		var item ObservedBrowserAction
-		if err := rows.Scan(&item.Name, &item.Contract, &item.Version, &item.Count); err != nil {
-			return nil, readFailed(503, "observed_actions_unavailable")
-		}
-		actions = append(actions, item)
-	}
-	if rows.Err() != nil {
-		return nil, readFailed(503, "observed_actions_unavailable")
-	}
-	return map[string]any{"actions": actions}, nil
 }
 
 // EngineUsersFor is the engineUsers query. origin gives the dashboard's login URL.

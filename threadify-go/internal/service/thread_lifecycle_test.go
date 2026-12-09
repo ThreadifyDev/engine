@@ -19,10 +19,10 @@ func TestEndThreadDoesNotAcknowledgeFailedStatusWrite(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := enginemocks.NewMockThreadRepository(ctrl)
 	repo.EXPECT().Get(gomock.Any(), "thread-1").Return(&domain.Thread{ID: "thread-1", Status: domain.ThreadStatusActive}, nil)
-	repo.EXPECT().UpdateThreadStatus(gomock.Any(), "thread-1", ThreadStatusCompleted, gomock.Any()).Return(errors.New("cache unavailable"))
+	repo.EXPECT().UpdateThreadStatus(gomock.Any(), "thread-1", domain.ThreadStatusCompleted, gomock.Any()).Return(errors.New("cache unavailable"))
 	svc := &ThreadService{repo: repo, logger: zap.NewNop()}
 
-	err := svc.EndThread(context.Background(), "thread-1", "actor", "sdk", ThreadStatusCompleted, "done", time.Now())
+	err := svc.EndThread(context.Background(), "thread-1", "actor", "sdk", domain.ThreadStatusCompleted, "done", time.Now())
 	require.ErrorContains(t, err, "cache unavailable")
 }
 

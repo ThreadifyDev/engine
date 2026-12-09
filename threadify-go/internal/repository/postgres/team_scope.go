@@ -10,6 +10,8 @@ import (
 
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/teams"
+
+	"github.com/threadify/engine/internal/domain"
 )
 
 type teamScopeCtxKey string
@@ -218,6 +220,53 @@ func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) 
 		return fmt.Sprintf("team_id = ANY($%d)", argIdx), s.TeamIDs, true
 	}
 	return fmt.Sprintf("%s.team_id = ANY($%d)", alias, argIdx), s.TeamIDs, true
+}
+
+// RulebookReadClause returns a SQL predicate for rulebook reads on contracts aliased
+// as `alias` (e.g. "c") using placeholder `$argIdx`, along with the arg to bind.
+// Matches rulebooks owned by the scope's teams, shared engine-wide, or explicitly
+// shared with one of the scope's teams via contract_shares. An empty restricted scope
+// fails closed and matches nothing.
+// ContractClause must remain unchanged for workflows and entity profile types.
+func (s TeamScope) RulebookReadClause(alias string, argIdx int) (string, any, bool) {
+	if s.All {
+		return "", nil, false
+	}
+	teamIDs := s.TeamIDs
+	if teamIDs == nil {
+		teamIDs = []string{}
+	}
+	if alias == "" {
+		return fmt.Sprintf(
+			"(cardinality($%d::text[]) > 0 AND (team_id = ANY($%d) OR sharing = 'engine' OR (sharing = 'teams' AND EXISTS (SELECT 1 FROM contract_shares _cs WHERE _cs.contract_id = id AND _cs.team_id = ANY($%d)))))",
+			argIdx, argIdx, argIdx,
+		), teamIDs, true
+	}
+	return fmt.Sprintf(
+		"(cardinality($%d::text[]) > 0 AND (%s.team_id = ANY($%d) OR %s.sharing = 'engine' OR (%s.sharing = 'teams' AND EXISTS (SELECT 1 FROM contract_shares _cs WHERE _cs.contract_id = %s.id AND _cs.team_id = ANY($%d)))))",
+		argIdx, alias, argIdx, alias, alias, alias, argIdx,
+	), teamIDs, true
+}
+
+// AllowsRulebookRead reports whether contract c is readable under this TeamScope:
+// admin/unrestricted, owned by one of the scope's teams, shared engine-wide, or
+// explicitly shared with one of the scope's teams.
+func (s TeamScope) AllowsRulebookRead(c *domain.Contract) bool {
+	if c == nil {
+		return false
+	}
+	if s.All {
+		return true
+	}
+	if len(s.TeamIDs) == 0 {
+		return false
+	}
+	for _, id := range s.TeamIDs {
+		if c.AllowsTeamImport(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // ThreadVisible checks whether threadID is visible to this TeamScope in a single SQL query.

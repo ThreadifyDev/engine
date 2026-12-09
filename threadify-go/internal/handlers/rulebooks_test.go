@@ -253,6 +253,101 @@ func (s *stubRulebookStore) GetImporters(_ context.Context, _, _ string) (*domai
 	return &domain.RulebookReach{FollowingLatest: []domain.RulebookImporter{}, Pinned: []domain.RulebookImporter{}}, nil
 }
 
+func (s *stubRulebookStore) ActiveImporters(_ context.Context, _, _ string, _ domain.ActiveImportersFilter) ([]domain.RulebookImporter, error) {
+	return []domain.RulebookImporter{}, nil
+}
+
+func (s *stubRulebookStore) UpdateRulebookSharing(_ context.Context, companyID, contractID, sharing string, teamIDs []string, _ string) (*domain.Contract, []domain.RulebookImporter, error) {
+	c, ok := s.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, nil, shderrors.ErrContractNotFound
+	}
+	c.Sharing = sharing
+	if sharing == domain.RulebookSharingTeams {
+		c.SharedTeamIDs = append([]string(nil), teamIDs...)
+	} else {
+		c.SharedTeamIDs = nil
+	}
+	cp := *c
+	cp.SharedTeamIDs = append([]string(nil), c.SharedTeamIDs...)
+	return &cp, []domain.RulebookImporter{}, nil
+}
+
+func (s *stubRulebookStore) SetRulebookDeprecation(_ context.Context, companyID, contractID, message string, date *string, actorID string) (*domain.Contract, error) {
+	c, ok := s.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, shderrors.ErrContractNotFound
+	}
+	now := time.Now().UTC()
+	c.DeprecatedAt = &now
+	c.DeprecatedBy = &actorID
+	c.DeprecationMessage = &message
+	c.DeprecationDate = date
+	cp := *c
+	return &cp, nil
+}
+
+func (s *stubRulebookStore) ClearRulebookDeprecation(_ context.Context, companyID, contractID string) (*domain.Contract, error) {
+	c, ok := s.contracts[contractID]
+	if !ok || c.CompanyID != companyID || c.IsDeleted {
+		return nil, shderrors.ErrContractNotFound
+	}
+	c.DeprecatedAt = nil
+	c.DeprecatedBy = nil
+	c.DeprecationMessage = nil
+	c.DeprecationDate = nil
+	cp := *c
+	return &cp, nil
+}
+
+func (s *stubRulebookStore) GetImportStatusesBatch(_ context.Context, companyID string, contractIDs []string) (map[string]domain.RulebookImportStatuses, error) {
+	out := make(map[string]domain.RulebookImportStatuses, len(contractIDs))
+	for _, id := range contractIDs {
+		ic, ok := s.contracts[id]
+		if !ok || ic.CompanyID != companyID || ic.IsDeleted {
+			continue
+		}
+		verNum := ic.LatestVersion
+		if ic.LiveVersion != nil && *ic.LiveVersion > 0 {
+			verNum = *ic.LiveVersion
+		}
+		v := s.versions[ic.ID][verNum]
+		if v == nil {
+			continue
+		}
+		var st domain.RulebookImportStatuses
+		for _, imp := range v.Imports {
+			var tc *domain.Contract
+			for _, cand := range s.contracts {
+				if cand.CompanyID == companyID && cand.Name == imp.TargetName && !cand.IsDeleted {
+					tc = cand
+					break
+				}
+			}
+			if tc == nil {
+				continue
+			}
+			if dep := tc.Deprecation(); dep != nil {
+				st.Deprecated = append(st.Deprecated, domain.DeprecatedImportWarning{
+					Name:        tc.Name,
+					Version:     imp.PinnedVersion,
+					Deprecation: *dep,
+				})
+			}
+			if !tc.AllowsTeamImport(ic.TeamID) {
+				st.Unshared = append(st.Unshared, domain.UnsharedImportWarning{
+					Name:    tc.Name,
+					Version: imp.PinnedVersion,
+				})
+			}
+		}
+		if len(st.Deprecated) > 0 || len(st.Unshared) > 0 {
+			out[id] = st
+		}
+	}
+	return out, nil
+}
+
 type stubBacktestReader struct {
 	threads []postgres.BacktestThreadData
 }
@@ -397,4 +492,145 @@ module.exports = rulebook("refunds", [
 	require.Equal(t, 1, bt.ThreadsEvaluated)
 	require.Equal(t, 1, bt.WouldFail)
 	require.NotNil(t, bt.OverridesUsed)
+}
+
+func TestRulebookSharingEndpointAndGraphQLReads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := newStubRulebookStore()
+	reader := &stubBacktestReader{}
+	svc := service.NewRulebookAPIService(store, nil, nil, reader, zap.NewNop())
+	h := NewRulebookHandler(svc, zap.NewNop())
+
+	loader, err := rbac.NewEmbeddedLoader()
+	require.NoError(t, err)
+	resolver := &gqlresolver.Resolver{}
+	resolver.SetRulebooks(svc, loader)
+	gqlSrv := handler.NewDefaultServer(generated.NewExecutableSchema(generated.Config{Resolvers: resolver}))
+
+	newRouter := func(userID, teamID string, admin bool) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			roles := []string{"member"}
+			if admin {
+				roles = []string{"admin"}
+			}
+			c.Set(sharedauth.CtxUserID, userID)
+			c.Set(sharedauth.CtxCompanyID, "co-1")
+			c.Set(sharedauth.CtxRoles, roles)
+			c.Set(sharedauth.CtxTeamID, teamID)
+			c.Set(sharedauth.CtxSeesAllTeams, admin)
+			ctx := c.Request.Context()
+			ctx = context.WithValue(ctx, sharedauth.CtxUserID, userID)
+			ctx = context.WithValue(ctx, sharedauth.CtxCompanyID, "co-1")
+			ctx = context.WithValue(ctx, sharedauth.CtxRoles, roles)
+			ctx = context.WithValue(ctx, sharedauth.CtxTeamID, teamID)
+			ctx = context.WithValue(ctx, sharedauth.CtxSeesAllTeams, admin)
+			c.Request = c.Request.WithContext(ctx)
+			c.Next()
+		})
+		r.POST("/v1/rulebooks/sync", h.SyncRulebook)
+		r.PUT("/v1/rulebooks/:name/sharing", h.UpdateSharing)
+		r.PUT("/v1/rulebooks/:name/deprecation", h.SetDeprecation)
+		r.DELETE("/v1/rulebooks/:name/deprecation", h.ClearDeprecation)
+		r.POST("/graphql", func(c *gin.Context) { gqlSrv.ServeHTTP(c.Writer, c.Request) })
+		return r
+	}
+
+	doReq := func(r *gin.Engine, method, path string, body any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	teamARouter := newRouter("u-a", "team-a", false)
+	teamBRouter := newRouter("u-b", "team-b", false)
+	adminRouter := newRouter("u-admin", "team-a", true)
+
+	compiled := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("shared_rb", [buildRule("ok", { on: "pay", check() {} })]);`
+
+	w := doReq(teamARouter, "POST", "/v1/rulebooks/sync", map[string]any{"compiled": compiled, "publish": true})
+	require.Equal(t, 200, w.Code, w.Body.String())
+
+	// Team B cannot read private shared_rb via GraphQL.
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "shared_rb") { rulebook { name } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), "belongs to another team")
+
+	// Non-admin Team A cannot set engine sharing (403).
+	w = doReq(teamARouter, "PUT", "/v1/rulebooks/shared_rb/sharing", map[string]any{"sharing": "engine"})
+	require.Equal(t, 403, w.Code, w.Body.String())
+
+	// Invalid sharing value returns 400.
+	w = doReq(teamARouter, "PUT", "/v1/rulebooks/shared_rb/sharing", map[string]any{"sharing": "public"})
+	require.Equal(t, 400, w.Code, w.Body.String())
+
+	// Team A shares with team-b (200).
+	w = doReq(teamARouter, "PUT", "/v1/rulebooks/shared_rb/sharing", map[string]any{"sharing": "teams", "teams": []string{"team-b"}})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"sharing":"teams"`)
+	require.Contains(t, w.Body.String(), `"team-b"`)
+
+	// Team B can now read shared_rb and its versions via GraphQL!
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "shared_rb") { rulebook { name } version { version status } } }`})
+	require.Equal(t, 200, w.Code)
+	require.NotContains(t, w.Body.String(), `"errors"`)
+	require.Contains(t, w.Body.String(), `"name":"shared_rb"`)
+
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebookVersions(name: "shared_rb") { versions { version } } }`})
+	require.Equal(t, 200, w.Code)
+	require.NotContains(t, w.Body.String(), `"errors"`)
+
+	// Team B cannot change sharing (403).
+	w = doReq(teamBRouter, "PUT", "/v1/rulebooks/shared_rb/sharing", map[string]any{"sharing": "private"})
+	require.Equal(t, 403, w.Code)
+
+	// Admin CAN set engine sharing (200).
+	w = doReq(adminRouter, "PUT", "/v1/rulebooks/shared_rb/sharing", map[string]any{"sharing": "engine"})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"sharing":"engine"`)
+
+	// Owner sees sharing in GraphQL; non-owner shared reader gets null sharing & empty sharedWith.
+	w = doReq(teamARouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "shared_rb") { rulebook { sharing sharedWith { id } } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"sharing":"engine"`)
+
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "shared_rb") { rulebook { sharing sharedWith { id } } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"sharing":null`)
+	require.Contains(t, w.Body.String(), `"sharedWith":[]`)
+
+	// Owner deprecates shared_rb; Team B syncs an importer and sees deprecation + deprecatedImports in GraphQL.
+	w = doReq(teamARouter, "PUT", "/v1/rulebooks/shared_rb/deprecation", map[string]any{
+		"message": "Use shared_rb_v2",
+		"date":    "2027-06-01",
+	})
+	require.Equal(t, 200, w.Code, w.Body.String())
+
+	impCompiled := `const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("imp_b", [buildRule("ok", { on: "pay", check() {} })], { imports: ["shared_rb"] });`
+	w = doReq(teamBRouter, "POST", "/v1/rulebooks/sync", map[string]any{"compiled": impCompiled, "publish": true})
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"Use shared_rb_v2"`)
+
+	// Shared reader sees deprecation on shared_rb AND deprecatedImports on imp_b.
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "shared_rb") { rulebook { deprecation { message date deprecatedAt } } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"message":"Use shared_rb_v2"`)
+	require.Contains(t, w.Body.String(), `"date":"2027-06-01"`)
+
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "imp_b") { rulebook { deprecatedImports { name deprecation { message date } } unsharedImports { name } } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"name":"shared_rb"`)
+	require.Contains(t, w.Body.String(), `"unsharedImports":[]`)
+
+	// Owner clears deprecation.
+	w = doReq(teamARouter, "DELETE", "/v1/rulebooks/shared_rb/deprecation", nil)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	w = doReq(teamBRouter, "POST", "/graphql", map[string]any{"query": `{ rulebook(name: "imp_b") { rulebook { deprecatedImports { name } } } }`})
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"deprecatedImports":[]`)
 }

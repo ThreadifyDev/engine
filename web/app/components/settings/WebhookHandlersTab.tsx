@@ -23,6 +23,7 @@ export interface WebhookHandlersViewProps {
   teams: Array<{ id: string; name: string; slug: string; isDefault: boolean }>;
   selectedTeam: string;
   onSelectTeam: (slug: string) => void;
+  hideTeamSelector?: boolean;
   canManage: boolean;
   busy?: boolean;
   error?: string;
@@ -48,7 +49,7 @@ export function WebhookHandlersView(props: WebhookHandlersViewProps) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          {props.teams.length > 1 && (
+          {!props.hideTeamSelector && props.teams.length > 1 && (
             <label className="flex items-center gap-2 text-xs font-semibold text-stone-600">
               <span>Team</span>
               <select
@@ -249,12 +250,12 @@ export function WebhookHandlersView(props: WebhookHandlersViewProps) {
   );
 }
 
-export function WebhookHandlersTab() {
+export function WebhookHandlersTab({ team, hideTeamSelector, initialTeam }: { team?: string; hideTeamSelector?: boolean; initialTeam?: string } = {}) {
   const { activeTeams } = useTeams();
   const { can } = usePermissions();
   const defaultSlug = activeTeams.find(t => t.isDefault)?.slug ?? activeTeams[0]?.slug ?? '';
 
-  const [selectedTeam, setSelectedTeam] = useState<string>('');
+  const [selectedTeam, setSelectedTeam] = useState<string>(initialTeam ?? '');
   const [handlers, setHandlers] = useState<FusedWebhookHandlerSummary[]>([]);
   const [availableEvents, setAvailableEvents] = useState<string[]>([]);
   const [sources, setSources] = useState<string[]>([]);
@@ -263,7 +264,8 @@ export function WebhookHandlersTab() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  const effectiveTeam = selectedTeam || defaultSlug;
+  // Prefer the parent-controlled team when embedded inside the Providers tab.
+  const effectiveTeam = team !== undefined ? team : (selectedTeam || defaultSlug);
   const canManage = can('fused_connector.update') || can('contract.update.*');
 
   const load = useCallback(async (teamSlug: string) => {
@@ -313,6 +315,7 @@ export function WebhookHandlersTab() {
         setMessage('');
         setError('');
       }}
+      hideTeamSelector={hideTeamSelector}
       canManage={canManage}
       busy={busy}
       error={error}

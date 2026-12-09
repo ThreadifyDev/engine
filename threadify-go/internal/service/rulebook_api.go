@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,6 +47,11 @@ type RulebookStore interface {
 	GetImporters(ctx context.Context, companyID, targetName string) (*domain.RulebookReach, error)
 	GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error)
 	GetContractWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.Contract, []*domain.ContractVersion, *domain.RulebookReach, error)
+	ActiveImporters(ctx context.Context, companyID, targetName string, filter domain.ActiveImportersFilter) ([]domain.RulebookImporter, error)
+	UpdateRulebookSharing(ctx context.Context, companyID, contractID, sharing string, teamIDs []string, actorID string) (*domain.Contract, []domain.RulebookImporter, error)
+	SetRulebookDeprecation(ctx context.Context, companyID, contractID, message string, date *string, actorID string) (*domain.Contract, error)
+	ClearRulebookDeprecation(ctx context.Context, companyID, contractID string) (*domain.Contract, error)
+	GetImportStatusesBatch(ctx context.Context, companyID string, contractIDs []string) (map[string]domain.RulebookImportStatuses, error)
 }
 
 // BacktestReader loads historical threads and recorded steps for stateless rulebook backtesting.
@@ -89,6 +95,13 @@ func NewRulebookAPIService(
 // Store is where rulebooks and their versions are kept, for the GraphQL reads.
 func (s *RulebookAPIService) Store() RulebookStore { return s.store }
 
+// InvalidateLiveCache clears cached live-version pointers and sharing state.
+func (s *RulebookAPIService) InvalidateLiveCache() {
+	if s != nil && s.codeRulebooks != nil {
+		s.codeRulebooks.InvalidateLiveCache()
+	}
+}
+
 // SyncRulebookRequest is the JSON payload for POST /v1/rulebooks/sync.
 type SyncRulebookRequest struct {
 	Source      string  `json:"source"`
@@ -103,11 +116,13 @@ type SyncRulebookRequest struct {
 
 // SyncRulebookResponse is returned by POST /v1/rulebooks/sync.
 type SyncRulebookResponse struct {
-	Contract        *dto.Contract         `json:"contract"`
-	ContractVersion *dto.ContractVersion  `json:"version"`
-	Reach           *domain.RulebookReach `json:"reach,omitempty"`
-	Created         bool                  `json:"created"`
-	Unchanged       bool                  `json:"unchanged,omitempty"`
+	Contract          *dto.Contract                    `json:"contract"`
+	ContractVersion   *dto.ContractVersion             `json:"version"`
+	Reach             *domain.RulebookReach            `json:"reach,omitempty"`
+	DeprecatedImports []domain.DeprecatedImportWarning `json:"deprecatedImports,omitempty"`
+	Warnings          []string                         `json:"warnings,omitempty"`
+	Created           bool                             `json:"created"`
+	Unchanged         bool                             `json:"unchanged,omitempty"`
 }
 
 // SyncConflictResponse is returned with HTTP 409 when baseVersion lags behind latestVersion.
@@ -141,6 +156,32 @@ type RulebookVersionsResponse struct {
 // TransitionStatusRequest is the JSON payload for POST /v1/rulebooks/:name/versions/:version/status.
 type TransitionStatusRequest struct {
 	Status string `json:"status"`
+}
+
+// UpdateRulebookSharingRequest is the JSON payload for PUT /v1/rulebooks/:name/sharing.
+type UpdateRulebookSharingRequest struct {
+	Sharing string   `json:"sharing"`
+	Teams   []string `json:"teams,omitempty"`
+}
+
+// UpdateRulebookSharingResponse is returned by PUT /v1/rulebooks/:name/sharing.
+type UpdateRulebookSharingResponse struct {
+	Contract          *dto.Contract             `json:"contract"`
+	Sharing           string                    `json:"sharing"`
+	SharedTeams       []string                  `json:"sharedTeams"`
+	AffectedImporters []domain.RulebookImporter `json:"affectedImporters"`
+}
+
+// SetRulebookDeprecationRequest is the JSON payload for PUT /v1/rulebooks/:name/deprecation.
+type SetRulebookDeprecationRequest struct {
+	Message string  `json:"message"`
+	Date    *string `json:"date,omitempty"`
+}
+
+// RulebookDeprecationResponse is returned by PUT/DELETE /v1/rulebooks/:name/deprecation.
+type RulebookDeprecationResponse struct {
+	Contract    *dto.Contract               `json:"contract"`
+	Deprecation *domain.RulebookDeprecation `json:"deprecation"`
 }
 
 // BacktestOverride supplies unsynced compiled JS for an imported local rulebook.
@@ -194,8 +235,10 @@ type BacktestRulebookResponse struct {
 	CandidateViolations int                     `json:"candidateViolations"`
 	NewViolations       int                     `json:"newViolations"`
 	ResolvedViolations  int                     `json:"resolvedViolations"`
-	UnchangedViolations int                     `json:"unchangedViolations"`
-	Examples            []BacktestThreadExample `json:"examples"`
+	UnchangedViolations int                              `json:"unchangedViolations"`
+	Examples            []BacktestThreadExample          `json:"examples"`
+	DeprecatedImports   []domain.DeprecatedImportWarning `json:"deprecatedImports,omitempty"`
+	Warnings            []string                         `json:"warnings,omitempty"`
 }
 
 // GetRulebook fetches a rulebook by name and version (or live/latest).
@@ -214,7 +257,7 @@ func (s *RulebookAPIService) GetRulebook(ctx context.Context, companyID, name st
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	if wantLive && (contract.LiveVersion == nil || *contract.LiveVersion <= 0) {
@@ -248,7 +291,7 @@ func (s *RulebookAPIService) GetReach(ctx context.Context, companyID, name strin
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	return 200, reach
@@ -294,7 +337,7 @@ func (s *RulebookAPIService) GetResults(ctx context.Context, companyID, name str
 		}
 		return 500, map[string]string{"message": "Failed to load rulebook"}
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+	if !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(contract) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 	if err != nil || ver == nil {
@@ -335,8 +378,25 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
 
-	// Validate imports exist, are team-accessible, and form no cycles.
-	if err := s.validateImports(ctx, companyID, compiled, req.Publish); err != nil {
+	var newTeamID string
+	var importerTeamID string
+	if existing != nil {
+		importerTeamID = existing.TeamID
+	} else {
+		var teamStatus int
+		var teamErr any
+		newTeamID, teamStatus, teamErr = s.resolveNewRulebookTeamID(ctx, companyID, req.Team)
+		if teamStatus != 0 {
+			return teamStatus, teamErr
+		}
+		importerTeamID = newTeamID
+		if importerTeamID == "" {
+			importerTeamID = s.resolveDefaultTeamID(ctx, companyID)
+		}
+	}
+
+	// Validate imports exist, are permitted by sharing rules, and form no cycles.
+	if err := s.validateImports(ctx, companyID, importerTeamID, compiled, req.Publish); err != nil {
 		status := 400
 		if errors.Is(err, shderrors.ErrAccessDenied) {
 			status = 403
@@ -346,6 +406,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			"errors":  []string{err.Error()},
 		}
 	}
+	depImports, depWarnings := s.collectDeprecatedImports(ctx, companyID, compiled, nil)
 
 	graphJSON, err := codeRulebookGraphJSON(compiled)
 	if err != nil {
@@ -369,9 +430,9 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 				return 500, map[string]string{"message": "Failed to verify Threadify license"}
 			}
 		}
-		teamID, teamStatus, teamErr := s.resolveNewRulebookTeamID(ctx, companyID, req.Team)
-		if teamStatus != 0 {
-			return teamStatus, teamErr
+		teamID := newTeamID
+		if teamID == "" {
+			teamID = importerTeamID
 		}
 		var liveVer *int
 		if req.Publish {
@@ -425,10 +486,12 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		}
 		reach, _ := s.store.GetImporters(ctx, companyID, contractModel.Name)
 		return 200, SyncRulebookResponse{
-			Contract:        mapper.ToContractDTO(contractModel),
-			ContractVersion: verDTO,
-			Reach:           reach,
-			Created:         true,
+			Contract:          mapper.ToContractDTO(contractModel),
+			ContractVersion:   verDTO,
+			Reach:             reach,
+			DeprecatedImports: depImports,
+			Warnings:          depWarnings,
+			Created:           true,
 		}
 	}
 
@@ -468,10 +531,12 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			}
 			reach, _ := s.store.GetImporters(ctx, companyID, updatedContract.Name)
 			return 200, SyncRulebookResponse{
-				Contract:        mapper.ToContractDTO(updatedContract),
-				ContractVersion: verDTO,
-				Reach:           reach,
-				Unchanged:       false,
+				Contract:          mapper.ToContractDTO(updatedContract),
+				ContractVersion:   verDTO,
+				Reach:             reach,
+				DeprecatedImports: depImports,
+				Warnings:          depWarnings,
+				Unchanged:         false,
 			}
 		}
 		verDTO, err := mapper.ToContractVersionDTO(latest, existing.Name)
@@ -480,10 +545,12 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 		}
 		reach, _ := s.store.GetImporters(ctx, companyID, existing.Name)
 		return 200, SyncRulebookResponse{
-			Contract:        mapper.ToContractDTO(existing),
-			ContractVersion: verDTO,
-			Reach:           reach,
-			Unchanged:       true,
+			Contract:          mapper.ToContractDTO(existing),
+			ContractVersion:   verDTO,
+			Reach:             reach,
+			DeprecatedImports: depImports,
+			Warnings:          depWarnings,
+			Unchanged:         true,
 		}
 	}
 
@@ -542,10 +609,12 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	}
 	reach, _ := s.store.GetImporters(ctx, companyID, updated.Name)
 	return 200, SyncRulebookResponse{
-		Contract:        mapper.ToContractDTO(updated),
-		ContractVersion: verDTO,
-		Reach:           reach,
-		Created:         false,
+		Contract:          mapper.ToContractDTO(updated),
+		ContractVersion:   verDTO,
+		Reach:             reach,
+		DeprecatedImports: depImports,
+		Warnings:          depWarnings,
+		Created:           false,
 	}
 }
 
@@ -592,7 +661,7 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 		if err != nil {
 			return 400, map[string]string{"message": fmt.Sprintf("Cannot publish invalid rulebook: %v", err)}
 		}
-		if err := s.validateImports(ctx, companyID, compiled, true); err != nil {
+		if err := s.validateImports(ctx, companyID, contract.TeamID, compiled, true); err != nil {
 			status := 400
 			if errors.Is(err, shderrors.ErrAccessDenied) {
 				status = 403
@@ -664,7 +733,26 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 	}
 
 	scope := postgres.TeamScopeFromContext(ctx)
-	if err := validateImportTeamScope(ctx, s.store, companyID, candidate, overrides); err != nil {
+	existing := preloadedExisting
+	if existing == nil {
+		existing, _ = s.store.GetByNameAndCompany(ctx, candidate.Name, companyID)
+	}
+	baselineAllowed := true
+	if !scope.All && existing != nil && !scope.AllowsRulebookRead(existing) {
+		baselineAllowed = false
+	}
+	importerTeamID := sharedauth.CallerTeamID(ctx)
+	if existing != nil {
+		if scope.AllowsTeam(existing.TeamID) {
+			importerTeamID = existing.TeamID
+		} else if baselineAllowed && s.candidateImportsSubsetOfExisting(ctx, companyID, existing, candidate) {
+			importerTeamID = existing.TeamID
+		}
+	}
+	if importerTeamID == "" {
+		importerTeamID = s.resolveDefaultTeamID(ctx, companyID)
+	}
+	if err := validateImportSharing(ctx, s.store, companyID, importerTeamID, candidate, overrides); err != nil {
 		return 403, map[string]any{
 			"message": "Failed to resolve candidate rulebook imports",
 			"errors":  []string{err.Error()},
@@ -682,16 +770,6 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 	// Resolve baseline bundle (live or requested againstVersion) if available and visible to caller's team.
 	var baselineBundle *rulebook.Bundle
 	var baselineVer *int
-	baselineAllowed := true
-	if !scope.All {
-		existing := preloadedExisting
-		if existing == nil {
-			existing, _ = s.store.GetByNameAndCompany(ctx, candidate.Name, companyID)
-		}
-		if existing != nil && !scope.AllowsTeam(existing.TeamID) {
-			baselineAllowed = false
-		}
-	}
 	if req.AgainstVersion > 0 {
 		if !baselineAllowed {
 			return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
@@ -730,11 +808,14 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 	}
 
 	const maxExamples = 25
+	depImports, depWarnings := s.collectDeprecatedImports(ctx, companyID, candidate, overrides)
 	resp := BacktestRulebookResponse{
-		Rulebook:        candidate.Name,
-		BaselineVersion: baselineVer,
-		OverridesUsed:   overridesUsed,
-		Examples:        make([]BacktestThreadExample, 0),
+		Rulebook:          candidate.Name,
+		BaselineVersion:   baselineVer,
+		OverridesUsed:     overridesUsed,
+		Examples:          make([]BacktestThreadExample, 0),
+		DeprecatedImports: depImports,
+		Warnings:          depWarnings,
 	}
 
 	relProvider, _ := s.backtest.(backtestRelationProvider)
@@ -786,25 +867,24 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 	return 200, resp
 }
 
-func (s *RulebookAPIService) validateImports(ctx context.Context, companyID string, rb *rulebook.Rulebook, requireLive bool) error {
+func (s *RulebookAPIService) validateImports(ctx context.Context, companyID, importerTeamID string, rb *rulebook.Rulebook, requireLive bool) error {
 	if len(rb.Imports) == 0 {
 		return nil
 	}
 	if requireLive {
-		if err := validateImportTeamScope(ctx, s.store, companyID, rb, nil); err != nil {
+		if err := validateImportSharing(ctx, s.store, companyID, importerTeamID, rb, nil); err != nil {
 			return err
 		}
 		_, err := s.codeRulebooks.BuildBundleForCandidate(ctx, companyID, rb, nil)
 		return err
 	}
-	scope := postgres.TeamScopeFromContext(ctx)
-	// For draft syncs, check existence, team access, and acyclicity in one walk,
+	// For draft syncs, check existence, sharing permissions per edge, and acyclicity in one walk,
 	// batch-loading all direct imports at each depth level in 1 SQL query.
 	stack := []string{rb.Name}
 	inStack := map[string]bool{rb.Name: true}
 	checked := map[string]bool{}
-	var walk func(imports []rulebook.ImportRef, depth int) error
-	walk = func(imports []rulebook.ImportRef, depth int) error {
+	var walk func(parentName, parentTeamID, parentTeamLabel string, imports []rulebook.ImportRef, depth int) error
+	walk = func(parentName, parentTeamID, parentTeamLabel string, imports []rulebook.ImportRef, depth int) error {
 		if depth > rulebook.MaxImportDepth {
 			return fmt.Errorf("rulebook imports exceed maximum depth of %d", rulebook.MaxImportDepth)
 		}
@@ -841,8 +921,19 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 			if c == nil {
 				return fmt.Errorf("imported rulebook %q was not found", imp.Name)
 			}
-			if !scope.AllowsTeam(c.TeamID) {
-				return fmt.Errorf("%w: imported rulebook %q belongs to another team", shderrors.ErrAccessDenied, imp.Name)
+			if !c.AllowsTeamImport(parentTeamID) {
+				if depth == 1 {
+					return &ImportNotSharedError{
+						Message: fmt.Sprintf("%s is no longer shared with your team. Remove the import to publish.", imp.Name),
+					}
+				}
+				label := parentTeamLabel
+				if label == "" {
+					label = parentTeamID
+				}
+				return &ImportNotSharedError{
+					Message: fmt.Sprintf("%s imports %s, which is no longer shared with team %s.", parentName, imp.Name, label),
+				}
 			}
 			verNum := c.LatestVersion
 			reqVer := 0
@@ -871,7 +962,7 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 			if len(depRB.Imports) > 0 {
 				stack = append(stack, depRB.Name)
 				inStack[depRB.Name] = true
-				if err := walk(depRB.Imports, depth+1); err != nil {
+				if err := walk(c.Name, c.TeamID, c.SharingState().TeamLabel(), depRB.Imports, depth+1); err != nil {
 					return err
 				}
 				delete(inStack, depRB.Name)
@@ -881,7 +972,7 @@ func (s *RulebookAPIService) validateImports(ctx context.Context, companyID stri
 		}
 		return nil
 	}
-	return walk(rb.Imports, 1)
+	return walk(rb.Name, importerTeamID, "", rb.Imports, 1)
 }
 
 func allowedStatusTransition(from, to string) bool {
@@ -942,20 +1033,87 @@ func replayThreadWithRelations(
 	}
 	var violations []BacktestViolation
 	seen := make([]rulebook.Step, 0, len(item.Steps))
+	omitted := map[string]int64{}
+	var denials []rulebook.StepDenial
+	var nextSteps []rulebook.NextStepExpectation
+	if bundle.HasThreadStartRules() {
+		startAt := item.Thread.StartedAt.UTC()
+		startRes, err := bundle.Evaluate(ctx, rulebook.Input{
+			Trigger:     rulebook.TriggerThreadStart,
+			Thread:      ruleThread(item.Thread, nil),
+			Relations:   resolverAt(startAt),
+			PrivateKeys: privateKeys,
+		})
+		if err != nil {
+			return nil, err
+		}
+		nextSteps = rulebook.ApplyNextStepTransition(nextSteps, nil, startRes.NextSteps, startAt.Format(time.RFC3339Nano))
+	}
 	for i := range item.Steps {
 		step := item.Steps[i]
+		scopeCheck := bundle.CheckStepScope(step.Name)
+		switch scopeCheck.Action {
+		case rulebook.StepScopeIgnore:
+			omitted = rulebook.IncrementOmittedStep(omitted, step.Name)
+			continue
+		case rulebook.StepScopeDeny:
+			violations = append(violations, BacktestViolation{
+				Step:           step.Name,
+				Rule:           scopeCheck.Rule,
+				SourceRulebook: scopeCheck.SourceRulebook,
+				SourceVersion:  scopeCheck.SourceVersion,
+				Severity:       "major",
+				Outcome:        rulebook.OutcomeDenied,
+				Message:        scopeCheck.Message,
+			})
+			denials = append(denials, rulebook.StepDenial{
+				Step:    step.Name,
+				Rule:    scopeCheck.Rule,
+				Message: scopeCheck.Message,
+				Actor:   step.Actor,
+				Count:   1,
+				FirstAt: step.At,
+				LastAt:  step.At,
+			})
+			continue
+		}
+		if strictCheck := rulebook.CheckStrictNextStep(nextSteps, step.Name); strictCheck.Action == rulebook.StepScopeDeny {
+			violations = append(violations, BacktestViolation{
+				Step:           step.Name,
+				Rule:           strictCheck.Rule,
+				SourceRulebook: strictCheck.SourceRulebook,
+				Severity:       "major",
+				Outcome:        rulebook.OutcomeDenied,
+				Message:        strictCheck.Message,
+			})
+			denials = append(denials, rulebook.StepDenial{
+				Step:    step.Name,
+				Rule:    strictCheck.Rule,
+				Message: strictCheck.Message,
+				Actor:   step.Actor,
+				Count:   1,
+				FirstAt: step.At,
+				LastAt:  step.At,
+			})
+			continue
+		}
 		seen = append(seen, step)
 		stepAt, _ := parseStepTimestamp(step.At)
+		rt := ruleThread(item.Thread, seen)
+		rt.OmittedSteps = omitted
+		rt.Denials = denials
+		rt.NextSteps = nextSteps
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:     rulebook.TriggerStep,
 			Step:        &step,
-			Thread:      ruleThread(item.Thread, seen),
+			Thread:      rt,
 			Relations:   resolverAt(stepAt),
 			PrivateKeys: privateKeys,
 		})
 		if err != nil {
 			return nil, err
 		}
+		nextSteps = rulebook.ApplyNextStepTransition(nextSteps, &step, res.NextSteps, step.At)
 		for _, v := range res.Verdicts {
 			if v.Outcome == rulebook.OutcomePassed {
 				continue
@@ -979,14 +1137,18 @@ func replayThreadWithRelations(
 	}
 	violations = append(violations, afterViolations...)
 
-	if item.Thread.Status == domain.ThreadStatusCompleted || item.Thread.Status == domain.ThreadStatusCancelled {
+	if item.Thread.Status.IsTerminal() {
 		var endAt time.Time
 		if item.Thread.CompletedAt != nil {
 			endAt = item.Thread.CompletedAt.UTC()
 		}
+		endThread := ruleThread(item.Thread, seen)
+		endThread.OmittedSteps = omitted
+		endThread.Denials = denials
+		endThread.NextSteps = nextSteps
 		res, err := bundle.Evaluate(ctx, rulebook.Input{
 			Trigger:     rulebook.TriggerThreadEnd,
-			Thread:      ruleThread(item.Thread, seen),
+			Thread:      endThread,
 			Relations:   resolverAt(endAt),
 			PrivateKeys: privateKeys,
 		})
@@ -1239,4 +1401,391 @@ func (s *RulebookAPIService) resolveNewRulebookTeamID(ctx context.Context, compa
 		return "", 403, map[string]string{"message": "Access denied: cannot create a rulebook in another team"}
 	}
 	return callerTeamID, 0, nil
+}
+
+func (s *RulebookAPIService) resolveDefaultTeamID(ctx context.Context, companyID string) string {
+	if pp, ok := s.store.(rulebookPoolProvider); ok && pp.Pool() != nil {
+		if id, err := teams.DefaultID(ctx, pp.Pool(), companyID); err == nil {
+			return id
+		}
+	}
+	return ""
+}
+
+func (s *RulebookAPIService) candidateImportsSubsetOfExisting(ctx context.Context, companyID string, existing *domain.Contract, candidate *rulebook.Rulebook) bool {
+	if existing == nil || candidate == nil || len(candidate.Imports) == 0 {
+		return false
+	}
+	_, ver, err := s.store.GetContractAndVersionByName(ctx, existing.Name, companyID, 0)
+	if err != nil || ver == nil {
+		return false
+	}
+	allowed := map[string]bool{}
+	for _, imp := range ver.Imports {
+		allowed[imp.TargetName] = true
+	}
+	if len(allowed) == 0 && len(ver.Graph) > 0 {
+		var g codeRulebookGraph
+		if json.Unmarshal(ver.Graph, &g) == nil {
+			for _, imp := range g.Imports {
+				allowed[imp.Name] = true
+			}
+		}
+	}
+	if len(allowed) == 0 && ver.Content != "" {
+		if compiled, cErr := rulebook.Compile(ver.Content, rulebook.DefaultLimits); cErr == nil {
+			for _, imp := range compiled.Imports {
+				allowed[imp.Name] = true
+			}
+		}
+	}
+	for _, imp := range candidate.Imports {
+		if !allowed[imp.Name] {
+			return false
+		}
+	}
+	return true
+}
+
+// UpdateSharing changes a rulebook's sharing mode (private | teams | engine) and
+// explicit shared teams list. Always applied; returns the updated contract along with
+// any active importers that lose access as a result of the change.
+func (s *RulebookAPIService) UpdateSharing(
+	ctx context.Context,
+	companyID, actorID, name string,
+	req UpdateRulebookSharingRequest,
+) (int, any) {
+	sharing := strings.ToLower(strings.TrimSpace(req.Sharing))
+	switch sharing {
+	case domain.RulebookSharingPrivate, domain.RulebookSharingTeams, domain.RulebookSharingEngine:
+	default:
+		return 400, map[string]string{"message": "sharing must be private, teams, or engine"}
+	}
+
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+	if sharing == domain.RulebookSharingEngine && !sharedauth.CallerSeesAllTeams(ctx) {
+		return 403, map[string]string{"message": "Only admins can share a rulebook with the whole engine"}
+	}
+
+	var resolvedTeams []string
+	if sharing == domain.RulebookSharingTeams {
+		var statusCode int
+		var errResp any
+		resolvedTeams, statusCode, errResp = s.resolveShareTeamIDs(ctx, companyID, contract.TeamID, req.Teams)
+		if statusCode != 0 {
+			return statusCode, errResp
+		}
+	}
+
+	updated, affected, err := s.store.UpdateRulebookSharing(ctx, companyID, contract.ID, sharing, resolvedTeams, actorID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		s.logger.Error("update rulebook sharing failed", zap.String("rulebook", name), zap.Error(err))
+		return 500, map[string]string{"message": "Failed to update rulebook sharing"}
+	}
+	s.codeRulebooks.InvalidateLiveCache()
+
+	sharedTeams := updated.SharedTeamIDs
+	if sharedTeams == nil {
+		sharedTeams = []string{}
+	}
+	if affected == nil {
+		affected = []domain.RulebookImporter{}
+	}
+	return 200, UpdateRulebookSharingResponse{
+		Contract:          mapper.ToContractDTO(updated),
+		Sharing:           updated.EffectiveSharing(),
+		SharedTeams:       sharedTeams,
+		AffectedImporters: affected,
+	}
+}
+
+func (s *RulebookAPIService) resolveShareTeamIDs(ctx context.Context, companyID, ownerTeamID string, refs []string) ([]string, int, any) {
+	seen := make(map[string]struct{}, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, raw := range refs {
+		ref := strings.TrimSpace(raw)
+		if ref == "" {
+			continue
+		}
+		var (
+			team *teams.Team
+			err  error
+		)
+		switch store := s.store.(type) {
+		case rulebookPoolProvider:
+			if store.Pool() != nil {
+				team, err = teams.Get(ctx, store.Pool(), companyID, ref, true)
+			} else {
+				team = &teams.Team{ID: ref}
+			}
+		case rulebookTeamResolver:
+			team, err = store.ResolveTeam(ctx, companyID, ref)
+		default:
+			team = &teams.Team{ID: ref}
+		}
+		if err != nil {
+			if errors.Is(err, teams.ErrTeamDeleted) {
+				return nil, 400, map[string]string{"message": err.Error()}
+			}
+			if errors.Is(err, teams.ErrNotFound) {
+				return nil, 404, map[string]string{"message": fmt.Sprintf("Team %q not found", ref)}
+			}
+			s.logger.Error("resolve share team failed", zap.String("team", ref), zap.Error(err))
+			return nil, 500, map[string]string{"message": "Failed to resolve team"}
+		}
+		if team.DeletedAt != nil {
+			return nil, 400, map[string]string{"message": teams.ErrTeamDeleted.Error()}
+		}
+		if team.ID == ownerTeamID {
+			continue
+		}
+		if _, dup := seen[team.ID]; dup {
+			continue
+		}
+		seen[team.ID] = struct{}{}
+		out = append(out, team.ID)
+	}
+	return out, 0, nil
+}
+
+// SetDeprecation marks a rulebook deprecated with a required message and optional YYYY-MM-DD date.
+// Notice only: never blocks imports, threads, or publishing.
+func (s *RulebookAPIService) SetDeprecation(
+	ctx context.Context,
+	companyID, actorID, name string,
+	req SetRulebookDeprecationRequest,
+) (int, any) {
+	msg := strings.TrimSpace(req.Message)
+	if msg == "" {
+		return 400, map[string]string{"message": "deprecation message is required"}
+	}
+	var datePtr *string
+	if req.Date != nil {
+		trimmed := strings.TrimSpace(*req.Date)
+		if trimmed != "" {
+			if _, err := time.Parse("2006-01-02", trimmed); err != nil {
+				return 400, map[string]string{"message": "deprecation date must be formatted as YYYY-MM-DD"}
+			}
+			datePtr = &trimmed
+		}
+	}
+
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+
+	updated, err := s.store.SetRulebookDeprecation(ctx, companyID, contract.ID, msg, datePtr, actorID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		s.logger.Error("set rulebook deprecation failed", zap.String("rulebook", name), zap.Error(err))
+		return 500, map[string]string{"message": "Failed to deprecate rulebook"}
+	}
+	return 200, RulebookDeprecationResponse{
+		Contract:    mapper.ToContractDTO(updated),
+		Deprecation: updated.Deprecation(),
+	}
+}
+
+// ClearDeprecation removes a deprecation notice from a rulebook.
+func (s *RulebookAPIService) ClearDeprecation(ctx context.Context, companyID, name string) (int, any) {
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+
+	updated, err := s.store.ClearRulebookDeprecation(ctx, companyID, contract.ID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		s.logger.Error("clear rulebook deprecation failed", zap.String("rulebook", name), zap.Error(err))
+		return 500, map[string]string{"message": "Failed to clear rulebook deprecation"}
+	}
+	return 200, RulebookDeprecationResponse{
+		Contract:    mapper.ToContractDTO(updated),
+		Deprecation: nil,
+	}
+}
+
+// GetSharingImpact computes which active importers would lose access under a proposed sharing change.
+// Read-only; used by the unshare/narrow warning modal and CLI prompt.
+func (s *RulebookAPIService) GetSharingImpact(
+	ctx context.Context,
+	companyID, name, rawSharing string,
+	teamRefs []string,
+) (int, any) {
+	sharing := strings.ToLower(strings.TrimSpace(rawSharing))
+	switch sharing {
+	case domain.RulebookSharingPrivate, domain.RulebookSharingTeams, domain.RulebookSharingEngine:
+	default:
+		return 400, map[string]string{"message": "sharing must be private, teams, or engine"}
+	}
+
+	contract, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err != nil {
+		if errors.Is(err, shderrors.ErrContractNotFound) {
+			return 404, map[string]string{"message": fmt.Sprintf("Rulebook %q not found", name)}
+		}
+		return 500, map[string]string{"message": "Failed to load rulebook"}
+	}
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(contract.TeamID) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+
+	var resolvedTeams []string
+	if sharing == domain.RulebookSharingTeams {
+		var statusCode int
+		var errResp any
+		resolvedTeams, statusCode, errResp = s.resolveShareTeamIDs(ctx, companyID, contract.TeamID, teamRefs)
+		if statusCode != 0 {
+			return statusCode, errResp
+		}
+	}
+
+	allActive, err := s.store.ActiveImporters(ctx, companyID, contract.Name, domain.ActiveImportersFilter{})
+	if err != nil {
+		return 500, map[string]string{"message": "Failed to load active importers"}
+	}
+	oldState := contract.SharingState()
+	newState := domain.RulebookSharingState{
+		TeamID:        contract.TeamID,
+		Sharing:       sharing,
+		SharedTeamIDs: resolvedTeams,
+	}
+	affected := []domain.RulebookImporter{}
+	for _, imp := range allActive {
+		if oldState.AllowsTeamImport(imp.TeamID) && !newState.AllowsTeamImport(imp.TeamID) {
+			affected = append(affected, imp)
+		}
+	}
+	return 200, affected
+}
+
+// formatDeprecatedImportWarning builds the human-readable CLI/API warning line for one deprecated import.
+func formatDeprecatedImportWarning(w domain.DeprecatedImportWarning) string {
+	base := fmt.Sprintf("Imported rulebook %q is deprecated: %s", w.Name, w.Deprecation.Message)
+	if w.Deprecation.Date != nil && *w.Deprecation.Date != "" {
+		base += fmt.Sprintf(" (date: %s)", *w.Deprecation.Date)
+	}
+	return base
+}
+
+// collectDeprecatedImports walks all direct and transitive imports of rb and returns
+// any deprecated imported rulebooks along with formatted warning lines.
+func (s *RulebookAPIService) collectDeprecatedImports(
+	ctx context.Context,
+	companyID string,
+	rb *rulebook.Rulebook,
+	overrides map[string]*rulebook.Rulebook,
+) ([]domain.DeprecatedImportWarning, []string) {
+	if rb == nil || len(rb.Imports) == 0 || s.store == nil {
+		return nil, nil
+	}
+	visited := map[string]bool{}
+	seenDep := map[string]bool{}
+	var depImports []domain.DeprecatedImportWarning
+	var warnings []string
+
+	var walk func(imports []rulebook.ImportRef, depth int)
+	walk = func(imports []rulebook.ImportRef, depth int) {
+		if depth > rulebook.MaxImportDepth || len(imports) == 0 {
+			return
+		}
+		bNames := make([]string, 0, len(imports))
+		bVers := make([]int, 0, len(imports))
+		for _, imp := range imports {
+			if overrides != nil && overrides[imp.Name] != nil {
+				continue
+			}
+			vReq := 0
+			if imp.Version != nil {
+				vReq = *imp.Version
+			}
+			bNames = append(bNames, imp.Name)
+			bVers = append(bVers, vReq)
+		}
+		var batchItems map[string]domain.ContractWithSelectedVersion
+		var batchContracts map[string]*domain.Contract
+		if len(bNames) > 0 {
+			batchItems, batchContracts, _ = s.store.GetContractsAndVersionsBatch(ctx, companyID, bNames, bVers)
+		}
+		for _, imp := range imports {
+			if overrides != nil && overrides[imp.Name] != nil {
+				ov := overrides[imp.Name]
+				key := ov.Name + "@override"
+				if !visited[key] {
+					visited[key] = true
+					walk(ov.Imports, depth+1)
+				}
+				continue
+			}
+			c := batchContracts[imp.Name]
+			if c == nil {
+				continue
+			}
+			if dep := c.Deprecation(); dep != nil && !seenDep[c.Name] {
+				seenDep[c.Name] = true
+				w := domain.DeprecatedImportWarning{
+					Name:        c.Name,
+					Version:     imp.Version,
+					Deprecation: *dep,
+				}
+				depImports = append(depImports, w)
+				warnings = append(warnings, formatDeprecatedImportWarning(w))
+			}
+			verNum := c.LatestVersion
+			reqVer := 0
+			if imp.Version != nil {
+				verNum = *imp.Version
+				reqVer = *imp.Version
+			} else if c.LiveVersion != nil && *c.LiveVersion > 0 {
+				verNum = *c.LiveVersion
+			}
+			key := fmt.Sprintf("%s@%d", c.Name, verNum)
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			item, ok := batchItems[fmt.Sprintf("%s@%d", imp.Name, reqVer)]
+			if !ok {
+				continue
+			}
+			vCopy := item.Version
+			if !isCodeRulebookVersion(&vCopy) {
+				continue
+			}
+			if depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits); err == nil && len(depRB.Imports) > 0 {
+				walk(depRB.Imports, depth+1)
+			}
+		}
+	}
+	walk(rb.Imports, 1)
+	return depImports, warnings
 }

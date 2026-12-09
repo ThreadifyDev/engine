@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/rbac"
 	"threadify-go/shared/teams"
@@ -31,6 +30,7 @@ import (
 	"github.com/threadify/engine/internal/retention"
 	"github.com/threadify/engine/internal/workerpool"
 	"github.com/threadify/engine/pkg/ledger"
+	"github.com/threadify/engine/pkg/rulebook"
 	"go.uber.org/zap"
 )
 
@@ -61,7 +61,6 @@ type ThreadService struct {
 	cacheManager          domain.CacheManager
 	connectionMgr         domain.ConnectionManager
 	codeRulebooks         *CodeRulebookService
-	browserActionMappings actionmapping.Store
 	authService           *AuthService
 	accessService         *ThreadAccessService
 	validationService     *ValidationService
@@ -409,6 +408,18 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 
 	s.cacheManager.SetThread(threadID, thread)
 
+	if s.codeRulebooks != nil && thread.ContractName != "" {
+		if rb, rbErr := s.codeRulebooks.ForThread(ctx, thread); rbErr == nil && rb != nil && rb.HasThreadStartRules() {
+			if startRes, startErr := s.codeRulebooks.EvaluateThreadStart(ctx, rb, thread); startErr != nil {
+				s.logger.Warn("thread start rules failed", zap.String("thread_id", threadID), zap.Error(startErr))
+			} else if len(startRes.NextSteps) > 0 {
+				if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, nil, startRes.NextSteps, thread.StartedAt); nextErr != nil {
+					s.logger.Warn("failed to store initial next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
+				}
+			}
+		}
+	}
+
 	if s.notificationService != nil && s.codeRulebooks != nil && thread.ContractName != "" {
 		startedThread := *thread
 		s.runBackground(func() {
@@ -517,6 +528,84 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	}
 	if err := validateThreadKeyRefs(thread, req.Refs); err != nil {
 		return errResp(err.Error())
+	}
+
+	// Enforce rulebook step scope (allow/ignore/onUnknown) before allocating step
+	// rows, hash-chain entries, or rulebook evaluations.
+	if thread.ContractName != "" && s.codeRulebooks != nil {
+		if rb, rbErr := s.codeRulebooks.ForThread(ctx, thread); rbErr == nil && rb != nil {
+			scopeCheck := rb.CheckStepScope(req.StepName)
+			switch scopeCheck.Action {
+			case rulebook.StepScopeIgnore:
+				if _, omitErr := s.codeRulebooks.RecordOmittedStep(ctx, thread.ID, req.StepName); omitErr != nil {
+					s.logger.Warn("failed to record omitted step counter",
+						zap.String("thread_id", thread.ID),
+						zap.String("step", req.StepName),
+						zap.Error(omitErr),
+					)
+				}
+				return &domain.RecordEventResponse{
+					Action:   ActionRecordThreadEvent,
+					Status:   StepStatusSuccess,
+					Code:     "step_omitted",
+					Message:  fmt.Sprintf("Step %q omitted by rulebook step scope", req.StepName),
+					ThreadID: req.ThreadID,
+				}
+			case rulebook.StepScopeDeny:
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				if denyErr := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+					Step:    req.StepName,
+					Rule:    scopeCheck.Rule,
+					Message: scopeCheck.Message,
+					Actor:   ownerID,
+					Count:   1,
+					FirstAt: now,
+					LastAt:  now,
+				}); denyErr != nil {
+					s.logger.Warn("failed to record step-scope denial",
+						zap.String("thread_id", thread.ID),
+						zap.String("step", req.StepName),
+						zap.Error(denyErr),
+					)
+				}
+				return &domain.RecordEventResponse{
+					Action:   ActionRecordThreadEvent,
+					Status:   StepStatusError,
+					Code:     "step_not_allowed",
+					Message:  scopeCheck.Message,
+					ThreadID: req.ThreadID,
+				}
+			}
+			// Enforce active `threadify.STRICT` next-step expectations: the very next
+			// non-ignored step in the thread MUST match the expected next step(s).
+			if nextSteps, nextErr := s.codeRulebooks.GetNextSteps(ctx, thread.ID); nextErr == nil && len(nextSteps) > 0 {
+				if strictCheck := rulebook.CheckStrictNextStep(nextSteps, req.StepName); strictCheck.Action == rulebook.StepScopeDeny {
+					now := time.Now().UTC().Format(time.RFC3339Nano)
+					if denyErr := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+						Step:    req.StepName,
+						Rule:    strictCheck.Rule,
+						Message: strictCheck.Message,
+						Actor:   ownerID,
+						Count:   1,
+						FirstAt: now,
+						LastAt:  now,
+					}); denyErr != nil {
+						s.logger.Warn("failed to record strict-next denial",
+							zap.String("thread_id", thread.ID),
+							zap.String("step", req.StepName),
+							zap.Error(denyErr),
+						)
+					}
+					return &domain.RecordEventResponse{
+						Action:   ActionRecordThreadEvent,
+						Status:   StepStatusError,
+						Code:     "unexpected_next_step",
+						Message:  strictCheck.Message,
+						ThreadID: req.ThreadID,
+					}
+				}
+			}
+		}
 	}
 
 	_ = classifyInput
@@ -1029,7 +1118,9 @@ type threadWaitCanceller interface {
 // Contract-linked threads auto-complete on terminal state; manual completion is rejected for them.
 func (s *ThreadService) EndThread(
 	ctx context.Context,
-	threadID, actorID, actorService, status, reason string,
+	threadID, actorID, actorService string,
+	status domain.ThreadStatus,
+	reason string,
 	recordedAt time.Time,
 ) error {
 	return s.endThreadInternal(ctx, threadID, actorID, actorService, status, reason, recordedAt, endThreadOptions{})
@@ -1038,7 +1129,9 @@ func (s *ThreadService) EndThread(
 // EndThreadByManagement ends a thread on behalf of a dashboard/API operator with app-level thread.end permission.
 func (s *ThreadService) EndThreadByManagement(
 	ctx context.Context,
-	companyID, threadID, actorID, status, reason string,
+	companyID, threadID, actorID string,
+	status domain.ThreadStatus,
+	reason string,
 	recordedAt time.Time,
 ) error {
 	return s.endThreadInternal(ctx, threadID, actorID, ActorServiceRuleEngine, status, reason, recordedAt, endThreadOptions{
@@ -1050,15 +1143,17 @@ func (s *ThreadService) EndThreadByManagement(
 
 // AutoCloseThread closes an active thread from a system lifecycle rule (such as
 // rulebook maxDuration expiration or a rule calling ctx.closeThread). It returns
-// closed=true if the thread was active and transitioned, or closed=false if the
+// closed=true if the thread was open and transitioned, or closed=false if the
 // thread had already ended or been deleted.
 func (s *ThreadService) AutoCloseThread(
 	ctx context.Context,
-	threadID, status, reason string,
+	threadID string,
+	status domain.ThreadStatus,
+	reason string,
 	recordedAt time.Time,
 ) (bool, error) {
 	if status == "" {
-		status = ThreadStatusClosed
+		status = domain.ThreadStatusClosed
 	}
 	if recordedAt.IsZero() {
 		recordedAt = time.Now().UTC()
@@ -1100,7 +1195,7 @@ func (s *ThreadService) PrepareRunningDelete(ctx context.Context, threadID, dele
 			StepName:         "global",
 			OwnerID:          deletedBy,
 			Timestamp:        time.Now().UTC(),
-			StepStatus:       ThreadStatusCancelled,
+			StepStatus:       domain.ThreadStatusCancelled.String(),
 			Status:           "none",
 			Severity:         "info",
 			Message:          "Thread cancelled: " + reason,
@@ -1131,7 +1226,7 @@ func (s *ThreadService) PrepareRunningDeletesBatch(ctx context.Context, threadID
 		StepName:         "global",
 		OwnerID:          deletedBy,
 		Timestamp:        now,
-		StepStatus:       ThreadStatusCancelled,
+		StepStatus:       domain.ThreadStatusCancelled.String(),
 		Status:           "none",
 		Severity:         "info",
 		Message:          "Thread cancelled: " + reason,
@@ -1242,15 +1337,16 @@ func (s *ThreadService) isThreadDeleted(ctx context.Context, threadID string) bo
 
 func (s *ThreadService) endThreadInternal(
 	ctx context.Context,
-	threadID, actorID, actorService, status, reason string,
+	threadID, actorID, actorService string,
+	status domain.ThreadStatus,
+	reason string,
 	recordedAt time.Time,
 	opts endThreadOptions,
 ) error {
 	if status == "" {
-		status = ThreadStatusCancelled
+		status = domain.ThreadStatusCancelled
 	}
-	validStatus := status == ThreadStatusCancelled || status == ThreadStatusCompleted || (opts.allowClosed && status == ThreadStatusClosed)
-	if !validStatus {
+	if !status.IsValidEndStatus(opts.allowClosed) {
 		return ErrInvalidThreadStatus
 	}
 
@@ -1301,26 +1397,23 @@ func (s *ThreadService) endThreadInternal(
 	}
 
 	// Early exit if the thread is already terminal.
-	if thread.Status == domain.ThreadStatusCompleted ||
-		thread.Status == domain.ThreadStatusCancelled ||
-		thread.Status == domain.ThreadStatusClosed ||
-		thread.Status == domain.ThreadStatusFailed {
+	if !thread.Status.CanEnd() {
 		s.logger.Debug("thread already terminal, rejecting EndThread",
 			zap.String("thread_id", threadID),
-			zap.String("current_status", string(thread.Status)))
+			zap.String("current_status", thread.Status.String()))
 		return ErrThreadAlreadyEnded
 	}
 
 	// 1. Update thread status (and resolve pending waits/grants when supported) atomically in PostgreSQL.
 	waitMsg := opts.waitMessage
 	if waitMsg == "" {
-		waitMsg = "Thread " + status
+		waitMsg = "Thread " + status.String()
 		if reason != "" {
 			waitMsg += ": " + reason
 		}
 	}
 	type terminalStatusWithWaitsUpdater interface {
-		UpdateTerminalStatusAndWaits(ctx context.Context, threadID, status, waitMessage string, timestamp time.Time) error
+		UpdateTerminalStatusAndWaits(ctx context.Context, threadID string, status domain.ThreadStatus, waitMessage string, timestamp time.Time) error
 	}
 	waitsCancelledInline := false
 	if combined, ok := s.repo.(terminalStatusWithWaitsUpdater); ok {
@@ -1343,7 +1436,7 @@ func (s *ThreadService) endThreadInternal(
 			"threadId":    threadID,
 			"ownerId":     actorID,
 			"companyId":   thread.CompanyID,
-			"status":      status,
+			"status":      status.String(),
 			"startedAt":   recordedAt.Format(time.RFC3339Nano),
 			"completedAt": recordedAt.Format(time.RFC3339Nano),
 		}); err != nil {
@@ -1358,9 +1451,9 @@ func (s *ThreadService) endThreadInternal(
 
 		activityType := "thread_cancelled"
 		switch status {
-		case ThreadStatusCompleted:
+		case domain.ThreadStatusCompleted:
 			activityType = "thread_completed"
-		case ThreadStatusClosed:
+		case domain.ThreadStatusClosed:
 			activityType = "thread_closed"
 		}
 
@@ -1370,7 +1463,7 @@ func (s *ThreadService) endThreadInternal(
 			"actor":        actorID,
 			"actorService": actorService,
 			"timestamp":    recordedAt.Format(time.RFC3339Nano),
-			"payload":      map[string]interface{}{"reason": reason, "status": status},
+			"payload":      map[string]interface{}{"reason": reason, "status": status.String()},
 		}); err != nil {
 			s.logger.Warn("failed to publish end activity", zap.String("threadId", threadID), zap.Error(err))
 		}
@@ -1382,7 +1475,7 @@ func (s *ThreadService) endThreadInternal(
 		notificationType := domain.NotificationType(fmt.Sprintf("thread.%s", status))
 
 		// Special handling for cancellations: route as step.cancelled for WS subscriptions
-		if status == string(domain.ThreadStatusCancelled) {
+		if status == domain.ThreadStatusCancelled {
 			notificationSource = domain.NotificationSourceStep
 			notificationType = domain.NotificationTypeStepCancelled
 		}
@@ -1393,34 +1486,34 @@ func (s *ThreadService) endThreadInternal(
 			OwnerID:          actorID,
 			ContractName:     thread.ContractName,
 			Timestamp:        recordedAt,
-			StepStatus:       status,
+			StepStatus:       status.String(),
 			Status:           "none",
 			Severity:         "info",
-			Message:          "Thread " + status + ": " + reason,
+			Message:          "Thread " + status.String() + ": " + reason,
 			Source:           notificationSource,
 			NotificationType: notificationType,
 		})
 	}
 	if s.notificationService != nil && thread.ContractName != "" {
 		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
-		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status)
+		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status.String())
 		cancelTimer()
 	}
 	if !waitsCancelledInline {
 		if canceller, ok := s.waitRepo.(threadWaitCanceller); ok {
 			waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = canceller.CancelThreadWaits(waitCtx, threadID, status, waitMsg)
+			_ = canceller.CancelThreadWaits(waitCtx, threadID, status.String(), waitMsg)
 			waitCancel()
 		}
 	}
 	if s.natsClient != nil && s.natsClient.Conn() != nil {
-		if msg, err := json.Marshal(map[string]string{"type": "thread.ended", "status": status}); err == nil {
+		if msg, err := json.Marshal(map[string]string{"type": "thread.ended", "status": status.String()}); err == nil {
 			_ = s.natsClient.Conn().Publish(natsrepo.ThreadUpdateSubject(threadID), msg)
 		}
 	}
 	if !opts.skipEndRules && s.codeRulebooks != nil && thread.ContractName != "" {
 		ended := *thread
-		ended.Status = domain.ThreadStatus(status)
+		ended.Status = status
 		s.runBackground(func() { s.publishThreadEndVerdicts(&ended, actorID, recordedAt) })
 	}
 

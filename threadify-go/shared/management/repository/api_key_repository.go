@@ -216,8 +216,8 @@ func (r *apiKeyRepository) CreateWithNewServiceAccountAndRole(
 	)
 	batch.Queue(`
 		INSERT INTO api_keys (id, key_hash, key_prefix, name, user_id, service_account_id, company_id, expires_at, created_at)
-		SELECT $1, $2, $3, $4, $5::varchar, $6, $7, $8::timestamp, NOW()
-		 WHERE EXISTS (SELECT 1 FROM service_accounts WHERE id = $6)`,
+		SELECT $1::varchar, $2::varchar, $3::varchar, $4::varchar, $5::varchar, $6::varchar, $7::varchar, $8::timestamp, NOW()
+		 WHERE EXISTS (SELECT 1 FROM service_accounts WHERE id = $6::varchar)`,
 		apiKey.ID, apiKey.KeyHash, apiKey.KeyPrefix, apiKey.Name,
 		apiKey.UserID, sa.ID, apiKey.CompanyID, apiKey.ExpiresAt,
 	)

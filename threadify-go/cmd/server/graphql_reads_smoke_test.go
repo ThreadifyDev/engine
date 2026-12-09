@@ -48,9 +48,7 @@ func verifyReadsAreGraphQL(t *testing.T, apiURL, apiKey string) {
 	}{
 		{`{ engineSettings }`, "engineSettings", "/v1/engine/settings", "public_url", "", 0},
 		{`{ aiSettings }`, "aiSettings", "/v1/engine/settings/ai", "enabled", "", 0},
-		{`{ ingestionRules }`, "ingestionRules", "/v1/engine/ingestion-rules", "revision", "", 0},
-		{`{ browserActionMappings }`, "browserActionMappings", "/v1/engine/browser-action-mappings", "rules", "", 0},
-		{`{ observedBrowserActions }`, "observedBrowserActions", "/v1/engine/browser-action-mappings/observed", "actions", "", 0},
+		{`{ otelOperations }`, "otelOperations", "/v1/engine/otel-operations", "operations", "", 0},
 		{`{ engineUsers }`, "engineUsers", "/v1/users", "users", "", 0},
 		{`{ serviceAccounts }`, "serviceAccounts", "/v1/service-accounts", "Test service", "", 0},
 		{`{ roles(level: "app_level") }`, "roles", "/v1/roles/app_level", "admin", "", 0},

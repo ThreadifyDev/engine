@@ -56,6 +56,7 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			ruleStep, result, err = s.codeRulebooks.EvaluateStepOnly(ctx, rb, thread, req, ownerID)
 		} else {
 			result, err = s.codeRulebooks.EvaluateStep(ctx, rb, thread, req, ownerID)
+			ruleStep = rulebook.Step{Name: stepName, Status: req.Status}
 		}
 		if err != nil {
 			s.logger.Error("rulebook evaluation failed", zap.String("thread_id", threadID), zap.Error(err))
@@ -95,6 +96,9 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			if s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, runs) {
 				s.workflowDispatcher.KickRuns(runs)
 			}
+			if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
+				s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
+			}
 			if result.CloseThread != nil {
 				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
 			} else {
@@ -104,6 +108,9 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 		}
 		if canMergeCommit {
 			s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil)
+			if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
+				s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
+			}
 			if result.CloseThread != nil {
 				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
 			} else {
@@ -113,6 +120,9 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			return
 		}
 		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openContractGraph(), thread, req.Status, req)
+		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
+			s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
+		}
 		if result.CloseThread != nil {
 			s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
 		} else {
@@ -292,7 +302,7 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 		return deny("Rulebook unavailable")
 	}
 	if !req.Cancel {
-		if thread.Status != domain.ThreadStatusActive {
+		if !thread.AcceptsSteps() {
 			return deny("Thread is not active")
 		}
 		result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner, req.Context)
@@ -300,8 +310,12 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 			reply.Decision = "unavailable"
 			return deny("Rules couldn't be checked")
 		}
+		if len(result.NextSteps) > 0 {
+			reply.NextSteps = result.NextSteps
+		}
 		switch result.Decision {
 		case rulebook.DecisionDeny:
+			now := time.Now().UTC().Format(time.RFC3339Nano)
 			for _, v := range result.Verdicts {
 				if v.Outcome == rulebook.OutcomeDenied {
 					details := map[string]interface{}{"rule": v.Rule, "rulebook": rb.Name()}
@@ -315,6 +329,22 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 						Type: "rule_denied", Severity: v.Severity, Message: v.Message,
 						Details: details,
 					})
+					if err := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+						Step:    req.StepName,
+						Rule:    v.Rule,
+						Message: v.Message,
+						Actor:   owner,
+						Count:   1,
+						FirstAt: now,
+						LastAt:  now,
+					}); err != nil {
+						s.logger.Warn("failed to record denied can attempt",
+							zap.String("thread_id", thread.ID),
+							zap.String("step", req.StepName),
+							zap.String("rule", v.Rule),
+							zap.Error(err),
+						)
+					}
 				}
 			}
 			return deny(reply.Violations[0].Message)
@@ -328,12 +358,15 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 			return deny("Rules couldn't be checked")
 		}
 	}
-	result, err := s.waitRepo.Claim(ctx, req, owner)
+	claimResult, err := s.waitRepo.Claim(ctx, req, owner)
 	if err != nil {
 		reply.Decision = "unavailable"
 		return deny("Live validation state unavailable")
 	}
-	return result
+	if len(reply.NextSteps) > 0 && len(claimResult.NextSteps) == 0 {
+		claimResult.NextSteps = reply.NextSteps
+	}
+	return claimResult
 }
 
 // publishThreadEndVerdicts runs thread-event rules (`on: "$thread.*"` etc.) and publishes a
@@ -449,6 +482,11 @@ func (s *ThreadService) PublishWorkflowOutcome(ctx context.Context, run domain.W
 		return
 	}
 	at := time.Now().UTC()
+	if len(result.NextSteps) > 0 {
+		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, thread.ID, nil, result.NextSteps, at); nextErr != nil {
+			s.logger.Warn("failed to update thread next steps from workflow outcome", zap.String("thread_id", thread.ID), zap.Error(nextErr))
+		}
+	}
 	eventName := "$workflow." + run.Status
 	s.notificationService.dispatchRuleTriggers(ctx, thread, "workflow:"+run.ID+":"+run.Status, string(rulebook.TriggerWorkflow), "", eventName, run.CausationDepth+1, result.Triggers, at)
 	if len(result.Verdicts) == 0 {
@@ -659,7 +697,7 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	if err != nil || thread == nil {
 		return false, nil
 	}
-	if thread.Status != domain.ThreadStatusActive || thread.ContractName == "" {
+	if !thread.AcceptsSteps() || thread.ContractName == "" {
 		return false, nil
 	}
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
@@ -680,6 +718,11 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	result, err := s.codeRulebooks.EvaluateAfter(ctx, rb, thread, sourceRulebook, ruleName, triggerStep, event.DeadlineAt)
 	if err != nil {
 		return false, fmt.Errorf("evaluate after rule %q: %w", ruleName, err)
+	}
+	if len(result.NextSteps) > 0 {
+		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, thread.ID, nil, result.NextSteps, event.DeadlineAt.UTC()); nextErr != nil {
+			s.logger.Warn("failed to update thread next steps from after rule", zap.String("thread_id", thread.ID), zap.Error(nextErr))
+		}
 	}
 	depth := s.causationDepthForStep(triggerStepID, nil)
 	violations := ruleViolations(rb.Name(), result.Verdicts)
@@ -749,9 +792,9 @@ func (s *NotificationService) applyRuleCloseThread(ctx context.Context, threadID
 	if s.threadCloser == nil || action == nil || threadID == "" {
 		return
 	}
-	status := action.Status
+	status := domain.ThreadStatus(action.Status)
 	if status == "" {
-		status = ThreadStatusClosed
+		status = domain.ThreadStatusClosed
 	}
 	reason := action.Reason
 	if reason == "" && action.Rule != "" {
@@ -764,7 +807,7 @@ func (s *NotificationService) applyRuleCloseThread(ctx context.Context, threadID
 		s.logger.Error("failed to close thread from rule action",
 			zap.String("thread_id", threadID),
 			zap.String("rule", action.Rule),
-			zap.String("status", status),
+			zap.String("status", status.String()),
 			zap.Error(err),
 		)
 	}

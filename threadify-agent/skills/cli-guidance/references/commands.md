@@ -19,11 +19,15 @@ command arguments.
 threadify rule setup                                  # Download .threadify/rules.d.ts & rulebook-workflows.d.ts
 threadify rule pull [name] [--version N]              # Pull rulebooks into threadify/rulebooks/
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on new-violations>0
+threadify rule test threadify/rulebooks/refunds.rulebook.ts --fail-on deprecated-imports
 threadify rule diff threadify/rulebooks/refunds.rulebook.ts
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts            # Uploads Draft (own team, or Default for admins)
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --team payments # Admins: assign new rulebook to a team slug
 threadify rule sync threadify/rulebooks/refunds.rulebook.ts --publish  # Promotes Live
 threadify rule sync threadify/rulebooks --y                              # Syncs every changed rulebook in the folder
+threadify rule share payments --teams checkout,billing                  # Share read-only for cross-team imports (--private | --teams | --engine)
+threadify rule deprecate payments --message "Use payments-v2" --date 2027-01-31 # Notice-only deprecation (--remove to clear)
+threadify rule delete payments --yes                                    # Delete rulebook (blocked if active importers exist)
 ```
 
 ## Hosted workflows (`@threadify/workflows`)
@@ -79,7 +83,7 @@ threadify profiles create --type-id TYPE_ID --ref-value CUST-001 --name "Jane Do
 threadify profiles list --type Customers
 threadify profiles get --type Customers --ref-value CUST-001
 threadify profiles history --id PROFILE_ID
-threadify ingestion-rules get
+threadify otel-operations get --team payments
 ```
 
 Use `threadify help` or the public command guide for flags beyond these.

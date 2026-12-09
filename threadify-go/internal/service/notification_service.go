@@ -39,7 +39,7 @@ type NotificationService struct {
 	validationPool        *workerpool.Pool
 	notificationPool      *workerpool.Pool
 	timeoutMonitor        domain.TimeoutMonitor
-	threadCloser          func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)
+	threadCloser          func(ctx context.Context, threadID string, status domain.ThreadStatus, reason string, recordedAt time.Time) (bool, error)
 	workflowTrigger       func(ctx context.Context, event domain.WorkflowTriggerEvent)
 	workflowDispatcher    WorkflowDispatcher
 	stepCausation         sync.Map // stepID -> int
@@ -107,7 +107,7 @@ func (s *NotificationService) submitThreadValidation(threadID string, job func(c
 
 // SetThreadCloser registers the callback used by rulebook actions (e.g. ctx.closeThread)
 // to atomically close and seal an active thread.
-func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threadID, status, reason string, recordedAt time.Time) (bool, error)) {
+func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threadID string, status domain.ThreadStatus, reason string, recordedAt time.Time) (bool, error)) {
 	s.threadCloser = fn
 }
 
@@ -595,7 +595,7 @@ func (s *NotificationService) processValidationNotifications(
 		// Update thread status to "completed" synchronously.
 		// This is critical: it must happen before any WebSocket disconnect can call EndThread.
 		if s.threadRepo != nil {
-			if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, ThreadStatusCompleted, eventTimestamp); err != nil {
+			if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, domain.ThreadStatusCompleted, eventTimestamp); err != nil {
 				s.logger.Error("failed to update thread status",
 					zap.String("thread_id", threadID), zap.Error(err))
 			} else {
@@ -634,7 +634,7 @@ func (s *NotificationService) processValidationNotifications(
 			LastHash:        thread.LastHash,
 			StartedAt:       thread.StartedAt,
 			CompletedAt:     thread.CompletedAt,
-		}, ThreadStatusCompleted); err != nil {
+		}, domain.ThreadStatusCompleted); err != nil {
 			s.logger.Error("failed to archive thread metadata", zap.Error(err))
 		}
 	}

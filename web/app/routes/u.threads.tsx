@@ -15,6 +15,7 @@ import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
 import ThreadsGettingStarted from '~/components/thread/ThreadsGettingStarted';
 import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
+import OverflowMenu from '~/components/OverflowMenu';
 import { ThreadIntegrityIcon } from '~/components/thread/ThreadIntegrityIcon';
 import { TeamChip } from '~/components/TeamChip';
 import { usePermissions } from '~/components/SessionProvider';
@@ -382,7 +383,7 @@ export default function ThreadsPage() {
                     />
                   )}
                   {(searchResults.length > 0 || hasActiveThreadFilters(lastExecutedFiltersRef.current)) && (
-                    <GuideDisclosure openLabel="Record threads from another service" closeLabel="Hide SDK guide">
+                    <GuideDisclosure openLabel="Record threads from another service" closeLabel="Hide SDK guide" className="mt-5 hidden sm:block">
                       <ThreadsSdkGuide />
                     </GuideDisclosure>
                   )}
@@ -521,7 +522,7 @@ function ThreadSearchResults({
     <div className="space-y-2">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          {canDelete && (
+          {canDelete && selectedIds.size > 0 && (
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-bold text-ink shadow-sm">
               <input
                 type="checkbox"
@@ -530,7 +531,8 @@ function ThreadSearchResults({
                 onChange={onToggleSelectAll}
                 className="h-4 w-4 rounded border-2 border-ink"
               />
-              <span>Select all on page</span>
+              <span className="hidden sm:inline">Select all on page</span>
+              <span className="sm:hidden">All</span>
             </label>
           )}
           <div className="text-xs font-medium uppercase tracking-wide text-stone-500">
@@ -538,28 +540,43 @@ function ThreadSearchResults({
           </div>
         </div>
 
-        {canDelete && (
+        {canDelete && selectedIds.size > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={selectedIds.size === 0}
               onClick={onDeleteSelected}
-              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50 press"
+              className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm hover:bg-stone-50 press"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete selected ({selectedIds.size})
+              <span className="hidden sm:inline">Delete selected ({selectedIds.size})</span>
+              <span className="sm:hidden">Delete ({selectedIds.size})</span>
             </button>
-            {onDeleteAllMatching && (
+            {onDeleteAllMatching && allOnPageSelected && (
               <button
                 type="button"
                 onClick={onDeleteAllMatching}
-                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-coral px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press"
+                className="hidden items-center gap-1.5 rounded-lg border-2 border-ink bg-coral sm:inline-flex px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm press"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {filtersActive
                   ? `Delete all ${totalResults.toLocaleString()} matching`
                   : `Delete all ${totalResults.toLocaleString()} threads`}
               </button>
+            )}
+            {/* Phones keep the bulk delete out of sight until asked for. */}
+            {onDeleteAllMatching && allOnPageSelected && (
+              <OverflowMenu
+                className="sm:hidden"
+                label="More thread actions"
+                items={[{
+                  label: filtersActive
+                    ? `Delete all ${totalResults.toLocaleString()} matching`
+                    : `Delete all ${totalResults.toLocaleString()} threads`,
+                  icon: <Trash2 className="h-4 w-4" />,
+                  danger: true,
+                  onClick: onDeleteAllMatching,
+                }]}
+              />
             )}
           </div>
         )}
@@ -618,7 +635,7 @@ function ThreadSearchResults({
               )}
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                  <h3 className="min-w-0 flex-1 break-words text-base font-semibold text-stone-900 sm:truncate">
+                  <h3 className="min-w-0 flex-1 basis-full break-words text-base font-semibold text-stone-900 sm:basis-0 sm:truncate">
                     {threadTitle}
                   </h3>
                   {(thread.teams ?? []).length > 0 && (
@@ -710,7 +727,7 @@ function ThreadSearchResults({
                 </div>
               </div>
 
-              <div className="flex-shrink-0 self-stretch sm:self-auto">
+              <div className="hidden flex-shrink-0 sm:block">
                 <button className="w-full rounded-lg px-3 py-1.5 text-right text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-50 hover:text-emerald-900 sm:w-auto sm:text-left">
                   View →
                 </button>

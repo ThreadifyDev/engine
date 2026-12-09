@@ -21,7 +21,6 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.uber.org/zap"
 
-	"threadify-go/shared/actionmapping"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/ingestion"
 	"threadify-go/shared/rbac"
@@ -113,6 +112,7 @@ type services struct {
 	auth         *service.AuthService
 	thread       *service.ThreadService
 	otelTrace    *service.OTelTraceService
+	otelOps      *service.OTelOperationsService
 	stepEvent    *service.StepEventService
 	threadAccess *service.ThreadAccessService
 	plan         domain.PlanService
@@ -130,6 +130,7 @@ type services struct {
 type appHandlers struct {
 	wsHandler          *handlers.WebSocketHandler
 	otlpTrace          *handlers.OTLPTraceHandler
+	otelOpsHandler     *handlers.OTelOperationsHandler
 	contractHandler    *handlers.ContractHandler
 	rulebookHandler    *handlers.RulebookHandler
 	profileCodeHandler *handlers.ProfileCodeHandler
@@ -241,14 +242,10 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		return nil, fmt.Errorf("initialize browser authentication: %w", err)
 	}
 	sharedauth.SetBrowserService(browser)
-	var ingestionRules ingestion.Store = postgres.NewLiveIngestionRules(inf.db.Pool)
-	var actionMappings actionmapping.Store = postgres.NewLiveBrowserActionMappings(inf.db.Pool)
-	hdlrs.otlpTrace.WithIngestionRules(ingestionRules)
-	svcs.thread.SetBrowserActionMappings(actionMappings)
-	svcs.contract.SetActionMappings(actionMappings)
-	if svcs.workflow != nil {
-		svcs.workflow.SetActionMappings(actionMappings)
-	}
+	var otelStore ingestion.Store = postgres.NewLiveOTelOperations(inf.db.Pool)
+	svcs.otelOps = service.NewOTelOperationsService(otelStore, inf.db.Pool, repos.contract)
+	hdlrs.otelOpsHandler = handlers.NewOTelOperationsHandler(svcs.otelOps)
+	hdlrs.otlpTrace.WithIngestionRules(otelStore)
 	agent := newAgentConnection(cfg, logger)
 	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
 	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
@@ -261,18 +258,17 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	// the same functions the management writes use.
 	hdlrs.graphqlResolver.SetSettings(&settingsReads{
 		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
-		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, ingestion: ingestionRules, mappings: actionMappings,
+		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, otelOps: svcs.otelOps,
 		fused: svcs.fused,
 	})
 	if hdlrs.fusedHandler != nil {
 		// Give FusedHandler the browser service so OAuth redirect URIs & webhook URLs match request origin.
 		hdlrs.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, browser, logger)
 	}
-	router := browser.ActionMappingsHandler(actionMappings, svcs.thread.ValidateActionMapping,
-		browser.IngestionRulesHandler(ingestionRules, browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
-			agent.ApplyGateway(toBundleGateway(eff))
-		}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
-			browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser))))))
+	router := browser.AISettingsHandler(aiDefaults, func(eff sharedauth.EffectiveAIGateway) {
+		agent.ApplyGateway(toBundleGateway(eff))
+	}, browser.EngineSettingsHandler(cfg.Server.PublicURL,
+		browser.UserManagement(buildRouter(cfg, inf, svcs, repos, hdlrs, logger, agent, mgmt, browser))))
 	appHandler, err := browser.OAuthServer(ctx, rbacLoader, cfg.Server.PublicURL, dashboard.Wrap(browser.Wrap(licensed.WrapEngine(router))))
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
@@ -586,6 +582,8 @@ func initServices(
 		WithLiveNotifier(inf.liveNotifier).
 		WithThreadMirror(inf.threadMirror).
 		WithRuleStepLog(repos.ruleSteps).
+		WithContractRepository(repos.contract).
+		WithCodeRulebooks(codeRulebooksSvc).
 		WithStepEventService(stepEventSvc).
 		WithThreadRepository(repos.threadCache).
 		WithContractTTL(contractTTL).
@@ -613,7 +611,6 @@ func initServices(
 		repos.workflow,
 		wfLedger,
 		repos.contract,
-		nil,
 		planSvc,
 		inf.workerPools.Workflow,
 		cfg.Workflows,
@@ -828,6 +825,13 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		whGroup.POST("/:name/versions/:version/status", whWriteGuard, wbh.TransitionStatus)
 		whGroup.PATCH("/:name", whWriteGuard, wbh.SetEnabled)
 	}
+	if oh := hdlrs.otelOpsHandler; oh != nil {
+		otelReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "ingestion_rules.read")
+		otelWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "ingestion_rules.update")
+		oo := v1.Group("/engine/otel-operations")
+		oo.PUT("", otelWriteGuard, oh.SaveOperations)
+		oo.POST("/preview", otelReadGuard, oh.PreviewOperations)
+	}
 	if fh := hdlrs.fusedHandler; fh != nil {
 		fusedReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.read")
 		fusedWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.update")
@@ -899,6 +903,9 @@ func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 		rb := rg.Group("/rulebooks")
 		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
 		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
+		rb.PUT("/:name/sharing", writeGuard, rh.UpdateSharing)
+		rb.PUT("/:name/deprecation", writeGuard, rh.SetDeprecation)
+		rb.DELETE("/:name/deprecation", writeGuard, rh.ClearDeprecation)
 	}
 }
 

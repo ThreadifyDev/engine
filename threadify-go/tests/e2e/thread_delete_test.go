@@ -326,7 +326,7 @@ module.exports = rulebook(%q, [
 	// 2. GraphQL threads filter matches refKey / refValue / refs just like bulk delete.
 	t.Run("graphql_filter_parity", func(t *testing.T) {
 		data := gql(t, adminKey, `
-			query($contract: String, $tags: [String!], $refs: JSON, $refKey: String, $refValue: String) {
+			query($contract: String, $tags: [String!], $refs: Map, $refKey: String, $refValue: String) {
 				threads(contractName: $contract, tags: $tags, refs: $refs, refKey: $refKey, refValue: $refValue) {
 					totalCount
 					threads { id }

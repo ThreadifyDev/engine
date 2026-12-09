@@ -21,6 +21,8 @@ func ToContractDTO(d *domain.Contract) *dto.Contract {
 		LiveVersion:   d.LiveVersion,
 		OwnerID:       d.OwnerID,
 		IsPublic:      d.IsPublic,
+		Sharing:       d.EffectiveSharing(),
+		Deprecation:   d.Deprecation(),
 		IsDeleted:     d.IsDeleted,
 		CreatedAt:     d.CreatedAt,
 		UpdatedAt:     d.UpdatedAt,
