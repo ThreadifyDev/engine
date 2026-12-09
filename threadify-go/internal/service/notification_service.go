@@ -31,6 +31,7 @@ type NotificationService struct {
 	stepStateRepo         domain.StepStateRepository
 	codeRulebooks         *CodeRulebookService // set when code rulebooks check steps
 	threadRepo            domain.ThreadRepository
+	ledgerHashStore       domain.LedgerHashStore
 	cacheManager          domain.CacheManager
 	natsPublisher         domain.NotificationPublisher
 	natsArchivalPublisher *natsrepo.ArchivalPublisher
@@ -103,6 +104,12 @@ func (s *NotificationService) submitThreadValidation(threadID string, job func(c
 		s.threadValMu.Unlock()
 	}
 	return submitted
+}
+
+// SetLedgerHashStore overrides the LedgerHashStore used to chain and PQ-seal
+// archived validation_result violation events.
+func (s *NotificationService) SetLedgerHashStore(store domain.LedgerHashStore) {
+	s.ledgerHashStore = store
 }
 
 // SetThreadCloser registers the callback used by rulebook actions (e.g. ctx.closeThread)
@@ -194,11 +201,13 @@ func NewNotificationService(
 	timeoutMonitor domain.TimeoutMonitor,
 	logger *zap.Logger,
 ) *NotificationService {
+	ledgerHashStore, _ := threadRepo.(domain.LedgerHashStore)
 	return &NotificationService{
 		validationService:     validationService,
 		activityRepo:          activityRepo,
 		stepStateRepo:         stepStateRepo,
 		threadRepo:            threadRepo,
+		ledgerHashStore:       ledgerHashStore,
 		cacheManager:          cacheManager,
 		natsPublisher:         natsPublisher,
 		natsArchivalPublisher: natsArchivalPublisher,
@@ -575,6 +584,19 @@ func (s *NotificationService) processValidationNotifications(
 		Timestamp:      eventTimestamp,
 	}
 
+	if s.natsArchivalPublisher != nil {
+		if executionNotif.Severity == "warning" {
+			if err := s.archiveNotification(ctx, executionNotif); err != nil {
+				s.logger.Error("failed to archive execution warning", zap.Error(err))
+			}
+		}
+		if validationNotif.Status == ValidationStatusViolated || validationNotif.Severity == "warning" {
+			if err := s.archiveNotification(ctx, validationNotif); err != nil {
+				s.logger.Error("failed to archive validation result", zap.Error(err))
+			}
+		}
+	}
+
 	// Intentional detached context: this goroutine outlives the request lifecycle.
 	if s.natsPublisher != nil {
 		go s.publishDualNotifications(context.Background(), executionNotif, validationNotif)
@@ -799,15 +821,6 @@ func (s *NotificationService) publishToAuthorizedMembers(ctx context.Context, no
 		zap.Int("total_users", len(users)),
 		zap.Strings("perms", requiredPerms),
 	)
-
-	shouldArchive := notification.Source == domain.NotificationSourceRule &&
-		(notification.Status == "violated" || notification.Severity == "warning")
-
-	if s.natsArchivalPublisher != nil && publishedCount > 0 && shouldArchive {
-		if err := s.archiveNotification(ctx, notification); err != nil {
-			s.logger.Error("failed to archive validation result", zap.Error(err))
-		}
-	}
 }
 
 // recipientsFor returns the members who should receive notification, using the same
@@ -945,20 +958,6 @@ func (s *NotificationService) publishDualNotifications(
 		zap.Int("validation_count", validationCount),
 		zap.Int("total_users", len(users)),
 	)
-
-	if s.natsArchivalPublisher == nil {
-		return
-	}
-	if executionCount > 0 && executionNotif.Severity == "warning" {
-		if err := s.archiveNotification(ctx, executionNotif); err != nil {
-			s.logger.Error("failed to archive execution warning", zap.Error(err))
-		}
-	}
-	if validationCount > 0 && (validationNotif.Status == "violated" || validationNotif.Severity == "warning") {
-		if err := s.archiveNotification(ctx, validationNotif); err != nil {
-			s.logger.Error("failed to archive validation result", zap.Error(err))
-		}
-	}
 }
 
 // shouldReceiveNotification reports whether a user should receive a notification
@@ -999,8 +998,12 @@ func (s *NotificationService) shouldReceiveNotification(
 	return false
 }
 
-// archiveNotification publishes a notification as an activity log event to NATS for archival.
+// archiveNotification chains and PQ-seals a validation notification into the
+// thread's SHA3-256 + Ed25519 + ML-DSA-65 ledger and publishes it to NATS for archival.
 func (s *NotificationService) archiveNotification(ctx context.Context, n domain.ValidationNotification) error {
+	if s.natsArchivalPublisher == nil {
+		return nil
+	}
 	detailsJSON, _ := json.Marshal(n.Details)
 
 	idempotencyKey := ""
@@ -1015,23 +1018,25 @@ func (s *NotificationService) archiveNotification(ctx context.Context, n domain.
 		stepID = n.StepName + ":" + idempotencyKey
 	}
 
-	return s.natsArchivalPublisher.PublishActivityLog(ctx, map[string]interface{}{
-		"threadId":           n.ThreadID,
-		"type":               ActivityTypeValidationResult,
-		"stepId":             stepID,
-		"actor":              n.OwnerID,
-		"actorService":       ActorServiceRuleEngine,
-		"timestamp":          n.Timestamp.Format(time.RFC3339),
-		"status":             n.Status,
-		"notificationId":     n.NotificationID,
-		"notificationStepId": n.StepID,
-		"source":             n.Source,
-		"notificationType":   n.NotificationType,
-		"stepStatus":         n.StepStatus,
-		"violationType":      n.ViolationType,
-		"severity":           n.Severity,
-		"message":            n.Message,
-		"details":            string(detailsJSON),
+	return publishHashedActivity(ctx, s.ledgerHashStore, s.natsArchivalPublisher, ledgerActivityInput{
+		ThreadID:     n.ThreadID,
+		ActivityType: ActivityTypeValidationResult,
+		StepID:       stepID,
+		Status:       n.Status,
+		Actor:        n.OwnerID,
+		ActorService: ActorServiceRuleEngine,
+		RecordedAt:   n.Timestamp,
+		Payload: map[string]string{
+			"notificationId":     n.NotificationID,
+			"notificationStepId": n.StepID,
+			"source":             string(n.Source),
+			"notificationType":   string(n.NotificationType),
+			"stepStatus":         n.StepStatus,
+			"violationType":      n.ViolationType,
+			"severity":           n.Severity,
+			"message":            n.Message,
+			"details":            string(detailsJSON),
+		},
 	})
 }
 

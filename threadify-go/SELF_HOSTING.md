@@ -413,16 +413,6 @@ accounting across a restart. Set
 `THREADIFY_SMOKE_REGISTRY_URL` to an isolated Registry fixture to exercise actual
 Registry handlers; never point this test at a production Registry.
 
-## OTLP execution completion
-
-`POST /v1/traces` automatically completes engine-created, contract-free trace threads after accepting an ended root span (no parent ID). Exporters that omit an upstream parent can mark the final invocation span with the boolean attribute `threadify.run.complete=true`. Only a span attribute is accepted as this marker; a resource-wide value cannot accidentally close every span. The root's end timestamp becomes `completedAt`.
-
-Completion means execution ended, including failed executions. Individual span outcomes remain recorded independently. It does not mean a support ticket was resolved or every distributed span has been delivered. Accepted late spans for the same trace extend the existing hash chain without reopening the thread. Root/completion retries do not duplicate recorded spans. An absent root/marker leaves a thread active; the engine does not guess completion from idle time.
-
-Contract-linked threads and explicit targets outside the engine-created trace namespace keep their existing lifecycle. Their normal terminal-write restrictions still apply. A replay of an already-recorded root can automatically complete a trace imported before this behavior was enabled.
-
-OTLP execution timestamps come from the producer: span `start_time_unix_nano` and `end_time_unix_nano` supply step start/end, and the ended root/marked invocation supplies run completion. The run starts at the earliest span in its initial received batch. Activity `recorded_at` uses the span's end time; storage `created_at` on step records remains arrival time. PostgreSQL stores microsecond precision. Historical ingestion does not retimestamp execution to the present. Hashes retain ingestion order while authenticating each event's producer timestamp.
-
 ## Billing integration
 
 Fused Registry owns product access and live allowances. Threadify uses its dedicated handshake, heartbeat, and signed usage-report endpoints. The limits are never persisted in the local database; account binding, stable installation identity, usage counters, and the reporting outbox are durable. Local payment processing stays disabled. See [Registry integration](docs/REGISTRY_INTEGRATION.md) for setup, migration, and enforcement semantics.

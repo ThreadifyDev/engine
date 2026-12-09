@@ -316,8 +316,6 @@ type Query {
   engineSettings: JSON!
   # AI provider settings. Keys and certificates are never returned.
   aiSettings: JSON!
-  # Per-team OpenTelemetry operations list, tallies, rulebook links, and advanced patterns.
-  otelOperations(team: String): JSON!
   # People with access to this Engine.
   engineUsers: JSON!
   # The signed-in person's profile and company.
@@ -405,6 +403,9 @@ type Query {
 
   # Dynamic topology graph stitching inputs, rulebooks/rules, workflows, HTTP hosts, and workflow steps.
   workflowFlowGraph(contract: String, includeDrafts: Boolean): WorkflowFlowGraph!
+
+  # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and workflows.
+  threadComparisonFlow(threadId: ID!): ThreadComparisonFlow!
 
   # What one code rulebook version caught on real threads over the last `days`
   # (default 30, up to 365). Without a version: the live one, else the latest.
@@ -1212,4 +1213,113 @@ type WorkflowFlowGraph {
   edges: [FlowGraphEdge!]!
   warnings: [FlowGraphWarning!]!
   summary: FlowGraphSummary!
+}
+
+# ---------- Thread expected-vs-actual comparison flow ----------
+
+type ComparisonStepScope {
+  allowMode: String!
+  allow: [String!]!
+  ignore: [String!]!
+  onUnknown: String
+}
+
+type ComparisonRulebookInfo {
+  name: String!
+  version: Int!
+  isRoot: Boolean!
+  maxDuration: String
+  stepScope: ComparisonStepScope
+  ruleCount: Int!
+}
+
+type ComparisonTimer {
+  rule: String!
+  rulebook: String!
+  severity: String!
+  wait: String!
+  triggerStep: String
+  deadlineAt: String
+  status: String!
+  message: String
+}
+
+type ComparisonSummary {
+  expectedSteps: Int!
+  matchedSteps: Int!
+  unreachedSteps: Int!
+  unexpectedSteps: Int!
+  violatedSteps: Int!
+  failedSteps: Int!
+  rulesTotal: Int!
+  rulesPassed: Int!
+  rulesViolated: Int!
+  rulesDenied: Int!
+  rulesNotTriggered: Int!
+  workflowsExpected: Int!
+  workflowsTriggered: Int!
+  workflowsCompleted: Int!
+  workflowsFailed: Int!
+  workflowsNotTriggered: Int!
+  denialsCount: Int!
+  omittedCount: Int!
+  pendingNextCount: Int!
+  pendingTimersCount: Int!
+}
+
+type ComparisonFlowNode {
+  id: ID!
+  kind: String!
+  label: String!
+  subtitle: String
+  status: String!
+  expected: Boolean!
+  actual: Boolean!
+  rulebook: String
+  rulebookVersion: Int
+  severity: String
+  stepName: String
+  idempotencyKey: String
+  stepStatus: String
+  actorService: String
+  retryCount: Int!
+  startedAt: String
+  finishedAt: String
+  violationCount: Int!
+  denialCount: Int!
+  runCount: Int!
+  timerDeadlineAt: String
+  timerWait: String
+  nextMode: String
+  nextReason: String
+  metadata: JSON
+}
+
+type ComparisonFlowEdge {
+  id: ID!
+  from: String!
+  to: String!
+  kind: String!
+  label: String
+  status: String!
+  expected: Boolean!
+  actual: Boolean!
+  animated: Boolean!
+}
+
+type ThreadComparisonFlow {
+  threadId: ID!
+  threadStatus: String!
+  contractName: String
+  contractVersion: Int
+  hasRulebook: Boolean!
+  rulebooks: [ComparisonRulebookInfo!]!
+  summary: ComparisonSummary!
+  nodes: [ComparisonFlowNode!]!
+  edges: [ComparisonFlowEdge!]!
+  denials: [StepDenial!]!
+  omittedSteps: JSON
+  nextSteps: [NextStepExpectation!]!
+  timers: [ComparisonTimer!]!
+  workflowRuns: [WorkflowRunInfo!]!
 }

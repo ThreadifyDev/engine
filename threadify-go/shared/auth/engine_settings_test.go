@@ -30,7 +30,7 @@ func TestEnginePublicURLPersistenceAndScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ui", setting.Source)
 	require.Equal(t, 30, setting.ThreadRetentionDays)
-	require.Equal(t, "https://public.example.test/threadify/v1/traces", setting.Endpoints["otel"])
+	require.NotContains(t, setting.Endpoints, "otel")
 	require.Equal(t, "https://public.example.test/threadify/mcp", setting.Endpoints["mcp"])
 	other := *owner
 	other.CompanyID = "other"

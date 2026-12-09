@@ -931,60 +931,40 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		PRIMARY KEY (thread_id, step_name)
 	);
 
-	CREATE TABLE IF NOT EXISTS otel_trace_correlations (
+	DO $$ BEGIN
+		IF to_regclass('otel_trace_correlations') IS NOT NULL AND to_regclass('thread_key_correlations') IS NULL THEN
+			ALTER TABLE otel_trace_correlations RENAME TO thread_key_correlations;
+		END IF;
+		IF to_regclass('thread_key_correlations') IS NOT NULL THEN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema()
+				  AND table_name = 'thread_key_correlations'
+				  AND column_name = 'trace_id'
+			) THEN
+				ALTER TABLE thread_key_correlations RENAME COLUMN trace_id TO thread_key;
+			END IF;
+			ALTER TABLE thread_key_correlations ALTER COLUMN thread_key TYPE TEXT;
+			ALTER TABLE thread_key_correlations DROP COLUMN IF EXISTS completed;
+		END IF;
+	END $$;
+
+	CREATE TABLE IF NOT EXISTS thread_key_correlations (
 		company_id VARCHAR(255) NOT NULL,
-		trace_id VARCHAR(255) NOT NULL,
+		thread_key TEXT NOT NULL,
 		thread_id VARCHAR(255) NOT NULL DEFAULT '',
-		completed BOOLEAN NOT NULL DEFAULT FALSE,
 		lock_token VARCHAR(255),
 		lock_expires_at TIMESTAMP,
 		expires_at TIMESTAMP NOT NULL,
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		PRIMARY KEY (company_id, trace_id)
+		PRIMARY KEY (company_id, thread_key)
 	);
 
-	CREATE TABLE IF NOT EXISTS otel_span_states (
-		company_id VARCHAR(255) NOT NULL,
-		trace_id VARCHAR(255) NOT NULL,
-		span_id VARCHAR(255) NOT NULL,
-		state VARCHAR(255) NOT NULL,
-		token VARCHAR(255) NOT NULL DEFAULT '',
-		expires_at TIMESTAMP NOT NULL,
-		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		PRIMARY KEY (company_id, trace_id, span_id)
-	);
-	ALTER TABLE otel_span_states ALTER COLUMN state TYPE VARCHAR(255);
-
+	-- OpenTelemetry ingestion moved to the standalone threadify-otel bridge binary.
+	DROP TABLE IF EXISTS otel_span_states;
 	DROP TABLE IF EXISTS ingestion_rules_state;
-
-	CREATE TABLE IF NOT EXISTS otel_team_ingestion_config (
-		company_id VARCHAR(255) NOT NULL,
-		team_id VARCHAR(255) NOT NULL,
-		revision VARCHAR(255) NOT NULL DEFAULT '',
-		rows JSONB NOT NULL DEFAULT '[]'::jsonb,
-		advanced_include JSONB NOT NULL DEFAULT '[]'::jsonb,
-		advanced_exclude JSONB NOT NULL DEFAULT '[]'::jsonb,
-		updated_at TIMESTAMPTZ,
-		PRIMARY KEY (company_id, team_id)
-	);
-
-	CREATE TABLE IF NOT EXISTS otel_operation_tallies (
-		company_id VARCHAR(255) NOT NULL,
-		team_id VARCHAR(255) NOT NULL,
-		bucket_hour TIMESTAMPTZ NOT NULL,
-		service VARCHAR(255) NOT NULL,
-		operation VARCHAR(512) NOT NULL,
-		span_count BIGINT NOT NULL DEFAULT 0,
-		trace_count BIGINT NOT NULL DEFAULT 0,
-		marked BOOLEAN NOT NULL DEFAULT FALSE,
-		default_step_name VARCHAR(512) NOT NULL DEFAULT '',
-		attribute_counts JSONB NOT NULL DEFAULT '{}'::jsonb,
-		first_seen_at TIMESTAMPTZ NOT NULL,
-		last_seen_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (company_id, team_id, bucket_hour, service, operation)
-	);
-	CREATE INDEX IF NOT EXISTS idx_otel_op_tallies_team_bucket
-		ON otel_operation_tallies (company_id, team_id, bucket_hour DESC);
+	DROP TABLE IF EXISTS otel_team_ingestion_config;
+	DROP TABLE IF EXISTS otel_operation_tallies;
 
 	-- Browser steps are declared in code; dashboard input mappings were removed.
 	DROP TABLE IF EXISTS browser_action_mappings_state;

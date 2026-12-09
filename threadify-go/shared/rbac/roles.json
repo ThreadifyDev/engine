@@ -26,8 +26,6 @@
         "engine_settings.update",
         "ai_settings.read",
         "ai_settings.update",
-        "ingestion_rules.read",
-        "ingestion_rules.update",
         "fused_connector.read",
         "fused_connector.update",
         "company.update",
@@ -64,7 +62,6 @@
         "metrics_template.read",
         "member.view",
         "engine_settings.read",
-        "ingestion_rules.read",
         "fused_connector.read",
         "agent.use",
         "thread.read",
@@ -126,7 +123,6 @@
         "entity_profile_type.update",
         "entity_profile_type.delete",
         "engine_settings.read",
-        "ingestion_rules.read",
         "fused_connector.read",
         "team.read"
       ]

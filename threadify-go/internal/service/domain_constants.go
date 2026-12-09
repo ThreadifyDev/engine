@@ -27,5 +27,6 @@ const (
 
 const (
 	ActivityTypeValidationResult = "validation_result"
+	ActivityTypeStepDenied       = "step_denied"
 	ActorServiceRuleEngine       = "rule_engine"
 )

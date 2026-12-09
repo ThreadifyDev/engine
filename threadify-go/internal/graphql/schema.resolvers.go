@@ -1145,15 +1145,6 @@ func (r *queryResolver) AiSettings(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AISettings(ctx) })
 }
 
-// OtelOperations is the resolver for the otelOperations field.
-func (r *queryResolver) OtelOperations(ctx context.Context, team *string) (scalars.JSON, error) {
-	teamRef := ""
-	if team != nil {
-		teamRef = *team
-	}
-	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.OTelOperations(ctx, teamRef) })
-}
-
 // EngineUsers is the resolver for the engineUsers field.
 func (r *queryResolver) EngineUsers(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EngineUsers(ctx) })
@@ -1317,6 +1308,11 @@ func (r *queryResolver) WorkflowRuns(ctx context.Context, workflow *string, thre
 // WorkflowFlowGraph is the resolver for the workflowFlowGraph field.
 func (r *queryResolver) WorkflowFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*generated.WorkflowFlowGraph, error) {
 	return r.workflowFlowGraphQuery(ctx, contract, includeDrafts)
+}
+
+// ThreadComparisonFlow is the resolver for the threadComparisonFlow field.
+func (r *queryResolver) ThreadComparisonFlow(ctx context.Context, threadID string) (*generated.ThreadComparisonFlow, error) {
+	return r.threadComparisonFlowQuery(ctx, threadID)
 }
 
 // RulebookResults is the resolver for the rulebookResults field.

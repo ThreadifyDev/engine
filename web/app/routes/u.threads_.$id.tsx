@@ -1,8 +1,14 @@
 import { TabBar } from '~/components/TabBar';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ThreadInviteResponse } from '~/lib/api';
-import { graphqlClient, type Thread, type StepStateInfo, type ThreadNotification } from '~/lib/graphql';
+import {
+  graphqlClient,
+  type ComparisonFlowNode,
+  type Thread,
+  type StepStateInfo,
+  type ThreadNotification,
+} from '~/lib/graphql';
 import { formatTeamError } from '~/lib/team-errors';
 import { getConfig } from '~/config.client';
 import { usePermissions } from '~/components/SessionProvider';
@@ -13,7 +19,9 @@ import {
   AlertTriangle,
   Check,
   ChevronRight,
+  Clock,
   Copy,
+  GitCompare,
   Loader2,
   StopCircle,
   UserPlus,
@@ -33,13 +41,29 @@ import { StepHistoryContent } from '~/components/thread/StepHistoryContent';
 import { SubStateSidebar } from '~/components/thread/SubStateSidebar';
 import { StepValidationResultsView } from '~/components/thread/StepValidationResultsView';
 import { NotificationDetailView } from '~/components/thread/NotificationDetailView';
+import ThreadComparisonFlowView from '~/components/thread/ThreadComparisonFlowView';
+import {
+  ComparisonNodeDetail,
+  DenialsListDetail,
+  OmittedStepsDetail,
+} from '~/components/thread/ComparisonNodeDetail';
 import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 
-type TabType = 'timeline' | 'gantt';
-type SidebarView = 'step' | 'participants' | 'validations' | 'step-validations' | 'step-violations' | null;
+type TabType = 'timeline' | 'comparison';
+type SidebarView =
+  | 'step'
+  | 'participants'
+  | 'validations'
+  | 'step-validations'
+  | 'step-violations'
+  | 'comparison-node'
+  | 'comparison-omitted'
+  | 'comparison-denials'
+  | null;
 
 export default function ThreadDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
@@ -62,9 +86,16 @@ export default function ThreadDetailPage() {
   const [inviteCopyError, setInviteCopyError] = useState(false);
   useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
   useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
-  const [activeTab, setActiveTab] = useState<TabType>('timeline');
+  const activeTab: TabType = searchParams.get('view') === 'comparison' ? 'comparison' : 'timeline';
+  const setActiveTab = (next: TabType) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === 'timeline') params.delete('view');
+    else params.set('view', next);
+    setSearchParams(params, { replace: true });
+  };
   const [sidebarView, setSidebarView] = useState<SidebarView>(null);
   const [selectedStep, setSelectedStep] = useState<StepStateInfo | null>(null);
+  const [selectedComparisonNode, setSelectedComparisonNode] = useState<ComparisonFlowNode | null>(null);
   const [showContext, setShowContext] = useState(false);
   const [previousView, setPreviousView] = useState<SidebarView>(null);
   const [severityFilter, setSeverityFilter] = useState<Set<string>>(new Set(['critical', 'major', 'warning', 'minor', 'info', 'unclassified']));
@@ -79,6 +110,7 @@ export default function ThreadDetailPage() {
     setShowEndModal(false);
     setShowDeleteModal(false);
     setShowInviteModal(false);
+    setSelectedComparisonNode(null);
   }, [id]);
 
   const { data: thread, isLoading, error, isRefetching } = useQuery({
@@ -137,12 +169,15 @@ export default function ThreadDetailPage() {
       if (fullRefresh || steps.length > 3) {
         fullRefresh = false;
         void queryClient.invalidateQueries({ queryKey: ['thread', id] });
+        void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       } else if (steps.length > 0) {
         await loadChangedSteps(steps);
+        void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       }
       if (notificationsChanged) {
         void queryClient.invalidateQueries({ queryKey: ['threadNotifications', id] });
         void queryClient.invalidateQueries({ queryKey: ['stepViolations', id] });
+        void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       }
       if (historyChanged) void queryClient.invalidateQueries({ queryKey: ['stepHistory', id] });
     };
@@ -239,6 +274,22 @@ export default function ThreadDetailPage() {
     step.stepName === selectedStepForViolations?.stepName && step.idempotencyKey === selectedStepForViolations?.idempotencyKey
   ) ?? selectedStepForViolations;
 
+
+  // Fetch expected-vs-actual comparison flow when the Comparison Flow tab is open
+  const {
+    data: comparisonFlow,
+    isLoading: comparisonLoading,
+    error: comparisonError,
+  } = useQuery({
+    queryKey: ['threadComparisonFlow', id],
+    queryFn: () => graphqlClient.getThreadComparisonFlow(id!),
+    enabled: !!id && !threadDeleted && activeTab === 'comparison',
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+
+  const currentComparisonNode =
+    comparisonFlow?.nodes.find(n => n.id === selectedComparisonNode?.id) ?? selectedComparisonNode;
 
   // Fetch step history only when participants view is opened
   const { data: allStepHistory } = useQuery({
@@ -346,7 +397,10 @@ export default function ThreadDetailPage() {
         ...(endReason.trim() ? { reason: endReason.trim() } : {}),
       });
       setShowEndModal(false);
-      await queryClient.invalidateQueries({ queryKey: ['thread', id] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['thread', id] }),
+        queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] }),
+      ]);
     } catch (err) {
       setEndError(err instanceof Error ? err.message : 'Failed to end thread');
     } finally {
@@ -417,8 +471,44 @@ export default function ThreadDetailPage() {
           {/* Tabs */}
           <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border-2 border-ink bg-white shadow-sm" />
-            <TabBar label="Thread view" value={activeTab} onChange={setActiveTab} panelId="thread-panel" surface={false} className="relative hidden w-full p-1.5 sm:flex sm:flex-1"
-              items={[{value:'timeline',label:'Timeline'}]} />
+            <TabBar
+              label="Thread view"
+              value={activeTab}
+              onChange={setActiveTab}
+              panelId="thread-panel"
+              surface={false}
+              className="relative flex w-full p-1.5 sm:flex-1"
+              items={[
+                {
+                  value: 'timeline',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="h-4 w-4" />
+                      Timeline
+                    </span>
+                  ),
+                  shortLabel: 'Timeline',
+                  text: 'Timeline',
+                },
+                {
+                  value: 'comparison',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <GitCompare className="h-4 w-4" />
+                      Comparison Flow
+                      {((thread.denials?.length ?? 0) > 0 || (thread.nextSteps?.length ?? 0) > 0) && (
+                        <span className="rounded-full border border-ink bg-coral/40 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-ink">
+                          {(thread.denials?.reduce((sum, d) => sum + (d.count || 1), 0) ?? 0) +
+                            (thread.nextSteps?.length ?? 0)}
+                        </span>
+                      )}
+                    </span>
+                  ),
+                  shortLabel: 'Compare',
+                  text: 'Comparison Flow',
+                },
+              ]}
+            />
 
             {/* Action Buttons */}
             <div className="relative flex flex-wrap gap-2">
@@ -485,14 +575,6 @@ export default function ThreadDetailPage() {
           {/* Tab Content */}
           <div id="thread-panel" role="tabpanel" aria-label="Thread content" className="mt-6">
             {activeTab === 'timeline' && (
-              // <ThreadTimelineView 
-              //   steps={thread.steps || []} 
-              //   threadStatus={thread.status}
-              //   onStepClick={(step) => {
-              //     setSelectedStep(step);
-              //     setSidebarView('step');
-              //   }}
-              // />
               <GanttTimelineView
                 steps={thread.steps || []}
                 threadStatus={thread.status}
@@ -501,6 +583,46 @@ export default function ThreadDetailPage() {
                 onStepClick={(step) => {
                   setSelectedStep(step);
                   setSidebarView('step');
+                }}
+              />
+            )}
+            {activeTab === 'comparison' && (
+              <ThreadComparisonFlowView
+                flow={comparisonFlow}
+                isLoading={comparisonLoading}
+                error={comparisonError instanceof Error ? comparisonError : null}
+                selectedService={selectedService}
+                onNodeSelect={(node) => {
+                  // For actual executed steps with no special comparison-only overlays (or when clicking directly),
+                  // open ComparisonNodeDetail which also offers a one-click jump to Step Details — or jump straight
+                  // to Step Details if it's a clean actual step with no denials.
+                  if (node.kind === 'step' && node.actual && node.denialCount === 0 && !node.nextMode && node.expected) {
+                    const matched = (thread.steps ?? []).find(
+                      s =>
+                        s.stepName === node.stepName &&
+                        (!node.idempotencyKey || s.idempotencyKey === node.idempotencyKey),
+                    );
+                    if (matched) {
+                      setSelectedStep(matched);
+                      setSelectedComparisonNode(null);
+                      setSidebarView('step');
+                      return;
+                    }
+                  }
+                  setSelectedComparisonNode(node);
+                  setSelectedStep(null);
+                  setPreviousView(null);
+                  setSidebarView('comparison-node');
+                }}
+                onOpenOmitted={() => {
+                  setSelectedComparisonNode(null);
+                  setSelectedStep(null);
+                  setSidebarView('comparison-omitted');
+                }}
+                onOpenDenials={() => {
+                  setSelectedComparisonNode(null);
+                  setSelectedStep(null);
+                  setSidebarView('comparison-denials');
                 }}
               />
             )}
@@ -723,6 +845,67 @@ export default function ThreadDetailPage() {
                 setSidebarView(null);
               }}
             />
+          </RightSidebar>
+        )}
+
+        {sidebarView === 'comparison-node' && currentComparisonNode && comparisonFlow && (
+          <RightSidebar
+            isOpen={true}
+            onClose={() => {
+              setSidebarView(null);
+              setSelectedComparisonNode(null);
+              setPreviousView(null);
+            }}
+            title={
+              currentComparisonNode.kind === 'rule'
+                ? 'Rule Comparison'
+                : currentComparisonNode.kind === 'workflow'
+                  ? 'Workflow Comparison'
+                  : currentComparisonNode.kind === 'event'
+                    ? 'Lifecycle Event'
+                    : 'Step Comparison'
+            }
+            width="lg"
+          >
+            <ComparisonNodeDetail
+              node={currentComparisonNode}
+              workflowRuns={comparisonFlow.workflowRuns}
+              timers={comparisonFlow.timers}
+              onOpenActualStep={(stepName, idempotencyKey) => {
+                const matched = (thread.steps ?? []).find(
+                  s => s.stepName === stepName && (!idempotencyKey || s.idempotencyKey === idempotencyKey),
+                );
+                if (matched) {
+                  setSelectedStep(matched);
+                  setSidebarView('step');
+                }
+              }}
+            />
+          </RightSidebar>
+        )}
+
+        {sidebarView === 'comparison-omitted' && comparisonFlow && (
+          <RightSidebar
+            isOpen={true}
+            onClose={() => setSidebarView(null)}
+            title="Omitted Steps"
+            width="md"
+          >
+            <OmittedStepsDetail
+              omittedSteps={comparisonFlow.omittedSteps}
+              rulebooks={comparisonFlow.rulebooks}
+            />
+          </RightSidebar>
+        )}
+
+        {sidebarView === 'comparison-denials' && comparisonFlow && (
+          <RightSidebar
+            isOpen={true}
+            onClose={() => setSidebarView(null)}
+            title="Denied Step Attempts"
+            width="md"
+          >
+            <DenialsListDetail denials={comparisonFlow.denials} />
           </RightSidebar>
         )}
 

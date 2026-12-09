@@ -22,7 +22,6 @@ import (
 	"go.uber.org/zap"
 
 	sharedauth "threadify-go/shared/auth"
-	"threadify-go/shared/ingestion"
 	"threadify-go/shared/rbac"
 	sharedrepo "threadify-go/shared/repository"
 
@@ -111,8 +110,7 @@ type services struct {
 	manager      *service.ServiceManager
 	auth         *service.AuthService
 	thread       *service.ThreadService
-	otelTrace    *service.OTelTraceService
-	otelOps      *service.OTelOperationsService
+	threadKey    *service.ThreadKeyService
 	stepEvent    *service.StepEventService
 	threadAccess *service.ThreadAccessService
 	plan         domain.PlanService
@@ -129,8 +127,6 @@ type services struct {
 
 type appHandlers struct {
 	wsHandler          *handlers.WebSocketHandler
-	otlpTrace          *handlers.OTLPTraceHandler
-	otelOpsHandler     *handlers.OTelOperationsHandler
 	contractHandler    *handlers.ContractHandler
 	rulebookHandler    *handlers.RulebookHandler
 	profileCodeHandler *handlers.ProfileCodeHandler
@@ -146,9 +142,6 @@ func (s *services) stopAll(ctx context.Context) error {
 		return nil
 	}
 	var result error
-	if s.otelTrace != nil {
-		result = errors.Join(result, s.otelTrace.Stop(ctx))
-	}
 	if s.fusedSubscriber != nil {
 		result = errors.Join(result, s.fusedSubscriber.Stop(ctx))
 	}
@@ -242,10 +235,6 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		return nil, fmt.Errorf("initialize browser authentication: %w", err)
 	}
 	sharedauth.SetBrowserService(browser)
-	var otelStore ingestion.Store = postgres.NewLiveOTelOperations(inf.db.Pool)
-	svcs.otelOps = service.NewOTelOperationsService(otelStore, inf.db.Pool, repos.contract)
-	hdlrs.otelOpsHandler = handlers.NewOTelOperationsHandler(svcs.otelOps)
-	hdlrs.otlpTrace.WithIngestionRules(otelStore)
 	agent := newAgentConnection(cfg, logger)
 	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
 	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
@@ -258,7 +247,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	// the same functions the management writes use.
 	hdlrs.graphqlResolver.SetSettings(&settingsReads{
 		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
-		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults, otelOps: svcs.otelOps,
+		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults,
 		fused: svcs.fused,
 	})
 	if hdlrs.fusedHandler != nil {
@@ -434,7 +423,7 @@ type repositories struct {
 	stepStateCache  graphql.StepStateLiveReader
 	validationCache graphql.ValidationLiveReader
 	access          domain.LiveAccessRepository
-	otelTrace       domain.OTelTraceCorrelationRepository
+	threadKey       domain.ThreadKeyCorrelationRepository
 	hashStore       domain.ThreadHashStore
 	ruleSteps       service.RuleStepLog
 
@@ -501,7 +490,7 @@ func initRepositories(
 	liveAccess.SetRBACLoader(rbacLoader)
 	liveAccess.SetNotifier(inf.liveNotifier)
 	r.access = liveAccess
-	r.otelTrace = postgres.NewLiveOTelTraceRepository(inf.db.Pool, 24*time.Hour, 30*time.Second)
+	r.threadKey = postgres.NewLiveThreadKeyRepository(inf.db.Pool, 24*time.Hour, 30*time.Second)
 	r.ruleSteps = postgres.NewLiveRuleStepRepository(inf.db.Pool, inf.threadMirror)
 
 	// --- nats ---
@@ -599,12 +588,7 @@ func initServices(
 	if err != nil {
 		return nil, fmt.Errorf("build thread service: %w", err)
 	}
-	svcs.otelTrace = service.NewOTelTraceService(svcs.thread, repos.otelTrace, logger)
-	svcs.otelTrace.SetBufferConfig(
-		cfg.OTel.BufferSize,
-		cfg.OTel.MaxBufferSpans,
-		time.Duration(cfg.OTel.FlushIntervalMs)*time.Millisecond,
-	)
+	svcs.threadKey = service.NewThreadKeyService(svcs.thread, repos.threadKey, logger)
 
 	wfLedger := service.NewThreadWorkflowLedger(svcs.thread, repos.workflow, repos.ruleSteps)
 	svcs.workflow = service.NewWorkflowService(
@@ -685,7 +669,6 @@ func initHandlers(
 		svcs.plan,
 		&cfg.WebSocket, logger,
 	)
-	h.otlpTrace = handlers.NewOTLPTraceHandler(svcs.otelTrace, svcs.auth, svcs.plan, logger)
 
 	h.graphqlResolver = graphql.NewResolver(
 		repos.threadCache, repos.stepStateCache, repos.validationCache, repos.access,
@@ -741,10 +724,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
 		threadEvents(repos.threadCache, inf.natsPool.GetClient().Conn()),
 	)
-
-	// Standard OTLP/HTTP trace ingestion (API key authentication is handled by
-	// the OTLP handler so protocol errors remain protobuf-encoded).
-	r.POST("/v1/traces", hdlrs.otlpTrace.HandleTraces)
 
 	// GraphQL.
 	r.POST("/graphql",
@@ -824,13 +803,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		whGroup.GET("/:name/versions", whReadGuard, wbh.ListVersions)
 		whGroup.POST("/:name/versions/:version/status", whWriteGuard, wbh.TransitionStatus)
 		whGroup.PATCH("/:name", whWriteGuard, wbh.SetEnabled)
-	}
-	if oh := hdlrs.otelOpsHandler; oh != nil {
-		otelReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "ingestion_rules.read")
-		otelWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "ingestion_rules.update")
-		oo := v1.Group("/engine/otel-operations")
-		oo.PUT("", otelWriteGuard, oh.SaveOperations)
-		oo.POST("/preview", otelReadGuard, oh.PreviewOperations)
 	}
 	if fh := hdlrs.fusedHandler; fh != nil {
 		fusedReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.read")

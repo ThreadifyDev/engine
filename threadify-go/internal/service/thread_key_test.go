@@ -2,33 +2,169 @@ package service
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/domain"
 	"go.uber.org/zap"
+	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
+	"threadify-go/shared/rbac"
 )
+
+func withTeamCtx(teamID string, isDefault bool) context.Context {
+	ctx := context.WithValue(context.Background(), sharedauth.CtxTeamID, teamID)
+	return context.WithValue(ctx, sharedauth.CtxIsDefaultTeam, isDefault)
+}
+
+type fakeThreadKeyWriter struct {
+	mu        sync.Mutex
+	starts    []*domain.StartThreadCmd
+	threads   map[string]*domain.Thread
+	statuses  map[string]domain.ThreadStatus
+	lookupErr error
+}
+
+func newFakeThreadKeyWriter() *fakeThreadKeyWriter {
+	return &fakeThreadKeyWriter{
+		threads:  make(map[string]*domain.Thread),
+		statuses: make(map[string]domain.ThreadStatus),
+	}
+}
+
+func (f *fakeThreadKeyWriter) LookupThreadForIngestion(_ context.Context, threadID, _, companyID string) (*domain.Thread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		return nil, f.lookupErr
+	}
+	th, ok := f.threads[threadID]
+	if !ok {
+		return nil, shderrors.ErrThreadNotFound
+	}
+	if th.CompanyID != companyID {
+		return nil, shderrors.ErrAccessDenied
+	}
+	cp := *th
+	if st, has := f.statuses[threadID]; has {
+		cp.Status = st
+	}
+	return &cp, nil
+}
+
+func (f *fakeThreadKeyWriter) StartThreadForIngestion(_ context.Context, req *domain.StartThreadCmd, ownerID, companyID string) *domain.StartThreadResponse {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := *req
+	f.starts = append(f.starts, &cp)
+	name, ver := parseContractIdentifier(req.ContractName)
+	var verPtr *int
+	if ver > 0 {
+		v := ver
+		verPtr = &v
+	}
+	refs := make(map[string]string, len(req.Refs))
+	for k, v := range req.Refs {
+		refs[k] = v
+	}
+	th := &domain.Thread{
+		ID:              req.ThreadID,
+		CompanyID:       companyID,
+		OwnerID:         ownerID,
+		Label:           req.Label,
+		ContractName:    name,
+		ContractVersion: verPtr,
+		Status:          domain.ThreadStatusActive,
+		Refs:            refs,
+		Tags:            append([]string(nil), req.Tags...),
+	}
+	f.threads[req.ThreadID] = th
+	return &domain.StartThreadResponse{
+		Action:          ActionStartThread,
+		Status:          StepStatusSuccess,
+		ThreadID:        req.ThreadID,
+		Label:           th.Label,
+		ContractName:    th.ContractName,
+		ContractVersion: th.ContractVersion,
+		Refs:            th.Refs,
+		Tags:            th.Tags,
+	}
+}
+
+type fakeThreadKeyCorrelationRepo struct {
+	mu      sync.Mutex
+	threads map[string]string
+	locks   map[string]string
+}
+
+func newFakeThreadKeyCorrelationRepo() *fakeThreadKeyCorrelationRepo {
+	return &fakeThreadKeyCorrelationRepo{
+		threads: make(map[string]string),
+		locks:   make(map[string]string),
+	}
+}
+
+func (r *fakeThreadKeyCorrelationRepo) GetThreadID(_ context.Context, companyID, key string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.threads[companyID+":"+key], nil
+}
+
+func (r *fakeThreadKeyCorrelationRepo) BindOrGetThreadID(_ context.Context, companyID, key, threadID string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := companyID + ":" + key
+	if existing := r.threads[k]; existing != "" {
+		return existing, nil
+	}
+	r.threads[k] = threadID
+	return threadID, nil
+}
+
+func (r *fakeThreadKeyCorrelationRepo) AcquireCreationLock(_ context.Context, companyID, key, token string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := companyID + ":" + key
+	if r.locks[k] != "" {
+		return false, nil
+	}
+	r.locks[k] = token
+	return true, nil
+}
+
+func (r *fakeThreadKeyCorrelationRepo) ReleaseCreationLock(_ context.Context, companyID, key, token string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := companyID + ":" + key
+	if r.locks[k] == token {
+		delete(r.locks, k)
+	}
+	return nil
+}
 
 func TestThreadKeyCreationAndContractResume(t *testing.T) {
 	ctx := context.Background()
-	writer := newFakeOTelThreadWriter()
-	repo := newFakeOTelCorrelationRepository()
-	svc := NewOTelTraceService(writer, repo, zap.NewNop())
-	first := svc.startSDKThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: " session-1 ", Label: "Original", ContractName: "agent:3", Refs: map[string]string{"customer": "customer-1"}, Tags: []string{"agent"}}, "owner", "company")
+	writer := newFakeThreadKeyWriter()
+	repo := newFakeThreadKeyCorrelationRepo()
+	svc := NewThreadKeyService(writer, repo, zap.NewNop())
+	first := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: " session-1 ", Label: "Original", ContractName: "agent:3", Refs: map[string]string{"customer": "customer-1"}, Tags: []string{"agent"}}, "owner", "company")
 	require.Equal(t, StepStatusSuccess, first.Status, first.Message)
 	require.Equal(t, "session-1", first.ThreadKey)
 	require.Equal(t, "agent", first.ContractName)
 	require.Equal(t, 3, *first.ContractVersion)
+
 	for _, contract := range []string{"", "agent", "agent:3"} {
 		// Recreate the service with an empty correlation cache, as after a restart.
 		repo.threads = map[string]string{}
-		svc = NewOTelTraceService(writer, repo, zap.NewNop())
-		resumed := svc.startSDKThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: "session-1", Label: "Ignored", ContractName: contract, Refs: map[string]string{"customer": "ignored"}}, "owner", "company")
+		svc = NewThreadKeyService(writer, repo, zap.NewNop())
+		resumed := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: "session-1", Label: "Ignored", ContractName: contract, Refs: map[string]string{"customer": "ignored"}}, "owner", "company")
 		require.Equal(t, StepStatusSuccess, resumed.Status, resumed.Message)
 		require.Equal(t, first.ThreadID, resumed.ThreadID)
 		require.Equal(t, first.ContractVersion, resumed.ContractVersion)
@@ -37,7 +173,7 @@ func TestThreadKeyCreationAndContractResume(t *testing.T) {
 		require.Equal(t, []string{"agent"}, resumed.Tags)
 	}
 	for _, contract := range []string{"other", "agent:4"} {
-		rejected := svc.startSDKThread(ctx, &domain.StartThreadCmd{ThreadKey: "session-1", ContractName: contract}, "owner", "company")
+		rejected := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{ThreadKey: "session-1", ContractName: contract}, "owner", "company")
 		require.Equal(t, StepStatusError, rejected.Status)
 		require.Contains(t, rejected.Message, "contract conflicts")
 	}
@@ -45,163 +181,95 @@ func TestThreadKeyCreationAndContractResume(t *testing.T) {
 }
 
 func TestThreadKeyFreeFormCreationDoesNotAcquireContractOnResume(t *testing.T) {
-	svc := NewOTelTraceService(newFakeOTelThreadWriter(), newFakeOTelCorrelationRepository(), zap.NewNop())
-	first := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: "free"}, "owner", "company")
+	svc := NewThreadKeyService(newFakeThreadKeyWriter(), newFakeThreadKeyCorrelationRepo(), zap.NewNop())
+	first := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: "free"}, "owner", "company")
 	require.Equal(t, StepStatusSuccess, first.Status, first.Message)
 	require.Empty(t, first.ContractName)
 	require.Nil(t, first.ContractVersion)
-	rejected := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "free", ContractName: "agent"}, "owner", "company")
+	rejected := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "free", ContractName: "agent"}, "owner", "company")
 	require.Equal(t, StepStatusError, rejected.Status)
 	require.Contains(t, rejected.Message, "contract conflicts")
 }
 
-func TestThreadKeySDKAndOTLPAreOneIdentity(t *testing.T) {
-	for _, sdkFirst := range []bool{true, false} {
-		writer := newFakeOTelThreadWriter()
-		svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-		sdk := func() {
-			r := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: "session"}, "owner", "company")
-			require.Equal(t, StepStatusSuccess, r.Status, r.Message)
-		}
-		if sdkFirst {
-			sdk()
-		}
-		for i, key := range []string{"threadify.thread_key", "workflow.run_id"} {
-			r, err := svc.Ingest(context.Background(), correlatedExport(byte(i+1), key, "session"), "owner", "company")
-			require.NoError(t, err)
-			require.Nil(t, r.PartialSuccess)
-		}
-		if !sdkFirst {
-			sdk()
-		}
-		require.Len(t, writer.starts, 1)
-		require.Len(t, writer.records, 2)
-		require.Empty(t, writer.completions)
-		for _, event := range writer.records {
-			require.Equal(t, writer.starts[0].ThreadID, event.ThreadID)
-		}
-	}
-}
-
-func TestThreadKeyClosedThreadsCannotResumeOrReceiveSpans(t *testing.T) {
+func TestThreadKeyClosedThreadsCannotResume(t *testing.T) {
 	for _, status := range []domain.ThreadStatus{domain.ThreadStatusCompleted, domain.ThreadStatusCancelled, domain.ThreadStatusClosed, domain.ThreadStatusFailed} {
 		for _, cacheLoss := range []bool{false, true} {
-			writer := newFakeOTelThreadWriter()
-			repo := newFakeOTelCorrelationRepository()
-			svc := NewOTelTraceService(writer, repo, zap.NewNop())
-			first := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
+			writer := newFakeThreadKeyWriter()
+			repo := newFakeThreadKeyCorrelationRepo()
+			svc := NewThreadKeyService(writer, repo, zap.NewNop())
+			first := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
 			require.Equal(t, StepStatusSuccess, first.Status, first.Message)
 			writer.statuses[first.ThreadID] = status
 			if cacheLoss {
 				repo.threads = map[string]string{}
 			}
-			resumed := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
+			resumed := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
 			require.Equal(t, StepStatusError, resumed.Status)
 			require.Contains(t, resumed.Message, string(status)+" thread")
-			r, err := svc.Ingest(context.Background(), correlatedExport(1, "threadify.thread_key", "session"), "owner", "company")
-			require.NoError(t, err)
-			require.EqualValues(t, 1, r.GetPartialSuccess().GetRejectedSpans())
-			require.Empty(t, writer.records)
 			require.Len(t, writer.starts, 1)
 		}
 	}
 }
 
-func TestTerminalThreadReplaysRecordedSpanButRejectsNewSpan(t *testing.T) {
-	for _, marked := range []bool{false, true} {
-		writer := newFakeOTelThreadWriter()
-		repo := newFakeOTelCorrelationRepository()
-		svc := NewOTelTraceService(writer, repo, zap.NewNop())
-		batch := correlatedExport(1, "threadify.thread_key", "session")
-		ctx := context.Background()
-		first, err := svc.Ingest(ctx, batch, "owner", "company")
-		require.NoError(t, err)
-		require.Nil(t, first.PartialSuccess)
-		require.Len(t, writer.records, 1)
-
-		if marked {
-			traceID := hex.EncodeToString(batch.ResourceSpans[0].ScopeSpans[0].Spans[0].TraceId)
-			require.NoError(t, repo.MarkTraceCompleted(ctx, "company", traceID))
-		} else {
-			writer.statuses[writer.starts[0].ThreadID] = domain.ThreadStatusCompleted
-		}
-
-		replay, err := svc.Ingest(ctx, batch, "owner", "company")
-		require.NoError(t, err)
-		require.Nil(t, replay.PartialSuccess)
-		require.Len(t, writer.records, 1)
-
-		newSpan := correlatedExport(1, "threadify.thread_key", "session")
-		newSpan.ResourceSpans[0].ScopeSpans[0].Spans[0].SpanId[0] = 9
-		rejected, err := svc.Ingest(ctx, newSpan, "owner", "company")
-		require.NoError(t, err)
-		require.EqualValues(t, 1, rejected.GetPartialSuccess().GetRejectedSpans())
-		require.Len(t, writer.records, 1)
-	}
-}
-
-func TestThreadKeyConcurrentSDKAndOTLPAndTenantIsolation(t *testing.T) {
-	writer := newFakeOTelThreadWriter()
-	repo := newFakeOTelCorrelationRepository()
+func TestThreadKeyConcurrentAndTenantIsolation(t *testing.T) {
+	writer := newFakeThreadKeyWriter()
+	repo := newFakeThreadKeyCorrelationRepo()
 	var wg sync.WaitGroup
 	for i := 0; i < 24; i++ {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			svc := NewOTelTraceService(writer, repo, zap.NewNop())
-			if i%2 == 0 {
-				r := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
-				if r.Status != StepStatusSuccess {
-					t.Errorf("SDK: %s", r.Message)
-				}
-			} else {
-				r, err := svc.Ingest(context.Background(), correlatedExport(byte(i), "threadify.thread_key", "session"), "owner", "company")
-				if err != nil || r.GetPartialSuccess().GetRejectedSpans() != 0 {
-					t.Errorf("OTLP: %v %v", r, err)
-				}
+			svc := NewThreadKeyService(writer, repo, zap.NewNop())
+			r := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "company")
+			if r.Status != StepStatusSuccess {
+				t.Errorf("SDK: %s", r.Message)
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 	require.Len(t, writer.starts, 1)
-	svc := NewOTelTraceService(writer, repo, zap.NewNop())
-	other := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "other-company")
+
+	svc := NewThreadKeyService(writer, repo, zap.NewNop())
+	other := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "session"}, "owner", "other-company")
 	require.Equal(t, StepStatusSuccess, other.Status, other.Message)
 	require.Len(t, writer.starts, 2)
 	require.NotEqual(t, writer.starts[0].ThreadID, other.ThreadID)
 }
 
-func TestThreadKeyValidationAndCanonicalPrecedence(t *testing.T) {
-	writer := newFakeOTelThreadWriter()
-	svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
+func TestThreadKeyTeamIsolation(t *testing.T) {
+	writer := newFakeThreadKeyWriter()
+	repo := newFakeThreadKeyCorrelationRepo()
+	svc := NewThreadKeyService(writer, repo, zap.NewNop())
+
+	for _, tc := range []struct {
+		teamID    string
+		isDefault bool
+		owner     string
+	}{
+		{"team-default", true, "sa-default"},
+		{"team-a", false, "sa-a"},
+		{"team-b", false, "sa-b"},
+	} {
+		resp := svc.StartKeyedThread(withTeamCtx(tc.teamID, tc.isDefault), &domain.StartThreadCmd{ThreadKey: "order-99"}, tc.owner, "company")
+		require.Equal(t, StepStatusSuccess, resp.Status, resp.Message)
+	}
+
+	require.Len(t, writer.starts, 3)
+	require.Equal(t, correlatedThreadID("company", "team-default", true, threadKeyCorrelationID("order-99")), writer.starts[0].ThreadID)
+	require.Equal(t, correlatedThreadID("company", "team-a", false, threadKeyCorrelationID("order-99")), writer.starts[1].ThreadID)
+	require.Equal(t, correlatedThreadID("company", "team-b", false, threadKeyCorrelationID("order-99")), writer.starts[2].ThreadID)
+	require.NotEqual(t, writer.starts[0].ThreadID, writer.starts[1].ThreadID)
+	require.NotEqual(t, writer.starts[1].ThreadID, writer.starts[2].ThreadID)
+}
+
+func TestThreadKeyValidation(t *testing.T) {
+	writer := newFakeThreadKeyWriter()
+	svc := NewThreadKeyService(writer, newFakeThreadKeyCorrelationRepo(), zap.NewNop())
 	for _, key := range []string{"", "  ", strings.Repeat("é", 513)} {
-		r := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: key}, "owner", "company")
+		r := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: key}, "owner", "company")
 		require.Equal(t, StepStatusError, r.Status)
 	}
 	require.Empty(t, writer.starts)
-	req := correlatedExport(1, "threadify.thread_key", "canonical")
-	span := req.ResourceSpans[0].ScopeSpans[0].Spans[0]
-	span.Attributes = append(span.Attributes, otelKV("workflow.run_id", otelString("workflow")))
-	r, err := svc.Ingest(context.Background(), req, "owner", "company")
-	require.NoError(t, err)
-	require.Nil(t, r.PartialSuccess)
-	require.Equal(t, "canonical", writer.starts[0].Refs["threadify.thread_key"])
-	require.Equal(t, correlatedThreadID("company", "", true, threadKeyCorrelationID("canonical")), writer.starts[0].ThreadID)
-}
-
-func TestThreadKeyCompletionWaitsForEveryTraceInBatch(t *testing.T) {
-	writer := newFakeOTelThreadWriter()
-	svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-	batch := correlatedExport(1, "threadify.thread_key", "session")
-	marked := batch.ResourceSpans[0].ScopeSpans[0].Spans[0]
-	marked.Attributes = append(marked.Attributes, otelKV("threadify.run.complete", otelString("true")))
-	other := correlatedExport(2, "threadify.thread_key", "session")
-	batch.ResourceSpans = append(batch.ResourceSpans, other.ResourceSpans...)
-	r, err := svc.Ingest(context.Background(), batch, "owner", "company")
-	require.NoError(t, err)
-	require.Nil(t, r.PartialSuccess)
-	require.Len(t, writer.records, 2)
-	require.Equal(t, []int{2}, writer.completionRecordCounts)
 }
 
 func TestThreadKeyCannotBeReassignedThroughBusinessRefs(t *testing.T) {
@@ -212,45 +280,136 @@ func TestThreadKeyCannotBeReassignedThroughBusinessRefs(t *testing.T) {
 	require.Error(t, validateThreadKeyRefs(thread, map[string]string{"threadify.thread_key": ""}))
 }
 
-func TestThreadKeyExplicitInternalTargetDoesNotComplete(t *testing.T) {
-	writer := newFakeOTelThreadWriter()
-	svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-	created := svc.startSDKThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: "session"}, "owner", "company")
-	require.Equal(t, StepStatusSuccess, created.Status)
-	batch := correlatedExport(1, "threadify.thread_id", created.ThreadID)
-	span := batch.ResourceSpans[0].ScopeSpans[0].Spans[0]
-	span.Attributes = append(span.Attributes, otelKV("threadify.run.complete", otelString("true")))
-	response, err := svc.Ingest(context.Background(), batch, "owner", "company")
-	require.NoError(t, err)
-	require.Nil(t, response.PartialSuccess)
-	require.Len(t, writer.records, 1)
-	require.Empty(t, writer.completions, "explicit targets leave lifecycle control to the caller")
+type fakeInMemoryThreadRepo struct {
+	domain.ThreadRepository
+	threads map[string]*domain.Thread
 }
 
-func TestTraceOnlyRecoveryPreservesDurableLifecycle(t *testing.T) {
-	for _, status := range []domain.ThreadStatus{domain.ThreadStatusActive, domain.ThreadStatusCompleted, domain.ThreadStatusCancelled, domain.ThreadStatusClosed, domain.ThreadStatusFailed} {
-		t.Run(string(status), func(t *testing.T) {
-			writer := newFakeOTelThreadWriter()
-			svc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-			batch := correlatedExport(1, "", "")
-			_, err := svc.Ingest(context.Background(), batch, "owner", "company")
-			require.NoError(t, err)
-			require.Len(t, writer.starts, 1)
-			id := writer.starts[0].ThreadID
-			writer.statuses[id] = status
-			// Both the resolver and its cache are replaced, while durable thread state remains.
-			svc = NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-			response, err := svc.Ingest(context.Background(), batch, "owner", "company")
-			require.NoError(t, err)
-			if status == domain.ThreadStatusActive {
-				require.Nil(t, response.PartialSuccess)
-			} else {
-				require.EqualValues(t, 1, response.GetPartialSuccess().GetRejectedSpans())
-				require.Contains(t, response.GetPartialSuccess().GetErrorMessage(), string(status))
-			}
-			require.Len(t, writer.starts, 1, "durable threads must never be recreated")
-		})
+func (f *fakeInMemoryThreadRepo) Get(_ context.Context, threadID string, _ ...domain.ThreadReadOptions) (*domain.Thread, error) {
+	if t, ok := f.threads[threadID]; ok {
+		return t, nil
 	}
+	return nil, shderrors.ErrThreadNotFound
+}
+
+type fakeInMemoryAccessRepo struct {
+	domain.LiveAccessRepository
+	mu      sync.Mutex
+	access  map[string]*domain.UserAccess
+	roles   map[string]string
+	granted []domain.GrantAccessParams
+}
+
+func newFakeInMemoryAccessRepo() *fakeInMemoryAccessRepo {
+	return &fakeInMemoryAccessRepo{
+		access: make(map[string]*domain.UserAccess),
+		roles:  make(map[string]string),
+	}
+}
+
+func (f *fakeInMemoryAccessRepo) GetUserAccess(_ context.Context, threadID, userID string, _ ...domain.AccessReadOptions) (*domain.UserAccess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if acc, ok := f.access[threadID+":"+userID]; ok && acc.Status == "active" {
+		return acc, nil
+	}
+	return nil, errors.New("user does not have access")
+}
+
+func (f *fakeInMemoryAccessRepo) GetAllAccess(_ context.Context, threadID string, _ ...domain.AccessReadOptions) (map[string]*domain.UserAccess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	prefix := threadID + ":"
+	out := make(map[string]*domain.UserAccess)
+	for k, v := range f.access {
+		if strings.HasPrefix(k, prefix) {
+			out[strings.TrimPrefix(k, prefix)] = v
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeInMemoryAccessRepo) GrantOrUpdateAccess(_ context.Context, params domain.GrantAccessParams) (*domain.UserAccess, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	roleKey := params.ThreadID + ":" + params.Role
+	if existing, ok := f.roles[roleKey]; ok && existing != params.UserID {
+		return nil, fmt.Errorf("role already assigned to another user: ROLE_ALREADY_ASSIGNED:%s", existing)
+	}
+	f.roles[roleKey] = params.UserID
+	acc := &domain.UserAccess{
+		Roles:       []string{params.Role},
+		RuntimeRole: params.RuntimeRole,
+		Permissions: params.Permissions,
+		GrantedBy:   params.InvitedBy,
+		Status:      "active",
+	}
+	f.access[params.ThreadID+":"+params.UserID] = acc
+	f.granted = append(f.granted, params)
+	return acc, nil
+}
+
+func newTeamTestThreadService(t *testing.T, thread *domain.Thread, teamMemberships map[string]map[string]bool) (*ThreadService, *fakeInMemoryAccessRepo) {
+	t.Helper()
+	loader, err := rbac.NewEmbeddedLoader()
+	require.NoError(t, err)
+	threadRepo := &fakeInMemoryThreadRepo{threads: map[string]*domain.Thread{thread.ID: thread}}
+	accessRepo := newFakeInMemoryAccessRepo()
+	cache := NewCacheService(zap.NewNop())
+	accessSvc := NewThreadAccessService(accessRepo, cache, loader, zap.NewNop())
+	cfg := &config.Config{
+		NotificationSystem: config.NotificationSystemConfig{
+			DefaultScope: domain.AccessLevelParticipant,
+			Scopes: map[string]config.ScopeConfig{
+				domain.AccessLevelOwner:       {Permissions: []string{"thread.write.*"}},
+				domain.AccessLevelParticipant: {Permissions: []string{"thread.write.*"}},
+				domain.AccessLevelObserver:    {Permissions: []string{"thread.read.*"}},
+				domain.AccessLevelExternal:    {Permissions: []string{"thread.write.*"}},
+			},
+		},
+	}
+	svc := &ThreadService{
+		repo:              threadRepo,
+		accessRepo:        accessRepo,
+		accessService:     accessSvc,
+		cacheManager:      cache,
+		connectionMgr:     NewConnectionService(zap.NewNop()),
+		scopeResolver:     NewScopeResolver(cfg, threadRepo, zap.NewNop()),
+		invitationService: NewInvitationTokenService("test-secret", "threadify"),
+		rbacLoader:        loader,
+		logger:            zap.NewNop(),
+		threadHasTeamFn: func(_ context.Context, threadID, teamID string) (bool, error) {
+			return teamMemberships[threadID][teamID], nil
+		},
+	}
+	return svc, accessRepo
+}
+
+type failingRow struct{ err error }
+
+func (r failingRow) Scan(...any) error { return r.err }
+
+type failingTeamsQuerier struct{ err error }
+
+func (q failingTeamsQuerier) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, q.err
+}
+func (q failingTeamsQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, q.err
+}
+func (q failingTeamsQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{err: q.err}
+}
+
+func TestCallerTeamWithQuerierPropagatesDBErrors(t *testing.T) {
+	dbErr := errors.New("connection refused")
+	_, _, err := callerTeamWithQuerier(context.Background(), failingTeamsQuerier{err: dbErr}, "sa-1")
+	require.ErrorIs(t, err, dbErr)
+
+	tid, isDef, err := callerTeamWithQuerier(context.Background(), failingTeamsQuerier{err: pgx.ErrNoRows}, "sa-1")
+	require.NoError(t, err)
+	require.Empty(t, tid)
+	require.True(t, isDef)
 }
 
 func TestHandleJoinThreadPlainThreadIDAcrossTeamsReturnsInviteRequired(t *testing.T) {
@@ -264,7 +423,6 @@ func TestHandleJoinThreadPlainThreadIDAcrossTeamsReturnsInviteRequired(t *testin
 		"thread-team-a": {"team-a": true},
 	})
 
-	// Cross-team plain threadId join MUST fail with ErrInviteRequired.
 	_, err := svc.HandleJoinThread(withTeamCtx("team-b", false), &domain.JoinThreadCmd{
 		Action:   ActionJoinThread,
 		ThreadID: "thread-team-a",
@@ -273,7 +431,6 @@ func TestHandleJoinThreadPlainThreadIDAcrossTeamsReturnsInviteRequired(t *testin
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrInviteRequired))
 
-	// Same-team plain threadId join succeeds.
 	resp, err := svc.HandleJoinThread(withTeamCtx("team-a", false), &domain.JoinThreadCmd{
 		Action:   ActionJoinThread,
 		ThreadID: "thread-team-a",
@@ -283,7 +440,6 @@ func TestHandleJoinThreadPlainThreadIDAcrossTeamsReturnsInviteRequired(t *testin
 	require.Equal(t, "thread-team-a", resp.ThreadID)
 	require.Equal(t, domain.AccessLevelParticipant, resp.AccessLevel)
 
-	// Cross-team join WITH invite token succeeds.
 	invite, err := svc.HandleInviteParty(withTeamCtx("team-a", false), &domain.InvitePartyCmd{
 		Action:      ActionInviteParty,
 		ThreadID:    "thread-team-a",
@@ -313,7 +469,6 @@ func TestHandleInvitePartyEnforcesCallerTeamMembership(t *testing.T) {
 		"thread-team-a": {"team-a": true},
 	})
 
-	// Owner moved to Team B (not on thread_teams) cannot mint invite for Team A's thread.
 	_, err := svc.HandleInviteParty(withTeamCtx("team-b", false), &domain.InvitePartyCmd{
 		Action:      ActionInviteParty,
 		ThreadID:    "thread-team-a",
@@ -324,46 +479,43 @@ func TestHandleInvitePartyEnforcesCallerTeamMembership(t *testing.T) {
 	require.ErrorIs(t, err, shderrors.ErrAccessDenied)
 }
 
-func TestJoinThreadForIngestionAndSDKStartInviteRequiredCode(t *testing.T) {
-	thread := &domain.Thread{
-		ID:        "thread-team-a",
-		CompanyID: "co-1",
-		OwnerID:   "sa-a1",
-		Status:    domain.ThreadStatusActive,
-	}
-	svc, _ := newTeamTestThreadService(t, thread, map[string]map[string]bool{
-		"thread-team-a": {"team-a": true},
+func TestLookupThreadForIngestionSecurityInvariants(t *testing.T) {
+	t.Run("revoked principal in same write team is never resurrected", func(t *testing.T) {
+		thread := &domain.Thread{ID: "thread-rev", CompanyID: "co-1", OwnerID: "sa-a1", Status: domain.ThreadStatusActive}
+		svc, accessRepo := newTeamTestThreadService(t, thread, map[string]map[string]bool{
+			"thread-rev": {"team-a": true},
+		})
+		accessRepo.access["thread-rev:sa-revoked"] = &domain.UserAccess{
+			Roles:       []string{"participant"},
+			RuntimeRole: domain.AccessLevelParticipant,
+			Permissions: []string{"thread.write.*"},
+			Status:      "revoked",
+		}
+		_, err := svc.LookupThreadForIngestion(withTeamCtx("team-a", false), "thread-rev", "sa-revoked", "co-1")
+		require.ErrorIs(t, err, shderrors.ErrAccessDenied)
+		require.Empty(t, accessRepo.granted)
 	})
 
-	invite, err := svc.HandleInviteParty(withTeamCtx("team-a", false), &domain.InvitePartyCmd{
-		Action:      ActionInviteParty,
-		ThreadID:    "thread-team-a",
-		Role:        "partner",
-		AccessLevel: domain.AccessLevelParticipant,
-		ExpiresIn:   "1h",
-	}, "sa-a1", "co-1", nil)
-	require.NoError(t, err)
+	t.Run("completed thread does not auto-grant peer access", func(t *testing.T) {
+		thread := &domain.Thread{ID: "thread-done", CompanyID: "co-1", OwnerID: "sa-a1", Status: domain.ThreadStatusCompleted}
+		svc, accessRepo := newTeamTestThreadService(t, thread, map[string]map[string]bool{
+			"thread-done": {"team-a": true},
+		})
+		_, err := svc.LookupThreadForIngestion(withTeamCtx("team-a", false), "thread-done", "sa-a2", "co-1")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "Cannot add steps to completed thread")
+		require.Empty(t, accessRepo.granted)
+	})
 
-	// Valid token succeeds and returns thread ID.
-	tid, err := svc.JoinThreadForIngestion(withTeamCtx("team-b", false), invite.ThreadToken, "sa-b1", "co-1")
-	require.NoError(t, err)
-	require.Equal(t, "thread-team-a", tid)
-
-	// Invalid token returns permanent OTel error wrapping ErrInvalidThreadToken.
-	_, err = svc.JoinThreadForIngestion(withTeamCtx("team-b", false), "not-a-jwt", "sa-b1", "co-1")
-	require.Error(t, err)
-	require.ErrorIs(t, err, ErrInvalidThreadToken)
-	var permanent *permanentOTelError
-	require.ErrorAs(t, err, &permanent)
-
-	// startSDKThread propagates Code: "invite_required" when LookupThreadForIngestion returns ErrInviteRequired.
-	writer := newFakeOTelThreadWriter()
-	writer.lookupErr = &permanentOTelError{err: ErrInviteRequired}
-	otelSvc := NewOTelTraceService(writer, newFakeOTelCorrelationRepository(), zap.NewNop())
-	resp := otelSvc.startSDKThread(withTeamCtx("team-b", false), &domain.StartThreadCmd{
-		Action:    "thread",
-		ThreadKey: "order-1",
-	}, "sa-b1", "co-1")
-	require.Equal(t, StepStatusError, resp.Status)
-	require.Equal(t, "invite_required", resp.Code)
+	t.Run("StartKeyedThread propagates invite_required code", func(t *testing.T) {
+		writer := newFakeThreadKeyWriter()
+		writer.lookupErr = ErrInviteRequired
+		svc := NewThreadKeyService(writer, newFakeThreadKeyCorrelationRepo(), zap.NewNop())
+		resp := svc.StartKeyedThread(withTeamCtx("team-b", false), &domain.StartThreadCmd{
+			Action:    "thread",
+			ThreadKey: "order-1",
+		}, "sa-b1", "co-1")
+		require.Equal(t, StepStatusError, resp.Status)
+		require.Equal(t, "invite_required", resp.Code)
+	})
 }

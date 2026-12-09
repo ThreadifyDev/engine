@@ -101,9 +101,6 @@ and multi-architecture publishing targets.
 
 ## OpenTelemetry traces
 
-`POST /v1/traces` accepts binary OTLP/HTTP trace requests with
-`Content-Type: application/x-protobuf` and `X-API-Key: <threadify-api-key>`, including
-gzip-compressed requests. See [OTLP Trace Ingestion](../docs/OTLP_INGESTION.md) for
-mapping, configuration, custom `threadify.*` attributes, and signal support.
+OpenTelemetry ingestion is provided by the standalone `threadify-otel` binary (`threadify otel install`), which filters OTLP/gRPC and OTLP/HTTP traces locally and forwards selected workflow steps over WebSocket. See [OTLP Trace Ingestion](../docs/OTLP_INGESTION.md) for details.
 
 See [WebSocket documentation](../docs/WEBSOCKET.md) for engine client connections.

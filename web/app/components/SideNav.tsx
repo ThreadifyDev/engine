@@ -100,7 +100,7 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
     { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard, allowed: true },
     { path: '/u/threads', label: 'Threads', icon: GitBranch, allowed: can('query.execution.read') },
     { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'], allowed: can('contract.read.*') },
-    { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: canAny(['ingestion_rules.read', 'fused_connector.read']) },
+    { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: true },
   ].filter(item => item.allowed);
   const moreItems = [
     { path: '/u/profiles', label: 'Entity Profiles', icon: Fingerprint, allowed: can('entity_profile_type.read') },

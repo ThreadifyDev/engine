@@ -42,6 +42,9 @@ const (
 	CombinedAlgorithm = "sha3-256+ed25519+mldsa65"
 	// StepDomain separates step hash chain inputs from any other hashed value.
 	StepDomain = "threadify.ledger.step.v1"
+	// ActivityDomain separates non-step ledger activity hashes (violations, denials)
+	// from step_recorded hashes.
+	ActivityDomain = "threadify.ledger.activity.v1"
 	// SealDomain separates thread ledger seals from any other signed message.
 	SealDomain = "threadify.ledger.seal.v1"
 	// ContentDomain separates step context content hashes from other SHA3-256 digests.
@@ -96,6 +99,20 @@ type StepHashInput struct {
 	ThreadID     string
 	StepUUID     string
 	StepName     string
+	Status       string
+	Actor        string
+	ActorService string
+	ContentHash  string
+	RecordedAt   time.Time
+}
+
+// ActivityHashInput holds all immutable fields bound by a non-step ledger event
+// (such as validation_result or step_denied) in the thread SHA3-256 hash chain.
+type ActivityHashInput struct {
+	PrevHash     string
+	ThreadID     string
+	ActivityType string
+	StepID       string
 	Status       string
 	Actor        string
 	ActorService string
@@ -160,6 +177,27 @@ func StepHash(in StepHashInput) string {
 	writeLengthPrefixed(h, in.ThreadID)
 	writeLengthPrefixed(h, in.StepUUID)
 	writeLengthPrefixed(h, in.StepName)
+	writeLengthPrefixed(h, in.Status)
+	writeLengthPrefixed(h, in.Actor)
+	writeLengthPrefixed(h, in.ActorService)
+	writeLengthPrefixed(h, in.ContentHash)
+	writeLengthPrefixed(h, ts)
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return HashPrefix + hex.EncodeToString(sum[:])
+}
+
+// ActivityHash computes the deterministic, secret-free SHA3-256 hash linking a
+// non-step ledger event (e.g. validation_result, step_denied) to its predecessor
+// in the thread chain using unambiguous length-prefixed framing.
+func ActivityHash(in ActivityHashInput) string {
+	ts := in.RecordedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	h := sha3.New256()
+	writeLengthPrefixed(h, ActivityDomain)
+	writeLengthPrefixed(h, in.PrevHash)
+	writeLengthPrefixed(h, in.ThreadID)
+	writeLengthPrefixed(h, in.ActivityType)
+	writeLengthPrefixed(h, in.StepID)
 	writeLengthPrefixed(h, in.Status)
 	writeLengthPrefixed(h, in.Actor)
 	writeLengthPrefixed(h, in.ActorService)

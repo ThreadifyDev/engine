@@ -21,8 +21,8 @@ export default function ThreadsGettingStarted() {
         />
         <GettingStartedCard
           icon={Plug}
-          title="Forward OpenTelemetry"
-          description="Already emitting OTel spans? Send OTLP traces straight to this Engine."
+          title="OpenTelemetry Bridge"
+          description="Already emitting OTel spans? Run the lightweight threadify-otel binary locally to filter and forward steps."
           action={
             <div className="mt-auto flex flex-wrap items-center gap-3">
               <Link

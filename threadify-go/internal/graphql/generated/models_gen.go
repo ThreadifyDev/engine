@@ -7,6 +7,96 @@ import (
 	"github.com/threadify/engine/internal/graphql/scalars"
 )
 
+type ComparisonFlowEdge struct {
+	ID       string  `json:"id"`
+	From     string  `json:"from"`
+	To       string  `json:"to"`
+	Kind     string  `json:"kind"`
+	Label    *string `json:"label,omitempty"`
+	Status   string  `json:"status"`
+	Expected bool    `json:"expected"`
+	Actual   bool    `json:"actual"`
+	Animated bool    `json:"animated"`
+}
+
+type ComparisonFlowNode struct {
+	ID              string       `json:"id"`
+	Kind            string       `json:"kind"`
+	Label           string       `json:"label"`
+	Subtitle        *string      `json:"subtitle,omitempty"`
+	Status          string       `json:"status"`
+	Expected        bool         `json:"expected"`
+	Actual          bool         `json:"actual"`
+	Rulebook        *string      `json:"rulebook,omitempty"`
+	RulebookVersion *int         `json:"rulebookVersion,omitempty"`
+	Severity        *string      `json:"severity,omitempty"`
+	StepName        *string      `json:"stepName,omitempty"`
+	IdempotencyKey  *string      `json:"idempotencyKey,omitempty"`
+	StepStatus      *string      `json:"stepStatus,omitempty"`
+	ActorService    *string      `json:"actorService,omitempty"`
+	RetryCount      int          `json:"retryCount"`
+	StartedAt       *string      `json:"startedAt,omitempty"`
+	FinishedAt      *string      `json:"finishedAt,omitempty"`
+	ViolationCount  int          `json:"violationCount"`
+	DenialCount     int          `json:"denialCount"`
+	RunCount        int          `json:"runCount"`
+	TimerDeadlineAt *string      `json:"timerDeadlineAt,omitempty"`
+	TimerWait       *string      `json:"timerWait,omitempty"`
+	NextMode        *string      `json:"nextMode,omitempty"`
+	NextReason      *string      `json:"nextReason,omitempty"`
+	Metadata        scalars.JSON `json:"metadata,omitempty"`
+}
+
+type ComparisonRulebookInfo struct {
+	Name        string               `json:"name"`
+	Version     int                  `json:"version"`
+	IsRoot      bool                 `json:"isRoot"`
+	MaxDuration *string              `json:"maxDuration,omitempty"`
+	StepScope   *ComparisonStepScope `json:"stepScope,omitempty"`
+	RuleCount   int                  `json:"ruleCount"`
+}
+
+type ComparisonStepScope struct {
+	AllowMode string   `json:"allowMode"`
+	Allow     []string `json:"allow"`
+	Ignore    []string `json:"ignore"`
+	OnUnknown *string  `json:"onUnknown,omitempty"`
+}
+
+type ComparisonSummary struct {
+	ExpectedSteps         int `json:"expectedSteps"`
+	MatchedSteps          int `json:"matchedSteps"`
+	UnreachedSteps        int `json:"unreachedSteps"`
+	UnexpectedSteps       int `json:"unexpectedSteps"`
+	ViolatedSteps         int `json:"violatedSteps"`
+	FailedSteps           int `json:"failedSteps"`
+	RulesTotal            int `json:"rulesTotal"`
+	RulesPassed           int `json:"rulesPassed"`
+	RulesViolated         int `json:"rulesViolated"`
+	RulesDenied           int `json:"rulesDenied"`
+	RulesNotTriggered     int `json:"rulesNotTriggered"`
+	WorkflowsExpected     int `json:"workflowsExpected"`
+	WorkflowsTriggered    int `json:"workflowsTriggered"`
+	WorkflowsCompleted    int `json:"workflowsCompleted"`
+	WorkflowsFailed       int `json:"workflowsFailed"`
+	WorkflowsNotTriggered int `json:"workflowsNotTriggered"`
+	DenialsCount          int `json:"denialsCount"`
+	OmittedCount          int `json:"omittedCount"`
+	PendingNextCount      int `json:"pendingNextCount"`
+	PendingTimersCount    int `json:"pendingTimersCount"`
+}
+
+type ComparisonTimer struct {
+	Rule        string  `json:"rule"`
+	Rulebook    string  `json:"rulebook"`
+	Severity    string  `json:"severity"`
+	Wait        string  `json:"wait"`
+	TriggerStep *string `json:"triggerStep,omitempty"`
+	DeadlineAt  *string `json:"deadlineAt,omitempty"`
+	Status      string  `json:"status"`
+	Message     *string `json:"message,omitempty"`
+}
+
 type CustomMetricDefinition struct {
 	Name          string       `json:"name"`
 	Target        *string      `json:"target,omitempty"`
@@ -560,6 +650,23 @@ type TeamServiceAccount struct {
 	Name        string  `json:"name"`
 	Description *string `json:"description,omitempty"`
 	IsActive    bool    `json:"isActive"`
+}
+
+type ThreadComparisonFlow struct {
+	ThreadID        string                    `json:"threadId"`
+	ThreadStatus    string                    `json:"threadStatus"`
+	ContractName    *string                   `json:"contractName,omitempty"`
+	ContractVersion *int                      `json:"contractVersion,omitempty"`
+	HasRulebook     bool                      `json:"hasRulebook"`
+	Rulebooks       []*ComparisonRulebookInfo `json:"rulebooks"`
+	Summary         *ComparisonSummary        `json:"summary"`
+	Nodes           []*ComparisonFlowNode     `json:"nodes"`
+	Edges           []*ComparisonFlowEdge     `json:"edges"`
+	Denials         []*StepDenial             `json:"denials"`
+	OmittedSteps    scalars.JSON              `json:"omittedSteps,omitempty"`
+	NextSteps       []*NextStepExpectation    `json:"nextSteps"`
+	Timers          []*ComparisonTimer        `json:"timers"`
+	WorkflowRuns    []*WorkflowRunInfo        `json:"workflowRuns"`
 }
 
 type WorkflowDef struct {

@@ -642,7 +642,7 @@ export function ServiceAccountsTab() {
         consequences={({ target, current }) => [
           <>New threads it starts or joins belong to {target}. Threads it already touched stay with {current}.</>,
           <>
-            Thread keys and trace IDs are per team. If this service resumes a key or OTel trace it used before, it
+            Thread keys are per team. If this service resumes a key it used before, it
             starts a new thread in {target} instead of continuing the old one. Move it when no work is in flight.
           </>,
         ]}

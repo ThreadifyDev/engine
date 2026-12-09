@@ -109,9 +109,10 @@ func (r *LiveRuleStepRepository) GetOmittedSteps(ctx context.Context, threadID s
 // RecordDenial appends a denied `can` / disallowed step attempt to thread_denials,
 // coalescing consecutive identical (step_name, rule_name, actor) attempts into
 // one row (bumping count and last_at) so looping agents cannot bloat the table.
-func (r *LiveRuleStepRepository) RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) error {
+// It returns inserted=true when a new denial row was created (rather than coalesced).
+func (r *LiveRuleStepRepository) RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) (bool, error) {
 	if r == nil || r.pool == nil {
-		return errors.New("rule step repository pool unavailable")
+		return false, errors.New("rule step repository pool unavailable")
 	}
 	at := time.Now().UTC()
 	if denial.LastAt != "" {
@@ -135,7 +136,8 @@ func (r *LiveRuleStepRepository) RecordDenial(ctx context.Context, threadID stri
 	// Single atomic CTE: if the latest denial row for this thread matches
 	// (step_name, rule_name, actor), bump its count & last_at; otherwise insert
 	// a new row.
-	_, err := r.pool.Exec(ctx, `
+	var inserted bool
+	err := r.pool.QueryRow(ctx, `
 		WITH latest AS (
 			SELECT seq, step_name, rule_name, actor
 			FROM thread_denials
@@ -156,17 +158,21 @@ func (r *LiveRuleStepRepository) RecordDenial(ctx context.Context, threadID stri
 			  AND l.rule_name = $3
 			  AND l.actor = $5
 			RETURNING d.seq
+		),
+		ins AS (
+			INSERT INTO thread_denials (thread_id, step_name, rule_name, message, actor, count, first_at, last_at)
+			SELECT $1, $2, $3, $4, $5, $6, $7, $7
+			WHERE NOT EXISTS (SELECT 1 FROM updated)
+			RETURNING seq
 		)
-		INSERT INTO thread_denials (thread_id, step_name, rule_name, message, actor, count, first_at, last_at)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $7
-		WHERE NOT EXISTS (SELECT 1 FROM updated)`,
+		SELECT EXISTS(SELECT 1 FROM ins)`,
 		threadID, denial.Step, denial.Rule, denial.Message, denial.Actor, denial.Count, at,
-	)
+	).Scan(&inserted)
 	if err != nil {
-		return fmt.Errorf("record denial: %w", err)
+		return false, fmt.Errorf("record denial: %w", err)
 	}
 	r.mirror.ApplyLocalDenial(threadID, denial, liveMaxStoredDenials)
-	return nil
+	return inserted, nil
 }
 
 // ListDenials returns the thread's coalesced denied attempts oldest first

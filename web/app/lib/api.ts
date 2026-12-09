@@ -289,38 +289,6 @@ class ApiClient {
     return session;
   }
 
-  getOTelOperations(team?: string): Promise<OTelTeamOperationsResponse> {
-    return graphqlClient.readDocument(
-      'query OTelOperations($team: String) { otelOperations(team: $team) }',
-      'otelOperations',
-      team ? { team } : {},
-    );
-  }
-
-  saveOTelOperations(payload: {
-    team?: string;
-    revision: string;
-    rows: OTelOperationRule[];
-    advanced: OTelAdvancedPatterns;
-  }): Promise<OTelTeamOperationsResponse> {
-    return this.request('/engine/otel-operations', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  previewOTelOperations(payload: {
-    team?: string;
-    rows: OTelOperationRule[];
-    advanced: OTelAdvancedPatterns;
-    sample_spans?: string[];
-  }): Promise<OTelPreviewResponse> {
-    return this.request('/engine/otel-operations/preview', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
   getEngineSettings(): Promise<EngineSettings> {
     return graphqlClient.readDocument('query EngineSettings { engineSettings }', 'engineSettings');
   }
@@ -1119,83 +1087,6 @@ export interface DeleteThreadsResponse {
   remaining: number;
 }
 
-export interface OTelOperationRule {
-  service: string;
-  operation: string;
-  ticked: boolean;
-  step_name?: string;
-  thread_key_attribute?: string;
-}
-
-export interface OTelAdvancedPatterns {
-  include: string[];
-  exclude: string[];
-}
-
-export interface OTelAttributeStat {
-  name: string;
-  count: number;
-  percent: number;
-}
-
-export interface OTelRulebookRef {
-  id: string;
-  name: string;
-}
-
-export interface OTelUnproducedStep {
-  step_name: string;
-  rulebooks: OTelRulebookRef[];
-}
-
-export interface OTelOperationView {
-  service: string;
-  operation: string;
-  ticked: boolean;
-  explicit: boolean;
-  marked: boolean;
-  default_step_name: string;
-  step_name?: string;
-  thread_key_attribute?: string;
-  span_count: number;
-  trace_count: number;
-  last_seen_at?: string;
-  first_seen_at?: string;
-  attributes: OTelAttributeStat[];
-  used_by_rulebooks: OTelRulebookRef[];
-  matched_by_advanced?: string;
-}
-
-export interface OTelTeamOperationsResponse {
-  team_id: string;
-  team_name?: string;
-  team_slug?: string;
-  revision: string;
-  updated_at?: string;
-  can_manage: boolean;
-  window_hours: number;
-  operations: OTelOperationView[];
-  advanced: OTelAdvancedPatterns;
-  unproduced_rulebook_steps: OTelUnproducedStep[];
-  estimated_threads_per_day: number;
-  estimated_spans_per_day: number;
-}
-
-export interface OTelPreviewSpan {
-  name: string;
-  drop: boolean;
-  pattern?: string;
-  drop_pattern?: string;
-}
-
-export interface OTelPreviewResponse {
-  estimated_threads_per_day: number;
-  estimated_spans_per_day: number;
-  ticked_operations: number;
-  total_operations: number;
-  unproduced_rulebook_steps: OTelUnproducedStep[];
-  sample_results?: OTelPreviewSpan[];
-}
 export interface FusedTeamRef {
   id: string;
   name: string;

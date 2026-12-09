@@ -54,7 +54,7 @@ func (m *memoryGuardrailStore) GetOmittedSteps(_ context.Context, threadID strin
 	return cp, nil
 }
 
-func (m *memoryGuardrailStore) RecordDenial(_ context.Context, threadID string, denial rulebook.StepDenial) error {
+func (m *memoryGuardrailStore) RecordDenial(_ context.Context, threadID string, denial rulebook.StepDenial) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list := m.denials[threadID]
@@ -68,10 +68,10 @@ func (m *memoryGuardrailStore) RecordDenial(_ context.Context, threadID string, 
 			list[n-1].Message = denial.Message
 		}
 		m.denials[threadID] = list
-		return nil
+		return false, nil
 	}
 	m.denials[threadID] = append(list, denial)
-	return nil
+	return true, nil
 }
 
 func (m *memoryGuardrailStore) ListDenials(_ context.Context, threadID string) ([]rulebook.StepDenial, error) {

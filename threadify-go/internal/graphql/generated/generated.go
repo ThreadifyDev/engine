@@ -58,6 +58,96 @@ type ComplexityRoot struct {
 		Type        func(childComplexity int) int
 	}
 
+	ComparisonFlowEdge struct {
+		Actual   func(childComplexity int) int
+		Animated func(childComplexity int) int
+		Expected func(childComplexity int) int
+		From     func(childComplexity int) int
+		ID       func(childComplexity int) int
+		Kind     func(childComplexity int) int
+		Label    func(childComplexity int) int
+		Status   func(childComplexity int) int
+		To       func(childComplexity int) int
+	}
+
+	ComparisonFlowNode struct {
+		ActorService    func(childComplexity int) int
+		Actual          func(childComplexity int) int
+		DenialCount     func(childComplexity int) int
+		Expected        func(childComplexity int) int
+		FinishedAt      func(childComplexity int) int
+		ID              func(childComplexity int) int
+		IdempotencyKey  func(childComplexity int) int
+		Kind            func(childComplexity int) int
+		Label           func(childComplexity int) int
+		Metadata        func(childComplexity int) int
+		NextMode        func(childComplexity int) int
+		NextReason      func(childComplexity int) int
+		RetryCount      func(childComplexity int) int
+		Rulebook        func(childComplexity int) int
+		RulebookVersion func(childComplexity int) int
+		RunCount        func(childComplexity int) int
+		Severity        func(childComplexity int) int
+		StartedAt       func(childComplexity int) int
+		Status          func(childComplexity int) int
+		StepName        func(childComplexity int) int
+		StepStatus      func(childComplexity int) int
+		Subtitle        func(childComplexity int) int
+		TimerDeadlineAt func(childComplexity int) int
+		TimerWait       func(childComplexity int) int
+		ViolationCount  func(childComplexity int) int
+	}
+
+	ComparisonRulebookInfo struct {
+		IsRoot      func(childComplexity int) int
+		MaxDuration func(childComplexity int) int
+		Name        func(childComplexity int) int
+		RuleCount   func(childComplexity int) int
+		StepScope   func(childComplexity int) int
+		Version     func(childComplexity int) int
+	}
+
+	ComparisonStepScope struct {
+		Allow     func(childComplexity int) int
+		AllowMode func(childComplexity int) int
+		Ignore    func(childComplexity int) int
+		OnUnknown func(childComplexity int) int
+	}
+
+	ComparisonSummary struct {
+		DenialsCount          func(childComplexity int) int
+		ExpectedSteps         func(childComplexity int) int
+		FailedSteps           func(childComplexity int) int
+		MatchedSteps          func(childComplexity int) int
+		OmittedCount          func(childComplexity int) int
+		PendingNextCount      func(childComplexity int) int
+		PendingTimersCount    func(childComplexity int) int
+		RulesDenied           func(childComplexity int) int
+		RulesNotTriggered     func(childComplexity int) int
+		RulesPassed           func(childComplexity int) int
+		RulesTotal            func(childComplexity int) int
+		RulesViolated         func(childComplexity int) int
+		UnexpectedSteps       func(childComplexity int) int
+		UnreachedSteps        func(childComplexity int) int
+		ViolatedSteps         func(childComplexity int) int
+		WorkflowsCompleted    func(childComplexity int) int
+		WorkflowsExpected     func(childComplexity int) int
+		WorkflowsFailed       func(childComplexity int) int
+		WorkflowsNotTriggered func(childComplexity int) int
+		WorkflowsTriggered    func(childComplexity int) int
+	}
+
+	ComparisonTimer struct {
+		DeadlineAt  func(childComplexity int) int
+		Message     func(childComplexity int) int
+		Rule        func(childComplexity int) int
+		Rulebook    func(childComplexity int) int
+		Severity    func(childComplexity int) int
+		Status      func(childComplexity int) int
+		TriggerStep func(childComplexity int) int
+		Wait        func(childComplexity int) int
+	}
+
 	ContractGraph struct {
 		Graph              func(childComplexity int) int
 		NotificationConfig func(childComplexity int) int
@@ -350,7 +440,6 @@ type ComplexityRoot struct {
 		FusedEventMappings           func(childComplexity int, team *string) int
 		FusedOpenAPI                 func(childComplexity int, team *string) int
 		MetricsTemplates             func(childComplexity int) int
-		OtelOperations               func(childComplexity int, team *string) int
 		ProfileDefinition            func(childComplexity int, slug string, version *int, status *string) int
 		ProfileDefinitions           func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		ProfileTest                  func(childComplexity int, input ProfileTestInput) int
@@ -374,6 +463,7 @@ type ComplexityRoot struct {
 		Teams                        func(childComplexity int, includeDeleted *bool) int
 		Thread                       func(childComplexity int, id string) int
 		ThreadChain                  func(childComplexity int, rootID string, maxDepth *int) int
+		ThreadComparisonFlow         func(childComplexity int, threadID string) int
 		Threads                      func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) int
 		ThreadsByContract            func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		ThreadsByRef                 func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
@@ -778,6 +868,23 @@ type ComplexityRoot struct {
 		ViewerCanInvite     func(childComplexity int) int
 	}
 
+	ThreadComparisonFlow struct {
+		ContractName    func(childComplexity int) int
+		ContractVersion func(childComplexity int) int
+		Denials         func(childComplexity int) int
+		Edges           func(childComplexity int) int
+		HasRulebook     func(childComplexity int) int
+		NextSteps       func(childComplexity int) int
+		Nodes           func(childComplexity int) int
+		OmittedSteps    func(childComplexity int) int
+		Rulebooks       func(childComplexity int) int
+		Summary         func(childComplexity int) int
+		ThreadID        func(childComplexity int) int
+		ThreadStatus    func(childComplexity int) int
+		Timers          func(childComplexity int) int
+		WorkflowRuns    func(childComplexity int) int
+	}
+
 	ThreadConnection struct {
 		Threads    func(childComplexity int) int
 		TotalCount func(childComplexity int) int
@@ -974,7 +1081,6 @@ type QueryResolver interface {
 	EntityProfilesByType(ctx context.Context, typeArg string, search *string, limit *int, offset *int) (*EntityProfileConnection, error)
 	EngineSettings(ctx context.Context) (scalars.JSON, error)
 	AiSettings(ctx context.Context) (scalars.JSON, error)
-	OtelOperations(ctx context.Context, team *string) (scalars.JSON, error)
 	EngineUsers(ctx context.Context) (scalars.JSON, error)
 	UserProfile(ctx context.Context, minimal *bool) (scalars.JSON, error)
 	ServiceAccounts(ctx context.Context) (scalars.JSON, error)
@@ -1008,6 +1114,7 @@ type QueryResolver interface {
 	Workflow(ctx context.Context, name string, version *int, status *string) (*WorkflowWithVersion, error)
 	WorkflowRuns(ctx context.Context, workflow *string, threadID *string, status *string, limit *int) ([]*WorkflowRunInfo, error)
 	WorkflowFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*WorkflowFlowGraph, error)
+	ThreadComparisonFlow(ctx context.Context, threadID string) (*ThreadComparisonFlow, error)
 	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
@@ -1115,6 +1222,444 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ActorInfo.Type(childComplexity), true
+
+	case "ComparisonFlowEdge.actual":
+		if e.ComplexityRoot.ComparisonFlowEdge.Actual == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Actual(childComplexity), true
+	case "ComparisonFlowEdge.animated":
+		if e.ComplexityRoot.ComparisonFlowEdge.Animated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Animated(childComplexity), true
+	case "ComparisonFlowEdge.expected":
+		if e.ComplexityRoot.ComparisonFlowEdge.Expected == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Expected(childComplexity), true
+	case "ComparisonFlowEdge.from":
+		if e.ComplexityRoot.ComparisonFlowEdge.From == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.From(childComplexity), true
+	case "ComparisonFlowEdge.id":
+		if e.ComplexityRoot.ComparisonFlowEdge.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.ID(childComplexity), true
+	case "ComparisonFlowEdge.kind":
+		if e.ComplexityRoot.ComparisonFlowEdge.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Kind(childComplexity), true
+	case "ComparisonFlowEdge.label":
+		if e.ComplexityRoot.ComparisonFlowEdge.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Label(childComplexity), true
+	case "ComparisonFlowEdge.status":
+		if e.ComplexityRoot.ComparisonFlowEdge.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.Status(childComplexity), true
+	case "ComparisonFlowEdge.to":
+		if e.ComplexityRoot.ComparisonFlowEdge.To == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowEdge.To(childComplexity), true
+
+	case "ComparisonFlowNode.actorService":
+		if e.ComplexityRoot.ComparisonFlowNode.ActorService == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.ActorService(childComplexity), true
+	case "ComparisonFlowNode.actual":
+		if e.ComplexityRoot.ComparisonFlowNode.Actual == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Actual(childComplexity), true
+	case "ComparisonFlowNode.denialCount":
+		if e.ComplexityRoot.ComparisonFlowNode.DenialCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.DenialCount(childComplexity), true
+	case "ComparisonFlowNode.expected":
+		if e.ComplexityRoot.ComparisonFlowNode.Expected == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Expected(childComplexity), true
+	case "ComparisonFlowNode.finishedAt":
+		if e.ComplexityRoot.ComparisonFlowNode.FinishedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.FinishedAt(childComplexity), true
+	case "ComparisonFlowNode.id":
+		if e.ComplexityRoot.ComparisonFlowNode.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.ID(childComplexity), true
+	case "ComparisonFlowNode.idempotencyKey":
+		if e.ComplexityRoot.ComparisonFlowNode.IdempotencyKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.IdempotencyKey(childComplexity), true
+	case "ComparisonFlowNode.kind":
+		if e.ComplexityRoot.ComparisonFlowNode.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Kind(childComplexity), true
+	case "ComparisonFlowNode.label":
+		if e.ComplexityRoot.ComparisonFlowNode.Label == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Label(childComplexity), true
+	case "ComparisonFlowNode.metadata":
+		if e.ComplexityRoot.ComparisonFlowNode.Metadata == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Metadata(childComplexity), true
+	case "ComparisonFlowNode.nextMode":
+		if e.ComplexityRoot.ComparisonFlowNode.NextMode == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.NextMode(childComplexity), true
+	case "ComparisonFlowNode.nextReason":
+		if e.ComplexityRoot.ComparisonFlowNode.NextReason == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.NextReason(childComplexity), true
+	case "ComparisonFlowNode.retryCount":
+		if e.ComplexityRoot.ComparisonFlowNode.RetryCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.RetryCount(childComplexity), true
+	case "ComparisonFlowNode.rulebook":
+		if e.ComplexityRoot.ComparisonFlowNode.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Rulebook(childComplexity), true
+	case "ComparisonFlowNode.rulebookVersion":
+		if e.ComplexityRoot.ComparisonFlowNode.RulebookVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.RulebookVersion(childComplexity), true
+	case "ComparisonFlowNode.runCount":
+		if e.ComplexityRoot.ComparisonFlowNode.RunCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.RunCount(childComplexity), true
+	case "ComparisonFlowNode.severity":
+		if e.ComplexityRoot.ComparisonFlowNode.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Severity(childComplexity), true
+	case "ComparisonFlowNode.startedAt":
+		if e.ComplexityRoot.ComparisonFlowNode.StartedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.StartedAt(childComplexity), true
+	case "ComparisonFlowNode.status":
+		if e.ComplexityRoot.ComparisonFlowNode.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Status(childComplexity), true
+	case "ComparisonFlowNode.stepName":
+		if e.ComplexityRoot.ComparisonFlowNode.StepName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.StepName(childComplexity), true
+	case "ComparisonFlowNode.stepStatus":
+		if e.ComplexityRoot.ComparisonFlowNode.StepStatus == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.StepStatus(childComplexity), true
+	case "ComparisonFlowNode.subtitle":
+		if e.ComplexityRoot.ComparisonFlowNode.Subtitle == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.Subtitle(childComplexity), true
+	case "ComparisonFlowNode.timerDeadlineAt":
+		if e.ComplexityRoot.ComparisonFlowNode.TimerDeadlineAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.TimerDeadlineAt(childComplexity), true
+	case "ComparisonFlowNode.timerWait":
+		if e.ComplexityRoot.ComparisonFlowNode.TimerWait == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.TimerWait(childComplexity), true
+	case "ComparisonFlowNode.violationCount":
+		if e.ComplexityRoot.ComparisonFlowNode.ViolationCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonFlowNode.ViolationCount(childComplexity), true
+
+	case "ComparisonRulebookInfo.isRoot":
+		if e.ComplexityRoot.ComparisonRulebookInfo.IsRoot == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.IsRoot(childComplexity), true
+	case "ComparisonRulebookInfo.maxDuration":
+		if e.ComplexityRoot.ComparisonRulebookInfo.MaxDuration == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.MaxDuration(childComplexity), true
+	case "ComparisonRulebookInfo.name":
+		if e.ComplexityRoot.ComparisonRulebookInfo.Name == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.Name(childComplexity), true
+	case "ComparisonRulebookInfo.ruleCount":
+		if e.ComplexityRoot.ComparisonRulebookInfo.RuleCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.RuleCount(childComplexity), true
+	case "ComparisonRulebookInfo.stepScope":
+		if e.ComplexityRoot.ComparisonRulebookInfo.StepScope == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.StepScope(childComplexity), true
+	case "ComparisonRulebookInfo.version":
+		if e.ComplexityRoot.ComparisonRulebookInfo.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonRulebookInfo.Version(childComplexity), true
+
+	case "ComparisonStepScope.allow":
+		if e.ComplexityRoot.ComparisonStepScope.Allow == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonStepScope.Allow(childComplexity), true
+	case "ComparisonStepScope.allowMode":
+		if e.ComplexityRoot.ComparisonStepScope.AllowMode == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonStepScope.AllowMode(childComplexity), true
+	case "ComparisonStepScope.ignore":
+		if e.ComplexityRoot.ComparisonStepScope.Ignore == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonStepScope.Ignore(childComplexity), true
+	case "ComparisonStepScope.onUnknown":
+		if e.ComplexityRoot.ComparisonStepScope.OnUnknown == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonStepScope.OnUnknown(childComplexity), true
+
+	case "ComparisonSummary.denialsCount":
+		if e.ComplexityRoot.ComparisonSummary.DenialsCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.DenialsCount(childComplexity), true
+	case "ComparisonSummary.expectedSteps":
+		if e.ComplexityRoot.ComparisonSummary.ExpectedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.ExpectedSteps(childComplexity), true
+	case "ComparisonSummary.failedSteps":
+		if e.ComplexityRoot.ComparisonSummary.FailedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.FailedSteps(childComplexity), true
+	case "ComparisonSummary.matchedSteps":
+		if e.ComplexityRoot.ComparisonSummary.MatchedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.MatchedSteps(childComplexity), true
+	case "ComparisonSummary.omittedCount":
+		if e.ComplexityRoot.ComparisonSummary.OmittedCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.OmittedCount(childComplexity), true
+	case "ComparisonSummary.pendingNextCount":
+		if e.ComplexityRoot.ComparisonSummary.PendingNextCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.PendingNextCount(childComplexity), true
+	case "ComparisonSummary.pendingTimersCount":
+		if e.ComplexityRoot.ComparisonSummary.PendingTimersCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.PendingTimersCount(childComplexity), true
+	case "ComparisonSummary.rulesDenied":
+		if e.ComplexityRoot.ComparisonSummary.RulesDenied == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.RulesDenied(childComplexity), true
+	case "ComparisonSummary.rulesNotTriggered":
+		if e.ComplexityRoot.ComparisonSummary.RulesNotTriggered == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.RulesNotTriggered(childComplexity), true
+	case "ComparisonSummary.rulesPassed":
+		if e.ComplexityRoot.ComparisonSummary.RulesPassed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.RulesPassed(childComplexity), true
+	case "ComparisonSummary.rulesTotal":
+		if e.ComplexityRoot.ComparisonSummary.RulesTotal == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.RulesTotal(childComplexity), true
+	case "ComparisonSummary.rulesViolated":
+		if e.ComplexityRoot.ComparisonSummary.RulesViolated == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.RulesViolated(childComplexity), true
+	case "ComparisonSummary.unexpectedSteps":
+		if e.ComplexityRoot.ComparisonSummary.UnexpectedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.UnexpectedSteps(childComplexity), true
+	case "ComparisonSummary.unreachedSteps":
+		if e.ComplexityRoot.ComparisonSummary.UnreachedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.UnreachedSteps(childComplexity), true
+	case "ComparisonSummary.violatedSteps":
+		if e.ComplexityRoot.ComparisonSummary.ViolatedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.ViolatedSteps(childComplexity), true
+	case "ComparisonSummary.workflowsCompleted":
+		if e.ComplexityRoot.ComparisonSummary.WorkflowsCompleted == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.WorkflowsCompleted(childComplexity), true
+	case "ComparisonSummary.workflowsExpected":
+		if e.ComplexityRoot.ComparisonSummary.WorkflowsExpected == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.WorkflowsExpected(childComplexity), true
+	case "ComparisonSummary.workflowsFailed":
+		if e.ComplexityRoot.ComparisonSummary.WorkflowsFailed == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.WorkflowsFailed(childComplexity), true
+	case "ComparisonSummary.workflowsNotTriggered":
+		if e.ComplexityRoot.ComparisonSummary.WorkflowsNotTriggered == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.WorkflowsNotTriggered(childComplexity), true
+	case "ComparisonSummary.workflowsTriggered":
+		if e.ComplexityRoot.ComparisonSummary.WorkflowsTriggered == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonSummary.WorkflowsTriggered(childComplexity), true
+
+	case "ComparisonTimer.deadlineAt":
+		if e.ComplexityRoot.ComparisonTimer.DeadlineAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.DeadlineAt(childComplexity), true
+	case "ComparisonTimer.message":
+		if e.ComplexityRoot.ComparisonTimer.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Message(childComplexity), true
+	case "ComparisonTimer.rule":
+		if e.ComplexityRoot.ComparisonTimer.Rule == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Rule(childComplexity), true
+	case "ComparisonTimer.rulebook":
+		if e.ComplexityRoot.ComparisonTimer.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Rulebook(childComplexity), true
+	case "ComparisonTimer.severity":
+		if e.ComplexityRoot.ComparisonTimer.Severity == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Severity(childComplexity), true
+	case "ComparisonTimer.status":
+		if e.ComplexityRoot.ComparisonTimer.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Status(childComplexity), true
+	case "ComparisonTimer.triggerStep":
+		if e.ComplexityRoot.ComparisonTimer.TriggerStep == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.TriggerStep(childComplexity), true
+	case "ComparisonTimer.wait":
+		if e.ComplexityRoot.ComparisonTimer.Wait == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ComparisonTimer.Wait(childComplexity), true
 
 	case "ContractGraph.graph":
 		if e.ComplexityRoot.ContractGraph.Graph == nil {
@@ -2440,17 +2985,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.MetricsTemplates(childComplexity), true
-	case "Query.otelOperations":
-		if e.ComplexityRoot.Query.OtelOperations == nil {
-			break
-		}
-
-		args, err := ec.field_Query_otelOperations_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.OtelOperations(childComplexity, args["team"].(*string)), true
 	case "Query.profileDefinition":
 		if e.ComplexityRoot.Query.ProfileDefinition == nil {
 			break
@@ -2689,6 +3223,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ThreadChain(childComplexity, args["rootId"].(string), args["maxDepth"].(*int)), true
+	case "Query.threadComparisonFlow":
+		if e.ComplexityRoot.Query.ThreadComparisonFlow == nil {
+			break
+		}
+
+		args, err := ec.field_Query_threadComparisonFlow_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ThreadComparisonFlow(childComplexity, args["threadId"].(string)), true
 	case "Query.threads":
 		if e.ComplexityRoot.Query.Threads == nil {
 			break
@@ -4553,6 +5098,91 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Thread.ViewerCanInvite(childComplexity), true
 
+	case "ThreadComparisonFlow.contractName":
+		if e.ComplexityRoot.ThreadComparisonFlow.ContractName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.ContractName(childComplexity), true
+	case "ThreadComparisonFlow.contractVersion":
+		if e.ComplexityRoot.ThreadComparisonFlow.ContractVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.ContractVersion(childComplexity), true
+	case "ThreadComparisonFlow.denials":
+		if e.ComplexityRoot.ThreadComparisonFlow.Denials == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Denials(childComplexity), true
+	case "ThreadComparisonFlow.edges":
+		if e.ComplexityRoot.ThreadComparisonFlow.Edges == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Edges(childComplexity), true
+	case "ThreadComparisonFlow.hasRulebook":
+		if e.ComplexityRoot.ThreadComparisonFlow.HasRulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.HasRulebook(childComplexity), true
+	case "ThreadComparisonFlow.nextSteps":
+		if e.ComplexityRoot.ThreadComparisonFlow.NextSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.NextSteps(childComplexity), true
+	case "ThreadComparisonFlow.nodes":
+		if e.ComplexityRoot.ThreadComparisonFlow.Nodes == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Nodes(childComplexity), true
+	case "ThreadComparisonFlow.omittedSteps":
+		if e.ComplexityRoot.ThreadComparisonFlow.OmittedSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.OmittedSteps(childComplexity), true
+	case "ThreadComparisonFlow.rulebooks":
+		if e.ComplexityRoot.ThreadComparisonFlow.Rulebooks == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Rulebooks(childComplexity), true
+	case "ThreadComparisonFlow.summary":
+		if e.ComplexityRoot.ThreadComparisonFlow.Summary == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Summary(childComplexity), true
+	case "ThreadComparisonFlow.threadId":
+		if e.ComplexityRoot.ThreadComparisonFlow.ThreadID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.ThreadID(childComplexity), true
+	case "ThreadComparisonFlow.threadStatus":
+		if e.ComplexityRoot.ThreadComparisonFlow.ThreadStatus == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.ThreadStatus(childComplexity), true
+	case "ThreadComparisonFlow.timers":
+		if e.ComplexityRoot.ThreadComparisonFlow.Timers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.Timers(childComplexity), true
+	case "ThreadComparisonFlow.workflowRuns":
+		if e.ComplexityRoot.ThreadComparisonFlow.WorkflowRuns == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.WorkflowRuns(childComplexity), true
+
 	case "ThreadConnection.threads":
 		if e.ComplexityRoot.ThreadConnection.Threads == nil {
 			break
@@ -5616,8 +6246,6 @@ type Query {
   engineSettings: JSON!
   # AI provider settings. Keys and certificates are never returned.
   aiSettings: JSON!
-  # Per-team OpenTelemetry operations list, tallies, rulebook links, and advanced patterns.
-  otelOperations(team: String): JSON!
   # People with access to this Engine.
   engineUsers: JSON!
   # The signed-in person's profile and company.
@@ -5705,6 +6333,9 @@ type Query {
 
   # Dynamic topology graph stitching inputs, rulebooks/rules, workflows, HTTP hosts, and workflow steps.
   workflowFlowGraph(contract: String, includeDrafts: Boolean): WorkflowFlowGraph!
+
+  # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and workflows.
+  threadComparisonFlow(threadId: ID!): ThreadComparisonFlow!
 
   # What one code rulebook version caught on real threads over the last ` + "`" + `days` + "`" + `
   # (default 30, up to 365). Without a version: the live one, else the latest.
@@ -6513,6 +7144,115 @@ type WorkflowFlowGraph {
   warnings: [FlowGraphWarning!]!
   summary: FlowGraphSummary!
 }
+
+# ---------- Thread expected-vs-actual comparison flow ----------
+
+type ComparisonStepScope {
+  allowMode: String!
+  allow: [String!]!
+  ignore: [String!]!
+  onUnknown: String
+}
+
+type ComparisonRulebookInfo {
+  name: String!
+  version: Int!
+  isRoot: Boolean!
+  maxDuration: String
+  stepScope: ComparisonStepScope
+  ruleCount: Int!
+}
+
+type ComparisonTimer {
+  rule: String!
+  rulebook: String!
+  severity: String!
+  wait: String!
+  triggerStep: String
+  deadlineAt: String
+  status: String!
+  message: String
+}
+
+type ComparisonSummary {
+  expectedSteps: Int!
+  matchedSteps: Int!
+  unreachedSteps: Int!
+  unexpectedSteps: Int!
+  violatedSteps: Int!
+  failedSteps: Int!
+  rulesTotal: Int!
+  rulesPassed: Int!
+  rulesViolated: Int!
+  rulesDenied: Int!
+  rulesNotTriggered: Int!
+  workflowsExpected: Int!
+  workflowsTriggered: Int!
+  workflowsCompleted: Int!
+  workflowsFailed: Int!
+  workflowsNotTriggered: Int!
+  denialsCount: Int!
+  omittedCount: Int!
+  pendingNextCount: Int!
+  pendingTimersCount: Int!
+}
+
+type ComparisonFlowNode {
+  id: ID!
+  kind: String!
+  label: String!
+  subtitle: String
+  status: String!
+  expected: Boolean!
+  actual: Boolean!
+  rulebook: String
+  rulebookVersion: Int
+  severity: String
+  stepName: String
+  idempotencyKey: String
+  stepStatus: String
+  actorService: String
+  retryCount: Int!
+  startedAt: String
+  finishedAt: String
+  violationCount: Int!
+  denialCount: Int!
+  runCount: Int!
+  timerDeadlineAt: String
+  timerWait: String
+  nextMode: String
+  nextReason: String
+  metadata: JSON
+}
+
+type ComparisonFlowEdge {
+  id: ID!
+  from: String!
+  to: String!
+  kind: String!
+  label: String
+  status: String!
+  expected: Boolean!
+  actual: Boolean!
+  animated: Boolean!
+}
+
+type ThreadComparisonFlow {
+  threadId: ID!
+  threadStatus: String!
+  contractName: String
+  contractVersion: Int
+  hasRulebook: Boolean!
+  rulebooks: [ComparisonRulebookInfo!]!
+  summary: ComparisonSummary!
+  nodes: [ComparisonFlowNode!]!
+  edges: [ComparisonFlowEdge!]!
+  denials: [StepDenial!]!
+  omittedSteps: JSON
+  nextSteps: [NextStepExpectation!]!
+  timers: [ComparisonTimer!]!
+  workflowRuns: [WorkflowRunInfo!]!
+}
 `, BuiltIn: false},
 }
 var parsedSchema = gqlparser.MustLoadSchema(sources...)
@@ -6533,6 +7273,186 @@ func (ec *executionContext) childFields_ActorInfo(ctx context.Context, field gra
 		return ec.fieldContext_ActorInfo_companyName(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ActorInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonFlowEdge(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_ComparisonFlowEdge_id(ctx, field)
+	case "from":
+		return ec.fieldContext_ComparisonFlowEdge_from(ctx, field)
+	case "to":
+		return ec.fieldContext_ComparisonFlowEdge_to(ctx, field)
+	case "kind":
+		return ec.fieldContext_ComparisonFlowEdge_kind(ctx, field)
+	case "label":
+		return ec.fieldContext_ComparisonFlowEdge_label(ctx, field)
+	case "status":
+		return ec.fieldContext_ComparisonFlowEdge_status(ctx, field)
+	case "expected":
+		return ec.fieldContext_ComparisonFlowEdge_expected(ctx, field)
+	case "actual":
+		return ec.fieldContext_ComparisonFlowEdge_actual(ctx, field)
+	case "animated":
+		return ec.fieldContext_ComparisonFlowEdge_animated(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonFlowEdge", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonFlowNode(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_ComparisonFlowNode_id(ctx, field)
+	case "kind":
+		return ec.fieldContext_ComparisonFlowNode_kind(ctx, field)
+	case "label":
+		return ec.fieldContext_ComparisonFlowNode_label(ctx, field)
+	case "subtitle":
+		return ec.fieldContext_ComparisonFlowNode_subtitle(ctx, field)
+	case "status":
+		return ec.fieldContext_ComparisonFlowNode_status(ctx, field)
+	case "expected":
+		return ec.fieldContext_ComparisonFlowNode_expected(ctx, field)
+	case "actual":
+		return ec.fieldContext_ComparisonFlowNode_actual(ctx, field)
+	case "rulebook":
+		return ec.fieldContext_ComparisonFlowNode_rulebook(ctx, field)
+	case "rulebookVersion":
+		return ec.fieldContext_ComparisonFlowNode_rulebookVersion(ctx, field)
+	case "severity":
+		return ec.fieldContext_ComparisonFlowNode_severity(ctx, field)
+	case "stepName":
+		return ec.fieldContext_ComparisonFlowNode_stepName(ctx, field)
+	case "idempotencyKey":
+		return ec.fieldContext_ComparisonFlowNode_idempotencyKey(ctx, field)
+	case "stepStatus":
+		return ec.fieldContext_ComparisonFlowNode_stepStatus(ctx, field)
+	case "actorService":
+		return ec.fieldContext_ComparisonFlowNode_actorService(ctx, field)
+	case "retryCount":
+		return ec.fieldContext_ComparisonFlowNode_retryCount(ctx, field)
+	case "startedAt":
+		return ec.fieldContext_ComparisonFlowNode_startedAt(ctx, field)
+	case "finishedAt":
+		return ec.fieldContext_ComparisonFlowNode_finishedAt(ctx, field)
+	case "violationCount":
+		return ec.fieldContext_ComparisonFlowNode_violationCount(ctx, field)
+	case "denialCount":
+		return ec.fieldContext_ComparisonFlowNode_denialCount(ctx, field)
+	case "runCount":
+		return ec.fieldContext_ComparisonFlowNode_runCount(ctx, field)
+	case "timerDeadlineAt":
+		return ec.fieldContext_ComparisonFlowNode_timerDeadlineAt(ctx, field)
+	case "timerWait":
+		return ec.fieldContext_ComparisonFlowNode_timerWait(ctx, field)
+	case "nextMode":
+		return ec.fieldContext_ComparisonFlowNode_nextMode(ctx, field)
+	case "nextReason":
+		return ec.fieldContext_ComparisonFlowNode_nextReason(ctx, field)
+	case "metadata":
+		return ec.fieldContext_ComparisonFlowNode_metadata(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonFlowNode", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonRulebookInfo(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "name":
+		return ec.fieldContext_ComparisonRulebookInfo_name(ctx, field)
+	case "version":
+		return ec.fieldContext_ComparisonRulebookInfo_version(ctx, field)
+	case "isRoot":
+		return ec.fieldContext_ComparisonRulebookInfo_isRoot(ctx, field)
+	case "maxDuration":
+		return ec.fieldContext_ComparisonRulebookInfo_maxDuration(ctx, field)
+	case "stepScope":
+		return ec.fieldContext_ComparisonRulebookInfo_stepScope(ctx, field)
+	case "ruleCount":
+		return ec.fieldContext_ComparisonRulebookInfo_ruleCount(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonRulebookInfo", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonStepScope(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "allowMode":
+		return ec.fieldContext_ComparisonStepScope_allowMode(ctx, field)
+	case "allow":
+		return ec.fieldContext_ComparisonStepScope_allow(ctx, field)
+	case "ignore":
+		return ec.fieldContext_ComparisonStepScope_ignore(ctx, field)
+	case "onUnknown":
+		return ec.fieldContext_ComparisonStepScope_onUnknown(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonStepScope", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonSummary(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "expectedSteps":
+		return ec.fieldContext_ComparisonSummary_expectedSteps(ctx, field)
+	case "matchedSteps":
+		return ec.fieldContext_ComparisonSummary_matchedSteps(ctx, field)
+	case "unreachedSteps":
+		return ec.fieldContext_ComparisonSummary_unreachedSteps(ctx, field)
+	case "unexpectedSteps":
+		return ec.fieldContext_ComparisonSummary_unexpectedSteps(ctx, field)
+	case "violatedSteps":
+		return ec.fieldContext_ComparisonSummary_violatedSteps(ctx, field)
+	case "failedSteps":
+		return ec.fieldContext_ComparisonSummary_failedSteps(ctx, field)
+	case "rulesTotal":
+		return ec.fieldContext_ComparisonSummary_rulesTotal(ctx, field)
+	case "rulesPassed":
+		return ec.fieldContext_ComparisonSummary_rulesPassed(ctx, field)
+	case "rulesViolated":
+		return ec.fieldContext_ComparisonSummary_rulesViolated(ctx, field)
+	case "rulesDenied":
+		return ec.fieldContext_ComparisonSummary_rulesDenied(ctx, field)
+	case "rulesNotTriggered":
+		return ec.fieldContext_ComparisonSummary_rulesNotTriggered(ctx, field)
+	case "workflowsExpected":
+		return ec.fieldContext_ComparisonSummary_workflowsExpected(ctx, field)
+	case "workflowsTriggered":
+		return ec.fieldContext_ComparisonSummary_workflowsTriggered(ctx, field)
+	case "workflowsCompleted":
+		return ec.fieldContext_ComparisonSummary_workflowsCompleted(ctx, field)
+	case "workflowsFailed":
+		return ec.fieldContext_ComparisonSummary_workflowsFailed(ctx, field)
+	case "workflowsNotTriggered":
+		return ec.fieldContext_ComparisonSummary_workflowsNotTriggered(ctx, field)
+	case "denialsCount":
+		return ec.fieldContext_ComparisonSummary_denialsCount(ctx, field)
+	case "omittedCount":
+		return ec.fieldContext_ComparisonSummary_omittedCount(ctx, field)
+	case "pendingNextCount":
+		return ec.fieldContext_ComparisonSummary_pendingNextCount(ctx, field)
+	case "pendingTimersCount":
+		return ec.fieldContext_ComparisonSummary_pendingTimersCount(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonSummary", field.Name)
+}
+
+func (ec *executionContext) childFields_ComparisonTimer(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "rule":
+		return ec.fieldContext_ComparisonTimer_rule(ctx, field)
+	case "rulebook":
+		return ec.fieldContext_ComparisonTimer_rulebook(ctx, field)
+	case "severity":
+		return ec.fieldContext_ComparisonTimer_severity(ctx, field)
+	case "wait":
+		return ec.fieldContext_ComparisonTimer_wait(ctx, field)
+	case "triggerStep":
+		return ec.fieldContext_ComparisonTimer_triggerStep(ctx, field)
+	case "deadlineAt":
+		return ec.fieldContext_ComparisonTimer_deadlineAt(ctx, field)
+	case "status":
+		return ec.fieldContext_ComparisonTimer_status(ctx, field)
+	case "message":
+		return ec.fieldContext_ComparisonTimer_message(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ComparisonTimer", field.Name)
 }
 
 func (ec *executionContext) childFields_ContractGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -7849,6 +8769,40 @@ func (ec *executionContext) childFields_Thread(ctx context.Context, field graphq
 	return nil, fmt.Errorf("no field named %q was found under type Thread", field.Name)
 }
 
+func (ec *executionContext) childFields_ThreadComparisonFlow(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "threadId":
+		return ec.fieldContext_ThreadComparisonFlow_threadId(ctx, field)
+	case "threadStatus":
+		return ec.fieldContext_ThreadComparisonFlow_threadStatus(ctx, field)
+	case "contractName":
+		return ec.fieldContext_ThreadComparisonFlow_contractName(ctx, field)
+	case "contractVersion":
+		return ec.fieldContext_ThreadComparisonFlow_contractVersion(ctx, field)
+	case "hasRulebook":
+		return ec.fieldContext_ThreadComparisonFlow_hasRulebook(ctx, field)
+	case "rulebooks":
+		return ec.fieldContext_ThreadComparisonFlow_rulebooks(ctx, field)
+	case "summary":
+		return ec.fieldContext_ThreadComparisonFlow_summary(ctx, field)
+	case "nodes":
+		return ec.fieldContext_ThreadComparisonFlow_nodes(ctx, field)
+	case "edges":
+		return ec.fieldContext_ThreadComparisonFlow_edges(ctx, field)
+	case "denials":
+		return ec.fieldContext_ThreadComparisonFlow_denials(ctx, field)
+	case "omittedSteps":
+		return ec.fieldContext_ThreadComparisonFlow_omittedSteps(ctx, field)
+	case "nextSteps":
+		return ec.fieldContext_ThreadComparisonFlow_nextSteps(ctx, field)
+	case "timers":
+		return ec.fieldContext_ThreadComparisonFlow_timers(ctx, field)
+	case "workflowRuns":
+		return ec.fieldContext_ThreadComparisonFlow_workflowRuns(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ThreadComparisonFlow", field.Name)
+}
+
 func (ec *executionContext) childFields_ThreadConnection(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "threads":
@@ -8631,20 +9585,6 @@ func (ec *executionContext) field_Query_fusedOpenApi_args(ctx context.Context, r
 	return args, nil
 }
 
-func (ec *executionContext) field_Query_otelOperations_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "team",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["team"] = arg0
-	return args, nil
-}
-
 func (ec *executionContext) field_Query_profileDefinition_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9124,6 +10064,20 @@ func (ec *executionContext) field_Query_threadChain_args(ctx context.Context, ra
 		return nil, err
 	}
 	args["maxDepth"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_threadComparisonFlow_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "threadId",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["threadId"] = arg0
 	return args, nil
 }
 
@@ -9929,6 +10883,1671 @@ func (ec *executionContext) _ActorInfo_companyName(ctx context.Context, field gr
 }
 func (ec *executionContext) fieldContext_ActorInfo_companyName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ActorInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_id(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_from(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_from(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.From, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_to(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_to(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.To, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_kind(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_kind(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_label(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_label(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_status(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_expected(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_expected(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Expected, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_expected(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_actual(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_actual(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Actual, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_actual(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonFlowEdge_animated(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowEdge_animated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Animated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowEdge_animated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowEdge", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_id(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_kind(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_kind(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_label(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_label(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Label, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_label(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_subtitle(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_subtitle(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Subtitle, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_subtitle(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_status(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_expected(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_expected(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Expected, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_expected(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_actual(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_actual(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Actual, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_actual(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_rulebook(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_rulebook(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebook, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_rulebookVersion(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_rulebookVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulebookVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *int) graphql.Marshaler {
+			return ec.marshalOInt2ᚖint(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_rulebookVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_severity(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_severity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_stepName(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_stepName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_idempotencyKey(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_idempotencyKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.IdempotencyKey, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_idempotencyKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_stepStatus(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_stepStatus(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepStatus, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_stepStatus(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_actorService(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_actorService(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ActorService, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_actorService(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_retryCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_retryCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RetryCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_retryCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_startedAt(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_startedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StartedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_startedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_finishedAt(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_finishedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FinishedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_finishedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_violationCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_violationCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ViolationCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_violationCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_denialCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_denialCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DenialCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_denialCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_runCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_runCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RunCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_runCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_timerDeadlineAt(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_timerDeadlineAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TimerDeadlineAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_timerDeadlineAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_timerWait(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_timerWait(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TimerWait, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_timerWait(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_nextMode(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_nextMode(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextMode, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_nextMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_nextReason(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_nextReason(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextReason, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_nextReason(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonFlowNode_metadata(ctx context.Context, field graphql.CollectedField, obj *ComparisonFlowNode) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonFlowNode_metadata(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Metadata, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonFlowNode_metadata(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonFlowNode", field, false, false, "JSON")
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_name(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_name(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Name, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonRulebookInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_version(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_version(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonRulebookInfo", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_isRoot(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_isRoot(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.IsRoot, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_isRoot(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonRulebookInfo", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_maxDuration(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_maxDuration(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MaxDuration, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_maxDuration(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonRulebookInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_stepScope(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_stepScope(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepScope, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ComparisonStepScope) graphql.Marshaler {
+			return ec.marshalOComparisonStepScope2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonStepScope(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_stepScope(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ComparisonRulebookInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonStepScope(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ComparisonRulebookInfo_ruleCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonRulebookInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonRulebookInfo_ruleCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RuleCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonRulebookInfo_ruleCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonRulebookInfo", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonStepScope_allowMode(ctx context.Context, field graphql.CollectedField, obj *ComparisonStepScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonStepScope_allowMode(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AllowMode, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonStepScope_allowMode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonStepScope", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonStepScope_allow(ctx context.Context, field graphql.CollectedField, obj *ComparisonStepScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonStepScope_allow(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Allow, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonStepScope_allow(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonStepScope", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonStepScope_ignore(ctx context.Context, field graphql.CollectedField, obj *ComparisonStepScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonStepScope_ignore(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Ignore, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonStepScope_ignore(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonStepScope", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonStepScope_onUnknown(ctx context.Context, field graphql.CollectedField, obj *ComparisonStepScope) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonStepScope_onUnknown(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OnUnknown, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonStepScope_onUnknown(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonStepScope", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonSummary_expectedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_expectedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ExpectedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_expectedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_matchedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_matchedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MatchedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_matchedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_unreachedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_unreachedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UnreachedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_unreachedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_unexpectedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_unexpectedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.UnexpectedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_unexpectedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_violatedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_violatedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ViolatedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_violatedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_failedSteps(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_failedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.FailedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_failedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_rulesTotal(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_rulesTotal(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulesTotal, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_rulesTotal(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_rulesPassed(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_rulesPassed(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulesPassed, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_rulesPassed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_rulesViolated(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_rulesViolated(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulesViolated, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_rulesViolated(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_rulesDenied(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_rulesDenied(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulesDenied, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_rulesDenied(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_rulesNotTriggered(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_rulesNotTriggered(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulesNotTriggered, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_rulesNotTriggered(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_workflowsExpected(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_workflowsExpected(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowsExpected, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_workflowsExpected(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_workflowsTriggered(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_workflowsTriggered(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowsTriggered, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_workflowsTriggered(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_workflowsCompleted(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_workflowsCompleted(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowsCompleted, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_workflowsCompleted(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_workflowsFailed(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_workflowsFailed(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowsFailed, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_workflowsFailed(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_workflowsNotTriggered(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_workflowsNotTriggered(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowsNotTriggered, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_workflowsNotTriggered(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_denialsCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_denialsCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DenialsCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_denialsCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_omittedCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_omittedCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OmittedCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_omittedCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_pendingNextCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_pendingNextCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PendingNextCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_pendingNextCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonSummary_pendingTimersCount(ctx context.Context, field graphql.CollectedField, obj *ComparisonSummary) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonSummary_pendingTimersCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PendingTimersCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonSummary_pendingTimersCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonSummary", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ComparisonTimer_rule(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_rule(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Rule, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_rule(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_rulebook(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_rulebook(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebook, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_severity(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_severity(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Severity, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_severity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_wait(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_wait(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Wait, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_wait(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_triggerStep(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_triggerStep(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TriggerStep, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_triggerStep(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_deadlineAt(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_deadlineAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DeadlineAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_deadlineAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_status(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
+}
+
+func (ec *executionContext) _ComparisonTimer_message(ctx context.Context, field graphql.CollectedField, obj *ComparisonTimer) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ComparisonTimer_message(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ComparisonTimer_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
 }
 
 func (ec *executionContext) _ContractGraph_graph(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
@@ -15162,50 +17781,6 @@ func (ec *executionContext) fieldContext_Query_aiSettings(_ context.Context, fie
 	return graphql.NewScalarFieldContext("Query", field, true, true, "JSON")
 }
 
-func (ec *executionContext) _Query_otelOperations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_otelOperations(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().OtelOperations(ctx, fc.Args["team"].(*string))
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Query_otelOperations(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return nil, errors.New("field of type JSON does not have child fields")
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_otelOperations_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
 func (ec *executionContext) _Query_engineUsers(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -16469,6 +19044,50 @@ func (ec *executionContext) fieldContext_Query_workflowFlowGraph(ctx context.Con
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_workflowFlowGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_threadComparisonFlow(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_threadComparisonFlow(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ThreadComparisonFlow(ctx, fc.Args["threadId"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ThreadComparisonFlow) graphql.Marshaler {
+			return ec.marshalNThreadComparisonFlow2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐThreadComparisonFlow(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_threadComparisonFlow(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ThreadComparisonFlow(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_threadComparisonFlow_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -23645,6 +26264,400 @@ func (ec *executionContext) fieldContext_Thread_nextSteps(_ context.Context, fie
 	return fc, nil
 }
 
+func (ec *executionContext) _ThreadComparisonFlow_threadId(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_threadId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_threadId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_threadStatus(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_threadStatus(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ThreadStatus, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_threadStatus(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "String")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_contractName(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_contractName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ContractName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_contractName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "String")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_contractVersion(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_contractVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ContractVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *int) graphql.Marshaler {
+			return ec.marshalOInt2ᚖint(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_contractVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_hasRulebook(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_hasRulebook(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HasRulebook, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_hasRulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_rulebooks(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_rulebooks(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Rulebooks, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ComparisonRulebookInfo) graphql.Marshaler {
+			return ec.marshalNComparisonRulebookInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonRulebookInfoᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_rulebooks(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonRulebookInfo(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_summary(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_summary(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Summary, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ComparisonSummary) graphql.Marshaler {
+			return ec.marshalNComparisonSummary2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonSummary(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_summary(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonSummary(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_nodes(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_nodes(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Nodes, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ComparisonFlowNode) graphql.Marshaler {
+			return ec.marshalNComparisonFlowNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowNodeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonFlowNode(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_edges(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_edges(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Edges, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ComparisonFlowEdge) graphql.Marshaler {
+			return ec.marshalNComparisonFlowEdge2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowEdgeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_edges(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonFlowEdge(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_denials(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_denials(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Denials, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*StepDenial) graphql.Marshaler {
+			return ec.marshalNStepDenial2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐStepDenialᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_denials(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_StepDenial(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_omittedSteps(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_omittedSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OmittedSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_omittedSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "JSON")
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_nextSteps(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_nextSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NextSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*NextStepExpectation) graphql.Marshaler {
+			return ec.marshalNNextStepExpectation2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐNextStepExpectationᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_nextSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_NextStepExpectation(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_timers(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_timers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Timers, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ComparisonTimer) graphql.Marshaler {
+			return ec.marshalNComparisonTimer2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonTimerᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_timers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ComparisonTimer(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ThreadComparisonFlow_workflowRuns(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ThreadComparisonFlow_workflowRuns(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkflowRuns, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*WorkflowRunInfo) graphql.Marshaler {
+			return ec.marshalNWorkflowRunInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐWorkflowRunInfoᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_workflowRuns(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ThreadComparisonFlow",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_WorkflowRunInfo(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThreadConnection_threads(ctx context.Context, field graphql.CollectedField, obj *domain.ThreadConnection) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -28032,6 +31045,534 @@ func (ec *executionContext) _ActorInfo(ctx context.Context, sel ast.SelectionSet
 	return out
 }
 
+var comparisonFlowEdgeImplementors = []string{"ComparisonFlowEdge"}
+
+func (ec *executionContext) _ComparisonFlowEdge(ctx context.Context, sel ast.SelectionSet, obj *ComparisonFlowEdge) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonFlowEdgeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonFlowEdge")
+		case "id":
+			out.Values[i] = ec._ComparisonFlowEdge_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "from":
+			out.Values[i] = ec._ComparisonFlowEdge_from(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "to":
+			out.Values[i] = ec._ComparisonFlowEdge_to(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._ComparisonFlowEdge_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._ComparisonFlowEdge_label(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ComparisonFlowEdge_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expected":
+			out.Values[i] = ec._ComparisonFlowEdge_expected(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "actual":
+			out.Values[i] = ec._ComparisonFlowEdge_actual(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "animated":
+			out.Values[i] = ec._ComparisonFlowEdge_animated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var comparisonFlowNodeImplementors = []string{"ComparisonFlowNode"}
+
+func (ec *executionContext) _ComparisonFlowNode(ctx context.Context, sel ast.SelectionSet, obj *ComparisonFlowNode) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonFlowNodeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonFlowNode")
+		case "id":
+			out.Values[i] = ec._ComparisonFlowNode_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "kind":
+			out.Values[i] = ec._ComparisonFlowNode_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "label":
+			out.Values[i] = ec._ComparisonFlowNode_label(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "subtitle":
+			out.Values[i] = ec._ComparisonFlowNode_subtitle(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ComparisonFlowNode_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "expected":
+			out.Values[i] = ec._ComparisonFlowNode_expected(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "actual":
+			out.Values[i] = ec._ComparisonFlowNode_actual(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebook":
+			out.Values[i] = ec._ComparisonFlowNode_rulebook(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "rulebookVersion":
+			out.Values[i] = ec._ComparisonFlowNode_rulebookVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "severity":
+			out.Values[i] = ec._ComparisonFlowNode_severity(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "stepName":
+			out.Values[i] = ec._ComparisonFlowNode_stepName(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "idempotencyKey":
+			out.Values[i] = ec._ComparisonFlowNode_idempotencyKey(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "stepStatus":
+			out.Values[i] = ec._ComparisonFlowNode_stepStatus(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "actorService":
+			out.Values[i] = ec._ComparisonFlowNode_actorService(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "retryCount":
+			out.Values[i] = ec._ComparisonFlowNode_retryCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "startedAt":
+			out.Values[i] = ec._ComparisonFlowNode_startedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "finishedAt":
+			out.Values[i] = ec._ComparisonFlowNode_finishedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "violationCount":
+			out.Values[i] = ec._ComparisonFlowNode_violationCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "denialCount":
+			out.Values[i] = ec._ComparisonFlowNode_denialCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "runCount":
+			out.Values[i] = ec._ComparisonFlowNode_runCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "timerDeadlineAt":
+			out.Values[i] = ec._ComparisonFlowNode_timerDeadlineAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "timerWait":
+			out.Values[i] = ec._ComparisonFlowNode_timerWait(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "nextMode":
+			out.Values[i] = ec._ComparisonFlowNode_nextMode(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "nextReason":
+			out.Values[i] = ec._ComparisonFlowNode_nextReason(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "metadata":
+			out.Values[i] = ec._ComparisonFlowNode_metadata(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var comparisonRulebookInfoImplementors = []string{"ComparisonRulebookInfo"}
+
+func (ec *executionContext) _ComparisonRulebookInfo(ctx context.Context, sel ast.SelectionSet, obj *ComparisonRulebookInfo) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonRulebookInfoImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonRulebookInfo")
+		case "name":
+			out.Values[i] = ec._ComparisonRulebookInfo_name(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._ComparisonRulebookInfo_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "isRoot":
+			out.Values[i] = ec._ComparisonRulebookInfo_isRoot(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "maxDuration":
+			out.Values[i] = ec._ComparisonRulebookInfo_maxDuration(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "stepScope":
+			out.Values[i] = ec._ComparisonRulebookInfo_stepScope(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "ruleCount":
+			out.Values[i] = ec._ComparisonRulebookInfo_ruleCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var comparisonStepScopeImplementors = []string{"ComparisonStepScope"}
+
+func (ec *executionContext) _ComparisonStepScope(ctx context.Context, sel ast.SelectionSet, obj *ComparisonStepScope) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonStepScopeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonStepScope")
+		case "allowMode":
+			out.Values[i] = ec._ComparisonStepScope_allowMode(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "allow":
+			out.Values[i] = ec._ComparisonStepScope_allow(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "ignore":
+			out.Values[i] = ec._ComparisonStepScope_ignore(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "onUnknown":
+			out.Values[i] = ec._ComparisonStepScope_onUnknown(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var comparisonSummaryImplementors = []string{"ComparisonSummary"}
+
+func (ec *executionContext) _ComparisonSummary(ctx context.Context, sel ast.SelectionSet, obj *ComparisonSummary) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonSummaryImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonSummary")
+		case "expectedSteps":
+			out.Values[i] = ec._ComparisonSummary_expectedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "matchedSteps":
+			out.Values[i] = ec._ComparisonSummary_matchedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unreachedSteps":
+			out.Values[i] = ec._ComparisonSummary_unreachedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unexpectedSteps":
+			out.Values[i] = ec._ComparisonSummary_unexpectedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "violatedSteps":
+			out.Values[i] = ec._ComparisonSummary_violatedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "failedSteps":
+			out.Values[i] = ec._ComparisonSummary_failedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulesTotal":
+			out.Values[i] = ec._ComparisonSummary_rulesTotal(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulesPassed":
+			out.Values[i] = ec._ComparisonSummary_rulesPassed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulesViolated":
+			out.Values[i] = ec._ComparisonSummary_rulesViolated(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulesDenied":
+			out.Values[i] = ec._ComparisonSummary_rulesDenied(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulesNotTriggered":
+			out.Values[i] = ec._ComparisonSummary_rulesNotTriggered(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowsExpected":
+			out.Values[i] = ec._ComparisonSummary_workflowsExpected(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowsTriggered":
+			out.Values[i] = ec._ComparisonSummary_workflowsTriggered(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowsCompleted":
+			out.Values[i] = ec._ComparisonSummary_workflowsCompleted(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowsFailed":
+			out.Values[i] = ec._ComparisonSummary_workflowsFailed(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowsNotTriggered":
+			out.Values[i] = ec._ComparisonSummary_workflowsNotTriggered(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "denialsCount":
+			out.Values[i] = ec._ComparisonSummary_denialsCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "omittedCount":
+			out.Values[i] = ec._ComparisonSummary_omittedCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pendingNextCount":
+			out.Values[i] = ec._ComparisonSummary_pendingNextCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pendingTimersCount":
+			out.Values[i] = ec._ComparisonSummary_pendingTimersCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var comparisonTimerImplementors = []string{"ComparisonTimer"}
+
+func (ec *executionContext) _ComparisonTimer(ctx context.Context, sel ast.SelectionSet, obj *ComparisonTimer) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, comparisonTimerImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ComparisonTimer")
+		case "rule":
+			out.Values[i] = ec._ComparisonTimer_rule(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebook":
+			out.Values[i] = ec._ComparisonTimer_rulebook(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "severity":
+			out.Values[i] = ec._ComparisonTimer_severity(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "wait":
+			out.Values[i] = ec._ComparisonTimer_wait(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "triggerStep":
+			out.Values[i] = ec._ComparisonTimer_triggerStep(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "deadlineAt":
+			out.Values[i] = ec._ComparisonTimer_deadlineAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "status":
+			out.Values[i] = ec._ComparisonTimer_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "message":
+			out.Values[i] = ec._ComparisonTimer_message(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var contractGraphImplementors = []string{"ContractGraph"}
 
 func (ec *executionContext) _ContractGraph(ctx context.Context, sel ast.SelectionSet, obj *domain.ContractGraph) graphql.Marshaler {
@@ -29910,12 +33451,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_aiSettings(ctx, field)
 				})
-		case "otelOperations":
-			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
-				true, true,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_otelOperations(ctx, field)
-				})
 		case "engineUsers":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
@@ -30113,6 +33648,12 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_workflowFlowGraph(ctx, field)
+				})
+		case "threadComparisonFlow":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_threadComparisonFlow(ctx, field)
 				})
 		case "rulebookResults":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -32634,6 +36175,104 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 	return out
 }
 
+var threadComparisonFlowImplementors = []string{"ThreadComparisonFlow"}
+
+func (ec *executionContext) _ThreadComparisonFlow(ctx context.Context, sel ast.SelectionSet, obj *ThreadComparisonFlow) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, threadComparisonFlowImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ThreadComparisonFlow")
+		case "threadId":
+			out.Values[i] = ec._ThreadComparisonFlow_threadId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "threadStatus":
+			out.Values[i] = ec._ThreadComparisonFlow_threadStatus(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "contractName":
+			out.Values[i] = ec._ThreadComparisonFlow_contractName(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "contractVersion":
+			out.Values[i] = ec._ThreadComparisonFlow_contractVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "hasRulebook":
+			out.Values[i] = ec._ThreadComparisonFlow_hasRulebook(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebooks":
+			out.Values[i] = ec._ThreadComparisonFlow_rulebooks(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "summary":
+			out.Values[i] = ec._ThreadComparisonFlow_summary(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "nodes":
+			out.Values[i] = ec._ThreadComparisonFlow_nodes(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "edges":
+			out.Values[i] = ec._ThreadComparisonFlow_edges(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "denials":
+			out.Values[i] = ec._ThreadComparisonFlow_denials(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "omittedSteps":
+			out.Values[i] = ec._ThreadComparisonFlow_omittedSteps(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "nextSteps":
+			out.Values[i] = ec._ThreadComparisonFlow_nextSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "timers":
+			out.Values[i] = ec._ThreadComparisonFlow_timers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workflowRuns":
+			out.Values[i] = ec._ThreadComparisonFlow_workflowRuns(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var threadConnectionImplementors = []string{"ThreadConnection"}
 
 func (ec *executionContext) _ThreadConnection(ctx context.Context, sel ast.SelectionSet, obj *domain.ThreadConnection) graphql.Marshaler {
@@ -33959,6 +37598,110 @@ func (ec *executionContext) marshalNBoolean2bool(ctx context.Context, sel ast.Se
 	return res
 }
 
+func (ec *executionContext) marshalNComparisonFlowEdge2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowEdgeᚄ(ctx context.Context, sel ast.SelectionSet, v []*ComparisonFlowEdge) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNComparisonFlowEdge2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowEdge(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNComparisonFlowEdge2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowEdge(ctx context.Context, sel ast.SelectionSet, v *ComparisonFlowEdge) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ComparisonFlowEdge!")
+		return graphql.Null
+	}
+	return ec._ComparisonFlowEdge(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNComparisonFlowNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowNodeᚄ(ctx context.Context, sel ast.SelectionSet, v []*ComparisonFlowNode) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNComparisonFlowNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowNode(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNComparisonFlowNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonFlowNode(ctx context.Context, sel ast.SelectionSet, v *ComparisonFlowNode) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ComparisonFlowNode!")
+		return graphql.Null
+	}
+	return ec._ComparisonFlowNode(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNComparisonRulebookInfo2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonRulebookInfoᚄ(ctx context.Context, sel ast.SelectionSet, v []*ComparisonRulebookInfo) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNComparisonRulebookInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonRulebookInfo(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNComparisonRulebookInfo2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonRulebookInfo(ctx context.Context, sel ast.SelectionSet, v *ComparisonRulebookInfo) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ComparisonRulebookInfo!")
+		return graphql.Null
+	}
+	return ec._ComparisonRulebookInfo(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNComparisonSummary2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonSummary(ctx context.Context, sel ast.SelectionSet, v *ComparisonSummary) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ComparisonSummary!")
+		return graphql.Null
+	}
+	return ec._ComparisonSummary(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNComparisonTimer2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonTimerᚄ(ctx context.Context, sel ast.SelectionSet, v []*ComparisonTimer) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNComparisonTimer2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonTimer(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNComparisonTimer2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonTimer(ctx context.Context, sel ast.SelectionSet, v *ComparisonTimer) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ComparisonTimer!")
+		return graphql.Null
+	}
+	return ec._ComparisonTimer(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNContractGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐContractGraph(ctx context.Context, sel ast.SelectionSet, v *domain.ContractGraph) graphql.Marshaler {
 	if v == nil {
 		graphql.AddInvalidNullError(ctx, "ContractGraph!")
@@ -35187,6 +38930,14 @@ func (ec *executionContext) marshalNThread2ᚖgithubᚗcomᚋthreadifyᚋengine�
 	return ec._Thread(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNThreadComparisonFlow2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐThreadComparisonFlow(ctx context.Context, sel ast.SelectionSet, v *ThreadComparisonFlow) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ThreadComparisonFlow!")
+		return graphql.Null
+	}
+	return ec._ThreadComparisonFlow(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNThreadConnection2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐThreadConnection(ctx context.Context, sel ast.SelectionSet, v *domain.ThreadConnection) graphql.Marshaler {
 	if v == nil {
 		graphql.AddInvalidNullError(ctx, "ThreadConnection!")
@@ -35549,6 +39300,13 @@ func (ec *executionContext) marshalOBoolean2ᚖbool(ctx context.Context, sel ast
 	_ = ctx
 	res := graphql.MarshalBoolean(*v)
 	return res
+}
+
+func (ec *executionContext) marshalOComparisonStepScope2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐComparisonStepScope(ctx context.Context, sel ast.SelectionSet, v *ComparisonStepScope) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	return ec._ComparisonStepScope(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalOCustomMetricDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐCustomMetricDefinition(ctx context.Context, sel ast.SelectionSet, v *CustomMetricDefinition) graphql.Marshaler {

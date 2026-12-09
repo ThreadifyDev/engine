@@ -83,10 +83,18 @@ type WaitRepository interface {
 	Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error)
 }
 
-// ThreadHashStore atomically advances a thread's HMAC hash chain while verifying
+// ThreadHashStore atomically advances a thread's hash chain while verifying
 // that the thread is still active (non-terminal).
 type ThreadHashStore interface {
 	AdvanceHash(ctx context.Context, threadID, version string, compute func(oldHash string) (string, error)) (oldHash, newHash string, err error)
+}
+
+// LedgerHashStore atomically advances a thread's hash chain and re-seals its
+// hybrid PQ integrity seal for system ledger events (such as validation_result
+// and step_denied) on any thread status, including terminal threads (e.g.
+// post-completion rulebook hooks).
+type LedgerHashStore interface {
+	AdvanceLedgerHash(ctx context.Context, threadID, version string, compute func(oldHash string) (string, error)) (oldHash, newHash string, err error)
 }
 
 type ActivityEventRepository interface {
@@ -107,20 +115,13 @@ type ActivityRepository interface {
 	ActivityArchiveRepository
 }
 
-// OTelTraceCorrelationRepository coordinates the one-to-one mapping between an
-// OpenTelemetry trace and a Threadify thread across engine replicas.
-type OTelTraceCorrelationRepository interface {
-	GetThreadID(ctx context.Context, companyID, traceID string) (string, error)
-	GetTraceCorrelation(ctx context.Context, companyID, traceID string) (string, bool, error)
-	GetTraceCorrelationsBatch(ctx context.Context, companyIDs, traceIDs []string) (map[[2]string]OTelCorrelationState, error)
-	BindOrGetThreadID(ctx context.Context, companyID, traceID, threadID string) (string, error)
-	MarkTraceCompleted(ctx context.Context, companyID, traceID string) error
-	AcquireCreationLock(ctx context.Context, companyID, traceID, token string) (bool, error)
-	ReleaseCreationLock(ctx context.Context, companyID, traceID, token string) error
-	ClaimSpanWithTraceCheck(ctx context.Context, companyID, traceID, spanID, token string) (alreadyDone bool, claimed bool, traceCompleted bool, err error)
-	ClaimSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) ([]OTelSpanClaimOutcome, error)
-	CompleteSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) error
-	ReleaseSpansBatch(ctx context.Context, claims []OTelSpanClaimInput) error
+// ThreadKeyCorrelationRepository coordinates atomic mapping between a caller's
+// team-scoped threadKey and a Threadify thread across engine replicas.
+type ThreadKeyCorrelationRepository interface {
+	GetThreadID(ctx context.Context, companyID, key string) (string, error)
+	BindOrGetThreadID(ctx context.Context, companyID, key, threadID string) (string, error)
+	AcquireCreationLock(ctx context.Context, companyID, key, token string) (bool, error)
+	ReleaseCreationLock(ctx context.Context, companyID, key, token string) error
 }
 
 // NATSClient provides a minimal interface for consuming messages from NATS subjects.

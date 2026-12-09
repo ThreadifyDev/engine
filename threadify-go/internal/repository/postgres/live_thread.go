@@ -394,27 +394,6 @@ func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID 
 // UpdateTerminalStatusAndWaits pre-signs the PQ integrity seal outside any DB lock
 // and commits the terminal status update + wait/grant cancellation + pg_notify in 1 optimistic CAS CTE.
 func (r *LiveThreadRepository) UpdateTerminalStatusAndWaits(ctx context.Context, threadID string, status domain.ThreadStatus, waitMessage string, timestamp time.Time) error {
-	return r.updateTerminalStatusAndWaits(ctx, threadID, status, waitMessage, timestamp, "", "", 0)
-}
-
-// CompleteOTelThreadAndTrace seals and transitions an OTel thread to completed AND marks
-// otel_trace_correlations.completed = TRUE in a single atomic SQL CTE.
-func (r *LiveThreadRepository) CompleteOTelThreadAndTrace(ctx context.Context, threadID, companyID, scopedTraceKey string, mapTTL time.Duration, timestamp time.Time) error {
-	if mapTTL <= 0 {
-		mapTTL = 24 * time.Hour
-	}
-	return r.updateTerminalStatusAndWaits(ctx, threadID, domain.ThreadStatusCompleted, "Thread "+domain.ThreadStatusCompleted.String(), timestamp, companyID, scopedTraceKey, mapTTL)
-}
-
-func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
-	ctx context.Context,
-	threadID string,
-	status domain.ThreadStatus,
-	waitMessage string,
-	timestamp time.Time,
-	otelCompanyID, otelTraceKey string,
-	otelTTL time.Duration,
-) error {
 	if waitMessage == "" {
 		waitMessage = "Thread " + status.String()
 	}
@@ -422,24 +401,10 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 	if r.notifier != nil {
 		notifyPayload = r.notifier.Payload(threadID)
 	}
-	hasOTelCorr := otelCompanyID != "" && otelTraceKey != ""
-	otelExp := time.Now().UTC().Add(otelTTL)
 
 	hintHash, hintStatusRaw, hintCount, hasHint := r.mirror.GetHashHint(threadID)
 	hintStatus := domain.NormalizeThreadStatus(hintStatusRaw)
 	if hasHint && hintStatus.IsTerminal() {
-		if hasOTelCorr && hintStatus == domain.ThreadStatusCompleted {
-			_, err := r.pool.Exec(ctx, `
-				INSERT INTO otel_trace_correlations (company_id, trace_id, thread_id, completed, expires_at, updated_at)
-				VALUES ($1, $2, '', TRUE, $3, NOW())
-				ON CONFLICT (company_id, trace_id) DO UPDATE SET
-					completed = TRUE,
-					expires_at = EXCLUDED.expires_at,
-					updated_at = NOW()`,
-				otelCompanyID, otelTraceKey, otelExp,
-			)
-			return err
-		}
 		return nil
 	}
 	if !hasHint {
@@ -457,18 +422,6 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 		}
 		hintStatus = domain.NormalizeThreadStatus(hintStatusRaw)
 		if hintStatus.IsTerminal() {
-			if hasOTelCorr && hintStatus == domain.ThreadStatusCompleted {
-				_, err := r.pool.Exec(ctx, `
-					INSERT INTO otel_trace_correlations (company_id, trace_id, thread_id, completed, expires_at, updated_at)
-					VALUES ($1, $2, '', TRUE, $3, NOW())
-					ON CONFLICT (company_id, trace_id) DO UPDATE SET
-						completed = TRUE,
-						expires_at = EXCLUDED.expires_at,
-						updated_at = NOW()`,
-					otelCompanyID, otelTraceKey, otelExp,
-				)
-				return err
-			}
 			return nil
 		}
 	}
@@ -540,17 +493,6 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 				WHERE EXISTS (SELECT 1 FROM upd)
 				  AND thread_id = $1
 				  AND decision = 'allowed'
-			),
-			otel_corr AS (
-				INSERT INTO otel_trace_correlations (company_id, trace_id, thread_id, completed, expires_at, updated_at)
-				SELECT $11, $12, '', TRUE, $13, NOW()
-				FROM cur
-				WHERE $10::boolean
-				  AND (EXISTS (SELECT 1 FROM upd) OR cur.status = `+domain.SQLThreadStatusCompleted+`)
-				ON CONFLICT (company_id, trace_id) DO UPDATE SET
-					completed = TRUE,
-					expires_at = EXCLUDED.expires_at,
-					updated_at = NOW()
 			)
 			SELECT cur.status,
 			       cur.last_hash,
@@ -561,7 +503,6 @@ func (r *LiveThreadRepository) updateTerminalStatusAndWaits(
 			FROM cur`,
 			threadID, status.String(), timestamp.UTC(), waitChangesChannel, notifyPayload, sealJSON,
 			hintHash, hintCount, waitMessage,
-			hasOTelCorr, otelCompanyID, otelTraceKey, otelExp,
 		).Scan(&curStatusRaw, &curHash, &curCount, &updated, &newVer, new(interface{}))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -615,6 +556,103 @@ func (r *LiveThreadRepository) AdvanceHash(
 	compute func(oldHash string) (string, error),
 ) (string, string, error) {
 	return r.AdvanceHashWithWaitAndRefs(ctx, threadID, version, compute, nil)
+}
+
+// AdvanceLedgerHash implements domain.LedgerHashStore for system ledger events
+// (violations and denials). Unlike AdvanceHash, it allows appending to threads
+// in any status (including terminal threads when post-completion rulebook hooks
+// record violations) while still signing the hybrid PQ seal with the thread's
+// exact current status under optimistic CAS.
+func (r *LiveThreadRepository) AdvanceLedgerHash(
+	ctx context.Context,
+	threadID, version string,
+	compute func(oldHash string) (string, error),
+) (string, string, error) {
+	oldHash, curStatus, oldCount, hasHint := r.mirror.GetHashHint(threadID)
+	if !hasHint {
+		err := r.pool.QueryRow(ctx, `
+			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, `+domain.SQLThreadStatusActive+`)
+			FROM threads
+			WHERE id = $1`,
+			threadID,
+		).Scan(&oldHash, &oldCount, &curStatus)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", errors.New("Thread not found")
+		}
+		if err != nil {
+			return "", "", err
+		}
+	}
+
+	const maxAttempts = 8
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		threadStatus := domain.NormalizeThreadStatus(curStatus)
+
+		newHash, err := compute(oldHash)
+		if err != nil {
+			return "", "", err
+		}
+		nextCount := oldCount + 1
+		var sealJSON []byte
+		if r.signingKeys != nil {
+			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
+			if err != nil {
+				return "", "", fmt.Errorf("seal thread after ledger advance: %w", err)
+			}
+		}
+
+		var (
+			updated   bool
+			newVer    int64
+			freshHash string
+			freshCnt  int
+			freshStat string
+		)
+		err = r.pool.QueryRow(ctx, `
+			WITH cur AS (
+				SELECT COALESCE(last_hash, '') AS last_hash,
+				       hash_event_count,
+				       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
+				FROM threads
+				WHERE id = $1
+			),
+			upd AS (
+				UPDATE threads
+				SET last_hash = $2,
+				    hash_version = $3,
+				    hash_event_count = $4,
+				    integrity_seal = COALESCE($5::jsonb, integrity_seal),
+				    state_version = state_version + 1,
+				    updated_at = NOW()
+				WHERE id = $1
+				  AND COALESCE(last_hash, '') = $6
+				  AND hash_event_count = $7
+				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
+				RETURNING state_version
+			)
+			SELECT EXISTS(SELECT 1 FROM upd),
+			       COALESCE((SELECT state_version FROM upd), 0),
+			       cur.last_hash,
+			       cur.hash_event_count,
+			       cur.status
+			FROM cur`,
+			threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, threadStatus.String(),
+		).Scan(&updated, &newVer, &freshHash, &freshCnt, &freshStat)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", errors.New("Thread not found")
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if updated {
+			r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
+			return oldHash, newHash, nil
+		}
+		r.mirror.MarkDirty(threadID)
+		oldHash, oldCount, curStatus = freshHash, freshCnt, freshStat
+	}
+
+	return "", "", errors.New("concurrent ledger hash update conflict")
 }
 
 // AdvanceHashWithWaitAndRefs collapses AdvanceHash, LiveWaitRepository.Begin, and LiveThreadRepository.AddRefs

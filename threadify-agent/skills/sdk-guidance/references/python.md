@@ -1,7 +1,7 @@
 # Python SDK fallback
 
-Bundled from the Threadify Python SDK and documentation. Confirm exact
-signatures with `get_developer_reference` when it is available.
+Bundled from `threadify-sdk` and Threadify docs. Confirm exact signatures with
+`get_developer_reference` when available.
 
 ```sh
 pip install threadify-sdk
@@ -9,45 +9,60 @@ pip install threadify-sdk
 
 ```python
 import os
-from threadify import Threadify
+from threadify import InviteOptions, RecordThreadOptions, Threadify, WaitOptions
 
-# The Engine URL is required (Threadify is self-hosted; there is no default).
-connection = await Threadify.connect(
-    "https://threadify.example.com",
+# One long-lived connection per process (Engine URL is required; no default).
+conn = await Threadify.connect(
+    os.environ["THREADIFY_ENGINE_URL"],
     os.environ["THREADIFY_API_KEY"],
     service_name="orders-service",
 )
 try:
-    thread = await connection.thread("order:ORD-123", {
-        "label": "Order ORD-123",
-        "contract": "order_processing",
-        "refs": {"order_id": "ORD-123"},
-    })
-    await thread.step("order_received").add_context({
-        "order_id": "ORD-123",
-    }).success("Order accepted")
+    # Single-step stateless handler: atomic create-or-resume + step in 1 message.
+    await conn.record(
+        f"order:{order.id}",
+        "order_received",
+        context={"amount": order.total, "currency": order.currency},
+        idempotency_key=f"order:{order.id}:received",
+        thread=RecordThreadOptions(
+            label=f"Order {order.id}",
+            contract="order_processing",
+            refs={"order_id": order.id, "customer_id": order.customer_id},
+        ),
+    )
+
+    # Multi-step or rulebook-gated flow (timeouts are in seconds).
+    thread = await conn.thread(f"order:{order.id}", {"role": "billing"})
+    grant = await thread.can("charge_card", WaitOptions(timeout=15.0), context={"amount": order.total})
+    try:
+        charge = await charge_card(order)
+        await (
+            thread.step("charge_card")
+            .idempotency_key(f"order:{order.id}:charge:{charge.id}")
+            .add_context({"amount": order.total, "charge_id": charge.id})
+            .success("Card charged", wait_for=True, timeout=15.0)
+        )
+    except Exception as exc:
+        await grant.cancel()
+        await thread.step("charge_card").add_context({"amount": order.total}).failed(str(exc))
+        raise
+
+    # Wait for another service's validated step (optional step_id=... for one event).
+    await thread.wait_for("funds_settled", WaitOptions(timeout=30.0))
 finally:
-    await connection.close()
+    await conn.close(timeout=5.0)
 ```
 
-Use the application's stable key to resume the same active thread within your
-team (`thread_key` is scoped **per team**; the `Default` team keeps legacy
-derivation, while non-default teams isolate keys per team). Use `can` (with
-`context=...`) to ask before a side effect, and `wait_for` (with `step_id=...`
-for one exact event) to wait until a step happened and was judged correct; wait
-timeouts use seconds.
+## Rules & Notes
 
-To join an existing thread across teams or organizations, mint a signed invite
-token (`await thread.invite_party(InviteOptions(role=..., access_level=..., expires_in=...))`
-or Dashboard **Invite a team / party**) and redeem it via
-`await connection.join(token=invitation.token)`. Direct
-`await connection.join(thread_id=..., role=...)` only works within the same team
-and fails with `code: "invite_required"` across teams. For cross-team
-OpenTelemetry spans, set `threadify.thread_token` (`threadify.thread_id` is
-same-team only).
-
-To report a single step when nothing else needs the thread handle, prefer
-`await connection.record(thread_key, step_name, status=..., context=..., thread=...)`.
-It creates or resumes the thread and records the step in one message, so a
-process that exits mid-report can't leave a thread with no step.
-`close(timeout=5.0)` waits for requests already sent.
+- `thread_key` is scoped **per team** (`Default` keeps legacy derivation).
+- Cross-team joins require a signed invite token:
+  `inv = await thread.invite_party(InviteOptions(role="partner", access_level="participant", expires_in="1h"))`
+  → `await conn.join(token=inv.token)`. Direct `await conn.join(thread_id=..., role=...)`
+  fails with `code="invite_required"` across teams.
+- Call `await thread.complete()` on contract-free multi-step threads; contracted
+  threads finish when their terminal step passes.
+- OpenTelemetry is handled by the standalone `threadify-otel` binary
+  (`threadify otel install`), not an in-SDK exporter. Set standard span
+  attributes (`threadify.step_name`, `threadify.thread_key`,
+  `threadify.thread_token`) on your OTel spans.

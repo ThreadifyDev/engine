@@ -83,9 +83,13 @@ threadify profiles create --type-id TYPE_ID --ref-value CUST-001 --name "Jane Do
 threadify profiles list --type Customers
 threadify profiles get --type Customers --ref-value CUST-001
 threadify profiles history --id PROFILE_ID
-threadify otel-operations get --team payments
+threadify otel install
+threadify otel init
+threadify otel start --config threadify-otel.yaml
+threadify otel operations
+threadify otel status
 ```
 
 Use `threadify help` or the public command guide for flags beyond these.
 The CLI emits resource JSON to stdout and errors to stderr. It does not record
-runtime step events; use a Threadify SDK or OTEL exporter for those.
+runtime step events directly; use a Threadify SDK or `threadify-otel` for those.

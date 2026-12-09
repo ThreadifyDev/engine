@@ -36,7 +36,7 @@ Threadify Engine is a real-time workflow observability and validation engine bui
 
 ## Storage & Live State
 
-- **PostgreSQL** is the sole persistent database, holding both live thread state (`thread_live_steps`, `thread_role_assignments`, `thread_waits`, `thread_rule_steps`, `otel_trace_correlations`) and durable history (`threads`, `thread_step_states`, `thread_activities`, `contracts`, `contract_versions`, `entity_profile`).
+- **PostgreSQL** is the sole persistent database, holding both live thread state (`thread_live_steps`, `thread_role_assignments`, `thread_waits`, `thread_rule_steps`, `thread_key_correlations`) and durable history (`threads`, `thread_step_states`, `thread_activities`, `contracts`, `contract_versions`, `entity_profile`).
 - **In-memory thread mirror** (`ThreadMirrorStore`) caches active thread metadata and step history in-process per Engine instance, eliminating redundant database reads on hot paths while PostgreSQL `LISTEN`/`NOTIFY` keeps multi-instance replicas synchronized.
 - **NATS JetStream** (embedded by default, or external for multi-replica deployments) queues asynchronous archival writes and delivers real-time notifications.
 

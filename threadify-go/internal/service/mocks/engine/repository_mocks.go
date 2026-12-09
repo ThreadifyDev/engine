@@ -1129,191 +1129,86 @@ func (mr *MockActivityRepositoryMockRecorder) RecordThreadCreated(ctx, threadID,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordThreadCreated", reflect.TypeOf((*MockActivityRepository)(nil).RecordThreadCreated), ctx, threadID, creatorID, creatorRole, serviceName)
 }
 
-// MockOTelTraceCorrelationRepository is a mock of OTelTraceCorrelationRepository interface.
-type MockOTelTraceCorrelationRepository struct {
+// MockThreadKeyCorrelationRepository is a mock of ThreadKeyCorrelationRepository interface.
+type MockThreadKeyCorrelationRepository struct {
 	ctrl     *gomock.Controller
-	recorder *MockOTelTraceCorrelationRepositoryMockRecorder
+	recorder *MockThreadKeyCorrelationRepositoryMockRecorder
 }
 
-// MockOTelTraceCorrelationRepositoryMockRecorder is the mock recorder for MockOTelTraceCorrelationRepository.
-type MockOTelTraceCorrelationRepositoryMockRecorder struct {
-	mock *MockOTelTraceCorrelationRepository
+// MockThreadKeyCorrelationRepositoryMockRecorder is the mock recorder for MockThreadKeyCorrelationRepository.
+type MockThreadKeyCorrelationRepositoryMockRecorder struct {
+	mock *MockThreadKeyCorrelationRepository
 }
 
-// NewMockOTelTraceCorrelationRepository creates a new mock instance.
-func NewMockOTelTraceCorrelationRepository(ctrl *gomock.Controller) *MockOTelTraceCorrelationRepository {
-	mock := &MockOTelTraceCorrelationRepository{ctrl: ctrl}
-	mock.recorder = &MockOTelTraceCorrelationRepositoryMockRecorder{mock}
+// NewMockThreadKeyCorrelationRepository creates a new mock instance.
+func NewMockThreadKeyCorrelationRepository(ctrl *gomock.Controller) *MockThreadKeyCorrelationRepository {
+	mock := &MockThreadKeyCorrelationRepository{ctrl: ctrl}
+	mock.recorder = &MockThreadKeyCorrelationRepositoryMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockOTelTraceCorrelationRepository) EXPECT() *MockOTelTraceCorrelationRepositoryMockRecorder {
+func (m *MockThreadKeyCorrelationRepository) EXPECT() *MockThreadKeyCorrelationRepositoryMockRecorder {
 	return m.recorder
 }
 
 // AcquireCreationLock mocks base method.
-func (m *MockOTelTraceCorrelationRepository) AcquireCreationLock(ctx context.Context, companyID, traceID, token string) (bool, error) {
+func (m *MockThreadKeyCorrelationRepository) AcquireCreationLock(ctx context.Context, companyID, key, token string) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AcquireCreationLock", ctx, companyID, traceID, token)
+	ret := m.ctrl.Call(m, "AcquireCreationLock", ctx, companyID, key, token)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // AcquireCreationLock indicates an expected call of AcquireCreationLock.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) AcquireCreationLock(ctx, companyID, traceID, token interface{}) *gomock.Call {
+func (mr *MockThreadKeyCorrelationRepositoryMockRecorder) AcquireCreationLock(ctx, companyID, key, token interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AcquireCreationLock", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).AcquireCreationLock), ctx, companyID, traceID, token)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AcquireCreationLock", reflect.TypeOf((*MockThreadKeyCorrelationRepository)(nil).AcquireCreationLock), ctx, companyID, key, token)
 }
 
 // BindOrGetThreadID mocks base method.
-func (m *MockOTelTraceCorrelationRepository) BindOrGetThreadID(ctx context.Context, companyID, traceID, threadID string) (string, error) {
+func (m *MockThreadKeyCorrelationRepository) BindOrGetThreadID(ctx context.Context, companyID, key, threadID string) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "BindOrGetThreadID", ctx, companyID, traceID, threadID)
+	ret := m.ctrl.Call(m, "BindOrGetThreadID", ctx, companyID, key, threadID)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // BindOrGetThreadID indicates an expected call of BindOrGetThreadID.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) BindOrGetThreadID(ctx, companyID, traceID, threadID interface{}) *gomock.Call {
+func (mr *MockThreadKeyCorrelationRepositoryMockRecorder) BindOrGetThreadID(ctx, companyID, key, threadID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindOrGetThreadID", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).BindOrGetThreadID), ctx, companyID, traceID, threadID)
-}
-
-// ClaimSpanWithTraceCheck mocks base method.
-func (m *MockOTelTraceCorrelationRepository) ClaimSpanWithTraceCheck(ctx context.Context, companyID, traceID, spanID, token string) (bool, bool, bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ClaimSpanWithTraceCheck", ctx, companyID, traceID, spanID, token)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(bool)
-	ret3, _ := ret[3].(error)
-	return ret0, ret1, ret2, ret3
-}
-
-// ClaimSpanWithTraceCheck indicates an expected call of ClaimSpanWithTraceCheck.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ClaimSpanWithTraceCheck(ctx, companyID, traceID, spanID, token interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimSpanWithTraceCheck", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ClaimSpanWithTraceCheck), ctx, companyID, traceID, spanID, token)
-}
-
-// ClaimSpansBatch mocks base method.
-func (m *MockOTelTraceCorrelationRepository) ClaimSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) ([]domain.OTelSpanClaimOutcome, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ClaimSpansBatch", ctx, claims)
-	ret0, _ := ret[0].([]domain.OTelSpanClaimOutcome)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ClaimSpansBatch indicates an expected call of ClaimSpansBatch.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ClaimSpansBatch(ctx, claims interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ClaimSpansBatch), ctx, claims)
-}
-
-// CompleteSpansBatch mocks base method.
-func (m *MockOTelTraceCorrelationRepository) CompleteSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CompleteSpansBatch", ctx, claims)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// CompleteSpansBatch indicates an expected call of CompleteSpansBatch.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) CompleteSpansBatch(ctx, claims interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).CompleteSpansBatch), ctx, claims)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BindOrGetThreadID", reflect.TypeOf((*MockThreadKeyCorrelationRepository)(nil).BindOrGetThreadID), ctx, companyID, key, threadID)
 }
 
 // GetThreadID mocks base method.
-func (m *MockOTelTraceCorrelationRepository) GetThreadID(ctx context.Context, companyID, traceID string) (string, error) {
+func (m *MockThreadKeyCorrelationRepository) GetThreadID(ctx context.Context, companyID, key string) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetThreadID", ctx, companyID, traceID)
+	ret := m.ctrl.Call(m, "GetThreadID", ctx, companyID, key)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetThreadID indicates an expected call of GetThreadID.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetThreadID(ctx, companyID, traceID interface{}) *gomock.Call {
+func (mr *MockThreadKeyCorrelationRepositoryMockRecorder) GetThreadID(ctx, companyID, key interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadID", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetThreadID), ctx, companyID, traceID)
-}
-
-// GetTraceCorrelation mocks base method.
-func (m *MockOTelTraceCorrelationRepository) GetTraceCorrelation(ctx context.Context, companyID, traceID string) (string, bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTraceCorrelation", ctx, companyID, traceID)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(bool)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// GetTraceCorrelation indicates an expected call of GetTraceCorrelation.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetTraceCorrelation(ctx, companyID, traceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTraceCorrelation", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetTraceCorrelation), ctx, companyID, traceID)
-}
-
-// GetTraceCorrelationsBatch mocks base method.
-func (m *MockOTelTraceCorrelationRepository) GetTraceCorrelationsBatch(ctx context.Context, companyIDs, traceIDs []string) (map[[2]string]domain.OTelCorrelationState, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTraceCorrelationsBatch", ctx, companyIDs, traceIDs)
-	ret0, _ := ret[0].(map[[2]string]domain.OTelCorrelationState)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetTraceCorrelationsBatch indicates an expected call of GetTraceCorrelationsBatch.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) GetTraceCorrelationsBatch(ctx, companyIDs, traceIDs interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTraceCorrelationsBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).GetTraceCorrelationsBatch), ctx, companyIDs, traceIDs)
-}
-
-// MarkTraceCompleted mocks base method.
-func (m *MockOTelTraceCorrelationRepository) MarkTraceCompleted(ctx context.Context, companyID, traceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MarkTraceCompleted", ctx, companyID, traceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// MarkTraceCompleted indicates an expected call of MarkTraceCompleted.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) MarkTraceCompleted(ctx, companyID, traceID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkTraceCompleted", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).MarkTraceCompleted), ctx, companyID, traceID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetThreadID", reflect.TypeOf((*MockThreadKeyCorrelationRepository)(nil).GetThreadID), ctx, companyID, key)
 }
 
 // ReleaseCreationLock mocks base method.
-func (m *MockOTelTraceCorrelationRepository) ReleaseCreationLock(ctx context.Context, companyID, traceID, token string) error {
+func (m *MockThreadKeyCorrelationRepository) ReleaseCreationLock(ctx context.Context, companyID, key, token string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReleaseCreationLock", ctx, companyID, traceID, token)
+	ret := m.ctrl.Call(m, "ReleaseCreationLock", ctx, companyID, key, token)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // ReleaseCreationLock indicates an expected call of ReleaseCreationLock.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ReleaseCreationLock(ctx, companyID, traceID, token interface{}) *gomock.Call {
+func (mr *MockThreadKeyCorrelationRepositoryMockRecorder) ReleaseCreationLock(ctx, companyID, key, token interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseCreationLock", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ReleaseCreationLock), ctx, companyID, traceID, token)
-}
-
-// ReleaseSpansBatch mocks base method.
-func (m *MockOTelTraceCorrelationRepository) ReleaseSpansBatch(ctx context.Context, claims []domain.OTelSpanClaimInput) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReleaseSpansBatch", ctx, claims)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ReleaseSpansBatch indicates an expected call of ReleaseSpansBatch.
-func (mr *MockOTelTraceCorrelationRepositoryMockRecorder) ReleaseSpansBatch(ctx, claims interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseSpansBatch", reflect.TypeOf((*MockOTelTraceCorrelationRepository)(nil).ReleaseSpansBatch), ctx, claims)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseCreationLock", reflect.TypeOf((*MockThreadKeyCorrelationRepository)(nil).ReleaseCreationLock), ctx, companyID, key, token)
 }
 
 // MockNATSClient is a mock of NATSClient interface.

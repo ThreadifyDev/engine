@@ -31,7 +31,6 @@ type settingsReads struct {
 	agent      *agentConnection
 	publicURL  string
 	aiDefaults sharedauth.AIGatewayDefaults
-	otelOps    *service.OTelOperationsService
 	fused      *service.FusedService
 }
 
@@ -99,19 +98,6 @@ func (s *settingsReads) AISettings(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	return s.browser.AISettingsFor(ctx, actor, s.aiDefaults)
-}
-
-func (s *settingsReads) OTelOperations(ctx context.Context, team string) (any, error) {
-	who, err := s.permitted(ctx, "ingestion_rules.read")
-	if err != nil {
-		return nil, err
-	}
-	if s.otelOps == nil {
-		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "otel_operations_unavailable")
-	}
-	canManage := s.roles == nil || s.roles.HasPermission(who.roles, "ingestion_rules.update")
-	code, body := s.otelOps.GetOperations(ctx, who.companyID, team, canManage)
-	return fusedServiceReadResult(code, body)
 }
 
 func (s *settingsReads) EngineUsers(ctx context.Context) (any, error) {

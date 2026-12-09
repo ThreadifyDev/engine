@@ -86,7 +86,7 @@ test('ThreadsGettingStarted renders Rulebook-style cards for empty threads', () 
   const html = renderThreadsGettingStarted();
   assert.match(html, /Record your first thread/);
   assert.match(html, /Instrument with an SDK/);
-  assert.match(html, /Forward OpenTelemetry/);
+  assert.match(html, /OpenTelemetry Bridge/);
   assert.match(html, /Use an AI coding agent/);
   assert.match(html, /Show SDK steps/);
   assert.match(html, /\/u\/connectors\?tab=opentelemetry/);

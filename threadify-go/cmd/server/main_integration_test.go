@@ -281,7 +281,6 @@ func runStandalone(t *testing.T, shared bool) {
 		return
 	}
 	verifyReadsAreGraphQL(t, apiURL, apiKey)
-	verifyOTelAfterRestart := prepareOTelCorrelationSmoke(t, apiURL, apiKey, pool)
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(apiURL, "http")+"/threads", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -349,7 +348,6 @@ func runStandalone(t *testing.T, shared bool) {
 	if shared {
 		stopJoiner = start(joinPath, joinURL)
 	}
-	verifyOTelAfterRestart()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var count int

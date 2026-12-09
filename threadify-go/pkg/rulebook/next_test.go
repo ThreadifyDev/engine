@@ -186,3 +186,52 @@ module.exports = rulebook("bad_next", [
 		t.Fatalf("expected thread_end error verdict, got %+v", endRes.Verdicts)
 	}
 }
+
+func TestExtractRuleNextTargets(t *testing.T) {
+	code := `
+const { rulebook, buildRule, threadify } = require("@threadify/rules");
+module.exports = rulebook("next_static", [
+  buildRule("Start", {
+    on: "$thread.started",
+    check(ctx) {
+      // next("commented_out")
+      /* ctx.next("block_comment") */
+      const iter = { next() { return 1; } };
+      iter.next();
+      if (ctx.thread.refs.vip) {
+        ctx.next("vip_check", { mode: threadify.STRICT, reason: "VIP first" });
+      } else {
+        ctx.next(["standard_check", "fast_track"]);
+      }
+    }
+  }),
+  buildRule("After check", {
+    on: "standard_check",
+    check({ next }) {
+      next("ship_order", { mode: "$threadify.strict" });
+    }
+  })
+]);
+`
+	rb, err := Compile(code, DefaultLimits)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if len(rb.Rules) != 2 {
+		t.Fatalf("expected 2 rules, got %d", len(rb.Rules))
+	}
+	r0 := rb.Rules[0]
+	if len(r0.NextTargets) != 2 {
+		t.Fatalf("expected 2 static next targets on Start, got %+v", r0.NextTargets)
+	}
+	if r0.NextTargets[0].Mode != NextStepModeStrict || len(r0.NextTargets[0].Steps) != 1 || r0.NextTargets[0].Steps[0] != "vip_check" {
+		t.Fatalf("unexpected first next target: %+v", r0.NextTargets[0])
+	}
+	if r0.NextTargets[1].Mode != NextStepModeGuided || len(r0.NextTargets[1].Steps) != 2 || r0.NextTargets[1].Steps[0] != "standard_check" || r0.NextTargets[1].Steps[1] != "fast_track" {
+		t.Fatalf("unexpected second next target: %+v", r0.NextTargets[1])
+	}
+	r1 := rb.Rules[1]
+	if len(r1.NextTargets) != 1 || r1.NextTargets[0].Mode != NextStepModeStrict || r1.NextTargets[0].Steps[0] != "ship_order" {
+		t.Fatalf("unexpected next target on After check: %+v", r1.NextTargets)
+	}
+}

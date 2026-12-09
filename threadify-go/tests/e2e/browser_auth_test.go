@@ -175,7 +175,7 @@ func TestBrowserAuthentication(t *testing.T) {
 		require.Equal(t, 200, code, string(body))
 		require.Contains(t, string(body), `"source":"ui"`)
 		require.Contains(t, string(body), "wss://engine.e2e.invalid/threadify/threads")
-		require.Contains(t, string(body), "https://engine.e2e.invalid/threadify/v1/traces")
+		require.NotContains(t, string(body), "/v1/traces")
 		code, body = request("PUT", base+"/v1/engine/settings", map[string]string{"public_url": "https://engine.e2e.invalid?token=invalid"}, true)
 		require.Equal(t, 400, code, string(body))
 	})

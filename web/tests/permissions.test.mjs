@@ -60,9 +60,9 @@ test('AI client tools enforce caller permissions', async () => {
   assert.equal(engineCalled, false);
 
   const navTraceRes = await executeFrontendTool({ id: '2', callId: 'c2', name: 'navigate_ui', arguments: { page: 'trace_settings' } }, host, signal);
-  assert.equal(navTraceRes.ok, false);
-  assert.match(navTraceRes.error, /ingestion_rules\.read/);
-  assert.equal(navigated, '');
+  assert.equal(navTraceRes.ok, true);
+  assert.equal(navigated, '/u/connectors?tab=opentelemetry');
+  navigated = '';
 
   const draftRes = await executeFrontendTool({
     id: '4', callId: 'c4', name: 'open_contract_draft',

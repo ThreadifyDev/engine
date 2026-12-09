@@ -52,6 +52,58 @@ func TestStepHashDeterministicAndSecretFree(t *testing.T) {
 	require.NotEqual(t, s1, s2)
 }
 
+func TestActivityHashDomainSeparationAndTamperDetection(t *testing.T) {
+	ts := time.Date(2026, 12, 9, 19, 20, 0, 654321987, time.UTC)
+	cHash := ContentHash(`{"rule":"max_amount","message":"exceeds limit"}`)
+	require.Equal(t, cHash, ContentHash(`{"message": "exceeds limit", "rule": "max_amount"}`))
+
+	base := ActivityHashInput{
+		PrevHash:     "sha3-256:0000000000000000000000000000000000000000000000000000000000000001",
+		ThreadID:     "thread-1",
+		ActivityType: "step_denied",
+		StepID:       "charge",
+		Status:       "denied",
+		Actor:        "user-1",
+		ActorService: "rule_engine",
+		ContentHash:  cHash,
+		RecordedAt:   ts,
+	}
+	h1 := ActivityHash(base)
+	require.True(t, IsValidStepHashFormat(h1))
+
+	// Microsecond truncation parity with Postgres timestamps.
+	trunc := base
+	trunc.RecordedAt = ts.Truncate(time.Microsecond)
+	require.Equal(t, h1, ActivityHash(trunc))
+
+	// Strict domain separation from StepHash even with identical field strings.
+	stepEquivalent := StepHash(StepHashInput{
+		PrevHash:     base.PrevHash,
+		ThreadID:     base.ThreadID,
+		StepUUID:     base.ActivityType,
+		StepName:     base.StepID,
+		Status:       base.Status,
+		Actor:        base.Actor,
+		ActorService: base.ActorService,
+		ContentHash:  base.ContentHash,
+		RecordedAt:   base.RecordedAt,
+	})
+	require.NotEqual(t, h1, stepEquivalent)
+
+	// Mutating any bound field changes the hash.
+	mutType := base
+	mutType.ActivityType = "validation_result"
+	require.NotEqual(t, h1, ActivityHash(mutType))
+
+	mutContent := base
+	mutContent.ContentHash = ContentHash(`{"rule":"max_amount","message":"edited"}`)
+	require.NotEqual(t, h1, ActivityHash(mutContent))
+
+	mutStatus := base
+	mutStatus.Status = "passed"
+	require.NotEqual(t, h1, ActivityHash(mutStatus))
+}
+
 func TestHybridPQSealSignVerifyAndTamperDetection(t *testing.T) {
 	kp, err := GenerateKeyPair()
 	require.NoError(t, err)

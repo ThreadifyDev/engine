@@ -73,11 +73,6 @@ export function EngineTab() {
           <pre className="overflow-x-auto rounded bg-gray-50 p-3 text-xs"><code>{`const connection = await Threadify.connect(\n  ${JSON.stringify(settings.public_url)},\n  process.env.THREADIFY_API_KEY,\n  "my-service"\n);`}</code></pre>
         </div>
         <details className="rounded-xl border-2 border-ink p-4">
-          <summary className="cursor-pointer font-semibold">OpenTelemetry setup</summary>
-          <p className="my-3 text-sm text-gray-600">For an OTLP/HTTP exporter, set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to this address and configure its API-key authorization header.</p>
-          <input aria-label="OTEL traces endpoint" readOnly value={settings.endpoints.otel || ''} className="w-full rounded border bg-gray-50 p-2 font-mono text-xs" />
-        </details>
-        <details className="rounded-xl border-2 border-ink p-4">
           <summary className="cursor-pointer font-semibold">MCP setup</summary>
           <p className="my-3 text-sm text-gray-600">Use this server URL and your service-account API key in your MCP client.</p>
           <input aria-label="MCP endpoint" readOnly value={settings.endpoints.mcp || ''} className="w-full rounded border bg-gray-50 p-2 font-mono text-xs" />

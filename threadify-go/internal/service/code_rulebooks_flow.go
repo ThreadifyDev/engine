@@ -253,6 +253,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		StepName:       stepName,
 		OwnerID:        ownerID,
 		ContractName:   thread.ContractName,
+		Source:         domain.NotificationSourceRule,
 		StepStatus:     originalStatus,
 		Status:         finalStatus,
 		ViolationType:  violationType,
@@ -260,6 +261,17 @@ func (s *NotificationService) processCodeRulebookCommit(
 		Message:        finalMessage,
 		Details:        finalDetails,
 		Timestamp:      eventTimestamp,
+	}
+	if finalStatus == ValidationStatusViolated {
+		validationNotif.NotificationType = domain.NotificationTypeRuleViolated
+	} else {
+		validationNotif.NotificationType = domain.NotificationTypeRulePassed
+	}
+
+	if finalStatus == ValidationStatusViolated || severity == string(domain.SeverityWarning) {
+		if err := s.archiveNotification(ctx, validationNotif); err != nil {
+			s.logger.Error("failed to archive hashed validation result", zap.String("thread_id", threadID), zap.Error(err))
+		}
 	}
 
 	if s.natsPublisher != nil {
@@ -329,7 +341,7 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 						Type: "rule_denied", Severity: v.Severity, Message: v.Message,
 						Details: details,
 					})
-					if err := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+					s.recordAndSealDenial(ctx, thread.ID, rulebook.StepDenial{
 						Step:    req.StepName,
 						Rule:    v.Rule,
 						Message: v.Message,
@@ -337,14 +349,7 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 						Count:   1,
 						FirstAt: now,
 						LastAt:  now,
-					}); err != nil {
-						s.logger.Warn("failed to record denied can attempt",
-							zap.String("thread_id", thread.ID),
-							zap.String("step", req.StepName),
-							zap.String("rule", v.Rule),
-							zap.Error(err),
-						)
-					}
+					}, "rule_denied")
 				}
 			}
 			return deny(reply.Violations[0].Message)
@@ -428,6 +433,9 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 			hasCritical = true
 		}
 		archived = append(archived, n)
+		if err := s.notificationService.archiveNotification(ctx, n); err != nil {
+			s.logger.Error("failed to archive hashed thread-end violation", zap.String("thread_id", thread.ID), zap.Error(err))
+		}
 		s.notificationService.submitNotificationJob(n)
 	}
 	if s.notificationService.activityRepo != nil && len(archived) > 0 {
@@ -534,6 +542,9 @@ func (s *ThreadService) PublishWorkflowOutcome(ctx context.Context, run domain.W
 			hasCritical = true
 		}
 		archived = append(archived, n)
+		if err := s.notificationService.archiveNotification(ctx, n); err != nil {
+			s.logger.Error("failed to archive hashed workflow-outcome violation", zap.String("thread_id", thread.ID), zap.Error(err))
+		}
 		s.notificationService.submitNotificationJob(n)
 	}
 	if s.notificationService.activityRepo != nil && len(archived) > 0 {
@@ -772,6 +783,9 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 		}
 	}
 	for _, n := range violations {
+		if err := s.archiveNotification(ctx, n); err != nil {
+			s.logger.Error("failed to archive hashed after-rule violation", zap.String("thread_id", thread.ID), zap.Error(err))
+		}
 		if s.notificationPool != nil {
 			s.submitNotificationJob(n)
 		} else if s.natsPublisher != nil {

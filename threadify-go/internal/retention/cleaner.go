@@ -123,14 +123,9 @@ func (c *Cleaner) Sweep(ctx context.Context, now time.Time) (int, error) {
 				reason      = EXCLUDED.reason,
 				was_running = EXCLUDED.was_running
 		),
-		removed_traces AS (
-			DELETE FROM otel_trace_correlations
+		removed_keys AS (
+			DELETE FROM thread_key_correlations
 			WHERE company_id = $1 AND thread_id IN (SELECT id FROM expired)
-			RETURNING trace_id
-		),
-		del_spans AS (
-			DELETE FROM otel_span_states
-			WHERE company_id = $1 AND trace_id IN (SELECT trace_id FROM removed_traces)
 		),
 		del_validations AS (
 			DELETE FROM thread_validations WHERE thread_id IN (SELECT id FROM expired)
@@ -217,14 +212,9 @@ func PurgeThreadsTx(ctx context.Context, tx pgx.Tx, companyID string, ids []stri
 				reason      = EXCLUDED.reason,
 				was_running = EXCLUDED.was_running
 		),
-		removed_traces AS (
-			DELETE FROM otel_trace_correlations
+		removed_keys AS (
+			DELETE FROM thread_key_correlations
 			WHERE company_id = $2 AND thread_id = ANY($1::text[])
-			RETURNING trace_id
-		),
-		del_spans AS (
-			DELETE FROM otel_span_states
-			WHERE company_id = $2 AND trace_id IN (SELECT trace_id FROM removed_traces)
 		),
 		del_validations AS (
 			DELETE FROM thread_validations WHERE thread_id = ANY($1::text[])

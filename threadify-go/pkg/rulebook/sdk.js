@@ -193,6 +193,43 @@
     return out;
   }
 
+  function extractRuleNextTargets(fn) {
+    var src = "";
+    try { src = String(fn || ""); } catch (_) { return []; }
+    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
+      return lit || " ";
+    });
+    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?next\s*\(\s*(?:(["'])([^"']+)\1|\[([^\]]+)\])(?:\s*,\s*(\{[^}]*\}))?/g;
+    var out = [];
+    var seen = {};
+    var m;
+    while ((m = re.exec(stripped)) !== null) {
+      var steps = [];
+      if (m[2] !== undefined) {
+        var single = m[2].trim();
+        if (single && single.charAt(0) !== "$") steps.push(single);
+      } else if (m[3] !== undefined) {
+        var itemRe = /(["'])([^"']+)\1/g;
+        var im;
+        while ((im = itemRe.exec(m[3])) !== null) {
+          var s = im[2].trim();
+          if (s && s.charAt(0) !== "$" && steps.indexOf(s) < 0) steps.push(s);
+        }
+      }
+      if (!steps.length) continue;
+      var mode = NEXT_STEP_GUIDED;
+      if (m[4] && /mode\s*:\s*(?:[\w$]+\.STRICT|["']\$threadify\.strict["'])/.test(m[4])) {
+        mode = NEXT_STEP_STRICT;
+      }
+      var key = mode + "\x00" + steps.join("\x00");
+      if (!seen[key]) {
+        seen[key] = true;
+        out.push(Object.freeze({ steps: Object.freeze(steps), mode: mode }));
+      }
+    }
+    return out;
+  }
+
   function parseDuration(raw, label) {
     if (typeof raw !== "string" || !raw.trim()) {
       throw new TypeError(label + ' duration must be a string like "30s", "5m", "2h" or "1d"');
@@ -292,6 +329,7 @@
       after: after,
       severity: checkSeverity(options.severity || "major", name),
       triggers: Object.freeze(extractRuleTriggers(options.check)),
+      nextTargets: Object.freeze(extractRuleNextTargets(options.check)),
       check: options.check
     });
   }
@@ -551,6 +589,7 @@
         };
         if (rule.after) r.after = rule.after;
         if (rule.triggers && rule.triggers.length) r.triggers = rule.triggers;
+        if (rule.nextTargets && rule.nextTargets.length) r.nextTargets = rule.nextTargets;
         return r;
       })
     };

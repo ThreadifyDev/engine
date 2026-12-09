@@ -175,16 +175,6 @@
       "is_wildcard": false
     },
     {
-      "name": "ingestion_rules.read",
-      "description": "View OpenTelemetry trace ingestion rules",
-      "is_wildcard": false
-    },
-    {
-      "name": "ingestion_rules.update",
-      "description": "Update OpenTelemetry trace ingestion rules",
-      "is_wildcard": false
-    },
-    {
       "name": "fused_connector.read",
       "description": "View Fused connector status, operations, and inbound event mappings",
       "is_wildcard": false

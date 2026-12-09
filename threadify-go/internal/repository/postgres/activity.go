@@ -154,8 +154,11 @@ func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string
 	return activities, nil
 }
 
-// activityRow holds the fields of a single step_recorded activity needed for chain verification.
+// activityRow holds the fields of a single chained ledger activity
+// (step_recorded, validation_result, or step_denied) needed for chain verification.
 type activityRow struct {
+	activityType string
+	stepID       string
 	hash         string
 	prevHash     string // empty string means genesis
 	threadID     string
@@ -166,11 +169,13 @@ type activityRow struct {
 	actorService string
 	contentHash  string
 	contextJSON  string
+	payloadJSON  string
 	recordedAt   time.Time
 }
 
 // VerifyActivityChain verifies the cryptographic integrity of a thread's
-// secret-free SHA3-256 step hash chain and its hybrid Ed25519 + ML-DSA-65 seal.
+// secret-free SHA3-256 ledger chain (steps, violations, and denials) and its
+// hybrid Ed25519 + ML-DSA-65 seal.
 //
 // IMPORTANT: it must NOT rely on recorded_at ordering to reconstruct chain sequence.
 // With concurrent writers, multiple rows can be committed within microseconds of each
@@ -185,9 +190,10 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		SignatureVerified: false,
 	}
 
-	// Load thread tip, count, status, hybrid PQ seal, and every step_recorded row
-	// in a single LEFT JOIN query so total-deletion tampering (DELETE FROM thread_activities)
-	// is always caught without a second round-trip.
+	// Load thread tip, count, status, hybrid PQ seal, and every chained activity row
+	// (step_recorded, validation_result, step_denied) in a single LEFT JOIN query so
+	// total-deletion tampering (DELETE FROM thread_activities) is always caught without
+	// a second round-trip.
 	var (
 		threadLastHash   string
 		threadEventCount int
@@ -201,6 +207,8 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 			COALESCE(t.status, ` + domain.SQLThreadStatusActive + `),
 			t.integrity_seal,
 			(ta.id IS NOT NULL) AS has_activity,
+			COALESCE(ta.activity_type, '') AS activity_type,
+			COALESCE(ta.step_id, '') AS step_id,
 			COALESCE(ta.hash, '') AS hash,
 			COALESCE(ta.prev_hash, '') AS prev_hash,
 			t.id,
@@ -211,11 +219,12 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 			COALESCE(ta.actor_service, '') AS actor_service,
 			COALESCE(ta.content_hash, '') AS content_hash,
 			COALESCE(ta.payload->>'context', '') AS context_json,
+			COALESCE(ta.payload::text, '') AS payload_json,
 			COALESCE(ta.recorded_at, 'epoch'::timestamp) AS recorded_at
 		FROM threads t
 		LEFT JOIN thread_activities ta
 			ON ta.thread_id = t.id
-			AND ta.activity_type = 'step_recorded'
+			AND ta.activity_type IN ('step_recorded', 'validation_result', 'step_denied')
 		WHERE t.id = $1
 	`
 
@@ -232,13 +241,13 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 
 	for rows.Next() {
 		var hasActivity bool
-		var storedHash, storedPrevHash, tid, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON string
+		var activityType, stepID, storedHash, storedPrevHash, tid, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON, payloadJSON string
 		var recordedAt time.Time
 
 		if err := rows.Scan(
 			&threadLastHash, &threadEventCount, &threadStatus, &sealRaw,
 			&hasActivity,
-			&storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt,
+			&activityType, &stepID, &storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &payloadJSON, &recordedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan row: %w", err)
 		}
@@ -250,7 +259,7 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 
 		if !ledger.IsValidStepHashFormat(storedHash) {
 			t := recordedAt
-			errMsg := "Invalid or unsupported step hash format"
+			errMsg := "Invalid or unsupported activity hash format"
 			status.Verified = false
 			status.BrokenAt = &t
 			status.Error = &errMsg
@@ -259,6 +268,8 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		}
 
 		row := &activityRow{
+			activityType: activityType,
+			stepID:       stepID,
 			hash:         storedHash,
 			prevHash:     storedPrevHash,
 			threadID:     tid,
@@ -269,6 +280,7 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 			actorService: actorService,
 			contentHash:  contentHash,
 			contextJSON:  contextJSON,
+			payloadJSON:  payloadJSON,
 			recordedAt:   recordedAt,
 		}
 		if _, exists := byPrevHash[storedPrevHash]; !exists {
@@ -309,33 +321,10 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		visited[row.hash] = true
 		eventCount++
 
-		expectedContentHash := ledger.ContentHash(row.contextJSON)
-		if row.contentHash != expectedContentHash {
+		if errMsg := verifyActivityRow(prevHash, row); errMsg != "" {
 			t := row.recordedAt
 			status.Verified = false
 			status.BrokenAt = &t
-			errMsg := "Step context tampering detected"
-			status.Error = &errMsg
-			status.TotalEvents = eventCount
-			return status, nil
-		}
-
-		expectedHash := ledger.StepHash(ledger.StepHashInput{
-			PrevHash:     prevHash,
-			ThreadID:     row.threadID,
-			StepUUID:     row.stepUUID,
-			StepName:     row.stepName,
-			Status:       row.status,
-			Actor:        row.actor,
-			ActorService: row.actorService,
-			ContentHash:  row.contentHash,
-			RecordedAt:   row.recordedAt,
-		})
-		if row.hash != expectedHash {
-			t := row.recordedAt
-			status.Verified = false
-			status.BrokenAt = &t
-			errMsg := "Hash tampering detected"
 			status.Error = &errMsg
 			status.TotalEvents = eventCount
 			return status, nil
@@ -594,6 +583,48 @@ func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, thread
 		}
 	}
 	return nil
+}
+
+func verifyActivityRow(prevHash string, row *activityRow) string {
+	if row.activityType == "step_recorded" {
+		if row.contentHash != ledger.ContentHash(row.contextJSON) {
+			return "Step context tampering detected"
+		}
+		expectedHash := ledger.StepHash(ledger.StepHashInput{
+			PrevHash:     prevHash,
+			ThreadID:     row.threadID,
+			StepUUID:     row.stepUUID,
+			StepName:     row.stepName,
+			Status:       row.status,
+			Actor:        row.actor,
+			ActorService: row.actorService,
+			ContentHash:  row.contentHash,
+			RecordedAt:   row.recordedAt,
+		})
+		if row.hash != expectedHash {
+			return "Hash tampering detected"
+		}
+		return ""
+	}
+
+	if row.contentHash != ledger.ContentHash(row.payloadJSON) {
+		return fmt.Sprintf("%s payload tampering detected", row.activityType)
+	}
+	expectedHash := ledger.ActivityHash(ledger.ActivityHashInput{
+		PrevHash:     prevHash,
+		ThreadID:     row.threadID,
+		ActivityType: row.activityType,
+		StepID:       row.stepID,
+		Status:       row.status,
+		Actor:        row.actor,
+		ActorService: row.actorService,
+		ContentHash:  row.contentHash,
+		RecordedAt:   row.recordedAt,
+	})
+	if row.hash != expectedHash {
+		return fmt.Sprintf("%s hash tampering detected", row.activityType)
+	}
+	return ""
 }
 
 func evaluateStepRowVerification(threadID, hash, prevHash, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON string, recordedAt time.Time) (bool, string) {

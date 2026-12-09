@@ -91,15 +91,10 @@ type ThreadService interface {
 	EndThread(ctx context.Context, threadID, actorID, actorService string, status ThreadStatus, reason string, recordedAt time.Time) error
 }
 
-// OTelThreadWriter exposes the existing thread write path to stateless,
-// authenticated telemetry ingestion without requiring a WebSocket session.
-type OTelThreadWriter interface {
+// ThreadKeyWriter exposes thread lookup and creation for keyed thread resolution.
+type ThreadKeyWriter interface {
 	LookupThreadForIngestion(ctx context.Context, threadID, ownerID, companyID string) (*Thread, error)
-	JoinThreadForIngestion(ctx context.Context, threadToken, ownerID, companyID string) (string, error)
-	CompleteTraceForIngestion(ctx context.Context, threadID, ownerID, companyID, traceID string, endedAt time.Time) error
 	StartThreadForIngestion(ctx context.Context, req *StartThreadCmd, ownerID, companyID string) *StartThreadResponse
-	RecordEventForIngestion(ctx context.Context, req *RecordEventCmd, ownerID, companyID string) *RecordEventResponse
-	ValidateThreadForIngestion(ctx context.Context, threadID, ownerID, companyID string) error
 }
 
 // InvitationTokenService defines the interface for invitation JWT token operations

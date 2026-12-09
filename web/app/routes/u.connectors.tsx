@@ -3,9 +3,9 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { api } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
 import { TabBar } from '~/components/TabBar';
-import { TraceIngestionTab } from '~/components/settings/TraceIngestionTab';
 import { ConnectorProvidersTab } from '~/components/settings/ConnectorProvidersTab';
 import BrowserSetupGuide from '~/components/connectors/BrowserSetupGuide';
+import OpenTelemetrySetupGuide from '~/components/connectors/OpenTelemetrySetupGuide';
 import { usePermissions } from '~/components/SessionProvider';
 
 const tabs = ['opentelemetry', 'browser', 'providers'] as const;
@@ -17,7 +17,8 @@ export default function Connectors() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { can, loading: permsLoading } = usePermissions();
-  const canOTel = can('ingestion_rules.read');
+  // OpenTelemetry runs as a standalone local binary (threadify-otel); this tab shows install & setup guidance.
+  const canOTel = true;
   // Browser steps are declared in code, so this tab is setup guidance anyone here can read.
   const canBrowser = true;
   const canProviders = can('fused_connector.read');
@@ -69,7 +70,7 @@ export default function Connectors() {
           <TabBar label="Connectors" value={active!} onChange={tab => navigate(`?tab=${tab}`, { replace: true })} panelId="connectors-panel" className="mb-6"
             items={visibleTabs} />
           <div id="connectors-panel" role="tabpanel" aria-label="Connectors content">
-            {active === 'opentelemetry' && <TraceIngestionTab />}
+            {active === 'opentelemetry' && <OpenTelemetrySetupGuide />}
             {active === 'browser' && <BrowserSetupGuide />}
             {active === 'providers' && (
               <ConnectorProvidersTab showProviders={canProviders} showWebhooks={canWebhooks} />

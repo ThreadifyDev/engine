@@ -173,7 +173,6 @@ func TestSettingsReadsOAuthDeniedAndPermissions(t *testing.T) {
 		for name, call := range map[string]func() (any, error){
 			"engineSettings":     func() (any, error) { return reads.EngineSettings(ctx) },
 			"aiSettings":         func() (any, error) { return reads.AISettings(ctx) },
-			"otelOperations":     func() (any, error) { return reads.OTelOperations(ctx, "") },
 			"engineUsers":        func() (any, error) { return reads.EngineUsers(ctx) },
 			"userProfile":        func() (any, error) { return reads.UserProfile(ctx, false) },
 			"serviceAccounts":    func() (any, error) { return reads.ServiceAccounts(ctx) },

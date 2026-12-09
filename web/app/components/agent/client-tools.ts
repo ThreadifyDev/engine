@@ -42,7 +42,6 @@ const pagePermissions: Record<string, string> = {
   contract: 'contract.read.*',
   profiles: 'entity_profile_type.read',
   entity_profile: 'entity_profile_type.read',
-  trace_settings: 'ingestion_rules.read',
 };
 
 export async function executeFrontendTool(call: HarnestClientTool, host: ClientToolHost, signal: AbortSignal): Promise<unknown> {

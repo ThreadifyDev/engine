@@ -269,18 +269,12 @@ module.exports = rulebook(%q, [
 	tKeep := createThread("keep-1", []string{"keep"}, map[string]string{"customer_id": "cust-shared", "env": "prod"}, "completed")
 	tActiveSkip := createThread("active-skip", []string{"purge", "batch-a"}, map[string]string{"customer_id": "cust-shared", "env": "staging"}, "")
 
-	// Seed otel_trace_correlations and otel_span_states rows for tDone1.
-	traceID := strings.ReplaceAll(uuid.NewString(), "-", "")
+	// Seed thread_key_correlations row for tDone1.
+	threadKey := strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = pool.Exec(ctx, `
-		INSERT INTO otel_trace_correlations(company_id, trace_id, thread_id, completed, expires_at)
-		VALUES($1, $2, $3, true, NOW() + interval '1 day')`,
-		companyID, traceID, tDone1,
-	)
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `
-		INSERT INTO otel_span_states(company_id, trace_id, span_id, state, expires_at)
-		VALUES($1, $2, 'span-1', 'recorded', NOW() + interval '1 day')`,
-		companyID, traceID,
+		INSERT INTO thread_key_correlations(company_id, thread_key, thread_id, expires_at)
+		VALUES($1, $2, $3, NOW() + interval '1 day')`,
+		companyID, threadKey, tDone1,
 	)
 	require.NoError(t, err)
 
@@ -391,12 +385,10 @@ module.exports = rulebook(%q, [
 			require.False(t, wasRunning)
 		}
 
-		// OTel trace correlation & span states cleaned up.
-		var otelCnt int
-		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM otel_trace_correlations WHERE company_id=$1 AND trace_id=$2`, companyID, traceID).Scan(&otelCnt))
-		require.Zero(t, otelCnt)
-		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM otel_span_states WHERE company_id=$1 AND trace_id=$2`, companyID, traceID).Scan(&otelCnt))
-		require.Zero(t, otelCnt)
+		// Thread key correlation row cleaned up.
+		var keyCnt int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM thread_key_correlations WHERE company_id=$1 AND thread_key=$2`, companyID, threadKey).Scan(&keyCnt))
+		require.Zero(t, keyCnt)
 
 		// Orphaned entity profile deleted; shared entity profile retained; tKeep & tActiveSkip intact.
 		var orphanCnt, sharedCnt int

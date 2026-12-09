@@ -129,15 +129,23 @@ func (a *AfterSpec) MatchesStep(stepName, status string) bool {
 	return false
 }
 
+// NextTargetSpec describes a statically extracted `ctx.next(...)` transition
+// declared inside a rule's check function.
+type NextTargetSpec struct {
+	Steps []string     `json:"steps"`
+	Mode  NextStepMode `json:"mode,omitempty"`
+}
+
 // Rule describes one rule, as declared in the rulebook.
 type Rule struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	On          []string   `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and workflow events ("$workflow.completed", "$workflow.failed", "$workflow.*")
-	Before      []string   `json:"before"`
-	After       *AfterSpec `json:"after,omitempty"`
-	Severity    string     `json:"severity"`
-	Triggers    []string   `json:"triggers,omitempty"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	On          []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and workflow events ("$workflow.completed", "$workflow.failed", "$workflow.*")
+	Before      []string         `json:"before"`
+	After       *AfterSpec       `json:"after,omitempty"`
+	Severity    string           `json:"severity"`
+	Triggers    []string         `json:"triggers,omitempty"`
+	NextTargets []NextTargetSpec `json:"nextTargets,omitempty"`
 }
 
 // Step is a recorded step as rules see it.

@@ -14,32 +14,39 @@ _DOCS = "https://docs.threadify.dev/"
 _SDK_README = "https://raw.githubusercontent.com/ThreadifyDev/"
 _SOURCES = {
     "javascript": {
-        "install": _DOCS + "core-concepts/installation/javascript.md",
+        "install": _DOCS + "quickstart.md",
         "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/connecting.md",
+        "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
         "contracts": _DOCS + "core-concepts/working-with-contracts.md",
         "waits": _DOCS + "core-concepts/execution-waits.md",
+        "browser": _DOCS + "core-concepts/browser.md",
+        "idempotency": _DOCS + "core-concepts/idempotency.md",
+        "refs": _DOCS + "core-concepts/external-references.md",
         "otel": _DOCS + "opentelemetry.md",
         "api": _SDK_README + "node-sdk/main/README.md",
     },
     "python": {
-        "install": _DOCS + "core-concepts/installation/python.md",
+        "install": _DOCS + "quickstart.md",
         "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/connecting.md",
+        "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
         "contracts": _DOCS + "core-concepts/working-with-contracts.md",
-        "waits": _DOCS + "core-concepts/installation/python.md",
+        "waits": _DOCS + "core-concepts/execution-waits.md",
+        "idempotency": _DOCS + "core-concepts/idempotency.md",
+        "refs": _DOCS + "core-concepts/external-references.md",
         "otel": _DOCS + "opentelemetry.md",
         "api": _SDK_README + "python-sdk/main/README.md",
     },
     "go": {
-        "install": _DOCS + "core-concepts/installation/go.md",
+        "install": _DOCS + "quickstart.md",
         "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/connecting.md",
+        "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
         "contracts": _DOCS + "core-concepts/working-with-contracts.md",
-        "waits": _DOCS + "core-concepts/installation/go.md",
+        "waits": _DOCS + "core-concepts/execution-waits.md",
+        "idempotency": _DOCS + "core-concepts/idempotency.md",
+        "refs": _DOCS + "core-concepts/external-references.md",
         "otel": _DOCS + "opentelemetry.md",
         "api": _SDK_README + "go-sdk/main/README.md",
     },
@@ -79,8 +86,9 @@ async def get_developer_reference(kind: str, topic: str) -> dict[str, Any]:
     Args:
         kind: One of javascript, python, go, cli, profiles.
         topic: For SDKs: install, quickstart, connect, workflows, contracts,
-            waits, otel, api. For CLI: commands. For profiles: overview,
-            defining, metrics, queries.
+            waits, idempotency, refs, otel, api (plus browser for javascript).
+            For CLI: commands. For profiles: overview, defining, metrics,
+            queries.
     """
     url = _SOURCES.get(kind, {}).get(topic)
     if url is None:

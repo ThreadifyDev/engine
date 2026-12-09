@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,16 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/spf13/viper"
-	collecttracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
-	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
-	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.uber.org/zap"
-	"google.golang.org/protobuf/proto"
 
-	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
-	"threadify-go/shared/ingestion"
 	"threadify-go/shared/testutil/registryfixture"
 )
 
@@ -610,146 +602,7 @@ module.exports = rulebook("parity_flow", [
 		}
 	})
 
-	// 5. OTLP /v1/traces cross-instance correlation + LiveIngestionRules.
-	t.Run("OTelTraceCorrelationAndAuxStores", func(t *testing.T) {
-		traceID := []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01}
-		span1 := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01}
-		span2 := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x02}
-
-		postTrace := func(baseURL string, spanID, parentSpanID []byte, spanName string) {
-			nowNano := uint64(time.Now().UnixNano())
-			pb := &collecttracepb.ExportTraceServiceRequest{
-				ResourceSpans: []*tracepb.ResourceSpans{{
-					Resource: &resourcepb.Resource{
-						Attributes: []*commonpb.KeyValue{{
-							Key:   "service.name",
-							Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "checkout-svc"}},
-						}},
-					},
-					ScopeSpans: []*tracepb.ScopeSpans{{
-						Spans: []*tracepb.Span{{
-							TraceId:           traceID,
-							SpanId:            spanID,
-							ParentSpanId:      parentSpanID,
-							Name:              spanName,
-							StartTimeUnixNano: nowNano - uint64(5*time.Millisecond),
-							EndTimeUnixNano:   nowNano,
-							Status:            &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK},
-						}},
-					}},
-				}},
-			}
-			body, err := proto.Marshal(pb)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req, _ := http.NewRequest("POST", baseURL+"/v1/traces", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/x-protobuf")
-			req.Header.Set("X-API-Key", ownerKey)
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatalf("POST /v1/traces to %s: %v", baseURL, err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != 200 {
-				b, _ := io.ReadAll(resp.Body)
-				t.Fatalf("POST /v1/traces to %s returned %d: %s", baseURL, resp.StatusCode, b)
-			}
-		}
-
-		// Nothing is captured until the team ticks it: tick both operations for the
-		// owner key's team (the default team) through the shared Postgres store, so
-		// both Engines load the same policy.
-		var ownerTeamID string
-		if err := pool.QueryRow(ctx, `SELECT id FROM teams WHERE company_id = $1 AND is_default = true`, company).Scan(&ownerTeamID); err != nil {
-			t.Fatalf("load owner team: %v", err)
-		}
-		opsStore := postgres.NewLiveOTelOperations(pool)
-		if _, err := opsStore.SaveConfig(ctx, company, ownerTeamID, "", []ingestion.OperationRule{
-			{Service: "checkout-svc", Operation: "checkout.charge", Ticked: true},
-			{Service: "checkout-svc", Operation: "checkout.root", Ticked: true},
-		}, ingestion.AdvancedPatterns{}); err != nil {
-			t.Fatalf("tick checkout operations: %v", err)
-		}
-
-		// Child span1 on Engine A creates correlated thread (non-root so trace stays open);
-		// root span2 on Engine B correlates to the SAME thread and completes it; duplicate span2 dedupes.
-		postTrace(engineA, span1, span2, "checkout.charge")
-		postTrace(engineB, span2, nil, "checkout.root")
-		postTrace(engineA, span2, nil, "checkout.root")
-
-		traceHex := hex.EncodeToString(traceID)
-		var correlatedThreadID string
-		if err := pool.QueryRow(ctx, `
-			SELECT thread_id FROM otel_trace_correlations
-			WHERE company_id = $1 AND trace_id = $2`, company, traceHex,
-		).Scan(&correlatedThreadID); err != nil || correlatedThreadID == "" {
-			t.Fatalf("expected correlated OTLP thread in postgres, err=%v id=%q", err, correlatedThreadID)
-		}
-		var spanDoneCount int
-		if err := pool.QueryRow(ctx, `
-			SELECT COUNT(*) FROM otel_span_states
-			WHERE company_id = $1 AND trace_id = $2 AND state = 'done'`, company, traceHex,
-		).Scan(&spanDoneCount); err != nil || spanDoneCount != 2 {
-			t.Fatalf("expected 2 completed spans in otel_span_states, got count=%d err=%v", spanDoneCount, err)
-		}
-
-		// Unticked operations are only tallied: an unticked span on another trace
-		// creates no thread, and both operations above were counted.
-		otherTrace := []byte{0x21, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x02}
-		saved := traceID
-		traceID = otherTrace
-		postTrace(engineB, []byte{0x09, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01}, nil, "checkout.health")
-		traceID = saved
-		var untickedThreads int
-		if err := pool.QueryRow(ctx, `
-			SELECT COUNT(*) FROM otel_trace_correlations
-			WHERE company_id = $1 AND trace_id = $2`, company, hex.EncodeToString(otherTrace),
-		).Scan(&untickedThreads); err != nil || untickedThreads != 0 {
-			t.Fatalf("unticked operation must not create a thread, got %d err=%v", untickedThreads, err)
-		}
-		teamTallies, err := opsStore.LoadTallies(ctx, company, ownerTeamID, 24)
-		if err != nil {
-			t.Fatalf("load owner team tallies: %v", err)
-		}
-		seenOps := map[string]bool{}
-		for _, obs := range teamTallies {
-			seenOps[obs.Operation] = true
-		}
-		for _, op := range []string{"checkout.charge", "checkout.root", "checkout.health"} {
-			if !seenOps[op] {
-				t.Fatalf("expected %s in team tallies, got %+v", op, teamTallies)
-			}
-		}
-
-		// Verify LiveOTelOperations per-team CAS + RecordTallies/LoadTallies.
-		ing := postgres.NewLiveOTelOperations(pool)
-		c0, err := ing.LoadConfig(ctx, company, "default")
-		if err != nil || c0.Revision != "" || len(c0.Rows) != 0 {
-			t.Fatalf("initial otel operations config load: %v %+v", err, c0)
-		}
-		c1, err := ing.SaveConfig(ctx, company, "default", "", []ingestion.OperationRule{{
-			Service: "checkout", Operation: "POST /orders", Ticked: true, StepName: "order_placed", ThreadKeyAttribute: "order.id",
-		}}, ingestion.AdvancedPatterns{Include: []string{"checkout.*"}, Exclude: []string{"health.*"}})
-		if err != nil || c1.Revision == "" {
-			t.Fatalf("save otel operations config: %v %+v", err, c1)
-		}
-		if _, err := ing.SaveConfig(ctx, company, "default", "stale-rev", nil, ingestion.AdvancedPatterns{}); !errors.Is(err, ingestion.ErrConflict) {
-			t.Fatalf("expected ingestion.ErrConflict on stale revision, got %v", err)
-		}
-		if err := ing.RecordTallies(ctx, company, "default", []ingestion.TallyDelta{{
-			Service: "checkout", Operation: "POST /orders", SpanCount: 10, TraceCount: 8,
-			AttributeCounts: map[string]int64{"order.id": 9}, LastSeenAt: time.Now().UTC(),
-		}}); err != nil {
-			t.Fatalf("record otel operation tallies: %v", err)
-		}
-		tallies, err := ing.LoadTallies(ctx, company, "default", 24)
-		if err != nil || len(tallies) == 0 {
-			t.Fatalf("reload otel operation tallies: %+v err=%v", tallies, err)
-		}
-	})
-
-	// 6. GraphQL live reads on Engine B for thread created & completed on Engine A.
+	// 5. GraphQL live reads on Engine B for thread created & completed on Engine A.
 	t.Run("GraphQLLiveReadsAndPermissions", func(t *testing.T) {
 		// Wait briefly for archiver flush so GraphQL thread + steps are readable.
 		time.Sleep(250 * time.Millisecond)

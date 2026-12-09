@@ -52,7 +52,7 @@ type ThreadService struct {
 	threadMirror          *postgres.ThreadMirrorStore
 	liveNotifier          *postgres.LiveNotifier
 	natsClient            *natsrepo.Client
-	otelTrace             *OTelTraceService
+	threadKey             *ThreadKeyService
 	waitRepo              domain.WaitRepository
 	repo                  domain.ThreadRepository
 	accessRepo            domain.AccessRepository
@@ -268,12 +268,12 @@ func (s *ThreadService) HandleStartThread(ctx context.Context, req *domain.Start
 	if req != nil && req.Action == "thread" && strings.TrimSpace(req.ThreadKey) == "" {
 		return &domain.StartThreadResponse{Action: "thread", Status: StepStatusError, Message: "threadKey must be a non-empty string"}
 	}
-	// Reserved SDK correlation refs opt into the same resolver used by OTLP.
-	if req != nil && (req.ThreadKey != "" || req.Refs["threadify.thread_key"] != "" || req.Refs["otel_trace_id"] != "") {
-		if s.otelTrace == nil || ownerID == "" || companyID == "" || !s.connectionMgr.IsConnected(ownerID) {
+	// Reserved SDK correlation refs opt into the atomic threadKey resolver.
+	if req != nil && (req.ThreadKey != "" || req.Refs["threadify.thread_key"] != "") {
+		if s.threadKey == nil || ownerID == "" || companyID == "" || !s.connectionMgr.IsConnected(ownerID) {
 			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StepStatusError, Message: "correlated starts unavailable"}
 		}
-		return s.otelTrace.startSDKThread(ctx, req, ownerID, companyID)
+		return s.threadKey.StartKeyedThread(ctx, req, ownerID, companyID)
 	}
 	return s.startThread(ctx, req, ownerID, companyID, true)
 }
@@ -472,7 +472,7 @@ func (s *ThreadService) HandleRecordEvent(ctx context.Context, req *domain.Recor
 // RecordEventForIngestion reuses the normal step write path for requests
 // already authenticated at the HTTP boundary.
 func (s *ThreadService) RecordEventForIngestion(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string) *domain.RecordEventResponse {
-	return s.recordEventWithInput(ctx, req, ownerID, companyID, false, req != nil && req.Type == "otel_span")
+	return s.recordEventWithInput(ctx, req, ownerID, companyID, false, false)
 }
 
 func (s *ThreadService) recordEvent(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string, requireConnection bool) *domain.RecordEventResponse {
@@ -553,7 +553,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 				}
 			case rulebook.StepScopeDeny:
 				now := time.Now().UTC().Format(time.RFC3339Nano)
-				if denyErr := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+				s.recordAndSealDenial(ctx, thread.ID, rulebook.StepDenial{
 					Step:    req.StepName,
 					Rule:    scopeCheck.Rule,
 					Message: scopeCheck.Message,
@@ -561,13 +561,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 					Count:   1,
 					FirstAt: now,
 					LastAt:  now,
-				}); denyErr != nil {
-					s.logger.Warn("failed to record step-scope denial",
-						zap.String("thread_id", thread.ID),
-						zap.String("step", req.StepName),
-						zap.Error(denyErr),
-					)
-				}
+				}, "step_not_allowed")
 				return &domain.RecordEventResponse{
 					Action:   ActionRecordThreadEvent,
 					Status:   StepStatusError,
@@ -581,7 +575,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 			if nextSteps, nextErr := s.codeRulebooks.GetNextSteps(ctx, thread.ID); nextErr == nil && len(nextSteps) > 0 {
 				if strictCheck := rulebook.CheckStrictNextStep(nextSteps, req.StepName); strictCheck.Action == rulebook.StepScopeDeny {
 					now := time.Now().UTC().Format(time.RFC3339Nano)
-					if denyErr := s.codeRulebooks.RecordDenial(ctx, thread.ID, rulebook.StepDenial{
+					s.recordAndSealDenial(ctx, thread.ID, rulebook.StepDenial{
 						Step:    req.StepName,
 						Rule:    strictCheck.Rule,
 						Message: strictCheck.Message,
@@ -589,13 +583,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 						Count:   1,
 						FirstAt: now,
 						LastAt:  now,
-					}); denyErr != nil {
-						s.logger.Warn("failed to record strict-next denial",
-							zap.String("thread_id", thread.ID),
-							zap.String("step", req.StepName),
-							zap.Error(denyErr),
-						)
-					}
+					}, "unexpected_next_step")
 					return &domain.RecordEventResponse{
 						Action:   ActionRecordThreadEvent,
 						Status:   StepStatusError,
@@ -1534,42 +1522,6 @@ func (s *ThreadService) ValidateInviteToken(token string) (*domain.ThreadInvitat
 	return s.invitationService.ValidateToken(token)
 }
 
-// JoinThreadForIngestion redeems an invitation token for stateless OTLP ingestion,
-// granting thread access and recording the caller's team in thread_teams.
-func (s *ThreadService) JoinThreadForIngestion(ctx context.Context, threadToken, ownerID, companyID string) (string, error) {
-	if s.invitationService != nil {
-		claims, err := s.invitationService.ValidateToken(threadToken)
-		if err != nil {
-			return "", &permanentOTelError{err: ErrInvalidThreadToken}
-		}
-		if claims.AccessLevel == domain.AccessLevelObserver {
-			return "", &permanentOTelError{err: errors.New("observer invitation token cannot be used for telemetry ingestion")}
-		}
-	}
-	resp, err := s.HandleJoinThread(ctx, &domain.JoinThreadCmd{
-		Action:      ActionJoinThread,
-		ThreadToken: threadToken,
-	}, ownerID, companyID)
-	if err != nil {
-		if errors.Is(err, ErrInvalidThreadToken) ||
-			errors.Is(err, shderrors.ErrThreadNotFound) ||
-			errors.Is(err, shderrors.ErrAccessDenied) ||
-			errors.Is(err, ErrInviteRequired) ||
-			strings.Contains(err.Error(), "thread_deleted") ||
-			strings.Contains(err.Error(), "owner access level") ||
-			strings.Contains(err.Error(), "already assigned") ||
-			strings.Contains(err.Error(), "not configured on this Engine") ||
-			strings.Contains(err.Error(), "authentication required") {
-			return "", &permanentOTelError{err: err}
-		}
-		return "", err
-	}
-	if resp == nil || resp.ThreadID == "" {
-		return "", errors.New("failed to resolve thread from invitation token")
-	}
-	return resp.ThreadID, nil
-}
-
 // threadHasCallerTeam reports whether the caller's active team is on thread_teams
 // for threadID. checked is false when no DB pool or team context is present
 // (e.g., legacy unit tests without teams).
@@ -1594,7 +1546,7 @@ func (s *ThreadService) checkCallerThreadTeam(ctx context.Context, threadID, own
 		knownTeamID := ""
 		if !scope.All && len(scope.TeamIDs) == 1 && scope.TeamIDs[0] != "" {
 			knownTeamID = scope.TeamIDs[0]
-		} else if cached, ok := ctx.Value(otelResolvedTeamCtxKey{}).(otelResolvedTeam); ok && cached.ownerID == ownerID && cached.teamID != "" {
+		} else if cached, ok := ctx.Value(resolvedCallerTeamCtxKey{}).(resolvedCallerTeam); ok && cached.ownerID == ownerID && cached.teamID != "" {
 			knownTeamID = cached.teamID
 		} else if tid := sharedauth.CallerTeamID(ctx); tid != "" {
 			knownTeamID = tid
@@ -1683,23 +1635,6 @@ func (s *ThreadService) callerTeam(ctx context.Context, ownerID string) (string,
 		q = s.dbPool
 	}
 	return callerTeamWithQuerier(ctx, q, ownerID)
-}
-
-// ValidateThreadForIngestion verifies an explicit OTLP thread target before a
-// trace correlation is persisted.
-func (s *ThreadService) ValidateThreadForIngestion(ctx context.Context, threadID, ownerID, companyID string) error {
-	thread, err := s.getThread(threadID)
-	if err != nil {
-		return shderrors.ErrThreadNotFound
-	}
-	if thread.CompanyID != companyID {
-		return shderrors.ErrAccessDenied
-	}
-	hasAccess, err := s.accessService.CheckThreadAccess(ctx, threadID, ownerID, "thread.write.*", thread)
-	if err != nil || !hasAccess {
-		return shderrors.ErrAccessDenied
-	}
-	return nil
 }
 
 // getThread is an internal variant that can skip egress metering for write-only paths.

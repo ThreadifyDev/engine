@@ -21,27 +21,6 @@ type ContractWithSelectedVersion struct {
 	Version  ContractVersion
 }
 
-// OTelCorrelationState holds the cached thread binding and completion flag for a trace key.
-type OTelCorrelationState struct {
-	ThreadID  string
-	Completed bool
-}
-
-// OTelSpanClaimInput describes a single span claim in a batched OTLP flush.
-type OTelSpanClaimInput struct {
-	CompanyID string
-	TraceID   string
-	SpanID    string
-	Token     string
-}
-
-// OTelSpanClaimOutcome reports the batch claim result for one span.
-type OTelSpanClaimOutcome struct {
-	AlreadyDone    bool
-	Claimed        bool
-	TraceCompleted bool
-}
-
 type UpdateContractParams struct {
 	ContractID      string
 	Description     string

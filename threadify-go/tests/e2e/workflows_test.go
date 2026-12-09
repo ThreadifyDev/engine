@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,11 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
-	collectpb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
-	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
-	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
-	"google.golang.org/protobuf/proto"
 	"threadify-go/shared/teams"
 )
 
@@ -140,104 +134,6 @@ func TestStandaloneWorkflows(t *testing.T) {
 	evidence := map[string]any{"company_id": company, "base_url": base, "checks": map[string]bool{}}
 	checks := evidence["checks"].(map[string]bool)
 
-	t.Run("ingestion_filters", func(t *testing.T) {
-		if os.Getenv("THREADIFY_LIVE_DIR") != "" {
-			t.Skip("installation-wide rules are tested only on disposable instances")
-		}
-		binary := os.Getenv("THREADIFY_E2E_CLI_BINARY")
-		if binary == "" {
-			t.Skip("set THREADIFY_E2E_CLI_BINARY for live CLI filtering tests")
-		}
-		temp := t.TempDir()
-		cli := func(action, input string) (map[string]any, error) {
-			args := []string{"ingestion-rules", action, "--api-url", base}
-			if action != "get" {
-				args = append(args, "--file", "-")
-			}
-			cmd := exec.CommandContext(ctx, binary, args...)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "THREADIFY_CLI_CONFIG=" + filepath.Join(temp, "cli.yaml"), "THREADIFY_API_KEY=" + key}
-			cmd.Stdin = strings.NewReader(input)
-			out, e := cmd.CombinedOutput()
-			if e != nil {
-				return nil, fmt.Errorf("CLI: %s", out)
-			}
-			var result map[string]any
-			e = json.Unmarshal(out, &result)
-			return result, e
-		}
-		initial, err := cli("get", "")
-		require.NoError(t, err)
-		update := func(revision string, filters []string) string {
-			body, e := json.Marshal(map[string]any{"revision": revision, "filters": filters})
-			require.NoError(t, e)
-			return string(body)
-		}
-		saved, err := cli("set", update(initial["revision"].(string), []string{"refund"}))
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			current, e := cli("get", "")
-			if e == nil {
-				_, e = cli("set", update(current["revision"].(string), []string{"*"}))
-			}
-			require.NoError(t, e)
-		})
-		_, err = cli("set", update(initial["revision"].(string), []string{}))
-		require.Error(t, err)
-		preview, err := cli("preview", `{"filters":["refund"],"span_names":["healthcheck","refund"]}`)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, preview["dropped"])
-		require.EqualValues(t, 1, preview["kept"])
-		// The CLI and the dashboard read the rules with the same GraphQL query.
-		rules := gql(t, `{ ingestionRules }`, nil)["ingestionRules"].(map[string]any)
-		require.Equal(t, saved["revision"], rules["revision"])
-		code, data := request(t, "GET", "/v1/engine/ingestion-rules", "", nil, true)
-		require.Equal(t, 404, code, string(data))
-		before := 0
-		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM threads WHERE company_id=$1", company).Scan(&before))
-		newSpan := func(name string) *tracepb.Span {
-			traceID, spanID := make([]byte, 16), make([]byte, 8)
-			_, e := rand.Read(traceID)
-			require.NoError(t, e)
-			_, e = rand.Read(spanID)
-			require.NoError(t, e)
-			now := time.Now()
-			return &tracepb.Span{Name: name, TraceId: traceID, SpanId: spanID, StartTimeUnixNano: uint64(now.Add(-time.Second).UnixNano()), EndTimeUnixNano: uint64(now.UnixNano()), Status: &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK}}
-		}
-		drop, keep := newSpan("healthcheck"), newSpan("refund")
-		export := func(spans ...*tracepb.Span) {
-			batch := &collectpb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{ScopeSpans: []*tracepb.ScopeSpans{{Spans: spans}}}}}
-			payload, e := proto.Marshal(batch)
-			require.NoError(t, e)
-			code, data := request(t, "POST", "/v1/traces", "application/x-protobuf", payload, true)
-			require.Equal(t, 200, code, string(data))
-			var response collectpb.ExportTraceServiceResponse
-			require.NoError(t, proto.Unmarshal(data, &response))
-			require.Nil(t, response.PartialSuccess)
-		}
-		export(drop, keep)
-		poll(t, "SELECT count(*) FROM threads WHERE company_id=$1", before+1, company)
-		export(drop) // A wholly excluded batch is a success and creates no thread.
-		var droppedThreads int
-		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM thread_refs r JOIN threads t ON t.id=r.thread_id WHERE t.company_id=$1 AND r.ref_key='otel_trace_id' AND ref_value=$2", company, hex.EncodeToString(drop.TraceId)).Scan(&droppedThreads))
-		require.Zero(t, droppedThreads)
-		stats, err := cli("get", "")
-		require.NoError(t, err)
-		require.EqualValues(t, 3, stats["evaluated_spans"])
-		require.EqualValues(t, 2, stats["dropped_spans"])
-		// SDK transport bypasses the HTTP OTLP policy, even for the same step name.
-		ws := connect(t)
-		reply := send(t, ws, map[string]any{"action": "startThread", "label": "Filter bypass test", "serviceName": "e2e-client"})
-		require.Equal(t, "success", reply["status"], reply)
-		id := reply["threadId"].(string)
-		reply = send(t, ws, map[string]any{"action": "recordThreadEvent", "threadId": id, "stepName": "healthcheck", "status": "success", "type": "managed", "actor": "e2e-client", "context": map[string]string{"source": "filter-bypass-test"}, "startedAt": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano), "finishedAt": time.Now().UTC().Format(time.RFC3339Nano)})
-		require.Equal(t, "success", reply["status"], reply)
-		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='healthcheck'", 1, id)
-		_, err = cli("set", update(stats["revision"].(string), []string{"*"}))
-		require.NoError(t, err)
-		export(drop) // The wildcard allows the previously excluded trace.
-		poll(t, "SELECT count(*) FROM thread_refs r JOIN threads t ON t.id=r.thread_id WHERE t.company_id=$1 AND r.ref_key='otel_trace_id' AND ref_value=$2", 1, company, hex.EncodeToString(drop.TraceId))
-		checks[t.Name()] = true
-	})
 	t.Run("sdk_parity", func(t *testing.T) { testSDKParity(t, base, key, company, pool) })
 	t.Run("management_cli", func(t *testing.T) { testManagementCLI(t, base, key, company, pool) })
 	t.Run("health", func(t *testing.T) {
@@ -358,167 +254,9 @@ module.exports = rulebook(%q, [
 		}
 		result := testThreadKeySDK(t, base, key, contractName)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, result["threadId"])
-		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1", 2, result["threadId"])
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND contract_name=$2 AND contract_version=1", 1, result["contractThreadId"], contractName)
-		// A fresh trace using the same key must also reject writes through OTLP/HTTP.
-		now := time.Now()
-		payload := &collectpb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{
-			Name: "late-http", TraceId: []byte{9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5}, SpanId: []byte{1, 2, 3, 4, 5, 6, 7, 8},
-			StartTimeUnixNano: uint64(now.Add(-time.Second).UnixNano()), EndTimeUnixNano: uint64(now.UnixNano()),
-			Attributes: []*commonpb.KeyValue{{Key: "threadify.thread_key", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: result["threadKey"]}}}},
-		}}}}}}}
-		body, err := proto.Marshal(payload)
-		require.NoError(t, err)
-		code, data = request(t, "POST", "/v1/traces", "application/x-protobuf", body, true)
-		require.Equal(t, 200, code)
-		var rejected collectpb.ExportTraceServiceResponse
-		require.NoError(t, proto.Unmarshal(data, &rejected))
-		require.EqualValues(t, 1, rejected.GetPartialSuccess().GetRejectedSpans())
-		require.Contains(t, rejected.GetPartialSuccess().GetErrorMessage(), "completed thread")
 	})
 
-	t.Run("otel_conversion_and_replay", func(t *testing.T) {
-		traceID := make([]byte, 16)
-		_, err := rand.Read(traceID)
-		require.NoError(t, err)
-		kv := func(k, v string) *commonpb.KeyValue {
-			return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
-		}
-		// Deliberately historical: ingestion time must never replace producer time.
-		now := time.Date(2025, time.January, 2, 10, 30, 0, 123456000, time.UTC)
-		span1 := &tracepb.Span{TraceId: traceID, SpanId: []byte{1, 2, 3, 4, 5, 6, 7, 8}, Name: "received", StartTimeUnixNano: uint64(now.UnixNano()), EndTimeUnixNano: uint64(now.Add(time.Second).UnixNano()), Attributes: []*commonpb.KeyValue{kv("threadify.context.region", "eu-west-2")}, Status: &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK}}
-		span2 := &tracepb.Span{TraceId: traceID, SpanId: []byte{2, 3, 4, 5, 6, 7, 8, 9}, ParentSpanId: span1.SpanId, Name: "completed", StartTimeUnixNano: uint64(now.Add(2 * time.Second).UnixNano()), EndTimeUnixNano: uint64(now.Add(3 * time.Second).UnixNano()), Status: &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: "provider rejected request"}, Events: []*tracepb.Span_Event{{Name: "provider_response", TimeUnixNano: uint64(now.Add(2500 * time.Millisecond).UnixNano()), Attributes: []*commonpb.KeyValue{kv("result", "rejected")}}}}
-		payload := &collectpb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{kv("service.name", "worker-service"), kv("threadify.label", "OTEL conversion E2E"), kv("threadify.ref.order_id", "order-e2e")}}, ScopeSpans: []*tracepb.ScopeSpans{{Scope: &commonpb.InstrumentationScope{Name: "threadify-e2e"}, Spans: []*tracepb.Span{span2, span1}}}}}}
-		data, err := proto.Marshal(payload)
-		require.NoError(t, err)
-		code, _ := request(t, "POST", "/v1/traces", "application/x-protobuf", data, false)
-		require.Equal(t, 401, code)
-		for i := 0; i < 2; i++ {
-			code, response := request(t, "POST", "/v1/traces", "application/x-protobuf", data, true)
-			require.Equal(t, 200, code)
-			var result collectpb.ExportTraceServiceResponse
-			require.NoError(t, proto.Unmarshal(response, &result))
-			if i == 0 {
-				require.Zero(t, result.GetPartialSuccess().GetRejectedSpans(), result.GetPartialSuccess().GetErrorMessage())
-			} else {
-				require.LessOrEqual(t, result.GetPartialSuccess().GetRejectedSpans(), int64(2))
-			}
-		}
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(company+":"+hex.EncodeToString(traceID))).String()
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND company_id=$2", 1, id, company)
-		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1", 2, id)
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND created_at=$2", 1, id, now)
-		poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded' AND payload->>'step_name'='received' AND recorded_at=$2 AND started_at=$3 AND finished_at=$2", 1, id, now.Add(time.Second), now)
-		// Storage arrival remains distinct from the event's historical timestamp.
-		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='received' AND created_at > $2", 1, id, now.Add(24*time.Hour))
-		timing := gql(t, `query($id:ID!){thread(id:$id){startedAt completedAt steps{stepName startedAt finishedAt}}}`, map[string]any{"id": id})
-		timingThread := timing["thread"].(map[string]any)
-		if startedAt, ok := timingThread["startedAt"].(string); ok {
-			reportedStart, err := time.Parse(time.RFC3339Nano, startedAt)
-			require.NoError(t, err)
-			require.True(t, now.Equal(reportedStart), "GraphQL must retain the producer's fractional-second start")
-		}
-		if completedAt, ok := timingThread["completedAt"].(string); ok {
-			reportedEnd, err := time.Parse(time.RFC3339Nano, completedAt)
-			require.NoError(t, err)
-			require.True(t, now.Add(time.Second).Equal(reportedEnd))
-		}
-
-		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name='completed' AND status='failed'", 1, id)
-		poll(t, "SELECT count(*) FROM step_substeps WHERE thread_id=$1 AND name='provider_response' AND payload->>'result'='rejected'", 1, id)
-		poll(t, "SELECT count(*) FROM thread_refs WHERE thread_id=$1 AND ref_key='otel_trace_id' AND ref_value=$2", 1, id, hex.EncodeToString(traceID))
-		var region, spanID string
-		var start, finish time.Time
-		require.NoError(t, pool.QueryRow(ctx, "SELECT latest_context->>'region',latest_context->>'otel.span_id',started_at,finished_at FROM thread_step_states WHERE thread_id=$1 AND step_name='received'", id).Scan(&region, &spanID, &start, &finish))
-		require.Equal(t, "eu-west-2", region)
-		require.Equal(t, hex.EncodeToString(span1.SpanId), spanID)
-		require.True(t, now.Equal(start))
-		require.True(t, now.Add(time.Second).Equal(finish))
-		result := gql(t, `query($id:ID!){thread(id:$id){id contractName steps{stepName status idempotencyKey}}}`, map[string]any{"id": id})
-		steps := result["thread"].(map[string]any)["steps"].([]any)
-		require.Len(t, steps, 2)
-		expected := map[string]string{"received": hex.EncodeToString(span1.SpanId), "completed": hex.EncodeToString(span2.SpanId)}
-		for _, raw := range steps {
-			step := raw.(map[string]any)
-			require.Equal(t, "otel:"+hex.EncodeToString(traceID)+":"+expected[step["stepName"].(string)], step["idempotencyKey"])
-		}
-		// Invalid spans are reported through OTLP partial success, not silently accepted.
-		invalid := proto.Clone(payload).(*collectpb.ExportTraceServiceRequest)
-		invalid.ResourceSpans[0].ScopeSpans[0].Spans = []*tracepb.Span{{Name: "invalid", TraceId: []byte{1}}}
-		invalidData, err := proto.Marshal(invalid)
-		require.NoError(t, err)
-		code, response := request(t, "POST", "/v1/traces", "application/x-protobuf", invalidData, true)
-		require.Equal(t, 200, code)
-		var rejected collectpb.ExportTraceServiceResponse
-		require.NoError(t, proto.Unmarshal(response, &rejected))
-		require.EqualValues(t, 1, rejected.GetPartialSuccess().GetRejectedSpans())
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
-		// The root has already ended. Late writes are rejected and cannot extend
-		// the audit chain or change the completed execution.
-		late := proto.Clone(span2).(*tracepb.Span)
-		late.SpanId = []byte{3, 4, 5, 6, 7, 8, 9, 10}
-		late.Name = "late-child"
-		late.Events = nil
-		delayed := proto.Clone(payload).(*collectpb.ExportTraceServiceRequest)
-		delayed.ResourceSpans[0].ScopeSpans[0].Spans = []*tracepb.Span{late}
-		lateData, err := proto.Marshal(delayed)
-		require.NoError(t, err)
-		for range 2 {
-			code, response := request(t, "POST", "/v1/traces", "application/x-protobuf", lateData, true)
-			require.Equal(t, 200, code)
-			var accepted collectpb.ExportTraceServiceResponse
-			require.NoError(t, proto.Unmarshal(response, &accepted))
-			require.EqualValues(t, 1, accepted.GetPartialSuccess().GetRejectedSpans())
-			require.Contains(t, accepted.GetPartialSuccess().GetErrorMessage(), "completed thread")
-		}
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
-		integrity := gql(t, `query($id:ID!,$tid:String!){verifyThreadIntegrity(threadId:$tid){verified totalEvents error} thread(id:$id){status completedAt steps{verified verificationError}}}`, map[string]any{"id": id, "tid": id})
-		chain := integrity["verifyThreadIntegrity"].(map[string]any)
-		require.Equal(t, true, chain["verified"])
-		require.EqualValues(t, 2, chain["totalEvents"])
-		require.Nil(t, chain["error"])
-		for _, raw := range integrity["thread"].(map[string]any)["steps"].([]any) {
-			require.Equal(t, true, raw.(map[string]any)["verified"])
-		}
-		t.Run("child_before_marked_failed_invocation", func(t *testing.T) {
-			nextTrace := make([]byte, 16)
-			_, err := rand.Read(nextTrace)
-			require.NoError(t, err)
-			invocation := proto.Clone(span1).(*tracepb.Span)
-			invocation.TraceId = nextTrace
-			invocation.ParentSpanId = []byte{8, 8, 8, 8, 8, 8, 8, 8} // HTTP parent is not exported.
-			invocation.EndTimeUnixNano = uint64(now.Add(4 * time.Second).UnixNano())
-			invocation.Attributes = append(invocation.Attributes, kv("threadify.run.complete", "true"))
-			invocation.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR, Message: "agent execution failed"}
-			earlyChild := proto.Clone(span2).(*tracepb.Span)
-			earlyChild.TraceId = nextTrace
-			earlyChild.Events = nil
-			nextID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(company+":"+hex.EncodeToString(nextTrace))).String()
-			send := func(span *tracepb.Span) {
-				batch := proto.Clone(payload).(*collectpb.ExportTraceServiceRequest)
-				batch.ResourceSpans[0].ScopeSpans[0].Spans = []*tracepb.Span{span}
-				data, err := proto.Marshal(batch)
-				require.NoError(t, err)
-				code, response := request(t, "POST", "/v1/traces", "application/x-protobuf", data, true)
-				require.Equal(t, 200, code)
-				var result collectpb.ExportTraceServiceResponse
-				require.NoError(t, proto.Unmarshal(response, &result))
-				require.LessOrEqual(t, result.GetPartialSuccess().GetRejectedSpans(), int64(1), result.GetPartialSuccess().GetErrorMessage())
-			}
-			send(earlyChild)
-			poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='active' AND completed_at IS NULL", 1, nextID)
-			send(invocation)
-			send(invocation)
-			poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed' AND completed_at=$2", 1, nextID, now.Add(4*time.Second))
-			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND status='failed'", 2, nextID)
-			poll(t, "SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'", 2, nextID)
-			verification := gql(t, `query($id:String!){verifyThreadIntegrity(threadId:$id){verified totalEvents}}`, map[string]any{"id": nextID})
-			require.Equal(t, true, verification["verifyThreadIntegrity"].(map[string]any)["verified"])
-		})
-		evidence["otel_thread_id"] = id
-		evidence["otel_trace_id"] = hex.EncodeToString(traceID)
-		checks[t.Name()] = true
-	})
 	data, err := json.MarshalIndent(evidence, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "workflow-verification.json"), append(data, '\n'), 0600))

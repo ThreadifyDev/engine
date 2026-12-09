@@ -23,11 +23,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
-	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
-	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
-	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
-	"google.golang.org/protobuf/proto"
 
 	"threadify-go/shared/teams"
 )
@@ -523,48 +518,7 @@ module.exports = rulebook("billing_rules", [
 	dPayRB := gql(payUserKey, `query($id: ID!) { thread(id: $id) { id teams { slug } } }`, map[string]any{"id": rbThreadID})
 	require.NotNil(t, dPayRB["thread"])
 
-	// 6. Per-team OTLP trace correlation + threadify.thread_token merge without leaking token.
-	traceBytes := make([]byte, 16)
-	_, err = rand.Read(traceBytes)
-	require.NoError(t, err)
-	spanPay := make([]byte, 8)
-	spanSup := make([]byte, 8)
-	_, _ = rand.Read(spanPay)
-	_, _ = rand.Read(spanSup)
-
-	sendOTLP(t, client, base, paySA1Key, traceBytes, spanPay, "pay_span", nil)
-	sendOTLP(t, client, base, supSAKey, traceBytes, spanSup, "sup_span", nil)
-
-	traceHex := hex.EncodeToString(traceBytes)
-	expectedPayTraceThread := uuid.NewSHA1(uuid.NameSpaceOID, []byte(company+":team:"+paymentsID+":"+traceHex)).String()
-	expectedSupTraceThread := uuid.NewSHA1(uuid.NameSpaceOID, []byte(company+":team:"+supportID+":"+traceHex)).String()
-	require.NotEqual(t, expectedPayTraceThread, expectedSupTraceThread)
-
-	require.NotNil(t, gql(payUserKey, `query($id: ID!) { thread(id: $id) { id } }`, map[string]any{"id": expectedPayTraceThread})["thread"])
-	require.NotNil(t, gql(supUserKey, `query($id: ID!) { thread(id: $id) { id } }`, map[string]any{"id": expectedSupTraceThread})["thread"])
-
-	// Now merge Support's OTel span onto active Payments thread payThread2ID via threadify.thread_token.
-	code, otelInv := doJSON(http.MethodPost, "/v1/threads/"+payThread2ID+"/invites", payUserKey, map[string]any{
-		"role": "otel-support", "accessLevel": "participant", "expiresIn": "1h",
-	})
-	require.Equal(t, http.StatusCreated, code, otelInv)
-	traceBytes2 := make([]byte, 16)
-	_, _ = rand.Read(traceBytes2)
-	spanMerged := make([]byte, 8)
-	_, _ = rand.Read(spanMerged)
-	sendOTLP(t, client, base, supSAKey, traceBytes2, spanMerged, "merged_span", map[string]string{
-		"threadify.thread_token": otelInv["threadToken"].(string),
-	})
-	// Support now sees payThread2ID and the recorded step context does NOT contain threadify.thread_token.
-	mergedData := gql(supUserKey, `query($id: ID!) { thread(id: $id) { id status steps { stepName latestContext } } }`, map[string]any{"id": payThread2ID})
-	require.NotNil(t, mergedData["thread"])
-	require.Equal(t, "active", mergedData["thread"].(map[string]any)["status"], "token-joined root span must not auto-complete the host thread")
-	for _, s := range mergedData["thread"].(map[string]any)["steps"].([]any) {
-		ctxStr, _ := s.(map[string]any)["latestContext"].(string)
-		require.NotContains(t, ctxStr, "threadify.thread_token", "threadify.thread_token must never leak into step context")
-	}
-
-	// Start a fresh private Payments thread for the user-move check below (since payThread2ID is now shared with Support).
+	// Start a fresh private Payments thread for the user-move check below.
 	payStart3 := wsRoundTrip(t, wsPay1, map[string]any{"action": "startThread", "label": "pay-strictly-private"})
 	require.Equal(t, "success", payStart3["status"])
 	payPrivateThreadID := payStart3["threadId"].(string)
@@ -680,56 +634,6 @@ module.exports = rulebook("billing_rules", [
 	require.Equal(t, http.StatusBadRequest, code)
 	code, _ = doJSON(http.MethodPut, "/v1/rulebooks/billing_rules/team", adminKey, map[string]any{"teamId": supportID})
 	require.Equal(t, http.StatusBadRequest, code)
-}
-
-func sendOTLP(t *testing.T, client *http.Client, base, apiKey string, traceID, spanID []byte, spanName string, attrs map[string]string) {
-	t.Helper()
-	now := uint64(time.Now().UnixNano())
-	spanAttrs := make([]*commonpb.KeyValue, 0, len(attrs))
-	for k, v := range attrs {
-		spanAttrs = append(spanAttrs, &commonpb.KeyValue{
-			Key:   k,
-			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}},
-		})
-	}
-	reqProto := &coltracepb.ExportTraceServiceRequest{
-		ResourceSpans: []*tracepb.ResourceSpans{{
-			Resource: &resourcepb.Resource{
-				Attributes: []*commonpb.KeyValue{{
-					Key:   "service.name",
-					Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "e2e-otel-svc"}},
-				}},
-			},
-			ScopeSpans: []*tracepb.ScopeSpans{{
-				Spans: []*tracepb.Span{{
-					TraceId:           traceID,
-					SpanId:            spanID,
-					Name:              spanName,
-					StartTimeUnixNano: now - uint64(5*time.Millisecond),
-					EndTimeUnixNano:   now,
-					Attributes:        spanAttrs,
-					Status:            &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK},
-				}},
-			}},
-		}},
-	}
-	raw, err := proto.Marshal(reqProto)
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/v1/traces", bytes.NewReader(raw))
-	require.NoError(t, err)
-	req.Header.Set("X-API-Key", apiKey)
-	req.Header.Set("Content-Type", "application/x-protobuf")
-	resp, err := client.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	var expResp coltracepb.ExportTraceServiceResponse
-	require.NoError(t, proto.Unmarshal(body, &expResp))
-	if ps := expResp.GetPartialSuccess(); ps != nil {
-		require.Equal(t, int64(0), ps.GetRejectedSpans(), "unexpected OTLP rejection: %s", ps.GetErrorMessage())
-	}
 }
 
 // TestTeamsPhase4CLISDKDashboardLiveEngine runs a live ./bin/threadify binary (with

@@ -177,9 +177,6 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("archiver.streams.batch_size", 100)
 	v.SetDefault("archiver.streams.block_timeout_ms", 1000)
 	v.SetDefault("archiver.streams.step_state_flush_interval_ms", 1000)
-	v.SetDefault("otel.buffer_size", 64)
-	v.SetDefault("otel.max_buffer_spans", 512)
-	v.SetDefault("otel.flush_interval_ms", 15)
 }
 
 func ValidateRuntime(cfg *Config) error {

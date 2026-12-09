@@ -115,7 +115,7 @@ type RuleStepLog interface {
 type ThreadGuardrailStore interface {
 	RecordOmittedStep(ctx context.Context, threadID, stepName string) (map[string]int64, error)
 	GetOmittedSteps(ctx context.Context, threadID string) (map[string]int64, error)
-	RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) error
+	RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) (bool, error)
 	ListDenials(ctx context.Context, threadID string) ([]rulebook.StepDenial, error)
 	SetNextSteps(ctx context.Context, threadID string, next []rulebook.NextStepExpectation) error
 	GetNextSteps(ctx context.Context, threadID string) ([]rulebook.NextStepExpectation, error)
@@ -217,9 +217,10 @@ func (s *CodeRulebookService) GetOmittedSteps(ctx context.Context, threadID stri
 }
 
 // RecordDenial records (and coalesces consecutive identical) denied attempts on threadID.
-func (s *CodeRulebookService) RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) error {
+// Returns inserted=true when a new denial row was created rather than coalesced.
+func (s *CodeRulebookService) RecordDenial(ctx context.Context, threadID string, denial rulebook.StepDenial) (bool, error) {
 	if s == nil || s.guardrails == nil {
-		return nil
+		return false, nil
 	}
 	return s.guardrails.RecordDenial(ctx, threadID, denial)
 }
