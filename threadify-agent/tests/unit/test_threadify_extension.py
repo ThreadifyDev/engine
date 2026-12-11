@@ -115,6 +115,7 @@ class ThreadifyExtensionTests(unittest.IsolatedAsyncioTestCase):
 
     async def _start(self) -> None:
         env = {
+            "THREADIFY_ENGINE_URL": "http://engine.test",
             "THREADIFY_API_KEY": "private-key",
             "THREADIFY_SUBSCRIPTION_API_KEY": "",
             "THREADIFY_SERVICE_NAME": "nanite",
@@ -128,7 +129,7 @@ class ThreadifyExtensionTests(unittest.IsolatedAsyncioTestCase):
             ) as connect,
         ):
             await self.extension.start(SimpleNamespace(root_agent_name="root"))
-        self.assertEqual(connect.await_args.args, ("private-key",))
+        self.assertEqual(connect.await_args.args, ("http://engine.test", "private-key"))
         self.assertEqual(connect.await_args.kwargs["service_name"], "nanite")
 
     async def test_separates_owner_scoped_events_from_agent_actions(self):
@@ -140,6 +141,7 @@ class ThreadifyExtensionTests(unittest.IsolatedAsyncioTestCase):
             return None
 
         env = {
+            "THREADIFY_ENGINE_URL": "http://engine.test",
             "THREADIFY_API_KEY": "analyst-key",
             "THREADIFY_SUBSCRIPTION_API_KEY": "dispatcher-event-key",
             "THREADIFY_SERVICE_NAME": "analyst",

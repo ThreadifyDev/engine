@@ -14,6 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from harnest.frameworks.context import framework_scope
 from harnest.lib.ai_gateway import configured_model, load_gateway
 
 
@@ -173,7 +174,9 @@ def gateway_server(tmp_path):
 
 
 async def stream_model(model):
-    adapter = model.build()
+    # Model construction uses the same framework scope as agent compilation.
+    with framework_scope('adk'):
+        adapter = model.build()
     try:
         result = await adapter.llm_client.acompletion(model=model.model,
             messages=[{'role': 'user', 'content': 'Read page context'}],
@@ -212,8 +215,8 @@ def test_tls_rejects_missing_client_certificate_or_untrusted_ca(tmp_path, monkey
     url, seen = gateway_server
     monkeypatch.setenv('THREADIFY_CONFIG_PATH', str(write_config(tmp_path, {
         'base_url': url, 'model': 'model', 'tls': tls})))
-    # LiteLLM versions classify SDK TLS failures as either connection or 500 errors.
-    with pytest.raises((litellm.APIConnectionError, litellm.InternalServerError), match="Connection error"):
+    # Assert transport rejection without depending on LiteLLM's error wording.
+    with pytest.raises((litellm.APIConnectionError, litellm.InternalServerError)):
         asyncio.run(stream_model(configured_model()))
     assert seen == []
 

@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Usefused/harnest
-          ref: 553638d5a12770c0bc9f777b4d10e18a73a19c05
+          ref: be164b2b6bf2bd1070491ed878bd2aeae94daf81 # v2.5.0
           path: .agent-compiler
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -110,6 +110,10 @@ jobs:
           compiler_version=$(python -c "from pathlib import Path; print(next(Path('threadify-agent/runtime/vendor').glob('*.whl')).name.split('-')[1])")
           (cd .agent-compiler && go build -tags harnest_release -ldflags="-X main.version=$compiler_version" -o "$RUNNER_TEMP/agent-tools/$executable" ./cmd/harnest)
           echo "$RUNNER_TEMP/agent-tools" >> "$GITHUB_PATH"
+      - name: Test agent with the pinned runtime
+        run: |
+          harnest env sync threadify-agent --profile development --frozen
+          harnest test threadify-agent --smoke
       - name: Build portable runtime and compiled agent
         run: |
           python threadify-agent/runtime/test_prune.py

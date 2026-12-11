@@ -1,6 +1,6 @@
 # Threadify Agent
 
-The workspace assistant uses the pinned Harnest 0.23.0 snapshot in
+The workspace assistant uses the pinned Harnest 2.5.0 release in
 [`runtime/vendor`](runtime/vendor/README.md), managed ADK, and the Engine YAML
 model gateway configuration. The docked sidebar streams responses and executes typed
 `client_tool` requests while users continue working in the page.
@@ -182,15 +182,20 @@ For deployments using externally issued JWTs, explicitly set
 `THREADIFY_JWKS_AUDIENCE`, and `THREADIFY_JWKS_ISSUER`. Browser sessions require
 `engine` mode; there is no fallback from failed Engine verification to JWKS.
 
-From the repository root:
+From the repository root, with the Harnest 2.5.0 CLI:
 
 ```bash
-harnest env sync threadify-agent
+harnest env sync threadify-agent --profile development
 harnest test threadify-agent
 harnest test threadify-agent --smoke
 harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
+
+The Harnest test runner compiles the agent before running pytest, which registers `harnest.lib` for
+this project's `lib/` helpers and supplies the `agent`, `tools`, and `client`
+fixtures. `harnest.lib` is not a separate dependency. Running plain pytest skips
+that setup. Keep the CLI at 2.5.0 to match the bundled runtime and CI compiler.
 
 The server listens on port 8090. Sign into Threadify and open **Ask Agent**. Try
 “List my rulebooks” or “Help me create a TypeScript rulebook for a refund workflow.”
@@ -268,24 +273,5 @@ to preserve the data without changing the managed runtime.
 
 The client-tool-to-server-query regression was also verified live: navigate to a
 thread, read page context, then fetch and summarize its authenticated thread data.
-This requires the client-tool authentication handoff fix in the local Harnest
-checkout. Stock Harnest 0.20 loses request credentials when the initial stream
-ends at a client action. The fix binds each continuation to its newly authenticated
-request and preserves request-lifetime revocation and user ownership.
-
-Until that fix is in an installed Harnest release, the local test launcher uses
-the patched source checkout through `PYTHONPATH` and the CLI's supported explicit
-Python override. To use the same development setup, keep the Engine/Ollama
-environment above and run from this directory:
-
-```sh
-export HARNEST_SOURCE=/Users/martins2/Downloads/OpenSync/Harnest
-PYTHONPATH="$PWD/../threadify-sdk-python:$HARNEST_SOURCE/src${PYTHONPATH:+:$PYTHONPATH}" \
-  harnest serve . --python "$PWD/.venv/bin/python" --port 8090
-```
-
-The SDK source override enables `threadify.thread(thread_key, options)` from this workspace. The locked published SDK 0.2.10 does not provide that API. Keep this override for local development until the updated SDK is released and the dependency locks are refreshed.
-
-This leaves the generated `.harnest/` runtime untouched. Harnest regression tests
-cover fresh credentials on repeated HTTP and SSE handoffs, child-agent reads,
-cross-user rejection, private credential handling, and revocation.
+Current builds pin Harnest 2.5.0 and Threadify SDK 0.6.0. Use the development
+environment and test commands above to exercise these versions together.

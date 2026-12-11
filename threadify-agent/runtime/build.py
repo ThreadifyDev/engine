@@ -81,7 +81,7 @@ def main():
         source = work / "source"
         source.mkdir()
         # SDK extensions are examples; production tools authenticate as the caller.
-        for name in ("agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml", "harnest.lock", "harnest-runtime.lock", "lib", "lifecycle", "tools", "models", "skills", "subagents", "plugins", "mcp", "sandbox"):
+        for name in ("agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml", "harnest.lock", "harnest-runtime.lock", "lib", "lifecycle", "tools", "models", "skills", "subagents", "agent-plugins", "mcp", "sandbox"):
             path = ROOT / name
             if path.is_dir():
                 shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
