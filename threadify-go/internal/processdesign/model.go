@@ -22,6 +22,7 @@ const MaxDesignBytes = 64 << 20
 const MaxRequestBytes = 16 << 20
 const MaxArtifacts = 64
 const MaxTasks = 512
+const MaxDocumentCharacters = 10_000
 
 type Error struct {
 	Code    int
@@ -312,6 +313,9 @@ func (p *Process) AddDocument(revision int, d processdocs.Document) error {
 	}
 	if len(p.Documents) >= 64 {
 		return invalid("A process can contain at most 64 documents")
+	}
+	if utf8.RuneCountInString(d.Text) > MaxDocumentCharacters {
+		return invalid("Document exceeds 10,000 characters of extracted text. Split the policy into smaller documents and upload them separately.")
 	}
 	p.Documents = append(p.Documents, Document{uuid.NewString(), d})
 	p.Understanding = nil

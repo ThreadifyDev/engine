@@ -7,6 +7,7 @@ import asyncio
 import importlib.util
 import json
 from pathlib import Path
+import pytest
 
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
@@ -21,7 +22,8 @@ from harnest._subagent_owner import SubAgentOwner
 from harnest.lib import process_design as design
 
 
-def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(request, monkeypatch):
+@pytest.mark.parametrize("unresolved", [False, True])
+def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(request, monkeypatch, unresolved):
     application = next(plugin.compiled_application for plugin in request.config.pluginmanager.get_plugins()
                        if hasattr(plugin, "compiled_application"))
     provider_path = Path(__file__).resolve().parents[2] / "lifecycle" / "credentials.py"
@@ -81,9 +83,12 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                     if current.agent_name == "process_repair":
                         if attempt == 1:
                             part = types.Part(text="This is not a JSON object.")
-                        else:
+                        elif attempt == 2:
                             assert any("correction" in text and "valid JSON" in text for text in texts)
                             part = types.Part(text='{"source":"export default {};","notes":"Repaired JSON"}')
+                        else:
+                            assert any("validationErrors" in text and "Source declares" in text and "previousDraft" in text for text in texts)
+                            part = types.Part(text='{"source":"export default {}; // corrected name","notes":"Corrected validation"}')
                     elif attempt == 1:
                         part = types.Part(function_call=types.FunctionCall(name="inspect_integration_operations", args={}, id="read_operations"))
                     else:
@@ -103,18 +108,28 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
             return {"source": design.source_text(value.get("source")),
                     "notes": design.text(value.get("notes"), "notes", 12000)}
 
+        checks = []
+        async def check(value):
+            checks.append(value["source"])
+            valid = not unresolved and len(checks) > 1
+            return {"valid": valid, "artifacts": [{"id": "resource", "valid": valid,
+                    "errors": [] if valid else ['Source declares "wrong" but the reviewed resource is named "approved"']}]}
+
         try:
             with activate_context(active), _activate_authenticated_principal(principal), _activate_credential_provider(provider_module.ThreadifyCredentialProvider()):
                 repaired, inspected = await asyncio.wait_for(asyncio.gather(
-                    design.specialist("repair", design.AUTHOR, {"assignment": "Produce a reviewable resource"}, validate),
+                    design.specialist("repair", design.AUTHOR, {"assignment": "Produce a reviewable resource"}, validate, check=check),
                     design.specialist("tools", design.AUTHOR, {"assignment": "Inspect the connected registration operation"}, validate,
                                       tools=(inspect_integration_operations,))), 15)
                 assert context.current() is active
                 assert context.session_id == "root-private-context"
-            assert repaired["notes"] == "Repaired JSON"
+            assert repaired["notes"] == "Corrected validation"
+            assert repaired["validation"]["valid"] is (not unresolved)
+            assert repaired["repairAttempts"] == (2 if unresolved else 1)
+            assert len(checks) == (3 if unresolved else 2)
             assert inspected["notes"] == "Verified operation schema"
             assert maximum_in_flight == 2
-            assert {name: len(history) for name, history in calls.items()} == {"process_repair": 2, "process_tools": 2}
+            assert {name: len(history) for name, history in calls.items()} == {"process_repair": 4 if unresolved else 3, "process_tools": 2}
             assert tool_calls == ["process_tools"]
             assert len(private_sessions) == 2
             assert not owner._children

@@ -268,7 +268,8 @@ func (h *Handler) cancel(c *gin.Context) {
 }
 func (h *Handler) validate(c *gin.Context) {
 	var req struct {
-		Revision int `json:"revision"`
+		Revision int       `json:"revision"`
+		Artifact *Artifact `json:"artifact,omitempty"`
 	}
 	if !body(c, &req) {
 		return
@@ -279,6 +280,15 @@ func (h *Handler) validate(c *gin.Context) {
 	}
 	if err != nil {
 		fail(c, err)
+		return
+	}
+	if req.Artifact != nil {
+		v, err := ValidateCandidate(p, *req.Artifact)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, v)
 		return
 	}
 	v, _ := Validate(p)

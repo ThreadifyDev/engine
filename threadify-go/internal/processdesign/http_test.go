@@ -1,19 +1,94 @@
 package processdesign
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	sharedauth "threadify-go/shared/auth"
 )
+
+func TestProcessDocumentCharacterLimitPreservesRejectedDraft(t *testing.T) {
+	for _, count := range []int{9999, 10000, 10001} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			s := newMemoryStore()
+			p := approved(t)
+			require.NoError(t, s.Create(context.Background(), "company", "owner", p))
+			before, err := json.Marshal(p)
+			require.NoError(t, err)
+			var content bytes.Buffer
+			form := multipart.NewWriter(&content)
+			require.NoError(t, form.WriteField("revision", fmt.Sprint(p.Revision)))
+			file, err := form.CreateFormFile("file", "policy.txt")
+			require.NoError(t, err)
+			_, err = file.Write([]byte(strings.Repeat("界", count)))
+			require.NoError(t, err)
+			require.NoError(t, form.Close())
+			req := httptest.NewRequest("POST", "/v1/process-designs/"+p.ID+"/documents", &content)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			w := httptest.NewRecorder()
+			router(&Handler{Store: s}, "company", "owner").ServeHTTP(w, req)
+			after, err := s.Get(context.Background(), "company", "owner", p.ID)
+			require.NoError(t, err)
+			if count <= MaxDocumentCharacters {
+				require.Equal(t, 200, w.Code, w.Body.String())
+				require.Len(t, after.Documents, 1)
+				require.Equal(t, count, utf8.RuneCountInString(after.Documents[0].Text))
+			} else {
+				require.Equal(t, 400, w.Code)
+				require.Contains(t, w.Body.String(), "10,000 characters")
+				require.Contains(t, w.Body.String(), "Split the policy")
+				unchanged, err := json.Marshal(after)
+				require.NoError(t, err)
+				require.JSONEq(t, string(before), string(unchanged))
+			}
+		})
+	}
+}
+
+func TestCandidateValidationUsesApprovedPlanWithoutSavingOrExecuting(t *testing.T) {
+	s := newMemoryStore()
+	p := approved(t)
+	require.NoError(t, s.Create(context.Background(), "company", "owner", p))
+	r := router(&Handler{Store: s}, "company", "owner")
+	validate := func(revision int, a Artifact) *httptest.ResponseRecorder {
+		b, err := json.Marshal(map[string]any{"revision": revision, "artifact": a})
+		require.NoError(t, err)
+		return request(r, "POST", "/v1/process-designs/"+p.ID+"/validate", string(b))
+	}
+	a := jobArtifact(p)
+	a.Source = `import {job} from "@threadify/jobs"; export default job("wrong_name", {run() {throw new Error("must never execute")}});`
+	w := validate(p.Revision, a)
+	require.Equal(t, 200, w.Code)
+	var result Validation
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.False(t, result.Valid)
+	require.Contains(t, result.Artifacts[0].Errors[0], "Source declares")
+	a.Source = strings.Replace(a.Source, "wrong_name", a.Name, 1)
+	w = validate(p.Revision, a)
+	require.Equal(t, 200, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.True(t, result.Valid, w.Body.String())
+	require.Equal(t, 409, validate(p.Revision-1, a).Code)
+	a.Area = "Unapproved area"
+	require.Equal(t, 400, validate(p.Revision, a).Code)
+	after, err := s.Get(context.Background(), "company", "owner", p.ID)
+	require.NoError(t, err)
+	require.Equal(t, p, after)
+	other := router(&Handler{Store: s}, "company", "other")
+	w = request(other, "POST", "/v1/process-designs/"+p.ID+"/validate", fmt.Sprintf(`{"revision":%d}`, p.Revision))
+	require.Equal(t, 404, w.Code)
+}
 
 type memoryStore struct {
 	mu              sync.Mutex

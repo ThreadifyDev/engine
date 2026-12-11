@@ -18,6 +18,9 @@ workspace is `/u/processes`; it uses the existing bottom-right agent conversatio
    Edit or ask the agent for changes. Confirm the exact saved understanding.
 4. Generate resources. Authors work concurrently from fresh contexts containing
    the approved understanding, their assignment, and actual Engine SDK declarations.
+   Each author validates its candidate against the Engine and receives exact
+   errors in the same private session for up to two corrections. Other authors'
+   drafts and the approved plan remain unchanged.
 5. Review, edit, copy, or download each TypeScript file. Validation compiles the
    reviewed source on the Engine and checks sandbox definitions and dependencies.
 6. **Approve and create drafts** saves the reviewed resources in dependency order.
@@ -27,6 +30,8 @@ Understanding confirmation authorizes generation. The separate resource approval
 authorizes creation. Both approvals require a verified human browser session;
 agent tools cannot perform them. Creation saves drafts and does not run jobs,
 activate webhook handlers, or publish rulebooks/profile definitions.
+The workspace and agent conversation display process names. Stable IDs remain in
+routes and tool calls so duplicate names and renaming do not change identity.
 
 ## Runtime and persistence
 
@@ -52,6 +57,15 @@ after a request interruption, use **Continue** to resume saved results. Task
 claims last five minutes and prevent duplicate work from competing invocations.
 Active claims are renewed every minute. Each specialist model call has a
 three-minute deadline, including a separately bounded structured-output repair.
+Candidate validation uses the same compiler and dependency checks as final
+validation, against the complete approved catalog without requiring other authors
+to finish. Candidates are not saved or executed by this read-only check. Revision
+and approval checks prevent corrections against stale or unapproved plans.
+Completed older drafts can be returned through `revise_process_design` to their
+original author identity with saved source and assignment. Since that earlier
+private session has ended, this restores its context in a new session; corrections
+within the new session reuse the same child. After bounded repairs, remaining
+errors and changes requiring a business decision are presented for review.
 The embedded and CLI HTTP servers allow 30 minutes for the coordinator request;
 this is separate from a deployment's resource timeout.
 
@@ -60,11 +74,14 @@ regenerate a completed phase or overwrite reviewed code. Intentional regeneratio
 requires `restart: true`. Cancellation stops child calls and rejects late writes.
 The lightweight progress endpoint omits document bodies and large task results.
 
-The current limits are 10 MiB per upload, 2 MiB extracted text per document, 64
-documents, 1000 final requirements, 64 resource definitions, and 64 MiB total
+The current limits are 10 MiB per upload, 10,000 Unicode code points of extracted
+text per document, 64 documents, 1000 final requirements, 64 resource definitions,
+and 64 MiB total
 stored design state. Oversized work fails explicitly with guidance to split the
 business process; source content is not silently truncated. Individual model
 contexts and output sizes have additional bounds.
+The per-document limit applies to new uploads. Previously saved source documents
+remain intact. A rejected upload does not change the revision or clear approval.
 
 ## Document and integration support
 
@@ -127,10 +144,29 @@ sample-only text introduces no policy requirements and a question answered in a
 different report is removed while retaining both reports' finding IDs. These
 checks do not establish general model quality or external provider behavior.
 
-The live GLM multi-resource run did not pass end to end: seven of eight authors
-saved drafts (11 of 19 author/reviewer tasks completed), but the activation
-rulebook author exceeded the 180-second deadline twice. The coordinator reported
-the repeated failure and preserved completed results. Final live-model validation
-and creation were therefore not reached; the successful four-resource browser
-approval check above used explicit controlled sources. Model latency and reliable
-completion of this larger live scenario remain open evaluation work.
+The initial live GLM run stopped after seven of eight author drafts (11/19 tasks):
+the activation author exceeded its 180-second deadline. Replaying that exact
+assignment identified a single model request returning HTTP 200 after 193 seconds,
+with about 50,000 completion tokens and valid structured output. No tool execution
+or compiler failure preceded the timeout. A diagnostic comparison using
+`reasoning_effort: none` completed the same assignment in 21 seconds with about
+3,800 completion tokens. That setting is test-only; repository model defaults
+remain unchanged, and limiting upload size alone does not resolve model latency.
+
+With the diagnostic setting, the restored run completed all 19 author/reviewer
+tasks. Three malformed-JSON task failures cleared on bounded coordinator retries.
+Final validation found a webhook resource-name mismatch and nonliteral job
+references in the Operations rulebook. After adding author feedback/repair, the
+in-app coordinator automatically returned those two drafts to their authors.
+All eight then passed Engine code/dependency validation at revision 11. The
+approved understanding and approval were identical, six other sources were
+unchanged, and no resources were created, published, or executed. Semantic
+concerns remain separate: the generated process has not passed business scenario
+tests or a live provider integration. The four-resource creation check above
+still uses controlled sources.
+
+In-app upload checks accepted exactly 10,000 characters and rejected a larger
+document with split-policy guidance and no revision change. Agent context showed
+the saved process name. The production-pinned agent suite also checks that
+validation feedback reuses the same private child session, repairs stop after
+two attempts, and unresolved drafts remain available for review.

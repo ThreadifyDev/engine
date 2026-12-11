@@ -104,39 +104,69 @@ func Validate(p *Process) (Validation, []CompiledArtifact) {
 		byName[a.Kind+":"+a.Name] = a
 	}
 	for _, a := range p.Artifacts {
-		result := ArtifactValidation{ID: a.ID, Valid: true, Errors: []string{}}
-		c, err := compile(a)
-		if err != nil {
-			result.Errors = append(result.Errors, err.Error())
-		} else {
-			for _, imp := range c.Imports {
-				if dep, ok := byName["rulebook:"+imp]; !ok {
-					result.Errors = append(result.Errors, "Imported rulebook "+imp+" is not in the reviewed resource plan")
-				} else if !contains(a.DependsOn, dep.ID) {
-					result.Errors = append(result.Errors, "Declare imported rulebook "+imp+" as a dependency")
-				}
-			}
-			if a.Kind == "rulebook" {
-				if len(triggerJobCall.FindAllString(c.JavaScript, -1)) != len(triggerJobLiteral.FindAllString(c.JavaScript, -1)) {
-					result.Errors = append(result.Errors, "Use literal job names so all job dependencies can be validated")
-				}
-				for _, match := range triggerJobLiteral.FindAllStringSubmatch(c.JavaScript, -1) {
-					if dep, ok := byName["job:"+match[1]]; !ok {
-						result.Errors = append(result.Errors, "Triggered job "+match[1]+" is not in the reviewed resource plan")
-					} else if !contains(a.DependsOn, dep.ID) {
-						result.Errors = append(result.Errors, "Declare triggered job "+match[1]+" as a dependency")
-					}
-				}
-			}
-			compiled = append(compiled, c)
+		result, c := validateArtifact(a, byName)
+		if c != nil {
+			compiled = append(compiled, *c)
 		}
-		if len(result.Errors) > 0 {
-			result.Valid = false
-			v.Valid = false
-		}
+		v.Valid = v.Valid && result.Valid
 		v.Artifacts = append(v.Artifacts, result)
 	}
 	return v, compiled
+}
+
+// ValidateCandidate checks one author's proposal against the approved catalog
+// without saving it or requiring parallel authors to finish first.
+func ValidateCandidate(p *Process, a Artifact) (Validation, error) {
+	if !p.approved() {
+		return Validation{}, conflict("Confirm understanding before validating resource files")
+	}
+	byName := map[string]Artifact{}
+	matched := false
+	for _, plan := range p.Understanding.Artifacts {
+		byName[plan.Kind+":"+plan.Name] = Artifact{ArtifactPlan: plan}
+		if plan.ID == a.ID && hash(plan) == hash(a.ArtifactPlan) {
+			matched = true
+		}
+	}
+	if !matched {
+		return Validation{}, invalid("Resource identity or dependencies differ from the approved understanding")
+	}
+	if strings.TrimSpace(a.Source) == "" || len(a.Source) > 200000 {
+		return Validation{}, invalid("Each resource needs source code up to 200 KB")
+	}
+	result, _ := validateArtifact(a, byName)
+	return Validation{Valid: result.Valid, Artifacts: []ArtifactValidation{result}}, nil
+}
+
+func validateArtifact(a Artifact, byName map[string]Artifact) (ArtifactValidation, *CompiledArtifact) {
+	result := ArtifactValidation{ID: a.ID, Valid: true, Errors: []string{}}
+	c, err := compile(a)
+	if err != nil {
+		result.Errors = append(result.Errors, err.Error())
+		result.Valid = false
+		return result, nil
+	}
+	for _, imp := range c.Imports {
+		if dep, ok := byName["rulebook:"+imp]; !ok {
+			result.Errors = append(result.Errors, "Imported rulebook "+imp+" is not in the reviewed resource plan")
+		} else if !contains(a.DependsOn, dep.ID) {
+			result.Errors = append(result.Errors, "Declare imported rulebook "+imp+" as a dependency")
+		}
+	}
+	if a.Kind == "rulebook" {
+		if len(triggerJobCall.FindAllString(c.JavaScript, -1)) != len(triggerJobLiteral.FindAllString(c.JavaScript, -1)) {
+			result.Errors = append(result.Errors, "Use literal job names so all job dependencies can be validated")
+		}
+		for _, match := range triggerJobLiteral.FindAllStringSubmatch(c.JavaScript, -1) {
+			if dep, ok := byName["job:"+match[1]]; !ok {
+				result.Errors = append(result.Errors, "Triggered job "+match[1]+" is not in the reviewed resource plan")
+			} else if !contains(a.DependsOn, dep.ID) {
+				result.Errors = append(result.Errors, "Declare triggered job "+match[1]+" as a dependency")
+			}
+		}
+	}
+	result.Valid = len(result.Errors) == 0
+	return result, &c
 }
 func contains(values []string, needle string) bool {
 	for _, v := range values {

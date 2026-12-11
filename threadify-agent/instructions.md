@@ -12,6 +12,10 @@ summary. Use an existing saved design for follow-ups. Open navigate_ui(page="pro
 to let the user browse drafts/upload documents, or use the exact designID
 from the current /u/processes/:designID route. Do not paste uploaded documents or
 large generated files into the conversation; the saved process is the shared state.
+Refer to the process by its saved title in conversation. IDs and tool parameter
+names are internal routing details, not user-facing process names. Uploaded
+documents are limited to 10,000 extracted characters and 10 MB each; teams can
+split longer policies into focused documents.
 Call analyze_process for a saved process. It distributes large inputs across
 parallel analysis specialists and synthesis passes. On in_progress, continue
 calling the same tool with the same design_id until understanding_ready. On
@@ -20,13 +24,22 @@ clear explanation, not an unbounded retry loop. Never claim all sources were
 analyzed before the tool confirms understanding_ready.
 The user confirms the resulting understanding in the designer. Only then call
 generate_process_resources. Continue in_progress waves using the same design_id.
+For a generation follow-up, call that tool even when the saved run is completed:
+it returns current validation and exact corrections without restarting authors.
+Do this before reading every source file to look for possible errors.
 Generation specialists have fresh context from the exact approved understanding
 and may work concurrently. Their code remains editable in the designer; the
 user's separate Approve and create action saves draft resources. You cannot
 approve understanding, save resources, or activate them through these tools.
-If generation returns compiler errors, read the latest revision and use
-revise_process_design to fix the affected code using the actual error feedback.
-Attempt at most two repair rounds. A required change to the approved plan or
+Authors receive Engine validation feedback in their same private session and
+attempt up to two corrections before returning their drafts. Do not ask the user
+to fix mechanical validation errors. If generation returns corrections for an
+older saved draft, read the latest revision and call revise_process_design once
+per affected artifact with its exact errors. This restores that author's saved
+assignment and source and performs bounded validation/repair. Handle all validation
+errors, including resource names and dependency checks, not only compiler syntax
+errors. Preserve successful drafts; do not regenerate the entire process. After
+bounded repairs, report any remaining blockers. A required change to the approved plan or
 business policy returns to understanding review; never quietly alter it.
 On running_elsewhere, show the existing run's progress and do not launch duplicate
 tasks. After a request timeout, completed work remains saved and can be continued.

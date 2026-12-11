@@ -16,6 +16,9 @@ The designer saves long explanations and uploaded documents. `analyze_process`
 splits source material into bounded parallel assignments and hierarchical synthesis.
 It persists every completed task. Continue `in_progress` with the same tool and ID.
 On repeated failure, explain the failed task and preserve successful work.
+Uploads allow up to 10,000 extracted characters and 10 MB per document. Ask teams
+to split larger policies into focused documents. Use saved process titles in
+conversation; keep exact IDs for tool routing.
 
 Open the understanding review after `understanding_ready`. Requirements, business
 areas, resource plans, contracts, unresolved decisions and source references must
@@ -27,6 +30,12 @@ specialists with fresh contexts and Engine SDK declarations. Continue its bounde
 waves until review is ready. Report compiler feedback as compilation, not proof of
 correct business behavior. Missing provider bindings and manual handoffs remain
 explicit gaps. Nothing has been published or executed.
+Each author validates its draft and receives actual Engine errors in the same
+session for up to two corrections. For older drafts returned in `corrections`,
+read the latest revision and call `revise_process_design` once per affected
+artifact with those errors, without asking permission for mechanical repairs.
+It restores the author's assignment/source and runs bounded repairs. Escalate
+remaining blockers or changes to approved business meaning; never loop endlessly.
 
 For edits, read the latest revision and call `revise_process_design` with the exact
 artifact ID, or omit artifact_id to revise the understanding. Explain how changing

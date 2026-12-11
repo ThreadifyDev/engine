@@ -9,7 +9,7 @@ import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
 import {
-  artifactFilename, openProcessEditor, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
+  artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
   type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
 } from '~/lib/process-design';
 
@@ -61,6 +61,13 @@ export default function ProcessWorkspace() {
   const uploadInput = useRef<HTMLInputElement>(null);
   const permitted = can('agent.use');
   const ready = agent.isEnabled && agent.agentStatus.status === 'ready';
+  const { setContextDetail } = agent;
+  const savedTitle = state?.remote.id === designID ? state.remote.title : undefined;
+  useEffect(() => {
+    const path = `/u/processes/${designID}`;
+    setContextDetail(path, savedTitle);
+    return () => setContextDetail(path);
+  }, [designID, savedTitle, setContextDetail]);
 
   const accept = useCallback((process: ProcessDesign, saved = false) => {
     setState(current => saved ? openProcessEditor(process) : receiveProcess(current, process));
@@ -131,7 +138,7 @@ export default function ProcessWorkspace() {
   const launch = (phase: 'analysis' | 'generation') => {
     if (!ready || agent.isSending || stateRef.current?.dirty) return;
     agent.openAgent();
-    agent.sendMessage(processAgentPrompt(phase, designID));
+    agent.sendMessage(processAgentPrompt(phase, designID), { displayText: processAgentLabel(phase, savedTitle ?? '') });
     setNotice(phase === 'analysis' ? 'The agent is starting or continuing the analysis. Progress will appear below.' : 'The agent is starting or continuing generation from your confirmed understanding.');
     setTab(phase === 'analysis' ? 'understanding' : 'files');
   };
@@ -141,7 +148,7 @@ export default function ProcessWorkspace() {
     if (!current || current.dirty || current.conflict || agent.isSending || !ready) return;
     const approved = await mutate('Confirming understanding', () => processDesignAPI.approve(designID, current.baseRevision));
     if (approved) {
-      agent.openAgent(); agent.sendMessage(processAgentPrompt('generation', designID)); setTab('files');
+      agent.openAgent(); agent.sendMessage(processAgentPrompt('generation', designID), { displayText: processAgentLabel('generation', approved.title) }); setTab('files');
       setNotice('Understanding confirmed. The agent will generate files for your review.');
     }
   };
@@ -230,7 +237,7 @@ export default function ProcessWorkspace() {
         <ProcessField label="Process name"><input className={processInput} disabled={locked} maxLength={200} value={process.title} onChange={e => edit({ title: e.target.value })} /></ProcessField>
         <ProcessField label="Explain the entire process" hint="Changes to this explanation or the documents require a new analysis and confirmation."><textarea className={processInput} disabled={locked} rows={12} maxLength={1_000_000} value={process.description} onChange={e => edit({ description: e.target.value })} /></ProcessField>
         <section aria-labelledby="documents-heading" className="rounded-xl border-2 border-dashed border-stone-300 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="documents-heading" className="text-lg">Process documents</h2><p className="mt-1 text-xs text-stone-500">PDF, DOCX, Markdown, or plain text · up to 10 MB each. You can upload several documents.</p></div><button type="button" className={processButton} disabled={locked || state.dirty || state.conflict} onClick={() => uploadInput.current?.click()}><Upload className="h-4 w-4" />Upload documents</button><input ref={uploadInput} type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt" className="hidden" aria-label="Upload process documents" onChange={upload} /></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="documents-heading" className="text-lg">Process documents</h2><p className="mt-1 text-xs text-stone-500">PDF, DOCX, Markdown, or plain text · up to 10 MB and 10,000 characters of extracted text per document. Split longer policies into smaller documents and upload them separately.</p></div><button type="button" className={processButton} disabled={locked || state.dirty || state.conflict} onClick={() => uploadInput.current?.click()}><Upload className="h-4 w-4" />Upload documents</button><input ref={uploadInput} type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt" className="hidden" aria-label="Upload process documents" onChange={upload} /></div>
           {state.dirty && <p className="mt-2 text-xs text-amber-700">Save your edits before adding or removing documents.</p>}
           {!process.documents.length && <p className="mt-5 text-sm text-stone-500">Use your existing procedures, onboarding guides, or operating manuals. An explanation alone also works.</p>}
           <ul className="mt-4 space-y-3">{process.documents.map(document => <li key={document.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">

@@ -38,6 +38,7 @@ class MemoryClient:
         self.lose_completion_response = False
         self.lose_validation_response = False
         self.edits = []
+        self.candidate_checks = []
         self.id = self.process["id"]
 
     async def get(self):
@@ -137,6 +138,12 @@ class MemoryClient:
 
     async def references(self):
         return {kind: "actual SDK " + kind for kind in ("rulebook", "job", "profile", "webhook")}
+
+    async def validate_candidate(self, revision, artifact):
+        if revision != self.process["revision"]:
+            raise ProcessConflict("Stale revision")
+        self.candidate_checks.append(copy.deepcopy(artifact))
+        return {"valid": True, "artifacts": [{"id": artifact["id"], "valid": True, "errors": []}]}
 
     async def validate(self, revision):
         assert revision == self.process["revision"]
@@ -240,7 +247,7 @@ def test_synthesis_receives_complete_source_inventory(monkeypatch):
             {"id": "operations", "name": "Operations.md", "text": "Verify suppliers."},
             {"id": "finance", "name": "Finance.md", "text": "Require human finance approval."},
         ]
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             if role == "understanding":
                 assert payload["sourceInventory"] == [
                     {"id": "description", "name": "User explanation"},
@@ -264,7 +271,7 @@ def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monk
         client.process["rejectedSpeculation"] = "Activate everyone without verification"
         entered = []
         all_entered = asyncio.Event()
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             if role.startswith("artifact_"):
                 entered.append(role)
                 assert "rejectedSpeculation" not in json.dumps(payload)
@@ -274,7 +281,9 @@ def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monk
                     all_entered.set()
                 # A sequential implementation deadlocks here and fails the test.
                 await asyncio.wait_for(all_entered.wait(), 1)
-                return validate({"source": "export default {}", "notes": "Draft only"})
+                result = validate({"source": "export default {}", "notes": "Draft only"})
+                assert check is not None
+                return {**result, "validation": await check(result), "repairAttempts": 0}
             assert set(entered) == {design.artifact_task_id(id) for id in ("policy", "verify", "supplier")}
             return validate({"review": "Provider binding must be configured."})
         monkeypatch.setattr(design, "specialist", fake)
@@ -288,6 +297,7 @@ def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monk
         assert third["status"] == "resources_ready_for_review"
         assert client.started == 1
         assert len(entered) == 3
+        assert {a["id"] for a in client.candidate_checks} == {"policy", "verify", "supplier"}
         assert len(client.process["artifacts"]) == 3
         assert client.process["receipts"] == []
     asyncio.run(scenario())
@@ -298,7 +308,7 @@ def test_source_analysis_continues_from_completed_tasks(monkeypatch):
         client = MemoryClient()
         calls = []
         leaf = next(w for w in design.analysis_work(client.process) if w.role == "analysis")
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             calls.append(role)
             if role == "understanding":
                 value = understanding()
@@ -432,7 +442,7 @@ def test_lost_finalization_response_resumes_saved_result_without_repeating_speci
         setattr(client, f"lose_{lost_response}_response", True)
         calls = []
 
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             calls.append(role)
             if phase == "analysis":
                 return _analysis_response(role, payload, validate)
@@ -470,7 +480,7 @@ def test_completed_analysis_requires_explicit_restart_and_source_changes_start_f
     async def scenario():
         client = MemoryClient()
 
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             return _analysis_response(role, payload, validate)
 
         monkeypatch.setattr(design, "specialist", fake)
@@ -684,7 +694,7 @@ def test_analysis_completion_returns_summary_without_original_requirement_text(m
         client = MemoryClient()
         original = "PRIVATE_POLICY " + "x" * 950
 
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             return _analysis_response(role, payload, validate, requirement=original)
 
         monkeypatch.setattr(design, "specialist", fake)
@@ -709,7 +719,7 @@ def test_understanding_revision_persists_correction_as_source_for_fresh_analysis
         implementation = _implementation(revision_tool)
         monkeypatch.setitem(implementation.__globals__, "ProcessClient", lambda _id: client)
 
-        async def revise(role, instruction, payload, validate, tools=()):
+        async def revise(role, instruction, payload, validate, tools=(), check=None):
             assert payload["userCorrections"] == correction
             value = understanding()
             value["requirements"][0]["text"] = correction
@@ -728,7 +738,7 @@ def test_understanding_revision_persists_correction_as_source_for_fresh_analysis
         before_reanalysis = copy.deepcopy(client.process["understanding"])
         seen_sources = []
 
-        async def analyze(role, instruction, payload, validate, tools=()):
+        async def analyze(role, instruction, payload, validate, tools=(), check=None):
             if role != "understanding":
                 seen_sources.extend(payload["passages"])
                 assert correction in "".join(p["text"] for p in payload["passages"])
@@ -826,7 +836,7 @@ def test_manual_requirements_become_exact_durable_sources_before_analysis_and_re
         client.process.update(understanding=value, approval={"hash": "old-approval"})
         calls = []
 
-        async def fake(role, instruction, payload, validate, tools=()):
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
             calls.append(role)
             if role == "understanding":
                 return _analysis_response(role, payload, validate)
@@ -881,7 +891,7 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
         new_source = old_source + "\n// Registration verification is required before activation."
         specialist_calls, validated_revisions = [], []
 
-        async def revise(role, instruction, payload, validate, tools=()):
+        async def revise(role, instruction, payload, validate, tools=(), check=None):
             specialist_calls.append(role)
             serialized = design.encoded(payload)
             assert len(serialized) < design.MAX_CONTEXT
@@ -895,7 +905,10 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
             assert payload["assignment"]["source"] == old_source
             assert payload["requestedChanges"] == instructions
             assert payload["sdk"] == "actual SDK job"
-            return validate({"source": new_source, "notes": "Clarified the required check."})
+            result = validate({"source": new_source, "notes": "Clarified the required check."})
+            assert check is not None
+            assert (await check(result))["valid"]
+            return result
 
         original_validate = client.validate
 
@@ -909,7 +922,7 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
         assert result["status"] == "revised"
         assert result["revision"] == 43
         assert result["validation"]["valid"] is True
-        assert specialist_calls == ["revision"]
+        assert specialist_calls == [design.artifact_task_id("verify")]
         assert validated_revisions == [43]
         assert len(client.edits) == 1 and client.edits[0][0] == 42
         assert set(client.edits[0][1]) == {"artifacts"}
@@ -918,4 +931,28 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
         assert client.process["artifacts"][2] == before["artifacts"][2]
         assert client.process["understanding"] == before["understanding"]
         assert client.process["approval"] == before["approval"]
+    asyncio.run(scenario())
+
+
+def test_completed_legacy_drafts_route_feedback_to_authors_but_exhausted_repairs_stop():
+    async def scenario():
+        client = MemoryClient()
+        client.process["run"] = {"tasks": []}
+        async def invalid(revision):
+            return {"valid": False, "artifacts": [{"id": "policy", "valid": False,
+                     "errors": ["Use literal job names"]}]}
+        client.validate = invalid
+        first = await design.resources_ready(client, client.process)
+        assert first["corrections"] == [{"artifact_id": "policy", "errors": ["Use literal job names"]}]
+        client.process["run"]["tasks"] = [{"id": design.artifact_task_id("policy"), "result": {
+            "source": "saved draft", "repairAttempts": design.MAX_CODE_REPAIRS,
+            "validation": await invalid(1)}}]
+        client.process["artifacts"] = [{"id": "policy", "source": "saved draft"}]
+        exhausted = await design.resources_ready(client, client.process)
+        assert exhausted["corrections"] == []
+        assert exhausted["validation"]["valid"] is False
+        assert "remaining validation errors" in exhausted["next"]
+        client.process["artifacts"][0]["source"] = "a later user edit with a new error"
+        edited = await design.resources_ready(client, client.process)
+        assert edited["corrections"] == first["corrections"]
     asyncio.run(scenario())

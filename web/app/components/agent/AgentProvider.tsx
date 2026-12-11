@@ -35,7 +35,14 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef<string | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const context = useMemo(() => getAgentContext(location.pathname, location.search), [location.pathname, location.search]);
+  const [pageDetail, setPageDetail] = useState<{ path: string; detail?: string }>();
+  const setContextDetail = useCallback((path: string, detail?: string) => {
+    setPageDetail(previous => detail ? { path, detail } : previous?.path === path ? undefined : previous);
+  }, []);
+  const context = useMemo(() => {
+    const route = getAgentContext(location.pathname, location.search);
+    return pageDetail?.path === location.pathname ? { ...route, detail: pageDetail.detail } : route;
+  }, [location.pathname, location.search, pageDetail]);
   const current = useRef({ context, includeContext, enabled });
   current.current = { context, includeContext, enabled };
   const visible = enabled && isSupported && isOpen;
@@ -125,14 +132,15 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     if (!isSupported) setIsOpen(false);
   }, [isSupported]);
 
-  const sendMessage = async (text: string) => {
+  const sendMessage = async (text: string, options?: { displayText?: string }) => {
     const request = text.trim().slice(0, 4000);
+    const displayText = options?.displayText?.trim().slice(0, 4000) || request;
     if (!request || runRef.current || !isReady || !isSupported) return;
     const controller = new AbortController();
     runRef.current = controller;
     setIsSending(true);
     setError('');
-    const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: request, context: includeContext ? context : undefined };
+    const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: displayText, context: includeContext ? context : undefined };
     const reply: AgentMessage = { role: 'assistant', text: '', id: crypto.randomUUID(), tools: [] };
     setMessages(previous => [...previous, user, reply]);
     setComposer('');
@@ -153,7 +161,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       if (event.type === 'error') throw new Error(typeof event.error === 'string' ? event.error : 'The agent could not complete this response.');
     };
     try {
-      const session = sessionRef.current ?? (await harnest.createSession(request.slice(0, 70), controller.signal)).id;
+      const session = sessionRef.current ?? (await harnest.createSession(displayText.slice(0, 70), controller.signal)).id;
       controller.signal.throwIfAborted();
       sessionRef.current = session;
       const input = agentInput(request, includeContext ? context : undefined);
@@ -204,7 +212,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const newConversation = () => { stop(); setMessages([]); setComposer(''); setError(''); };
 
   return (
-    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
+    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, setContextDetail, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

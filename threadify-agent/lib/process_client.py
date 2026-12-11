@@ -106,3 +106,6 @@ class ProcessClient:
 
     async def validate(self, revision: int):
         return await self._request("POST", self.path + "/validate", {"revision": revision})
+
+    async def validate_candidate(self, revision: int, artifact: dict):
+        return await self._request("POST", self.path + "/validate", {"revision": revision, "artifact": artifact})

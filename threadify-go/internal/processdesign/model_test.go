@@ -25,6 +25,28 @@ func jobArtifact(p *Process) Artifact {
 	return Artifact{ArtifactPlan: p.Understanding.Artifacts[0], Source: `import {job} from "@threadify/jobs"; export default job("verify_supplier", {run(ctx) {}});`}
 }
 
+func TestCandidateChecksDependenciesBeforeOtherAuthorsFinish(t *testing.T) {
+	p := approved(t)
+	u := understanding()
+	plan := ArtifactPlan{ID: "policy", Kind: "rulebook", Name: "supplier_policy", Area: "Operations", Purpose: "Verify", RequirementIDs: []string{"verify"}, DependsOn: []string{"verification"}}
+	u.Artifacts = append(u.Artifacts, plan)
+	require.NoError(t, p.Edit(Edit{Revision: p.Revision, Understanding: u}))
+	require.NoError(t, p.Approve(p.Revision))
+	a := Artifact{ArtifactPlan: plan, Source: `import {rulebook,buildRule} from "@threadify/rules"; export default rulebook("supplier_policy",[buildRule("verify",{on:"started",check(ctx){ctx.triggerJob("verify_supplier")}})]);`}
+	v, err := ValidateCandidate(p, a)
+	require.NoError(t, err)
+	require.True(t, v.Valid, v)
+	require.Empty(t, p.Artifacts, "candidate checking must not save a resource")
+	a.Source = strings.Replace(a.Source, `ctx.triggerJob("verify_supplier")`, `const target = "verify_supplier"; ctx.triggerJob(target)`, 1)
+	v, err = ValidateCandidate(p, a)
+	require.NoError(t, err)
+	require.False(t, v.Valid)
+	require.Contains(t, v.Artifacts[0].Errors, "Use literal job names so all job dependencies can be validated")
+	p.Approval = nil
+	_, err = ValidateCandidate(p, a)
+	require.ErrorContains(t, err, "Confirm understanding")
+}
+
 func TestUnderstandingApprovalGatesGenerationAndChangesInvalidate(t *testing.T) {
 	p, err := New("Suppliers", "A process")
 	require.NoError(t, err)

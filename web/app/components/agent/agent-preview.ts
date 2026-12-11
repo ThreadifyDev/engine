@@ -31,7 +31,7 @@ export function getAgentContext(pathname: string, search: string): AgentContext 
     }));
     const title = typeof page.title === 'function' ? page.title(params) : page.title;
     const tab = new URLSearchParams(search).get('tab');
-    const detail = match.params.designID ? `Process ${match.params.designID}` : match.params.id
+    const detail = match.params.designID ? undefined : match.params.id
       ? `${match.params.id}${match.params.version ? ` · v${match.params.version}` : ''}`
       : pathname === '/u/settings' && tab ? ({ engine: 'Engine', team: 'Team', 'api-keys': 'API keys', 'service-accounts': 'Service accounts', company: 'Company', billing: 'Plan & AI credits' }[tab] ?? 'Settings tab')
       : pathname === '/u/connectors' && tab ? ({ opentelemetry: 'OpenTelemetry', browser: 'Browser', providers: 'Providers', webhooks: 'Webhooks' }[tab] ?? 'Connectors tab') : undefined;

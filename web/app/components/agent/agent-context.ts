@@ -14,12 +14,13 @@ type AgentState = {
   openAgent: () => void;
   closeAgent: () => void;
   context: AgentContext;
+  setContextDetail: (path: string, detail?: string) => void;
   includeContext: boolean;
   setIncludeContext: (include: boolean) => void;
   messages: AgentMessage[];
   composer: string;
   setComposer: (value: string) => void;
-  sendMessage: (text: string) => void;
+  sendMessage: (text: string, options?: { displayText?: string }) => void;
   newConversation: () => void;
   isSending: boolean;
   error: string;

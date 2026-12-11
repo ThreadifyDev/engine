@@ -7,7 +7,7 @@ const output = await build({
   stdin: { contents: "export * from './app/lib/process-design';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
-const { processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, userRequirement } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+const { processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, processAgentLabel, userRequirement } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 
 const design = () => ({
   id: 'process-1', title: 'Supplier onboarding', description: 'Verify before activation', revision: 3,
@@ -121,4 +121,15 @@ test('generation requests reference saved designs and reserve creation approval 
   assert.match(prompt, /concurrently/);
   assert.match(prompt, /approve resource creation separately/);
   assert.equal(artifactFilename({ name: '../../unsafe/name', kind: 'job' }), '.._.._unsafe_name.job.ts');
+});
+
+ test('process action labels use names while internal prompts keep stable identifiers', () => {
+  const name = 'Supplier onboarding';
+  const id = '11111111-1111-4111-8111-111111111111';
+  for (const phase of ['analysis', 'generation']) {
+    assert.ok(processAgentLabel(phase, name).includes(name));
+    assert.ok(!processAgentLabel(phase, name).includes(id));
+    assert.ok(!processAgentLabel(phase, name).includes('design_id'));
+    assert.ok(processAgentPrompt(phase, id).includes(id));
+  }
 });
