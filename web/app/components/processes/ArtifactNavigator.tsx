@@ -10,7 +10,7 @@ export default function ArtifactNavigator({ artifacts, selectedId, onSelect }: {
       <h2 className="font-sans text-xs font-bold text-stone-600">Resources</h2>
       <span className="text-xs text-stone-500">{artifacts.length} drafts</span>
     </div>
-    <ol className="flex gap-1.5 overflow-x-auto overscroll-x-contain p-1 pb-2 lg:flex-col lg:overflow-visible lg:pb-1">
+    <ol className="scrollbar-hide flex gap-1.5 overflow-x-auto overscroll-x-contain p-1 lg:flex-col lg:overflow-visible">
       {artifacts.map((item, index) => {
         const selected = selectedId === item.id;
         return <li key={item.id} className="shrink-0 lg:min-w-0">
