@@ -1,0 +1,2 @@
+# Keep frozen dependency fingerprints and lock headers stable on Windows.
+* text=auto eol=lf
