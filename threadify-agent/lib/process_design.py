@@ -108,7 +108,13 @@ understanding, preserve existing IDs and covers is not needed.
 
 AUTHOR = COMMON + """
 Implement exactly the assigned approved artifact plan in TypeScript, using the
-supplied Engine SDK declaration. Return {"source": string, "notes": string}.
+supplied Engine SDK declaration. Return {"source": string, "summary": string, "notes": string}.
+Summary is a public implementation summary, at most 600 characters: explain what
+this draft actually implements in 1–3 short sentences using business language.
+Use readable resource names, not internal artifact/requirement IDs or tool names.
+Mention material unfinished work or required setup; do not imply it ran or passed
+business tests. Notes are optional public implementation details for an expandable
+panel, not private thoughts. Keep code mechanics and detailed references there.
 Use a default export of rulebook(...), job(...), profile(...), or webhook(...)
 as appropriate to the actual SDK. The exported resource name must match the
 approved name. Imports must use the SDK for this artifact kind. Follow approved
@@ -127,7 +133,9 @@ REVIEWER = COMMON + """
 Review the implementation reports against the approved process understanding.
 Check policy coverage, names, handoffs, identity refs, integration assumptions,
 failures, and human tasks. Return {"review": string} as concise Markdown with
-specific artifact/requirement IDs. Separate confirmed compiler findings from
+readable resource names and short quotes of the relevant requirements. Keep
+internal artifact/requirement IDs out of the report unless needed to distinguish
+otherwise identical references. Separate confirmed compiler findings from
 semantic concerns and untested behavior. Compilation does not prove business
 correctness. Never invent a successful test or approve resource creation.
 """
@@ -154,6 +162,12 @@ def source_text(value: Any) -> str:
     if len(value.encode("utf-8")) > 200_000:
         raise ProcessError("Artifact source exceeds 200000 UTF-8 bytes. Split it into smaller resources.")
     return value
+
+
+def artifact_output(value: dict) -> dict:
+    return {"source": source_text(value.get("source")),
+            "summary": text(value.get("summary"), "implementation summary", 600),
+            "notes": text(value.get("notes", ""), "notes", 12000, empty=True)}
 
 
 def object_reply(raw: str) -> dict:
@@ -384,7 +398,7 @@ async def specialist(role: str, instruction: str, payload: dict,
                 return result
             code_repairs += 1
             prompt = encoded({"assignment": payload, "previousDraft": result,
-                              "correction": "Fix these Engine validation errors and return complete source/notes JSON. Preserve the approved plan and business policy. If a fix requires changing policy, explain that blocker in notes.",
+                              "correction": "Fix these Engine validation errors and return complete source/summary/notes JSON. Preserve the approved plan and business policy. If a fix requires changing policy, explain that blocker in the summary and notes.",
                               "validationErrors": feedback})
             if len(prompt) > MAX_CONTEXT:
                 # Retain the reviewable draft instead of dropping work or
@@ -624,6 +638,8 @@ async def resources_ready(client: ProcessClient, process: dict) -> dict:
             corrections.append({"artifact_id": artifact["id"], "errors": artifact.get("errors", [])})
     return {"status": "resources_ready_for_review", "design_id": process["id"],
             "revision": process["revision"], "validation": validation, "review": process.get("review", ""),
+            "resources": [{"name": a["name"], "kind": a["kind"], "summary": a.get("summary", "")}
+                          for a in process.get("artifacts", [])],
             "corrections": corrections,
             "next": ("Automatically call revise_process_design once for each correction's artifact_id, passing its exact errors. Read the latest revision before each call. That tool returns the draft to its author and bounds repair attempts; do not ask the user to fix mechanical errors or loop on unresolved errors. " if corrections else "") +
                     "Open the process designer for code review. Report any remaining validation errors and blockers after the bounded repairs. Resources have not been created or published. Only the user's approval in the designer saves them."}
@@ -689,8 +705,7 @@ async def generate(client: ProcessClient, restart: bool = False) -> dict:
         if not isinstance(sdk, str) or not sdk.strip():
             raise ProcessError("The Engine did not provide the required SDK declaration.")
         def validate(value):
-            return {**plan, "source": source_text(value.get("source")),
-                    "notes": text(value.get("notes", ""), "notes", 12000, empty=True)}
+            return {**plan, **artifact_output(value)}
 
         async def check(value):
             return await client.validate_candidate(process["revision"], value)

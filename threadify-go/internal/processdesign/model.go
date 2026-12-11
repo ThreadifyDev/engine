@@ -60,8 +60,9 @@ type Understanding struct {
 }
 type Artifact struct {
 	ArtifactPlan
-	Source string `json:"source"`
-	Notes  string `json:"notes,omitempty"`
+	Source  string `json:"source"`
+	Summary string `json:"summary,omitempty"`
+	Notes   string `json:"notes,omitempty"`
 }
 type Document struct {
 	ID string `json:"id"`
@@ -587,6 +588,9 @@ func (p *Process) validateArtifacts(artifacts []Artifact) error {
 			return invalid("Resource identity or dependencies differ from the approved understanding")
 		}
 		seen[a.ID] = true
+		if utf8.RuneCountInString(a.Summary) > 600 {
+			return invalid("Implementation summaries must be at most 600 characters")
+		}
 		if strings.TrimSpace(a.Source) == "" || len(a.Source) > 200000 {
 			return invalid("Each resource needs source code up to 200 KB")
 		}

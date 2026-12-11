@@ -85,10 +85,10 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                             part = types.Part(text="This is not a JSON object.")
                         elif attempt == 2:
                             assert any("correction" in text and "valid JSON" in text for text in texts)
-                            part = types.Part(text='{"source":"export default {};","notes":"Repaired JSON"}')
+                            part = types.Part(text='{"source":"export default {};","summary":"Defines the supplier draft.","notes":"Repaired JSON"}')
                         else:
                             assert any("validationErrors" in text and "Source declares" in text and "previousDraft" in text for text in texts)
-                            part = types.Part(text='{"source":"export default {}; // corrected name","notes":"Corrected validation"}')
+                            part = types.Part(text='{"source":"export default {}; // corrected name","summary":"Defines the supplier draft with its approved name.","notes":"Corrected validation"}')
                     elif attempt == 1:
                         part = types.Part(function_call=types.FunctionCall(name="inspect_integration_operations", args={}, id="read_operations"))
                     else:
@@ -96,7 +96,7 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                                      for part in content.parts or [] if part.function_response]
                         assert responses and responses[-1].name == "inspect_integration_operations"
                         assert "verify_registration" in json.dumps(responses[-1].response)
-                        part = types.Part(text='{"source":"export default {};","notes":"Verified operation schema"}')
+                        part = types.Part(text='{"source":"export default {};","summary":"Defines a supplier check with the verified operation schema.","notes":"Verified operation schema"}')
                     response = LlmResponse(content=types.Content(role="model", parts=[part]))
                 finally:
                     in_flight -= 1
@@ -105,8 +105,7 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
         monkeypatch.setattr(design, "configured_model", lambda: ControlledModel(model="controlled-process-test"))
 
         def validate(value):
-            return {"source": design.source_text(value.get("source")),
-                    "notes": design.text(value.get("notes"), "notes", 12000)}
+            return design.artifact_output(value)
 
         checks = []
         async def check(value):

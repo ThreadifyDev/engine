@@ -1,7 +1,7 @@
 from typing import Any
 from harnest.agent import tool
 from harnest.lib.process_client import ProcessClient, ProcessError
-from harnest.lib.process_design import AUTHOR, UNDERSTANDING, artifact_context, artifact_task_id, specialist, validate_understanding, text, source_text
+from harnest.lib.process_design import AUTHOR, UNDERSTANDING, artifact_context, artifact_task_id, artifact_output, specialist, validate_understanding, text
 
 
 @tool
@@ -10,7 +10,7 @@ async def revise_process_design(design_id: str, expected_revision: int, instruct
     """Revise an understanding or one resource draft while preserving concurrent user edits.
 
     Understanding changes clear approval and need user confirmation again. Resource
-    changes preserve the approved plan and affect source/notes only. No save/publish.
+    changes preserve the approved plan and affect source/summary/notes only. No save/publish.
 
     Args:
         design_id: Exact saved process UUID.
@@ -39,9 +39,8 @@ async def revise_process_design(design_id: str, expected_revision: int, instruct
             result = await specialist(artifact_task_id(artifact_id), AUTHOR,
                                      {"approvedUnderstanding": artifact_context(process["understanding"], artifact), "assignment": artifact,
                                       "requestedChanges": instructions, "sdk": refs.get(artifact["kind"])},
-                                     lambda value: {"source": source_text(value.get("source")),
-                                                    "notes": text(value.get("notes", ""), "notes", 12000, empty=True)}, check=check)
-            artifacts = [{**a, "source": result["source"], "notes": result["notes"]} if a["id"] == artifact_id else a for a in process["artifacts"]]
+                                     artifact_output, check=check)
+            artifacts = [{**a, **{key: result[key] for key in ("source", "summary", "notes")}} if a["id"] == artifact_id else a for a in process["artifacts"]]
             updated = await client.edit(expected_revision, artifacts=artifacts)
         else:
             result = await specialist("understanding_revision", UNDERSTANDING,
@@ -56,6 +55,7 @@ async def revise_process_design(design_id: str, expected_revision: int, instruct
             updated = await client.edit(expected_revision, description=description, understanding=result)
         validation = await client.validate(updated["revision"]) if artifact_id else None
         return {"status": "revised", "design_id": design_id, "revision": updated["revision"], "validation": validation,
+                "summary": result.get("summary", ""),
                 "repairAttempts": result.get("repairAttempts", 0),
                 "next": "Review the changed understanding/code in the process designer. Any remaining validation errors need review after bounded author repairs; do not repeat repairs indefinitely. No resources were saved or activated."}
     except ProcessError as error:

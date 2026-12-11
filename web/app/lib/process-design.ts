@@ -12,7 +12,7 @@ export type ProcessUnderstanding = {
   requirements: ProcessRequirement[];
   artifacts: ArtifactPlan[]; questions: string[]; gaps: string[];
 };
-export type ProcessArtifact = ArtifactPlan & { source: string; notes?: string };
+export type ProcessArtifact = ArtifactPlan & { source: string; summary?: string; notes?: string };
 export type ProcessDocument = {
   id: string; name: string; mediaType: string; size: number; text: string;
   sections: { label: string; text: string }[]; warnings: string[];

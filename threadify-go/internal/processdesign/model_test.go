@@ -123,6 +123,30 @@ func TestArtifactIdentityCannotDriftFromApprovedPlan(t *testing.T) {
 	require.ErrorContains(t, p.Edit(Edit{Revision: p.Revision, Artifacts: &[]Artifact{a}}), "already been created")
 }
 
+func TestArtifactSummaryPersistsWithoutChangingApproval(t *testing.T) {
+	p := approved(t)
+	approval := *p.Approval
+	a := jobArtifact(p)
+	a.Summary = "Verifies supplier registration before activation. Provider setup remains required."
+	a.Notes = "Detailed SDK references remain separate from the public summary."
+	require.NoError(t, p.Edit(Edit{Revision: p.Revision, Artifacts: &[]Artifact{a}}))
+	data, err := encode(p)
+	require.NoError(t, err)
+	var saved Process
+	require.NoError(t, json.Unmarshal(data, &saved))
+	require.Equal(t, a, saved.Artifacts[0])
+	require.Equal(t, approval, *saved.Approval)
+	a.Summary = strings.Repeat("界", 600)
+	_, err = ValidateCandidate(p, a)
+	require.NoError(t, err)
+	a.Summary += "界"
+	_, err = ValidateCandidate(p, a)
+	require.ErrorContains(t, err, "600 characters")
+	require.ErrorContains(t, p.Edit(Edit{Revision: p.Revision, Artifacts: &[]Artifact{a}}), "600 characters")
+	require.Equal(t, saved.Artifacts, p.Artifacts)
+	require.Equal(t, saved.Revision, p.Revision)
+}
+
 func TestDependencyCyclesAndUnknownRequirementsAreRejected(t *testing.T) {
 	u := understanding()
 	u.Artifacts[0].DependsOn = []string{"verification"}

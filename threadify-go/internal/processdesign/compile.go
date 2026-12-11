@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/evanw/esbuild/pkg/api"
 	"github.com/threadify/engine/pkg/job"
@@ -130,6 +131,9 @@ func ValidateCandidate(p *Process, a Artifact) (Validation, error) {
 	}
 	if !matched {
 		return Validation{}, invalid("Resource identity or dependencies differ from the approved understanding")
+	}
+	if utf8.RuneCountInString(a.Summary) > 600 {
+		return Validation{}, invalid("Implementation summaries must be at most 600 characters")
 	}
 	if strings.TrimSpace(a.Source) == "" || len(a.Source) > 200000 {
 		return Validation{}, invalid("Each resource needs source code up to 200 KB")

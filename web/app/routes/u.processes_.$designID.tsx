@@ -8,6 +8,7 @@ import RulebookEditor from '~/components/RulebookEditor';
 import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
+import ArtifactDetails from '~/components/processes/ArtifactDetails';
 import {
   artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
   type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
@@ -253,7 +254,7 @@ export default function ProcessWorkspace() {
         <div><h2 className="text-2xl">Here is our understanding</h2><p className="mt-2 text-sm leading-6 text-stone-500">Check the business meaning and proposed resource boundaries. Your confirmation becomes the shared context used by every specialist.</p></div>
         {process.understanding ? <>
           {remote.approval && <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 className="h-4 w-4" />Understanding confirmed. Editing it requires a new confirmation.</p>}
-          <UnderstandingEditor value={process.understanding} onChange={understanding => edit({ understanding })} disabled={locked} />
+          <UnderstandingEditor value={process.understanding} documents={process.documents} onChange={understanding => edit({ understanding })} disabled={locked} />
           <div className="flex flex-wrap items-center gap-3 border-t border-stone-200 pt-5">
             <button type="button" className={`${processButton} bg-pitch px-4 py-3 text-sm`} disabled={!actionReady || locked || running || process.understanding.questions.length > 0} onClick={remote.approval ? () => launch('generation') : approve}><Check className="h-4 w-4" />{remote.approval ? 'Generate from confirmed understanding' : 'This is correct — generate drafts'}</button>
             {process.understanding.questions.length > 0 && <p className="text-xs text-amber-700">Resolve the open questions before confirming.</p>}
@@ -270,12 +271,12 @@ export default function ProcessWorkspace() {
               <div className="space-y-3 border-b border-stone-200 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="break-all font-mono text-sm font-bold">{artifactFilename(artifact)}</h2><div className="flex gap-2">
                 <button type="button" className={processButton} onClick={async () => { try { await navigator.clipboard.writeText(artifact.source); setCopied(artifact.id); } catch { setError('Could not copy. Select the code and copy it manually.'); } }}><Copy className="h-3.5 w-3.5" />{copied === artifact.id ? 'Copied' : 'Copy'}</button>
                 <button type="button" className={processButton} onClick={() => download(artifactFilename(artifact), artifact.source)}><Download className="h-3.5 w-3.5" />Download</button>
-              </div></div><p className="text-sm leading-6 text-stone-600">{artifact.purpose}</p><p className="text-xs text-stone-500">Requirements: {artifact.requirementIds.join(', ') || 'None linked'}{artifact.dependsOn.length ? ` · Depends on: ${artifact.dependsOn.join(', ')}` : ''}</p>{artifact.notes && <p className="text-xs leading-5 text-stone-500">{artifact.notes}</p>}</div>
-              <RulebookEditor key={artifact.id} appearance="soft" ariaLabel={`${artifact.kind} source for ${artifact.name}`} value={artifact.source} readOnly={locked} onChange={source => edit({ artifacts: process.artifacts.map(item => item.id === artifact.id ? { ...item, source } : item) })} height="480px" />
+              </div></div><ArtifactDetails key={artifact.id} artifact={artifact} understanding={process.understanding} /></div>
+              <RulebookEditor key={artifact.id} appearance="soft" ariaLabel={`${artifact.kind} source for ${artifact.name}`} value={artifact.source} readOnly={locked} onChange={source => edit({ artifacts: process.artifacts.map(item => item.id === artifact.id ? { ...item, source, summary: '' } : item) })} height="480px" />
               {checked?.artifacts.find(item => item.id === artifact.id)?.errors.map((message, i) => <p key={i} className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-800">{message}</p>)}
             </div>}
           </div>
-          {process.review && <details className="rounded-xl border-2 border-ink bg-white p-4" open><summary className="cursor-pointer text-sm font-bold">Process review findings</summary><div className="mt-3 text-sm leading-6 text-stone-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5"><ReactMarkdown components={{ img: () => null }}>{process.review}</ReactMarkdown></div></details>}
+          {process.review && <details className="rounded-xl border-2 border-ink bg-white p-4"><summary className="cursor-pointer text-sm font-bold">Process review findings</summary><div className="mt-3 text-sm leading-6 text-stone-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5"><ReactMarkdown components={{ img: () => null }}>{process.review}</ReactMarkdown></div></details>}
           <section className="rounded-xl border-2 border-ink bg-white p-5">
             <h2 className="text-xl">Review and create drafts</h2><p className="mt-2 text-sm leading-6 text-stone-500">Approve these exact saved files to create {process.artifacts.length} resources. They will be saved as drafts; this does not activate the process or run jobs.</p>
             {state.dirty && <p className="mt-2 text-xs text-amber-700">Save code changes before validating or approving.</p>}

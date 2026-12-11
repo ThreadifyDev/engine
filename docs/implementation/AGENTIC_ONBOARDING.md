@@ -32,6 +32,13 @@ agent tools cannot perform them. Creation saves drafts and does not run jobs,
 activate webhook handlers, or publish rulebooks/profile definitions.
 The workspace and agent conversation display process names. Stable IDs remain in
 routes and tool calls so duplicate names and renaming do not change identity.
+New resource drafts include a public implementation summary of up to 600 characters.
+Detailed implementation notes, linked requirements, and review findings are
+collapsed by default and can be expanded. These are authored explanations of the
+result, not private reasoning. Requirements show their text and dependencies show
+resource names; the understanding editor uses readable selections while retaining
+stable identifiers in saved data. Older drafts without summaries show their saved
+purpose. Manual source edits clear the generated summary to avoid stale claims.
 
 ## Runtime and persistence
 

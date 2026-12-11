@@ -281,7 +281,7 @@ def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monk
                     all_entered.set()
                 # A sequential implementation deadlocks here and fails the test.
                 await asyncio.wait_for(all_entered.wait(), 1)
-                result = validate({"source": "export default {}", "notes": "Draft only"})
+                result = validate({"source": "export default {}", "summary": "Checks supplier registration before activation. Provider setup remains required.", "notes": "Draft only"})
                 assert check is not None
                 return {**result, "validation": await check(result), "repairAttempts": 0}
             assert set(entered) == {design.artifact_task_id(id) for id in ("policy", "verify", "supplier")}
@@ -446,7 +446,7 @@ def test_lost_finalization_response_resumes_saved_result_without_repeating_speci
             calls.append(role)
             if phase == "analysis":
                 return _analysis_response(role, payload, validate)
-            return validate({"source": "export default {}", "notes": "Draft only"} if role.startswith("artifact_")
+            return validate({"source": "export default {}", "summary": "Checks supplier registration before activation. Provider setup remains required.", "notes": "Draft only"} if role.startswith("artifact_")
                             else {"review": "Compilation does not prove business behavior."})
 
         monkeypatch.setattr(design, "specialist", fake)
@@ -905,7 +905,7 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
             assert payload["assignment"]["source"] == old_source
             assert payload["requestedChanges"] == instructions
             assert payload["sdk"] == "actual SDK job"
-            result = validate({"source": new_source, "notes": "Clarified the required check."})
+            result = validate({"source": new_source, "summary": "Verifies supplier registration before activation.", "notes": "Clarified the required check."})
             assert check is not None
             assert (await check(result))["valid"]
             return result
@@ -927,6 +927,8 @@ def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and
         assert len(client.edits) == 1 and client.edits[0][0] == 42
         assert set(client.edits[0][1]) == {"artifacts"}
         assert client.process["artifacts"][1]["source"] == new_source
+        assert client.process["artifacts"][1]["summary"] == "Verifies supplier registration before activation."
+        assert result["summary"] == client.process["artifacts"][1]["summary"]
         assert client.process["artifacts"][0] == before["artifacts"][0]
         assert client.process["artifacts"][2] == before["artifacts"][2]
         assert client.process["understanding"] == before["understanding"]
@@ -947,7 +949,7 @@ def test_completed_legacy_drafts_route_feedback_to_authors_but_exhausted_repairs
         client.process["run"]["tasks"] = [{"id": design.artifact_task_id("policy"), "result": {
             "source": "saved draft", "repairAttempts": design.MAX_CODE_REPAIRS,
             "validation": await invalid(1)}}]
-        client.process["artifacts"] = [{"id": "policy", "source": "saved draft"}]
+        client.process["artifacts"] = [{"id": "policy", "name": "Supplier policy", "kind": "rulebook", "source": "saved draft"}]
         exhausted = await design.resources_ready(client, client.process)
         assert exhausted["corrections"] == []
         assert exhausted["validation"]["valid"] is False
@@ -956,3 +958,13 @@ def test_completed_legacy_drafts_route_feedback_to_authors_but_exhausted_repairs
         edited = await design.resources_ready(client, client.process)
         assert edited["corrections"] == first["corrections"]
     asyncio.run(scenario())
+
+
+def test_author_summary_is_required_and_bounded_separately_from_details():
+    value = {"source": "export default {};", "summary": "Defines supplier identity. Provider integration remains untested.",
+             "notes": "Detailed implementation reference. " * 50}
+    assert design.artifact_output(value) == value
+    for summary in (None, "", "x" * 601):
+        with pytest.raises(ProcessError, match="implementation summary"):
+            design.artifact_output({**value, "summary": summary})
+    assert len(design.artifact_output({**value, "summary": "界" * 600})["summary"]) == 600

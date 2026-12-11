@@ -31,6 +31,7 @@ async def get_process_design(design_id: str, artifact_id: str = "") -> dict[str,
                                   "requirementCount": len(understanding["requirements"]),
                                   "questions": preview(understanding["questions"]), "gaps": preview(understanding["gaps"])} if understanding else None,
                 "artifacts": [{"id": a["id"], "kind": a["kind"], "name": a["name"], "area": a["area"],
+                               "summary": a.get("summary", ""),
                                "requirementCount": len(a["requirementIds"]), "dependencyCount": len(a["dependsOn"])}
                               for a in process.get("artifacts", [])],
                 "documents": [{"id": d["id"], "name": d["name"], "size": d["size"], "status": d["status"],
