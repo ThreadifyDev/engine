@@ -21,6 +21,7 @@ CHUNK_SIZE = 12_000
 CHUNK_OVERLAP = 400
 REDUCE_WIDTH = 4
 MAX_ANALYSIS_CHUNKS = 350
+MAX_ANALYSIS_TASKS = 512  # Match the Engine's persisted run limit.
 MAX_TASK_OUTPUT = 160_000
 MAX_CONTEXT = 180_000
 # A tool invocation handles a bounded wave; the coordinator can continue the
@@ -52,9 +53,36 @@ requirements <=1000 characters each. Cite supplied source IDs exactly. Do not
 invent missing policies. Identify incompletely understood passages as gaps.
 """
 
+# Every section is read through each lens. Routing only by keyword or a model's
+# preliminary classification could skip an exception in an unexpected section.
+ANALYSIS_SPECIALTIES = {
+    "policies": ("Policies and approvals", "Identify business decisions, eligibility rules, approval authority, ownership, and policy constraints. Preserve the business areas and owners named in the source."),
+    "integrations": ("Services and integrations", "Identify external services, inputs and outputs, service actions, incoming events, and integration requirements. Distinguish documented capabilities from assumptions; do not invent provider APIs."),
+    "entities": ("Entities and data", "Identify business entities, their identifiers and relationships, data requirements, state transitions, and how records correlate across systems and teams."),
+    "operations": ("Operations and exceptions", "Identify the end-to-end sequence, initiating events, handoffs, human tasks, deadlines, failures, retries, exceptions, and completion paths. Retain material process facts outside the other specialties so they are not lost."),
+}
+
+
+def analyst_instruction(specialty: str) -> str:
+    if not specialty:
+        return ANALYST  # Resume pre-specialty runs with their original assignment.
+    label, focus = ANALYSIS_SPECIALTIES[specialty]
+    return ANALYST + f"""
+Your specialty is {label}. {focus}
+Extract findings within this specialty, including the conditions and cross-team
+dependencies needed to interpret them. Other specialists read the same passages
+for their own responsibilities. Return zero requirements when this specialty has
+no evidence here; do not manufacture work or missing-policy questions. A finding
+can belong to multiple specialties. Preserve its full policy and source references.
+"""
+
 SYNTHESIZER = COMMON + """
 Combine the assigned analysis reports into a cohesive business account. Preserve
 business-area boundaries, cross-area handoffs, exceptions, and contradictions.
+Reports may cover the same source through different specialties. Reconcile
+overlapping findings without treating repetition as independent confirmation.
+Keep all original finding IDs when combining duplicates. Retain genuine conflicts
+for user review; never choose one team's policy silently.
 Reconcile every report before retaining questions or gaps: another report may
 answer a local omission. Do not promote sample-only observations into policies
 or contradictions. Preserve explicit deployment gaps separately from missing
@@ -226,9 +254,19 @@ def final_understanding(value: dict, sources: set[str], catalog: dict[str, dict]
         coverage[requirement["id"]] = covered
     if {id for ids in coverage.values() for id in ids} != set(catalog):
         raise ProcessError("Understanding omitted original policies. Account for every supplied finding ID before completing analysis.")
-    result["requirements"] = [{"id": id, **requirement} for id, requirement in catalog.items()]
+    # Different lenses may report the very same fact. Collapse only exact text
+    # and source matches, after checking coverage of every original finding.
+    # Semantic near-duplicates and conflicts remain intact for human review.
+    canonical, aliases, requirements = {}, {}, []
+    for id, requirement in catalog.items():
+        key = encoded({"text": requirement["text"], "sources": sorted(set(requirement["sources"]))})
+        if key not in canonical:
+            canonical[key] = id
+            requirements.append({"id": id, **requirement})
+        aliases[id] = canonical[key]
+    result["requirements"] = requirements
     for artifact in result["artifacts"]:
-        artifact["requirementIds"] = list(dict.fromkeys(id for merged in artifact["requirementIds"] for id in coverage[merged]))
+        artifact["requirementIds"] = list(dict.fromkeys(aliases[id] for merged in artifact["requirementIds"] for id in coverage[merged]))
     return validate_understanding(result, sources)
 
 
@@ -300,12 +338,13 @@ class Work:
     label: str
     dependencies: tuple[str, ...] = ()
     passages: tuple[dict, ...] = ()
+    specialty: str = ""
 
     def task(self):
         return {"id": self.id, "role": self.role, "label": self.label}
 
 
-def analysis_work(process: dict) -> list[Work]:
+def analysis_work(process: dict, *, specialties: bool = True) -> list[Work]:
     passages = []
     if process.get("description", "").strip():
         passages.append(("description", "Your explanation", process["description"]))
@@ -333,9 +372,10 @@ def analysis_work(process: dict) -> list[Work]:
         raise ProcessError("Describe the process or upload a readable document first.")
     if len(chunks) > MAX_ANALYSIS_CHUNKS:
         raise ProcessError("This process exceeds 350 analysis sections. Split it into separate business processes; no content has been omitted.")
-    work = [Work(f"analysis_{i:04d}_" + hashlib.sha256(encoded(chunk).encode()).hexdigest()[:12],
-                 "analysis", f"Analyze source section {i+1}", passages=chunk)
-            for i, chunk in enumerate(chunks)]
+    lenses = ANALYSIS_SPECIALTIES if specialties else {"": ("Analyze source", "")}
+    work = [Work(f"analysis_{specialty + '_' if specialty else ''}{i:04d}_" + hashlib.sha256(encoded(chunk).encode()).hexdigest()[:12],
+                 "analysis", f"{label} · section {i+1}", passages=chunk, specialty=specialty)
+            for i, chunk in enumerate(chunks) for specialty, (label, _) in lenses.items()]
     level = [w.id for w in work]
     depth = 0
     while len(level) > REDUCE_WIDTH:
@@ -347,6 +387,8 @@ def analysis_work(process: dict) -> list[Work]:
             next_level.append(id)
         level = next_level
     work.append(Work("understanding", "understanding", "Translate into a shared Threadify understanding", tuple(level)))
+    if len(work) > MAX_ANALYSIS_TASKS:
+        raise ProcessError("This process needs more than 512 specialist tasks. Split it into separate business processes; no content has been omitted.")
     return work
 
 
@@ -544,8 +586,17 @@ async def analyze(client: ProcessClient, restart: bool = False) -> dict:
             {**r, "sources": list(dict.fromkeys("description" if s in manual_sources else s for s in r["sources"]))}
             for r in understanding["requirements"]]}
         process = await client.edit(process["revision"], description=description, understanding=updated)
-    work = analysis_work(process)
     existing = process.get("run") or {}
+    # Existing runs retain their exact assignments and saved findings. Explicit
+    # reanalysis adopts the specialty plan; upgrades must not abandon in-flight work.
+    saved_ids = {t["id"] for t in existing.get("tasks", [])}
+    legacy = (existing.get("phase") == "analysis" and
+              (existing.get("status") == "running" or
+               (existing.get("status") == "completed" and not restart)) and
+              any(re.fullmatch(r"analysis_\d{4}_[a-f0-9]{12}", id) for id in saved_ids))
+    work = analysis_work(process, specialties=not legacy)
+    if legacy and saved_ids != {w.id for w in work} and existing.get("status") != "running":
+        work = analysis_work(process)
     same_plan = {t["id"] for t in existing.get("tasks", [])} == {w.id for w in work}
     if not restart and existing.get("phase") == "analysis" and existing.get("status") == "completed" and same_plan and process.get("understanding"):
         return understanding_ready(process)
@@ -561,10 +612,12 @@ async def analyze(client: ProcessClient, restart: bool = False) -> dict:
     async def execute(item: Work, results: dict) -> dict:
         if item.role == "analysis":
             local_sources = {p["source"] for p in item.passages}
-            result = await specialist(item.id, ANALYST, {"passages": item.passages},
+            result = await specialist(item.id, analyst_instruction(item.specialty), {"passages": item.passages},
                                       lambda value: validate_finding(value, local_sources))
             for i, requirement in enumerate(result["requirements"]):
                 requirement["ids"] = [f"req_{item.id}_{i}"]
+            if item.specialty:
+                result["specialty"] = ANALYSIS_SPECIALTIES[item.specialty][0]
             return result
         evidence = [results[id] for id in item.dependencies]
         evidence_ids = {id for report in evidence for req in report["requirements"] for id in req["ids"]}

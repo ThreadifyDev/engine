@@ -159,12 +159,12 @@ def test_large_analysis_covers_all_content_with_bounded_parallel_inputs():
     leaves = [w for w in work if w.role == "analysis"]
     assert len(leaves) > 4
     assert any(w.role == "synthesis" for w in work)
-    covered = set()
+    covered = {specialty: set() for specialty in design.ANALYSIS_SPECIALTIES}
     for item in leaves:
         assert sum(len(p["text"]) for p in item.passages) <= design.CHUNK_SIZE
         for part in item.passages:
-            covered.update(range(part["offset"], part["offset"] + len(part["text"])))
-    assert covered == set(range(len(body)))
+            covered[item.specialty].update(range(part["offset"], part["offset"] + len(part["text"])))
+    assert all(offsets == set(range(len(body))) for offsets in covered.values())
     done = set()
     for item in work:
         assert set(item.dependencies).issubset(done)
@@ -175,7 +175,7 @@ def test_paragraph_documents_are_packed_and_source_locations_preserved():
     sections = [{"label": f"paragraph-{i}", "text": "A short business policy."} for i in range(300)]
     work = design.analysis_work({"description": "", "documents": [{"id": "doc1", "name": "SOP.docx", "sections": sections}]})
     leaves = [w for w in work if w.role == "analysis"]
-    assert len(leaves) == 1
+    assert len(leaves) == len(design.ANALYSIS_SPECIALTIES)
     assert {p["source"] for w in leaves for p in w.passages} == {"doc1:" + s["label"] for s in sections}
 
 
@@ -183,6 +183,90 @@ def test_analysis_rejects_excess_scope_without_silently_truncating(monkeypatch):
     monkeypatch.setattr(design, "MAX_ANALYSIS_CHUNKS", 2)
     with pytest.raises(ProcessError, match="no content has been omitted"):
         design.analysis_work({"description": "x" * 100_000, "documents": []})
+
+
+def test_specialty_plan_fits_document_limit_and_rejects_excess_tasks():
+    documents = [{"id": f"doc{i}", "name": f"Policy {i}", "text": "x" * 10_000} for i in range(64)]
+    work = design.analysis_work({"description": "", "documents": documents})
+    assert len(work) <= design.MAX_ANALYSIS_TASKS
+    for specialty in design.ANALYSIS_SPECIALTIES:
+        leaves = [w for w in work if w.specialty == specialty]
+        assert len(leaves) == 64
+        assert {p["source"] for w in leaves for p in w.passages} == {f"doc{i}:text" for i in range(64)}
+    with pytest.raises(ProcessError, match="512 specialist tasks.*no content has been omitted"):
+        design.analysis_work({"description": "x" * 1_200_000})
+
+
+def test_specialty_analysis_is_parallel_scoped_and_resumable(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        # Two bounded source sections produce two independent analysts per lens.
+        client.process["documents"] = [
+            {"id": "finance", "name": "Finance.md", "text": "Approval policy. " * 600},
+            {"id": "operations", "name": "Operations.md", "text": "Review procedure. " * 500},
+        ]
+        planned = design.analysis_work(client.process)
+        assert all(sum(w.specialty == specialty for w in planned) == 2 for specialty in design.ANALYSIS_SPECIALTIES)
+        calls, instructions, in_flight = [], {}, set()
+        first_wave_entered = asyncio.Event()
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
+            calls.append(role)
+            if role.startswith("analysis_"):
+                specialty = role.split("_")[1]
+                label, focus = design.ANALYSIS_SPECIALTIES[specialty]
+                assert f"Your specialty is {label}" in instruction
+                assert focus in instruction
+                assert sum(len(p["text"]) for p in payload["passages"]) <= design.CHUNK_SIZE
+                instructions[specialty] = instruction
+                if len(calls) <= 3:
+                    in_flight.add(role)
+                    if len(in_flight) == 3:
+                        first_wave_entered.set()
+                    await asyncio.wait_for(first_wave_entered.wait(), 1)
+            return _analysis_response(role, payload, validate)
+        monkeypatch.setattr(design, "specialist", fake)
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "3")
+        first = await design.analyze(client)
+        assert first["completed"] == 3
+        assert len(in_flight) == 3
+        assert first["status"] == "in_progress"
+        await finish_analysis(client)
+        assert len(calls) == len(set(calls)) == len(client.process["run"]["tasks"])
+        assert set(instructions) == set(design.ANALYSIS_SPECIALTIES)
+        assert len(set(instructions.values())) == 4
+        assert client.started == client.completed == 1
+        assert all(t["result"].get("specialty") for t in client.process["run"]["tasks"] if t["role"] == "analysis")
+        assert client.process["receipts"] == []
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_legacy_analysis_resumes_original_plan_until_explicit_reanalysis(monkeypatch, completed):
+    async def scenario():
+        client = MemoryClient()
+        legacy = design.analysis_work(client.process, specialties=False)
+        leaf = legacy[0]
+        await client.start(1, "analysis", [w.task() for w in legacy])
+        result = {"summary": "Saved analysis", "requirements": [
+            {"text": "Verify suppliers", "sources": ["description"], "ids": [f"req_{leaf.id}_0"]}], "questions": [], "gaps": []}
+        client.process["run"]["tasks"][0].update(status="completed", result=result)
+        calls = []
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
+            calls.append(role)
+            return _analysis_response(role, payload, validate)
+        monkeypatch.setattr(design, "specialist", fake)
+        if completed:
+            client.process.update(understanding=understanding())
+            client.process["run"]["status"] = "completed"
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert calls == ([] if completed else ["understanding"])
+        assert {t["id"] for t in client.process["run"]["tasks"]} == {w.id for w in legacy}
+        calls.clear()
+        await finish_analysis(client, restart=True)
+        assert {w.id for w in design.analysis_work(client.process)} == {t["id"] for t in client.process["run"]["tasks"]}
+        assert leaf.id not in calls
+        assert all(any(role.startswith(f"analysis_{specialty}_") for role in calls) for specialty in design.ANALYSIS_SPECIALTIES)
+    asyncio.run(scenario())
 
 
 def test_invalid_provenance_and_dependency_cycles_are_rejected():
@@ -307,18 +391,14 @@ def test_source_analysis_continues_from_completed_tasks(monkeypatch):
     async def scenario():
         client = MemoryClient()
         calls = []
-        leaf = next(w for w in design.analysis_work(client.process) if w.role == "analysis")
+        leaves = [w for w in design.analysis_work(client.process) if w.role == "analysis"]
         async def fake(role, instruction, payload, validate, tools=(), check=None):
             calls.append(role)
-            if role == "understanding":
-                value = understanding()
-                value["requirements"][0]["covers"] = [f"req_{leaf.id}_0"]
-                return validate(value)
-            return validate({"summary": "Verify suppliers", "requirements": [{"text": "Verify before activation", "sources": ["description"]}], "questions": [], "gaps": []})
+            return _analysis_response(role, payload, validate)
         monkeypatch.setattr(design, "specialist", fake)
         assert (await design.analyze(client))["status"] == "in_progress"
-        assert (await design.analyze(client))["status"] == "understanding_ready"
-        assert calls == [leaf.id, "understanding"]
+        assert (await finish_analysis(client))["status"] == "understanding_ready"
+        assert calls == [leaf.id for leaf in leaves] + ["understanding"]
         assert "approval" not in client.process
         assert client.process["artifacts"] == []
     asyncio.run(scenario())
@@ -383,6 +463,21 @@ def test_synthesis_cannot_drop_leaf_policies_and_final_catalog_keeps_original_te
     assert len(design.artifact_task_id("a" * 100)) <= 100
 
 
+def test_specialty_duplicates_merge_but_conflicts_and_distinct_sources_survive():
+    catalog = {"policy": {"text": "Require Finance approval", "sources": ["description"]},
+               "operation": {"text": "Require Finance approval", "sources": ["description"]},
+               "exception": {"text": "Activate without Finance approval", "sources": ["description"]},
+               "other_source": {"text": "Require Finance approval", "sources": ["finance:text"]}}
+    value = understanding()
+    value["requirements"][0]["covers"] = list(catalog)
+    result = design.final_understanding(value, {"description", "finance:text"}, catalog)
+    assert [r["id"] for r in result["requirements"]] == ["policy", "exception", "other_source"]
+    assert all(a["requirementIds"] == ["policy", "exception", "other_source"] for a in result["artifacts"])
+    value["requirements"][0]["covers"].remove("operation")
+    with pytest.raises(ProcessError, match="omitted original policies"):
+        design.final_understanding(value, {"description", "finance:text"}, catalog)
+
+
 def test_active_task_claim_is_not_dispatched_again():
     async def scenario():
         client = MemoryClient()
@@ -427,8 +522,22 @@ def _analysis_response(role, payload, validate, requirement="Verify before activ
         value["requirements"][0]["sources"] = sorted({source for report in payload["reports"]
                                                      for finding in report["requirements"] for source in finding["sources"]})
         return validate(value)
+    if role.startswith("synthesis_"):
+        return validate({"summary": "Combined findings", "requirements": [
+            {"text": requirement, "sources": sorted({source for report in payload["reports"] for finding in report["requirements"] for source in finding["sources"]}),
+             "ids": [id for report in payload["reports"] for finding in report["requirements"] for id in finding["ids"]]}],
+            "questions": [], "gaps": []})
     return validate({"summary": "Verify suppliers", "requirements": [
         {"text": requirement, "sources": [payload["passages"][0]["source"]]}], "questions": [], "gaps": []})
+
+
+async def finish_analysis(client, *, restart=False):
+    for i in range(100):
+        result = await design.analyze(client, restart=restart and i == 0)
+        if result["status"] == "understanding_ready":
+            return result
+        assert result["status"] == "in_progress", result
+    pytest.fail("Analysis did not finish within its bounded task plan")
 
 
 @pytest.mark.parametrize("phase,lost_response", [("analysis", "completion"),
@@ -484,13 +593,12 @@ def test_completed_analysis_requires_explicit_restart_and_source_changes_start_f
             return _analysis_response(role, payload, validate)
 
         monkeypatch.setattr(design, "specialist", fake)
-        await design.analyze(client)
-        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert (await finish_analysis(client))["status"] == "understanding_ready"
         await design.analyze(client)
         assert client.started == 1
         assert (await design.analyze(client, restart=True))["status"] == "in_progress"
         assert client.started == 2
-        await design.analyze(client)
+        await finish_analysis(client)
         before = {task["id"] for task in client.process["run"]["tasks"]}
         await client.edit(client.process["revision"], description="Reject expired registrations")
         assert (await design.analyze(client))["status"] == "in_progress"
@@ -698,8 +806,7 @@ def test_analysis_completion_returns_summary_without_original_requirement_text(m
             return _analysis_response(role, payload, validate, requirement=original)
 
         monkeypatch.setattr(design, "specialist", fake)
-        await design.analyze(client)
-        result = await design.analyze(client)
+        result = await finish_analysis(client)
         assert result["status"] == "understanding_ready"
         assert result["requirementCount"] == 1
         assert "understanding" not in result
@@ -745,8 +852,7 @@ def test_understanding_revision_persists_correction_as_source_for_fresh_analysis
             return _analysis_response(role, payload, validate, requirement=correction)
 
         monkeypatch.setattr(design, "specialist", analyze)
-        await design.analyze(client, restart=True)
-        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert (await finish_analysis(client, restart=True))["status"] == "understanding_ready"
         assert seen_sources
         final_requirements = client.process["understanding"]["requirements"]
         assert any(r["text"] == correction and r["sources"] == ["description"] for r in final_requirements)
@@ -856,12 +962,12 @@ def test_manual_requirements_become_exact_durable_sources_before_analysis_and_re
         saved_edit = client.edits[0][1]
         assert all(r["sources"] == ["description"] for r in saved_edit["understanding"]["requirements"])
         assert all(r["text"] in saved_edit["description"] for r in requirements)
-        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert (await finish_analysis(client))["status"] == "understanding_ready"
         completed_state, completed_calls = copy.deepcopy(client.process), list(calls)
         assert (await design.analyze(client))["status"] == "understanding_ready"
         assert client.process == completed_state
         assert calls == completed_calls
-        assert len(calls) == 2
+        assert len(calls) == len(design.ANALYSIS_SPECIALTIES) + 1
         assert client.started == client.completed == len(client.edits) == 1
         assert "approval" not in client.process
         assert [r["text"] for r in client.process["understanding"]["requirements"]] == [r["text"] for r in requirements]

@@ -11,7 +11,9 @@ workspace is `/u/processes`; it uses the existing bottom-right agent conversatio
    Rulebooks/Entity Profiles. Save an explanation and optionally upload documents.
    A process explained in the universal agent's chat can be saved directly with
    `create_process_design`, without retyping it in the designer.
-2. Start analysis. Source specialists work concurrently on bounded sections.
+2. Start analysis. Each bounded source section has separate specialists for
+   policies/approvals, services/integrations, entities/data, and operations/exceptions.
+   Larger inputs create multiple independent assignments within each specialty.
    Synthesis combines their findings into business areas, requirements, resource
    plans, and shared contracts. Large documents are not sent to one analyst.
 3. Review the understanding, source references, unresolved questions, and gaps.
@@ -50,10 +52,21 @@ creation requires the existing permissions for each resource kind.
 Manually added or corrected requirements are preserved as source evidence when
 saved, so uploading another document does not discard those corrections.
 
-Analysis splits text into at most 350 bounded source chunks with overlap. Small
-document paragraphs share a chunk. Parallel leaf findings retain stable IDs and
+Analysis splits text into bounded source chunks with overlap. Small document
+paragraphs share a chunk. Every section is read through all four specialties so
+preliminary routing cannot exclude a policy exception. Task labels show the
+specialty and section number. All tasks, including hierarchical synthesis and
+final understanding, must fit the Engine's 512-task run limit; a larger plan is
+rejected before starting, with guidance to split the process. The full allowance
+of 64 documents at 10,000 characters each fits this task limit.
+Parallel leaf findings retain stable IDs and
 source locations. Reducers must account for every input finding ID; the final
 approved requirement catalog retains the original leaf texts, not just summaries.
+Identical text with identical source references is consolidated across specialties
+only after all finding IDs are accounted for. Near-duplicates, distinct sources,
+and conflicting policies remain intact. Operations specialists also retain
+material facts outside the other specialties. Original saved analysis plans can
+still resume after this upgrade; explicit reanalysis adopts the specialty plan.
 Generation assignments receive relevant portions of that canonical catalog.
 
 Specialists use Harnest `SubAgent` with the configured model gateway, inherited
@@ -150,6 +163,18 @@ multi-document supplier onboarding. Focused real-model checks confirmed that
 sample-only text introduces no policy requirements and a question answered in a
 different report is removed while retaining both reports' finding IDs. These
 checks do not establish general model quality or external provider behavior.
+
+The specialty-analysis change passed 91 agent tests, including full source coverage
+within each specialty, real concurrent dispatch, exact duplicate consolidation,
+preservation of conflicts, and resumption of pre-upgrade analysis plans. A separate
+live-model check used two synthetic documents (7,493 and 7,316 characters) with the
+configured GLM model and no reasoning override. Eight source specialists, two
+synthesis tasks, and final understanding completed in 246 seconds. All 87 original
+finding texts and source references survived in the saved understanding, with nine
+proposed resources. This check used the real Harnest runtime and an in-memory Engine
+double; it covered analysis only, with no approval or resource creation. The output
+still contained overlapping findings and open business/setup questions; completion
+is not a semantic correctness or integration-test sign-off.
 
 The initial live GLM run stopped after seven of eight author drafts (11/19 tasks):
 the activation author exceeded its 180-second deadline. Replaying that exact

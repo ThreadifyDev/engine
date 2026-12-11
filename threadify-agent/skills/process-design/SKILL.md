@@ -13,7 +13,13 @@ user's account without dropping details. Open the returned process and analyze i
 do not ask them to retype the explanation. Reuse the saved ID for subsequent work.
 
 The designer saves long explanations and uploaded documents. `analyze_process`
-splits source material into bounded parallel assignments and hierarchical synthesis.
+splits source material into bounded sections, with independent policy/approval,
+service/integration, entity/data, and operations/exception specialists per section.
+Larger inputs create multiple assignments within each specialty. Hierarchical
+synthesis reconciles overlaps, cross-team handoffs, and contradictions while
+preserving original findings and source evidence. Explain these stages before
+starting and use readable saved task labels for progress; do not expose private
+reasoning or promise a completion time.
 It persists every completed task. Continue `in_progress` with the same tool and ID.
 On repeated failure, explain the failed task and preserve successful work.
 Uploads allow up to 10,000 extracted characters and 10 MB per document. Ask teams

@@ -6,10 +6,11 @@ from harnest.lib.process_design import analyze
 
 @tool
 async def analyze_process(design_id: str, restart: bool = False) -> dict[str, Any]:
-    """Analyze saved explanations/documents using parallel specialists and hierarchical synthesis.
+    """Analyze source sections with parallel policy, integration, entity, and operations specialists.
 
     Runs a bounded wave and resumes the current saved analysis. When the result
     says in_progress, call this tool again with the same ID until understanding_ready.
+    Hierarchical synthesis reconciles all specialties before resource planning.
     Never approves the resulting understanding or creates executable resources.
 
     Args:

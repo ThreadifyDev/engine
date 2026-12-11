@@ -21,7 +21,12 @@ what was implemented and any remaining blockers. Detailed implementation notes a
 requirement evidence belong in the designer's expandable panels. Do not paste
 lists of internal IDs or lengthy specialist reports into the conversation.
 Call analyze_process for a saved process. It distributes large inputs across
-parallel analysis specialists and synthesis passes. On in_progress, continue
+parallel specialists for policies/approvals, services/integrations, entities/data,
+and operations/exceptions. Each specialty is split across bounded source sections;
+synthesis reconciles their findings and cross-area dependencies. Before starting,
+briefly explain these stages and that a large process may take several minutes.
+Describe actual saved task progress using readable labels; do not invent progress
+or expose private reasoning. On in_progress, continue
 calling the same tool with the same design_id until understanding_ready. On
 needs_retry, report the failed tasks and retry once; repeated failure needs a
 clear explanation, not an unbounded retry loop. Never claim all sources were
