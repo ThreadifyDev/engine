@@ -18,6 +18,7 @@ import (
 	"github.com/threadify/engine/internal/agentbundle"
 	"github.com/threadify/engine/internal/app"
 	"github.com/threadify/engine/internal/config"
+	"github.com/threadify/engine/pkg/processdocs"
 	"go.uber.org/zap"
 	"threadify-go/shared/logger"
 )
@@ -31,6 +32,12 @@ var (
 const shutdownTimeout = 30 * time.Second
 
 func main() {
+	if handled, err := processdocs.RunWorker(os.Args[1:], os.Stdin, os.Stdout); handled {
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		log.Print(err)
 		os.Exit(1)

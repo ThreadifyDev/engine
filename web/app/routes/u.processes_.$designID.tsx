@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { Link, useParams } from 'react-router';
+import { ArrowLeft, Check, CheckCircle2, Copy, Download, FileText, Loader2, Play, Save, Sparkles, Square, Trash2, Upload } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import WorkspacePage from '~/components/WorkspacePage';
+import Alert from '~/components/Alert';
+import RulebookEditor from '~/components/RulebookEditor';
+import { useAgent } from '~/components/agent/agent-context';
+import { usePermissions } from '~/components/SessionProvider';
+import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
+import {
+  artifactFilename, openProcessEditor, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
+  type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
+} from '~/lib/process-design';
+
+type Tab = 'sources' | 'understanding' | 'files';
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'The process could not be updated. Try again.';
+
+function download(name: string, contents: string, type = 'text/plain') {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
+  const link = document.createElement('a'); link.href = url; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function DocumentPreview({ document }: { document: ProcessDocument }) {
+  const [open, setOpen] = useState(false);
+  const preview: { label: string; text: string }[] = [];
+  if (open) {
+    let remaining = 20_000;
+    for (const section of document.sections?.length ? document.sections : [{ label: 'Extracted text', text: document.text }]) {
+      preview.push({ label: section.label, text: section.text.slice(0, remaining) });
+      remaining -= section.text.length;
+      if (remaining <= 0) break;
+    }
+  }
+  return <details className="mt-3 text-xs text-stone-600" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold">Read extracted content</summary>
+    {open && <><p className="mt-2 font-mono text-[10px]">Source ID: {document.id}</p>
+      <div className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap rounded bg-white p-3">{preview.map((section, i) => <section key={i} className="mb-4"><h4 className="mb-2 font-bold">{section.label}</h4><p>{section.text}</p></section>)}</div>
+      <div className="mt-2 flex flex-wrap items-center gap-3"><span>Preview shows up to 20,000 characters.</span><button type="button" className="font-semibold underline" onClick={() => download(`${document.name.replace(/[^A-Za-z0-9_.-]/g, '_')}.extracted.txt`, document.text)}>Download all extracted text</button></div>
+    </>}
+  </details>;
+}
+
+export default function ProcessWorkspace() {
+  const { designID = '' } = useParams();
+  const { can } = usePermissions();
+  const agent = useAgent();
+  const [state, setState] = useState<ProcessEditorState | null>(null);
+  const stateRef = useRef(state); stateRef.current = state;
+  const [tab, setTab] = useState<Tab>('sources');
+  const [selectedArtifact, setSelectedArtifact] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [validation, setValidation] = useState<{ revision: number; value: ProcessValidation } | null>(null);
+  const [copied, setCopied] = useState('');
+  const requestEpoch = useRef(0);
+  const mutating = useRef(false);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const permitted = can('agent.use');
+  const ready = agent.isEnabled && agent.agentStatus.status === 'ready';
+
+  const accept = useCallback((process: ProcessDesign, saved = false) => {
+    setState(current => saved ? openProcessEditor(process) : receiveProcess(current, process));
+  }, []);
+
+  useEffect(() => {
+    setState(null); setError(''); setValidation(null); setTab('sources');
+    if (!permitted) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    let loaded = false;
+    const poll = async () => {
+      if (inFlight || mutating.current || controller.signal.aborted) return;
+      inFlight = true; const epoch = requestEpoch.current;
+      try {
+        const progress = loaded ? await processDesignAPI.progress(designID, controller.signal) : null;
+        if (controller.signal.aborted || epoch !== requestEpoch.current) return;
+        if (!progress || stateRef.current?.remote.revision !== progress.revision || stateRef.current?.remote.id !== designID) {
+          const process = await processDesignAPI.get(designID, controller.signal);
+          if (!controller.signal.aborted && epoch === requestEpoch.current) { accept(process); loaded = true; }
+        } else {
+          setState(current => current ? receiveProcessProgress(current, progress) : current);
+        }
+        setSyncError('');
+      } catch (error) {
+        if (!controller.signal.aborted) setSyncError(errorText(error));
+      } finally { inFlight = false; }
+    };
+    void poll();
+    const interval = setInterval(poll, 2500);
+    return () => { controller.abort(); clearInterval(interval); requestEpoch.current++; };
+  }, [designID, permitted, accept]);
+
+  useEffect(() => {
+    if (!state?.dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [state?.dirty]);
+
+  const mutate = async (label: string, operation: () => Promise<ProcessDesign>, preserveEdits = false) => {
+    if (mutating.current) return undefined;
+    mutating.current = true; requestEpoch.current++; setBusy(label); setError(''); setNotice('');
+    try {
+      const process = await operation(); accept(process, !preserveEdits); setValidation(null); return process;
+    } catch (error) {
+      setError(errorText(error));
+      // Receipts can have been saved before a later resource fails. Keep manual
+      // edits if a stale revision is rejected, while still refreshing progress.
+      try { accept(await processDesignAPI.get(designID)); } catch { /* retain original error */ }
+      if (error instanceof ProcessDesignError && error.status === 409) setNotice('Your unsaved changes are still here. Compare them with the saved version before reloading.');
+    } finally { mutating.current = false; requestEpoch.current++; setBusy(''); }
+    return undefined;
+  };
+
+  const edit = (patch: Partial<ProcessDesign>) => {
+    setState(current => current ? { ...current, working: { ...current.working, ...patch }, dirty: true } : current);
+    setValidation(null); setCopied(''); setNotice('');
+  };
+
+  const save = async () => {
+    const current = stateRef.current;
+    if (!current || !current.dirty || current.conflict) return;
+    const saved = await mutate('Saving', () => processDesignAPI.update(designID, processChanges(current)));
+    if (saved) setNotice('Changes saved.');
+  };
+
+  const launch = (phase: 'analysis' | 'generation') => {
+    if (!ready || agent.isSending || stateRef.current?.dirty) return;
+    agent.openAgent();
+    agent.sendMessage(processAgentPrompt(phase, designID));
+    setNotice(phase === 'analysis' ? 'The agent is starting or continuing the analysis. Progress will appear below.' : 'The agent is starting or continuing generation from your confirmed understanding.');
+    setTab(phase === 'analysis' ? 'understanding' : 'files');
+  };
+
+  const approve = async () => {
+    const current = stateRef.current;
+    if (!current || current.dirty || current.conflict || agent.isSending || !ready) return;
+    const approved = await mutate('Confirming understanding', () => processDesignAPI.approve(designID, current.baseRevision));
+    if (approved) {
+      agent.openAgent(); agent.sendMessage(processAgentPrompt('generation', designID)); setTab('files');
+      setNotice('Understanding confirmed. The agent will generate files for your review.');
+    }
+  };
+
+  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []); event.target.value = '';
+    const current = stateRef.current;
+    if (!current || current.dirty || !files.length) return;
+    await mutate('Uploading documents', async () => {
+      let process = current.remote;
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name} exceeds the 10 MB document limit. Split it into smaller documents and try again.`);
+        process = await processDesignAPI.upload(designID, process.revision, file);
+        accept(process, true);
+      }
+      return process;
+    });
+  };
+
+  const validate = async () => {
+    if (!state || state.dirty || busy) return;
+    mutating.current = true; requestEpoch.current++; setBusy('Validating'); setError('');
+    try { const value = await processDesignAPI.validate(designID, state.baseRevision); setValidation({ revision: state.baseRevision, value }); }
+    catch (error) { setError(errorText(error)); }
+    finally { mutating.current = false; requestEpoch.current++; setBusy(''); }
+  };
+
+  const stop = async () => {
+    const run = stateRef.current?.remote.run;
+    if (!run) return;
+    const cancelled = await mutate('Stopping', () => processDesignAPI.cancel(designID, run.id), true);
+    if (cancelled) agent.stop();
+  };
+
+  const process = state?.working;
+  const remote = state?.remote;
+  const run = remote?.run;
+  const running = run?.status === 'running';
+  const locked = Boolean(busy || remote?.receipts?.length);
+  const unchanged = Boolean(state && !state.dirty && !state.conflict);
+  const actionReady = unchanged && ready && !agent.isSending && !busy;
+  const artifact = process?.artifacts.find(item => item.id === selectedArtifact) ?? process?.artifacts[0];
+  const checked = validation && validation.revision === remote?.revision && !state?.dirty ? validation.value : null;
+  const allCreated = Boolean(remote?.artifacts.length && remote.receipts.length === remote.artifacts.length);
+  const canApply = Boolean(remote?.artifacts.every(item => item.kind === 'profile' ? can('entity_profile_type.update') : item.kind === 'webhook' ? can('rulebook.update.*') || can('fused_connector.update') || can('nango_connector.update') : item.kind === 'job' ? can('rulebook.update.*') : can('rulebook.create') || can('rulebook.update.*')));
+
+  return <WorkspacePage wide eyebrow="Process designer" title={process?.title || 'Your process'}
+    description="Understand the process together, generate connected resources, and approve the exact code you want to create."
+    actions={<button type="button" className={processButton} disabled={!agent.isEnabled} onClick={agent.openAgent}><Sparkles className="h-4 w-4" />Open agent</button>}>
+    <Link to="/u/processes" className="mb-5 inline-flex items-center gap-2 rounded text-sm font-semibold text-stone-500 hover:text-ink"><ArrowLeft className="h-4 w-4" />All process drafts</Link>
+    {!permitted ? <Alert type="error" message="You need agent access to view this process." /> : !state || !process || !remote ? <p role={syncError ? 'alert' : 'status'} className="rounded-xl border-2 border-ink bg-white p-6 text-sm">{syncError || 'Loading process…'}</p> : <>
+      {syncError && <div role="status" className="mb-4"><Alert type="error" message={`Progress could not be refreshed: ${syncError}`} /></div>}
+      {error && <div role="alert" className="mb-4"><Alert type="error" message={error} /></div>}
+      {notice && <p role="status" className="mb-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">{notice}</p>}
+      {!ready && <p className="mb-4 rounded-lg border border-stone-200 bg-white p-3 text-sm text-stone-600">{agent.agentStatus.status === 'starting' ? 'The agent is starting.' : 'The agent is unavailable.'} You can still review and edit this saved process.</p>}
+      <ol aria-label="Process design stages" className="mb-6 grid grid-cols-3 gap-2 text-xs font-bold">
+        {['Explain or upload', 'Confirm understanding', 'Review and create'].map((label, index) => <li key={label} className={`rounded-lg border-2 border-ink px-3 py-3 ${index === 0 ? 'bg-cloud-light' : index === 1 && remote.approval || index === 2 && allCreated ? 'bg-mint' : 'bg-white'}`}><span className="mr-1.5">{index + 1}.</span>{label}</li>)}
+      </ol>
+
+      {run && <section aria-labelledby="process-progress-heading" className="mb-6 rounded-xl border-2 border-ink bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="process-progress-heading" className="text-base">{run.phase === 'analysis' ? 'Process analysis' : 'Resource generation'}</h2><p className="mt-1 text-xs text-stone-500">{run.tasks.filter(task => task.status === 'completed').length} of {run.tasks.length} tasks complete · {run.status}</p></div>
+          <div className="flex gap-2">{running && <button type="button" className={processButton} disabled={Boolean(busy)} onClick={stop}><Square className="h-3 w-3" />Stop tasks</button>}
+            {run.status !== 'completed' && <button type="button" className={processButton} disabled={!actionReady || run.status === 'cancelled'} onClick={() => launch(run.phase)}><Play className="h-3.5 w-3.5" />Continue {run.phase}</button>}</div>
+        </div>
+        <details className="mt-3" open={running}><summary className="cursor-pointer text-xs font-semibold text-stone-600">Specialist tasks and reviewer findings</summary>
+        <ul className="mt-3 grid max-h-96 gap-2 overflow-auto md:grid-cols-2">{run.tasks.map(task => <li key={task.id} className="flex items-start gap-2 rounded-lg bg-stone-50 px-3 py-2 text-xs">
+          {task.status === 'running' ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : task.status === 'completed' ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" /> : <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-stone-300" />}
+          <div className="min-w-0 flex-1"><span className="font-semibold">{task.label}</span><span className="ml-2 text-stone-500">{task.status}</span>{task.error && <p className="mt-1 break-words text-red-700">{task.error}</p>}{taskReview(task) && <details className="mt-2 rounded border border-stone-200 bg-white p-2"><summary className="cursor-pointer font-semibold">Reviewer findings</summary><div className="mt-2 break-words leading-5 text-stone-600 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-4"><ReactMarkdown components={{ img: () => null }}>{taskReview(task)!}</ReactMarkdown></div></details>}</div>
+        </li>)}</ul></details>
+      </section>}
+
+      {state.conflict && <div role="alert" className="mb-4 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-sm text-amber-950">
+        <p className="font-bold">A newer version was saved while you were editing.</p><p className="mt-1">Your changes are preserved below. Download them before loading the saved version; saving is blocked until you reconcile this change.</p>
+        <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={processButton} onClick={() => download('unsaved-process-changes.json', JSON.stringify(process, null, 2), 'application/json')}>Download my changes</button>
+          <button type="button" className={processButton} onClick={() => { setState(openProcessEditor(remote)); setValidation(null); }}>Discard my edits and load saved version</button></div>
+      </div>}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <nav aria-label="Process review views" className="flex flex-wrap gap-1 rounded-xl border-2 border-ink bg-white p-1">
+          {(['sources', 'understanding', 'files'] as const).map(item => <button type="button" key={item} disabled={state.dirty && tab !== item} aria-current={tab === item ? 'page' : undefined} onClick={() => setTab(item)} className={`rounded-lg px-3 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark ${tab === item ? 'bg-ink text-white' : 'text-stone-600 hover:bg-stone-50'}`}>{item === 'sources' ? 'Explanation & documents' : item === 'understanding' ? 'Understanding' : `Files (${process.artifacts.length})`}</button>)}
+        </nav>
+        <div className="flex items-center gap-3"><span className="text-xs text-stone-500">{state.dirty ? 'Save before switching views' : `Saved · revision ${remote.revision}`}</span><button type="button" className={`${processButton} bg-pitch`} disabled={!state.dirty || state.conflict || Boolean(busy) || Boolean(remote.receipts.length)} onClick={save}>{busy === 'Saving' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save changes</button></div>
+      </div>
+
+      {tab === 'sources' && <section className="space-y-6 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
+        <ProcessField label="Process name"><input className={processInput} disabled={locked} maxLength={200} value={process.title} onChange={e => edit({ title: e.target.value })} /></ProcessField>
+        <ProcessField label="Explain the entire process" hint="Changes to this explanation or the documents require a new analysis and confirmation."><textarea className={processInput} disabled={locked} rows={12} maxLength={1_000_000} value={process.description} onChange={e => edit({ description: e.target.value })} /></ProcessField>
+        <section aria-labelledby="documents-heading" className="rounded-xl border-2 border-dashed border-stone-300 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="documents-heading" className="text-lg">Process documents</h2><p className="mt-1 text-xs text-stone-500">PDF, DOCX, Markdown, or plain text · up to 10 MB each. You can upload several documents.</p></div><button type="button" className={processButton} disabled={locked || state.dirty || state.conflict} onClick={() => uploadInput.current?.click()}><Upload className="h-4 w-4" />Upload documents</button><input ref={uploadInput} type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt" className="hidden" aria-label="Upload process documents" onChange={upload} /></div>
+          {state.dirty && <p className="mt-2 text-xs text-amber-700">Save your edits before adding or removing documents.</p>}
+          {!process.documents.length && <p className="mt-5 text-sm text-stone-500">Use your existing procedures, onboarding guides, or operating manuals. An explanation alone also works.</p>}
+          <ul className="mt-4 space-y-3">{process.documents.map(document => <li key={document.id} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+            <div className="flex items-start gap-3"><FileText className="mt-1 h-4 w-4 shrink-0 text-stone-500" /><div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{document.name}</p><p className="mt-1 text-xs text-stone-500">{document.status === 'partial' ? 'Partially extracted — review warnings' : 'Ready for analysis'} · {(document.size / 1024).toFixed(0)} KB</p></div><button type="button" className="rounded p-1 text-stone-400 hover:text-red-700 disabled:opacity-40" disabled={locked || state.dirty || state.conflict} aria-label={`Remove ${document.name}`} onClick={() => mutate('Removing document', () => processDesignAPI.removeDocument(designID, document.id, state.baseRevision))}><Trash2 className="h-4 w-4" /></button></div>
+            {!!document.warnings?.length && <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-amber-800">{document.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>}
+            <DocumentPreview document={document} />
+          </li>)}</ul>
+        </section>
+        <div className="flex flex-wrap items-center gap-4"><button type="button" className={`${processButton} bg-pitch px-5 py-3 text-sm`} disabled={!actionReady || locked || running || (!process.description.trim() && !process.documents.length)} onClick={() => launch('analysis')}><Sparkles className="h-4 w-4" />{process.understanding ? 'Analyze updated process' : 'Analyze process'}</button><p className="max-w-lg text-xs leading-5 text-stone-500">Large documents are analyzed in smaller tasks, then brought together for you to review. No resources are created yet.</p></div>
+      </section>}
+
+      {tab === 'understanding' && <section className="space-y-5 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
+        <div><h2 className="text-2xl">Here is our understanding</h2><p className="mt-2 text-sm leading-6 text-stone-500">Check the business meaning and proposed resource boundaries. Your confirmation becomes the shared context used by every specialist.</p></div>
+        {process.understanding ? <>
+          {remote.approval && <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 className="h-4 w-4" />Understanding confirmed. Editing it requires a new confirmation.</p>}
+          <UnderstandingEditor value={process.understanding} onChange={understanding => edit({ understanding })} disabled={locked} />
+          <div className="flex flex-wrap items-center gap-3 border-t border-stone-200 pt-5">
+            <button type="button" className={`${processButton} bg-pitch px-4 py-3 text-sm`} disabled={!actionReady || locked || running || process.understanding.questions.length > 0} onClick={remote.approval ? () => launch('generation') : approve}><Check className="h-4 w-4" />{remote.approval ? 'Generate from confirmed understanding' : 'This is correct — generate drafts'}</button>
+            {process.understanding.questions.length > 0 && <p className="text-xs text-amber-700">Resolve the open questions before confirming.</p>}
+          </div>
+          <p className="text-xs leading-5 text-stone-500">This confirms your understanding and starts generation. You will review the generated source before approving resource creation.</p>
+        </> : <p className="rounded-xl bg-stone-50 p-6 text-sm text-stone-500">{running ? 'Analysis is in progress. The combined understanding will appear here.' : 'Add your explanation or documents, then ask the agent to analyze the process.'}</p>}
+      </section>}
+
+      {tab === 'files' && <section className="space-y-5">
+        {!process.artifacts.length ? <div className="rounded-2xl border-[3px] border-ink bg-white p-7 text-sm text-stone-500">{running ? 'Specialists are preparing your files. Their completed proposals are saved as they finish.' : 'Confirm the process understanding to generate the rulebooks, jobs, and profiles for review.'}</div> : <>
+          <div className="grid items-start gap-4 xl:grid-cols-[240px_minmax(0,1fr)]">
+            <nav aria-label="Generated files" className="space-y-2">{process.artifacts.map(item => <button type="button" key={item.id} onClick={() => setSelectedArtifact(item.id)} aria-current={artifact?.id === item.id ? 'page' : undefined} className={`w-full rounded-xl border-2 p-3 text-left ${artifact?.id === item.id ? 'border-ink bg-cloud-light' : 'border-stone-200 bg-white hover:border-stone-400'}`}><span className="block break-all font-mono text-xs font-bold">{artifactFilename(item)}</span><span className="mt-1 block text-xs text-stone-500">{item.area || item.kind}</span></button>)}</nav>
+            {artifact && <div className="min-w-0 overflow-hidden rounded-xl border-2 border-ink bg-white">
+              <div className="space-y-3 border-b border-stone-200 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="break-all font-mono text-sm font-bold">{artifactFilename(artifact)}</h2><div className="flex gap-2">
+                <button type="button" className={processButton} onClick={async () => { try { await navigator.clipboard.writeText(artifact.source); setCopied(artifact.id); } catch { setError('Could not copy. Select the code and copy it manually.'); } }}><Copy className="h-3.5 w-3.5" />{copied === artifact.id ? 'Copied' : 'Copy'}</button>
+                <button type="button" className={processButton} onClick={() => download(artifactFilename(artifact), artifact.source)}><Download className="h-3.5 w-3.5" />Download</button>
+              </div></div><p className="text-sm leading-6 text-stone-600">{artifact.purpose}</p><p className="text-xs text-stone-500">Requirements: {artifact.requirementIds.join(', ') || 'None linked'}{artifact.dependsOn.length ? ` · Depends on: ${artifact.dependsOn.join(', ')}` : ''}</p>{artifact.notes && <p className="text-xs leading-5 text-stone-500">{artifact.notes}</p>}</div>
+              <RulebookEditor appearance="soft" ariaLabel={`${artifact.kind} source for ${artifact.name}`} value={artifact.source} readOnly={locked} onChange={source => edit({ artifacts: process.artifacts.map(item => item.id === artifact.id ? { ...item, source } : item) })} height="480px" />
+              {checked?.artifacts.find(item => item.id === artifact.id)?.errors.map((message, i) => <p key={i} className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-800">{message}</p>)}
+            </div>}
+          </div>
+          {process.review && <details className="rounded-xl border-2 border-ink bg-white p-4" open><summary className="cursor-pointer text-sm font-bold">Process review findings</summary><div className="mt-3 text-sm leading-6 text-stone-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5"><ReactMarkdown components={{ img: () => null }}>{process.review}</ReactMarkdown></div></details>}
+          <section className="rounded-xl border-2 border-ink bg-white p-5">
+            <h2 className="text-xl">Review and create drafts</h2><p className="mt-2 text-sm leading-6 text-stone-500">Approve these exact saved files to create {process.artifacts.length} resources. They will be saved as drafts; this does not activate the process or run jobs.</p>
+            {state.dirty && <p className="mt-2 text-xs text-amber-700">Save code changes before validating or approving.</p>}
+            {checked && <div role="status" className={`mt-3 rounded-lg p-3 text-sm ${checked.valid ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{checked.valid ? 'Code and dependency validation passed. External services were not called.' : 'Some files failed validation. Review the errors before creating resources.'}{!checked.valid && <ul className="mt-2 list-disc pl-5">{checked.artifacts.filter(item => !item.valid).map(item => <li key={item.id}>{process.artifacts.find(file => file.id === item.id)?.name || item.id}: {item.errors.join('; ')}</li>)}</ul>}</div>}
+            <div className="mt-4 flex flex-wrap gap-3"><button type="button" className={processButton} disabled={!unchanged || Boolean(busy) || running} onClick={validate}>{busy === 'Validating' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}Validate files</button>
+              <button type="button" className={`${processButton} bg-pitch`} disabled={!unchanged || !checked?.valid || Boolean(busy) || running || allCreated || !canApply} onClick={() => mutate('Creating resources', () => processDesignAPI.apply(designID, state.baseRevision))}>{busy === 'Creating resources' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{allCreated ? 'Resources created' : remote.receipts.length ? 'Approve and create remaining drafts' : 'Approve and create drafts'}</button>
+              <button type="button" className={processButton} onClick={() => download('process-resources.json', JSON.stringify({ understanding: process.understanding, artifacts: process.artifacts }, null, 2), 'application/json')}><Download className="h-4 w-4" />Download source bundle</button>
+            </div>
+            {!canApply && <p className="mt-3 text-xs text-amber-700">Creating this set requires permissions for every resource kind. You can still copy or download the source.</p>}
+          </section>
+        </>}
+        {!!remote.receipts.length && <section className="rounded-xl border-2 border-ink bg-mint/30 p-5"><h2 className="text-xl">Created resources</h2><p className="mt-1 text-xs text-stone-600">{remote.receipts.length} of {process.artifacts.length} drafts saved. These version receipts are retained if another save needs to be retried.</p><ul className="mt-3 space-y-2">{remote.receipts.map(receipt => <li key={receipt.artifactId} className="rounded-lg bg-white p-3 text-sm"><div className="flex flex-wrap items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-700" /><span className="font-bold">{receipt.name}</span><span className="text-xs text-stone-500">{receipt.kind} · version {receipt.version} · draft</span>{receipt.kind === 'rulebook' && <Link className="ml-auto text-xs font-semibold underline" to={`/u/rulebooks/${encodeURIComponent(receipt.id)}/versions/${receipt.version}`}>Open rulebook</Link>}{receipt.kind === 'webhook' && <Link className="ml-auto text-xs font-semibold underline" to="/u/connectors/webhooks">Open webhooks</Link>}{receipt.kind === 'profile' && <Link className="ml-auto text-xs font-semibold underline" to="/u/profiles">Open profile library</Link>}</div><p className="mt-1 break-all font-mono text-[10px] text-stone-400">{receipt.id}</p></li>)}</ul></section>}
+      </section>}
+    </>}
+  </WorkspacePage>;
+}

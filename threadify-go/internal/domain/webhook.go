@@ -14,8 +14,9 @@ const (
 )
 
 var (
-	ErrWebhookHandlerNotFound = errors.New("webhook handler not found")
-	ErrWebhookVersionNotFound = errors.New("webhook handler version not found")
+	ErrWebhookHandlerNotFound      = errors.New("webhook handler not found")
+	ErrWebhookHandlerAlreadyExists = errors.New("webhook handler already exists")
+	ErrWebhookVersionNotFound      = errors.New("webhook handler version not found")
 )
 
 // WebhookHandler represents a hosted `@threadify/webhooks` definition scoped to a company and team.
@@ -66,6 +67,8 @@ type LiveWebhookRecord struct {
 
 // SaveWebhookVersionParams carries the inputs for creating or idempotently matching a webhook version.
 type SaveWebhookVersionParams struct {
+	CreateOnly    bool
+	CreationID    string
 	CompanyID     string
 	TeamID        string
 	Name          string

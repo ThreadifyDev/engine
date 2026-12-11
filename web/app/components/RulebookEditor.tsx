@@ -8,6 +8,7 @@ interface RulebookEditorProps {
   height?: string;
   readOnly?: boolean;
   appearance?: 'default' | 'soft';
+  ariaLabel?: string;
 }
 
 export default function RulebookEditor({
@@ -17,6 +18,7 @@ export default function RulebookEditor({
   height = '400px',
   readOnly = false,
   appearance = 'default',
+  ariaLabel = 'Rulebook source',
 }: RulebookEditorProps) {
   return (
     <div className={appearance === 'soft' ? 'overflow-hidden' : 'border-2 border-black'}>
@@ -25,7 +27,7 @@ export default function RulebookEditor({
         height={height}
         extensions={[
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': 'Rulebook source' }),
+          EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
           ...(appearance === 'soft' ? [EditorView.theme({
             '&': { backgroundColor: '#fff' },
             '&.cm-focused': { outline: 'none' },

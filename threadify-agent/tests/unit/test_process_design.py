@@ -1,0 +1,824 @@
+import asyncio
+import copy
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+
+from harnest.lib import process_design as design
+from harnest.lib.process_client import ProcessConflict, ProcessError, ProcessClient
+
+
+def understanding():
+    return {
+        "summary": "Verify a supplier before activating it.",
+        "process": "Operations verifies the supplier; failed checks require review.",
+        "contracts": "supplier_id links every step. registration_verified records verified: boolean.",
+        "requirements": [{"id": "r1", "text": "Verify registration before activation", "sources": ["description"]}],
+        "artifacts": [
+            {"id": "policy", "kind": "rulebook", "name": "supplier_verification", "area": "Operations", "purpose": "Gate activation", "requirementIds": ["r1"], "dependsOn": ["verify"]},
+            {"id": "verify", "kind": "job", "name": "verify_supplier", "area": "Operations", "purpose": "Verify registration", "requirementIds": ["r1"], "dependsOn": []},
+            {"id": "supplier", "kind": "profile", "name": "supplier", "area": "Operations", "purpose": "Track supplier identity", "requirementIds": ["r1"], "dependsOn": []},
+        ], "questions": [], "gaps": [],
+    }
+
+
+class MemoryClient:
+    """Engine double with atomic claims, revisions, immutable results, and durable commits."""
+    def __init__(self):
+        self.process = {"id": "11111111-1111-4111-8111-111111111111", "revision": 1,
+                        "title": "Suppliers", "description": "Verify suppliers", "documents": [],
+                        "artifacts": [], "receipts": []}
+        self.started = 0
+        self.completed = 0
+        self.progress_reads = 0
+        self.lose_completion_response = False
+        self.lose_validation_response = False
+        self.edits = []
+        self.id = self.process["id"]
+
+    async def get(self):
+        return copy.deepcopy(self.process)
+
+    async def progress(self):
+        self.progress_reads += 1
+        run = copy.deepcopy(self.process.get("run"))
+        if run:
+            for task in run["tasks"]:
+                task.pop("result", None)
+        return {"id": self.id, "revision": self.process["revision"], "run": run}
+
+    async def start(self, revision, phase, tasks):
+        if revision != self.process["revision"] or (self.process.get("run") or {}).get("status") == "running":
+            raise ProcessConflict("Stale revision or active run")
+        if phase == "generation" and not self.process.get("approval"):
+            raise ProcessConflict("Confirm the understanding first")
+        self.started += 1
+        self.process["run"] = {"id": str(uuid4()), "phase": phase, "status": "running",
+                               "tasks": [{**t, "status": "queued"} for t in tasks]}
+        if phase == "analysis":
+            self.process.pop("approval", None)
+        else:
+            self.process["run"]["approvalHash"] = self.process["approval"]["hash"]
+        return await self.get()
+
+    async def task(self, run_id, task_id, status, **extra):
+        run = self.process["run"]
+        if run["id"] != run_id or run["status"] != "running":
+            raise ProcessConflict("Stale run")
+        claim = extra.get("claim")
+        try:
+            UUID(claim)
+        except (ValueError, TypeError, AttributeError):
+            raise ProcessError("Task writes require a claim UUID") from None
+        assert status in ("running", "completed", "failed")
+        task = next(t for t in run["tasks"] if t["id"] == task_id)
+        if task["status"] == "completed":
+            if status == "completed" and claim == task.get("claim") and extra.get("result") == task.get("result"):
+                return await self.get()
+            raise ProcessConflict("Completed task results cannot be replaced")
+        expires = datetime.fromisoformat(task["leaseExpiresAt"].replace("Z", "+00:00")) if task.get("leaseExpiresAt") else datetime.min.replace(tzinfo=timezone.utc)
+        active = task["status"] == "running" and expires > datetime.now(timezone.utc)
+        if status == "running":
+            if active and task.get("claim") != claim:
+                raise ProcessConflict("This task is running in another invocation")
+            task["leaseExpiresAt"] = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        elif not active or claim != task.get("claim"):
+            raise ProcessConflict("Task claim expired or belongs to another invocation")
+        if status == "completed":
+            assert "result" in extra
+            json.dumps(extra["result"], allow_nan=False)
+        task.update(status=status, claim=claim)
+        for field in ("result", "error"):
+            task.pop(field, None)
+            if field in extra:
+                task[field] = copy.deepcopy(extra[field])
+        return await self.get()
+
+    async def complete(self, run_id, **result):
+        if self.process["run"]["id"] != run_id or self.process["run"]["status"] != "running":
+            raise ProcessConflict("Stale run")
+        assert all(t["status"] == "completed" for t in self.process["run"]["tasks"])
+        self.process.update(copy.deepcopy(result))
+        if self.process["run"]["phase"] == "analysis":
+            self.process.pop("approval", None)
+            self.process["artifacts"] = []
+        self.process["run"]["status"] = "completed"
+        self.process["revision"] += 1
+        self.completed += 1
+        if self.lose_completion_response:
+            self.lose_completion_response = False
+            raise ProcessError("The Engine connection was interrupted. Retry to continue from saved process results.")
+        return await self.get()
+
+    async def edit(self, revision, **fields):
+        if revision != self.process["revision"]:
+            raise ProcessConflict("Stale revision")
+        self.edits.append((revision, copy.deepcopy(fields)))
+        if "description" in fields or "understanding" in fields:
+            self.process.pop("approval", None)
+            self.process.pop("understanding", None)
+            self.process["artifacts"] = []
+        self.cancel_run()
+        self.process.update(copy.deepcopy(fields))
+        self.process["revision"] += 1
+        return await self.get()
+
+    def cancel_run(self):
+        run = self.process.get("run")
+        if run and run["status"] == "running":
+            run["status"] = "cancelled"
+            for task in run["tasks"]:
+                if task["status"] != "completed":
+                    task["status"] = "cancelled"
+
+    async def references(self):
+        return {kind: "actual SDK " + kind for kind in ("rulebook", "job", "profile", "webhook")}
+
+    async def validate(self, revision):
+        assert revision == self.process["revision"]
+        if self.lose_validation_response:
+            self.lose_validation_response = False
+            raise ProcessError("The Engine connection was interrupted. Retry to continue from saved process results.")
+        return {"valid": True, "artifacts": []}
+
+
+def test_large_analysis_covers_all_content_with_bounded_parallel_inputs():
+    body = "\n".join(f"policy-{i}: " + "x" * 200 for i in range(500))
+    work = design.analysis_work({"description": body, "documents": []})
+    leaves = [w for w in work if w.role == "analysis"]
+    assert len(leaves) > 4
+    assert any(w.role == "synthesis" for w in work)
+    covered = set()
+    for item in leaves:
+        assert sum(len(p["text"]) for p in item.passages) <= design.CHUNK_SIZE
+        for part in item.passages:
+            covered.update(range(part["offset"], part["offset"] + len(part["text"])))
+    assert covered == set(range(len(body)))
+    done = set()
+    for item in work:
+        assert set(item.dependencies).issubset(done)
+        done.add(item.id)
+
+
+def test_paragraph_documents_are_packed_and_source_locations_preserved():
+    sections = [{"label": f"paragraph-{i}", "text": "A short business policy."} for i in range(300)]
+    work = design.analysis_work({"description": "", "documents": [{"id": "doc1", "name": "SOP.docx", "sections": sections}]})
+    leaves = [w for w in work if w.role == "analysis"]
+    assert len(leaves) == 1
+    assert {p["source"] for w in leaves for p in w.passages} == {"doc1:" + s["label"] for s in sections}
+
+
+def test_analysis_rejects_excess_scope_without_silently_truncating(monkeypatch):
+    monkeypatch.setattr(design, "MAX_ANALYSIS_CHUNKS", 2)
+    with pytest.raises(ProcessError, match="no content has been omitted"):
+        design.analysis_work({"description": "x" * 100_000, "documents": []})
+
+
+def test_invalid_provenance_and_dependency_cycles_are_rejected():
+    finding = {"summary": "A policy", "requirements": [{"text": "Verify", "sources": ["invented-page"]}], "questions": [], "gaps": []}
+    with pytest.raises(ProcessError, match="unknown or missing source"):
+        design.validate_finding(finding, {"description"})
+    value = understanding()
+    value["artifacts"][1]["dependsOn"] = ["policy"]
+    with pytest.raises(ProcessError, match="cycle"):
+        design.validate_understanding(value)
+    with pytest.raises(ProcessError, match="JSON"):
+        design.object_reply('Here is your code: {"source": "malicious"}')
+
+
+def test_generation_requires_user_approval_before_any_specialist(monkeypatch):
+    client = MemoryClient()
+    client.process["understanding"] = understanding()
+    async def unexpected(*args, **kwargs):
+        pytest.fail("No specialist may start before understanding approval")
+    monkeypatch.setattr(design, "specialist", unexpected)
+    with pytest.raises(ProcessError, match="confirm"):
+        asyncio.run(design.generate(client))
+    assert client.started == 0
+
+
+def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        client.process.update(understanding=understanding(), approval={"hash": "approved"})
+        client.process["rejectedSpeculation"] = "Activate everyone without verification"
+        entered = []
+        all_entered = asyncio.Event()
+        async def fake(role, instruction, payload, validate, tools=()):
+            if role.startswith("artifact_"):
+                entered.append(role)
+                assert "rejectedSpeculation" not in json.dumps(payload)
+                assert payload["approvedUnderstanding"]["contracts"] == understanding()["contracts"]
+                assert payload["sdk"].startswith("actual SDK")
+                if len(entered) == 3:
+                    all_entered.set()
+                # A sequential implementation deadlocks here and fails the test.
+                await asyncio.wait_for(all_entered.wait(), 1)
+                return validate({"source": "export default {}", "notes": "Draft only"})
+            assert set(entered) == {design.artifact_task_id(id) for id in ("policy", "verify", "supplier")}
+            return validate({"review": "Provider binding must be configured."})
+        monkeypatch.setattr(design, "specialist", fake)
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "3")
+        first = await design.generate(client)
+        assert first["status"] == "in_progress"
+        assert first["completed"] == 3
+        second = await design.generate(client)
+        assert second["status"] == "in_progress"
+        third = await design.generate(client)
+        assert third["status"] == "resources_ready_for_review"
+        assert client.started == 1
+        assert len(entered) == 3
+        assert len(client.process["artifacts"]) == 3
+        assert client.process["receipts"] == []
+    asyncio.run(scenario())
+
+
+def test_source_analysis_continues_from_completed_tasks(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        calls = []
+        leaf = next(w for w in design.analysis_work(client.process) if w.role == "analysis")
+        async def fake(role, instruction, payload, validate, tools=()):
+            calls.append(role)
+            if role == "understanding":
+                value = understanding()
+                value["requirements"][0]["covers"] = [f"req_{leaf.id}_0"]
+                return validate(value)
+            return validate({"summary": "Verify suppliers", "requirements": [{"text": "Verify before activation", "sources": ["description"]}], "questions": [], "gaps": []})
+        monkeypatch.setattr(design, "specialist", fake)
+        assert (await design.analyze(client))["status"] == "in_progress"
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert calls == [leaf.id, "understanding"]
+        assert "approval" not in client.process
+        assert client.process["artifacts"] == []
+    asyncio.run(scenario())
+
+
+def test_cancelled_wave_closes_all_children(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work(str(i), "analysis", str(i)) for i in range(3)]
+        process = await client.start(1, "analysis", [w.task() for w in work])
+        started, closed = [], []
+        all_started = asyncio.Event()
+        async def execute(item, results):
+            started.append(item.id)
+            if len(started) == 3:
+                all_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.append(item.id)
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "3")
+        parent = asyncio.create_task(design._wave(client, process, work, execute))
+        await asyncio.wait_for(all_started.wait(), 1)
+        parent.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await parent
+        assert set(closed) == set(started)
+        assert not any(t["status"] == "completed" for t in client.process["run"]["tasks"])
+    asyncio.run(scenario())
+
+
+def test_each_source_is_reviewed_individually_before_group_synthesis():
+    u = understanding()
+    u["artifacts"] += [{**u["artifacts"][0], "id": "extra1"}, {**u["artifacts"][0], "id": "extra2"}]
+    tasks = design.generation_work(u)
+    reviews = [w for w in tasks if w.role == "review_artifact"]
+    assert len(reviews) == 5
+    assert all(len(w.dependencies) == 1 for w in reviews)
+    assert all(id.startswith("artifact_") for w in reviews for id in w.dependencies)
+    assert tasks[-1].id == "review_process"
+
+
+def test_process_client_exposes_no_approval_or_apply_method():
+    client = ProcessClient("11111111-1111-4111-8111-111111111111")
+    assert not hasattr(client, "approve")
+    assert not hasattr(client, "apply")
+    with pytest.raises(ProcessError):
+        ProcessClient("../approve")
+
+
+def test_synthesis_cannot_drop_leaf_policies_and_final_catalog_keeps_original_text():
+    catalog = {"leaf1": {"text": "Reject expired registrations", "sources": ["description"]},
+               "leaf2": {"text": "Escalate inconclusive checks to Operations", "sources": ["description"]}}
+    summarized = {"summary": "Verify suppliers", "requirements": [{"text": "Verify registration", "sources": ["description"], "ids": ["leaf1"]}], "questions": [], "gaps": []}
+    with pytest.raises(ProcessError, match="omitted"):
+        design.validate_finding(summarized, {"description"}, set(catalog))
+    value = understanding()
+    value["requirements"][0]["covers"] = ["leaf1", "leaf2"]
+    result = design.final_understanding(value, {"description"}, catalog)
+    assert result["requirements"] == [{"id": id, **req} for id, req in catalog.items()]
+    assert result["artifacts"][0]["requirementIds"] == ["leaf1", "leaf2"]
+    assert len(design.artifact_task_id("a" * 100)) <= 100
+
+
+def test_active_task_claim_is_not_dispatched_again():
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work("one", "analysis", "One")]
+        process = await client.start(1, "analysis", [w.task() for w in work])
+        await client.task(process["run"]["id"], "one", "running", claim=str(uuid4()))
+        async def execute(*args):
+            pytest.fail("An actively claimed task must not be run twice")
+        result = await design._wave(client, await client.get(), work, execute)
+        assert design.progress(result, "analyze_process")["status"] == "running_elsewhere"
+    asyncio.run(scenario())
+
+
+def test_process_transport_is_caller_scoped_and_errors_are_resumable(monkeypatch):
+    from harnest.lib import process_client
+    seen = []
+    class Credentials:
+        async def resolve(self, audience, scopes):
+            assert audience == "threadify-process"
+            assert scopes == ("process:design",)
+            return SimpleNamespace(reveal=lambda: "Bearer test-caller")
+    def handler(request):
+        seen.append(request)
+        assert request.headers["authorization"] == "Bearer test-caller"
+        assert "cookie" not in request.headers
+        raise httpx.ConnectError("internal sensitive transport details", request=request)
+    original = httpx.AsyncClient
+    monkeypatch.setattr(process_client, "context", SimpleNamespace(credentials=Credentials()))
+    monkeypatch.setattr(process_client, "engine_url", lambda: "http://engine.test")
+    monkeypatch.setattr(process_client.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
+    with pytest.raises(ProcessError, match="Retry to continue") as error:
+        asyncio.run(ProcessClient("11111111-1111-4111-8111-111111111111").get())
+    assert "sensitive" not in str(error.value)
+    assert len(seen) == 1
+
+
+def _analysis_response(role, payload, validate, requirement="Verify before activation"):
+    if role == "understanding":
+        value = understanding()
+        value["requirements"][0]["covers"] = [id for report in payload["reports"]
+                                               for finding in report["requirements"] for id in finding["ids"]]
+        value["requirements"][0]["sources"] = sorted({source for report in payload["reports"]
+                                                     for finding in report["requirements"] for source in finding["sources"]})
+        return validate(value)
+    return validate({"summary": "Verify suppliers", "requirements": [
+        {"text": requirement, "sources": [payload["passages"][0]["source"]]}], "questions": [], "gaps": []})
+
+
+@pytest.mark.parametrize("phase,lost_response", [("analysis", "completion"),
+                                                 ("generation", "completion"),
+                                                 ("generation", "validation")])
+def test_lost_finalization_response_resumes_saved_result_without_repeating_specialists(monkeypatch, phase, lost_response):
+    async def scenario():
+        client = MemoryClient()
+        if phase == "generation":
+            client.process.update(understanding=understanding(), approval={"hash": "approved"})
+        setattr(client, f"lose_{lost_response}_response", True)
+        calls = []
+
+        async def fake(role, instruction, payload, validate, tools=()):
+            calls.append(role)
+            if phase == "analysis":
+                return _analysis_response(role, payload, validate)
+            return validate({"source": "export default {}", "notes": "Draft only"} if role.startswith("artifact_")
+                            else {"review": "Compilation does not prove business behavior."})
+
+        monkeypatch.setattr(design, "specialist", fake)
+        operation = design.analyze if phase == "analysis" else design.generate
+        with pytest.raises(ProcessError, match="Retry to continue"):
+            for _ in range(10):
+                await operation(client)
+            pytest.fail("The simulated committed response was not lost")
+        assert client.process["run"]["status"] == "completed"
+        saved = copy.deepcopy(client.process)
+        original_calls = list(calls)
+        result = await operation(client)
+        assert result["status"] == ("understanding_ready" if phase == "analysis" else "resources_ready_for_review")
+        assert client.started == 1
+        assert client.completed == 1
+        assert calls == original_calls
+        assert client.process == saved
+    asyncio.run(scenario())
+
+
+def test_analysis_task_identity_changes_with_same_length_source_edits():
+    initial = {"description": "Verify active registrations", "documents": []}
+    changed = {"description": "Verify lapsed registrations", "documents": []}
+    assert len(initial["description"]) == len(changed["description"])
+    initial_tasks = [w.id for w in design.analysis_work(initial) if w.role == "analysis"]
+    assert initial_tasks == [w.id for w in design.analysis_work(copy.deepcopy(initial)) if w.role == "analysis"]
+    assert initial_tasks != [w.id for w in design.analysis_work(changed) if w.role == "analysis"]
+
+
+def test_completed_analysis_requires_explicit_restart_and_source_changes_start_fresh(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+
+        async def fake(role, instruction, payload, validate, tools=()):
+            return _analysis_response(role, payload, validate)
+
+        monkeypatch.setattr(design, "specialist", fake)
+        await design.analyze(client)
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        await design.analyze(client)
+        assert client.started == 1
+        assert (await design.analyze(client, restart=True))["status"] == "in_progress"
+        assert client.started == 2
+        await design.analyze(client)
+        before = {task["id"] for task in client.process["run"]["tasks"]}
+        await client.edit(client.process["revision"], description="Reject expired registrations")
+        assert (await design.analyze(client))["status"] == "in_progress"
+        assert client.started == 3
+        assert before != {task["id"] for task in client.process["run"]["tasks"]}
+    asyncio.run(scenario())
+
+
+def test_racing_waves_acquire_each_task_once(monkeypatch):
+    async def scenario():
+        both_snapshots_ready = asyncio.Event()
+
+        class RacingClient(MemoryClient):
+            def __init__(self):
+                super().__init__()
+                self.claim_attempts = 0
+
+            async def task(self, run_id, task_id, status, **extra):
+                if status == "running":
+                    self.claim_attempts += 1
+                    if self.claim_attempts == 4:
+                        both_snapshots_ready.set()
+                    await both_snapshots_ready.wait()
+                return await super().task(run_id, task_id, status, **extra)
+
+        client = RacingClient()
+        work = [design.Work(id, "analysis", id) for id in ("one", "two")]
+        snapshot = await client.start(1, "analysis", [w.task() for w in work])
+        executed = []
+
+        async def execute(item, results):
+            executed.append(item.id)
+            return {"finding": item.id}
+
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "2")
+        await asyncio.wait_for(asyncio.gather(
+            design._wave(client, copy.deepcopy(snapshot), work, execute),
+            design._wave(client, copy.deepcopy(snapshot), work, execute)), 2)
+        assert client.claim_attempts == 4
+        assert sorted(executed) == ["one", "two"]
+        assert all(t["status"] == "completed" for t in client.process["run"]["tasks"])
+    asyncio.run(scenario())
+
+
+def test_losing_one_claim_does_not_cancel_other_owned_tasks(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work(id, "analysis", id) for id in ("elsewhere", "ours")]
+        stale_snapshot = await client.start(1, "analysis", [w.task() for w in work])
+        await client.task(stale_snapshot["run"]["id"], "elsewhere", "running", claim=str(uuid4()))
+        executed = []
+
+        async def execute(item, results):
+            executed.append(item.id)
+            return {"finding": item.id}
+
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "2")
+        result = await design._wave(client, stale_snapshot, work, execute)
+        assert executed == ["ours"]
+        assert {t["id"]: t["status"] for t in result["run"]["tasks"]} == {"elsewhere": "running", "ours": "completed"}
+        assert design.progress(result, "analyze_process")["status"] == "running_elsewhere"
+    asyncio.run(scenario())
+
+
+def test_expired_claim_is_resumed_and_old_owner_cannot_replace_result():
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work("one", "analysis", "One")]
+        process = await client.start(1, "analysis", [w.task() for w in work])
+        old_claim = str(uuid4())
+        await client.task(process["run"]["id"], "one", "running", claim=old_claim)
+        client.process["run"]["tasks"][0]["leaseExpiresAt"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+
+        async def execute(item, results):
+            return {"finding": "resumed"}
+
+        result = await design._wave(client, await client.get(), work, execute)
+        task = result["run"]["tasks"][0]
+        assert task["status"] == "completed"
+        assert task["claim"] != old_claim
+        with pytest.raises(ProcessConflict):
+            await client.task(process["run"]["id"], "one", "completed", claim=old_claim, result={"finding": "late"})
+        assert client.process["run"]["tasks"][0]["result"] == {"finding": "resumed"}
+    asyncio.run(scenario())
+
+
+def test_engine_cancellation_monitor_closes_children_and_uses_bounded_progress(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work(str(i), "analysis", str(i)) for i in range(2)]
+        snapshot = await client.start(1, "analysis", [w.task() for w in work])
+        started, closed = [], []
+        all_started, poll_now = asyncio.Event(), asyncio.Event()
+
+        async def poll_delay(_seconds):
+            await poll_now.wait()
+
+        # Preserve asyncio's other behavior while making the poll point deterministic.
+        monkeypatch.setattr(design, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": poll_delay}))
+
+        async def execute(item, results):
+            started.append(item.id)
+            if len(started) == 2:
+                all_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.append(item.id)
+
+        monkeypatch.setenv("THREADIFY_PROCESS_CONCURRENCY", "2")
+        wave = asyncio.create_task(design._wave(client, snapshot, work, execute))
+        await asyncio.wait_for(all_started.wait(), 1)
+        client.cancel_run()
+        poll_now.set()
+        with pytest.raises(ProcessError, match="cancelled|superseded"):
+            await asyncio.wait_for(wave, 1)
+        assert client.progress_reads > 0
+        assert sorted(closed) == sorted(started) == ["0", "1"]
+        assert all(t["status"] == "cancelled" for t in client.process["run"]["tasks"])
+        assert not any("result" in t for t in client.process["run"]["tasks"])
+    asyncio.run(scenario())
+
+
+def _implementation(tool):
+    while hasattr(tool, "__wrapped__"):
+        tool = tool.__wrapped__
+    return tool
+
+
+def test_process_read_returns_bounded_summary_and_explicit_single_artifact(tools, monkeypatch):
+    client = MemoryClient()
+    client.process["description"] = "PRIVATE_DESCRIPTION " * 30_000
+    client.process["documents"] = [{"id": "doc1", "name": "SOP.txt", "mediaType": "text/plain", "size": 500_000,
+                                    "status": "ready", "warnings": [], "text": "PRIVATE_DOCUMENT " * 30_000,
+                                    "sections": [{"label": "paragraph-1", "text": "PRIVATE_DOCUMENT"}]}]
+    value = understanding()
+    value["requirements"] = [{"id": f"r{i}", "text": "PRIVATE_REQUIREMENT " * 40, "sources": ["description"]} for i in range(500)]
+    value["questions"] = [f"Question {i}: " + "q" * 2000 for i in range(100)]
+    client.process["understanding"] = value
+    client.process["artifacts"] = [{**a, "source": f"PRIVATE_SOURCE_{a['id']} " * 2000, "notes": "PRIVATE_NOTES"} for a in value["artifacts"]]
+    client.process["run"] = {"id": str(uuid4()), "phase": "generation", "status": "completed", "tasks": [
+        {"id": "one", "role": "job", "label": "Draft", "status": "completed", "result": {"source": "PRIVATE_TASK " * 10000}}]}
+    implementation = _implementation(tools["get_process_design"])
+    monkeypatch.setitem(implementation.__globals__, "ProcessClient", lambda _id: client)
+    summary = asyncio.run(tools["get_process_design"](client.id))
+    serialized = json.dumps(summary)
+    assert len(serialized) < 50_000
+    assert "PRIVATE_" not in serialized
+    assert summary["understanding"]["requirementCount"] == 500
+    assert summary["understanding"]["questions"]["count"] == 100
+    assert summary["understanding"]["questions"]["completeInDesigner"] is True
+    assert summary["descriptionCharacters"] == len(client.process["description"])
+    selected = asyncio.run(tools["get_process_design"](client.id, artifact_id="verify"))
+    assert selected["artifact"] == client.process["artifacts"][1]
+    assert "PRIVATE_SOURCE_policy" not in json.dumps(selected)
+
+
+def test_analysis_completion_returns_summary_without_original_requirement_text(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        original = "PRIVATE_POLICY " + "x" * 950
+
+        async def fake(role, instruction, payload, validate, tools=()):
+            return _analysis_response(role, payload, validate, requirement=original)
+
+        monkeypatch.setattr(design, "specialist", fake)
+        await design.analyze(client)
+        result = await design.analyze(client)
+        assert result["status"] == "understanding_ready"
+        assert result["requirementCount"] == 1
+        assert "understanding" not in result
+        assert "PRIVATE_POLICY" not in json.dumps(result)
+        assert len(json.dumps(result)) < 5000
+        assert client.process["understanding"]["requirements"][0]["text"] == original
+    asyncio.run(scenario())
+
+
+def test_understanding_revision_persists_correction_as_source_for_fresh_analysis(tools, monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        client.process.update(understanding=understanding(), approval={"hash": "approved"})
+        original = client.process["description"]
+        correction = "Never activate expired registrations; send them to Compliance."
+        revision_tool = tools["revise_process_design"]
+        implementation = _implementation(revision_tool)
+        monkeypatch.setitem(implementation.__globals__, "ProcessClient", lambda _id: client)
+
+        async def revise(role, instruction, payload, validate, tools=()):
+            assert payload["userCorrections"] == correction
+            value = understanding()
+            value["requirements"][0]["text"] = correction
+            value["requirements"][0]["sources"] = ["user-correction"]
+            return validate(value)
+
+        monkeypatch.setitem(implementation.__globals__, "specialist", revise)
+        result = await revision_tool(client.id, expected_revision=1, instructions=correction)
+        assert result["status"] == "revised"
+        assert "approval" not in client.process
+        assert original in client.process["description"]
+        assert correction in client.process["description"]
+        assert client.edits[0][0] == 1
+        assert client.edits[0][1]["understanding"]["requirements"][0]["text"] == correction
+        assert client.edits[0][1]["understanding"]["requirements"][0]["sources"] == ["description"]
+        before_reanalysis = copy.deepcopy(client.process["understanding"])
+        seen_sources = []
+
+        async def analyze(role, instruction, payload, validate, tools=()):
+            if role != "understanding":
+                seen_sources.extend(payload["passages"])
+                assert correction in "".join(p["text"] for p in payload["passages"])
+            return _analysis_response(role, payload, validate, requirement=correction)
+
+        monkeypatch.setattr(design, "specialist", analyze)
+        await design.analyze(client, restart=True)
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert seen_sources
+        final_requirements = client.process["understanding"]["requirements"]
+        assert any(r["text"] == correction and r["sources"] == ["description"] for r in final_requirements)
+        assert before_reanalysis["requirements"][0]["text"] == correction
+    asyncio.run(scenario())
+
+
+def _mock_process_transport(monkeypatch, handler):
+    from harnest.lib import process_client
+
+    class Credentials:
+        async def resolve(self, audience, scopes):
+            assert audience == "threadify-process"
+            assert scopes == ("process:design",)
+            return SimpleNamespace(reveal=lambda: "Bearer process-caller")
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(process_client, "context", SimpleNamespace(credentials=Credentials()))
+    monkeypatch.setattr(process_client, "engine_url", lambda: "http://engine.test")
+    monkeypatch.setattr(process_client.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_create_process_tool_preserves_full_explanation_uses_caller_auth_and_returns_metadata(tools, monkeypatch):
+    title = "Supplier onboarding"
+    description = "First verify the supplier's registration.\n" + ("PRIVATE_PROCESS: café; verify every exception — do not assume success.\n" * 5000) + "Final decision: ask Operations."
+    requests = []
+    process_id = "11111111-1111-4111-8111-111111111111"
+
+    def handler(request):
+        requests.append(request)
+        assert request.method == "POST"
+        assert str(request.url) == "http://engine.test/v1/process-designs"
+        assert request.headers["authorization"] == "Bearer process-caller"
+        assert "cookie" not in request.headers
+        assert json.loads(request.content) == {"title": title, "description": description}
+        return httpx.Response(201, json={"id": process_id, "revision": 1, "title": title,
+                                        "description": description, "documents": [], "artifacts": [], "receipts": []})
+
+    _mock_process_transport(monkeypatch, handler)
+    result = asyncio.run(tools["create_process_design"](title, description))
+    assert result["status"] == "created"
+    assert result["design_id"] == process_id
+    assert result["path"] == "/u/processes/" + process_id
+    assert result["revision"] == 1
+    assert result["title"] == title
+    assert len(json.dumps(result)) < 1500
+    assert "PRIVATE_PROCESS" not in json.dumps(result)
+    assert "description" not in result
+    assert len(requests) == 1
+
+
+def test_task_updates_request_bounded_progress_with_exact_claim_and_result(monkeypatch):
+    process_id, run_id, claim = str(uuid4()), str(uuid4()), str(uuid4())
+    result = {"source": "export default {};", "notes": "Review before creating."}
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.method == "PATCH"
+        assert request.url.path == f"/v1/process-designs/{process_id}/runs/{run_id}/tasks/artifact_one"
+        assert dict(request.url.params) == {"progress": "1"}
+        assert request.headers["authorization"] == "Bearer process-caller"
+        assert "cookie" not in request.headers
+        assert json.loads(request.content) == {"status": "completed", "claim": claim, "result": result}
+        return httpx.Response(200, json={"id": process_id, "revision": 3, "run": {"id": run_id, "status": "running", "tasks": []}})
+
+    _mock_process_transport(monkeypatch, handler)
+    response = asyncio.run(ProcessClient(process_id).task(run_id, "artifact_one", "completed", claim=claim, result=result))
+    assert response["id"] == process_id
+    assert "artifacts" not in response
+    assert len(requests) == 1
+
+
+def test_manual_requirements_become_exact_durable_sources_before_analysis_and_retry_is_stable(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        client.process["revision"] = 7
+        original_description = client.process["description"]
+        requirements = [
+            {"id": "manual_new", "text": 'New policy: café suppliers need Operations approval.\nRecord "pending" until approved.', "sources": ["user-defined"]},
+            {"id": "manual_correction", "text": "Correction: reject expired registration — never activate provisionally.", "sources": ["description", "user-correction"]},
+        ]
+        value = understanding()
+        value["requirements"] = copy.deepcopy(requirements)
+        for artifact in value["artifacts"]:
+            artifact["requirementIds"] = [r["id"] for r in requirements]
+        client.process.update(understanding=value, approval={"hash": "old-approval"})
+        calls = []
+
+        async def fake(role, instruction, payload, validate, tools=()):
+            calls.append(role)
+            if role == "understanding":
+                return _analysis_response(role, payload, validate)
+            # Persistence occurs before planning or dispatch, so the first child
+            # sees the exact same corrected input that a resumed run will read.
+            assert len(client.edits) == 1
+            assert client.edits[0][0] == 7
+            passage_text = "\n".join(p["text"] for p in payload["passages"])
+            assert original_description in passage_text
+            for requirement in requirements:
+                assert requirement["text"] in passage_text
+            return validate({"summary": "Apply the reviewed supplier policies", "requirements": [
+                {"text": r["text"], "sources": ["description"]} for r in requirements], "questions": [], "gaps": []})
+
+        monkeypatch.setattr(design, "specialist", fake)
+        assert (await design.analyze(client))["status"] == "in_progress"
+        saved_edit = client.edits[0][1]
+        assert all(r["sources"] == ["description"] for r in saved_edit["understanding"]["requirements"])
+        assert all(r["text"] in saved_edit["description"] for r in requirements)
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        completed_state, completed_calls = copy.deepcopy(client.process), list(calls)
+        assert (await design.analyze(client))["status"] == "understanding_ready"
+        assert client.process == completed_state
+        assert calls == completed_calls
+        assert len(calls) == 2
+        assert client.started == client.completed == len(client.edits) == 1
+        assert "approval" not in client.process
+        assert [r["text"] for r in client.process["understanding"]["requirements"]] == [r["text"] for r in requirements]
+        assert all(r["sources"] == ["description"] for r in client.process["understanding"]["requirements"])
+    asyncio.run(scenario())
+
+
+def test_artifact_revision_scopes_large_understanding_and_preserves_revision_and_other_sources(tools, monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        client.process["revision"] = 42
+        value = understanding()
+        unrelated = [{"id": f"other_{i}", "text": "UNRELATED_UNIT_POLICY " + "x" * 950, "sources": ["description"]}
+                     for i in range(250)]
+        value["requirements"].extend(unrelated)
+        value["artifacts"][0]["requirementIds"] = [r["id"] for r in unrelated]
+        assert len(design.encoded(value)) > design.MAX_CONTEXT
+        old_source = "// User's reviewed checkpoint handling must be preserved.\nexport default {};"
+        artifacts = [{**plan, "source": old_source if plan["id"] == "verify" else f"// Unchanged {plan['id']}\nexport default {{}};",
+                      "notes": "Existing review notes"} for plan in value["artifacts"]]
+        client.process.update(understanding=value, approval={"hash": "approved-large-process"}, artifacts=artifacts)
+        before = copy.deepcopy(client.process)
+        revision_tool = tools["revise_process_design"]
+        implementation = _implementation(revision_tool)
+        monkeypatch.setitem(implementation.__globals__, "ProcessClient", lambda _id: client)
+        instructions = "Add an explicit explanation of the required registration check."
+        new_source = old_source + "\n// Registration verification is required before activation."
+        specialist_calls, validated_revisions = [], []
+
+        async def revise(role, instruction, payload, validate, tools=()):
+            specialist_calls.append(role)
+            serialized = design.encoded(payload)
+            assert len(serialized) < design.MAX_CONTEXT
+            assert "UNRELATED_UNIT_POLICY" not in serialized
+            approved = payload["approvedUnderstanding"]
+            assert approved["requirements"] == [before["understanding"]["requirements"][0]]
+            assert approved["contracts"] == before["understanding"]["contracts"]
+            assert {a["id"] for a in approved["artifacts"]} == {a["id"] for a in artifacts}
+            assert all("requirementIds" not in a and "purpose" not in a for a in approved["artifacts"])
+            assert payload["assignment"] == before["artifacts"][1]
+            assert payload["assignment"]["source"] == old_source
+            assert payload["requestedChanges"] == instructions
+            assert payload["sdk"] == "actual SDK job"
+            return validate({"source": new_source, "notes": "Clarified the required check."})
+
+        original_validate = client.validate
+
+        async def validate(revision):
+            validated_revisions.append(revision)
+            return await original_validate(revision)
+
+        monkeypatch.setitem(implementation.__globals__, "specialist", revise)
+        monkeypatch.setattr(client, "validate", validate)
+        result = await revision_tool(client.id, expected_revision=42, instructions=instructions, artifact_id="verify")
+        assert result["status"] == "revised"
+        assert result["revision"] == 43
+        assert result["validation"]["valid"] is True
+        assert specialist_calls == ["revision"]
+        assert validated_revisions == [43]
+        assert len(client.edits) == 1 and client.edits[0][0] == 42
+        assert set(client.edits[0][1]) == {"artifacts"}
+        assert client.process["artifacts"][1]["source"] == new_source
+        assert client.process["artifacts"][0] == before["artifacts"][0]
+        assert client.process["artifacts"][2] == before["artifacts"][2]
+        assert client.process["understanding"] == before["understanding"]
+        assert client.process["approval"] == before["approval"]
+    asyncio.run(scenario())

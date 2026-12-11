@@ -9,7 +9,7 @@ import { usePermissions } from '~/components/SessionProvider';
 import Alert from '~/components/Alert';
 import { agentError, isFusedAICreditError } from './agent-error';
 
-const taskIcons = { rulebook: FileCode2, extraction: ScanLine, investigation: GitBranch };
+const taskIcons = { process: GitBranch, rulebook: FileCode2, extraction: ScanLine, investigation: GitBranch };
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
@@ -140,7 +140,7 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
               className="block max-h-36 min-h-12 w-full resize-none bg-transparent text-[13px] leading-relaxed text-stone-800 outline-none placeholder:text-stone-400" />
             <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[10px] text-stone-400">Enter to send · Shift + Enter for a new line</span>{isSending ? <button type="button" onClick={stop} aria-label="Stop response" className={`flex h-8 w-8 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink ${focusStyle}`}><Square className="h-3.5 w-3.5" /></button> : <button type="submit" disabled={!isReady || !composer.trim()} aria-label="Send message" className={`press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-pitch text-ink shadow-sm disabled:cursor-not-allowed disabled:border-stone-300 disabled:bg-stone-100 disabled:text-stone-400 disabled:shadow-none ${focusStyle}`}><ArrowUp className="h-4 w-4" /></button>}</div>
           </form>
-          <p id="agent-preview-note" className="mt-2.5 text-center text-[10px] leading-relaxed text-stone-400">Draft changes stay local until you save them.</p>
+          <p id="agent-preview-note" className="mt-2.5 text-center text-[10px] leading-relaxed text-stone-400">Review generated changes before creating resources.</p>
         </footer>
       </aside>
     </>

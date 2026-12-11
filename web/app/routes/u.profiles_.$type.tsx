@@ -9,6 +9,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { TeamChip } from '~/components/TeamChip';
 import CopyableCommand from '~/components/CopyableCommand';
 import { GuideStepsPanel } from '~/components/GettingStartedGuide';
+import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 
 const PAGE_SIZE = 20;
@@ -123,6 +124,7 @@ export default function EntityProfilesByType() {
 
         {/* Header */}
         <div className="mb-7 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
+          <div className="mb-4 flex justify-end"><ProcessDesignLink label="Build a process for these entities" context={`Entity profile type ${type}. Reuse its definition and identity references where appropriate.`} /></div>
           <p className="eyebrow mb-4">Entity profiles / {type}</p>
           <div className="mb-4 flex min-w-0 flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0 flex-1">

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/threadify/engine/internal/domain"
@@ -233,6 +234,9 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 		   FOR UPDATE`, p.CompanyID, p.Name).Scan(&handlerID, &existingTeamID, &latestVer, &liveVer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		handlerID = uuid.NewString()
+		if id, parseErr := uuid.Parse(p.CreationID); parseErr == nil {
+			handlerID = id.String()
+		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO webhook_handlers (
 				id, company_id, team_id, name, description, enabled,
@@ -240,11 +244,17 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 			) VALUES ($1::uuid, $2, $3, $4, $5, true, 0, NULL, $6, $6, $7, $7)`,
 			handlerID, p.CompanyID, p.TeamID, p.Name, p.Description, p.ActorID, now)
 		if err != nil {
+			var pgErr *pgconn.PgError
+			if p.CreateOnly && errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return nil, nil, false, domain.ErrWebhookHandlerAlreadyExists
+			}
 			return nil, nil, false, err
 		}
 		existingTeamID = p.TeamID
 	} else if err != nil {
 		return nil, nil, false, err
+	} else if p.CreateOnly {
+		return nil, nil, false, domain.ErrWebhookHandlerAlreadyExists
 	} else if p.TeamID != "" && existingTeamID != "" && existingTeamID != p.TeamID {
 		return nil, nil, false, fmt.Errorf("webhook handler %q belongs to another team", p.Name)
 	}

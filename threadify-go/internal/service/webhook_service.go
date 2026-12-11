@@ -21,12 +21,14 @@ import (
 )
 
 type SyncWebhookRequest struct {
-	Team      string `json:"team,omitempty"`
-	Source    string `json:"source"`
-	Compiled  string `json:"compiled"`
-	Publish   bool   `json:"publish"`
-	Origin    string `json:"origin,omitempty"`
-	GitCommit string `json:"gitCommit,omitempty"`
+	CreateOnly bool   `json:"-"`
+	CreationID string `json:"-"`
+	Team       string `json:"team,omitempty"`
+	Source     string `json:"source"`
+	Compiled   string `json:"compiled"`
+	Publish    bool   `json:"publish"`
+	Origin     string `json:"origin,omitempty"`
+	GitCommit  string `json:"gitCommit,omitempty"`
 }
 
 type TransitionWebhookStatusRequest struct {
@@ -236,6 +238,9 @@ func (s *WebhookService) SyncWebhook(ctx context.Context, companyID, actorID str
 	var teamID string
 	scope := postgres.TeamScopeFromContext(ctx)
 	existing, gErr := s.store.GetByName(ctx, companyID, compiled.Name)
+	if existing != nil && req.CreateOnly {
+		return 409, map[string]any{"message": "A webhook handler with this name already exists"}
+	}
 	if gErr == nil && existing != nil {
 		if !scope.AllowsTeam(existing.TeamID) {
 			return http.StatusForbidden, map[string]any{"error": "access_denied", "message": "Access denied for this webhook handler's team"}
@@ -262,6 +267,8 @@ func (s *WebhookService) SyncWebhook(ctx context.Context, companyID, actorID str
 	}
 
 	h, v, created, err := s.store.SaveVersion(ctx, domain.SaveWebhookVersionParams{
+		CreateOnly:    req.CreateOnly,
+		CreationID:    req.CreationID,
 		CompanyID:     companyID,
 		TeamID:        teamID,
 		Name:          compiled.Name,
@@ -277,6 +284,9 @@ func (s *WebhookService) SyncWebhook(ctx context.Context, companyID, actorID str
 		Publish:       req.Publish,
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrWebhookHandlerAlreadyExists) {
+			return 409, map[string]any{"message": "A webhook handler with this name already exists"}
+		}
 		return http.StatusInternalServerError, map[string]any{"error": "sync_failed", "message": err.Error()}
 	}
 	if h != nil && v != nil {

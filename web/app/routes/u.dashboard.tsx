@@ -5,6 +5,7 @@ import { api, type User } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
 import { useSession } from '~/components/SessionProvider';
 import DashboardSetupGuides from '~/components/dashboard/DashboardSetupGuides';
+import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 const steps = [
   { title: 'Create a rulebook', description: 'Define the steps and rules for a workflow.', href: '/u/rulebooks', icon: FileText, permission: 'rulebook.create' },
@@ -47,7 +48,8 @@ export default function Dashboard() {
 
   return (
     <WorkspacePage eyebrow="Workspace overview" title="Dashboard"
-      description={'Welcome back' + (user.full_name ? ', ' + user.full_name : '') + '. Pick up where you left off.'}>
+      description={'Welcome back' + (user.full_name ? ', ' + user.full_name : '') + '. Pick up where you left off.'}
+      actions={<ProcessDesignLink />}>
       <section aria-labelledby="workspace-status-heading" className="mb-8 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-4 sm:px-6">
           <div>

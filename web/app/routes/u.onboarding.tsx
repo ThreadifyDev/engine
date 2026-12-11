@@ -3,11 +3,13 @@ import { useNavigate } from 'react-router';
 import { api, ValidationError } from '~/lib/api';
 import Alert from '~/components/Alert';
 import { usePermissions } from '~/components/SessionProvider';
+import { useAgent } from '~/components/agent/agent-context';
 
 
 export default function Onboarding() {
   const navigate = useNavigate();
   const { can } = usePermissions();
+  const { isEnabled: agentEnabled } = useAgent();
   const canUpdateCompany = can('company.update');
   const canCreateApiKey = can('apikey.create');
   const [step, setStep] = useState(1);
@@ -102,7 +104,7 @@ export default function Onboarding() {
       api.setUser(updatedUser);
       
       // Navigate to getting-started only if the user can create an API key
-      navigate(canCreateApiKey ? '/u/getting-started' : '/u/dashboard');
+      navigate(agentEnabled && can('agent.use') ? '/u/processes' : canCreateApiKey ? '/u/getting-started' : '/u/dashboard');
     } catch (err) {
       if (err instanceof ValidationError) {
         setError({

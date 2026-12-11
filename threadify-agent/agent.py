@@ -7,7 +7,8 @@ root_agent = Agent(
     history="session",
     model=configured_model(),
     description=(
-        "Analyzes Threadify execution graphs and designs rulebooks from "
-        "authenticated Threadify data."
+        "The universal Threadify workspace agent. Coordinates parallel process "
+        "analysis and resource specialists, designs business processes, and "
+        "investigates authenticated execution data."
     ),
 )

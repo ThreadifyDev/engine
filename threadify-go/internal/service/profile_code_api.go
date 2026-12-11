@@ -122,6 +122,8 @@ type ProfileVersionsDTO struct {
 
 // SyncProfileRequest is the JSON payload for POST /v1/profiles/sync.
 type SyncProfileRequest struct {
+	CreateOnly  bool    `json:"-"`
+	CreationID  string  `json:"-"`
 	Source      string  `json:"source"`
 	Compiled    string  `json:"compiled"`
 	BaseVersion *int    `json:"baseVersion,omitempty"`
@@ -450,6 +452,9 @@ func (s *ProfileCodeService) SyncProfile(ctx context.Context, actorID, companyID
 	}
 
 	existing, latest, err := s.store.GetProfileAndVersionBySlug(ctx, companyID, manifest.Slug, -1)
+	if existing != nil && req.CreateOnly {
+		return 409, map[string]string{"message": "A profile with this slug already exists"}
+	}
 	if err != nil {
 		s.logger.Error("lookup profile by slug failed", zap.String("slug", manifest.Slug), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to look up profile definition"}
@@ -478,7 +483,7 @@ func (s *ProfileCodeService) SyncProfile(ctx context.Context, actorID, companyID
 			return teamStatus, teamErr
 		}
 		rec, verRec, err := s.store.CreateProfileVersion(ctx, createProfileParams{
-			ProfileID:       uuid.NewString(),
+			ProfileID:       createResourceID(req.CreationID),
 			CompanyID:       companyID,
 			TeamID:          teamID,
 			ActorID:         actorID,

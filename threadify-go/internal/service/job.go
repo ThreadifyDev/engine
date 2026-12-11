@@ -288,6 +288,8 @@ type JobListResponse struct {
 }
 
 type SyncJobRequest struct {
+	CreateOnly  bool    `json:"-"`
+	CreationID  string  `json:"-"`
 	Source      string  `json:"source"`
 	Compiled    string  `json:"compiled"`
 	BaseVersion *int    `json:"baseVersion,omitempty"`
@@ -369,6 +371,9 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 	origin := normalizeOrigin(req.Origin)
 
 	existing, latest, err := s.store.GetJobAndVersionByName(ctx, compiled.Name, companyID, -1)
+	if existing != nil && req.CreateOnly {
+		return 409, map[string]string{"message": "A job with this name already exists"}
+	}
 	if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
 		return 500, map[string]string{"message": "Failed to look up job"}
 	}
@@ -405,7 +410,7 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 			liveVer = &v
 		}
 		wfModel := &domain.Job{
-			ID:            uuid.NewString(),
+			ID:            createResourceID(req.CreationID),
 			CompanyID:     companyID,
 			TeamID:        teamID,
 			Name:          compiled.Name,

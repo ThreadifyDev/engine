@@ -5,11 +5,12 @@ from harnest import lifecycle
 _AUDIENCES = {
     "threadify-graphql": frozenset({"graphql:query"}),
     "threadify-management": frozenset({"rulebooks:read"}),
+    "threadify-process": frozenset({"process:design"}),
 }
 
 
 class ThreadifyCredentialProvider(CredentialProvider):
-    """Forward the verified browser credential only to Threadify GraphQL."""
+    """Forward caller credentials only to the declared Threadify tool audiences."""
 
     async def resolve(self, request):
         allowed = _AUDIENCES.get(request.audience)

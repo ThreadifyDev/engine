@@ -18,7 +18,8 @@ spec:
     cpu: "1"
     memory: 1Gi
     ephemeralStorage: 1Gi
-    timeoutSeconds: 300
+    # Large process analysis runs in bounded, resumable specialist waves.
+    timeoutSeconds: 1800
     maxConcurrentRequests: 8
   scaling:
     minReplicas: 0

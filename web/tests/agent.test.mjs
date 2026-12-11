@@ -85,10 +85,23 @@ test('code rulebook drafts reject non-TypeScript source', async () => {
 });
 
 test('rulebook and trace navigation lands on the new pages', () => {
+  assert.equal(navigationPath({ page: 'processes' }), '/u/processes');
+  assert.equal(navigationPath({ page: 'process', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/processes/123e4567-e89b-12d3-a456-426614174000');
+  assert.throws(() => navigationPath({ page: 'process', id: '../settings' }));
   assert.equal(navigationPath({ page: 'rulebooks' }), '/u/rulebooks');
   assert.equal(navigationPath({ page: 'trace_settings' }), '/u/connectors?tab=opentelemetry');
   assert.equal(navigationPath({ page: 'rulebook', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/rulebooks/123e4567-e89b-12d3-a456-426614174000');
   assert.equal(navigationPath({ page: 'thread', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/threads/123e4567-e89b-12d3-a456-426614174000');
+});
+
+test('process navigation checks agent permission and approval is never a frontend tool', async () => {
+  let navigated = false;
+  const host = { can: () => false, navigate: async () => { navigated = true; } };
+  const signal = new AbortController().signal;
+  assert.equal((await executeFrontendTool(call('navigate_ui', { page: 'processes' }), host, signal)).ok, false);
+  assert.equal(navigated, false);
+  assert.equal((await executeFrontendTool(call('approve_process', { revision: 1 }), host, signal)).ok, false);
+  assert.equal((await executeFrontendTool(call('apply_process', { revision: 1 }), host, signal)).ok, false);
 });
 
 test('Engine settings read returns only saved public addresses and reports failures', async () => {

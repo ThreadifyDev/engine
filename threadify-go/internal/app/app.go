@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/viper"
+	"github.com/threadify/engine/internal/processdesign"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.uber.org/zap"
 
@@ -782,6 +783,13 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Authenticated v1.
 	v1 := r.Group("/v1")
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
+	processHandler := &processdesign.Handler{
+		Store:       &processdesign.PGStore{Pool: inf.db.Pool},
+		Writer:      &processdesign.EngineWriter{Pool: inf.db.Pool, Rulebooks: svcs.rulebookAPI, Jobs: svcs.job, Profiles: svcs.profileCode, Webhooks: svcs.webhook},
+		Permissions: svcs.rbacLoader,
+	}
+	processRoutes := v1.Group("/process-designs", middleware.RulebookRBACMiddleware(svcs.rbacLoader, "agent.use"))
+	processHandler.Register(processRoutes, middleware.CreditUsageMiddleware(svcs.plan, logger))
 	mountRulebookRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)

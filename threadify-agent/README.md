@@ -26,6 +26,7 @@ page context, or model messages. The browser does not handle bearer tokens.
 
 | Tools | Capability |
 | --- | --- |
+| `get_process_design`, `analyze_process`, `generate_process_resources`, `revise_process_design` | Read saved process drafts; coordinate parallel analysis/synthesis and fresh-context resource authors; revise and validate generated code. Understanding confirmation and resource creation remain user actions in the designer. |
 | `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
@@ -41,6 +42,16 @@ selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agen
 writes and preview results. Saving uses the existing user-operated rulebook button.
 
 ### Rulebook design
+
+For company-process onboarding, use **Describe your process** or `/u/processes`.
+The universal agent distributes large explanations/documents across analysis
+specialists, preserves source-linked requirements, and generates multiple files
+after the user confirms the understanding. The designer saves drafts in the
+Engine after a separate code review and approval. See the
+[implemented onboarding flow](../docs/implementation/AGENTIC_ONBOARDING.md) for
+supported documents, permissions, concurrency, recovery, and current limits.
+
+Standalone rulebook authoring remains available:
 
 Rulebook design drafts TypeScript `@threadify/rules` rulebooks for the user to
 copy into their repository and upload via CLI. Trace ingestion filters can be

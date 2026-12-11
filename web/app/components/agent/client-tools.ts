@@ -23,9 +23,10 @@ export function isCodeRulebookSource(source: string): boolean {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function navigationPath(args: Record<string, unknown>): string {
-  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', rulebooks: '/u/rulebooks', profiles: '/u/profiles', trace_settings: '/u/connectors?tab=opentelemetry' };
+  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', rulebooks: '/u/rulebooks', profiles: '/u/profiles', processes: '/u/processes', trace_settings: '/u/connectors?tab=opentelemetry' };
   const page = typeof args.page === 'string' ? args.page : '';
   if (Object.hasOwn(routes, page)) return routes[page];
+  if (page === 'process' && typeof args.id === 'string' && uuid.test(args.id)) return `/u/processes/${args.id}`;
   if ((page === 'thread' || page === 'rulebook') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
   if (page === 'entity_profile' && typeof args.profile_type === 'string' && typeof args.ref_key === 'string'
     && args.profile_type.trim() && args.ref_key.trim() && args.profile_type.length <= 500 && args.ref_key.length <= 500
@@ -42,6 +43,8 @@ const pagePermissions: Record<string, string> = {
   rulebook: 'rulebook.read.*',
   profiles: 'entity_profile_type.read',
   entity_profile: 'entity_profile_type.read',
+  processes: 'agent.use',
+  process: 'agent.use',
 };
 
 export async function executeFrontendTool(call: HarnestClientTool, host: ClientToolHost, signal: AbortSignal): Promise<unknown> {

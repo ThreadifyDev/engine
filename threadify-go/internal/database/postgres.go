@@ -65,6 +65,16 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		}
 	}()
 	schema := `
+	CREATE TABLE IF NOT EXISTS agent_process_designs (
+		id UUID PRIMARY KEY,
+		company_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		body JSONB NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	);
+	CREATE INDEX IF NOT EXISTS agent_process_designs_owner
+		ON agent_process_designs(company_id,user_id,updated_at DESC);
+
 	-- Contract -> rulebook rename (Dec 2026). Renames tables, columns,
 	-- constraints, indexes and sequences still carrying the old name, then
 	-- rewrites stored permission strings and metric definitions. Idempotent:
