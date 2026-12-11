@@ -33,4 +33,5 @@ server:
   live: false
   http:
     port: 8090
+    requestTimeoutSeconds: 1800
     maxConcurrentRequests: 8

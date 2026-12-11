@@ -50,6 +50,10 @@ controls concurrent tasks (default 3, range 1–8). Analysis and generation run 
 bounded waves. The universal agent continues the same run while work remains;
 after a request interruption, use **Continue** to resume saved results. Task
 claims last five minutes and prevent duplicate work from competing invocations.
+Active claims are renewed every minute. Each specialist model call has a
+three-minute deadline, including a separately bounded structured-output repair.
+The embedded and CLI HTTP servers allow 30 minutes for the coordinator request;
+this is separate from a deployment's resource timeout.
 
 Saved results survive agent restarts. A dropped completion response does not
 regenerate a completed phase or overwrite reviewed code. Intentional regeneration
@@ -92,12 +96,33 @@ from the broader [design proposal](PROCESS_DESIGN_AGENT.md).
 
 Agent tests cover bounded source coverage, parallel dispatch, immutable context,
 requirement preservation, claim races, cancellation, interrupted completion,
-revision protection and correction provenance. Engine tests cover authorization,
+revision protection and correction provenance. A real Harnest/ADK runtime test
+also exercises child sessions, inherited caller credentials, concurrent model
+calls, tool dispatch, JSON repair and cleanup with controlled model responses.
+Engine tests cover authorization,
 approval gates, persistence, dependencies, draft-only creation and receipt recovery.
 Frontend tests cover process API requests, stale drafts, progress updates and routes.
+In-app browser checks with controlled source fixtures also cover invalid-source
+rejection, rapid file switching, unsaved edits during polling, copy/download,
+approval of all four resource kinds, partial-save recovery and persisted receipts.
+The edited job's exact source and one draft version per resource were checked in
+PostgreSQL after retrying creation.
 
 Run the existing Harnest test command from the repository root, the frontend's
 `test:processes`, `test:agent`, `test:routes`, typecheck/build, and Go tests for
 `internal/processdesign`, `pkg/processdocs`, affected services and app routes.
-Tests use controlled model outputs; model quality and real provider behavior need
-evaluation with the deployment's configured model and connections.
+The HTTP/PostgreSQL integration test in `internal/app/process_design_http_test.go`
+uses production browser sessions, CSRF, RBAC, persistence, compilation and resource
+writers with a fixture Registry authority. Set `THREADIFY_TEST_DATABASE_URL` to
+run it. Its optional private `THREADIFY_PROCESS_HTTP_HANDOFF` file holds the test
+server for browser testing; writing `<handoff>.stop` ends the hold. The loopback
+bootstrap route is available only in that test executable. The fixture verifies
+all four resource kinds remain drafts and repeated approval creates no duplicate
+versions. `THREADIFY_PROCESS_HTTP_AGENT_URL` optionally connects a real agent.
+
+The automated suites use controlled model outputs. A manual in-app-browser run
+also exercised a real local Ollama gateway (`glm-5.3-flash:cloud`) with synthetic
+multi-document supplier onboarding. Focused real-model checks confirmed that
+sample-only text introduces no policy requirements and a question answered in a
+different report is removed while retaining both reports' finding IDs. These
+checks do not establish general model quality or external provider behavior.

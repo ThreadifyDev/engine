@@ -201,6 +201,62 @@ def test_generation_requires_user_approval_before_any_specialist(monkeypatch):
     assert client.started == 0
 
 
+def test_coverage_gap_is_stable_and_removed_when_requirement_is_assigned():
+    value = understanding()
+    value["requirements"].append({"id": "r2", "text": "Record human review", "sources": ["description"]})
+    value["gaps"] = ["Configure the verification provider."]
+    once = design.validate_understanding(value)
+    assert design.validate_understanding(once) == once
+    assert len(once["gaps"]) == 2
+    once["artifacts"][0]["requirementIds"].append("r2")
+    assert design.validate_understanding(once)["gaps"] == value["gaps"]
+
+
+def test_progress_continues_ready_work_while_another_invocation_holds_a_claim():
+    client = MemoryClient()
+    work = [design.Work("slow", "job", "Slow author"),
+            design.Work("done", "profile", "Completed author"),
+            design.Work("review", "review_artifact", "Ready review", ("done",)),
+            design.Work("blocked", "review_artifact", "Blocked review", ("slow",))]
+    client.process["run"] = {"tasks": [
+        {"id": "slow", "status": "running", "leaseExpiresAt": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()},
+        {"id": "done", "status": "completed"},
+        {"id": "review", "status": "queued"},
+        {"id": "blocked", "status": "queued"},
+    ]}
+    result = design.progress(client.process, "generate_process_resources", work)
+    assert result["status"] == "in_progress"
+    assert "Call generate_process_resources" in result["next"]
+    client.process["run"]["tasks"][2]["status"] = "completed"
+    assert design.progress(client.process, "generate_process_resources", work)["status"] == "running_elsewhere"
+    client.process["run"]["tasks"][0]["leaseExpiresAt"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    assert design.progress(client.process, "generate_process_resources", work)["status"] == "in_progress"
+
+
+def test_synthesis_receives_complete_source_inventory(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        client.process["documents"] = [
+            {"id": "operations", "name": "Operations.md", "text": "Verify suppliers."},
+            {"id": "finance", "name": "Finance.md", "text": "Require human finance approval."},
+        ]
+        async def fake(role, instruction, payload, validate, tools=()):
+            if role == "understanding":
+                assert payload["sourceInventory"] == [
+                    {"id": "description", "name": "User explanation"},
+                    {"id": "operations", "name": "Operations.md"},
+                    {"id": "finance", "name": "Finance.md"},
+                ]
+            return _analysis_response(role, payload, validate)
+        monkeypatch.setattr(design, "specialist", fake)
+        for _ in range(3):
+            result = await design.analyze(client)
+            if result["status"] == "understanding_ready":
+                break
+        assert result["status"] == "understanding_ready"
+    asyncio.run(scenario())
+
+
 def test_generation_runs_authors_concurrently_and_resumes_without_repeating(monkeypatch):
     async def scenario():
         client = MemoryClient()
@@ -552,6 +608,47 @@ def _implementation(tool):
     while hasattr(tool, "__wrapped__"):
         tool = tool.__wrapped__
     return tool
+
+
+def test_slow_wave_renews_only_its_own_claim(monkeypatch):
+    async def scenario():
+        client = MemoryClient()
+        work = [design.Work('owned', 'analysis', 'Owned'), design.Work('elsewhere', 'analysis', 'Elsewhere')]
+        await client.start(1, 'analysis', [w.task() for w in work])
+        run_id = client.process['run']['id']
+        await client.task(run_id, 'elsewhere', 'running', claim=str(uuid4()))
+        other_claim = copy.deepcopy(client.process['run']['tasks'][1])
+        started, renewed = asyncio.Event(), asyncio.Event()
+        original_task = client.task
+        renewals = []
+
+        async def record(run_id, task_id, status, **extra):
+            before = next(t for t in client.process['run']['tasks'] if t['id'] == task_id)
+            refreshing = status == 'running' and before['status'] == 'running'
+            result = await original_task(run_id, task_id, status, **extra)
+            if refreshing:
+                renewals.append(task_id)
+                renewed.set()
+            return result
+
+        async def poll_delay(_seconds):
+            await started.wait()
+            await asyncio.sleep(0)
+
+        async def execute(item, _results):
+            assert item.id == 'owned'
+            started.set()
+            await renewed.wait()
+            return {'finding': 'Completed after claim renewal'}
+
+        client.task = record
+        monkeypatch.setattr(design, 'CLAIM_RENEWAL_SECONDS', 0)
+        monkeypatch.setattr(design, 'asyncio', SimpleNamespace(**{**vars(asyncio), 'sleep': poll_delay}))
+        result = await asyncio.wait_for(design._wave(client, await client.get(), work, execute), 2)
+        assert renewals and set(renewals) == {'owned'}
+        assert result['run']['tasks'][0]['status'] == 'completed'
+        assert result['run']['tasks'][1] == other_claim
+    asyncio.run(scenario())
 
 
 def test_process_read_returns_bounded_summary_and_explicit_single_artifact(tools, monkeypatch):
