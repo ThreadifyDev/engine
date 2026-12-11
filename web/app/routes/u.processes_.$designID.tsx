@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Check, CheckCircle2, Copy, Download, FileText, Loader2, Play, Save, Sparkles, Square, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, Check, CheckCircle2, Copy, Download, FileText, ListChecks, Loader2, Play, Save, Sparkles, Square, Trash2, Upload } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import WorkspacePage from '~/components/WorkspacePage';
 import Alert from '~/components/Alert';
@@ -10,6 +10,7 @@ import { usePermissions } from '~/components/SessionProvider';
 import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
 import ArtifactDetails from '~/components/processes/ArtifactDetails';
 import ArtifactNavigator from '~/components/processes/ArtifactNavigator';
+import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import {
   artifactDisplayName, artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
   type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
@@ -25,23 +26,23 @@ function download(name: string, contents: string, type = 'text/plain') {
 }
 
 function DocumentPreview({ document }: { document: ProcessDocument }) {
-  const [open, setOpen] = useState(false);
+  return <GuideDisclosure openLabel="Read extracted content" closeLabel="Hide extracted content" icon={FileText} className="mt-3">
+    <DocumentPreviewContent document={document} />
+  </GuideDisclosure>;
+}
+
+function DocumentPreviewContent({ document }: { document: ProcessDocument }) {
   const preview: { label: string; text: string }[] = [];
-  if (open) {
-    let remaining = 20_000;
-    for (const section of document.sections?.length ? document.sections : [{ label: 'Extracted text', text: document.text }]) {
-      preview.push({ label: section.label, text: section.text.slice(0, remaining) });
-      remaining -= section.text.length;
-      if (remaining <= 0) break;
-    }
+  let remaining = 20_000;
+  for (const section of document.sections?.length ? document.sections : [{ label: 'Extracted text', text: document.text }]) {
+    preview.push({ label: section.label, text: section.text.slice(0, remaining) });
+    remaining -= section.text.length;
+    if (remaining <= 0) break;
   }
-  return <details className="mt-3 text-xs text-stone-600" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold">Read extracted content</summary>
-    {open && <><p className="mt-2 font-mono text-[10px]">Source ID: {document.id}</p>
+  return <div className="text-xs text-stone-600"><p className="font-mono text-[10px]">Source ID: {document.id}</p>
       <div className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap rounded bg-white p-3">{preview.map((section, i) => <section key={i} className="mb-4"><h4 className="mb-2 font-bold">{section.label}</h4><p>{section.text}</p></section>)}</div>
       <div className="mt-2 flex flex-wrap items-center gap-3"><span>Preview shows up to 20,000 characters.</span><button type="button" className="font-semibold underline" onClick={() => download(`${document.name.replace(/[^A-Za-z0-9_.-]/g, '_')}.extracted.txt`, document.text)}>Download all extracted text</button></div>
-    </>}
-  </details>;
+  </div>;
 }
 
 export default function ProcessWorkspace() {
@@ -215,11 +216,11 @@ export default function ProcessWorkspace() {
           <div className="flex gap-2">{running && <button type="button" className={processButton} disabled={Boolean(busy)} onClick={stop}><Square className="h-3 w-3" />Stop tasks</button>}
             {run.status !== 'completed' && <button type="button" className={processButton} disabled={!actionReady || run.status === 'cancelled'} onClick={() => launch(run.phase)}><Play className="h-3.5 w-3.5" />Continue {run.phase}</button>}</div>
         </div>
-        <details className="mt-3" open={running}><summary className="cursor-pointer text-xs font-semibold text-stone-600">Specialist tasks and reviewer findings</summary>
-        <ul className="mt-3 grid max-h-96 gap-2 overflow-auto md:grid-cols-2">{run.tasks.map(task => <li key={task.id} className="flex items-start gap-2 rounded-lg bg-stone-50 px-3 py-2 text-xs">
+        <GuideDisclosure openLabel="Specialist tasks and reviewer findings" closeLabel="Hide specialist tasks and reviewer findings" icon={ListChecks} className="mt-3">
+        <ul className="grid max-h-96 gap-2 overflow-auto md:grid-cols-2">{run.tasks.map(task => <li key={task.id} className="flex items-start gap-2 rounded-lg bg-stone-50 px-3 py-2 text-xs">
           {task.status === 'running' ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : task.status === 'completed' ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" /> : <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-stone-300" />}
-          <div className="min-w-0 flex-1"><span className="font-semibold">{task.label}</span><span className="ml-2 text-stone-500">{task.status}</span>{task.error && <p className="mt-1 break-words text-red-700">{task.error}</p>}{taskReview(task) && <details className="mt-2 rounded border border-stone-200 bg-white p-2"><summary className="cursor-pointer font-semibold">Reviewer findings</summary><div className="mt-2 break-words leading-5 text-stone-600 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-4"><ReactMarkdown components={{ img: () => null }}>{taskReview(task)!}</ReactMarkdown></div></details>}</div>
-        </li>)}</ul></details>
+          <div className="min-w-0 flex-1"><span className="font-semibold">{task.label}</span><span className="ml-2 text-stone-500">{task.status}</span>{task.error && <p className="mt-1 break-words text-red-700">{task.error}</p>}{taskReview(task) && <GuideDisclosure openLabel="Reviewer findings" closeLabel="Hide reviewer findings" icon={CheckCircle2} className="mt-2 rounded border border-stone-200 bg-white p-2"><div className="break-words leading-5 text-stone-600 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-4"><ReactMarkdown components={{ img: () => null }}>{taskReview(task)!}</ReactMarkdown></div></GuideDisclosure>}</div>
+        </li>)}</ul></GuideDisclosure>
       </section>}
 
       {state.conflict && <div role="alert" className="mb-4 rounded-xl border-2 border-amber-500 bg-amber-50 p-4 text-sm text-amber-950">
@@ -281,7 +282,7 @@ export default function ProcessWorkspace() {
               {checked?.artifacts.find(item => item.id === artifact.id)?.errors.map((message, i) => <p key={i} className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-800">{message}</p>)}
             </div>}
           </div>
-          {process.review && <details className="rounded-xl border-2 border-ink bg-white p-4"><summary className="cursor-pointer text-sm font-bold">Process review findings</summary><div className="mt-3 text-sm leading-6 text-stone-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5"><ReactMarkdown components={{ img: () => null }}>{process.review}</ReactMarkdown></div></details>}
+          {process.review && <GuideDisclosure openLabel="Process review findings" closeLabel="Hide process review findings" icon={CheckCircle2} className="rounded-xl border-2 border-ink bg-white p-4"><div className="text-sm leading-6 text-stone-600 [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5"><ReactMarkdown components={{ img: () => null }}>{process.review}</ReactMarkdown></div></GuideDisclosure>}
           <section className="rounded-xl border-2 border-ink bg-white p-5">
             <h2 className="text-xl">Review and create drafts</h2><p className="mt-2 text-sm leading-6 text-stone-500">Approve these exact saved files to create {process.artifacts.length} resources. They will be saved as drafts; this does not activate the process or run jobs.</p>
             {state.dirty && <p className="mt-2 text-xs text-amber-700">Save code changes before validating or approving.</p>}

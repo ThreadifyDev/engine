@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Link2, Plus, Trash2 } from 'lucide-react';
+import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import { userRequirement, type ArtifactKind, type ProcessDocument, type ProcessUnderstanding } from '~/lib/process-design';
 
 export const processInput = 'w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-cloud-dark focus:ring-2 focus:ring-cloud-dark/30 disabled:bg-stone-50 disabled:text-stone-500';
@@ -23,22 +24,26 @@ function ListInput({ value, onChange, multiline = false, placeholder }: { value:
     : <input className={processInput} value={text} onChange={e => change(e.target.value)} placeholder={placeholder} />;
 }
 
-function ReferencePicker({ label, value, options, onChange }: {
+type ReferencePickerProps = {
   label: string; value: string[]; options: { id: string; label: string }[]; onChange: (next: string[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
+};
+
+function ReferencePicker(props: ReferencePickerProps) {
+  return <GuideDisclosure openLabel={`${props.label} (${props.value.length} selected)`} closeLabel={`Hide ${props.label.toLowerCase()}`} icon={Link2} className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+    <ReferenceChoices {...props} />
+  </GuideDisclosure>;
+}
+
+function ReferenceChoices({ value, options, onChange }: ReferencePickerProps) {
   const missing = value.filter(id => !options.some(option => option.id === id));
   const choices = [...options, ...missing.map((id, i) => ({ id, label: `Unavailable reference ${i + 1} — remove or replace this selection` }))];
-  return <details className="rounded-lg border border-stone-200 bg-stone-50 p-3" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer text-xs font-semibold text-stone-600">{label} ({value.length} selected)</summary>
-    {open && <div className="mt-3 max-h-60 space-y-2 overflow-auto">
+  return <div className="max-h-60 space-y-2 overflow-auto">
       {choices.map(choice => <label key={choice.id} className="flex cursor-pointer items-start gap-2 rounded p-1 text-xs leading-5 text-stone-600">
         <input type="checkbox" className="mt-1 shrink-0 accent-ink" checked={value.includes(choice.id)} onChange={event => onChange(event.target.checked ? [...value, choice.id] : value.filter(id => id !== choice.id))} />
         <span>{choice.label}</span>
       </label>)}
       {!choices.length && <p className="text-xs text-stone-500">Nothing available to link yet.</p>}
-    </div>}
-  </details>;
+  </div>;
 }
 
 function sourceLabel(source: string, documents: ProcessDocument[]) {
