@@ -9,8 +9,9 @@ import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
 import ArtifactDetails from '~/components/processes/ArtifactDetails';
+import ArtifactNavigator from '~/components/processes/ArtifactNavigator';
 import {
-  artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
+  artifactDisplayName, artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
   type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
 } from '~/lib/process-design';
 
@@ -263,12 +264,16 @@ export default function ProcessWorkspace() {
         </> : <p className="rounded-xl bg-stone-50 p-6 text-sm text-stone-500">{running ? 'Analysis is in progress. The combined understanding will appear here.' : 'Add your explanation or documents, then ask the agent to analyze the process.'}</p>}
       </section>}
 
-      {tab === 'files' && <section className="space-y-5">
+      {tab === 'files' && <section className="min-w-0 space-y-5">
         {!process.artifacts.length ? <div className="rounded-2xl border-[3px] border-ink bg-white p-7 text-sm text-stone-500">{running ? 'Specialists are preparing your files. Their completed proposals are saved as they finish.' : 'Confirm the process understanding to generate the rulebooks, jobs, and profiles for review.'}</div> : <>
-          <div className="grid items-start gap-4 xl:grid-cols-[240px_minmax(0,1fr)]">
-            <nav aria-label="Generated files" className="space-y-2">{process.artifacts.map(item => <button type="button" key={item.id} onClick={() => setSelectedArtifact(item.id)} aria-current={artifact?.id === item.id ? 'page' : undefined} className={`w-full rounded-xl border-2 p-3 text-left ${artifact?.id === item.id ? 'border-ink bg-cloud-light' : 'border-stone-200 bg-white hover:border-stone-400'}`}><span className="block break-all font-mono text-xs font-bold">{artifactFilename(item)}</span><span className="mt-1 block text-xs text-stone-500">{item.area || item.kind}</span></button>)}</nav>
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+            <ArtifactNavigator artifacts={process.artifacts} selectedId={artifact?.id} onSelect={setSelectedArtifact} />
             {artifact && <div className="min-w-0 overflow-hidden rounded-xl border-2 border-ink bg-white">
-              <div className="space-y-3 border-b border-stone-200 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="break-all font-mono text-sm font-bold">{artifactFilename(artifact)}</h2><div className="flex gap-2">
+              <div className="space-y-3 border-b border-stone-200 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1 basis-48">
+                <p className="mb-1 text-xs font-semibold text-stone-500">Resource {process.artifacts.indexOf(artifact) + 1} of {process.artifacts.length} · <span className="capitalize">{artifact.kind}</span></p>
+                <h2 className="font-sans text-lg font-extrabold leading-6 [overflow-wrap:anywhere]">{artifactDisplayName(artifact)}</h2>
+                <p className="mt-1 font-mono text-[10px] leading-4 text-stone-500 [overflow-wrap:anywhere]">{artifactFilename(artifact)}</p>
+              </div><div className="flex flex-wrap gap-2">
                 <button type="button" className={processButton} onClick={async () => { try { await navigator.clipboard.writeText(artifact.source); setCopied(artifact.id); } catch { setError('Could not copy. Select the code and copy it manually.'); } }}><Copy className="h-3.5 w-3.5" />{copied === artifact.id ? 'Copied' : 'Copy'}</button>
                 <button type="button" className={processButton} onClick={() => download(artifactFilename(artifact), artifact.source)}><Download className="h-3.5 w-3.5" />Download</button>
               </div></div><ArtifactDetails key={artifact.id} artifact={artifact} understanding={process.understanding} /></div>

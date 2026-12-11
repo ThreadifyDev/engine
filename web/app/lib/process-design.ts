@@ -134,6 +134,11 @@ export function artifactFilename(artifact: Pick<ProcessArtifact, 'name' | 'kind'
   return `${artifact.name.replace(/[^A-Za-z0-9_.-]/g, '_')}.${artifact.kind}.ts`;
 }
 
+export function artifactDisplayName(artifact: Pick<ProcessArtifact, 'name'>): string {
+  return artifact.name.split(/[_-]+/).filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
 export function processAgentPrompt(phase: 'analysis' | 'generation', id: string): string {
   const tool = phase === 'analysis' ? 'analyze_process' : 'generate_process_resources';
   return `Please call ${tool} with design_id=${JSON.stringify(id)}. Use the saved process and report progress here. ${phase === 'analysis' ? 'Analyze all saved explanations and documents, splitting large content among specialists, then save the understanding for my review.' : 'Use only the approved understanding as fresh context and run independent resource specialists concurrently. Generate reviewable drafts; I will approve resource creation separately.'}`;
