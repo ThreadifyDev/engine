@@ -15,10 +15,10 @@ import (
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
-// ErrNotCodeRulebookGraph is returned where a Gherkin contract graph is asked
+// ErrNotCodeRulebookGraph is returned where a Gherkin rulebook graph is asked
 // for while code rulebooks are checking steps. Callers treat it as "no graph":
 // code rulebooks don't define parties, transitions or terminal steps.
-var ErrNotCodeRulebookGraph = errors.New("code rulebooks have no contract graph")
+var ErrNotCodeRulebookGraph = errors.New("code rulebooks have no legacy rulebook graph")
 
 // codeRulebookStepCommitter is implemented by Postgres LiveStepStateRepository
 // to commit step log, live step state, waitFor result, and pg_notify in one CTE.
@@ -39,8 +39,8 @@ type codeRulebookStepCommitter interface {
 // CommitCodeRulebookStep fall back to the multi-call path.
 func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, stepName, ownerID string, req *domain.RecordEventCmd, thread *domain.Thread) {
 	submitted := s.submitThreadValidation(threadID, func(ctx context.Context) {
-		if thread == nil || thread.ContractName == "" || s.codeRulebooks == nil {
-			s.handleNoContractStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
+		if thread == nil || thread.RulebookName == "" || s.codeRulebooks == nil {
+			s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
 			return
 		}
 		rb, err := s.codeRulebooks.ForThread(ctx, thread)
@@ -74,7 +74,7 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			n := &notifications[i]
 			n.NotificationID = uuid.New().String()
 			n.ThreadID, n.StepID, n.StepName, n.OwnerID = threadID, stepID, stepName, ownerID
-			n.ContractName = thread.ContractName
+			n.RulebookName = thread.RulebookName
 			n.StepStatus = req.Status
 			n.Status = ValidationStatusViolated
 			n.Timestamp = at
@@ -119,7 +119,7 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 			s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
 			return
 		}
-		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openContractGraph(), thread, req.Status, req)
+		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openRulebookGraph(), thread, req.Status, req)
 		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
 			s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
 		}
@@ -193,7 +193,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 	}
 
 	eventTimestamp := recordEventTimestamp(req)
-	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, existingViolations, openContractGraph(), eventTimestamp)
+	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, existingViolations, openRulebookGraph(), eventTimestamp)
 	params.InvocationID = req.InvocationID
 	if len(jobRuns) > 0 {
 		raw, err := postgres.JobRunInsertRows(jobRuns)
@@ -210,7 +210,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		InvocationID: req.InvocationID,
 		StepStatus:   originalStatus,
 		Decision:     finalStatus,
-		Message:      fmt.Sprintf("Contract validation %s (reported execution: %s)", finalStatus, originalStatus),
+		Message:      fmt.Sprintf("Rulebook validation %s (reported execution: %s)", finalStatus, originalStatus),
 		Violations:   existingViolations,
 	}
 
@@ -235,7 +235,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		ContractName:   thread.ContractName,
+		RulebookName:   thread.RulebookName,
 		StepStatus:     originalStatus,
 		Status:         ValidationStatusNone,
 		Severity:       string(domain.SeverityInfo),
@@ -252,7 +252,7 @@ func (s *NotificationService) processCodeRulebookCommit(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		ContractName:   thread.ContractName,
+		RulebookName:   thread.RulebookName,
 		Source:         domain.NotificationSourceRule,
 		StepStatus:     originalStatus,
 		Status:         finalStatus,
@@ -404,7 +404,7 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 		ThreadID:     thread.ID,
 		StepName:     "global",
 		OwnerID:      actorID,
-		ContractName: thread.ContractName,
+		RulebookName: thread.RulebookName,
 		StepStatus:   string(thread.Status),
 		Timestamp:    at,
 		Source:       domain.NotificationSourceRule,
@@ -454,7 +454,7 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 		return
 	}
 	thread, err := s.GetThread(run.TriggerThreadID)
-	if err != nil || thread == nil || thread.ContractName == "" {
+	if err != nil || thread == nil || thread.RulebookName == "" {
 		return
 	}
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
@@ -505,7 +505,7 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 		ThreadID:     thread.ID,
 		StepName:     "global",
 		OwnerID:      "job:" + run.JobName,
-		ContractName: thread.ContractName,
+		RulebookName: thread.RulebookName,
 		StepStatus:   string(thread.Status),
 		Timestamp:    at,
 		Source:       domain.NotificationSourceRule,
@@ -557,7 +557,7 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 // ScheduleThreadStartAfterRules schedules every thread-start `after` rule
 // declared in the thread's pinned rulebook bundle (including imports).
 func (s *NotificationService) ScheduleThreadStartAfterRules(ctx context.Context, thread *domain.Thread) {
-	if s.timeoutMonitor == nil || s.codeRulebooks == nil || thread == nil || thread.ContractName == "" {
+	if s.timeoutMonitor == nil || s.codeRulebooks == nil || thread == nil || thread.RulebookName == "" {
 		return
 	}
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
@@ -578,7 +578,7 @@ func (s *NotificationService) ScheduleThreadStartAfterRules(ctx context.Context,
 				Timeout:      rb.Root.Rulebook.MaxDuration,
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   startedAt.UTC().Add(maxDur),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 				Metadata: map[string]interface{}{
 					"owner_id":   thread.OwnerID,
 					"company_id": thread.CompanyID,
@@ -613,7 +613,7 @@ func (s *NotificationService) ScheduleThreadStartAfterRules(ctx context.Context,
 				Timeout:      rule.After.Wait,
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   startedAt.UTC().Add(wait),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 				Metadata: map[string]interface{}{
 					"owner_id":        thread.OwnerID,
 					"company_id":      thread.CompanyID,
@@ -666,7 +666,7 @@ func (s *NotificationService) scheduleStepAfterRules(
 				Timeout:      rule.After.Wait,
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   at.UTC().Add(wait),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 				Metadata: map[string]interface{}{
 					"owner_id":        thread.OwnerID,
 					"company_id":      thread.CompanyID,
@@ -708,7 +708,7 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 	if err != nil || thread == nil {
 		return false, nil
 	}
-	if !thread.AcceptsSteps() || thread.ContractName == "" {
+	if !thread.AcceptsSteps() || thread.RulebookName == "" {
 		return false, nil
 	}
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
@@ -757,7 +757,7 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 		v.StepID = triggerStepID
 		v.StepName = stepName
 		v.OwnerID = thread.OwnerID
-		v.ContractName = thread.ContractName
+		v.RulebookName = thread.RulebookName
 		v.StepStatus = string(thread.Status)
 		v.Status = ValidationStatusViolated
 		v.NotificationType = domain.NotificationTypeRuleViolated

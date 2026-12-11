@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-// ViolationType represents the type of contract violation
+// ViolationType represents the type of rulebook violation
 type ViolationType string
 
 const (
@@ -39,7 +39,7 @@ type NotificationSource string
 
 const (
 	NotificationSourceStep   NotificationSource = "step"   // SDK-reported step status (was: execution)
-	NotificationSourceRule   NotificationSource = "rule"   // Contract validation result (was: validation)
+	NotificationSourceRule   NotificationSource = "rule"   // Rulebook validation result (was: validation)
 	NotificationSourceThread NotificationSource = "thread" // Thread-level events
 )
 
@@ -98,7 +98,7 @@ type ValidationNotification struct {
 	StepID         string
 	StepName       string
 	OwnerID        string // Who published the step
-	ContractName   string // Contract name (empty for non-contract threads)
+	RulebookName   string // Rulebook name (empty for free-form threads)
 
 	// Notification metadata
 	Source           NotificationSource // step, rule, or thread

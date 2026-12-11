@@ -61,10 +61,10 @@ func setupTestCompany(t *testing.T, db *dbhelpers.Helpers, companyID, ownerUserI
 	db.AssignRole(t, ownerUserID, "user", "admin")
 }
 
-func CreateThread(t *testing.T, pool *pgxpool.Pool, user *TestUser, contractName string, contractVersion int, opts ...dbhelpers.ThreadOption) string {
+func CreateThread(t *testing.T, pool *pgxpool.Pool, user *TestUser, rulebookName string, rulebookVersion int, opts ...dbhelpers.ThreadOption) string {
 	t.Helper()
 	threadID := uuid.NewString()
-	dbhelpers.New(pool).CreateTestThread(t, threadID, user.CompanyID, user.ServiceAccountID, contractName, contractVersion, opts...)
+	dbhelpers.New(pool).CreateTestThread(t, threadID, user.CompanyID, user.ServiceAccountID, rulebookName, rulebookVersion, opts...)
 	return threadID
 }
 

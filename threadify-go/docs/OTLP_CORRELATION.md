@@ -1,6 +1,6 @@
 # Thread Key Correlation
 
-A thread remains the unit that owns a contract. Multiple services, SDK connections, or `threadify-otel` bridges can contribute steps to the same logical run via a shared `threadKey` without needing to pass around the internal UUID.
+A thread remains the unit that owns a rulebook. Multiple services, SDK connections, or `threadify-otel` bridges can contribute steps to the same logical run via a shared `threadKey` without needing to pass around the internal UUID.
 
 ## Team scoping
 

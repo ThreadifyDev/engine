@@ -562,7 +562,7 @@ func (r *queryResolver) Thread(ctx context.Context, id string) (*domain.Thread, 
 }
 
 // Threads is the resolver for the threads field.
-func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
+func (r *queryResolver) Threads(ctx context.Context, actor *string, rulebookName *string, rulebookVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	resolverStart := perf.Now()
 	perf.Log("\n[PERF] ========== Threads() Resolver START ==========\n")
 	defer func() {
@@ -612,8 +612,8 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 	queryStart := perf.Now()
 	threads, totalCount, err := postgresRepo.QueryThreadsWithFilter(queryCtx, authContext.CompanyID, postgres.ThreadFilter{
 		Actor:           actor,
-		ContractName:    contractName,
-		ContractVersion: contractVersion,
+		RulebookName:    rulebookName,
+		RulebookVersion: rulebookVersion,
 		Status:          status,
 		Tags:            tags,
 		Refs:            refFilter,
@@ -648,8 +648,8 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, contractName
 	}, nil
 }
 
-// ThreadsByContract is the resolver for the threadsByContract field.
-func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
+// ThreadsByRulebook is the resolver for the threadsByRulebook field.
+func (r *queryResolver) ThreadsByRulebook(ctx context.Context, rulebookName string, rulebookVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	// Get user info from context
 	authCtx, err := getUserInfoFromContext(ctx)
 	ownerID, companyID := "", ""
@@ -675,15 +675,15 @@ func (r *queryResolver) ThreadsByContract(ctx context.Context, contractName stri
 	}
 
 	// Query threads with SQL-based access filtering
-	threads, totalCount, err := postgresRepo.QueryThreadsWithAccess(withThreadFetchSelections(ctx), companyID, ownerID, actor, &contractName, contractVersion, status, tags, startedAfter, startedBefore, nil, nil, limitVal, offsetVal)
+	threads, totalCount, err := postgresRepo.QueryThreadsWithAccess(withThreadFetchSelections(ctx), companyID, ownerID, actor, &rulebookName, rulebookVersion, status, tags, startedAfter, startedBefore, nil, nil, limitVal, offsetVal)
 	if err != nil {
-		r.logger.Error("failed to query threads by contract",
+		r.logger.Error("failed to query threads by rulebook",
 			zap.String("company_id", companyID),
 			zap.String("owner_id", ownerID),
-			zap.String("contract_name", contractName),
+			zap.String("rulebook_name", rulebookName),
 			zap.Error(err),
 		)
-		return nil, apperrors.NewInternalError("Failed to query threads by contract", err)
+		return nil, apperrors.NewInternalError("Failed to query threads by rulebook", err)
 	}
 
 	// Batch load refs if needed
@@ -858,9 +858,9 @@ func (r *queryResolver) ThreadChain(ctx context.Context, rootID string, maxDepth
 	return threads, nil
 }
 
-// ContractGraph is the resolver for the contractGraph field.
-func (r *queryResolver) ContractGraph(ctx context.Context, name string, version *int) (*domain.ContractGraph, error) {
-	r.logger.Info("ContractGraph resolver called",
+// RulebookGraph is the resolver for the rulebookGraph field.
+func (r *queryResolver) RulebookGraph(ctx context.Context, name string, version *int) (*domain.RulebookGraph, error) {
+	r.logger.Info("RulebookGraph resolver called",
 		zap.String("name", name),
 		zap.Any("version", version))
 
@@ -871,11 +871,11 @@ func (r *queryResolver) ContractGraph(ctx context.Context, name string, version 
 		return nil, fmt.Errorf("authentication required: %w", err)
 	}
 
-	r.logger.Info("User authenticated for contract graph",
+	r.logger.Info("User authenticated for rulebook graph",
 		zap.String("company_id", authContext.CompanyID),
-		zap.String("contract_name", name))
+		zap.String("rulebook_name", name))
 
-	// Code rulebooks do not compile to static Gherkin contract graphs.
+	// Code rulebooks do not compile to static Gherkin rulebook graphs.
 	return nil, service.ErrNotCodeRulebookGraph
 }
 
@@ -1200,6 +1200,11 @@ func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
 }
 
+// NangoConnector is the resolver for the nangoConnector field.
+func (r *queryResolver) NangoConnector(ctx context.Context, team *string) (scalars.JSON, error) {
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.NangoConnector(ctx, optionalString(team)) })
+}
+
 // FusedConnector is the resolver for the fusedConnector field.
 func (r *queryResolver) FusedConnector(ctx context.Context, team *string) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.FusedConnector(ctx, optionalString(team)) })
@@ -1306,8 +1311,8 @@ func (r *queryResolver) JobRuns(ctx context.Context, job *string, threadID *stri
 }
 
 // JobFlowGraph is the resolver for the jobFlowGraph field.
-func (r *queryResolver) JobFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*generated.JobFlowGraph, error) {
-	return r.jobFlowGraphQuery(ctx, contract, includeDrafts)
+func (r *queryResolver) JobFlowGraph(ctx context.Context, rulebook *string, includeDrafts *bool) (*generated.JobFlowGraph, error) {
+	return r.jobFlowGraphQuery(ctx, rulebook, includeDrafts)
 }
 
 // ThreadComparisonFlow is the resolver for the threadComparisonFlow field.
@@ -1330,8 +1335,8 @@ func (r *queryResolver) RulebookDraft(ctx context.Context, input generated.Ruleb
 	return r.rulebookDraft(ctx, input)
 }
 
-// ContractViolations is the resolver for the contractViolations field.
-func (r *queryResolver) ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error) {
+// RulebookViolations is the resolver for the rulebookViolations field.
+func (r *queryResolver) RulebookViolations(ctx context.Context, rulebookName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error) {
 	authCtx, err := getUserInfoFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: %w", err)
@@ -1360,7 +1365,7 @@ func (r *queryResolver) ContractViolations(ctx context.Context, contractName *st
 	notifications, err := notifRepo.GetGlobalNotifications(
 		ctx,
 		authCtx.CompanyID,
-		contractName,
+		rulebookName,
 		refKey,
 		refValue,
 		severity,
@@ -1370,11 +1375,11 @@ func (r *queryResolver) ContractViolations(ctx context.Context, contractName *st
 		offsetVal,
 	)
 	if err != nil {
-		r.logger.Error("failed to get contract violations",
+		r.logger.Error("failed to get rulebook violations",
 			zap.String("company_id", authCtx.CompanyID),
 			zap.Error(err),
 		)
-		return nil, fmt.Errorf("failed to fetch contract violations: %w", err)
+		return nil, fmt.Errorf("failed to fetch rule violations: %w", err)
 	}
 
 	return notifications, nil

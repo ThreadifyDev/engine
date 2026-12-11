@@ -4,12 +4,12 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({
-  stdin: {contents: "export * from './app/components/contracts/rulebook';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
+  stdin: {contents: "export * from './app/components/rulebooks/rulebook';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
   bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
 });
 const {defaultVersion, displayStatus, nextStatuses, originLabel, reachSummary} = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 
-const info = (liveVersion, latestVersion, versions) => ({contract: {id: 'c1', name: 'checkout', latestVersion, liveVersion}, versions});
+const info = (liveVersion, latestVersion, versions) => ({rulebook: {id: 'c1', name: 'checkout', latestVersion, liveVersion}, versions});
 
 test('the live version is the one threads use when they name none', () => {
   const published = info(2, 3, [{version: 1, status: 'live'}, {version: 2, status: 'live'}, {version: 3, status: 'draft'}]);

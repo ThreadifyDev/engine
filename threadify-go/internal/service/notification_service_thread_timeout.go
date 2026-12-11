@@ -13,7 +13,7 @@ import (
 func (s *NotificationService) scheduleThreadMaxDurationTimeout(
 	ctx context.Context,
 	threadID string,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	thread *domain.Thread,
 	createdAt time.Time,
 ) {
@@ -25,18 +25,18 @@ func (s *NotificationService) scheduleThreadMaxDurationTimeout(
 		return
 	}
 
-	// Check if contract has max_duration validation
+	// Check if rulebook has max_duration validation
 	if graph.Validation == nil {
-		s.logger.Debug("contract graph has no validation section",
+		s.logger.Debug("rulebook graph has no validation section",
 			zap.String("thread_id", threadID),
-			zap.String("contract", thread.ContractName),
+			zap.String("rulebook", thread.RulebookName),
 		)
 		return
 	}
 	if graph.Validation.MaxDuration == "" {
-		s.logger.Debug("contract validation has no max_duration",
+		s.logger.Debug("rulebook validation has no max_duration",
 			zap.String("thread_id", threadID),
-			zap.String("contract", thread.ContractName),
+			zap.String("rulebook", thread.RulebookName),
 		)
 		return
 	}
@@ -44,9 +44,9 @@ func (s *NotificationService) scheduleThreadMaxDurationTimeout(
 	// Parse max duration
 	maxDuration, err := time.ParseDuration(graph.Validation.MaxDuration)
 	if err != nil {
-		s.logger.Warn("invalid max_duration format in contract",
+		s.logger.Warn("invalid max_duration format in rulebook",
 			zap.String("thread_id", threadID),
-			zap.String("contract", thread.ContractName),
+			zap.String("rulebook", thread.RulebookName),
 			zap.String("max_duration", graph.Validation.MaxDuration),
 			zap.Error(err),
 		)
@@ -67,7 +67,7 @@ func (s *NotificationService) scheduleThreadMaxDurationTimeout(
 		Timeout:      graph.Validation.MaxDuration,
 		ScheduledAt:  time.Now(),
 		DeadlineAt:   deadline,
-		ContractName: thread.ContractName,
+		RulebookName: thread.RulebookName,
 		Metadata: map[string]interface{}{
 			"owner_id":   thread.OwnerID,
 			"created_at": createdAt.Format(time.RFC3339),
@@ -78,13 +78,13 @@ func (s *NotificationService) scheduleThreadMaxDurationTimeout(
 	if err := s.timeoutMonitor.ScheduleTimeout(ctx, timeoutEvent); err != nil {
 		s.logger.Error("failed to schedule thread max_duration timeout",
 			zap.String("thread_id", threadID),
-			zap.String("contract", thread.ContractName),
+			zap.String("rulebook", thread.RulebookName),
 			zap.Error(err),
 		)
 	} else {
 		s.logger.Info("scheduled thread max_duration timeout",
 			zap.String("thread_id", threadID),
-			zap.String("contract", thread.ContractName),
+			zap.String("rulebook", thread.RulebookName),
 			zap.Duration("max_duration", maxDuration),
 			zap.Time("deadline", deadline),
 		)

@@ -152,7 +152,7 @@ func (l *Loader) CheckPermission(userPermissions []string, required string) bool
 			return true
 		}
 
-		// Wildcard match (e.g., "contract.read.*" matches "contract.read.order_contract")
+		// Wildcard match (e.g., "rulebook.read.*" matches "rulebook.read.order_rulebook")
 		if strings.HasSuffix(perm, ".*") {
 			prefix := strings.TrimSuffix(perm, ".*")
 			if strings.HasPrefix(required, prefix+".") || required == prefix {

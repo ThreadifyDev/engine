@@ -50,8 +50,9 @@ type NotificationService struct {
 }
 
 type threadValidationQueue struct {
-	running bool
-	jobs    []func(context.Context)
+	running  bool
+	jobs     []func(context.Context)
+	onAborts []func()
 }
 
 // submitThreadValidation serializes rulebook evaluations per threadID in FIFO
@@ -98,12 +99,53 @@ func (s *NotificationService) submitThreadValidation(threadID string, job func(c
 	if !submitted {
 		s.threadValMu.Lock()
 		q.running = false
+		aborts := q.onAborts
+		q.onAborts = nil
 		if s.threadValQueues[threadID] == q {
 			delete(s.threadValQueues, threadID)
 		}
 		s.threadValMu.Unlock()
+		for _, fn := range aborts {
+			fn()
+		}
 	}
 	return submitted
+}
+
+// DrainThreadValidations waits for all step validations already queued for
+// threadID to finish committing before a terminal transition (such as EndThread)
+// marks the thread completed or cancelled. Returns immediately when idle.
+func (s *NotificationService) DrainThreadValidations(ctx context.Context, threadID string) error {
+	if s == nil || threadID == "" {
+		return nil
+	}
+	s.threadValMu.Lock()
+	q, exists := s.threadValQueues[threadID]
+	if !exists || !q.running {
+		s.threadValMu.Unlock()
+		return nil
+	}
+	done := make(chan struct{})
+	var once sync.Once
+	finish := func() { once.Do(func() { close(done) }) }
+	q.jobs = append(q.jobs, func(context.Context) { finish() })
+	q.onAborts = append(q.onAborts, finish)
+	s.threadValMu.Unlock()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // SetLedgerHashStore overrides the LedgerHashStore used to chain and PQ-seal
@@ -166,7 +208,7 @@ func (s *NotificationService) ShouldReceiveNotification(
 }
 
 // ScheduleThreadMaxDurationTimeout exports scheduleThreadMaxDurationTimeout for tests.
-func (s *NotificationService) ScheduleThreadMaxDurationTimeout(ctx context.Context, threadID string, graph *domain.ContractGraph, thread *domain.Thread, now time.Time) {
+func (s *NotificationService) ScheduleThreadMaxDurationTimeout(ctx context.Context, threadID string, graph *domain.RulebookGraph, thread *domain.Thread, now time.Time) {
 	s.scheduleThreadMaxDurationTimeout(ctx, threadID, graph, thread, now)
 }
 
@@ -175,9 +217,9 @@ func (s *NotificationService) CancelThreadMaxDurationTimeout(ctx context.Context
 	s.cancelThreadMaxDurationTimeout(ctx, threadID)
 }
 
-// HandleNoContractStep exports handleNoContractStep for tests.
-func (s *NotificationService) HandleNoContractStep(ctx context.Context, threadID, stepID, stepName, ownerID string, req *domain.RecordEventCmd, thread *domain.Thread) {
-	s.handleNoContractStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
+// HandleNoRulebookStep exports handleNoRulebookStep for tests.
+func (s *NotificationService) HandleNoRulebookStep(ctx context.Context, threadID, stepID, stepName, ownerID string, req *domain.RecordEventCmd, thread *domain.Thread) {
+	s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
 }
 
 // GetRequiredPermissionsForNotification exports getRequiredPermissionsForNotification.
@@ -228,7 +270,7 @@ func (s *NotificationService) PerformAsyncValidation(
 	ownerID string,
 	req *domain.RecordEventCmd,
 	thread *domain.Thread,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	stepNode domain.GraphNode,
 ) {
 	submitted := s.validationPool.Submit(func(ctx context.Context) {
@@ -244,7 +286,7 @@ func (s *NotificationService) PerformAsyncValidation(
 		}
 
 		if graph == nil {
-			s.handleNoContractStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
+			s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
 			return
 		}
 
@@ -293,33 +335,33 @@ func (s *NotificationService) PerformAsyncValidation(
 	}
 }
 
-// handleNoContractStep handles steps on threads with no contract: emits an execution
+// handleNoRulebookStep handles steps on threads with no rulebook: emits an execution
 // notification and archives step state, then returns without validation.
-func (s *NotificationService) handleNoContractStep(
+func (s *NotificationService) handleNoRulebookStep(
 	ctx context.Context,
 	threadID, stepID, stepName, ownerID string,
 	req *domain.RecordEventCmd,
 	thread *domain.Thread,
 ) {
-	// Only complete a wait barrier when the thread had a contract or an explicit invocationId.
-	if (thread != nil && thread.ContractName != "") || (req != nil && req.InvocationID != "") {
-		s.finishWait(ctx, req, stepID, "unvalidated", "Thread has no contract", nil, true)
+	// Only complete a wait barrier when the thread had a rulebook or an explicit invocationId.
+	if (thread != nil && thread.RulebookName != "") || (req != nil && req.InvocationID != "") {
+		s.finishWait(ctx, req, stepID, "unvalidated", "Thread has no rulebook", nil, true)
 	}
-	contractName := ""
+	rulebookName := ""
 	if thread != nil {
-		contractName = thread.ContractName
+		rulebookName = thread.RulebookName
 	}
 
 	var message string
 	switch req.Status {
 	case StepStatusSuccess:
-		message = fmt.Sprintf("Step %q completed successfully (no contract)", stepName)
+		message = fmt.Sprintf("Step %q completed successfully (no rulebook)", stepName)
 	case StepStatusFailed:
-		message = fmt.Sprintf("Step %q failed (no contract)", stepName)
+		message = fmt.Sprintf("Step %q failed (no rulebook)", stepName)
 	case StepStatusError:
-		message = fmt.Sprintf("Step %q encountered an error (no contract)", stepName)
+		message = fmt.Sprintf("Step %q encountered an error (no rulebook)", stepName)
 	default:
-		message = fmt.Sprintf("Step %q recorded with status %q (no contract)", stepName, req.Status)
+		message = fmt.Sprintf("Step %q recorded with status %q (no rulebook)", stepName, req.Status)
 	}
 	idempKey := req.IdempotencyKey
 	if idempKey == "" {
@@ -333,7 +375,7 @@ func (s *NotificationService) handleNoContractStep(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		ContractName:   contractName,
+		RulebookName:   rulebookName,
 		StepStatus:     req.Status,
 		Status:         ValidationStatusNone,
 		Severity:       string(domain.SeverityInfo),
@@ -352,10 +394,10 @@ func (s *NotificationService) handleNoContractStep(
 	if err := s.activityRepo.ArchiveStepState(ctx, buildStepStateSnapshot(
 		stepID, threadID, stepName, idempKey, req.Status, ownerID, req, 0, "", "",
 	)); err != nil {
-		s.logger.Error("failed to archive step state (no contract)", zap.Error(err))
+		s.logger.Error("failed to archive step state (no rulebook)", zap.Error(err))
 	}
 
-	s.logger.Debug("completed validation (no contract)", zap.String("thread_id", threadID))
+	s.logger.Debug("completed validation (no rulebook)", zap.String("thread_id", threadID))
 }
 
 // performNonBlockingValidations executes all validation checks and returns notifications.
@@ -364,7 +406,7 @@ func (s *NotificationService) performNonBlockingValidations(
 	thread *domain.Thread,
 	req *domain.RecordEventCmd,
 	stepNode domain.GraphNode,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	stepID string,
 	ownerID string,
 ) []domain.ValidationNotification {
@@ -382,7 +424,7 @@ func (s *NotificationService) performNonBlockingValidations(
 			StepID:         stepID,
 			StepName:       req.StepName,
 			OwnerID:        ownerID,
-			ContractName:   thread.ContractName,
+			RulebookName:   thread.RulebookName,
 			StepStatus:     req.Status,
 			Status:         ValidationStatusViolated,
 			ViolationType:  string(domain.ViolationStepTimeoutExceeded),
@@ -404,7 +446,7 @@ func (s *NotificationService) performNonBlockingValidations(
 			StepID:         stepID,
 			StepName:       req.StepName,
 			OwnerID:        ownerID,
-			ContractName:   thread.ContractName,
+			RulebookName:   thread.RulebookName,
 			StepStatus:     req.Status,
 			Status:         ValidationStatusViolated,
 			ViolationType:  string(domain.ViolationMaxDurationExceeded),
@@ -427,7 +469,7 @@ func (s *NotificationService) processValidationNotifications(
 	ctx context.Context,
 	threadID, stepID, stepName, ownerID, idempotencyKey string,
 	notifications []domain.ValidationNotification,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	thread *domain.Thread,
 	originalStatus string,
 	req *domain.RecordEventCmd,
@@ -547,7 +589,7 @@ func (s *NotificationService) processValidationNotifications(
 	}
 
 	combinedViolations := result.Violations
-	s.finishWait(ctx, req, stepID, finalStatus, fmt.Sprintf("Contract validation %s (reported execution: %s)", finalStatus, originalStatus), combinedViolations, true)
+	s.finishWait(ctx, req, stepID, finalStatus, fmt.Sprintf("Rulebook validation %s (reported execution: %s)", finalStatus, originalStatus), combinedViolations, true)
 	finalDetails["idempotencyKey"] = idempotencyKey
 
 	executionNotif := domain.ValidationNotification{
@@ -556,7 +598,7 @@ func (s *NotificationService) processValidationNotifications(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		ContractName:   thread.ContractName,
+		RulebookName:   thread.RulebookName,
 		StepStatus:     originalStatus,
 		Status:         ValidationStatusNone,
 		Severity:       string(domain.SeverityInfo),
@@ -574,7 +616,7 @@ func (s *NotificationService) processValidationNotifications(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		ContractName:   thread.ContractName,
+		RulebookName:   thread.RulebookName,
 		StepStatus:     originalStatus,
 		Status:         finalStatus,
 		ViolationType:  violationType,
@@ -633,7 +675,7 @@ func (s *NotificationService) processValidationNotifications(
 				StepID:         stepID,
 				StepName:       stepName,
 				OwnerID:        ownerID,
-				ContractName:   thread.ContractName,
+				RulebookName:   thread.RulebookName,
 				StepStatus:     originalStatus,
 				Status:         ValidationStatusPassed,
 				Severity:       "",
@@ -650,9 +692,9 @@ func (s *NotificationService) processValidationNotifications(
 			ID:              threadID,
 			OwnerID:         thread.OwnerID,
 			CompanyID:       thread.CompanyID,
-			ContractID:      thread.ContractID,
-			ContractName:    thread.ContractName,
-			ContractVersion: thread.ContractVersion,
+			RulebookID:      thread.RulebookID,
+			RulebookName:    thread.RulebookName,
+			RulebookVersion: thread.RulebookVersion,
 			LastHash:        thread.LastHash,
 			StartedAt:       thread.StartedAt,
 			CompletedAt:     thread.CompletedAt,
@@ -1047,7 +1089,7 @@ func buildValidateStepParams(
 	threadID, stepID, stepName, idempotencyKey, status, ownerID string,
 	isTerminal bool,
 	existingViolations []domain.Violation,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	timestamp time.Time,
 ) domain.ValidateStepParams {
 	maxRetries := 0
@@ -1197,7 +1239,7 @@ func (s *NotificationService) cancelPendingTimeoutsForStep(
 	ctx context.Context,
 	threadID string,
 	stepName string,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 ) {
 	// Find all transitions that have this step as a target
 	var incomingTransitions []domain.Transition
@@ -1244,7 +1286,7 @@ func (s *NotificationService) scheduleTransitionTimeouts(
 	threadID string,
 	stepName string,
 	req *domain.RecordEventCmd,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	thread *domain.Thread,
 ) {
 	// Find transitions from this step
@@ -1304,7 +1346,7 @@ func (s *NotificationService) scheduleTransitionTimeouts(
 			Timeout:      transition.Timeout,
 			ScheduledAt:  time.Now(),
 			DeadlineAt:   deadline,
-			ContractName: thread.ContractName,
+			RulebookName: thread.RulebookName,
 			Metadata: map[string]interface{}{
 				"owner_id":        thread.OwnerID,
 				"step_name":       req.StepName,
@@ -1383,7 +1425,7 @@ func ruleTriggerEvents(
 		events = append(events, domain.JobTriggerEvent{
 			CompanyID:             thread.CompanyID,
 			ThreadID:              thread.ID,
-			ContractName:          thread.ContractName,
+			ThreadRulebookName:    thread.RulebookName,
 			JobName:               wfName,
 			TriggerType:           triggerType,
 			EventID:               eventID,

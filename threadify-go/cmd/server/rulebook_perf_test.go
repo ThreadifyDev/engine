@@ -87,7 +87,7 @@ type perfReport struct {
 	SingleEngine  struct {
 		Sweeps         []perfSweepResult    `json:"sweeps"`
 		LongThread     perfLongThreadResult `json:"long_thread"`
-		NoContractC32  *perfSweepResult     `json:"no_contract_c32,omitempty"`
+		NoRulebookC32  *perfSweepResult     `json:"no_rulebook_c32,omitempty"`
 	} `json:"single_engine"`
 	TwoEngine struct {
 		PingPong       perfPingPongResult `json:"ping_pong"`
@@ -457,7 +457,7 @@ module.exports = rulebook("refunds", [
 					t0 := time.Now()
 					st, err := pick(0).send("startThread", map[string]any{
 						"label":        "perf",
-						"contractName": "refunds",
+						"rulebookName": "refunds",
 						"role":         "owner",
 						"refs":         map[string]string{"tier": "enterprise"},
 					})
@@ -584,7 +584,7 @@ module.exports = rulebook("refunds", [
 	// Long thread (200 steps on 1 thread)
 	{
 		ws := dialPerfWS(t, engineAURL, apiKey, "long-thread")
-		st, err := ws.send("startThread", map[string]any{"label": "long-200", "contractName": "refunds", "role": "owner"})
+		st, err := ws.send("startThread", map[string]any{"label": "long-200", "rulebookName": "refunds", "role": "owner"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("long thread start failed: %v %v", err, st)
 		}
@@ -631,7 +631,7 @@ module.exports = rulebook("refunds", [
 			report.SingleEngine.LongThread.Steps151To200.P50Ms, report.SingleEngine.LongThread.Steps151To200.P95Ms)
 	}
 
-	// No-contract thread sweep (c=32, 192 jobs x [startThread + 3 steps + threadEnd]):
+	// No-rulebook thread sweep (c=32, 192 jobs x [startThread + 3 steps + threadEnd]):
 	// measures the zero-read / no-wait-barrier fast path for threads without a rulebook.
 	{
 		const concurrency, totalJobs = 32, 192
@@ -640,7 +640,7 @@ module.exports = rulebook("refunds", [
 		var errCount, completed atomic.Int64
 		conns := make([]*perfWS, concurrency)
 		for w := 0; w < concurrency; w++ {
-			conns[w] = dialPerfWS(t, engineAURL, apiKey, fmt.Sprintf("nocontract-w%d", w))
+			conns[w] = dialPerfWS(t, engineAURL, apiKey, fmt.Sprintf("norulebook-w%d", w))
 		}
 		jobs := make(chan int, totalJobs)
 		for i := 0; i < totalJobs; i++ {
@@ -657,7 +657,7 @@ module.exports = rulebook("refunds", [
 				for range jobs {
 					wfStart := time.Now()
 					t0 := time.Now()
-					st, err := ws.send("startThread", map[string]any{"label": "no-contract"})
+					st, err := ws.send("startThread", map[string]any{"label": "no-rulebook"})
 					if err != nil || st["status"] != "success" {
 						errCount.Add(1)
 						continue
@@ -721,8 +721,8 @@ module.exports = rulebook("refunds", [
 			ThreadEnd:     summarizeMs(endS),
 			FullJob:  summarizeMs(fullS),
 		}
-		report.SingleEngine.NoContractC32 = &nc
-		t.Logf("1-Engine NoContract c=32: %.1f wf/s (%.1f ops/s) | start p50=%.2fms | step p50=%.2fms p95=%.2fms | end p50=%.2fms | errs=%d",
+		report.SingleEngine.NoRulebookC32 = &nc
+		t.Logf("1-Engine NoRulebook c=32: %.1f wf/s (%.1f ops/s) | start p50=%.2fms | step p50=%.2fms p95=%.2fms | end p50=%.2fms | errs=%d",
 			nc.JobsPerS, nc.OpsPerSec, nc.StartThread.P50Ms, nc.RecordStep.P50Ms, nc.RecordStep.P95Ms, nc.ThreadEnd.P50Ms, nc.Errors)
 	}
 
@@ -738,7 +738,7 @@ module.exports = rulebook("refunds", [
 		errs := 0
 		for i := 0; i < 50; i++ {
 			tFull := time.Now()
-			st, err := wsA.send("startThread", map[string]any{"label": "ping-pong", "contractName": "refunds", "role": "owner"})
+			st, err := wsA.send("startThread", map[string]any{"label": "ping-pong", "rulebookName": "refunds", "role": "owner"})
 			if err != nil || st["status"] != "success" {
 				errs++
 				continue
@@ -807,7 +807,7 @@ module.exports = rulebook("refunds", [
 	// B3. Mid-thread failover: start & record take_payment on Engine A -> SIGTERM Engine A -> finish on Engine B
 	{
 		wsA := dialPerfWS(t, engineAURL, apiKey, "failover-a")
-		st, err := wsA.send("startThread", map[string]any{"label": "failover", "contractName": "refunds", "role": "owner"})
+		st, err := wsA.send("startThread", map[string]any{"label": "failover", "rulebookName": "refunds", "role": "owner"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("failover start: %v %v", err, st)
 		}

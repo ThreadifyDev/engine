@@ -61,7 +61,7 @@ func (r *queryResolver) threadComparisonFlowQuery(ctx context.Context, threadID 
 		nextSteps    []rulebook.NextStepExpectation
 	)
 	if r.codeRulebooks != nil {
-		if thread.ContractName != "" {
+		if thread.RulebookName != "" {
 			bundle, _ = r.codeRulebooks.ForThread(ctx, thread)
 		}
 		denials, _ = r.codeRulebooks.ListDenials(ctx, thread.ID)
@@ -155,10 +155,10 @@ func collectComparisonJobNames(bundle *rulebook.Bundle, runs []domain.JobRun) []
 }
 
 func toGraphThreadComparisonFlow(flow *service.ThreadComparisonFlow) *generated.ThreadComparisonFlow {
-	var contractVer *int
-	if flow.ContractVersion > 0 {
-		v := flow.ContractVersion
-		contractVer = &v
+	var rulebookVer *int
+	if flow.RulebookVersion > 0 {
+		v := flow.RulebookVersion
+		rulebookVer = &v
 	}
 
 	rulebooks := make([]*generated.ComparisonRulebookInfo, 0, len(flow.Rulebooks))
@@ -232,8 +232,8 @@ func toGraphThreadComparisonFlow(flow *service.ThreadComparisonFlow) *generated.
 	return &generated.ThreadComparisonFlow{
 		ThreadID:        flow.ThreadID,
 		ThreadStatus:    flow.ThreadStatus,
-		ContractName:    nonEmptyPtr(flow.ContractName),
-		ContractVersion: contractVer,
+		RulebookName:    nonEmptyPtr(flow.RulebookName),
+		RulebookVersion: rulebookVer,
 		HasRulebook:     flow.HasRulebook,
 		Rulebooks:       rulebooks,
 		Nodes:           nodes,

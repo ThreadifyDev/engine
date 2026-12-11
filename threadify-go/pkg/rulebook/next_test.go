@@ -58,7 +58,7 @@ module.exports = rulebook("refund_flow", [
 	// 1) $thread.started fires ONLY the start rule (not $thread.* terminal rule).
 	startRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerThreadStart,
-		Thread:  Thread{ID: "t1", Contract: "refund_flow", Status: "active", Refs: map[string]string{"tier": "vip"}},
+		Thread:  Thread{ID: "t1", Rulebook: "refund_flow", Status: "active", Refs: map[string]string{"tier": "vip"}},
 	})
 	if err != nil {
 		t.Fatalf("eval thread_start: %v", err)
@@ -76,7 +76,7 @@ module.exports = rulebook("refund_flow", [
 	blockedRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "mcp:stripe:refund", Status: "pending"},
-		Thread:  Thread{ID: "t1", Contract: "refund_flow", Status: "active", NextSteps: activeNext},
+		Thread:  Thread{ID: "t1", Rulebook: "refund_flow", Status: "active", NextSteps: activeNext},
 	})
 	if err != nil {
 		t.Fatalf("eval blocked before: %v", err)
@@ -92,7 +92,7 @@ module.exports = rulebook("refund_flow", [
 	allowedRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "vip_lookup", Status: "pending"},
-		Thread:  Thread{ID: "t1", Contract: "refund_flow", Status: "active", NextSteps: activeNext},
+		Thread:  Thread{ID: "t1", Rulebook: "refund_flow", Status: "active", NextSteps: activeNext},
 	})
 	if err != nil {
 		t.Fatalf("eval allowed before: %v", err)
@@ -113,7 +113,7 @@ module.exports = rulebook("refund_flow", [
 	stepRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerStep,
 		Step:    &okStep,
-		Thread:  Thread{ID: "t1", Contract: "refund_flow", Status: "active", Steps: []Step{okStep}, NextSteps: stillPending},
+		Thread:  Thread{ID: "t1", Rulebook: "refund_flow", Status: "active", Steps: []Step{okStep}, NextSteps: stillPending},
 	})
 	if err != nil {
 		t.Fatalf("eval step: %v", err)
@@ -127,7 +127,7 @@ module.exports = rulebook("refund_flow", [
 	beforeGuideRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "mcp:stripe:refund", Status: "pending"},
-		Thread:  Thread{ID: "t1", Contract: "refund_flow", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "refund_flow", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval before guidance: %v", err)
@@ -166,7 +166,7 @@ module.exports = rulebook("bad_next", [
 	res, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerStep,
 		Step:    &Step{Name: "step_a", Status: "success"},
-		Thread:  Thread{ID: "t1", Contract: "bad_next", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "bad_next", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval step_a: %v", err)
@@ -177,7 +177,7 @@ module.exports = rulebook("bad_next", [
 
 	endRes, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerThreadEnd,
-		Thread:  Thread{ID: "t1", Contract: "bad_next", Status: "completed"},
+		Thread:  Thread{ID: "t1", Rulebook: "bad_next", Status: "completed"},
 	})
 	if err != nil {
 		t.Fatalf("eval thread_end: %v", err)
@@ -233,5 +233,49 @@ module.exports = rulebook("next_static", [
 	r1 := rb.Rules[1]
 	if len(r1.NextTargets) != 1 || r1.NextTargets[0].Mode != NextStepModeStrict || r1.NextTargets[0].Steps[0] != "ship_order" {
 		t.Fatalf("unexpected next target on After check: %+v", r1.NextTargets)
+	}
+}
+
+func TestExtractRuleStepReferences(t *testing.T) {
+	code := `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("payment", [
+  buildRule("Confirm Payment has been checked", {
+    on: "process_payment",
+    check({ thread, violate }) {
+      // thread.has("commented_step")
+      /* thread.succeeded("block_comment_step") */
+      if (!thread.has("check_wallet")) {
+        violate("Didn't check users wallet");
+      }
+      if (!thread.succeeded('verify_kyc')) {
+        violate("KYC missing");
+      }
+      const prev = thread.step("fraud_score");
+      const all = thread.stepsNamed("risk_check");
+      const matched = thread.stepsMatching("audit:*");
+      if (!prev && !all.length && !matched.length) {
+        violate("Missing checks");
+      }
+    }
+  })
+]);
+`
+	rb, err := Compile(code, DefaultLimits)
+	if err != nil {
+		t.Fatalf("compile: %v", err)
+	}
+	if len(rb.Rules) != 1 {
+		t.Fatalf("expected 1 rule, got %d", len(rb.Rules))
+	}
+	want := []string{"check_wallet", "verify_kyc", "fraud_score", "risk_check", "audit:*"}
+	got := rb.Rules[0].StepReferences
+	if len(got) != len(want) {
+		t.Fatalf("expected stepReferences %v, got %v", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("stepReferences[%d] = %q, want %q (full: %v)", i, got[i], want[i], got)
+		}
 	}
 }

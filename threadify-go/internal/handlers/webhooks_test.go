@@ -163,14 +163,14 @@ module.exports.default = webhook("stripe-charges", {
 		ThreadResolution struct {
 			Action   string `json:"action"`
 			ThreadID string `json:"threadId"`
-			Contract string `json:"contract"`
+			Rulebook string `json:"rulebook"`
 			Label    string `json:"label"`
 		} `json:"threadResolution"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &testJoin))
 	require.Equal(t, "join_existing", testJoin.ThreadResolution.Action)
 	require.Equal(t, "th_live_42", testJoin.ThreadResolution.ThreadID)
-	require.Equal(t, "order_flow", testJoin.ThreadResolution.Contract)
+	require.Equal(t, "order_flow", testJoin.ThreadResolution.Rulebook)
 	require.Equal(t, "Order #42", testJoin.ThreadResolution.Label)
 
 	// 4. POST /v1/webhooks/test -> start_new when no active thread matches

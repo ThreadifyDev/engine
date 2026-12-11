@@ -25,7 +25,7 @@ type StartThreadRequest struct {
 	ThreadKey    string            `json:"threadKey,omitempty"`
 	ServiceName  string            `json:"serviceName,omitempty"`
 	Label        string            `json:"label,omitempty"`
-	ContractName string            `json:"contractName"`
+	RulebookName string            `json:"rulebookName"`
 	Role         string            `json:"role"`
 	Refs         map[string]string `json:"refs,omitempty"`
 	Tags         []string          `json:"tags,omitempty"`
@@ -39,9 +39,9 @@ type StartThreadResponse struct {
 	ThreadID        string            `json:"threadId,omitempty"`
 	ThreadKey       string            `json:"threadKey,omitempty"`
 	Label           string            `json:"label,omitempty"`
-	ContractID      *string           `json:"contractId,omitempty"`
-	ContractName    string            `json:"contractName,omitempty"`
-	ContractVersion *int              `json:"contractVersion,omitempty"`
+	RulebookID      *string           `json:"rulebookId,omitempty"`
+	RulebookName    string            `json:"rulebookName,omitempty"`
+	RulebookVersion *int              `json:"rulebookVersion,omitempty"`
 	Refs            map[string]string `json:"refs,omitempty"`
 	Tags            []string          `json:"tags,omitempty"`
 }
@@ -74,7 +74,7 @@ type RecordEventRequest struct {
 // by threadKey. They match the thread action; resuming keeps stored values.
 type RecordThreadOptions struct {
 	Label        string            `json:"label,omitempty"`
-	ContractName string            `json:"contractName,omitempty"`
+	RulebookName string            `json:"rulebookName,omitempty"`
 	Role         string            `json:"role,omitempty"`
 	Refs         map[string]string `json:"refs,omitempty"`
 	Tags         []string          `json:"tags,omitempty"`
@@ -121,7 +121,7 @@ type ErrorResponse struct {
 
 type ThreadWithRefs struct {
 	ThreadID   string            `json:"threadId"`
-	ContractID string            `json:"contractId"`
+	RulebookID string            `json:"rulebookId"`
 	Role       string            `json:"role"`
 	Refs       map[string]string `json:"refs"`
 	CreatedAt  string            `json:"createdAt"`

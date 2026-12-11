@@ -20,7 +20,7 @@ func TestBuildTimeoutViolationNotification_Table(t *testing.T) {
 	thread := &domain.Thread{
 		ID:           "thread-123",
 		OwnerID:      "owner-123",
-		ContractName: "product_delivery",
+		RulebookName: "product_delivery",
 	}
 
 	tests := []struct {
@@ -40,7 +40,7 @@ func TestBuildTimeoutViolationNotification_Table(t *testing.T) {
 				Timeout:      "2m",
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   time.Now().UTC().Add(2 * time.Minute),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 			},
 			wantStepName:       "order_placed",
 			wantMessageContain: "Expected one of payment_validation",
@@ -56,7 +56,7 @@ func TestBuildTimeoutViolationNotification_Table(t *testing.T) {
 				Timeout:      "2m",
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   time.Now().UTC().Add(2 * time.Minute),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 			},
 			wantStepName:       "order_placed",
 			wantMessageContain: "[payment_validation,manual_review]",
@@ -70,7 +70,7 @@ func TestBuildTimeoutViolationNotification_Table(t *testing.T) {
 				Timeout:      "72h",
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   time.Now().UTC().Add(72 * time.Hour),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 			},
 			wantStepName:       "global",
 			wantMessageContain: "Thread exceeded max_duration of 72h",
@@ -85,7 +85,7 @@ func TestBuildTimeoutViolationNotification_Table(t *testing.T) {
 				Timeout:      "1m",
 				ScheduledAt:  time.Now().UTC(),
 				DeadlineAt:   time.Now().UTC().Add(1 * time.Minute),
-				ContractName: thread.ContractName,
+				RulebookName: thread.RulebookName,
 			},
 			wantStepName:       "order_placed",
 			wantMessageContain: "Timeout violation: custom",

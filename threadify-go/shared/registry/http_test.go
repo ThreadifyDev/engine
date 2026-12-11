@@ -72,14 +72,14 @@ func TestDashboardSessionSkipsRequestRateOnly(t *testing.T) {
 		}
 	}))
 
-	plain := httptest.NewRequest(http.MethodGet, "/v1/contracts", nil)
+	plain := httptest.NewRequest(http.MethodGet, "/v1/rulebooks", nil)
 	plain.AddCookie(&http.Cookie{Name: "threadify_session", Value: "forged"})
 	handler.ServeHTTP(httptest.NewRecorder(), plain)
 	if reached {
 		t.Fatal("a cookie alone bypassed the request-rate check")
 	}
 
-	dashboard := httptest.NewRequest(http.MethodPost, "/v1/contracts", strings.NewReader("{}"))
+	dashboard := httptest.NewRequest(http.MethodPost, "/v1/rulebooks", strings.NewReader("{}"))
 	dashboard = dashboard.WithContext(WithDashboardSession(dashboard.Context()))
 	handler.ServeHTTP(httptest.NewRecorder(), dashboard)
 	if !reached {

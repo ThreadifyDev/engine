@@ -49,7 +49,7 @@ type ValidationNotification struct {
 	StepID           string                 `json:"stepId"`
 	StepName         string                 `json:"stepName"`
 	OwnerID          string                 `json:"ownerId"`
-	ContractName     string                 `json:"contractName"`
+	RulebookName     string                 `json:"rulebookName"`
 	Source           string                 `json:"source"`
 	NotificationType string                 `json:"notificationType"`
 	StepStatus       string                 `json:"stepStatus"`

@@ -22,47 +22,47 @@ import (
 // memoryRulebookStore is an in-memory RulebookStore for testing lifecycle, imports,
 // conflicts, reach, and backtest behavior without needing Postgres.
 type memoryRulebookStore struct {
-	contracts map[string]*domain.Contract              // id -> contract
-	byName    map[string]*domain.Contract              // company\0name -> contract
-	versions  map[string]map[int]*domain.ContractVersion // contractID -> version -> row
+	rulebooks map[string]*domain.StoredRulebook              // id -> rulebook
+	byName    map[string]*domain.StoredRulebook              // company\0name -> rulebook
+	versions  map[string]map[int]*domain.StoredRulebookVersion // rulebookID -> version -> row
 }
 
 func newMemoryRulebookStore() *memoryRulebookStore {
 	return &memoryRulebookStore{
-		contracts: map[string]*domain.Contract{},
-		byName:    map[string]*domain.Contract{},
-		versions:  map[string]map[int]*domain.ContractVersion{},
+		rulebooks: map[string]*domain.StoredRulebook{},
+		byName:    map[string]*domain.StoredRulebook{},
+		versions:  map[string]map[int]*domain.StoredRulebookVersion{},
 	}
 }
 
 func (m *memoryRulebookStore) key(companyID, name string) string { return companyID + "\x00" + name }
 
-func (m *memoryRulebookStore) CreateContractWithVersion(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
+func (m *memoryRulebookStore) CreateRulebookWithVersion(_ context.Context, c *domain.StoredRulebook, v *domain.StoredRulebookVersion) error {
 	if _, exists := m.byName[m.key(c.CompanyID, c.Name)]; exists {
-		return shderrors.ErrContractAlreadyExists
+		return shderrors.ErrRulebookAlreadyExists
 	}
 	cp := *c
-	m.contracts[c.ID] = &cp
+	m.rulebooks[c.ID] = &cp
 	m.byName[m.key(c.CompanyID, c.Name)] = &cp
 	if m.versions[c.ID] == nil {
-		m.versions[c.ID] = map[int]*domain.ContractVersion{}
+		m.versions[c.ID] = map[int]*domain.StoredRulebookVersion{}
 	}
 	vp := *v
 	m.versions[c.ID][v.Version] = &vp
 	return nil
 }
 
-func (m *memoryRulebookStore) UpdateAndCreateVersion(_ context.Context, p domain.UpdateContractParams, v *domain.ContractVersion, replacePrevLive bool) (*domain.Contract, error) {
-	c, ok := m.contracts[p.ContractID]
+func (m *memoryRulebookStore) UpdateAndCreateVersion(_ context.Context, p domain.UpdateRulebookParams, v *domain.StoredRulebookVersion, replacePrevLive bool) (*domain.StoredRulebook, error) {
+	c, ok := m.rulebooks[p.RulebookID]
 	if !ok {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	if c.LatestVersion != p.ExpectedVersion {
 		return nil, errors.New("concurrent update detected: version mismatch")
 	}
 	if replacePrevLive && c.LiveVersion != nil && *c.LiveVersion > 0 {
-		if prev := m.versions[c.ID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
-			prev.Status = domain.ContractVersionStatusReplaced
+		if prev := m.versions[c.ID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.RulebookVersionStatusLive) {
+			prev.Status = domain.RulebookVersionStatusReplaced
 		}
 	}
 	c.Description = p.Description
@@ -74,43 +74,43 @@ func (m *memoryRulebookStore) UpdateAndCreateVersion(_ context.Context, p domain
 		c.LiveVersion = &lv
 	}
 	c.UpdatedAt = p.UpdatedAt
-	if m.versions[v.ContractID] == nil {
-		m.versions[v.ContractID] = map[int]*domain.ContractVersion{}
+	if m.versions[v.RulebookID] == nil {
+		m.versions[v.RulebookID] = map[int]*domain.StoredRulebookVersion{}
 	}
 	vp := *v
-	m.versions[v.ContractID][v.Version] = &vp
+	m.versions[v.RulebookID][v.Version] = &vp
 	cp := *c
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) GetByID(_ context.Context, id string) (*domain.Contract, error) {
-	c, ok := m.contracts[id]
+func (m *memoryRulebookStore) GetByID(_ context.Context, id string) (*domain.StoredRulebook, error) {
+	c, ok := m.rulebooks[id]
 	if !ok {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	cp := *c
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) GetByIDAndCompany(_ context.Context, id, companyID string) (*domain.Contract, error) {
-	c, ok := m.contracts[id]
+func (m *memoryRulebookStore) GetByIDAndCompany(_ context.Context, id, companyID string) (*domain.StoredRulebook, error) {
+	c, ok := m.rulebooks[id]
 	if !ok || c.CompanyID != companyID {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	cp := *c
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
+func (m *memoryRulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.StoredRulebook, error) {
 	c, ok := m.byName[m.key(companyID, name)]
 	if !ok {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	cp := *c
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) resolveVer(c *domain.Contract, version int) (*domain.ContractVersion, error) {
+func (m *memoryRulebookStore) resolveVer(c *domain.StoredRulebook, version int) (*domain.StoredRulebookVersion, error) {
 	vNum := version
 	if vNum == -1 {
 		vNum = c.LatestVersion
@@ -123,60 +123,60 @@ func (m *memoryRulebookStore) resolveVer(c *domain.Contract, version int) (*doma
 	}
 	v, ok := m.versions[c.ID][vNum]
 	if !ok || v.IsDeleted {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	vp := *v
 	return &vp, nil
 }
 
-func (m *memoryRulebookStore) GetContractAndVersionByID(_ context.Context, contractID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) GetRulebookAndVersionByID(_ context.Context, rulebookID string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.IsDeleted {
-		return nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, shderrors.ErrRulebookNotFound
 	}
 	cp := *c
 	v, err := m.resolveVer(c, version)
 	return &cp, v, err
 }
 
-func (m *memoryRulebookStore) GetContractAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+func (m *memoryRulebookStore) GetRulebookAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	c, ok := m.byName[m.key(companyID, name)]
 	if !ok || c.IsDeleted {
-		return nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, shderrors.ErrRulebookNotFound
 	}
 	cp := *c
 	v, err := m.resolveVer(c, version)
 	return &cp, v, err
 }
 
-func (m *memoryRulebookStore) GetContractsAndVersionsBatch(_ context.Context, companyID string, names []string, versions []int) (map[string]domain.ContractWithSelectedVersion, map[string]*domain.Contract, error) {
-	items := make(map[string]domain.ContractWithSelectedVersion, len(names))
-	contracts := make(map[string]*domain.Contract, len(names))
+func (m *memoryRulebookStore) GetRulebooksAndVersionsBatch(_ context.Context, companyID string, names []string, versions []int) (map[string]domain.RulebookWithSelectedVersion, map[string]*domain.StoredRulebook, error) {
+	items := make(map[string]domain.RulebookWithSelectedVersion, len(names))
+	rulebooks := make(map[string]*domain.StoredRulebook, len(names))
 	for i, name := range names {
 		c, ok := m.byName[m.key(companyID, name)]
 		if !ok || c.IsDeleted {
 			continue
 		}
 		cp := *c
-		contracts[name] = &cp
+		rulebooks[name] = &cp
 		reqVer := 0
 		if i < len(versions) {
 			reqVer = versions[i]
 		}
 		if v, err := m.resolveVer(c, reqVer); err == nil && v != nil {
-			items[fmt.Sprintf("%s@%d", name, reqVer)] = domain.ContractWithSelectedVersion{Contract: cp, Version: *v}
+			items[fmt.Sprintf("%s@%d", name, reqVer)] = domain.RulebookWithSelectedVersion{Rulebook: cp, Version: *v}
 		}
 	}
-	return items, contracts, nil
+	return items, rulebooks, nil
 }
 
-func (m *memoryRulebookStore) ListForFlowGraph(_ context.Context, companyID, contractFilter string, includeDrafts bool, _ int) ([]domain.ContractWithSelectedVersion, error) {
-	var out []domain.ContractWithSelectedVersion
-	for _, c := range m.contracts {
+func (m *memoryRulebookStore) ListForFlowGraph(_ context.Context, companyID, rulebookFilter string, includeDrafts bool, _ int) ([]domain.RulebookWithSelectedVersion, error) {
+	var out []domain.RulebookWithSelectedVersion
+	for _, c := range m.rulebooks {
 		if c.CompanyID != companyID || c.IsDeleted {
 			continue
 		}
-		if contractFilter != "" && c.Name != contractFilter {
+		if rulebookFilter != "" && c.Name != rulebookFilter {
 			continue
 		}
 		verNum := 0
@@ -189,32 +189,32 @@ func (m *memoryRulebookStore) ListForFlowGraph(_ context.Context, companyID, con
 			continue
 		}
 		if v, ok := m.versions[c.ID][verNum]; ok && !v.IsDeleted {
-			out = append(out, domain.ContractWithSelectedVersion{Contract: *c, Version: *v})
+			out = append(out, domain.RulebookWithSelectedVersion{Rulebook: *c, Version: *v})
 		}
 	}
 	return out, nil
 }
 
-func (m *memoryRulebookStore) GetAllByCompany(ctx context.Context, companyID string, _ domain.ContractListOptions) (domain.ContractListResult, error) {
+func (m *memoryRulebookStore) GetAllByCompany(ctx context.Context, companyID string, _ domain.RulebookListOptions) (domain.RulebookListResult, error) {
 	scope := postgres.TeamScopeFromContext(ctx)
-	var list []*domain.Contract
-	for _, c := range m.contracts {
+	var list []*domain.StoredRulebook
+	for _, c := range m.rulebooks {
 		if c.CompanyID == companyID && !c.IsDeleted && scope.AllowsRulebookRead(c) {
 			cp := *c
 			list = append(list, &cp)
 		}
 	}
-	return domain.ContractListResult{Contracts: list, TotalCount: len(list)}, nil
+	return domain.RulebookListResult{Rulebooks: list, TotalCount: len(list)}, nil
 }
 
-func (m *memoryRulebookStore) GetVersionsPage(_ context.Context, contractID string, limit, offset int) ([]*domain.ContractVersion, int, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) GetVersionsPage(_ context.Context, rulebookID string, limit, offset int) ([]*domain.StoredRulebookVersion, int, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok {
-		return nil, 0, shderrors.ErrContractNotFound
+		return nil, 0, shderrors.ErrRulebookNotFound
 	}
-	var all []*domain.ContractVersion
+	var all []*domain.StoredRulebookVersion
 	for v := c.LatestVersion; v >= 1; v-- {
-		if row, ok := m.versions[contractID][v]; ok {
+		if row, ok := m.versions[rulebookID][v]; ok {
 			cp := *row
 			all = append(all, &cp)
 		}
@@ -233,8 +233,8 @@ func (m *memoryRulebookStore) GetVersionsPage(_ context.Context, contractID stri
 	return all[offset:end], total, nil
 }
 
-func (m *memoryRulebookStore) SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) SoftDeleteScoped(ctx context.Context, rulebookID, companyID string) (int, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.CompanyID != companyID || c.IsDeleted {
 		return 404, nil
 	}
@@ -252,19 +252,19 @@ func (m *memoryRulebookStore) SoftDeleteScoped(ctx context.Context, contractID, 
 	return 200, nil
 }
 
-func (m *memoryRulebookStore) SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) SoftDeleteVersionScoped(ctx context.Context, rulebookID string, version int, companyID string) (int, string, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.CompanyID != companyID || c.IsDeleted {
-		return 404, "contract_not_found", nil
+		return 404, "rulebook_not_found", nil
 	}
 	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(c.TeamID) {
 		return 403, "", nil
 	}
-	v, ok := m.versions[contractID][version]
+	v, ok := m.versions[rulebookID][version]
 	if !ok || v.IsDeleted {
 		return 404, "version_not_found", nil
 	}
-	isLive := (c.LiveVersion != nil && *c.LiveVersion == version) || v.Status == domain.ContractVersionStatusLive
+	isLive := (c.LiveVersion != nil && *c.LiveVersion == version) || v.Status == domain.RulebookVersionStatusLive
 	verCopy := version
 	importers, err := m.ActiveImporters(ctx, companyID, c.Name, domain.ActiveImportersFilter{
 		PinnedVersion:        &verCopy,
@@ -282,7 +282,7 @@ func (m *memoryRulebookStore) SoftDeleteVersionScoped(ctx context.Context, contr
 
 func (m *memoryRulebookStore) ActiveImporters(_ context.Context, companyID, targetName string, filter domain.ActiveImportersFilter) ([]domain.RulebookImporter, error) {
 	out := []domain.RulebookImporter{}
-	for _, c := range m.contracts {
+	for _, c := range m.rulebooks {
 		if c.CompanyID != companyID || c.IsDeleted {
 			continue
 		}
@@ -315,7 +315,7 @@ func (m *memoryRulebookStore) ActiveImporters(_ context.Context, companyID, targ
 				continue
 			}
 			switch v.Status {
-			case domain.ContractVersionStatusLive, domain.ContractVersionStatusTesting, domain.ContractVersionStatusDraft:
+			case domain.RulebookVersionStatusLive, domain.RulebookVersionStatusTesting, domain.RulebookVersionStatusDraft:
 			default:
 				continue
 			}
@@ -347,10 +347,10 @@ func (m *memoryRulebookStore) ActiveImporters(_ context.Context, companyID, targ
 	return out, nil
 }
 
-func (m *memoryRulebookStore) UpdateRulebookSharing(ctx context.Context, companyID, contractID, sharing string, teamIDs []string, _ string) (*domain.Contract, []domain.RulebookImporter, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) UpdateRulebookSharing(ctx context.Context, companyID, rulebookID, sharing string, teamIDs []string, _ string) (*domain.StoredRulebook, []domain.RulebookImporter, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.CompanyID != companyID || c.IsDeleted {
-		return nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, shderrors.ErrRulebookNotFound
 	}
 	oldState := c.SharingState()
 	var cleaned []string
@@ -380,10 +380,10 @@ func (m *memoryRulebookStore) UpdateRulebookSharing(ctx context.Context, company
 	return &cp, affected, nil
 }
 
-func (m *memoryRulebookStore) SetRulebookDeprecation(_ context.Context, companyID, contractID, message string, date *string, actorID string) (*domain.Contract, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) SetRulebookDeprecation(_ context.Context, companyID, rulebookID, message string, date *string, actorID string) (*domain.StoredRulebook, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.CompanyID != companyID || c.IsDeleted {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	now := time.Now().UTC()
 	c.DeprecatedAt = &now
@@ -394,10 +394,10 @@ func (m *memoryRulebookStore) SetRulebookDeprecation(_ context.Context, companyI
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) ClearRulebookDeprecation(_ context.Context, companyID, contractID string) (*domain.Contract, error) {
-	c, ok := m.contracts[contractID]
+func (m *memoryRulebookStore) ClearRulebookDeprecation(_ context.Context, companyID, rulebookID string) (*domain.StoredRulebook, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok || c.CompanyID != companyID || c.IsDeleted {
-		return nil, shderrors.ErrContractNotFound
+		return nil, shderrors.ErrRulebookNotFound
 	}
 	c.DeprecatedAt = nil
 	c.DeprecatedBy = nil
@@ -407,10 +407,10 @@ func (m *memoryRulebookStore) ClearRulebookDeprecation(_ context.Context, compan
 	return &cp, nil
 }
 
-func (m *memoryRulebookStore) GetImportStatusesBatch(_ context.Context, companyID string, contractIDs []string) (map[string]domain.RulebookImportStatuses, error) {
-	out := make(map[string]domain.RulebookImportStatuses, len(contractIDs))
-	for _, id := range contractIDs {
-		ic, ok := m.contracts[id]
+func (m *memoryRulebookStore) GetImportStatusesBatch(_ context.Context, companyID string, rulebookIDs []string) (map[string]domain.RulebookImportStatuses, error) {
+	out := make(map[string]domain.RulebookImportStatuses, len(rulebookIDs))
+	for _, id := range rulebookIDs {
+		ic, ok := m.rulebooks[id]
 		if !ok || ic.CompanyID != companyID || ic.IsDeleted {
 			continue
 		}
@@ -449,7 +449,7 @@ func (m *memoryRulebookStore) GetImportStatusesBatch(_ context.Context, companyI
 	return out, nil
 }
 
-func (m *memoryRulebookStore) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.Contract, *domain.RulebookReach, error) {
+func (m *memoryRulebookStore) GetRulebookReachByName(ctx context.Context, companyID, targetName string) (*domain.StoredRulebook, *domain.RulebookReach, error) {
 	c, err := m.GetByNameAndCompany(ctx, targetName, companyID)
 	if err != nil {
 		return nil, nil, err
@@ -458,9 +458,9 @@ func (m *memoryRulebookStore) GetRulebookReachByName(ctx context.Context, compan
 	return c, reach, err
 }
 
-func (m *memoryRulebookStore) GetContractWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.Contract, []*domain.ContractVersion, *domain.RulebookReach, error) {
+func (m *memoryRulebookStore) GetRulebookWithAllVersions(ctx context.Context, companyID string, id, name *string, includeReach bool) (*domain.StoredRulebook, []*domain.StoredRulebookVersion, *domain.RulebookReach, error) {
 	var (
-		c   *domain.Contract
+		c   *domain.StoredRulebook
 		err error
 	)
 	if id != nil && strings.TrimSpace(*id) != "" {
@@ -468,7 +468,7 @@ func (m *memoryRulebookStore) GetContractWithAllVersions(ctx context.Context, co
 	} else if name != nil && strings.TrimSpace(*name) != "" {
 		c, err = m.GetByNameAndCompany(ctx, strings.TrimSpace(*name), companyID)
 	} else {
-		return nil, nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, nil, shderrors.ErrRulebookNotFound
 	}
 	if err != nil {
 		return nil, nil, nil, err
@@ -486,24 +486,24 @@ func (m *memoryRulebookStore) GetContractWithAllVersions(ctx context.Context, co
 
 func (m *memoryRulebookStore) SetVersionStatus(
 	_ context.Context,
-	contractID string,
+	rulebookID string,
 	version int,
 	status string,
 	publishedBy *string,
 	publishedAt *time.Time,
 	setLive bool,
-) (*domain.Contract, *domain.ContractVersion, error) {
-	c, ok := m.contracts[contractID]
+) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	c, ok := m.rulebooks[rulebookID]
 	if !ok {
-		return nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, shderrors.ErrRulebookNotFound
 	}
-	v, ok := m.versions[contractID][version]
+	v, ok := m.versions[rulebookID][version]
 	if !ok {
-		return nil, nil, shderrors.ErrContractNotFound
+		return nil, nil, shderrors.ErrRulebookNotFound
 	}
 	if setLive && c.LiveVersion != nil && *c.LiveVersion > 0 && *c.LiveVersion != version {
-		if prev := m.versions[contractID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.ContractVersionStatusLive) {
-			prev.Status = domain.ContractVersionStatusReplaced
+		if prev := m.versions[rulebookID][*c.LiveVersion]; prev != nil && (prev.Status == "" || prev.Status == domain.RulebookVersionStatusLive) {
+			prev.Status = domain.RulebookVersionStatusReplaced
 		}
 	}
 	v.Status = status
@@ -526,7 +526,7 @@ func (m *memoryRulebookStore) GetImporters(_ context.Context, companyID, targetN
 		FollowingLatest: []domain.RulebookImporter{},
 		Pinned:          []domain.RulebookImporter{},
 	}
-	for _, c := range m.contracts {
+	for _, c := range m.rulebooks {
 		if c.CompanyID != companyID || c.IsDeleted {
 			continue
 		}
@@ -627,10 +627,10 @@ func TestRulebookSyncDraftLifecycleConflictAndReach(t *testing.T) {
 	require.Equal(t, 200, status, "%v", resp)
 	syncResp := resp.(SyncRulebookResponse)
 	require.True(t, syncResp.Created)
-	require.Equal(t, 1, syncResp.ContractVersion.Version)
-	require.Equal(t, domain.ContractVersionStatusDraft, syncResp.ContractVersion.Status)
-	require.Nil(t, syncResp.Contract.LiveVersion)
-	require.Contains(t, syncResp.ContractVersion.Source, "// ts payments v1")
+	require.Equal(t, 1, syncResp.RulebookVersion.Version)
+	require.Equal(t, domain.RulebookVersionStatusDraft, syncResp.RulebookVersion.Status)
+	require.Nil(t, syncResp.Rulebook.LiveVersion)
+	require.Contains(t, syncResp.RulebookVersion.Source, "// ts payments v1")
 
 	_, _, err := codeSvc.Resolve(ctx, "payments", 0, "co")
 	require.ErrorIs(t, err, ErrNoLiveRulebookVersion)
@@ -638,14 +638,14 @@ func TestRulebookSyncDraftLifecycleConflictAndReach(t *testing.T) {
 	// 2. Transition draft -> testing -> live.
 	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "testing")
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, domain.ContractVersionStatusTesting, resp.(RulebookDetailResponse).Version.Status)
+	require.Equal(t, domain.RulebookVersionStatusTesting, resp.(RulebookDetailResponse).Version.Status)
 
 	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "live")
 	require.Equal(t, 200, status, "%v", resp)
 	detail := resp.(RulebookDetailResponse)
-	require.Equal(t, domain.ContractVersionStatusLive, detail.Version.Status)
-	require.NotNil(t, detail.Contract.LiveVersion)
-	require.Equal(t, 1, *detail.Contract.LiveVersion)
+	require.Equal(t, domain.RulebookVersionStatusLive, detail.Version.Status)
+	require.NotNil(t, detail.Rulebook.LiveVersion)
+	require.Equal(t, 1, *detail.Rulebook.LiveVersion)
 
 	// 3. Publish refunds (follows latest payments) and checkout (pinned payments@1).
 	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
@@ -680,8 +680,8 @@ func TestRulebookSyncDraftLifecycleConflictAndReach(t *testing.T) {
 		BaseVersion: &base1,
 	})
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, 2, resp.(SyncRulebookResponse).ContractVersion.Version)
-	require.Equal(t, 1, *resp.(SyncRulebookResponse).Contract.LiveVersion, "draft sync must not advance live_version")
+	require.Equal(t, 2, resp.(SyncRulebookResponse).RulebookVersion.Version)
+	require.Equal(t, 1, *resp.(SyncRulebookResponse).Rulebook.LiveVersion, "draft sync must not advance live_version")
 
 	// Stale baseVersion=1 should return 409 Conflict with remote source.
 	status, resp = api.SyncRulebook(ctx, "u2", "co", "u2", SyncRulebookRequest{
@@ -726,14 +726,14 @@ func TestBacktestWithLocalImportedOverrideAndPrivateScrubbing(t *testing.T) {
 	reader := &memoryBacktestReader{
 		threads: []postgres.BacktestThreadData{
 			{
-				Thread: &domain.Thread{ID: "th-1", ContractName: "refunds", Status: domain.ThreadStatusCompleted, Refs: map[string]string{"tier": "enterprise"}},
+				Thread: &domain.Thread{ID: "th-1", RulebookName: "refunds", Status: domain.ThreadStatusCompleted, Refs: map[string]string{"tier": "enterprise"}},
 				Steps: []rulebook.Step{
 					{Name: "take_payment", Status: "success", Context: map[string]any{"amount": 150, "card": "4111-secret"}, At: "2026-11-26T10:00:00Z"},
 					{Name: "issue_refund", Status: "success", Context: map[string]any{"amount": 100}, At: "2026-11-26T10:05:00Z"},
 				},
 			},
 			{
-				Thread: &domain.Thread{ID: "th-2", ContractName: "refunds", Status: domain.ThreadStatusCompleted},
+				Thread: &domain.Thread{ID: "th-2", RulebookName: "refunds", Status: domain.ThreadStatusCompleted},
 				Steps: []rulebook.Step{
 					{Name: "take_payment", Status: "success", Context: map[string]any{"amount": 50}, At: "2026-11-26T11:00:00Z"},
 					{Name: "issue_refund", Status: "success", Context: map[string]any{"amount": 80}, At: "2026-11-26T11:05:00Z"},
@@ -792,22 +792,22 @@ func TestPublishingMarksReplacedAndLiveCannotBeArchived(t *testing.T) {
 	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "archived")
 	require.Equal(t, 400, status)
 	require.Contains(t, resp.(map[string]string)["message"], "Publish another version")
-	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(1))
+	require.Equal(t, domain.RulebookVersionStatusLive, versionStatus(1))
 
 	// A draft doesn't replace anything; publishing it does.
 	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV2})
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(1))
+	require.Equal(t, domain.RulebookVersionStatusLive, versionStatus(1))
 	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 2, "live")
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(1))
-	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(2))
+	require.Equal(t, domain.RulebookVersionStatusReplaced, versionStatus(1))
+	require.Equal(t, domain.RulebookVersionStatusLive, versionStatus(2))
 
 	// Rolling back: v1 goes live again and v2 becomes the replaced one.
 	status, resp = api.TransitionStatus(ctx, "co", "u1", "payments", 1, "live")
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, 1, *resp.(RulebookDetailResponse).Contract.LiveVersion)
-	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(2))
+	require.Equal(t, 1, *resp.(RulebookDetailResponse).Rulebook.LiveVersion)
+	require.Equal(t, domain.RulebookVersionStatusReplaced, versionStatus(2))
 	resolved, _, err := codeSvc.Resolve(ctx, "payments", 0, "co")
 	require.NoError(t, err)
 	require.Equal(t, 1, resolved)
@@ -822,10 +822,10 @@ func TestPublishingMarksReplacedAndLiveCannotBeArchived(t *testing.T) {
 	// `rule sync --publish` of a new version replaces the current live one too.
 	status, resp = api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: paymentsV2 + "\n// v3", Publish: true})
 	require.Equal(t, 200, status, "%v", resp)
-	require.Equal(t, 3, resp.(SyncRulebookResponse).ContractVersion.Version)
-	require.Equal(t, domain.ContractVersionStatusReplaced, versionStatus(1))
-	require.Equal(t, domain.ContractVersionStatusArchived, versionStatus(2), "archived stays archived")
-	require.Equal(t, domain.ContractVersionStatusLive, versionStatus(3))
+	require.Equal(t, 3, resp.(SyncRulebookResponse).RulebookVersion.Version)
+	require.Equal(t, domain.RulebookVersionStatusReplaced, versionStatus(1))
+	require.Equal(t, domain.RulebookVersionStatusArchived, versionStatus(2), "archived stays archived")
+	require.Equal(t, domain.RulebookVersionStatusLive, versionStatus(3))
 }
 
 // resultsBacktestReader records which version results were asked for.
@@ -900,36 +900,36 @@ func (r *recordingBacktestReader) QueryThreads(_ context.Context, _ string, sel 
 	return nil, nil
 }
 
-func TestBacktestDefaultsToOwnContractAndSupportsWildcard(t *testing.T) {
+func TestBacktestDefaultsToOwnRulebookAndSupportsWildcard(t *testing.T) {
 	ctx := context.Background()
 	store := newMemoryRulebookStore()
 	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
 	reader := &recordingBacktestReader{}
 	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
 
-	// Default with no explicit filters -> scoped to candidate rulebook's own contract.
+	// Default with no explicit filters -> scoped to candidate rulebook's own rulebook.
 	status, _ := api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
 		Compiled:  paymentsV1,
 		Selectors: postgres.BacktestThreadSelector{Limit: 20},
 	})
 	require.Equal(t, 200, status)
-	require.Equal(t, "payments", reader.lastSelector.Contract)
+	require.Equal(t, "payments", reader.lastSelector.Rulebook)
 
-	// Explicit wildcard "*" -> queries across all contracts.
+	// Explicit wildcard "*" -> queries across all rulebooks.
 	status, _ = api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
 		Compiled:  paymentsV1,
-		Selectors: postgres.BacktestThreadSelector{Contract: "*", Limit: 20},
+		Selectors: postgres.BacktestThreadSelector{Rulebook: "*", Limit: 20},
 	})
 	require.Equal(t, 200, status)
-	require.Equal(t, "", reader.lastSelector.Contract)
+	require.Equal(t, "", reader.lastSelector.Rulebook)
 
-	// Explicit parent contract -> preserves requested contract.
+	// Explicit parent rulebook -> preserves requested rulebook.
 	status, _ = api.BacktestRulebook(ctx, "co", BacktestRulebookRequest{
 		Compiled:  paymentsV1,
-		Selectors: postgres.BacktestThreadSelector{Contract: "refunds", Limit: 20},
+		Selectors: postgres.BacktestThreadSelector{Rulebook: "refunds", Limit: 20},
 	})
 	require.Equal(t, 200, status)
-	require.Equal(t, "refunds", reader.lastSelector.Contract)
+	require.Equal(t, "refunds", reader.lastSelector.Rulebook)
 }
 
 type teamAwareRulebookStore struct {
@@ -1002,7 +1002,7 @@ func TestRulebookTeamWriteAndImportEnforcement(t *testing.T) {
 	}
 	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
 	api := NewRulebookAPIService(store, nil, codeSvc, nil, zap.NewNop())
-	contractSvc := NewContractService(store, nil, zap.NewNop())
+	rulebookSvc := NewRulebookService(store, nil, zap.NewNop())
 
 	adminCtx := context.WithValue(context.Background(), sharedauth.CtxTeamID, "team-default")
 	adminCtx = context.WithValue(adminCtx, sharedauth.CtxSeesAllTeams, true)
@@ -1031,15 +1031,15 @@ func TestRulebookTeamWriteAndImportEnforcement(t *testing.T) {
 	require.Equal(t, 403, status)
 
 	// Team B non-admin cannot transition status of team-a's rulebook.
-	status, _ = api.TransitionStatus(teamBCtx, "co", "u-b", "payments", 1, domain.ContractVersionStatusArchived)
+	status, _ = api.TransitionStatus(teamBCtx, "co", "u-b", "payments", 1, domain.RulebookVersionStatusArchived)
 	require.Equal(t, 403, status)
 
-	// Team B non-admin cannot update/delete/delete-version of team-a's contract via ContractService.
-	status, _ = contractSvc.UpdateContract(teamBCtx, payments.ID, "co", "u-b", paymentsV2)
+	// Team B non-admin cannot update/delete/delete-version of team-a's rulebook via RulebookService.
+	status, _ = rulebookSvc.UpdateRulebook(teamBCtx, payments.ID, "co", "u-b", paymentsV2)
 	require.Equal(t, 403, status)
-	status, _ = contractSvc.DeleteContract(teamBCtx, payments.ID, "co")
+	status, _ = rulebookSvc.DeleteRulebook(teamBCtx, payments.ID, "co")
 	require.Equal(t, 403, status)
-	status, _ = contractSvc.DeleteContractVersion(teamBCtx, payments.ID, 1, "co")
+	status, _ = rulebookSvc.DeleteRulebookVersion(teamBCtx, payments.ID, 1, "co")
 	require.Equal(t, 403, status)
 
 	// Team B non-admin cannot create a new rulebook specifying team-a.
@@ -1065,8 +1065,8 @@ module.exports = rulebook("shipping", [
 	})
 	require.Equal(t, 403, status)
 
-	// Team B non-admin cannot create a code rulebook importing team-a via ContractService.
-	status, _ = contractSvc.CreateContract(teamBCtx, "u-b", "co", "u-b", refundsImportingPayments)
+	// Team B non-admin cannot create a code rulebook importing team-a via RulebookService.
+	status, _ = rulebookSvc.CreateRulebook(teamBCtx, "u-b", "co", "u-b", refundsImportingPayments)
 	require.Equal(t, 403, status)
 
 	// Team A non-admin CAN import team-a's rulebook and update its own rulebook.
@@ -1089,7 +1089,7 @@ module.exports = rulebook("shipping", [
 		Compiled: standaloneJS,
 	})
 	require.Equal(t, 403, status)
-	status, _ = contractSvc.CreateContract(noTeamNonAdminCtx, "u-x", "co", "u-x", standaloneJS)
+	status, _ = rulebookSvc.CreateRulebook(noTeamNonAdminCtx, "u-x", "co", "u-x", standaloneJS)
 	require.Equal(t, 403, status)
 }
 
@@ -1141,9 +1141,9 @@ module.exports = rulebook("cand_a", [buildRule("r", { on: "take_payment", check(
 	})
 	require.Equal(t, 403, st)
 
-	// 3. loadCohort (GeneratePaths / GenerateDraft) must reject another team's sel.Contract with 403.
+	// 3. loadCohort (GeneratePaths / GenerateDraft) must reject another team's sel.Rulebook with 403.
 	st, _ = api.GeneratePaths(teamACtx, "co", GeneratePathsRequest{
-		Selectors: postgres.BacktestThreadSelector{Contract: "secret_b"},
+		Selectors: postgres.BacktestThreadSelector{Rulebook: "secret_b"},
 	})
 	require.Equal(t, 403, st)
 }

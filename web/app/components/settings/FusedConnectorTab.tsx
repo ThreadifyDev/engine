@@ -35,8 +35,6 @@ const primaryButton =
   'inline-flex items-center justify-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-4 py-2 text-sm font-extrabold text-ink shadow-sm transition press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark focus-visible:ring-offset-2 disabled:opacity-40';
 const secondaryButton =
   'inline-flex items-center justify-center gap-2 rounded-lg border-2 border-ink bg-white px-3 py-1.5 text-xs font-extrabold text-ink shadow-sm transition hover:bg-stone-50 press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
-const iconActionButton =
-  'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-white text-stone-800 shadow-sm transition hover:bg-stone-50 press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
 const rowIconButton =
   'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-stone-300 bg-white text-stone-600 transition hover:border-ink hover:bg-stone-50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark disabled:opacity-40';
 const textInput =
@@ -142,7 +140,6 @@ export interface FusedConnectorViewProps {
   onToggleWebhooks: (enabled: boolean) => void;
   onTestConnection: () => void;
   onDisconnect: () => void;
-  onReload: () => void;
   // Read-only @threadify/webhooks runtime toggle
   onToggleWebhookHandler?: (handler: FusedWebhookHandlerSummary, enabled: boolean) => void;
 }
@@ -215,44 +212,25 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
   };
 
   return (
-    <section className="w-full space-y-5 text-stone-900" aria-labelledby="fused-connector-title">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 id="fused-connector-title" className="text-xl font-semibold tracking-tight">
-            Fused Integration Runtime
-          </h3>
-          <p className="mt-1 text-sm text-stone-500">
-            Connect your team&apos;s Fused App for typed <code>ctx.fused(...)</code> calls and <code>@threadify/webhooks</code> handlers.
-          </p>
+    <section className="w-full space-y-5 text-stone-900" aria-label="Fused connector settings">
+      {teams.length > 1 && props.onSelectTeam && (
+        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+          <span>Team</span>
+          <SearchableSelect
+            aria-label="Team scope"
+            value={props.selectedTeam || status.team.slug}
+            onChange={val => props.onSelectTeam?.(val)}
+            placeholder="Select team…"
+            searchPlaceholder="Search teams…"
+            options={teams.map(t => ({
+              value: t.slug,
+              label: t.name,
+              badge: t.slug,
+            }))}
+            className="min-w-[180px]"
+          />
         </div>
-        <div className="flex items-center gap-2.5">
-          {teams.length > 1 && props.onSelectTeam && (
-            <SearchableSelect
-              aria-label="Team scope"
-              value={props.selectedTeam || status.team.slug}
-              onChange={val => props.onSelectTeam?.(val)}
-              placeholder="Select team…"
-              searchPlaceholder="Search teams…"
-              options={teams.map(t => ({
-                value: t.slug,
-                label: t.name,
-                badge: t.slug,
-              }))}
-              className="min-w-[180px]"
-            />
-          )}
-          <button
-            type="button"
-            onClick={props.onReload}
-            disabled={props.busy}
-            aria-label="Reload Fused connector status"
-            title="Reload Fused connector status"
-            className={iconActionButton}
-          >
-            <RefreshCw size={15} aria-hidden="true" className={props.busy ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </header>
+      )}
 
       {props.error && (
         <div role="alert" className="rounded-lg border-2 border-ink bg-red-50 px-4 py-2.5 text-sm text-red-700">
@@ -575,132 +553,138 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
           </div>
 
           {/* Full-width Callable Operations (@threadify/jobs) */}
-          <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-sm font-bold flex items-center gap-2">
+          <details className="group rounded-2xl border-[3px] border-ink bg-white">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-5 text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cloud-dark [&::-webkit-details-marker]:hidden">
+              <h2 className="font-extrabold flex items-center gap-2">
                 <Layers size={15} aria-hidden="true" />
                 Callable Operations ({status.operations.length})
-              </h4>
+              </h2>
+              <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="space-y-3 px-5 pb-5">
               <span className="text-[11px] font-medium text-stone-400">
                 <code>ctx.fused(...)</code>
               </span>
-            </div>
 
-            {status.operations.length > 4 && (
-              <div className="relative">
-                <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
-                <input
-                  type="search"
-                  value={opSearch}
-                  onChange={e => setOpSearch(e.target.value)}
-                  placeholder="Filter operations…"
-                  aria-label="Filter Fused operations"
-                  className={`${textInput} pl-8 py-1.5 text-xs`}
-                />
-              </div>
-            )}
+              {status.operations.length > 4 && (
+                <div className="relative">
+                  <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+                  <input
+                    type="search"
+                    value={opSearch}
+                    onChange={e => setOpSearch(e.target.value)}
+                    placeholder="Filter operations…"
+                    aria-label="Filter Fused operations"
+                    className={`${textInput} pl-8 py-1.5 text-xs`}
+                  />
+                </div>
+              )}
 
-            {status.operations.length === 0 ? (
-              <p className="text-xs text-stone-500 py-3">
-                No cached OpenAPI operations yet. Call operations dynamically via <code>ctx.fused(&quot;operationName&quot;, input)</code>.
-              </p>
-            ) : filteredOperations.length === 0 ? (
-              <p className="text-xs text-stone-500 py-4 text-center">
-                No operations match &ldquo;{opSearch}&rdquo;.
-              </p>
-            ) : (
-              <ul className="max-h-96 divide-y divide-stone-100 overflow-y-auto rounded-xl border-2 border-ink">
-                {filteredOperations.map(op => {
-                  const cleanInputs = visibleInputFields(op.inputFields);
-                  const isExpanded = Boolean(expandedOps[op.name]);
-                  const shownInputs = isExpanded
-                    ? cleanInputs
-                    : cleanInputs.slice(0, MAX_COLLAPSED_INPUT_FIELDS);
-                  const hiddenCount = cleanInputs.length - shownInputs.length;
-                  const copyId = `op:${op.name}`;
+              {status.operations.length === 0 ? (
+                <p className="text-xs text-stone-500 py-3">
+                  No cached OpenAPI operations yet. Call operations dynamically via <code>ctx.fused(&quot;operationName&quot;, input)</code>.
+                </p>
+              ) : filteredOperations.length === 0 ? (
+                <p className="text-xs text-stone-500 py-4 text-center">
+                  No operations match &ldquo;{opSearch}&rdquo;.
+                </p>
+              ) : (
+                <ul className="max-h-96 divide-y divide-stone-100 overflow-y-auto rounded-xl border-2 border-ink">
+                  {filteredOperations.map(op => {
+                    const cleanInputs = visibleInputFields(op.inputFields);
+                    const isExpanded = Boolean(expandedOps[op.name]);
+                    const shownInputs = isExpanded
+                      ? cleanInputs
+                      : cleanInputs.slice(0, MAX_COLLAPSED_INPUT_FIELDS);
+                    const hiddenCount = cleanInputs.length - shownInputs.length;
+                    const copyId = `op:${op.name}`;
 
-                  return (
-                    <li key={op.name} className="p-3 space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold text-stone-900 break-all">{op.name}</span>
-                          <span className="shrink-0 rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-stone-600">
-                            {op.kind}
-                          </span>
+                    return (
+                      <li key={op.name} className="p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-stone-900 break-all">{op.name}</span>
+                            <span className="shrink-0 rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-stone-600">
+                              {op.kind}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(copyId, buildOperationCallSnippet(op))}
+                            aria-label={`Copy ctx.fused("${op.name}") call`}
+                            title={`Copy ctx.fused("${op.name}") call`}
+                            className={rowIconButton}
+                          >
+                            {copiedKey === copyId ? (
+                              <Check size={13} aria-hidden="true" className="text-emerald-700" />
+                            ) : (
+                              <Copy size={13} aria-hidden="true" />
+                            )}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => copyText(copyId, buildOperationCallSnippet(op))}
-                          aria-label={`Copy ctx.fused("${op.name}") call`}
-                          title={`Copy ctx.fused("${op.name}") call`}
-                          className={rowIconButton}
-                        >
-                          {copiedKey === copyId ? (
-                            <Check size={13} aria-hidden="true" className="text-emerald-700" />
-                          ) : (
-                            <Copy size={13} aria-hidden="true" />
-                          )}
-                        </button>
-                      </div>
 
-                      {cleanInputs.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {shownInputs.map(field => (
-                            <code
-                              key={field}
-                              className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[11px] text-stone-600"
-                            >
-                              {field}
-                            </code>
-                          ))}
-                          {hiddenCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedOps(prev => ({ ...prev, [op.name]: true }))}
-                              className="rounded border border-ink/30 bg-cream px-1.5 py-0.5 text-[11px] font-bold text-stone-800 hover:bg-stone-200"
-                            >
-                              +{hiddenCount} more
-                            </button>
-                          )}
-                          {isExpanded && cleanInputs.length > MAX_COLLAPSED_INPUT_FIELDS && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedOps(prev => ({ ...prev, [op.name]: false }))}
-                              className="rounded border border-stone-200 bg-white px-1.5 py-0.5 text-[11px] text-stone-500 hover:bg-stone-50"
-                            >
-                              Less
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-
-          {/* Compact Inbound Webhooks Link Banner (handlers have their own page under Connectors) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-ink bg-white px-5 py-3.5 text-xs shadow-sm">
-            <div className="flex flex-wrap items-center gap-2 text-stone-700">
-              <Webhook size={15} aria-hidden="true" className="text-ink shrink-0" />
-              <span className="font-bold text-ink">
-                Inbound Webhooks ({webhookHandlers.length} synced)
-              </span>
-              {discoveredWebhooks.length > 0 && (
-                <span className="text-stone-500">
-                  · {discoveredWebhooks.length} available on this Fused App
-                </span>
+                        {cleanInputs.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {shownInputs.map(field => (
+                              <code
+                                key={field}
+                                className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-[11px] text-stone-600"
+                              >
+                                {field}
+                              </code>
+                            ))}
+                            {hiddenCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedOps(prev => ({ ...prev, [op.name]: true }))}
+                                className="rounded border border-ink/30 bg-cream px-1.5 py-0.5 text-[11px] font-bold text-stone-800 hover:bg-stone-200"
+                              >
+                                +{hiddenCount} more
+                              </button>
+                            )}
+                            {isExpanded && cleanInputs.length > MAX_COLLAPSED_INPUT_FIELDS && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedOps(prev => ({ ...prev, [op.name]: false }))}
+                                className="rounded border border-stone-200 bg-white px-1.5 py-0.5 text-[11px] text-stone-500 hover:bg-stone-50"
+                              >
+                                Less
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
             </div>
-            <a
-              href={`/u/connectors/webhooks${props.selectedTeam ? `?team=${encodeURIComponent(props.selectedTeam)}` : ''}`}
-              className="inline-flex items-center gap-1 font-bold text-ink hover:underline"
-            >
-              Manage inbound webhooks
-              <ArrowRight size={13} aria-hidden="true" />
-            </a>
-          </div>
+          </details>
+
+          {/* Inbound webhook details and handler management */}
+          <details className="group rounded-2xl border-[3px] border-ink bg-white">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl p-5 text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cloud-dark [&::-webkit-details-marker]:hidden">
+              <h2 className="font-extrabold flex items-center gap-2">
+                <Webhook size={15} aria-hidden="true" className="shrink-0" />
+                Inbound Webhooks ({webhookHandlers.length} synced)
+              </h2>
+              <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="space-y-3 px-5 pb-5 text-xs">
+              {discoveredWebhooks.length > 0 && (
+                <p className="text-stone-500">
+                  {discoveredWebhooks.length} available on this Fused App
+                </p>
+              )}
+              <a
+                href={`/u/connectors/webhooks${props.selectedTeam ? `?team=${encodeURIComponent(props.selectedTeam)}` : ''}`}
+                className="inline-flex items-center gap-1 font-bold text-ink hover:underline"
+              >
+                Manage inbound webhooks
+                <ArrowRight size={13} aria-hidden="true" />
+              </a>
+            </div>
+          </details>
 
           {/* RIGHT SIDEBAR: Switch Active App Version */}
           <RightSidebar
@@ -1412,18 +1396,6 @@ export function FusedConnectorTab() {
           await api.disconnectFused(effectiveStatus.team.slug);
           await loadAll(effectiveStatus.team.slug);
           setMessage('Disconnected Fused App.');
-        } catch (e: any) {
-          setError(e.message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-      onReload={async () => {
-        setBusy(true);
-        setError('');
-        setMessage('');
-        try {
-          await loadAll(effectiveStatus.team.slug);
         } catch (e: any) {
           setError(e.message);
         } finally {

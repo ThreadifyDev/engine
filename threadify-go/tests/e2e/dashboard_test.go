@@ -49,7 +49,7 @@ func TestEmbeddedDashboard(t *testing.T) {
 		return resp, string(data)
 	}
 	var shell string
-	for _, path := range []string{"/", "/login", "/cli-login", "/u/threads/order-123?tab=history", "/u/contracts/order-flow/versions/2", "/u/profiles/Customers/customer-123", "/auth/reset-password"} {
+	for _, path := range []string{"/", "/login", "/cli-login", "/u/threads/order-123?tab=history", "/u/rulebooks/order-flow/versions/2", "/u/profiles/Customers/customer-123", "/auth/reset-password"} {
 		resp, body := request("GET", path, nil, false)
 		require.Equal(t, 200, resp.StatusCode, body)
 		require.Contains(t, resp.Header.Get("Content-Type"), "text/html")
@@ -113,8 +113,8 @@ func TestEmbeddedDashboard(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode, body)
 }
 
-// Contracts created by SDK/service identities remain visible to their company's UI users.
-func testCompanyContractBrowserAccess(t *testing.T, base, license, contractID string) {
+// Rulebooks created by SDK/service identities remain visible to their company's UI users.
+func testCompanyRulebookBrowserAccess(t *testing.T, base, license, rulebookID string) {
 	t.Helper()
 	if license != registryfixture.License {
 		return
@@ -138,7 +138,7 @@ func testCompanyContractBrowserAccess(t *testing.T, base, license, contractID st
 		`query($id: ID!) { rulebookVersions(id: $id) { rulebook { id } versions { version } } }`,
 		`query($id: ID!, $version: Int!) { rulebook(id: $id, version: $version) { rulebook { id } version { version } } }`,
 	} {
-		payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"id": contractID, "version": 1}})
+		payload, err := json.Marshal(map[string]any{"query": query, "variables": map[string]any{"id": rulebookID, "version": 1}})
 		require.NoError(t, err)
 		req, err := http.NewRequest("POST", base+"/graphql", bytes.NewReader(payload))
 		require.NoError(t, err)
@@ -156,6 +156,6 @@ func testCompanyContractBrowserAccess(t *testing.T, base, license, contractID st
 		require.NoError(t, err)
 		require.Equal(t, 200, resp.StatusCode, "%s: %s", query, data)
 		require.NotContains(t, string(data), `"errors"`, query)
-		require.Contains(t, string(data), contractID)
+		require.Contains(t, string(data), rulebookID)
 	}
 }

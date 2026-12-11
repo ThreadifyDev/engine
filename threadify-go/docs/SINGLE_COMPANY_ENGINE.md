@@ -7,7 +7,7 @@ a second row. Use a separate Engine and database for another company.
 The database still stores `company_id` on records so requests and archived
 events can be checked against the bound company. Its indexes use the fields
 needed for lookups and ordering without repeating that constant company ID.
-Uniqueness for contracts, profiles, billing cycles, and managed identities is
+Uniqueness for rulebooks, profiles, billing cycles, and managed identities is
 also installation-wide.
 
 Schema initialization replaces older company-prefixed indexes and unique

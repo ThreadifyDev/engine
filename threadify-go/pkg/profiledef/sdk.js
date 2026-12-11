@@ -190,8 +190,8 @@
   // Column helpers
   var threadCols = Object.freeze({
     id: colExpr("thread.id"),
-    contract: colExpr("thread.contract"),
-    contractVersion: colExpr("thread.contractVersion"),
+    rulebook: colExpr("thread.rulebook"),
+    rulebookVersion: colExpr("thread.rulebookVersion"),
     status: colExpr("thread.status"),
     owner: colExpr("thread.owner"),
     createdAt: colExpr("thread.createdAt"),
@@ -216,8 +216,8 @@
 
   var col = Object.freeze({
     id: colExpr("id"),
-    contract: colExpr("contract"),
-    contractVersion: colExpr("contractVersion"),
+    rulebook: colExpr("rulebook"),
+    rulebookVersion: colExpr("rulebookVersion"),
     status: colExpr("status"),
     owner: colExpr("owner"),
     createdAt: colExpr("createdAt"),

@@ -48,7 +48,7 @@ func refundsCohort() []postgres.BacktestThreadData {
 				})
 			}
 			out = append(out, postgres.BacktestThreadData{
-				Thread: &domain.Thread{ID: fmt.Sprintf("%s-%02d", prefix, i), ContractName: "refunds", Status: status},
+				Thread: &domain.Thread{ID: fmt.Sprintf("%s-%02d", prefix, i), RulebookName: "refunds", Status: status},
 				Steps:  rs,
 			})
 		}
@@ -208,19 +208,19 @@ func TestGenerateDraftWritesRulesEveryRightPathObeys(t *testing.T) {
 
 	// Saving goes through the normal sync as a generated draft.
 	status, saved := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{
-		Source: draft.Source, Compiled: draft.Compiled, Origin: domain.ContractVersionOriginGenerated,
+		Source: draft.Source, Compiled: draft.Compiled, Origin: domain.RulebookVersionOriginGenerated,
 	})
 	require.Equal(t, 200, status, "%v", saved)
-	version := saved.(SyncRulebookResponse).ContractVersion
-	require.Equal(t, domain.ContractVersionStatusDraft, version.Status)
-	require.Equal(t, domain.ContractVersionOriginGenerated, version.Origin)
+	version := saved.(SyncRulebookResponse).RulebookVersion
+	require.Equal(t, domain.RulebookVersionStatusDraft, version.Status)
+	require.Equal(t, domain.RulebookVersionOriginGenerated, version.Origin)
 }
 
 func TestGeneratePathsWarnsAboutMixedProcesses(t *testing.T) {
 	threads := refundsCohort()
 	for i := 0; i < 20; i++ {
 		threads = append(threads, postgres.BacktestThreadData{
-			Thread: &domain.Thread{ID: fmt.Sprintf("onboard-%02d", i), ContractName: "onboarding", Status: domain.ThreadStatusCompleted},
+			Thread: &domain.Thread{ID: fmt.Sprintf("onboard-%02d", i), RulebookName: "onboarding", Status: domain.ThreadStatusCompleted},
 			Steps:  []rulebook.Step{{Name: "sign_up", Status: "success"}, {Name: "verify_email", Status: "success"}},
 		})
 	}
@@ -245,7 +245,7 @@ module.exports = rulebook("refunds", [
 	status, resp := api.SyncRulebook(ctx, "u1", "co", "u1", SyncRulebookRequest{Compiled: live, Publish: true})
 	require.Equal(t, 200, status, "%v", resp)
 
-	status, raw := api.GeneratePaths(ctx, "co", GeneratePathsRequest{Selectors: postgres.BacktestThreadSelector{Contract: "refunds"}})
+	status, raw := api.GeneratePaths(ctx, "co", GeneratePathsRequest{Selectors: postgres.BacktestThreadSelector{Rulebook: "refunds"}})
 	require.Equal(t, 200, status, "%v", raw)
 	paths := raw.(GeneratePathsResponse)
 	require.NotNil(t, paths.LiveVersion)
@@ -263,7 +263,7 @@ func TestGenerateDraftTimingRuleExceedingSevenDaysFallsBackToSuggestion(t *testi
 	for i := 0; i < 20; i++ {
 		start := base.Add(time.Duration(i) * time.Hour)
 		threads = append(threads, postgres.BacktestThreadData{
-			Thread: &domain.Thread{ID: fmt.Sprintf("slow-%02d", i), ContractName: "onboarding", Status: domain.ThreadStatusCompleted},
+			Thread: &domain.Thread{ID: fmt.Sprintf("slow-%02d", i), RulebookName: "onboarding", Status: domain.ThreadStatusCompleted},
 			Steps: []rulebook.Step{
 				{Name: "sign_up", Status: "success", At: start.Format(time.RFC3339Nano)},
 				{Name: "first_invoice", Status: "success", At: start.Add(10 * 24 * time.Hour).Format(time.RFC3339Nano)},
@@ -273,7 +273,7 @@ func TestGenerateDraftTimingRuleExceedingSevenDaysFallsBackToSuggestion(t *testi
 	api := newGenerateAPI(threads)
 	status, raw := api.GenerateDraft(context.Background(), "co", GenerateDraftRequest{
 		Name:      "onboarding",
-		Selectors: postgres.BacktestThreadSelector{Contract: "onboarding"},
+		Selectors: postgres.BacktestThreadSelector{Rulebook: "onboarding"},
 	})
 	require.Equal(t, 200, status, "%v", raw)
 	draft := raw.(GenerateDraftResponse)

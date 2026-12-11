@@ -1,4 +1,5 @@
 import { TabBar } from '~/components/TabBar';
+import OverflowMenu from '~/components/OverflowMenu';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ThreadInviteResponse } from '~/lib/api';
@@ -19,9 +20,7 @@ import {
   AlertTriangle,
   Check,
   ChevronRight,
-  Clock,
   Copy,
-  GitCompare,
   Loader2,
   StopCircle,
   UserPlus,
@@ -456,6 +455,24 @@ export default function ThreadDetailPage() {
     }
   };
 
+  const toggleValidations = () => {
+    setSidebarView(sidebarView === 'validations' ? null : 'validations');
+    setSelectedStep(null);
+    setPreviousView(null);
+  };
+
+  const showParticipants = () => {
+    setSidebarView('participants');
+    setSelectedStep(null);
+    setPreviousView(null);
+  };
+
+  const summary = thread.notificationSummary;
+  const validationCount = summary
+    ? (summary.criticalCount ?? 0) + (summary.majorCount ?? 0) +
+      (summary.warningCount ?? 0) + (summary.minorCount ?? 0) || summary.validationCount || 0
+    : 0;
+
   return (
     <AppLayout>
       <div className="min-h-screen min-w-0 w-full overflow-x-hidden bg-gray-50 p-4 sm:p-6 lg:p-8">
@@ -469,33 +486,24 @@ export default function ThreadDetailPage() {
           />
           
           {/* Tabs */}
-          <div className="relative mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl border-2 border-ink bg-white shadow-sm" />
+          <div className="thread-toolbar relative mt-2 flex min-w-0 items-center justify-between gap-1 sm:gap-2">
             <TabBar
               label="Thread view"
               value={activeTab}
               onChange={setActiveTab}
               panelId="thread-panel"
-              surface={false}
-              className="relative flex w-full p-1.5 sm:flex-1"
+              className="relative flex-1 sm:w-auto sm:flex-none"
               items={[
                 {
                   value: 'timeline',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Clock className="h-4 w-4" />
-                      Timeline
-                    </span>
-                  ),
-                  shortLabel: 'Timeline',
+                  label: 'Timeline',
                   text: 'Timeline',
                 },
                 {
                   value: 'comparison',
                   label: (
                     <span className="inline-flex items-center gap-1.5">
-                      <GitCompare className="h-4 w-4" />
-                      Comparison Flow
+                      Compare
                       {((thread.denials?.length ?? 0) > 0 || (thread.nextSteps?.length ?? 0) > 0) && (
                         <span className="rounded-full border border-ink bg-coral/40 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-ink">
                           {(thread.denials?.reduce((sum, d) => sum + (d.count || 1), 0) ?? 0) +
@@ -504,79 +512,92 @@ export default function ThreadDetailPage() {
                       )}
                     </span>
                   ),
-                  shortLabel: 'Compare',
                   text: 'Comparison Flow',
                 },
               ]}
             />
 
+            <OverflowMenu
+              className="thread-toolbar-overflow shrink-0"
+              label="Thread tools"
+              buttonLabel="Actions"
+              variant="plain"
+              items={[
+                {
+                  label: thread.rulebookName
+                    ? `Validations${validationCount ? ` (${validationCount})` : ''}`
+                    : <span>Validations<span className="block text-xs font-normal">No rulebook attached</span></span>,
+                  icon: <AlertTriangle className="h-4 w-4 shrink-0" />,
+                  onClick: toggleValidations,
+                  disabled: !thread.rulebookName,
+                },
+                { label: 'Participants', icon: <Users className="h-4 w-4 shrink-0" />, onClick: showParticipants },
+                ...(thread.status === 'active' && thread.viewerCanInvite ? [{
+                  label: 'Invite a team or party',
+                  icon: <UserPlus className="h-4 w-4 shrink-0" />,
+                  onClick: handleOpenInviteModal,
+                }] : []),
+              ]}
+            />
+
             {/* Action Buttons */}
-            <div className="relative flex flex-wrap gap-2">
+            <div className="thread-toolbar-actions relative shrink-0 items-center gap-1">
               <div className="relative group flex-1 sm:flex-none">
                 <button
-                  onClick={() => {
-                    if (sidebarView === 'validations') {
-                      setSidebarView(null);
-                      setPreviousView(null);
-                    } else {
-                      setSidebarView('validations');
-                      setSelectedStep(null);
-                      setPreviousView(null);
-                    }
-                  }}
-                  disabled={!thread.contractName}
-                  className={`w-full min-w-0 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 sm:w-auto sm:px-4 ${
-                    thread.contractName
+                  onClick={toggleValidations}
+                  disabled={!thread.rulebookName}
+                  aria-label="Rulebook validations"
+                  className={`flex min-h-11 w-full min-w-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:min-h-0 sm:w-auto sm:px-4 sm:text-sm ${
+                    thread.rulebookName
                       ? 'text-gray-700 hover:text-gray-900 hover:bg-gray-100'
                       : 'text-gray-400 cursor-not-allowed'
                   }`}
-                  title={!thread.contractName ? 'Thread is not attached to a contract' : ''}
+                  title={!thread.rulebookName ? 'Thread is not attached to a rulebook' : ''}
                 >
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span className="sm:hidden">Validations</span>
-                  <span className="hidden sm:inline">Contract Validations</span>
-                  {thread.notificationSummary && (thread.notificationSummary.hasCritical || thread.notificationSummary.hasWarnings) && (
+                  <AlertTriangle className="hidden h-4 w-4 shrink-0 sm:block" />
+                  <span className="sm:hidden">Checks</span>
+                  <span className="hidden sm:inline">Rulebook Validations</span>
+                  {validationCount > 0 && (
                     <span className="ml-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-red-200 text-ink ring-2 ring-inset ring-ink">
-                      {thread.notificationSummary.criticalCount + thread.notificationSummary.warningCount}
+                      {validationCount}
                     </span>
                   )}
                 </button>
-                {!thread.contractName && (
+                {!thread.rulebookName && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-ink text-cream text-xs font-bold rounded-lg border-2 border-ink shadow-[3px_3px_0_0_#FFC83D] opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap">
-                    Thread is not attached to a contract
+                    Thread is not attached to a rulebook
                     <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-900"></div>
                   </div>
                 )}
               </div>
               <button
-                onClick={() => {
-                  setSidebarView('participants');
-                  setSelectedStep(null);
-                  setPreviousView(null);
-                }}
-                className="min-w-0 flex-1 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
+                onClick={showParticipants}
+                className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:min-h-0 sm:flex-none sm:px-4 sm:text-sm"
               >
-                <Users className="w-4 h-4" />
+                <Users className="hidden h-4 w-4 shrink-0 sm:block" />
                 Participants
               </button>
               {thread.status === 'active' && thread.viewerCanInvite && (
                 <button
                   type="button"
                   onClick={handleOpenInviteModal}
-                  className="min-w-0 flex-1 justify-center whitespace-nowrap px-3 py-2 text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-2 sm:flex-none sm:px-4"
+                  aria-label="Invite a team or party"
+                  className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:min-h-0 sm:flex-none sm:px-4 sm:text-sm"
                 >
-                  <UserPlus className="w-4 h-4" />
-                  Invite a team / party
+                  <UserPlus className="hidden h-4 w-4 shrink-0 sm:block" />
+                  <span className="sm:hidden">Invite</span>
+                  <span className="hidden sm:inline">Invite a team / party</span>
                 </button>
               )}
             </div>
           </div>
           
           {/* Tab Content */}
-          <div id="thread-panel" role="tabpanel" aria-label="Thread content" className="mt-6">
+          <div id="thread-panel" role="tabpanel" aria-label="Thread content" className="mt-3">
             {activeTab === 'timeline' && (
               <GanttTimelineView
                 steps={thread.steps || []}
+                validations={thread.validationResults || []}
                 threadStatus={thread.status}
                 selectedService={selectedService}
                 onServiceSelect={setSelectedService}
@@ -594,7 +615,16 @@ export default function ThreadDetailPage() {
                 selectedService={selectedService}
                 onNodeSelect={(node) => {
                   const meta = node.metadata ?? {};
-                  if (node.kind === 'step' && node.actual && Number(meta.denialCount ?? 0) === 0 && !meta.nextMode && node.expected) {
+                  const hasAttachedRules = Array.isArray(meta.rules) && meta.rules.length > 0;
+                  if (
+                    node.kind === 'step' &&
+                    node.actual &&
+                    !hasAttachedRules &&
+                    Number(meta.violationCount ?? 0) === 0 &&
+                    Number(meta.denialCount ?? 0) === 0 &&
+                    !meta.nextMode &&
+                    node.expected
+                  ) {
                     const matched = (thread.steps ?? []).find(
                       s =>
                         s.stepName === (meta.stepName ?? node.label) &&

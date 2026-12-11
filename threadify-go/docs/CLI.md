@@ -14,7 +14,7 @@ threadify rule sync ./threadify/rulebooks/refunds.rulebook.ts
 threadify profile sync ./threadify/profiles/customers.profile.ts
 ```
 
-The Engine retains `/auth/cli/*`, profile management, contracts, GraphQL and
+The Engine retains `/auth/cli/*`, profile management, rulebooks, GraphQL and
 WebSocket endpoints. The CLI owns its Go module, unit tests, native-platform
 smoke tests, packaging and release CI. It builds without Engine source.
 

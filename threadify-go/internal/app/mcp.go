@@ -197,7 +197,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 	})
 
 	type SearchThreadsArgs struct {
-		ContractName    string   `json:"contractName,omitempty" jsonschema_description:"Filter by contract name"`
+		RulebookName    string   `json:"rulebookName,omitempty" jsonschema_description:"Filter by rulebook name"`
 		Status          string   `json:"status,omitempty" jsonschema_description:"Filter by status: ACTIVE, COMPLETED, FAILED"`
 		Actor           string   `json:"actor,omitempty" jsonschema_description:"Filter by actor"`
 		Tags            []string `json:"tags,omitempty" jsonschema_description:"Filter by tags"`
@@ -207,11 +207,11 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 	}
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "search_threads",
-		Description: "Search threads with flexible filters (contract, actor, date range, tags, outcome)",
+		Description: "Search threads with flexible filters (rulebook, actor, date range, tags, outcome)",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args SearchThreadsArgs) (*mcp.CallToolResult, any, error) {
 		vars := map[string]interface{}{}
-		if args.ContractName != "" {
-			vars["contractName"] = args.ContractName
+		if args.RulebookName != "" {
+			vars["rulebookName"] = args.RulebookName
 		}
 		if args.Status != "" {
 			vars["status"] = args.Status
@@ -238,9 +238,9 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 			vars["limit"] = 50
 		}
 		return graphQLQuery(ctx, port, direct,
-			`query ($contractName: String, $status: String, $actor: String, $tags: [String!], $startedAfter: String, $completedBefore: String, $limit: Int) {
-				threads(contractName: $contractName, status: $status, actor: $actor, tags: $tags, startedAfter: $startedAfter, completedBefore: $completedBefore, limit: $limit) {
-					threads { id status contractName contractVersion startedAt completedAt error }
+			`query ($rulebookName: String, $status: String, $actor: String, $tags: [String!], $startedAfter: String, $completedBefore: String, $limit: Int) {
+				threads(rulebookName: $rulebookName, status: $status, actor: $actor, tags: $tags, startedAfter: $startedAfter, completedBefore: $completedBefore, limit: $limit) {
+					threads { id status rulebookName rulebookVersion startedAt completedAt error }
 					totalCount
 				}
 			}`,
@@ -253,12 +253,12 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 	}
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "get_thread",
-		Description: "Deep dive into a single thread. Fetches steps, history, outcomes, actors, and contract validations.",
+		Description: "Deep dive into a single thread. Fetches steps, history, outcomes, actors, and rulebook validations.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args GetThreadArgs) (*mcp.CallToolResult, any, error) {
 		return graphQLQuery(ctx, port, direct,
 			`query ($id: ID!) { 
 				thread(id: $id) { 
-					id contractId contractName status startedAt completedAt error refs
+					id rulebookId rulebookName status startedAt completedAt error refs
 					steps { 
 						stepName status retryCount actor actorService latestContext 
 						history { status timestamp context error duration actor actorService }
@@ -272,8 +272,8 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 		)
 	})
 
-	type GetContractViolationsArgs struct {
-		ContractName  string   `json:"contractName,omitempty" jsonschema_description:"Filter by contract name"`
+	type GetRulebookViolationsArgs struct {
+		RulebookName  string   `json:"rulebookName,omitempty" jsonschema_description:"Filter by rulebook name"`
 		RefKey        string   `json:"refKey,omitempty" jsonschema_description:"Filter by a specific reference key (e.g., 'customer_id')"`
 		RefValue      string   `json:"refValue,omitempty" jsonschema_description:"Filter by a specific reference value"`
 		Severity      []string `json:"severity,omitempty" jsonschema_description:"Filter by severity: 'critical', 'warning', 'info'"`
@@ -282,12 +282,12 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 		Limit         int      `json:"limit,omitempty" jsonschema_description:"Maximum number of results (default 50, max 100)"`
 	}
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "get_contract_violations",
-		Description: "Retrieve contract violations across multiple threads filterable by contract, entity, and severity",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args GetContractViolationsArgs) (*mcp.CallToolResult, any, error) {
+		Name:        "get_rulebook_violations",
+		Description: "Retrieve rule violations across multiple threads, filterable by rulebook, entity, and severity",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args GetRulebookViolationsArgs) (*mcp.CallToolResult, any, error) {
 		vars := map[string]interface{}{}
-		if args.ContractName != "" {
-			vars["contractName"] = args.ContractName
+		if args.RulebookName != "" {
+			vars["rulebookName"] = args.RulebookName
 		}
 		if args.RefKey != "" {
 			vars["refKey"] = args.RefKey
@@ -314,8 +314,8 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 			vars["limit"] = 50
 		}
 		return graphQLQuery(ctx, port, direct,
-			`query ($contractName: String, $refKey: String, $refValue: String, $severity: [String!], $startedAfter: String, $startedBefore: String, $limit: Int) {
-				contractViolations(contractName: $contractName, refKey: $refKey, refValue: $refValue, severity: $severity, startedAfter: $startedAfter, startedBefore: $startedBefore, limit: $limit) {
+			`query ($rulebookName: String, $refKey: String, $refValue: String, $severity: [String!], $startedAfter: String, $startedBefore: String, $limit: Int) {
+				rulebookViolations(rulebookName: $rulebookName, refKey: $refKey, refValue: $refValue, severity: $severity, startedAfter: $startedAfter, startedBefore: $startedBefore, limit: $limit) {
 					threadId stepName source notificationType severity message details timestamp
 				}
 			}`,
@@ -379,7 +379,7 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 			Messages: []*mcp.PromptMessage{
 				{
 					Role:    "user",
-					Content: &mcp.TextContent{Text: "Use the 'get_thread' tool to fetch the thread's execution graph. Explain what happened, which step failed, which actors were involved, and the root cause of any contract violations in plain language."},
+					Content: &mcp.TextContent{Text: "Use the 'get_thread' tool to fetch the thread's execution graph. Explain what happened, which step failed, which actors were involved, and the root cause of any rule violations in plain language."},
 				},
 			},
 		}, nil
@@ -387,14 +387,14 @@ func mountMCPServer(r *gin.RouterGroup, cfg *config.Config, logger *zap.Logger, 
 
 	mcpSrv.AddPrompt(&mcp.Prompt{
 		Name:        "identify_delivery_failures",
-		Description: "Surface patterns across failed threads for an entity or contract.",
+		Description: "Surface patterns across failed threads for an entity or rulebook.",
 	}, func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		return &mcp.GetPromptResult{
 			Description: "Identify Delivery Failures",
 			Messages: []*mcp.PromptMessage{
 				{
 					Role:    "user",
-					Content: &mcp.TextContent{Text: "Use the 'search_threads' tool to filter for 'FAILED' threads for the given entity or contract. Identify any common patterns, failing steps, or actors that appear across these failures."},
+					Content: &mcp.TextContent{Text: "Use the 'search_threads' tool to filter for 'FAILED' threads for the given entity or rulebook. Identify any common patterns, failing steps, or actors that appear across these failures."},
 				},
 			},
 		}, nil

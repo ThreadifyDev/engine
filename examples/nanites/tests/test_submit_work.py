@@ -51,7 +51,7 @@ class SubmitWorkTests(unittest.IsolatedAsyncioTestCase):
         result = await self.module.submit_work("request")
         self.assertEqual(result["status"], "already_submitted")
         self.assertEqual(self.extension.thread.await_args.args[0], "nanite:invocation-1")
-        self.assertIn("contract", self.extension.thread.await_args.args[1])
+        self.assertIn("rulebook", self.extension.thread.await_args.args[1])
 
     async def test_failed_submission_is_retried_on_same_key(self):
         self.extension.record_step.side_effect = [RuntimeError("transport closed"), None]

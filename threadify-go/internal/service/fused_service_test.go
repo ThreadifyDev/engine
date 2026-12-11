@@ -35,7 +35,7 @@ type memFusedStore struct {
 	mappings    map[string][]domain.FusedEventMapping
 	deliveries  map[string]domain.FusedWebhookDelivery
 	threadTeams map[string]string
-	refThreads  map[string]string // key: companyID:teamID:contractName:refKey:refValue -> threadID
+	refThreads  map[string]string // key: companyID:teamID:rulebookName:refKey:refValue -> threadID
 }
 
 func newMemFusedStore() *memFusedStore {
@@ -340,10 +340,10 @@ func (s *memFusedStore) ReleaseWebhookDelivery(_ context.Context, companyID, tea
 	return nil
 }
 
-func (s *memFusedStore) FindActiveThreadByRef(_ context.Context, companyID, teamID, contractName, refKey, refValue string) (string, error) {
+func (s *memFusedStore) FindActiveThreadByRef(_ context.Context, companyID, teamID, rulebookName, refKey, refValue string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id := s.refThreads[fmt.Sprintf("%s:%s:%s:%s:%s", companyID, teamID, contractName, refKey, refValue)]; id != "" {
+	if id := s.refThreads[fmt.Sprintf("%s:%s:%s:%s:%s", companyID, teamID, rulebookName, refKey, refValue)]; id != "" {
 		return id, nil
 	}
 	return s.refThreads[fmt.Sprintf("%s:%s::%s:%s", companyID, teamID, refKey, refValue)], nil
@@ -382,7 +382,7 @@ func (w *memThreadWriter) StartThreadForIngestion(_ context.Context, req *domain
 	w.threads[req.ThreadID] = &domain.Thread{
 		ID:           req.ThreadID,
 		Label:        req.Label,
-		ContractName: req.ContractName,
+		RulebookName: req.RulebookName,
 		OwnerID:      ownerID,
 		CompanyID:    companyID,
 		Refs:         req.Refs,
@@ -755,7 +755,7 @@ func TestFusedHTTPAndGRPCWebhookIngestionWithDeduplication(t *testing.T) {
 			Name:          "stripe-charge-disputed",
 			ServiceSlug:   "stripe",
 			EventName:     "charge.disputed",
-			ContractName:  "dispute_flow",
+			RulebookName:  "dispute_flow",
 			StepName:      "dispute_opened",
 			ThreadKeyPath: "data.object.charge",
 			RefMappings:   map[string]string{"customer_id": "data.object.customer"},
@@ -863,7 +863,7 @@ func TestFusedWebhookJoinsExistingThreadByRefAndDeletesMapping(t *testing.T) {
 	writer.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
 		ThreadID:     existingThreadID,
 		Label:        "Order Checkout",
-		ContractName: "order_flow",
+		RulebookName: "order_flow",
 		Refs: map[string]string{
 			"threadify.thread_key": "checkout-session-1",
 			"order_id":             "ord_777",
@@ -875,7 +875,7 @@ func TestFusedWebhookJoinsExistingThreadByRefAndDeletesMapping(t *testing.T) {
 		Mappings: []FusedEventMappingInput{{
 			ServiceSlug:   "stripe",
 			EventName:     "charge.disputed",
-			ContractName:  "order_flow",
+			RulebookName:  "order_flow",
 			StepName:      "dispute_opened",
 			ThreadRefKey:  "order_id",
 			ThreadKeyPath: "data.object.metadata.order_id",
@@ -916,7 +916,7 @@ func TestFusedWebhookJoinsExistingThreadByRefAndDeletesMapping(t *testing.T) {
 			ID:            items[0].ID,
 			ServiceSlug:   "stripe",
 			EventName:     "charge.disputed",
-			ContractName:  "order_flow",
+			RulebookName:  "order_flow",
 			StepName:      "chargeback_logged",
 			ThreadRefKey:  "order_id",
 			ThreadKeyPath: "data.object.metadata.order_id",

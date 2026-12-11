@@ -53,9 +53,9 @@ func (r *LiveAccessRepository) SetNotifier(notifier *LiveNotifier) {
 
 type threadCreatePayload struct {
 	ID              string            `json:"id"`
-	ContractID      *string           `json:"contractId"`
-	ContractVersion *int              `json:"contractVersion"`
-	ContractName    string            `json:"contractName"`
+	RulebookID      *string           `json:"rulebookId"`
+	RulebookVersion *int              `json:"rulebookVersion"`
+	RulebookName    string            `json:"rulebookName"`
 	Refs            map[string]string `json:"refs"`
 	OwnerID         string            `json:"ownerId"`
 	CompanyID       string            `json:"companyId"`
@@ -94,9 +94,9 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 		createdThread := &domain.Thread{
 			ID:              payload.ID,
 			Label:           payload.Label,
-			ContractID:      payload.ContractID,
-			ContractName:    payload.ContractName,
-			ContractVersion: payload.ContractVersion,
+			RulebookID:      payload.RulebookID,
+			RulebookName:    payload.RulebookName,
+			RulebookVersion: payload.RulebookVersion,
 			OwnerID:         payload.OwnerID,
 			CompanyID:       payload.CompanyID,
 			Status:          domain.ThreadStatus(payload.Status),
@@ -111,13 +111,13 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 		if payload.OwnerID != "" {
 			ownerID = payload.OwnerID
 		}
-		var contractID interface{}
-		if payload.ContractID != nil && *payload.ContractID != "" {
-			contractID = *payload.ContractID
+		var rulebookID interface{}
+		if payload.RulebookID != nil && *payload.RulebookID != "" {
+			rulebookID = *payload.RulebookID
 		}
-		var contractNameVal interface{}
-		if payload.ContractName != "" {
-			contractNameVal = payload.ContractName
+		var rulebookNameVal interface{}
+		if payload.RulebookName != "" {
+			rulebookNameVal = payload.RulebookName
 		}
 		var label interface{}
 		if payload.Label != "" {
@@ -158,10 +158,10 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 		batch.Queue("BEGIN")
 		batch.Queue(`
 			INSERT INTO threads (
-				id, label, contract_id, contract_name, contract_version,
+				id, label, rulebook_id, rulebook_name, rulebook_version,
 				owner_id, company_id, status, error, last_hash, created_at, updated_at
 			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)`,
-			payload.ID, label, contractID, contractNameVal, payload.ContractVersion,
+			payload.ID, label, rulebookID, rulebookNameVal, payload.RulebookVersion,
 			ownerID, payload.CompanyID, payload.Status, payload.Error, payload.LastHash, startedAt.UTC(),
 		)
 		batch.Queue(`
@@ -201,7 +201,7 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 				 WHERE p.team_id IS NOT NULL
 				UNION ALL
 				SELECT c.team_id, 'rulebook'::text AS source, 2 AS prio
-				  FROM contracts c
+				  FROM rulebooks c
 				 WHERE $13::text <> '' AND c.name = $13::text AND NOT c.is_deleted
 				   AND c.team_id IS NOT NULL
 				   AND ($2::text = '' OR c.company_id = $2::text)
@@ -223,7 +223,7 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 			RETURNING team_id, (source NOT IN ('joined_observer', 'joined_external'))`,
 			payload.ID, payload.CompanyID, tags, refKeys, refVals,
 			params.Role, params.UserID, rolesJSON, params.RuntimeRole, perms, params.InvitedBy, now,
-			payload.ContractName,
+			payload.RulebookName,
 		)
 		batch.Queue("COMMIT")
 

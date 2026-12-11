@@ -129,7 +129,7 @@ func TestNATSAndPostgresLimitsConfigurableViaEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Assert the full environment contract so a missing binding cannot silently use a larger default.
+	// Assert the full environment rulebook so a missing binding cannot silently use a larger default.
 	if cfg.NATS.MaxMemoryBytes != 33554432 || cfg.NATS.MaxStoreBytes != 536870912 || cfg.NATS.ArchivalMaxAgeHours != 4 ||
 		cfg.NATS.ArchivalMaxBytes != 134217728 || cfg.NATS.NotificationsMaxBytes != 67108864 ||
 		cfg.NATS.NotificationsRetentionDays != 2 || cfg.NATS.DLQMaxBytes != 33554432 ||

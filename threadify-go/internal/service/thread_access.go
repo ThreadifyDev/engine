@@ -260,7 +260,7 @@ func (s *ThreadAccessService) BatchCheckThreadAccess(ctx context.Context, thread
 	return result, nil
 }
 
-// ValidateUserRoleForStep reports whether a user holds the required role for a contract step.
+// ValidateUserRoleForStep reports whether a user holds the required role for a rulebook step.
 func (s *ThreadAccessService) ValidateUserRoleForStep(ctx context.Context, threadID, userID, requiredRole string) (bool, error) {
 	userRole, err := s.GetUserRole(ctx, threadID, userID)
 	if err != nil {

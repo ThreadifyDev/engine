@@ -62,7 +62,7 @@ Rule: Finish
  And step "charge" must have succeeded
  And this step is terminal
 `
-	req, err := http.NewRequest("POST", base+"/v1/contracts", strings.NewReader(source))
+	req, err := http.NewRequest("POST", base+"/v1/rulebooks", strings.NewReader(source))
 	require.NoError(t, err)
 	req.Header.Set("X-API-Key", key)
 	req.Header.Set("Content-Type", "text/plain")
@@ -72,7 +72,7 @@ Rule: Finish
 	response.Body.Close()
 	require.NoError(t, err)
 	require.Equal(t, 200, response.StatusCode, string(body))
-	environment := append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_API_KEY="+key, "THREADIFY_CONTRACT="+name+":1", "THREADIFY_PARITY_ID="+name, "PYTHONPATH="+filepath.Join(root, "threadify-sdk-python"))
+	environment := append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_API_KEY="+key, "THREADIFY_RULEBOOK="+name+":1", "THREADIFY_PARITY_ID="+name, "PYTHONPATH="+filepath.Join(root, "threadify-sdk-python"))
 	run := func(program string, args ...string) map[string]string {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -105,5 +105,5 @@ Rule: Finish
 	finished := run(python, script, "finish")
 	require.Equal(t, "completed", finished["status"])
 	require.Equal(t, created["thread_id"], finished["thread_id"])
-	t.Logf("Python → Go → Python contract thread %s completed; Go event %s validated by both SDKs", finished["thread_id"], charged["step_id"])
+	t.Logf("Python → Go → Python rulebook thread %s completed; Go event %s validated by both SDKs", finished["thread_id"], charged["step_id"])
 }

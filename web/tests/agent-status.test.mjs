@@ -34,7 +34,7 @@ new Function('require', 'module', 'exports', output.outputFiles[0].text)(name =>
 const { render, disabledAgent, parseAgentStatus, fetchAgentStatus, unavailableAgent, agentPollInterval, agentError } = compiled.exports;
 const state = status => ({
   isEnabled: status.enabled, agentStatus: status, isSupported: true, isOpen: false,
-  context: { title: 'Contracts' }, messages: [], composer: 'Help me write a contract', includeContext: true,
+  context: { title: 'Rulebooks' }, messages: [], composer: 'Help me write a rulebook', includeContext: true,
 });
 const configured = status => ({ enabled: true, status, mode: 'local' });
 

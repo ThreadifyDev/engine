@@ -4,7 +4,7 @@ from harnest import lifecycle
 
 _AUDIENCES = {
     "threadify-graphql": frozenset({"graphql:query"}),
-    "threadify-management": frozenset({"contracts:read"}),
+    "threadify-management": frozenset({"rulebooks:read"}),
 }
 
 

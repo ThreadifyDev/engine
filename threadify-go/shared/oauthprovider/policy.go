@@ -120,7 +120,7 @@ func (p *Policy) CanUseWithRoles(roles []string, granted []string, required stri
 }
 
 // CanUse applies the stored grant ceiling and the user's current roles to a
-// concrete permission, such as contract.read.<contract_id>.
+// concrete permission, such as rulebook.read.<rulebook_id>.
 func (p *Policy) CanUse(ctx context.Context, userID string, granted []string, required string) bool {
 	if p == nil || required == "" || len(granted) == 0 {
 		return false

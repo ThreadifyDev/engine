@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -104,8 +106,8 @@ module.exports = rulebook("fraud_checks", [
 		Thread: &domain.Thread{
 			ID:              "th-1",
 			Status:          domain.ThreadStatusActive,
-			ContractName:    "order_fulfillment",
-			ContractVersion: &ver,
+			RulebookName:    "order_fulfillment",
+			RulebookVersion: &ver,
 			StartedAt:       base,
 		},
 		Bundle: bundle,
@@ -212,32 +214,63 @@ module.exports = rulebook("fraud_checks", [
 
 	nodesByID := map[string]ComparisonFlowNode{}
 	for _, n := range flow.Nodes {
+		if n.Kind == "rule" {
+			t.Fatalf("expected no standalone rule nodes in step-first comparison flow, got %+v", n)
+		}
 		nodesByID[n.ID] = n
+	}
+
+	rulesOn := func(nodeID string) map[string]attachedRuleCheck {
+		n := nodesByID[nodeID]
+		list, _ := n.Metadata["rules"].([]attachedRuleCheck)
+		out := make(map[string]attachedRuleCheck, len(list))
+		for _, r := range list {
+			out[r.Rulebook+":"+r.Name] = r
+		}
+		return out
 	}
 
 	// authorize_payment ran and had a warning violation from imported fraud_checks
 	if n := nodesByID["step:authorize_payment"]; n.Status != "violated" || !n.Expected || !n.Actual || n.Metadata["violationCount"] != 1 {
 		t.Fatalf("unexpected authorize_payment node: %+v", n)
 	}
+	// Attached rules on authorize_payment include imported "High value check" (violated) and "Ship SLA" (timer_pending)
+	authRules := rulesOn("step:authorize_payment")
+	if r, ok := authRules["fraud_checks:High value check"]; !ok || r.Status != "violated" || r.ViolationCount != 1 || r.Message != "High value payment flagged" {
+		t.Fatalf("unexpected attached High value check rule: %+v", authRules)
+	}
+	if r, ok := authRules["order_fulfillment:Ship SLA"]; !ok || r.Status != "timer_pending" || r.TimerWait != "30m" || r.TimerDeadlineAt == "" {
+		t.Fatalf("unexpected attached Ship SLA rule: %+v", authRules)
+	}
 	// adhoc_audit_note ran without being declared
 	if n := nodesByID["step:adhoc_audit_note"]; n.Status != "unexpected" || n.Expected || !n.Actual {
 		t.Fatalf("unexpected adhoc_audit_note node: %+v", n)
 	}
-	// ship_order is pending strict next AND had 2 denied attempts
+	// ship_order is pending strict next AND had 2 denied attempts, with Ship gate attached inline
 	if n := nodesByID["step:ship_order"]; n.Status != "pending_next" || n.Metadata["nextMode"] != string(rulebook.NextStepModeStrict) || n.Metadata["denialCount"] != 2 {
 		t.Fatalf("unexpected ship_order node: %+v", n)
 	}
-	// Imported rule "High value check" is violated
-	if n := nodesByID["rule:fraud_checks:High value check"]; n.Status != "violated" || n.Metadata["violationCount"] != 1 {
-		t.Fatalf("unexpected imported rule node: %+v", n)
+	shipRules := rulesOn("step:ship_order")
+	if r, ok := shipRules["order_fulfillment:Ship gate"]; !ok || r.Status != "denied" || r.DenialCount != 2 {
+		t.Fatalf("unexpected attached Ship gate rule: %+v", shipRules)
 	}
-	// Ship gate rule recorded denials
-	if n := nodesByID["rule:order_fulfillment:Ship gate"]; n.Status != "denied" || n.Metadata["denialCount"] != 2 {
-		t.Fatalf("unexpected Ship gate node: %+v", n)
+	// Direct edges connect authorize_payment -> ship_order and authorize_payment -> job:notify_warehouse
+	hasEdge := func(from, to, kind string) bool {
+		for _, e := range flow.Edges {
+			if e.From == from && e.To == to && e.Kind == kind {
+				return true
+			}
+		}
+		return false
 	}
-	// Ship SLA timer is pending (now = +10m < +30m)
-	if n := nodesByID["rule:order_fulfillment:Ship SLA"]; n.Status != "timer_pending" || n.Metadata["timerWait"] != "30m" || n.Metadata["timerDeadlineAt"] == "" {
-		t.Fatalf("unexpected Ship SLA node: %+v", n)
+	if !hasEdge("step:authorize_payment", "step:ship_order", "expects_next") {
+		t.Fatalf("expected direct expects_next edge authorize_payment -> ship_order, got %+v", flow.Edges)
+	}
+	if !hasEdge("step:authorize_payment", "step:ship_order", "references_step") {
+		t.Fatalf("expected direct references_step edge authorize_payment -> ship_order, got %+v", flow.Edges)
+	}
+	if !hasEdge("step:authorize_payment", "job:notify_warehouse", "triggers_job") {
+		t.Fatalf("expected direct triggers_job edge authorize_payment -> job:notify_warehouse, got %+v", flow.Edges)
 	}
 	// notify_warehouse job completed
 	if n := nodesByID["job:notify_warehouse"]; n.Status != "completed" || n.Metadata["runCount"] != 1 || !n.Expected || !n.Actual {
@@ -252,6 +285,258 @@ module.exports = rulebook("fraud_checks", [
 	}
 	if flow.OmittedSteps["debug:ping"] != 3 {
 		t.Fatalf("expected omitted debug:ping=3, got %+v", flow.OmittedSteps)
+	}
+}
+
+func TestBuildThreadComparisonFlowKeepsViolationOnCheck(t *testing.T) {
+	base := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	ver := 1
+	completed := base.Add(3 * time.Second)
+	code := `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("payment", [
+  buildRule("Confirm Payment has been checked", {
+    on: "process_payment",
+    check({ thread, violate }) {
+      if (!thread.has("check_wallet"))
+        violate("Didn't check users wallet")
+    }
+  })
+]);
+`
+	rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
+	if err != nil {
+		t.Fatalf("compile payment rulebook: %v", err)
+	}
+	bundle := &rulebook.Bundle{
+		Root:    rulebook.VersionedRulebook{Version: ver, Rulebook: rb},
+		Members: []rulebook.VersionedRulebook{{Version: ver, Rulebook: rb}},
+	}
+
+	flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+		Thread: &domain.Thread{
+			ID:              "order:1",
+			Status:          domain.ThreadStatusCompleted,
+			RulebookName:    "payment",
+			RulebookVersion: &ver,
+			StartedAt:       base,
+			CompletedAt:     &completed,
+		},
+		Bundle: bundle,
+		Steps: []*domain.StepStateInfo{
+			{
+				ThreadID:       "order:1",
+				StepName:       "process_payment",
+				IdempotencyKey: "k1",
+				Status:         "success",
+				FirstSeenAt:    base.Add(time.Second),
+				LastUpdatedAt:  base.Add(2 * time.Second),
+				ActorService:   "my-service",
+			},
+		},
+		Notifications: []domain.ThreadNotification{
+			{
+				NotificationID:   "n-1",
+				ThreadID:         "order:1",
+				StepName:         "process_payment",
+				NotificationType: "rule.violated",
+				ValidationStatus: "violated",
+				ViolationType:    ViolationRuleViolated,
+				Severity:         "major",
+				Message:          "Didn't check users wallet",
+				Timestamp:        base.Add(2 * time.Second),
+				Details: map[string]any{
+					"rule":           "Confirm Payment has been checked",
+					"sourceRulebook": "payment",
+				},
+			},
+		},
+		Now: completed,
+	})
+
+	nodesByID := map[string]ComparisonFlowNode{}
+	for _, n := range flow.Nodes {
+		if n.Kind == "rule" {
+			t.Fatalf("expected no standalone rule node, got %+v", n)
+		}
+		nodesByID[n.ID] = n
+	}
+
+	// Static reads identify referenced steps, not the cause of a failed check.
+	cw, ok := nodesByID["step:check_wallet"]
+	if !ok || cw.Status != "unreached" || cw.Expected || cw.Actual {
+		t.Fatalf("expected step:check_wallet to remain an unobserved reference, got %+v", cw)
+	}
+
+	// process_payment should be violated with inline rule attached
+	pp, ok := nodesByID["step:process_payment"]
+	if !ok || pp.Status != "violated" || !pp.Expected || !pp.Actual {
+		t.Fatalf("expected step:process_payment violated, got %+v", pp)
+	}
+	rules, _ := pp.Metadata["rules"].([]attachedRuleCheck)
+	if len(rules) != 1 || rules[0].Name != "Confirm Payment has been checked" || rules[0].Status != "violated" || rules[0].Message != "Didn't check users wallet" {
+		t.Fatalf("expected inline violated rule on process_payment, got %+v", rules)
+	}
+
+	// Keep the reference separate from the actual execution and its violation.
+	var foundReference, foundActualEdge bool
+	for _, e := range flow.Edges {
+		switch {
+		case e.Kind == "expected_start" && e.To == "step:check_wallet":
+			t.Fatalf("a reference invented an expected entry step: %+v", e)
+		case e.From == "step:process_payment" && e.To == "step:check_wallet" && e.Kind == "references_step" && e.Status == "reference":
+			foundReference = true
+		case e.From == "event:$thread.started" && e.To == "step:process_payment" && e.Kind == "actual_sequence":
+			foundActualEdge = true
+		}
+	}
+	if !foundReference || !foundActualEdge {
+		t.Fatalf("missing edges: reference=%v actualEdge=%v; edges=%+v", foundReference, foundActualEdge, flow.Edges)
+	}
+}
+
+func TestBuildThreadComparisonFlowOptionalReferences(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger, check string
+		evalTrigger          rulebook.Trigger
+	}{
+		{"optional lookup", `on: "checkout"`, `if (thread.has("coupon") && !thread.succeeded("coupon")) violate("Coupon failed");`, rulebook.TriggerStep},
+		{"alternative step", `on: "checkout"`, `if (!thread.succeeded("cash") && !thread.succeeded("coupon")) violate("Payment missing");`, rulebook.TriggerStep},
+		{"optional before", `before: "checkout"`, `if (thread.has("coupon") && !thread.succeeded("coupon")) deny("Coupon failed");`, rulebook.TriggerBefore},
+		{"optional timer", `after: { wait: "1s" }`, `if (thread.has("coupon") && !thread.succeeded("coupon")) violate("Coupon failed");`, rulebook.TriggerAfter},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code := fmt.Sprintf(`const {rulebook, buildRule} = require("@threadify/rules");
+module.exports = rulebook("orders", [buildRule("Coupon", {%s, check({thread, violate, deny}) {%s}})]);`, tc.trigger, tc.check)
+			rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := rb.Evaluate(context.Background(), rulebook.Input{
+				Trigger:  tc.evalTrigger,
+				RuleName: "Coupon",
+				Step:     &rulebook.Step{Name: "checkout", Status: "success"},
+				Thread: rulebook.Thread{ID: "t", Rulebook: "orders", Status: "active",
+					Steps: []rulebook.Step{{Name: "cash", Status: "success"}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Verdicts) != 1 {
+				t.Fatalf("expected the optional lookup check to run: %+v", result)
+			}
+			for _, v := range result.Verdicts {
+				if v.Outcome != rulebook.OutcomePassed {
+					t.Fatalf("expected passing rule, got %+v", v)
+				}
+			}
+			flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+				Thread: &domain.Thread{ID: "t", Status: domain.ThreadStatusActive},
+				Bundle: &rulebook.Bundle{Members: []rulebook.VersionedRulebook{{Version: 1, Rulebook: rb}}},
+				Steps: []*domain.StepStateInfo{
+					{StepName: "cash", Status: "success"},
+					{StepName: "checkout", Status: "success"},
+				},
+			})
+			foundReference := false
+			for _, n := range flow.Nodes {
+				if n.ID == "step:coupon" && (n.Expected || n.Actual || n.Status != "unreached") {
+					t.Errorf("optional coupon became a requirement or failure: %+v", n)
+				}
+			}
+			for _, e := range flow.Edges {
+				if e.To == "step:coupon" {
+					foundReference = true
+					if e.Kind != "references_step" || e.Status != "reference" {
+						t.Errorf("optional coupon has an asserted dependency: %+v", e)
+					}
+				}
+			}
+			if !foundReference {
+				t.Fatal("optional step reference disappeared")
+			}
+		})
+	}
+}
+
+func TestBuildThreadComparisonFlowWildcardRuleConnections(t *testing.T) {
+	for _, trigger := range []string{"on", "before"} {
+		t.Run(trigger, func(t *testing.T) {
+			code := fmt.Sprintf(`const {rulebook, buildRule} = require("@threadify/rules");
+module.exports = rulebook("orders", [buildRule("Audit", {%s: "*", check({triggerJob, next}) {
+ triggerJob("audit"); next("receipt");
+}})]);`, trigger)
+			rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+				Thread: &domain.Thread{ID: "t", Status: domain.ThreadStatusActive},
+				Bundle: &rulebook.Bundle{Members: []rulebook.VersionedRulebook{{Version: 1, Rulebook: rb}}},
+				Steps: []*domain.StepStateInfo{
+					{StepName: "checkout", Status: "success"},
+					{StepName: "checkout", Status: "success", IdempotencyKey: "retry"},
+				},
+			})
+			for _, n := range flow.Nodes {
+				if n.ID == "step:*" {
+					t.Error("wildcard created a fictitious step")
+				}
+				if n.ID == "step:checkout" {
+					checks, _ := n.Metadata["rules"].([]attachedRuleCheck)
+					if !n.Expected || len(checks) != 1 || checks[0].Status != "passed" {
+						t.Errorf("wildcard check missing or duplicated: %+v", n)
+					}
+				}
+			}
+			for target, kind := range map[string]string{"job:audit": "triggers_job", "step:receipt": "expects_next"} {
+				count := 0
+				for _, e := range flow.Edges {
+					if e.From == "step:checkout" && e.To == target && e.Kind == kind {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("expected one wildcard %s edge to %s, got %d: %+v", kind, target, count, flow.Edges)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildThreadComparisonFlowWildcardEvidenceStaysOnItsStep(t *testing.T) {
+	rb, err := rulebook.Compile(`const {rulebook, buildRule} = require("@threadify/rules");
+module.exports = rulebook("orders", [buildRule("Guard", {on: "*", before: "*", check() {}})]);`, rulebook.DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+		Thread: &domain.Thread{ID: "t", Status: domain.ThreadStatusActive},
+		Bundle: &rulebook.Bundle{Members: []rulebook.VersionedRulebook{{Version: 1, Rulebook: rb}}},
+		Steps: []*domain.StepStateInfo{
+			{StepName: "passed", Status: "success"},
+			{StepName: "failed", Status: "success"},
+		},
+		Notifications: []domain.ThreadNotification{{
+			StepName: "failed", ValidationStatus: "violated", Message: "Only this step failed",
+			Details: map[string]any{"rule": "Guard", "sourceRulebook": "orders"},
+		}},
+		Denials: []rulebook.StepDenial{{Step: "blocked", Rule: "Guard", Message: "Only this step was blocked", Count: 2}},
+	})
+	wanted := map[string]string{"step:passed": "passed", "step:failed": "violated", "step:blocked": "denied"}
+	for _, n := range flow.Nodes {
+		want, ok := wanted[n.ID]
+		if !ok {
+			continue
+		}
+		checks, _ := n.Metadata["rules"].([]attachedRuleCheck)
+		if len(checks) != 1 || checks[0].Status != want {
+			t.Errorf("%s checks = %+v, want one %s check", n.ID, checks, want)
+		}
+		delete(wanted, n.ID)
+	}
+	if len(wanted) != 0 {
+		t.Fatalf("missing wildcard hosts: %v", wanted)
 	}
 }
 

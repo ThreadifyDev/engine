@@ -99,7 +99,7 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
   const navItems = [
     { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard, allowed: true },
     { path: '/u/threads', label: 'Threads', icon: GitBranch, allowed: can('query.execution.read') },
-    { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, also: ['/u/contracts'], allowed: can('contract.read.*') },
+    { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, allowed: can('rulebook.read.*') },
     { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: true },
   ].filter(item => item.allowed);
   const moreItems = [

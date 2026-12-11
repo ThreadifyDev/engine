@@ -1,5 +1,5 @@
 // Package registry implements Threadify's product-specific Registry license
-// contract. Entitlements are deliberately held only in process memory.
+// rulebook. Entitlements are deliberately held only in process memory.
 package registry
 
 import (

@@ -9,7 +9,7 @@ import AppLayout from '~/components/AppLayout';
 import { usePermissions } from '~/components/SessionProvider';
 import { TeamSelect } from '~/components/TeamSelect';
 import { useTeams } from '~/hooks/useTeams';
-import CodeDiff from '~/components/contracts/CodeDiff';
+import CodeDiff from '~/components/rulebooks/CodeDiff';
 import ThreadSearchFilters, {
   threadFilterInputClass,
   type ThreadSearchFilterState,
@@ -19,7 +19,7 @@ import {
   decisionOverrides, emptyFilters, initialDecisions, privateKeysFromForm, RULEBOOK_NAME, scoreLabel,
   selectorsFromForm, sharePercent, suggestedName, undecided,
   type Decision, type DraftResult, type FilterForm, type GeneratedPath, type PathsResult, type ThreadSelectors,
-} from '~/components/contracts/generate';
+} from '~/components/rulebooks/generate';
 
 const card = 'rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-6';
 const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
@@ -114,7 +114,7 @@ export default function GenerateRulebook() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { can, canAny } = usePermissions();
-  const canSaveDraft = canAny(['contract.create', 'contract.update.*']);
+  const canSaveDraft = canAny(['rulebook.create', 'rulebook.update.*']);
   const canAssignTeam = can('team.assign');
   const { activeTeams, defaultTeam, isLoading: teamsLoading } = useTeams({
     includeDeleted: false,
@@ -176,7 +176,7 @@ export default function GenerateRulebook() {
       setMappedWith(form);
       setMappedSelectors(selectors);
       setDecisions(initialDecisions(result.paths));
-      setName(current => current || suggestedName({ ...form, contract: selectors.contract ?? form.contract }, result));
+      setName(current => current || suggestedName({ ...form, rulebook: selectors.rulebook ?? form.rulebook }, result));
     } catch (cause) {
       setMapError(errorText(cause, 'Could not map these threads.'));
     } finally {
@@ -186,7 +186,7 @@ export default function GenerateRulebook() {
 
   const searchFilterState: ThreadSearchFilterState = {
     searchQuery: form.searchQuery ?? '',
-    contractName: form.contract,
+    rulebookName: form.rulebook,
     refs: form.refs && form.refs.length > 0 ? form.refs : [{ key: form.refKey, value: form.refValue }],
     timeRange: ((form.since === '1d' ? '24h' : form.since || 'all') as ThreadTimeRange),
     startedAfter: form.startedAfter ?? '',
@@ -198,7 +198,7 @@ export default function GenerateRulebook() {
     setForm(prev => ({
       ...prev,
       searchQuery: next.searchQuery ?? '',
-      contract: next.contractName ?? '',
+      rulebook: next.rulebookName ?? '',
       refs: next.refs,
       refKey: firstRef.key,
       refValue: firstRef.value,
@@ -248,11 +248,11 @@ export default function GenerateRulebook() {
         origin: 'generated',
         ...(team ? { team } : {}),
       }) as {
-        contract?: { id: string }; version?: { version: number };
+        rulebook?: { id: string }; version?: { version: number };
       };
-      if (!res.contract?.id || !res.version?.version) throw new Error('The Engine saved the draft but did not say where.');
+      if (!res.rulebook?.id || !res.version?.version) throw new Error('The Engine saved the draft but did not say where.');
       await queryClient.invalidateQueries({ queryKey: ['teams'] });
-      setSaved({ id: res.contract.id, version: res.version.version });
+      setSaved({ id: res.rulebook.id, version: res.version.version });
     } catch (cause) {
       setSaveError(formatTeamError(cause, 'Could not save the draft.'));
     } finally {
@@ -299,7 +299,7 @@ export default function GenerateRulebook() {
                 tip={(
                   <>
                     <b>Tip</b>: Use{' '}
-                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">contract:refunds</code>,{' '}
+                    <code className="break-all rounded bg-gray-100 px-1 py-0.5">rulebook:refunds</code>,{' '}
                     <code className="break-all rounded bg-gray-100 px-1 py-0.5">step:issue_refund</code>,{' '}
                     <code className="break-all rounded bg-gray-100 px-1 py-0.5">tag:checkout</code> or{' '}
                     <code className="break-all rounded bg-gray-100 px-1 py-0.5">ref:tier=enterprise</code>
@@ -308,8 +308,8 @@ export default function GenerateRulebook() {
                 submitLabel={paths ? 'Map paths again' : 'Map paths'}
                 loadingLabel="Mapping..."
                 submitIcon={<Route className="h-4 w-4" aria-hidden="true" />}
-                contractLabel="Rulebook they follow"
-                contractPlaceholder="e.g., refunds (leave empty for any)"
+                rulebookLabel="Rulebook they follow"
+                rulebookPlaceholder="e.g., refunds (leave empty for any)"
                 includeActiveStatus={false}
                 include90d
                 extraAdvancedFields={(

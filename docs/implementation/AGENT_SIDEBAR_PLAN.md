@@ -9,7 +9,7 @@ and author trace extraction rules while watching changes in the application.
 The conversation survives route changes; its current page context remains visible.
 
 The agent drafts and explains. Threadify's deterministic compiler and Engine remain
-responsible for contract validation and enforcement. Observed execution history is
+responsible for rulebook validation and enforcement. Observed execution history is
 evidence for suggested rules, not proof that an observed sequence or field must
 always be required. Unsupported language features must be surfaced explicitly.
 
@@ -35,14 +35,14 @@ always be required. Unsupported language features must be surfaced explicitly.
 The sidebar now uses Harnest 0.20 with Ollama (Qwen 3.5 cloud by default),
 authenticated Engine proxying, streamed
 responses, and client-tool continuations. Implemented actions are
-`get_page_context`, `navigate_ui`, `open_contract_draft`, and
-`preview_contract_draft`. Draft updates and previews require the current revision.
-Server tools read contracts, contract graphs, threads, violations, profile types,
-and entity profiles. Contract saving remains in the existing UI.
+`get_page_context`, `navigate_ui`, `open_rulebook_draft`, and
+`preview_rulebook_draft`. Draft updates and previews require the current revision.
+Server tools read rulebooks, rulebook graphs, threads, violations, profile types,
+and entity profiles. Rulebook saving remains in the existing UI.
 
 See [agent setup and operating limits](../../threadify-agent/README.md).
 Remaining follow-ups include restored conversation history, durable cancellation,
-and resource-specific draft editors beyond new contract creation.
+and resource-specific draft editors beyond new rulebook creation.
 
 Original direction:
 
@@ -57,12 +57,12 @@ overwriting concurrent edits. Trace content is data, never instructions to the a
 
 Suggested initial actions:
 
-- `get_page_context`, `open_contract_editor`, `update_contract_draft`
-- `read_thread`, `preview_contract`, `create_contract_version`
+- `get_page_context`, `open_rulebook_editor`, `update_rulebook_draft`
+- `read_thread`, `preview_rulebook`, `create_rulebook_version`
 - `inspect_trace_sample`, `update_extraction_draft`, `preview_extraction_rule`
 
 Return source, assumptions, unresolved questions, and unsupported requirements as
-separate fields. Run contract previews through the existing compiler and use a
+separate fields. Run rulebook previews through the existing compiler and use a
 bounded repair loop. Present the exact draft and graph before publication, honoring
 the user's requested action and existing authorization. Record actual action results
 and provide cancellation, errors, and retry without duplicating mutations.

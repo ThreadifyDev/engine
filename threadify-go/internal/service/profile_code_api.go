@@ -1587,9 +1587,9 @@ func synthesizeCustomDefQuery(def *shareddomain.MetricDefinition) (string, map[s
 		case "process type":
 			used["col"] = true
 			if def.Target == "step" {
-				preds = append(preds, fmt.Sprintf("col.thread.contract.eq(%s)", tsString(v)))
+				preds = append(preds, fmt.Sprintf("col.thread.rulebook.eq(%s)", tsString(v)))
 			} else {
-				preds = append(preds, fmt.Sprintf("col.contract.eq(%s)", tsString(v)))
+				preds = append(preds, fmt.Sprintf("col.rulebook.eq(%s)", tsString(v)))
 			}
 		case "actor":
 			used["col"] = true
@@ -1702,9 +1702,9 @@ func synthesizeCustomDefQuery(def *shareddomain.MetricDefinition) (string, map[s
 	case "process type":
 		used["col"] = true
 		if def.Target == "step" {
-			selectFields = append(selectFields, "label: col.thread.contract")
+			selectFields = append(selectFields, "label: col.thread.rulebook")
 		} else {
-			selectFields = append(selectFields, "label: col.contract")
+			selectFields = append(selectFields, "label: col.rulebook")
 		}
 		groupBy = "label"
 	case "actor":
@@ -2171,7 +2171,7 @@ func (s *pgProfileCodeStore) ListProfiles(ctx context.Context, companyID, search
 	args := []any{companyID}
 	argIdx := 2
 
-	if clause, arg, ok := scope.ContractClause("ept", argIdx); ok {
+	if clause, arg, ok := scope.RulebookClause("ept", argIdx); ok {
 		where = append(where, clause)
 		args = append(args, arg)
 		argIdx++

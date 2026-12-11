@@ -42,20 +42,20 @@ func (rulebookStore) GetImportStatusesBatch(context.Context, string, []string) (
 	return map[string]domain.RulebookImportStatuses{}, nil
 }
 
-func (rulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.Contract, error) {
+func (rulebookStore) GetByNameAndCompany(_ context.Context, name, companyID string) (*domain.StoredRulebook, error) {
 	if name != "refunds" || companyID != "co-1" {
-		return nil, sharedErrors.ErrContractNotFound
+		return nil, sharedErrors.ErrRulebookNotFound
 	}
 	live := 1
-	return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
+	return &domain.StoredRulebook{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
 }
 
-func (rulebookStore) GetContractAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+func (rulebookStore) GetRulebookAndVersionByName(_ context.Context, name, companyID string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	if name != "refunds" || companyID != "co-1" {
-		return nil, nil, sharedErrors.ErrContractNotFound
+		return nil, nil, sharedErrors.ErrRulebookNotFound
 	}
 	live := 1
-	c := &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}
+	c := &domain.StoredRulebook{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}
 	vNum := version
 	if vNum == -1 {
 		vNum = c.LatestVersion
@@ -63,9 +63,9 @@ func (rulebookStore) GetContractAndVersionByName(_ context.Context, name, compan
 		vNum = live
 	}
 	if vNum < 1 || vNum > 2 {
-		return c, nil, sharedErrors.ErrContractNotFound
+		return c, nil, sharedErrors.ErrRulebookNotFound
 	}
-	return c, &domain.ContractVersion{ContractID: "c1", Version: vNum}, nil
+	return c, &domain.StoredRulebookVersion{RulebookID: "c1", Version: vNum}, nil
 }
 
 // threadHistory serves a cohort of finished threads and canned version results.
@@ -102,7 +102,7 @@ func cohort() []postgres.BacktestThreadData {
 			})
 		}
 		out = append(out, postgres.BacktestThreadData{
-			Thread: &domain.Thread{ID: fmt.Sprintf("t-%02d", i), ContractName: "refunds", Status: domain.ThreadStatusCompleted},
+			Thread: &domain.Thread{ID: fmt.Sprintf("t-%02d", i), RulebookName: "refunds", Status: domain.ThreadStatusCompleted},
 			Steps:  steps,
 		})
 	}
@@ -197,7 +197,7 @@ func TestRulebookPathsAndDraftQueries(t *testing.T) {
 	}
 	c.MustPost(`query($sel: RulebookThreadSelector!) { rulebookPaths(selectors: $sel) {
 		threadsFinished usualEnd liveVersion warnings paths { id steps score breaksLive } thresholds { minThreads } } }`,
-		&paths, client.Var("sel", map[string]any{"contract": "refunds", "since": "2026-11-01T00:00:00.185Z"}))
+		&paths, client.Var("sel", map[string]any{"rulebook": "refunds", "since": "2026-11-01T00:00:00.185Z"}))
 	require.Equal(t, 25, paths.RulebookPaths.ThreadsFinished)
 	require.Equal(t, "issue_refund", *paths.RulebookPaths.UsualEnd)
 	require.Equal(t, 20, paths.RulebookPaths.Thresholds.MinThreads)
@@ -208,7 +208,7 @@ func TestRulebookPathsAndDraftQueries(t *testing.T) {
 	pathID := paths.RulebookPaths.Paths[0].ID
 
 	// Too few threads: the service's message comes through as the error.
-	err := c.Post(`query { rulebookPaths(selectors: {contract: "refunds"}, thresholds: {minThreads: 100}) { threadsFinished } }`, &paths)
+	err := c.Post(`query { rulebookPaths(selectors: {rulebook: "refunds"}, thresholds: {minThreads: 100}) { threadsFinished } }`, &paths)
 	require.ErrorContains(t, err, "at least 100 are needed to judge paths")
 	err = c.Post(`query { rulebookPaths(selectors: {since: "last week"}) { threadsFinished } }`, &paths)
 	require.ErrorContains(t, err, "since must be an RFC 3339 time")
@@ -235,7 +235,7 @@ func TestRulebookPathsAndDraftQueries(t *testing.T) {
 		backtest { threadsEvaluated wouldPass wouldFail examples { threadId added { rule message } } } } }`,
 		&draft, client.Var("in", map[string]any{
 			"name":      "refunds",
-			"selectors": map[string]any{"contract": "refunds"},
+			"selectors": map[string]any{"rulebook": "refunds"},
 			"decisions": []map[string]any{{"pathId": pathID, "decision": "right"}},
 		}))
 	d := draft.RulebookDraft
@@ -271,24 +271,24 @@ func TestRulebookQueriesNeedReadPermissionAndTheService(t *testing.T) {
 // rulebookByID adds id lookups across companies, for public and private rulebooks.
 type rulebookByID struct{ rulebookStore }
 
-func (rulebookByID) GetByID(_ context.Context, id string) (*domain.Contract, error) {
+func (rulebookByID) GetByID(_ context.Context, id string) (*domain.StoredRulebook, error) {
 	live := 1
 	switch id {
 	case "c1":
-		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
+		return &domain.StoredRulebook{ID: "c1", Name: "refunds", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 2, LiveVersion: &live}, nil
 	case "other-team":
-		return &domain.Contract{ID: "other-team", Name: "billing", CompanyID: "co-1", TeamID: "team-2", LatestVersion: 1, LiveVersion: &live}, nil
+		return &domain.StoredRulebook{ID: "other-team", Name: "billing", CompanyID: "co-1", TeamID: "team-2", LatestVersion: 1, LiveVersion: &live}, nil
 	case "theirs-public":
-		return &domain.Contract{ID: "c1", Name: "refunds", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 2, IsPublic: true}, nil
+		return &domain.StoredRulebook{ID: "c1", Name: "refunds", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 2, IsPublic: true}, nil
 	case "theirs-private":
-		return &domain.Contract{ID: "x", Name: "secret", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 1}, nil
+		return &domain.StoredRulebook{ID: "x", Name: "secret", CompanyID: "co-2", TeamID: "team-co2", LatestVersion: 1}, nil
 	case "deleted":
-		return &domain.Contract{ID: "d", Name: "gone", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 1, IsDeleted: true}, nil
+		return &domain.StoredRulebook{ID: "d", Name: "gone", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 1, IsDeleted: true}, nil
 	}
-	return nil, sharedErrors.ErrContractNotFound
+	return nil, sharedErrors.ErrRulebookNotFound
 }
 
-func (b rulebookByID) GetContractAndVersionByID(ctx context.Context, id string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+func (b rulebookByID) GetRulebookAndVersionByID(ctx context.Context, id string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	c, err := b.GetByID(ctx, id)
 	if err != nil {
 		return nil, nil, err
@@ -304,9 +304,9 @@ func (b rulebookByID) GetContractAndVersionByID(ctx context.Context, id string, 
 		}
 	}
 	if vNum < 1 || vNum > c.LatestVersion {
-		return c, nil, sharedErrors.ErrContractNotFound
+		return c, nil, sharedErrors.ErrRulebookNotFound
 	}
-	return c, &domain.ContractVersion{ContractID: c.ID, Version: vNum}, nil
+	return c, &domain.StoredRulebookVersion{RulebookID: c.ID, Version: vNum}, nil
 }
 
 func (rulebookByID) GetImporters(context.Context, string, string) (*domain.RulebookReach, error) {

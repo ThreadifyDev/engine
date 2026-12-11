@@ -198,16 +198,16 @@ func (m *MockCacheManager) EXPECT() *MockCacheManagerMockRecorder {
 	return m.recorder
 }
 
-// ClearContractCache mocks base method.
-func (m *MockCacheManager) ClearContractCache(contractName string, version int, companyID string) {
+// ClearRulebookCache mocks base method.
+func (m *MockCacheManager) ClearRulebookCache(rulebookName string, version int, companyID string) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "ClearContractCache", contractName, version, companyID)
+	m.ctrl.Call(m, "ClearRulebookCache", rulebookName, version, companyID)
 }
 
-// ClearContractCache indicates an expected call of ClearContractCache.
-func (mr *MockCacheManagerMockRecorder) ClearContractCache(contractName, version, companyID interface{}) *gomock.Call {
+// ClearRulebookCache indicates an expected call of ClearRulebookCache.
+func (mr *MockCacheManagerMockRecorder) ClearRulebookCache(rulebookName, version, companyID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearContractCache", reflect.TypeOf((*MockCacheManager)(nil).ClearContractCache), contractName, version, companyID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearRulebookCache", reflect.TypeOf((*MockCacheManager)(nil).ClearRulebookCache), rulebookName, version, companyID)
 }
 
 // ClearStepStatus mocks base method.
@@ -246,19 +246,19 @@ func (mr *MockCacheManagerMockRecorder) ClearThreadRoles(threadID interface{}) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearThreadRoles", reflect.TypeOf((*MockCacheManager)(nil).ClearThreadRoles), threadID)
 }
 
-// GetContractGraph mocks base method.
-func (m *MockCacheManager) GetContractGraph(contractName string, version int, companyID string) (*domain.ContractGraph, bool) {
+// GetRulebookGraph mocks base method.
+func (m *MockCacheManager) GetRulebookGraph(rulebookName string, version int, companyID string) (*domain.RulebookGraph, bool) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetContractGraph", contractName, version, companyID)
-	ret0, _ := ret[0].(*domain.ContractGraph)
+	ret := m.ctrl.Call(m, "GetRulebookGraph", rulebookName, version, companyID)
+	ret0, _ := ret[0].(*domain.RulebookGraph)
 	ret1, _ := ret[1].(bool)
 	return ret0, ret1
 }
 
-// GetContractGraph indicates an expected call of GetContractGraph.
-func (mr *MockCacheManagerMockRecorder) GetContractGraph(contractName, version, companyID interface{}) *gomock.Call {
+// GetRulebookGraph indicates an expected call of GetRulebookGraph.
+func (mr *MockCacheManagerMockRecorder) GetRulebookGraph(rulebookName, version, companyID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractGraph", reflect.TypeOf((*MockCacheManager)(nil).GetContractGraph), contractName, version, companyID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRulebookGraph", reflect.TypeOf((*MockCacheManager)(nil).GetRulebookGraph), rulebookName, version, companyID)
 }
 
 // GetRuntimeRolePermissions mocks base method.
@@ -321,16 +321,16 @@ func (mr *MockCacheManagerMockRecorder) GetUserRole(threadID, userID interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserRole", reflect.TypeOf((*MockCacheManager)(nil).GetUserRole), threadID, userID)
 }
 
-// SetContractGraph mocks base method.
-func (m *MockCacheManager) SetContractGraph(contractName string, version int, companyID string, graph *domain.ContractGraph) {
+// SetRulebookGraph mocks base method.
+func (m *MockCacheManager) SetRulebookGraph(rulebookName string, version int, companyID string, graph *domain.RulebookGraph) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "SetContractGraph", contractName, version, companyID, graph)
+	m.ctrl.Call(m, "SetRulebookGraph", rulebookName, version, companyID, graph)
 }
 
-// SetContractGraph indicates an expected call of SetContractGraph.
-func (mr *MockCacheManagerMockRecorder) SetContractGraph(contractName, version, companyID, graph interface{}) *gomock.Call {
+// SetRulebookGraph indicates an expected call of SetRulebookGraph.
+func (mr *MockCacheManagerMockRecorder) SetRulebookGraph(rulebookName, version, companyID, graph interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetContractGraph", reflect.TypeOf((*MockCacheManager)(nil).SetContractGraph), contractName, version, companyID, graph)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetRulebookGraph", reflect.TypeOf((*MockCacheManager)(nil).SetRulebookGraph), rulebookName, version, companyID, graph)
 }
 
 // SetRuntimeRolePermissions mocks base method.
@@ -382,16 +382,16 @@ func (mr *MockCacheManagerMockRecorder) SetUserRole(threadID, userID, role inter
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-// GetContractByNameAndCompany mocks base method.
-// GetContractByNameAndCompany indicates an expected call of GetContractByNameAndCompany.
-// GetContractGraph mocks base method.
-// GetContractGraph indicates an expected call of GetContractGraph.
-// LoadContractGraphIntoCache mocks base method.
-// LoadContractGraphIntoCache indicates an expected call of LoadContractGraphIntoCache.
+// GetRulebookByNameAndCompany mocks base method.
+// GetRulebookByNameAndCompany indicates an expected call of GetRulebookByNameAndCompany.
+// GetRulebookGraph mocks base method.
+// GetRulebookGraph indicates an expected call of GetRulebookGraph.
+// LoadRulebookGraphIntoCache mocks base method.
+// LoadRulebookGraphIntoCache indicates an expected call of LoadRulebookGraphIntoCache.
 // ValidateStepContext mocks base method.
 // ValidateStepContext indicates an expected call of ValidateStepContext.
-// ValidateStepInContract mocks base method.
-// ValidateStepInContract indicates an expected call of ValidateStepInContract.
+// ValidateStepInRulebook mocks base method.
+// ValidateStepInRulebook indicates an expected call of ValidateStepInRulebook.
 // MockBackgroundService is a mock of BackgroundService interface.
 type MockBackgroundService struct {
 	ctrl     *gomock.Controller
@@ -444,8 +444,8 @@ func (mr *MockBackgroundServiceMockRecorder) Stop() *gomock.Call {
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-// SerializeContract mocks base method.
-// SerializeContract indicates an expected call of SerializeContract.
+// SerializeRulebook mocks base method.
+// SerializeRulebook indicates an expected call of SerializeRulebook.
 // Validate mocks base method.
 // Validate indicates an expected call of Validate.
 // MockTimeoutMonitor is a mock of TimeoutMonitor interface.
@@ -499,147 +499,147 @@ func (mr *MockTimeoutMonitorMockRecorder) ScheduleTimeout(ctx, event interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScheduleTimeout", reflect.TypeOf((*MockTimeoutMonitor)(nil).ScheduleTimeout), ctx, event)
 }
 
-// MockContractService is a mock of ContractService interface.
-type MockContractService struct {
+// MockRulebookService is a mock of RulebookService interface.
+type MockRulebookService struct {
 	ctrl     *gomock.Controller
-	recorder *MockContractServiceMockRecorder
+	recorder *MockRulebookServiceMockRecorder
 }
 
-// MockContractServiceMockRecorder is the mock recorder for MockContractService.
-type MockContractServiceMockRecorder struct {
-	mock *MockContractService
+// MockRulebookServiceMockRecorder is the mock recorder for MockRulebookService.
+type MockRulebookServiceMockRecorder struct {
+	mock *MockRulebookService
 }
 
-// NewMockContractService creates a new mock instance.
-func NewMockContractService(ctrl *gomock.Controller) *MockContractService {
-	mock := &MockContractService{ctrl: ctrl}
-	mock.recorder = &MockContractServiceMockRecorder{mock}
+// NewMockRulebookService creates a new mock instance.
+func NewMockRulebookService(ctrl *gomock.Controller) *MockRulebookService {
+	mock := &MockRulebookService{ctrl: ctrl}
+	mock.recorder = &MockRulebookServiceMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockContractService) EXPECT() *MockContractServiceMockRecorder {
+func (m *MockRulebookService) EXPECT() *MockRulebookServiceMockRecorder {
 	return m.recorder
 }
 
-// CreateContract mocks base method.
-func (m *MockContractService) CreateContract(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{}) {
+// CreateRulebook mocks base method.
+func (m *MockRulebookService) CreateRulebook(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateContract", ctx, ownerID, companyID, createdBy, source)
+	ret := m.ctrl.Call(m, "CreateRulebook", ctx, ownerID, companyID, createdBy, source)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// CreateContract indicates an expected call of CreateContract.
-func (mr *MockContractServiceMockRecorder) CreateContract(ctx, ownerID, companyID, createdBy, source interface{}) *gomock.Call {
+// CreateRulebook indicates an expected call of CreateRulebook.
+func (mr *MockRulebookServiceMockRecorder) CreateRulebook(ctx, ownerID, companyID, createdBy, source interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateContract", reflect.TypeOf((*MockContractService)(nil).CreateContract), ctx, ownerID, companyID, createdBy, source)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateRulebook", reflect.TypeOf((*MockRulebookService)(nil).CreateRulebook), ctx, ownerID, companyID, createdBy, source)
 }
 
-// DeleteContract mocks base method.
-func (m *MockContractService) DeleteContract(ctx context.Context, contractID, ownerID string) (int, interface{}) {
+// DeleteRulebook mocks base method.
+func (m *MockRulebookService) DeleteRulebook(ctx context.Context, rulebookID, ownerID string) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteContract", ctx, contractID, ownerID)
+	ret := m.ctrl.Call(m, "DeleteRulebook", ctx, rulebookID, ownerID)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// DeleteContract indicates an expected call of DeleteContract.
-func (mr *MockContractServiceMockRecorder) DeleteContract(ctx, contractID, ownerID interface{}) *gomock.Call {
+// DeleteRulebook indicates an expected call of DeleteRulebook.
+func (mr *MockRulebookServiceMockRecorder) DeleteRulebook(ctx, rulebookID, ownerID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteContract", reflect.TypeOf((*MockContractService)(nil).DeleteContract), ctx, contractID, ownerID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteRulebook", reflect.TypeOf((*MockRulebookService)(nil).DeleteRulebook), ctx, rulebookID, ownerID)
 }
 
-// DeleteContractVersion mocks base method.
-func (m *MockContractService) DeleteContractVersion(ctx context.Context, contractID string, version int, ownerID string) (int, interface{}) {
+// DeleteRulebookVersion mocks base method.
+func (m *MockRulebookService) DeleteRulebookVersion(ctx context.Context, rulebookID string, version int, ownerID string) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteContractVersion", ctx, contractID, version, ownerID)
+	ret := m.ctrl.Call(m, "DeleteRulebookVersion", ctx, rulebookID, version, ownerID)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// DeleteContractVersion indicates an expected call of DeleteContractVersion.
-func (mr *MockContractServiceMockRecorder) DeleteContractVersion(ctx, contractID, version, ownerID interface{}) *gomock.Call {
+// DeleteRulebookVersion indicates an expected call of DeleteRulebookVersion.
+func (mr *MockRulebookServiceMockRecorder) DeleteRulebookVersion(ctx, rulebookID, version, ownerID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteContractVersion", reflect.TypeOf((*MockContractService)(nil).DeleteContractVersion), ctx, contractID, version, ownerID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteRulebookVersion", reflect.TypeOf((*MockRulebookService)(nil).DeleteRulebookVersion), ctx, rulebookID, version, ownerID)
 }
 
-// GetAllContractVersions mocks base method.
-func (m *MockContractService) GetAllContractVersions(ctx context.Context, contractID, requesterID string, limit, offset int) (int, interface{}) {
+// GetAllRulebookVersions mocks base method.
+func (m *MockRulebookService) GetAllRulebookVersions(ctx context.Context, rulebookID, requesterID string, limit, offset int) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetAllContractVersions", ctx, contractID, requesterID, limit, offset)
+	ret := m.ctrl.Call(m, "GetAllRulebookVersions", ctx, rulebookID, requesterID, limit, offset)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// GetAllContractVersions indicates an expected call of GetAllContractVersions.
-func (mr *MockContractServiceMockRecorder) GetAllContractVersions(ctx, contractID, requesterID, limit, offset interface{}) *gomock.Call {
+// GetAllRulebookVersions indicates an expected call of GetAllRulebookVersions.
+func (mr *MockRulebookServiceMockRecorder) GetAllRulebookVersions(ctx, rulebookID, requesterID, limit, offset interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllContractVersions", reflect.TypeOf((*MockContractService)(nil).GetAllContractVersions), ctx, contractID, requesterID, limit, offset)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllRulebookVersions", reflect.TypeOf((*MockRulebookService)(nil).GetAllRulebookVersions), ctx, rulebookID, requesterID, limit, offset)
 }
 
-// GetAllContracts mocks base method.
-func (m *MockContractService) GetAllContracts(ctx context.Context, ownerID, search string, limit, offset int) (int, interface{}) {
+// GetAllRulebooks mocks base method.
+func (m *MockRulebookService) GetAllRulebooks(ctx context.Context, ownerID, search string, limit, offset int) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetAllContracts", ctx, ownerID, search, limit, offset)
+	ret := m.ctrl.Call(m, "GetAllRulebooks", ctx, ownerID, search, limit, offset)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// GetAllContracts indicates an expected call of GetAllContracts.
-func (mr *MockContractServiceMockRecorder) GetAllContracts(ctx, ownerID, search, limit, offset interface{}) *gomock.Call {
+// GetAllRulebooks indicates an expected call of GetAllRulebooks.
+func (mr *MockRulebookServiceMockRecorder) GetAllRulebooks(ctx, ownerID, search, limit, offset interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllContracts", reflect.TypeOf((*MockContractService)(nil).GetAllContracts), ctx, ownerID, search, limit, offset)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllRulebooks", reflect.TypeOf((*MockRulebookService)(nil).GetAllRulebooks), ctx, ownerID, search, limit, offset)
 }
 
-// GetContract mocks base method.
-func (m *MockContractService) GetContract(ctx context.Context, contractID, requesterID string, version *int) (int, interface{}) {
+// GetRulebook mocks base method.
+func (m *MockRulebookService) GetRulebook(ctx context.Context, rulebookID, requesterID string, version *int) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetContract", ctx, contractID, requesterID, version)
+	ret := m.ctrl.Call(m, "GetRulebook", ctx, rulebookID, requesterID, version)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// GetContract indicates an expected call of GetContract.
-func (mr *MockContractServiceMockRecorder) GetContract(ctx, contractID, requesterID, version interface{}) *gomock.Call {
+// GetRulebook indicates an expected call of GetRulebook.
+func (mr *MockRulebookServiceMockRecorder) GetRulebook(ctx, rulebookID, requesterID, version interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContract", reflect.TypeOf((*MockContractService)(nil).GetContract), ctx, contractID, requesterID, version)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRulebook", reflect.TypeOf((*MockRulebookService)(nil).GetRulebook), ctx, rulebookID, requesterID, version)
 }
 
-// GetContractVersion mocks base method.
-func (m *MockContractService) GetContractVersion(ctx context.Context, contractID string, version int, requesterID string) (int, interface{}) {
+// GetRulebookVersion mocks base method.
+func (m *MockRulebookService) GetRulebookVersion(ctx context.Context, rulebookID string, version int, requesterID string) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetContractVersion", ctx, contractID, version, requesterID)
+	ret := m.ctrl.Call(m, "GetRulebookVersion", ctx, rulebookID, version, requesterID)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// GetContractVersion indicates an expected call of GetContractVersion.
-func (mr *MockContractServiceMockRecorder) GetContractVersion(ctx, contractID, version, requesterID interface{}) *gomock.Call {
+// GetRulebookVersion indicates an expected call of GetRulebookVersion.
+func (mr *MockRulebookServiceMockRecorder) GetRulebookVersion(ctx, rulebookID, version, requesterID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContractVersion", reflect.TypeOf((*MockContractService)(nil).GetContractVersion), ctx, contractID, version, requesterID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRulebookVersion", reflect.TypeOf((*MockRulebookService)(nil).GetRulebookVersion), ctx, rulebookID, version, requesterID)
 }
 
-// UpdateContract mocks base method.
-func (m *MockContractService) UpdateContract(ctx context.Context, contractID, ownerID, createdBy, source string) (int, interface{}) {
+// UpdateRulebook mocks base method.
+func (m *MockRulebookService) UpdateRulebook(ctx context.Context, rulebookID, ownerID, createdBy, source string) (int, interface{}) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateContract", ctx, contractID, ownerID, createdBy, source)
+	ret := m.ctrl.Call(m, "UpdateRulebook", ctx, rulebookID, ownerID, createdBy, source)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(interface{})
 	return ret0, ret1
 }
 
-// UpdateContract indicates an expected call of UpdateContract.
-func (mr *MockContractServiceMockRecorder) UpdateContract(ctx, contractID, ownerID, createdBy, source interface{}) *gomock.Call {
+// UpdateRulebook indicates an expected call of UpdateRulebook.
+func (mr *MockRulebookServiceMockRecorder) UpdateRulebook(ctx, rulebookID, ownerID, createdBy, source interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateContract", reflect.TypeOf((*MockContractService)(nil).UpdateContract), ctx, contractID, ownerID, createdBy, source)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateRulebook", reflect.TypeOf((*MockRulebookService)(nil).UpdateRulebook), ctx, rulebookID, ownerID, createdBy, source)
 }
 
 // MockThreadService is a mock of ThreadService interface.
@@ -964,17 +964,17 @@ func (mr *MockNotificationRouterMockRecorder) HandleDisconnect(sessionID interfa
 }
 
 // HandleSubscribe mocks base method.
-func (m *MockNotificationRouter) HandleSubscribe(sessionID, stepName, contract string, eventTypes []string) error {
+func (m *MockNotificationRouter) HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "HandleSubscribe", sessionID, stepName, contract, eventTypes)
+	ret := m.ctrl.Call(m, "HandleSubscribe", sessionID, stepName, rulebook, eventTypes)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // HandleSubscribe indicates an expected call of HandleSubscribe.
-func (mr *MockNotificationRouterMockRecorder) HandleSubscribe(sessionID, stepName, contract, eventTypes interface{}) *gomock.Call {
+func (mr *MockNotificationRouterMockRecorder) HandleSubscribe(sessionID, stepName, rulebook, eventTypes interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleSubscribe", reflect.TypeOf((*MockNotificationRouter)(nil).HandleSubscribe), sessionID, stepName, contract, eventTypes)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HandleSubscribe", reflect.TypeOf((*MockNotificationRouter)(nil).HandleSubscribe), sessionID, stepName, rulebook, eventTypes)
 }
 
 // MockNotificationPublisher is a mock of NotificationPublisher interface.

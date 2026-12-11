@@ -67,7 +67,7 @@ func step(name, status string, ctx map[string]any) *Step {
 }
 
 func thread(steps ...*Step) Thread {
-	th := Thread{ID: "t1", Contract: "refunds"}
+	th := Thread{ID: "t1", Rulebook: "refunds"}
 	for _, s := range steps {
 		th.Steps = append(th.Steps, *s)
 	}
@@ -644,11 +644,11 @@ func (f *fakeRelations) Parent(_ context.Context, threadID string, _ map[string]
 	return f.parents[threadID], nil
 }
 
-func (f *fakeRelations) Children(_ context.Context, threadID string, _ map[string]string, contract string) ([]Thread, error) {
+func (f *fakeRelations) Children(_ context.Context, threadID string, _ map[string]string, rulebook string) ([]Thread, error) {
 	f.childrenCalls++
 	var out []Thread
 	for _, c := range f.children[threadID] {
-		if contract == "" || c.Contract == contract {
+		if rulebook == "" || c.Rulebook == rulebook {
 			out = append(out, c)
 		}
 	}
@@ -657,21 +657,21 @@ func (f *fakeRelations) Children(_ context.Context, threadID string, _ map[strin
 
 func TestThreadParentAndChildrenLazyScopedAndCached(t *testing.T) {
 	grandparent := Thread{
-		ID: "th-gp", Contract: "master_order", Status: "completed",
+		ID: "th-gp", Rulebook: "master_order", Status: "completed",
 		Steps: []Step{{Name: "credit_ok", Status: "success", Context: map[string]any{"secret_ssn": "999-88-7777"}}},
 	}
 	parent := Thread{
-		ID: "th-parent", Contract: "order", Status: "active",
+		ID: "th-parent", Rulebook: "order", Status: "active",
 		Refs:  map[string]string{"linkedThread:parent": "th-gp"},
 		Steps: []Step{{Name: "approved", Status: "success", Context: map[string]any{"secret_ssn": "123-45-6789"}}},
 	}
 	childCustoms := Thread{
-		ID: "th-child-customs", Contract: "customs", Status: "completed",
+		ID: "th-child-customs", Rulebook: "customs", Status: "completed",
 		Refs:  map[string]string{"linkedThread:parent": "th-parent"},
 		Steps: []Step{{Name: "cleared", Status: "success", Context: map[string]any{}}},
 	}
 	childCarrier := Thread{
-		ID: "th-child-carrier", Contract: "carrier", Status: "active",
+		ID: "th-child-carrier", Rulebook: "carrier", Status: "active",
 		Refs:  map[string]string{"linkedThread:parent": "th-parent"},
 		Steps: []Step{},
 	}

@@ -70,7 +70,7 @@ module.exports = job("fulfill_paid_order", {
 		},
 		Thread: ThreadSnapshot{
 			ID:       "th-1",
-			Contract: "order_fulfillment",
+			Rulebook: "order_fulfillment",
 			Status:   "active",
 			Refs:     map[string]string{"order_id": "ord_1"},
 		},

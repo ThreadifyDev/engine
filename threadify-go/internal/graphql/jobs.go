@@ -18,7 +18,7 @@ import (
 	"github.com/threadify/engine/pkg/job"
 )
 
-const jobReadPermission = "contract.read.*"
+const jobReadPermission = "rulebook.read.*"
 
 func (r *Resolver) jobReader(ctx context.Context, requireService bool) (string, error) {
 	auth, err := getUserInfoFromContext(ctx)
@@ -149,14 +149,14 @@ func (r *queryResolver) jobRunList(ctx context.Context, jobName, threadID, statu
 	return out, nil
 }
 
-func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, contract *string, includeDrafts *bool) (*generated.JobFlowGraph, error) {
+func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string, includeDrafts *bool) (*generated.JobFlowGraph, error) {
 	companyID, err := r.jobReader(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	cFilter := ""
-	if contract != nil {
-		cFilter = *contract
+	if rulebook != nil {
+		cFilter = *rulebook
 	}
 	incDrafts := includeDrafts != nil && *includeDrafts
 	code, body := r.jobs.FlowGraph(ctx, companyID, cFilter, incDrafts)
@@ -182,7 +182,7 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, contract *string,
 			ID:       n.ID,
 			Kind:     n.Kind,
 			Label:    n.Label,
-			Contract: nonEmptyPtr(n.Contract),
+			Rulebook: nonEmptyPtr(n.Rulebook),
 			Status:   nonEmptyPtr(n.Status),
 			Version:  ver,
 			Metadata: meta,
@@ -195,7 +195,7 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, contract *string,
 			To:       e.To,
 			Kind:     e.Kind,
 			Label:    nonEmptyPtr(e.Label),
-			Contract: nonEmptyPtr(e.Contract),
+			Rulebook: nonEmptyPtr(e.Rulebook),
 		})
 	}
 	warnings := make([]*generated.FlowGraphWarning, 0, len(res.Warnings))
@@ -212,7 +212,7 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, contract *string,
 		})
 	}
 	return &generated.JobFlowGraph{
-		Contract:      nonEmptyPtr(res.ContractFilter),
+		Rulebook:      nonEmptyPtr(res.RulebookFilter),
 		IncludeDrafts: res.IncludeDrafts,
 		Nodes:         nodes,
 		Edges:         edges,

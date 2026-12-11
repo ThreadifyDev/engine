@@ -82,7 +82,7 @@ func TestAccountingDelegationIsBoundOneUseAndEngineOnly(t *testing.T) {
 			case "authorization":
 				req.Header.Set("Authorization", "Bearer someone-else")
 			case "path":
-				req.URL.Path = "/v1/contracts"
+				req.URL.Path = "/v1/rulebooks"
 			case "content-type":
 				req.Header.Set("Content-Type", "text/plain")
 			case "signature":

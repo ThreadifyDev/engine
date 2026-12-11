@@ -1,7 +1,7 @@
 // TypeScript definitions for @threadify/webhooks.
 //
 // Author inbound provider webhook handlers in TypeScript under `threadify/webhooks/*.webhook.ts`.
-// Connected providers (such as Fused or Nango) filter events server-side to the exact `on` list —
+// The Engine filters events from connected providers (such as Fused or Nango) server-side to the exact `on` list —
 // every delivered event must return a thread step contribution (client-side event dropping is not permitted).
 
 declare module "@threadify/webhooks" {

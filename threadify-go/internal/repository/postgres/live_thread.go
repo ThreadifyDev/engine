@@ -134,7 +134,7 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 
 	row := r.pool.QueryRow(ctx, `
 		SELECT
-			t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+			t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			t.owner_id, t.company_id, t.status, t.error, COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal, t.state_version,
 			t.created_at, t.updated_at, t.completed_at,
 			(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) AS tags,
@@ -148,8 +148,8 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	var thread domain.Thread
 	var createdAt, updatedAt time.Time
 	var completedAt *time.Time
-	var contractID, contractName *string
-	var contractVersion *int
+	var rulebookID, rulebookName *string
+	var rulebookVersion *int
 	var ownerID sql.NullString
 	var status, errorMsg, label *string
 	var lastHash string
@@ -160,7 +160,7 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	var refsRaw, teamsRaw []byte
 
 	if err := row.Scan(
-		&thread.ID, &label, &contractID, &contractName, &contractVersion,
+		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &hashEventCount, &integritySeal, &stateVer,
 		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &teamsRaw,
 	); err != nil {
@@ -178,14 +178,14 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	if label != nil {
 		thread.Label = *label
 	}
-	if contractID != nil {
-		thread.ContractID = contractID
+	if rulebookID != nil {
+		thread.RulebookID = rulebookID
 	}
-	if contractName != nil {
-		thread.ContractName = *contractName
+	if rulebookName != nil {
+		thread.RulebookName = *rulebookName
 	}
-	if contractVersion != nil {
-		thread.ContractVersion = contractVersion
+	if rulebookVersion != nil {
+		thread.RulebookVersion = rulebookVersion
 	}
 	if status != nil {
 		thread.Status = domain.NormalizeThreadStatus(*status)
@@ -247,7 +247,7 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 
 	row := r.pool.QueryRow(ctx, `
 		SELECT
-			t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+			t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			t.owner_id, t.company_id, t.status, t.error, COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal, t.state_version,
 			t.created_at, t.updated_at, t.completed_at,
 			(SELECT COALESCE(array_agg(tag), '{}') FROM thread_tags WHERE thread_id = t.id) AS tags,
@@ -262,8 +262,8 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 	var thread domain.Thread
 	var createdAt, updatedAt time.Time
 	var completedAt *time.Time
-	var contractID, contractName *string
-	var contractVersion *int
+	var rulebookID, rulebookName *string
+	var rulebookVersion *int
 	var ownerID sql.NullString
 	var status, errorMsg, label *string
 	var lastHash string
@@ -275,7 +275,7 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 	var visible bool
 
 	if err := row.Scan(
-		&thread.ID, &label, &contractID, &contractName, &contractVersion,
+		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &hashEventCount, &integritySeal, &stateVer,
 		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &teamsRaw, &visible,
 	); err != nil {
@@ -293,14 +293,14 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 	if label != nil {
 		thread.Label = *label
 	}
-	if contractID != nil {
-		thread.ContractID = contractID
+	if rulebookID != nil {
+		thread.RulebookID = rulebookID
 	}
-	if contractName != nil {
-		thread.ContractName = *contractName
+	if rulebookName != nil {
+		thread.RulebookName = *rulebookName
 	}
-	if contractVersion != nil {
-		thread.ContractVersion = contractVersion
+	if rulebookVersion != nil {
+		thread.RulebookVersion = rulebookVersion
 	}
 	if status != nil {
 		thread.Status = domain.NormalizeThreadStatus(*status)

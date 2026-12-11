@@ -96,10 +96,10 @@ func TestRecordThreadEventByThreadKeyStopsWhenThreadCannotBeResolved(t *testing.
 	d := NewMockedEngineHandlers(t)
 	d.PlanSvc.EXPECT().CheckCompany(gomock.Any(), testCompanyID).Return(nil).AnyTimes()
 	d.ThreadSvc.EXPECT().HandleStartThread(gomock.Any(), gomock.Any(), testUserID, testCompanyID).
-		Return(&domain.StartThreadResponse{Action: ActionStartThread, Status: StatusError, Message: "conflicting contract"})
+		Return(&domain.StartThreadResponse{Action: ActionStartThread, Status: StatusError, Message: "conflicting rulebook"})
 	resp, session := recordByKey(t, d, map[string]interface{}{"action": ActionRecordThreadEvent, "threadKey": "k", "stepName": "s"})
 	assert.Equal(t, StatusError, resp.Status)
-	assert.Equal(t, "conflicting contract", resp.Message)
+	assert.Equal(t, "conflicting rulebook", resp.Message)
 	assert.Equal(t, "k", resp.ThreadKey)
 	assert.Empty(t, session.threadIDs)
 }

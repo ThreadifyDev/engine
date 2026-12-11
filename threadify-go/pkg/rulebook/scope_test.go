@@ -46,7 +46,7 @@ module.exports = rulebook("agent_wildcards", [
 	res, err := rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "mcp:stripe:refund", Status: "pending", Context: map[string]any{"amount": 250}},
-		Thread:  Thread{ID: "t1", Contract: "agent_wildcards", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "agent_wildcards", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval before deny: %v", err)
@@ -59,7 +59,7 @@ module.exports = rulebook("agent_wildcards", [
 	res, err = rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "mcp:github:merge_pr", Status: "pending", Context: map[string]any{"amount": 999}},
-		Thread:  Thread{ID: "t1", Contract: "agent_wildcards", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "agent_wildcards", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval before allow: %v", err)
@@ -72,7 +72,7 @@ module.exports = rulebook("agent_wildcards", [
 	res, err = rb.Evaluate(context.Background(), Input{
 		Trigger: TriggerStep,
 		Step:    &Step{Name: "mcp:github:merge_pr", Status: "failed"},
-		Thread:  Thread{ID: "t1", Contract: "agent_wildcards", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "agent_wildcards", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval step: %v", err)
@@ -224,7 +224,7 @@ module.exports = rulebook("payments", [
 	res, err := bundle.Evaluate(context.Background(), Input{
 		Trigger: TriggerBefore,
 		Step:    &Step{Name: "mcp:github:delete_repo", Status: "pending"},
-		Thread:  Thread{ID: "t1", Contract: "agent", Status: "active"},
+		Thread:  Thread{ID: "t1", Rulebook: "agent", Status: "active"},
 	})
 	if err != nil {
 		t.Fatalf("eval unlisted before: %v", err)
@@ -239,7 +239,7 @@ module.exports = rulebook("payments", [
 		Step:    &Step{Name: "mcp:stripe:refund", Status: "pending"},
 		Thread: Thread{
 			ID:       "t1",
-			Contract: "agent",
+			Rulebook: "agent",
 			Status:   "active",
 			Denials: []StepDenial{
 				{Step: "mcp:github:delete_repo", Rule: StepScopeRuleName, Count: 3},
@@ -302,7 +302,7 @@ module.exports = rulebook("noise_filter", [
 		Step:    &Step{Name: "finish", Status: "success"},
 		Thread: Thread{
 			ID:           "t1",
-			Contract:     "noise_filter",
+			Rulebook:     "noise_filter",
 			Status:       "active",
 			OmittedSteps: map[string]int64{"llm.token": 5},
 			Denials: []StepDenial{

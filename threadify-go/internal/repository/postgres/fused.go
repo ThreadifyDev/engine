@@ -303,7 +303,7 @@ func (r *FusedRepository) ConsumeOAuthSession(ctx context.Context, state string,
 const selectEventMappingCols = `
 	m.id::text, m.company_id, m.team_id, COALESCE(t.slug, ''), m.name,
 	m.service_slug, m.event_name,
-	m.contract_name, m.step_name,
+	m.rulebook_name, m.step_name,
 	COALESCE(m.thread_ref_key, ''), m.thread_key_path, m.ref_mappings, m.context_mappings, m.status, m.enabled,
 	m.created_by, m.updated_by, m.created_at, m.updated_at
 `
@@ -314,7 +314,7 @@ func scanEventMapping(row pgx.Row) (domain.FusedEventMapping, error) {
 	err := row.Scan(
 		&m.ID, &m.CompanyID, &m.TeamID, &m.TeamSlug, &m.Name,
 		&m.ServiceSlug, &m.EventName,
-		&m.ContractName, &m.StepName,
+		&m.RulebookName, &m.StepName,
 		&m.ThreadRefKey, &m.ThreadKeyPath, &refsRaw, &ctxRaw, &m.Status, &m.Enabled,
 		&m.CreatedBy, &m.UpdatedBy, &m.CreatedAt, &m.UpdatedAt,
 	)
@@ -428,7 +428,7 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 				   SET name = $4,
 				       service_slug = $5,
 				       event_name = $6,
-				       contract_name = $7,
+				       rulebook_name = $7,
 				       step_name = $8,
 				       thread_ref_key = $9,
 				       thread_key_path = $10,
@@ -440,7 +440,7 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 				       updated_at = $16
 				 WHERE company_id = $1 AND team_id = $2 AND id::text = $3`,
 				companyID, teamID, id, m.Name, m.ServiceSlug, m.EventName,
-				m.ContractName, m.StepName, m.ThreadRefKey, m.ThreadKeyPath,
+				m.RulebookName, m.StepName, m.ThreadRefKey, m.ThreadKeyPath,
 				refsJSON, ctxJSON, status, m.Enabled, actorID, now,
 			)
 			if uErr != nil {
@@ -455,7 +455,7 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 			_, err = tx.Exec(ctx, `
 				INSERT INTO fused_event_mappings (
 					id, company_id, team_id, name, service_slug, event_name,
-					contract_name, step_name,
+					rulebook_name, step_name,
 					thread_ref_key, thread_key_path, ref_mappings, context_mappings,
 					status, enabled, created_by, updated_by, created_at, updated_at
 				) VALUES (
@@ -467,7 +467,7 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 				ON CONFLICT (company_id, team_id, name) DO UPDATE SET
 					service_slug = EXCLUDED.service_slug,
 					event_name = EXCLUDED.event_name,
-					contract_name = EXCLUDED.contract_name,
+					rulebook_name = EXCLUDED.rulebook_name,
 					step_name = EXCLUDED.step_name,
 					thread_ref_key = EXCLUDED.thread_ref_key,
 					thread_key_path = EXCLUDED.thread_key_path,
@@ -478,7 +478,7 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 					updated_by = EXCLUDED.updated_by,
 					updated_at = EXCLUDED.updated_at`,
 				id, companyID, teamID, m.Name, m.ServiceSlug, m.EventName,
-				m.ContractName, m.StepName,
+				m.RulebookName, m.StepName,
 				m.ThreadRefKey, m.ThreadKeyPath, refsJSON, ctxJSON,
 				status, m.Enabled, actorID, now,
 			)
@@ -568,7 +568,7 @@ func (r *FusedRepository) ReleaseWebhookDelivery(ctx context.Context, companyID,
 	return err
 }
 
-func (r *FusedRepository) FindActiveThreadByRef(ctx context.Context, companyID, teamID, contractName, refKey, refValue string) (string, error) {
+func (r *FusedRepository) FindActiveThreadByRef(ctx context.Context, companyID, teamID, rulebookName, refKey, refValue string) (string, error) {
 	refKey = strings.TrimSpace(refKey)
 	refValue = strings.TrimSpace(refValue)
 	if companyID == "" || teamID == "" || refKey == "" || refValue == "" {
@@ -583,7 +583,7 @@ func (r *FusedRepository) FindActiveThreadByRef(ctx context.Context, companyID, 
 		   AND tr.ref_key = $2
 		   AND tr.ref_value = $3
 		   AND COALESCE(t.status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
-		   AND ($4 = '' OR t.contract_name = $4)
+		   AND ($4 = '' OR t.rulebook_name = $4)
 		   AND EXISTS (
 		       SELECT 1 FROM thread_teams tt
 		        WHERE tt.thread_id = t.id
@@ -592,7 +592,7 @@ func (r *FusedRepository) FindActiveThreadByRef(ctx context.Context, companyID, 
 		   )
 		 ORDER BY t.updated_at DESC, t.created_at DESC
 		 LIMIT 1`,
-		companyID, refKey, refValue, strings.TrimSpace(contractName), teamID,
+		companyID, refKey, refValue, strings.TrimSpace(rulebookName), teamID,
 	).Scan(&threadID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -609,9 +609,9 @@ func (r *FusedRepository) FindActiveThreadSummaryByRef(ctx context.Context, comp
 	if companyID == "" || teamID == "" || refKey == "" || refValue == "" {
 		return "", "", "", nil
 	}
-	var threadID, contractName, label string
+	var threadID, rulebookName, label string
 	err := r.pool.QueryRow(ctx, `
-		SELECT t.id, COALESCE(t.contract_name, ''), COALESCE(t.label, '')
+		SELECT t.id, COALESCE(t.rulebook_name, ''), COALESCE(t.label, '')
 		  FROM thread_refs tr
 		  JOIN threads t ON t.id = tr.thread_id
 		 WHERE t.company_id = $1
@@ -627,14 +627,14 @@ func (r *FusedRepository) FindActiveThreadSummaryByRef(ctx context.Context, comp
 		 ORDER BY t.updated_at DESC, t.created_at DESC
 		 LIMIT 1`,
 		companyID, refKey, refValue, teamID,
-	).Scan(&threadID, &contractName, &label)
+	).Scan(&threadID, &rulebookName, &label)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", nil
 	}
 	if err != nil {
 		return "", "", "", err
 	}
-	return threadID, contractName, label, nil
+	return threadID, rulebookName, label, nil
 }
 
 func (r *FusedRepository) EnsureThreadTeam(ctx context.Context, threadID, teamID string) error {

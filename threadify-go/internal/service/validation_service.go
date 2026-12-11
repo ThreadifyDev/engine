@@ -93,7 +93,7 @@ func (s *ValidationService) CheckStepTimeout(
 // CheckMaxDuration validates if the thread duration exceeded the max duration
 func (s *ValidationService) CheckMaxDuration(
 	thread *domain.Thread,
-	graph *domain.ContractGraph,
+	graph *domain.RulebookGraph,
 	at ...time.Time,
 ) *domain.ValidationViolation {
 	// No validation rules or max duration defined

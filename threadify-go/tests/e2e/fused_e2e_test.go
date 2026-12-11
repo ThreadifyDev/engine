@@ -554,7 +554,7 @@ mappings:
   - name: stripe-charge-disputed
     service: stripe
     event: charge.disputed
-    contract: dispute_resolution
+    rulebook: dispute_resolution
     step: dispute_received
     threadKeyPath: data.object.id
     refs:
@@ -707,7 +707,7 @@ export default job("resolve_dispute", {
 		return doc["data"].(map[string]any)
 	}
 
-	fgData := queryGraphQL(`query($c:String){jobFlowGraph(contract:$c){nodes{id kind label} edges{from to kind}}}`, map[string]any{
+	fgData := queryGraphQL(`query($c:String){jobFlowGraph(rulebook:$c){nodes{id kind label} edges{from to kind}}}`, map[string]any{
 		"c": "dispute_resolution",
 	})
 	fgRaw, _ := json.Marshal(fgData["jobFlowGraph"])

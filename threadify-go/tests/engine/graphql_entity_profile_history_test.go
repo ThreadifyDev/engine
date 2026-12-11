@@ -28,20 +28,20 @@ func TestGraphQL_EntityProfileHistory_Success(t *testing.T) {
 	refValue := "cust_12345"
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Test Customer", refValue)
 
-	contractName := "history_contract_" + uuid.NewString()[:8]
+	rulebookName := "history_rulebook_" + uuid.NewString()[:8]
 	refs := map[string]interface{}{
 		"customer_id": refValue,
 		"other_ref":   "random",
 	}
 
-	threadID1 := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID1 := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: refs,
 	})
-	threadID2 := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID2 := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: refs,
 	})
 
-	enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			"customer_id": "different_cust",
 		},
@@ -88,7 +88,7 @@ func TestGraphQL_EntityProfileHistory_CompanyIsolation(t *testing.T) {
 	refValue := "uid_999"
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, userA.CompanyID, profileTypeID, "User A Profile", refValue)
 
-	enginetest.CreateThread(t, env.Postgres.Pool, userA, "contractA", 1, dbhelpers.ThreadOption{
+	enginetest.CreateThread(t, env.Postgres.Pool, userA, "rulebookA", 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			"uid": refValue,
 		},

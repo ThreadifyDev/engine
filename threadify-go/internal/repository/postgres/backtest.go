@@ -21,7 +21,7 @@ type BacktestRefFilter struct {
 
 // BacktestThreadSelector filters historical threads for stateless rulebook backtesting.
 type BacktestThreadSelector struct {
-	Contract string              `json:"contract,omitempty"`
+	Rulebook string              `json:"rulebook,omitempty"`
 	Refs     []BacktestRefFilter `json:"refs,omitempty"`
 	Step     string              `json:"step,omitempty"`
 	Tag      string              `json:"tag,omitempty"`
@@ -61,8 +61,8 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 
 	b := newThreadQueryBuilder("t.company_id = $1", companyID)
 	b.addTeamScope(ctx)
-	if sel.Contract != "" {
-		b.addOptionalFilter("t.contract_name = $%d", &sel.Contract)
+	if sel.Rulebook != "" {
+		b.addOptionalFilter("t.rulebook_name = $%d", &sel.Rulebook)
 	}
 	if sel.Status != "" {
 		b.addOptionalFilter("t.status = $%d", &sel.Status)
@@ -109,7 +109,7 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 			ORDER BY t.created_at DESC
 			LIMIT $%d
 		)
-		SELECT p.id, p.label, p.contract_id, p.contract_name, p.contract_version,
+		SELECT p.id, p.label, p.rulebook_id, p.rulebook_name, p.rulebook_version,
 		       p.owner_id, p.company_id, p.status, p.error, p.last_hash, p.integrity_seal,
 		       p.created_at, p.updated_at, p.completed_at, p.tags,
 		       COALESCE((
@@ -150,8 +150,8 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		var thread domain.Thread
 		var createdAt, updatedAt time.Time
 		var completedAt *time.Time
-		var contractID, contractName *string
-		var contractVersion *int
+		var rulebookID, rulebookName *string
+		var rulebookVersion *int
 		var ownerID sql.NullString
 		var status, errorMsg, label *string
 		var lastHash sql.NullString
@@ -160,7 +160,7 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		var refsRaw, stepsRaw []byte
 
 		if err := rows.Scan(
-			&thread.ID, &label, &contractID, &contractName, &contractVersion,
+			&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 			&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &integritySeal,
 			&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw,
 		); err != nil {
@@ -174,14 +174,14 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		if label != nil {
 			thread.Label = *label
 		}
-		if contractID != nil {
-			thread.ContractID = contractID
+		if rulebookID != nil {
+			thread.RulebookID = rulebookID
 		}
-		if contractName != nil {
-			thread.ContractName = *contractName
+		if rulebookName != nil {
+			thread.RulebookName = *rulebookName
 		}
-		if contractVersion != nil {
-			thread.ContractVersion = contractVersion
+		if rulebookVersion != nil {
+			thread.RulebookVersion = rulebookVersion
 		}
 		if status != nil {
 			thread.Status = domain.NormalizeThreadStatus(*status)

@@ -3,17 +3,18 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
 import { api } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
+import { NangoConnectorTab } from '~/components/settings/NangoConnectorTab';
 import { FusedConnectorTab } from '~/components/settings/FusedConnectorTab';
 import { usePermissions } from '~/components/SessionProvider';
 
 const providerMeta: Record<string, { title: string; description: string }> = {
   fused: {
     title: 'Fused',
-    description: 'Connect your Fused Engine App to call typed ctx.fused(...) operations in jobs and stream webhooks onto threads.',
+    description: 'Connect to your organization’s Fused to link threads with third-party services and trigger actions.',
   },
   nango: {
     title: 'Nango',
-    description: 'Managed OAuth, actions, and forwarded webhooks via Nango.',
+    description: 'Connect to your organization’s Nango to link threads with third-party services and trigger actions.',
   },
 };
 
@@ -65,12 +66,11 @@ export default function ConnectorProviderDetails() {
           </p>
         )
       ) : slug === 'nango' ? (
-        <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600 space-y-2">
-          <p className="font-bold text-ink">Nango integration is coming soon.</p>
-          <p className="text-xs text-stone-500">
-            Once enabled, you&apos;ll configure your Nango Secret Key here, invoke Nango actions in jobs, and manage inbound handlers on the Inbound webhooks page.
+        can('nango_connector.read') ? <NangoConnectorTab /> : (
+          <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600">
+            You don&apos;t have permission to view Nango connector settings.
           </p>
-        </div>
+        )
       ) : (
         <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600">
           Unknown provider &ldquo;{provider}&rdquo;.

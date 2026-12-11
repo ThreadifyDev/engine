@@ -4,11 +4,11 @@ import "github.com/Usefused/fused-open-core/oauthserver"
 
 // Threadify owns the delegated scope allowlist. The OAuth protocol stays in fused-open-core.
 const (
-	ScopeContractReadAll = "contract.read.*"
+	ScopeRulebookReadAll = "rulebook.read.*"
 	ScopeMCPRead         = "query.execution.read"
 )
 
-func PilotScopes() []string { return []string{ScopeContractReadAll, ScopeMCPRead} }
+func PilotScopes() []string { return []string{ScopeRulebookReadAll, ScopeMCPRead} }
 
 var Prefixes = oauthserver.Prefixes{
 	ClientID: "toc_", ClientSecret: "tos_", AccessToken: "toat_", RefreshToken: "tort_",

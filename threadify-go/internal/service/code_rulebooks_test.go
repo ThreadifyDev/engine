@@ -38,19 +38,19 @@ module.exports = rulebook("refunds", [
   }),
 ]);`
 
-// fakeContracts serves rulebook versions by name.
-type fakeContracts struct {
+// fakeRulebooks serves rulebook versions by name.
+type fakeRulebooks struct {
 	latest   int
-	versions map[int]*domain.ContractVersion
+	versions map[int]*domain.StoredRulebookVersion
 	lookups  int
 }
 
-func (f *fakeContracts) GetContractAndVersionByName(_ context.Context, name, _ string, version int) (*domain.Contract, *domain.ContractVersion, error) {
+func (f *fakeRulebooks) GetRulebookAndVersionByName(_ context.Context, name, _ string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	f.lookups++
 	if name != "refunds" {
 		return nil, nil, errors.New("not found")
 	}
-	c := &domain.Contract{ID: "c1", Name: name, LatestVersion: f.latest}
+	c := &domain.StoredRulebook{ID: "c1", Name: name, LatestVersion: f.latest}
 	vNum := version
 	if vNum <= 0 {
 		vNum = f.latest
@@ -62,13 +62,13 @@ func (f *fakeContracts) GetContractAndVersionByName(_ context.Context, name, _ s
 	return c, v, nil
 }
 
-func codeVersion(t *testing.T, code string) *domain.ContractVersion {
+func codeVersion(t *testing.T, code string) *domain.StoredRulebookVersion {
 	t.Helper()
 	rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
 	require.NoError(t, err)
 	graph, err := codeRulebookGraphJSON(rb)
 	require.NoError(t, err)
-	return &domain.ContractVersion{Content: code, Source: code, Graph: graph}
+	return &domain.StoredRulebookVersion{Content: code, Source: code, Graph: graph}
 }
 
 // memoryStepLog is an in-memory rulebook step log.
@@ -83,37 +83,37 @@ func (m memoryStepLog) List(_ context.Context, threadID string) ([]rulebook.Step
 	return append([]rulebook.Step(nil), m[threadID]...), nil
 }
 
-func newCodeRulebooks(t *testing.T) (*CodeRulebookService, *fakeContracts, memoryStepLog) {
+func newCodeRulebooks(t *testing.T) (*CodeRulebookService, *fakeRulebooks, memoryStepLog) {
 	t.Helper()
-	contracts := &fakeContracts{latest: 2, versions: map[int]*domain.ContractVersion{
+	rulebooks := &fakeRulebooks{latest: 2, versions: map[int]*domain.StoredRulebookVersion{
 		1: {Content: "gherkin", Graph: json.RawMessage(`{"Graph":{}}`)},
 		2: codeVersion(t, refundsRulebook),
 	}}
 	steps := memoryStepLog{}
-	return NewCodeRulebookService(contracts, steps, zap.NewNop()), contracts, steps
+	return NewCodeRulebookService(rulebooks, steps, zap.NewNop()), rulebooks, steps
 }
 
 func codeThread() *domain.Thread {
 	v := 2
-	return &domain.Thread{ID: "t1", ContractName: "refunds", ContractVersion: &v, CompanyID: "co", Status: domain.ThreadStatusActive}
+	return &domain.Thread{ID: "t1", RulebookName: "refunds", RulebookVersion: &v, CompanyID: "co", Status: domain.ThreadStatusActive}
 }
 
 func TestResolvePinsLatestVersionAndCaches(t *testing.T) {
-	svc, contracts, _ := newCodeRulebooks(t)
+	svc, rulebooks, _ := newCodeRulebooks(t)
 	version, rb, err := svc.Resolve(context.Background(), "refunds", 0, "co")
 	require.NoError(t, err)
 	require.Equal(t, 2, version)
 	require.Equal(t, "refunds", rb.Name)
 	require.Len(t, rb.Rules, 3)
 
-	lookups := contracts.lookups
+	lookups := rulebooks.lookups
 	_, again, err := svc.Resolve(context.Background(), "refunds", 2, "co")
 	require.NoError(t, err)
 	require.Same(t, rb, again, "a pinned version is compiled once")
-	require.Equal(t, lookups, contracts.lookups, "a cached pinned version needs no database lookup")
+	require.Equal(t, lookups, rulebooks.lookups, "a cached pinned version needs no database lookup")
 }
 
-func TestResolveRejectsGherkinContracts(t *testing.T) {
+func TestResolveRejectsGherkinRulebooks(t *testing.T) {
 	svc, _, _ := newCodeRulebooks(t)
 	_, _, err := svc.Resolve(context.Background(), "refunds", 1, "co")
 	require.ErrorIs(t, err, ErrNotCodeRulebook)
@@ -184,8 +184,8 @@ module.exports = rulebook("refunds", [
     check({ step, deny }) { if (Number(step.context.amount) > 200) deny("Refund over 200 needs review"); },
   }),
 ]);`
-	contracts := &fakeContracts{latest: 2, versions: map[int]*domain.ContractVersion{2: codeVersion(t, limits)}}
-	svc := NewCodeRulebookService(contracts, memoryStepLog{}, zap.NewNop())
+	rulebooks := &fakeRulebooks{latest: 2, versions: map[int]*domain.StoredRulebookVersion{2: codeVersion(t, limits)}}
+	svc := NewCodeRulebookService(rulebooks, memoryStepLog{}, zap.NewNop())
 	thread := codeThread()
 	rb, err := svc.ForThread(context.Background(), thread)
 	require.NoError(t, err)
@@ -232,7 +232,7 @@ func TestRuleViolationsKeepOnlyFailures(t *testing.T) {
 }
 
 // The legacy step-state script still records the step, but with an open
-// contract: no Gherkin transitions, prerequisites or terminal steps. Rulebook
+// rulebook: no Gherkin transitions, prerequisites or terminal steps. Rulebook
 // verdicts go in as the existing violations.
 func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -248,7 +248,7 @@ func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
 
 	violations := ruleViolations("refunds", []rulebook.Verdict{{Rule: "bad", Outcome: rulebook.OutcomeViolated, Severity: "critical", Message: "Too much"}})
 	req := &domain.RecordEventCmd{ThreadID: "t1", StepName: "issue_refund", Status: "success", IdempotencyKey: "k"}
-	svc.processValidationNotifications(context.Background(), "t1", "s1", "issue_refund", "owner", "k", violations, openContractGraph(), codeThread(), "success", req)
+	svc.processValidationNotifications(context.Background(), "t1", "s1", "issue_refund", "owner", "k", violations, openRulebookGraph(), codeThread(), "success", req)
 
 	require.Empty(t, got.TransitionsMap)
 	require.Empty(t, got.RequiredSteps)
@@ -262,24 +262,24 @@ func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
 
 func TestCodeRulebookUploads(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	repo := enginemocks.NewMockContractRepository(ctrl)
+	repo := enginemocks.NewMockRulebookRepository(ctrl)
 	plan := enginemocks.NewMockPlanService(ctrl)
 	plan.EXPECT().CheckCompany(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	svc := NewContractService(repo, plan, zap.NewNop())
+	svc := NewRulebookService(repo, plan, zap.NewNop())
 
-	status, resp := svc.CreateContract(context.Background(), "owner", "co", "me", "Feature: not code")
+	status, resp := svc.CreateRulebook(context.Background(), "owner", "co", "me", "Feature: not code")
 	require.Equal(t, 400, status, "%v", resp)
 
-	var stored *domain.ContractVersion
-	repo.EXPECT().CreateContractWithVersion(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, c *domain.Contract, v *domain.ContractVersion) error {
+	var stored *domain.StoredRulebookVersion
+	repo.EXPECT().CreateRulebookWithVersion(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, c *domain.StoredRulebook, v *domain.StoredRulebookVersion) error {
 			require.Equal(t, "refunds", c.Name)
 			stored = v
 			return nil
 		})
-	status, resp = svc.CreateContract(context.Background(), "owner", "co", "me", refundsRulebook)
+	status, resp = svc.CreateRulebook(context.Background(), "owner", "co", "me", refundsRulebook)
 	require.Equal(t, 200, status, "%v", resp)
 	require.True(t, isCodeRulebookVersion(stored))
 	require.Equal(t, refundsRulebook, stored.Content)
-	require.Equal(t, "code", resp.(ContractResponse).ContractVersion.SourceFormat)
+	require.Equal(t, "code", resp.(RulebookResponse).RulebookVersion.SourceFormat)
 }

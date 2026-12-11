@@ -1,6 +1,6 @@
 # Violation Severity Reference
 
-Quick reference guide for all Threadify contract violations organized by severity level.
+Quick reference guide for all Threadify rulebook violations organized by severity level.
 
 ---
 
@@ -14,11 +14,11 @@ Threadify uses a two-layer validation approach:
 
 These validations prevent obviously invalid requests from being persisted:
 
-- ❌ Step not defined in contract
+- ❌ Step not defined in rulebook
 - ❌ Unauthorized owner
 - ❌ Missing required fields
 - ❌ Thread already completed
-- ❌ Contract not found or inactive
+- ❌ Rulebook not found or inactive
 
 **API Response:** HTTP 400 Bad Request with `blocking_errors` array
 
@@ -70,9 +70,9 @@ These validations track workflow issues without blocking writes:
 
 | Level | Description | Action |
 | ----- | ----------- | ------ |
-| **Critical** | Violations that break contract integrity | Thread execution fails immediately |
+| **Critical** | Violations that break rulebook integrity | Thread execution fails immediately |
 | **Major** | Data or timing constraint violations | Thread execution fails immediately |
-| **Minor** | Potential issues that don't break the contract | Logged; execution continues |
+| **Minor** | Potential issues that don't break the rulebook | Logged; execution continues |
 | **Info** | Informational tracking and auditing | Logged; no impact on execution |
 
 ---
@@ -81,7 +81,7 @@ These validations track workflow issues without blocking writes:
 
 ### 1. `invalid_transition`
 
-**Description:** Attempting a transition not allowed by contract rules
+**Description:** Attempting a transition not allowed by rulebook rules
 
 **Causes:**
 - Transitioning to a step not in the `to` field of current step's transitions
@@ -89,7 +89,7 @@ These validations track workflow issues without blocking writes:
 
 **Example:**
 ```javascript
-// Contract allows: order_placed → payment_validated
+// Rulebook allows: order_placed → payment_validated
 // Violation: order_placed → package_shipped
 ```
 
@@ -105,26 +105,26 @@ These validations track workflow issues without blocking writes:
 
 **Example:**
 ```javascript
-// Contract: payment_validated owned by payment_processor
+// Rulebook: payment_validated owned by payment_processor
 // Violation: merchant attempts to execute payment_validated
 ```
 
 ---
 
-### 3. `contract_not_found`
+### 3. `rulebook_not_found`
 
-**Description:** Contract doesn't exist or has been deleted
+**Description:** Rulebook doesn't exist or has been deleted
 
 **Causes:**
-- Invalid contract name or version
-- Contract was deleted after thread creation
-- Typo in contract reference
+- Invalid rulebook name or version
+- Rulebook was deleted after thread creation
+- Typo in rulebook reference
 
 **Example:**
 ```javascript
 thread.create({
-  contract_name: "nonexistent_contract",
-  contract_version: 3
+  rulebook_name: "nonexistent_rulebook",
+  rulebook_version: 3
 })
 ```
 
@@ -143,7 +143,7 @@ thread.create({
 
 **Example:**
 ```javascript
-// Contract requires: tracking_number, carrier
+// Rulebook requires: tracking_number, carrier
 // Provided: carrier only
 thread.step("package_shipped", {
   "carrier": "DHL"
@@ -168,7 +168,7 @@ thread.step("package_shipped", {
 
 ### 2. `max_duration_exceeded`
 
-**Description:** Thread exceeded contract's max_duration
+**Description:** Thread exceeded rulebook's max_duration
 
 **Causes:**
 - Long-running process exceeded time limit
@@ -177,7 +177,7 @@ thread.step("package_shipped", {
 
 **Example:**
 ```yaml
-# Contract: max_duration: 72h
+# Rulebook: max_duration: 72h
 # Violation: Thread running for 73h
 ```
 
@@ -194,7 +194,7 @@ thread.step("package_shipped", {
 
 **Example:**
 ```yaml
-# Contract: payment_validated timeout: 5s
+# Rulebook: payment_validated timeout: 5s
 # Violation: Step took 7s
 ```
 
@@ -248,7 +248,7 @@ thread.step("package_shipped", {
 
 **Example:**
 ```javascript
-// Contract optional: estimated_delivery, carrier_contact
+// Rulebook optional: estimated_delivery, carrier_contact
 // Provided: tracking_number, carrier only
 thread.step("package_shipped", {
   "tracking_number": "ABC123",
@@ -263,11 +263,11 @@ thread.step("package_shipped", {
 
 ### 2. `extra_undocumented_field`
 
-**Description:** Field not in contract's business_context
+**Description:** Field not in rulebook's business_context
 
 **Causes:**
 - Client sending additional fields
-- Contract needs updating to include new field
+- Rulebook needs updating to include new field
 - Internal/debug fields being sent
 
 **Example:**
@@ -275,11 +275,11 @@ thread.step("package_shipped", {
 thread.step("package_shipped", {
   "tracking_number": "ABC123",
   "carrier": "DHL",
-  "internal_shipping_id": "XYZ789"  // Not in contract
+  "internal_shipping_id": "XYZ789"  // Not in rulebook
 })
 ```
 
-**Note:** Extra fields are allowed but logged for contract evolution tracking
+**Note:** Extra fields are allowed but logged for rulebook evolution tracking
 
 ---
 
@@ -305,7 +305,7 @@ thread.step("package_shipped", {
 | -------------- | -------- | --------- | ------------ |
 | `invalid_transition` | Critical | Fails | Wrong workflow path |
 | `unauthorized_owner` | Critical | Fails | Wrong party executing |
-| `contract_not_found` | Critical | Fails | Invalid contract reference |
+| `rulebook_not_found` | Critical | Fails | Invalid rulebook reference |
 | `missing_required_field` | Major | Fails | Missing required data |
 | `max_duration_exceeded` | Major | Fails | Thread took too long |
 | `step_timeout_exceeded` | Major | Fails | Step took too long |
@@ -333,7 +333,7 @@ thread.step("package_shipped", {
 
 **Minor Violations:**
 - Alert threshold: > 10% of threads
-- Action: Review workflow design, consider contract updates
+- Action: Review workflow design, consider rulebook updates
 
 ### Low Priority (Track Trends)
 
@@ -375,6 +375,6 @@ thread.on("violation", (event) => {
 
 ## Related Documentation
 
-- [Contract Structure V3 Specification](./CONTRACT_STRUCTURE_V3.md)
-- [Business Context Update Guide](./CONTRACT_V3_BUSINESS_CONTEXT_UPDATE.md)
-- [Contract Validation Tests](./CONTRACT_VALIDATION_TESTS.md)
+- [Rulebook Structure V3 Specification](./RULEBOOK_STRUCTURE_V3.md)
+- [Business Context Update Guide](./RULEBOOK_V3_BUSINESS_CONTEXT_UPDATE.md)
+- [Rulebook Validation Tests](./RULEBOOK_VALIDATION_TESTS.md)

@@ -98,3 +98,9 @@ type WebhookHandlerStore interface {
 	ListActiveLiveByTeam(ctx context.Context, companyID, teamID string) ([]LiveWebhookRecord, error)
 	ListAllActiveLive(ctx context.Context) ([]LiveWebhookRecord, error)
 }
+
+// WebhookThreadStore supplies the correlation and team assignment shared by providers.
+type WebhookThreadStore interface {
+	FindActiveThreadByRef(ctx context.Context, companyID, teamID, rulebookName, refKey, refValue string) (string, error)
+	EnsureThreadTeam(ctx context.Context, threadID, teamID string) error
+}

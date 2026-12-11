@@ -116,14 +116,14 @@ type FlowGraphEdge struct {
 	To       string  `json:"to"`
 	Kind     string  `json:"kind"`
 	Label    *string `json:"label,omitempty"`
-	Contract *string `json:"contract,omitempty"`
+	Rulebook *string `json:"rulebook,omitempty"`
 }
 
 type FlowGraphNode struct {
 	ID       string       `json:"id"`
 	Kind     string       `json:"kind"`
 	Label    string       `json:"label"`
-	Contract *string      `json:"contract,omitempty"`
+	Rulebook *string      `json:"rulebook,omitempty"`
 	Status   *string      `json:"status,omitempty"`
 	Version  *int         `json:"version,omitempty"`
 	Metadata scalars.JSON `json:"metadata,omitempty"`
@@ -175,7 +175,7 @@ type JobDefVersion struct {
 }
 
 type JobFlowGraph struct {
-	Contract      *string             `json:"contract,omitempty"`
+	Rulebook      *string             `json:"rulebook,omitempty"`
 	IncludeDrafts bool                `json:"includeDrafts"`
 	Nodes         []*FlowGraphNode    `json:"nodes"`
 	Edges         []*FlowGraphEdge    `json:"edges"`
@@ -595,7 +595,7 @@ type RulebookTestOverride struct {
 }
 
 type RulebookThreadSelector struct {
-	Contract *string              `json:"contract,omitempty"`
+	Rulebook *string              `json:"rulebook,omitempty"`
 	Refs     []*RulebookRefFilter `json:"refs,omitempty"`
 	Step     *string              `json:"step,omitempty"`
 	Tag      *string              `json:"tag,omitempty"`
@@ -692,8 +692,8 @@ type TeamServiceAccount struct {
 type ThreadComparisonFlow struct {
 	ThreadID        string                    `json:"threadId"`
 	ThreadStatus    string                    `json:"threadStatus"`
-	ContractName    *string                   `json:"contractName,omitempty"`
-	ContractVersion *int                      `json:"contractVersion,omitempty"`
+	RulebookName    *string                   `json:"rulebookName,omitempty"`
+	RulebookVersion *int                      `json:"rulebookVersion,omitempty"`
 	HasRulebook     bool                      `json:"hasRulebook"`
 	Rulebooks       []*ComparisonRulebookInfo `json:"rulebooks"`
 	Nodes           []*ComparisonFlowNode     `json:"nodes"`

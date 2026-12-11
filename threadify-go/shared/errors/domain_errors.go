@@ -10,9 +10,9 @@ var (
 	ErrNoActiveThread         = errors.New("no active thread found")
 	ErrNotAuthenticated       = errors.New("not authenticated")
 	ErrInvalidRole            = errors.New("invalid role")
-	ErrContractNotFound       = errors.New("contract not found")
+	ErrRulebookNotFound       = errors.New("rulebook not found")
 	ErrActivityLogNotFound    = errors.New("activity log not found")
-	ErrContractAlreadyExists  = errors.New("contract already exists")
+	ErrRulebookAlreadyExists  = errors.New("rulebook already exists")
 	ErrDuplicateCreditAccount = errors.New("duplicate credit account")
 )
 

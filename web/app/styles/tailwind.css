@@ -48,6 +48,24 @@
 }
 
 @layer components {
+  .thread-toolbar {
+    container: thread-toolbar / inline-size;
+  }
+  .thread-toolbar-actions {
+    display: none;
+  }
+  .thread-toolbar-overflow {
+    display: block;
+  }
+  @container thread-toolbar (min-width: 64rem) {
+    .thread-toolbar-actions {
+      display: flex;
+    }
+    .thread-toolbar-overflow {
+      display: none;
+    }
+  }
+
   /* The homepage's "REAL-TIME PROCESS ASSURANCE" badge, used above page titles. */
   .eyebrow {
     display: inline-flex;

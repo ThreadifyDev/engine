@@ -30,7 +30,7 @@ const (
 	maxRulebookPage     = 200
 )
 
-func toGraphRulebook(c *domain.Contract, companyID string, scope postgres.TeamScope) *generated.Rulebook {
+func toGraphRulebook(c *domain.StoredRulebook, companyID string, scope postgres.TeamScope) *generated.Rulebook {
 	rb := &generated.Rulebook{
 		ID:            c.ID,
 		Name:          c.Name,
@@ -176,8 +176,8 @@ func versionRules(graph json.RawMessage) []*generated.RulebookRule {
 	return out
 }
 
-func toGraphVersion(c *domain.Contract, v *domain.ContractVersion) (*generated.RulebookVersion, error) {
-	d, err := mapper.ToContractVersionDTO(v, c.Name)
+func toGraphVersion(c *domain.StoredRulebook, v *domain.StoredRulebookVersion) (*generated.RulebookVersion, error) {
+	d, err := mapper.ToRulebookVersionDTO(v, c.Name)
 	if err != nil || d == nil {
 		return nil, gqlerror.Errorf("Failed to read version %d of %s", v.Version, c.Name)
 	}
@@ -210,7 +210,7 @@ func toGraphVersion(c *domain.Contract, v *domain.ContractVersion) (*generated.R
 }
 
 func notFound(err error) bool {
-	return errors.Is(err, shderrors.ErrContractNotFound)
+	return errors.Is(err, shderrors.ErrRulebookNotFound)
 }
 
 func (r *queryResolver) loadReach(ctx context.Context, store service.RulebookStore, companyID, name string) (*domain.RulebookReach, error) {
@@ -250,7 +250,7 @@ func (r *queryResolver) rulebookList(ctx context.Context, search *string, team *
 	if err != nil {
 		return nil, gqlerror.Errorf("Failed to resolve team filter")
 	}
-	opts := domain.ContractListOptions{Limit: defaultRulebookPage}
+	opts := domain.RulebookListOptions{Limit: defaultRulebookPage}
 	if search != nil {
 		opts.Search = strings.TrimSpace(*search)
 	}
@@ -265,8 +265,8 @@ func (r *queryResolver) rulebookList(ctx context.Context, search *string, team *
 		return nil, gqlerror.Errorf("Failed to list rulebooks")
 	}
 	scope := postgres.TeamScopeFromContext(ctx)
-	out := &generated.RulebookList{Items: make([]*generated.Rulebook, 0, len(res.Contracts)), TotalCount: res.TotalCount}
-	for _, c := range res.Contracts {
+	out := &generated.RulebookList{Items: make([]*generated.Rulebook, 0, len(res.Rulebooks)), TotalCount: res.TotalCount}
+	for _, c := range res.Rulebooks {
 		out.Items = append(out.Items, toGraphRulebook(c, companyID, scope))
 	}
 	r.enrichRulebooks(ctx, companyID, out.Items...)
@@ -283,7 +283,7 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	}
 	wantLive := false
 	if version == nil && status != nil && strings.TrimSpace(*status) != "" {
-		if !strings.EqualFold(strings.TrimSpace(*status), domain.ContractVersionStatusLive) {
+		if !strings.EqualFold(strings.TrimSpace(*status), domain.RulebookVersionStatusLive) {
 			return nil, gqlerror.Errorf(`status can only be "live"`)
 		}
 		wantLive = true
@@ -293,8 +293,8 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	scope := postgres.TeamScopeFromContext(ctx)
 
 	var (
-		c *domain.Contract
-		v *domain.ContractVersion
+		c *domain.StoredRulebook
+		v *domain.StoredRulebookVersion
 	)
 	targetVer := -1 // latest
 	if version != nil {
@@ -304,7 +304,7 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	}
 	switch {
 	case id != nil && strings.TrimSpace(*id) != "":
-		c, v, err = store.GetContractAndVersionByID(ctx, strings.TrimSpace(*id), targetVer)
+		c, v, err = store.GetRulebookAndVersionByID(ctx, strings.TrimSpace(*id), targetVer)
 		if (err != nil && c == nil) || c == nil || c.IsDeleted {
 			if err != nil && !notFound(err) {
 				return nil, gqlerror.Errorf("Failed to load rulebook")
@@ -325,7 +325,7 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 		}
 	case name != nil && strings.TrimSpace(*name) != "":
 		n := strings.TrimSpace(*name)
-		c, v, err = store.GetContractAndVersionByName(ctx, n, companyID, targetVer)
+		c, v, err = store.GetRulebookAndVersionByName(ctx, n, companyID, targetVer)
 		if (err != nil && c == nil) || c == nil {
 			if err != nil && !notFound(err) {
 				return nil, gqlerror.Errorf("Failed to load rulebook")
@@ -386,7 +386,7 @@ func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *strin
 	if !hasID && !hasName {
 		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
-	c, versions, reach, qErr := store.GetContractWithAllVersions(ctx, companyID, id, name, wantReach)
+	c, versions, reach, qErr := store.GetRulebookWithAllVersions(ctx, companyID, id, name, wantReach)
 	if qErr != nil || c == nil || c.IsDeleted {
 		if qErr != nil && !notFound(qErr) {
 			return nil, gqlerror.Errorf("Failed to load rulebook")

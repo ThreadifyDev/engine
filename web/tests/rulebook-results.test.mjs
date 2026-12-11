@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({
-  stdin: {contents: "export * from './app/components/contracts/results';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
+  stdin: {contents: "export * from './app/components/rulebooks/results';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
   bundle: true, write: false, format: 'esm', platform: 'node', packages: 'external',
 });
 const {
@@ -71,7 +71,7 @@ test('uploaders and publishers show by name', () => {
 });
 
 test('an import runs its pinned version, or the version threads get by default', () => {
-  const info = (liveVersion, latestVersion, versions) => ({contract: {id: 'c', name: 'shared', latestVersion, liveVersion}, versions});
+  const info = (liveVersion, latestVersion, versions) => ({rulebook: {id: 'c', name: 'shared', latestVersion, liveVersion}, versions});
   assert.deepEqual(importedVersion({name: 'shared', version: 2}, info(3, 4, [])), {version: 2, label: 'pinned to v2'});
   assert.deepEqual(importedVersion({name: 'shared'}, info(3, 4, [{version: 3, status: 'live'}, {version: 4, status: 'draft'}])), {version: 3, label: 'live version, v3'});
   assert.deepEqual(importedVersion({name: 'shared'}, info(undefined, 1, [{version: 1, status: 'draft'}])), {version: undefined, label: 'no live version yet'});
@@ -98,7 +98,7 @@ test('a GraphQL rulebook version reads the way the views expect', async () => {
   const {toRulebookVersion} = await import(`data:text/javascript;base64,${Buffer.from(gql.outputFiles[0].text).toString('base64')}`);
   const rules = [{name: 'cap', severity: 'critical', on: ['refund'], before: []}];
   const v = toRulebookVersion({version: 2, name: 'refunds', compiled: 'module.exports = 1', source: 'ts', sourceFormat: 'code', status: 'live', rules});
-  assert.equal(v.contractName, 'refunds');
+  assert.equal(v.rulebookName, 'refunds');
   assert.equal(v.content, 'module.exports = 1');
   assert.deepEqual(v.graph, {format: 'code', rules});
   assert.equal('compiled' in v, false);

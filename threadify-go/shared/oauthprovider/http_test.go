@@ -56,7 +56,7 @@ func TestPostgresOAuthHTTP(t *testing.T) {
 		}
 		return resp
 	}
-	registration, _ := json.Marshal(map[string]any{"name": "Contract app", "client_type": "confidential", "redirect_uris": []string{"https://client.example/callback"}, "allowed_scopes": PilotScopes()})
+	registration, _ := json.Marshal(map[string]any{"name": "Rulebook app", "client_type": "confidential", "redirect_uris": []string{"https://client.example/callback"}, "allowed_scopes": PilotScopes()})
 	req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/oauth/clients", bytes.NewReader(registration))
 	if err != nil {
 		t.Fatal(err)
@@ -84,14 +84,14 @@ func TestPostgresOAuthHTTP(t *testing.T) {
 	verifier := strings.Repeat("v", 43)
 	digest := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(digest[:])
-	query := url.Values{"client_id": {created.Client.ClientID}, "redirect_uri": {"https://client.example/callback"}, "response_type": {"code"}, "scope": {ScopeContractReadAll}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	query := url.Values{"client_id": {created.Client.ClientID}, "redirect_uri": {"https://client.example/callback"}, "response_type": {"code"}, "scope": {ScopeRulebookReadAll}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
 	resp = request(http.MethodGet, "/oauth/authorize?"+query.Encode(), "", "user", "")
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.Contains(body, []byte("Contract app")) || !bytes.Contains(body, []byte("contract.read.*")) {
+	if resp.StatusCode != 200 || !bytes.Contains(body, []byte("Rulebook app")) || !bytes.Contains(body, []byte("rulebook.read.*")) {
 		t.Fatalf("consent page status=%d", resp.StatusCode)
 	}
-	form := url.Values{"client_id": {created.Client.ClientID}, "redirect_uri": {"https://client.example/callback"}, "scope": {ScopeContractReadAll}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "decision": {"allow"}}
+	form := url.Values{"client_id": {created.Client.ClientID}, "redirect_uri": {"https://client.example/callback"}, "scope": {ScopeRulebookReadAll}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "decision": {"allow"}}
 	resp = request(http.MethodPost, "/oauth/authorize/consent", form.Encode(), "user", "http://evil.example")
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
@@ -154,7 +154,7 @@ func TestPostgresOAuthHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if issued.Type != "Bearer" || issued.Scope != ScopeContractReadAll || issued.Access == "" || issued.Refresh == "" {
+	if issued.Type != "Bearer" || issued.Scope != ScopeRulebookReadAll || issued.Access == "" || issued.Refresh == "" {
 		t.Fatal("bad token response")
 	}
 	if _, _, err := store.AccessGrant(t.Context(), issued.Access); err != nil {

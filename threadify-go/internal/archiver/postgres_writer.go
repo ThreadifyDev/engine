@@ -174,7 +174,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 	candidateThreadIDs := make([]string, 0, len(events))
 	candidateCompanyIDs := make([]string, 0, len(events))
 	candidateOwnerIDs := make([]string, 0, len(events))
-	candidateContractNames := make([]string, 0, len(events))
+	candidateRulebookNames := make([]string, 0, len(events))
 	tagThreadIDs := make([]string, 0)
 	tagValues := make([]string, 0)
 	tagCompanyIDs := make([]string, 0)
@@ -190,10 +190,13 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			continue
 		}
 
-		var contractVersion interface{}
-		if cv := e.Data["contractVersion"]; cv != "" && cv != "0" {
-			contractVersion = cv
+		var rulebookVersion interface{}
+		if cv := e.Data["rulebookVersion"]; cv != "" && cv != "0" {
+			rulebookVersion = cv
 		}
+
+		rulebookID := e.Data["rulebookId"]
+		rulebookName := e.Data["rulebookName"]
 
 		ts := e.Data["createdAt"]
 		if ts == "" {
@@ -207,9 +210,9 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		rb.addRaw(tsOverride,
 			e.Data["threadId"],             // 1
 			companyID,                      // 2
-			e.Data["contractId"],           // 3
-			e.Data["contractName"],         // 4
-			contractVersion,                // 5
+			rulebookID,                     // 3
+			rulebookName,                   // 4
+			rulebookVersion,                // 5
 			nullableStr(e.Data["ownerId"]), // 6
 			e.Data["error"],                // 7
 			e.Data["status"],               // 8
@@ -221,7 +224,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		candidateThreadIDs = append(candidateThreadIDs, e.Data["threadId"])
 		candidateCompanyIDs = append(candidateCompanyIDs, companyID)
 		candidateOwnerIDs = append(candidateOwnerIDs, e.Data["ownerId"])
-		candidateContractNames = append(candidateContractNames, e.Data["contractName"])
+		candidateRulebookNames = append(candidateRulebookNames, rulebookName)
 
 		if tagsJSON := e.Data["tags"]; tagsJSON != "" {
 			var tags []string
@@ -257,15 +260,15 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 
 	threadsQuery := `
 		INSERT INTO threads (
-			id, company_id, contract_id, contract_name, contract_version,
+			id, company_id, rulebook_id, rulebook_name, rulebook_version,
 			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
 		)
 		SELECT
 			v.id,
 			v.company_id,
-			NULLIF(v.contract_id, ''),
-			NULLIF(v.contract_name, ''),
-			v.contract_version::integer,
+			NULLIF(v.rulebook_id, ''),
+			NULLIF(v.rulebook_name, ''),
+			v.rulebook_version::integer,
 			CASE
 				WHEN v.owner_id IS NOT NULL AND v.owner_id <> '' AND (
 					EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.id = v.owner_id)
@@ -280,15 +283,15 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			NULLIF(v.label, ''),
 			v.terminal_archived_at::timestamptz
 		FROM (VALUES ` + rb.placeholders() + `) AS v(
-			id, company_id, contract_id, contract_name, contract_version,
+			id, company_id, rulebook_id, rulebook_name, rulebook_version,
 			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
 		)
 		JOIN companies comp ON comp.id = v.company_id
 		ON CONFLICT (id) DO UPDATE SET
 			company_id = EXCLUDED.company_id,
-			contract_id = EXCLUDED.contract_id,
-			contract_name = EXCLUDED.contract_name,
-			contract_version = EXCLUDED.contract_version,
+			rulebook_id = EXCLUDED.rulebook_id,
+			rulebook_name = EXCLUDED.rulebook_name,
+			rulebook_version = EXCLUDED.rulebook_version,
 			owner_id = COALESCE(EXCLUDED.owner_id, threads.owner_id),
 			error = EXCLUDED.error,
 			status = CASE WHEN threads.status IN (` + domain.SQLThreadStatusTerminalList + `) THEN threads.status ELSE EXCLUDED.status END,
@@ -297,9 +300,9 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			terminal_archived_at = CASE WHEN EXCLUDED.status IN (` + domain.SQLThreadStatusTerminalList + `)
 				AND threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `) THEN NOW() ELSE threads.terminal_archived_at END
 		WHERE threads.company_id IS DISTINCT FROM EXCLUDED.company_id
-		   OR threads.contract_id IS DISTINCT FROM EXCLUDED.contract_id
-		   OR threads.contract_name IS DISTINCT FROM EXCLUDED.contract_name
-		   OR threads.contract_version IS DISTINCT FROM EXCLUDED.contract_version
+		   OR threads.rulebook_id IS DISTINCT FROM EXCLUDED.rulebook_id
+		   OR threads.rulebook_name IS DISTINCT FROM EXCLUDED.rulebook_name
+		   OR threads.rulebook_version IS DISTINCT FROM EXCLUDED.rulebook_version
 		   OR (threads.owner_id IS NULL AND EXCLUDED.owner_id IS NOT NULL)
 		   OR threads.error IS DISTINCT FROM EXCLUDED.error
 		   OR (threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `) AND threads.status IS DISTINCT FROM EXCLUDED.status)
@@ -310,8 +313,8 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			SELECT v.thread_id,
 			       v.company_id,
 			       CASE WHEN v.owner_id <> '' THEN threadify_principal_team(v.owner_id) END AS owner_team_id,
-			       v.contract_name
-			  FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS v(thread_id, company_id, owner_id, contract_name)
+			       v.rulebook_name
+			  FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS v(thread_id, company_id, owner_id, rulebook_name)
 			  JOIN threads t ON t.id = v.thread_id
 		),
 		explicit_candidates AS MATERIALIZED (
@@ -321,8 +324,8 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			UNION ALL
 			SELECT i.thread_id, c.team_id, 'rulebook'::text AS source, 2 AS prio
 			  FROM input i
-			  JOIN contracts c ON c.company_id = i.company_id AND c.name = i.contract_name AND NOT c.is_deleted
-			 WHERE i.contract_name <> '' AND c.team_id IS NOT NULL
+			  JOIN rulebooks c ON c.company_id = i.company_id AND c.name = i.rulebook_name AND NOT c.is_deleted
+			 WHERE i.rulebook_name <> '' AND c.team_id IS NOT NULL
 		),
 		all_candidates AS (
 			SELECT thread_id, team_id, source, prio FROM explicit_candidates
@@ -368,7 +371,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		// in BEGIN/COMMIT so row locks from threadsQuery are released immediately before childrenQuery runs.
 		batch := &pgx.Batch{}
 		batch.Queue(threadsQuery, rb.Values...)
-		batch.Queue(childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateContractNames, tagThreadIDs, tagValues, tagCompanyIDs)
+		batch.Queue(childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateRulebookNames, tagThreadIDs, tagValues, tagCompanyIDs)
 
 		br := conn.SendBatch(ctx, batch)
 		tagThreads, errThreads := br.Exec()
@@ -398,7 +401,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		}
 		writtenCount = tagThreads.RowsAffected()
 
-		if _, err := w.db.Exec(ctx, childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateContractNames, tagThreadIDs, tagValues, tagCompanyIDs); err != nil {
+		if _, err := w.db.Exec(ctx, childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateRulebookNames, tagThreadIDs, tagValues, tagCompanyIDs); err != nil {
 			return fmt.Errorf("batch upsert thread teams and tags: %w", err)
 		}
 	}

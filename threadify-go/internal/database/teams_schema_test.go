@@ -81,7 +81,7 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 			created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 		);
-		CREATE TABLE contracts (
+		CREATE TABLE rulebooks (
 			id UUID PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			company_id VARCHAR(255) NOT NULL REFERENCES companies(id),
@@ -106,9 +106,9 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 		);
 		CREATE TABLE threads (
 			id VARCHAR(255) PRIMARY KEY,
-			contract_id VARCHAR(255),
-			contract_name VARCHAR(255),
-			contract_version INT,
+			rulebook_id VARCHAR(255),
+			rulebook_name VARCHAR(255),
+			rulebook_version INT,
 			company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
 			owner_id VARCHAR(255),
 			status VARCHAR(50) DEFAULT 'active',
@@ -118,7 +118,7 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 		INSERT INTO companies(id, name) VALUES('co-1', 'Acme');
 		INSERT INTO users(id, email, company_id) VALUES('u-1', 'a@acme.test', 'co-1');
 		INSERT INTO service_accounts(id, company_id, name) VALUES('sa-1', 'co-1', 'Worker');
-		INSERT INTO contracts(id, name, company_id, description, owner_id) VALUES('11111111-1111-1111-1111-111111111111', 'orders', 'co-1', 'desc', 'sa-1');
+		INSERT INTO rulebooks(id, name, company_id, description, owner_id) VALUES('11111111-1111-1111-1111-111111111111', 'orders', 'co-1', 'desc', 'sa-1');
 		INSERT INTO entity_profile_type(id, company_id, name, type, slug) VALUES('ept-1', 'co-1', 'Customer', ARRAY['customer_id'], 'customer');
 		INSERT INTO threads(id, company_id, owner_id) VALUES('t-legacy', 'co-1', 'sa-1');
 	`)
@@ -132,7 +132,7 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 	require.NotEmpty(t, defaultTeamID)
 
 	// Verify all four tables were backfilled and have NOT NULL on team_id.
-	for _, tbl := range []string{"users", "service_accounts", "contracts", "entity_profile_type"} {
+	for _, tbl := range []string{"users", "service_accounts", "rulebooks", "entity_profile_type"} {
 		var teamID string
 		require.NoError(t, pool.QueryRow(ctx, "SELECT team_id FROM "+tbl+" LIMIT 1").Scan(&teamID))
 		require.Equal(t, defaultTeamID, teamID, tbl)
@@ -201,16 +201,16 @@ func TestLiveAccessAndArchiverThreadTeamsWrites(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO users(id, email, company_id, team_id) VALUES ('user-b', 'b@acme.test', 'co-1', $1)`, teamB.ID)
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO contracts(id, name, company_id, team_id, description, owner_id) VALUES ($1, 'rb-b', 'co-1', $2, 'd', 'sa-a')`, uuid.New(), teamB.ID)
+	_, err = pool.Exec(ctx, `INSERT INTO rulebooks(id, name, company_id, team_id, description, owner_id) VALUES ($1, 'rb-b', 'co-1', $2, 'd', 'sa-a')`, uuid.New(), teamB.ID)
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO contracts(id, name, company_id, team_id, description, owner_id) VALUES ($1, 'rb-a', 'co-1', $2, 'd', 'sa-a')`, uuid.New(), teamA.ID)
+	_, err = pool.Exec(ctx, `INSERT INTO rulebooks(id, name, company_id, team_id, description, owner_id) VALUES ($1, 'rb-a', 'co-1', $2, 'd', 'sa-a')`, uuid.New(), teamA.ID)
 	require.NoError(t, err)
 
 	liveAccess := postgres.NewLiveAccessRepository(pool, nil, nil, zap.NewNop())
 
 	// 1. Live creation with starter in Team A + rulebook in Team B.
 	td1, err := json.Marshal(map[string]any{
-		"id": "t-live-1", "companyId": "co-1", "ownerId": "sa-a", "contractName": "rb-b", "status": "active",
+		"id": "t-live-1", "companyId": "co-1", "ownerId": "sa-a", "rulebookName": "rb-b", "status": "active",
 	})
 	require.NoError(t, err)
 	td1Str := string(td1)
@@ -227,7 +227,7 @@ func TestLiveAccessAndArchiverThreadTeamsWrites(t *testing.T) {
 
 	// 2. Live creation when starter & rulebook share Team A -> starter source wins; joining from Team B adds 'joined'.
 	td2, err := json.Marshal(map[string]any{
-		"id": "t-live-2", "companyId": "co-1", "ownerId": "sa-a", "contractName": "rb-a", "status": "active",
+		"id": "t-live-2", "companyId": "co-1", "ownerId": "sa-a", "rulebookName": "rb-a", "status": "active",
 	})
 	require.NoError(t, err)
 	td2Str := string(td2)
@@ -262,7 +262,7 @@ func TestLiveAccessAndArchiverThreadTeamsWrites(t *testing.T) {
 	// 4. Archiver replay preserves human user owner_id and populates thread_teams idempotently.
 	writer := archiver.NewPostgresWriter(pool, zap.NewNop())
 	metaEvents := []archiver.StreamEvent{
-		{Data: map[string]string{"threadId": "t-arch-human", "companyId": "co-1", "ownerId": "user-b", "contractName": "rb-a", "status": "active"}},
+		{Data: map[string]string{"threadId": "t-arch-human", "companyId": "co-1", "ownerId": "user-b", "rulebookName": "rb-a", "status": "active"}},
 		{Data: map[string]string{"threadId": "t-arch-default", "companyId": "co-1", "ownerId": "ghost", "status": "active"}},
 	}
 	_, err = writer.WriteThreadMetadata(ctx, metaEvents)

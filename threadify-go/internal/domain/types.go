@@ -4,25 +4,25 @@ import (
 	"time"
 )
 
-type ContractListOptions struct {
+type RulebookListOptions struct {
 	Search string
 	Limit  int
 	Offset int
 }
 
-type ContractListResult struct {
-	Contracts  []*Contract
+type RulebookListResult struct {
+	Rulebooks  []*StoredRulebook
 	TotalCount int
 }
 
-// ContractWithSelectedVersion pairs a contract with its selected live/latest version.
-type ContractWithSelectedVersion struct {
-	Contract Contract
-	Version  ContractVersion
+// RulebookWithSelectedVersion pairs a rulebook with its selected live/latest version.
+type RulebookWithSelectedVersion struct {
+	Rulebook StoredRulebook
+	Version  StoredRulebookVersion
 }
 
-type UpdateContractParams struct {
-	ContractID      string
+type UpdateRulebookParams struct {
+	RulebookID      string
 	Description     string
 	ContentHash     string
 	LatestVersion   int

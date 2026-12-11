@@ -107,34 +107,36 @@ func (i *infra) close() {
 }
 
 type services struct {
-	manager      *service.ServiceManager
-	auth         *service.AuthService
-	thread       *service.ThreadService
-	threadKey    *service.ThreadKeyService
-	stepEvent    *service.StepEventService
-	threadAccess *service.ThreadAccessService
-	plan         domain.PlanService
-	contract     *service.ContractService
-	rulebookAPI  *service.RulebookAPIService
+	manager         *service.ServiceManager
+	auth            *service.AuthService
+	thread          *service.ThreadService
+	threadKey       *service.ThreadKeyService
+	stepEvent       *service.StepEventService
+	threadAccess    *service.ThreadAccessService
+	plan            domain.PlanService
+	rulebook        *service.RulebookService
+	rulebookAPI     *service.RulebookAPIService
 	profileCode     *service.ProfileCodeService
-	job        *service.JobService
+	job             *service.JobService
 	webhook         *service.WebhookService
 	fused           *service.FusedService
+	nango           *service.NangoService
 	fusedSubscriber *service.FusedWebhookSubscriberManager
 	invitation      *service.InvitationTokenService
 	rbacLoader      *rbac.Loader
 }
 
 type appHandlers struct {
-	wsHandler          *handlers.WebSocketHandler
-	contractHandler    *handlers.ContractHandler
-	rulebookHandler    *handlers.RulebookHandler
-	profileCodeHandler *handlers.ProfileCodeHandler
-	jobHandler    *handlers.JobHandler
-	webhookHandler     *handlers.WebhookHandler
-	fusedHandler       *handlers.FusedHandler
-	notifRouter        *handlers.NotificationRouter
-	graphqlResolver    *graphql.Resolver
+	wsHandler            *handlers.WebSocketHandler
+	rulebookStoreHandler *handlers.RulebookStoreHandler
+	rulebookHandler      *handlers.RulebookHandler
+	profileCodeHandler   *handlers.ProfileCodeHandler
+	jobHandler           *handlers.JobHandler
+	webhookHandler       *handlers.WebhookHandler
+	fusedHandler         *handlers.FusedHandler
+	nangoHandler         *handlers.NangoHandler
+	notifRouter          *handlers.NotificationRouter
+	graphqlResolver      *graphql.Resolver
 }
 
 func (s *services) stopAll(ctx context.Context) error {
@@ -249,7 +251,9 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
 		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults,
 		fused: svcs.fused,
+		nango: svcs.nango,
 	})
+	hdlrs.nangoHandler = handlers.NewNangoHandler(svcs.nango, svcs.thread, browser)
 	if hdlrs.fusedHandler != nil {
 		// Give FusedHandler the browser service so OAuth redirect URIs & webhook URLs match request origin.
 		hdlrs.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, browser, logger)
@@ -404,7 +408,7 @@ type repositories struct {
 	thread            *postgres.ThreadRepository
 	stepState         *postgres.StepStateRepository
 	validation        *postgres.ValidationRepository
-	contract          *postgres.ContractRepository
+	rulebook          *postgres.RulebookRepository
 	refs              *postgres.ThreadRefsRepository
 	activity          *postgres.ActivityRepository
 	actor             *postgres.ActorRepository
@@ -414,9 +418,10 @@ type repositories struct {
 	entityProfileType sharedrepo.EntityProfileTypeRepository
 	metrics           *postgres.MetricsRepository
 	signingKeys       *postgres.SigningKeyRepository
-	job          *postgres.JobRepository
+	job               *postgres.JobRepository
 	webhook           *postgres.WebhookHandlerRepository
 	fused             *postgres.FusedRepository
+	nango             *postgres.NangoRepository
 
 	// live-state repositories (PostgreSQL-direct with local in-memory cache)
 	threadCache     liveThreadRepo
@@ -465,7 +470,7 @@ func initRepositories(
 	r.thread = postgres.NewThreadRepository(inf.db.Pool)
 	r.stepState = postgres.NewStepStateRepository(inf.db.Pool)
 	r.validation = postgres.NewValidationRepository(inf.db.Pool)
-	r.contract = postgres.NewContractRepository(inf.db.Pool)
+	r.rulebook = postgres.NewRulebookRepository(inf.db.Pool)
 	r.refs = postgres.NewThreadRefsRepository(inf.db.Pool)
 	r.activity = postgres.NewActivityRepository(inf.db.Pool, r.signingKeys)
 	r.actor = postgres.NewActorRepository(inf.db.Pool)
@@ -477,6 +482,7 @@ func initRepositories(
 	r.job = postgres.NewJobRepository(inf.db.Pool)
 	r.webhook = postgres.NewWebhookHandlerRepository(inf.db.Pool)
 	r.fused = postgres.NewFusedRepository(inf.db.Pool)
+	r.nango = postgres.NewNangoRepository(inf.db.Pool)
 
 	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
 	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
@@ -543,12 +549,12 @@ func initServices(
 	planSvc := service.NewRegistryPlanService()
 	svcs.plan = planSvc
 
-	// --- contract & rulebooks ---
-	svcs.contract = service.NewContractService(repos.contract, planSvc, logger)
-	codeRulebooksSvc := service.NewCodeRulebookService(repos.contract, repos.ruleSteps, logger)
+	// --- rulebook & rulebooks ---
+	svcs.rulebook = service.NewRulebookService(repos.rulebook, planSvc, logger)
+	codeRulebooksSvc := service.NewCodeRulebookService(repos.rulebook, repos.ruleSteps, logger)
 	codeRulebooksSvc.SetRelationProvider(postgres.NewLiveThreadRelationProvider(inf.db.Pool, repos.ruleSteps))
 	svcs.rulebookAPI = service.NewRulebookAPIService(
-		repos.contract,
+		repos.rulebook,
 		planSvc,
 		codeRulebooksSvc,
 		postgres.NewBacktestRepository(inf.db.Pool),
@@ -563,7 +569,7 @@ func initServices(
 
 	// --- thread ---
 	natsClient := inf.natsPool.GetClient()
-	contractTTL := int(time.Duration(cfg.Cache.ContractTTLMs) * time.Millisecond / time.Second)
+	rulebookTTL := int(time.Duration(cfg.Cache.RulebookTTLMs) * time.Millisecond / time.Second)
 	var err error
 	svcs.thread, err = service.NewThreadServiceBuilder().
 		WithConfig(cfg).
@@ -571,11 +577,11 @@ func initServices(
 		WithLiveNotifier(inf.liveNotifier).
 		WithThreadMirror(inf.threadMirror).
 		WithRuleStepLog(repos.ruleSteps).
-		WithContractRepository(repos.contract).
+		WithRulebookRepository(repos.rulebook).
 		WithCodeRulebooks(codeRulebooksSvc).
 		WithStepEventService(stepEventSvc).
 		WithThreadRepository(repos.threadCache).
-		WithContractTTL(contractTTL).
+		WithRulebookTTL(rulebookTTL).
 		WithNATSClient(natsClient).
 		WithNATSPublisher(repos.natsNotification).
 		WithNATSArchivalPublisher(repos.natsArchival).
@@ -594,7 +600,7 @@ func initServices(
 	svcs.job = service.NewJobService(
 		repos.job,
 		wfLedger,
-		repos.contract,
+		repos.rulebook,
 		planSvc,
 		inf.workerPools.Job,
 		cfg.Jobs,
@@ -618,6 +624,10 @@ func initServices(
 	svcs.fused.SetOnConnectionSaved(svcs.fusedSubscriber.TriggerSync)
 	svcs.webhook.SetOnChanged(svcs.fusedSubscriber.TriggerSync)
 	svcs.job.SetFusedService(svcs.fused)
+	nangoCipher := service.NewFusedCipher(browserKey, []byte(strings.TrimSpace(cfg.Security.SigningMasterKey)), []byte(strings.TrimSpace(cfg.JWT.Secret)), []byte("nango"))
+	svcs.nango = service.NewNangoService(repos.nango, nangoCipher, svcs.webhook, cfg.Server.PublicURL)
+	svcs.webhook.RegisterEventProvider(svcs.nango)
+	svcs.job.SetNangoService(svcs.nango)
 	svcs.thread.SetJobTrigger(svcs.job.HandleTrigger)
 	svcs.thread.SetJobDispatcher(svcs.job)
 	svcs.job.SetOutcomeHandler(svcs.thread.PublishJobOutcome)
@@ -644,7 +654,7 @@ func initHandlers(
 ) (*appHandlers, error) {
 	h := &appHandlers{}
 
-	h.contractHandler = handlers.NewContractHandler(svcs.contract, logger)
+	h.rulebookStoreHandler = handlers.NewRulebookStoreHandler(svcs.rulebook, logger)
 	h.rulebookHandler = handlers.NewRulebookHandler(svcs.rulebookAPI, logger)
 	h.profileCodeHandler = handlers.NewProfileCodeHandler(svcs.profileCode, logger)
 	h.jobHandler = handlers.NewJobHandler(svcs.job, logger)
@@ -672,7 +682,7 @@ func initHandlers(
 
 	h.graphqlResolver = graphql.NewResolver(
 		repos.threadCache, repos.stepStateCache, repos.validationCache, repos.access,
-		svcs.threadAccess, svcs.thread.GetCodeRulebooks(), repos.contract,
+		svcs.threadAccess, svcs.thread.GetCodeRulebooks(), repos.rulebook,
 		repos.refs, repos.stepState, repos.activity, repos.actor,
 		repos.notification, repos.subStep,
 		repos.entityProfile, repos.entityProfileType, repos.metrics,
@@ -754,6 +764,9 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Public v1.
 	v1Public := r.Group("/v1")
 	v1Public.GET("/pricing", pricingHandler(cfg))
+	if nh := hdlrs.nangoHandler; nh != nil {
+		v1Public.POST("/webhooks/nango/:teamSlug", nh.Webhook)
+	}
 	if fh := hdlrs.fusedHandler; fh != nil {
 		v1Public.GET("/connectors/fused/oauth/callback", fh.OAuthCallbackRedirect)
 		v1Public.POST("/webhooks/fused", fh.HandleWebhook)
@@ -769,23 +782,23 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Authenticated v1.
 	v1 := r.Group("/v1")
 	v1.Use(middleware.AuthMiddleware(svcs.auth, middleware.AuthDual))
-	mountContractRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
+	mountRulebookRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)
 	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, repos.metrics, svcs.rbacLoader, logger)
 	v1.PUT("/entity-profiles", middleware.CreditUsageMiddleware(svcs.plan, logger),
-		middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update"),
+		middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update"),
 		handlers.PutProfile(repos.entityProfileType, repos.entityProfile))
 	if ph := hdlrs.profileCodeHandler; ph != nil {
 		profiles := v1.Group("/profiles")
-		profileWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")
+		profileWriteGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")
 		profiles.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), profileWriteGuard, ph.SyncProfile)
 		profiles.POST("/:slug/versions/:version/status", profileWriteGuard, ph.TransitionStatus)
 	}
 	if wh := hdlrs.jobHandler; wh != nil {
 		wf := v1.Group("/jobs")
-		wfReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.read.*")
-		wfWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "contract.update.*")
+		wfReadGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "rulebook.read.*")
+		wfWriteGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "rulebook.update.*")
 		wf.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), wfWriteGuard, wh.SyncJob)
 		wf.POST("/:name/versions/:version/status", wfWriteGuard, wh.TransitionStatus)
 		wf.POST("/test", wfReadGuard, wh.TestJob)
@@ -793,8 +806,8 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	}
 	if wbh := hdlrs.webhookHandler; wbh != nil {
 		whGroup := v1.Group("/webhooks")
-		whReadGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.read", "contract.read.*")
-		whWriteGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "contract.update.*")
+		whReadGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.read", "nango_connector.read", "rulebook.read.*")
+		whWriteGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "nango_connector.update", "rulebook.update.*")
 		whGroup.GET("", whReadGuard, wbh.ListWebhooks)
 		whGroup.GET("/types", whReadGuard, wbh.GetWebhookTypes)
 		whGroup.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), whWriteGuard, wbh.SyncWebhook)
@@ -804,10 +817,18 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		whGroup.POST("/:name/versions/:version/status", whWriteGuard, wbh.TransitionStatus)
 		whGroup.PATCH("/:name", whWriteGuard, wbh.SetEnabled)
 	}
+	if nh := hdlrs.nangoHandler; nh != nil {
+		nc := v1.Group("/connectors/nango")
+		read := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "nango_connector.read")
+		write := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "nango_connector.update")
+		nc.POST("", write, nh.Save)
+		nc.DELETE("", write, nh.Disconnect)
+		nc.POST("/test", read, nh.Test)
+	}
 	if fh := hdlrs.fusedHandler; fh != nil {
-		fusedReadGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.read")
-		fusedWriteGuard := middleware.ContractRBACMiddleware(svcs.rbacLoader, "fused_connector.update")
-		fusedMappingSyncGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "contract.update.*")
+		fusedReadGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "fused_connector.read")
+		fusedWriteGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "fused_connector.update")
+		fusedMappingSyncGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "rulebook.update.*")
 
 		fc := v1.Group("/connectors/fused")
 		fc.GET("", fusedReadGuard, fh.GetStatus)
@@ -854,31 +875,41 @@ func anyPermissionRBACMiddleware(rbacLoader *rbac.Loader, permissions ...string)
 	}
 }
 
-func mountContractRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RBACLoader, plan domain.PlanService, logger *zap.Logger) {
-	ch := hdlrs.contractHandler
+func mountRulebookRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RBACLoader, plan domain.PlanService, logger *zap.Logger) {
+	ch := hdlrs.rulebookStoreHandler
 
-	contracts := rg.Group("/contracts")
-	writeGuard := middleware.ContractRBACMiddleware(rbac, "contract.update.*")
-	deleteGuard := middleware.ContractRBACMiddleware(rbac, "contract.delete.*")
+	rb := rg.Group("/rulebooks")
+	writeGuard := middleware.RulebookRBACMiddleware(rbac, "rulebook.update.*")
+	deleteGuard := middleware.RulebookRBACMiddleware(rbac, "rulebook.delete.*")
 	creditGuard := middleware.CreditUsageMiddleware(plan, logger)
 
 	// Reads are GraphQL (rulebooks, rulebook, rulebookVersions, ...), shared by
 	// the CLI, the dashboard and the agent. Writes stay here.
-	contracts.DELETE("/:id", deleteGuard, ch.DeleteContract)
-	contracts.DELETE("/:id/versions/:version", deleteGuard, ch.DeleteContractVersion)
-	contracts.POST("", creditGuard, middleware.ContractRBACMiddleware(rbac, "contract.create"), ch.CreateContract)
-	contracts.PUT("/:id", creditGuard, writeGuard, ch.UpdateContract)
+	//
+	// The by-ID routes share the /rulebooks/:name wildcard with the code
+	// rulebook routes below (gin allows one wildcard name per segment), so the
+	// segment is exposed to the handlers as "id": it holds the rulebook ID.
+	rb.DELETE("/:name", rulebookIDParam, deleteGuard, ch.DeleteRulebook)
+	rb.DELETE("/:name/versions/:version", rulebookIDParam, deleteGuard, ch.DeleteRulebookVersion)
+	rb.POST("", creditGuard, middleware.RulebookRBACMiddleware(rbac, "rulebook.create"), ch.CreateRulebook)
+	rb.PUT("/:name", rulebookIDParam, creditGuard, writeGuard, ch.UpdateRulebook)
 
 	// Code rulebook writes, shared by the `threadify rule` CLI and the Rulebook
 	// page. Reads, backtests and the rules SDK types are GraphQL queries.
 	if rh := hdlrs.rulebookHandler; rh != nil {
-		rb := rg.Group("/rulebooks")
 		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
 		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
 		rb.PUT("/:name/sharing", writeGuard, rh.UpdateSharing)
 		rb.PUT("/:name/deprecation", writeGuard, rh.SetDeprecation)
 		rb.DELETE("/:name/deprecation", writeGuard, rh.ClearDeprecation)
 	}
+}
+
+// rulebookIDParam exposes the /rulebooks/:name segment as the "id" param that
+// the RBAC guard and the rulebook-by-ID handlers read. It runs first in the chain.
+func rulebookIDParam(c *gin.Context) {
+	c.Params = append(c.Params, gin.Param{Key: "id", Value: c.Param("name")})
+	c.Next()
 }
 
 func pricingHandler(cfg *config.Config) gin.HandlerFunc {

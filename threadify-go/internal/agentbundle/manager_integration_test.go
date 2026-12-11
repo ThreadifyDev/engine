@@ -25,8 +25,8 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 		t.Skip("portable runtime archive not supplied")
 	}
 	const bearer = "Bearer local-agent-integration-user"
-	const contractID = "b0c3aa89-d65e-5241-a3ba-b507c222a9ad"
-	var identities, contractReads, modelCalls atomic.Int32
+	const rulebookID = "b0c3aa89-d65e-5241-a3ba-b507c222a9ad"
+	var identities, rulebookReads, modelCalls atomic.Int32
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != bearer {
@@ -42,12 +42,12 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 				Query     string            `json:"query"`
 				Variables map[string]string `json:"variables"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&query); err != nil || !strings.Contains(query.Query, "rulebook(id: $id") || query.Variables["id"] != contractID {
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil || !strings.Contains(query.Query, "rulebook(id: $id") || query.Variables["id"] != rulebookID {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			contractReads.Add(1)
-			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+contractID+`","name":"Integration contract"},"version":{"source":"Feature: Checkout"}}}}`)
+			rulebookReads.Add(1)
+			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+rulebookID+`","name":"Integration rulebook"},"version":{"source":"Feature: Checkout"}}}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -71,10 +71,10 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 		case 1:
 			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "page-call", "type": "function", "function": map[string]any{"name": "get_page_context", "arguments": "{}"}}}}
 		case 2:
-			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "contract-call", "type": "function", "function": map[string]any{"name": "get_contract", "arguments": `{"id":"` + contractID + `"}`}}}}
+			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "rulebook-call", "type": "function", "function": map[string]any{"name": "get_rulebook", "arguments": `{"id":"` + rulebookID + `"}`}}}}
 		default:
 			finish = "stop"
-			message = map[string]any{"role": "assistant", "content": "The current page shows the Integration contract."}
+			message = map[string]any{"role": "assistant", "content": "The current page shows the Integration rulebook."}
 		}
 		response := map[string]any{"id": "chat-fixture", "object": "chat.completion", "created": 1234567, "model": "threadify-test", "choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}}, "usage": map[string]int{"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}}
 		if input["stream"] == true {
@@ -142,7 +142,7 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 	if session["id"] == nil {
 		t.Fatal("session ID missing")
 	}
-	response = request("/responses", map[string]any{"input": "Read my page and its contract.", "sessionId": session["id"], "stream": true})
+	response = request("/responses", map[string]any{"input": "Read my page and its rulebook.", "sessionId": session["id"], "stream": true})
 	var pending map[string]any
 	var frames []string
 	scanner := bufio.NewScanner(response.Body)
@@ -169,14 +169,14 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 		diagnostics, _ := os.ReadFile(manager.DiagnosticsPath())
 		t.Fatalf("missing frontend tool pause: %v; %s", frames, diagnostics)
 	}
-	response = request("/client-tools/"+pending["id"].(string), map[string]any{"output": map[string]any{"route": "/u/contracts", "contractId": contractID}})
+	response = request("/client-tools/"+pending["id"].(string), map[string]any{"output": map[string]any{"route": "/u/rulebooks", "rulebookId": rulebookID}})
 	var result map[string]any
 	json.NewDecoder(response.Body).Decode(&result)
 	response.Body.Close()
-	if result["status"] != "completed" || !strings.Contains(fmt.Sprint(result["outputText"]), "Integration contract") {
+	if result["status"] != "completed" || !strings.Contains(fmt.Sprint(result["outputText"]), "Integration rulebook") {
 		t.Fatalf("continuation failed: %#v", result)
 	}
-	if identities.Load() < 3 || contractReads.Load() != 1 || modelCalls.Load() != 3 {
-		t.Fatalf("missing authenticated resumption: identity=%d contract=%d model=%d", identities.Load(), contractReads.Load(), modelCalls.Load())
+	if identities.Load() < 3 || rulebookReads.Load() != 1 || modelCalls.Load() != 3 {
+		t.Fatalf("missing authenticated resumption: identity=%d rulebook=%d model=%d", identities.Load(), rulebookReads.Load(), modelCalls.Load())
 	}
 }

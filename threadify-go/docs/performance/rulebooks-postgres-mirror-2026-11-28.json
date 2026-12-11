@@ -223,7 +223,7 @@
         "avg_ms": 1.924
       }
     },
-    "no_contract_c32": {
+    "no_rulebook_c32": {
       "concurrency": 32,
       "workflows": 192,
       "duration_sec": 0.261,

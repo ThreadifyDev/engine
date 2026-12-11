@@ -12,7 +12,7 @@ import (
 
 const (
 	unknownNotificationType = "unknown"
-	globalContractName      = "global"
+	globalRulebookName      = "global"
 )
 
 type Publisher struct {
@@ -24,9 +24,9 @@ func NewPublisher(client *Client) *Publisher {
 }
 
 func (p *Publisher) PublishNotification(ctx context.Context, notification domain.ValidationNotification) error {
-	contract := notification.ContractName
-	if contract == "" {
-		contract = "global"
+	rulebook := notification.RulebookName
+	if rulebook == "" {
+		rulebook = "global"
 	}
 
 	_, notifType, _ := strings.Cut(string(notification.NotificationType), ".")
@@ -39,7 +39,7 @@ func (p *Publisher) PublishNotification(ctx context.Context, notification domain
 		notification.OwnerID,
 		notification.Source,
 		notifType,
-		contract,
+		rulebook,
 		notification.StepName,
 	)
 
@@ -51,7 +51,7 @@ func (p *Publisher) PublishNotification(ctx context.Context, notification domain
 		"stepId":           notification.StepID,
 		"stepName":         notification.StepName,
 		"ownerId":          notification.OwnerID,
-		"contractName":     notification.ContractName,
+		"rulebookName":     notification.RulebookName,
 		"source":           string(notification.Source),
 		"notificationType": string(notification.NotificationType),
 		"stepStatus":       notification.StepStatus,

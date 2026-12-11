@@ -46,7 +46,7 @@ func setupProfileCodeTestRouter(t *testing.T, roles []string) *gin.Engine {
 		c.Next()
 	})
 
-	writeGuard := middleware.ContractRBACMiddleware(loader, "entity_profile_type.update")
+	writeGuard := middleware.RulebookRBACMiddleware(loader, "entity_profile_type.update")
 	r.POST("/v1/profiles/sync", writeGuard, h.SyncProfile)
 	r.POST("/v1/profiles/:slug/versions/:version/status", writeGuard, h.TransitionStatus)
 	r.POST("/graphql", func(c *gin.Context) {

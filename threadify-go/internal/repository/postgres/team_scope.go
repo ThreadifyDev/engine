@@ -210,9 +210,9 @@ func (s TeamScope) ThreadClauses(alias string, argIdx int) (string, []any, bool)
 	return strings.Join(parts, " AND "), args, true
 }
 
-// ContractClause returns a SQL predicate for contracts aliased as `alias` (e.g. "c")
+// RulebookClause returns a SQL predicate for rulebooks aliased as `alias` (e.g. "c")
 // using placeholder `$argIdx`, along with the arg to bind.
-func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) {
+func (s TeamScope) RulebookClause(alias string, argIdx int) (string, any, bool) {
 	if s.All {
 		return "", nil, false
 	}
@@ -222,12 +222,12 @@ func (s TeamScope) ContractClause(alias string, argIdx int) (string, any, bool) 
 	return fmt.Sprintf("%s.team_id = ANY($%d)", alias, argIdx), s.TeamIDs, true
 }
 
-// RulebookReadClause returns a SQL predicate for rulebook reads on contracts aliased
+// RulebookReadClause returns a SQL predicate for rulebook reads on rulebooks aliased
 // as `alias` (e.g. "c") using placeholder `$argIdx`, along with the arg to bind.
 // Matches rulebooks owned by the scope's teams, shared engine-wide, or explicitly
-// shared with one of the scope's teams via contract_shares. An empty restricted scope
+// shared with one of the scope's teams via rulebook_shares. An empty restricted scope
 // fails closed and matches nothing.
-// ContractClause must remain unchanged for jobs and entity profile types.
+// RulebookClause must remain unchanged for jobs and entity profile types.
 func (s TeamScope) RulebookReadClause(alias string, argIdx int) (string, any, bool) {
 	if s.All {
 		return "", nil, false
@@ -238,20 +238,20 @@ func (s TeamScope) RulebookReadClause(alias string, argIdx int) (string, any, bo
 	}
 	if alias == "" {
 		return fmt.Sprintf(
-			"(cardinality($%d::text[]) > 0 AND (team_id = ANY($%d) OR sharing = 'engine' OR (sharing = 'teams' AND EXISTS (SELECT 1 FROM contract_shares _cs WHERE _cs.contract_id = id AND _cs.team_id = ANY($%d)))))",
+			"(cardinality($%d::text[]) > 0 AND (team_id = ANY($%d) OR sharing = 'engine' OR (sharing = 'teams' AND EXISTS (SELECT 1 FROM rulebook_shares _cs WHERE _cs.rulebook_id = id AND _cs.team_id = ANY($%d)))))",
 			argIdx, argIdx, argIdx,
 		), teamIDs, true
 	}
 	return fmt.Sprintf(
-		"(cardinality($%d::text[]) > 0 AND (%s.team_id = ANY($%d) OR %s.sharing = 'engine' OR (%s.sharing = 'teams' AND EXISTS (SELECT 1 FROM contract_shares _cs WHERE _cs.contract_id = %s.id AND _cs.team_id = ANY($%d)))))",
+		"(cardinality($%d::text[]) > 0 AND (%s.team_id = ANY($%d) OR %s.sharing = 'engine' OR (%s.sharing = 'teams' AND EXISTS (SELECT 1 FROM rulebook_shares _cs WHERE _cs.rulebook_id = %s.id AND _cs.team_id = ANY($%d)))))",
 		argIdx, alias, argIdx, alias, alias, alias, argIdx,
 	), teamIDs, true
 }
 
-// AllowsRulebookRead reports whether contract c is readable under this TeamScope:
+// AllowsRulebookRead reports whether rulebook c is readable under this TeamScope:
 // admin/unrestricted, owned by one of the scope's teams, shared engine-wide, or
 // explicitly shared with one of the scope's teams.
-func (s TeamScope) AllowsRulebookRead(c *domain.Contract) bool {
+func (s TeamScope) AllowsRulebookRead(c *domain.StoredRulebook) bool {
 	if c == nil {
 		return false
 	}

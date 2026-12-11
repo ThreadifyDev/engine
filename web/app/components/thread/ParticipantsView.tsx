@@ -31,11 +31,12 @@ export function ParticipantsView({
   });
 
   // Fetch resolved actor names - MUST be called before any conditional returns
-  const { data: resolvedActors, isLoading: isLoadingActors } = useQuery({
+  const { data: resolvedActors, isLoading: isLoadingActors, isError: actorLookupFailed } = useQuery({
     queryKey: ['resolveActors', Array.from(actorIds)],
     queryFn: () => graphqlClient.resolveActors(Array.from(actorIds)),
     enabled: actorIds.size > 0,
   });
+  const actorsById = new Map(resolvedActors?.map(actor => [actor.id, actor]));
 
   return (
     <div className="space-y-6">
@@ -77,7 +78,7 @@ export function ParticipantsView({
         )}
       </div>
 
-      {/* Actors/Service Accounts */}
+      {/* Actors */}
       <div>
         <h5 className="font-semibold text-gray-900 mb-3 flex items-center gap-2 text-sm">
           <Users className="w-4 h-4" />
@@ -85,27 +86,37 @@ export function ParticipantsView({
         </h5>
         {isLoadingActors ? (
           <p className="text-sm text-gray-500">Loading actor information...</p>
-        ) : actorIds.size > 0 && resolvedActors ? (
+        ) : actorIds.size > 0 ? (
           <div className="space-y-2">
-            {resolvedActors.map(actor => (
-              <div key={actor.id} className="bg-gray-50 border-2 border-ink rounded-md p-3">
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="font-medium text-sm text-gray-900">{actor.name}</div>
-                    {actor.companyName && (
-                      <div className="text-xs text-gray-500 mt-1">{actor.companyName}</div>
+            {Array.from(actorIds).map(id => {
+              const actor = actorsById.get(id);
+              return (
+                <div key={id} className="bg-gray-50 border-2 border-ink rounded-md p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-sm text-gray-900 break-all">{actor?.name || id}</div>
+                      {!actor && (
+                        <div className="text-xs text-gray-500 mt-1">
+                          {actorLookupFailed ? 'Actor details could not be loaded' : 'Recorded actor ID'}
+                        </div>
+                      )}
+                      {actor?.companyName && (
+                        <div className="text-xs text-gray-500 mt-1">{actor.companyName}</div>
+                      )}
+                    </div>
+                    {actor && (
+                      <span className={`shrink-0 text-xs px-2 py-1 rounded-full ${
+                        actor.type === 'user'
+                          ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink'
+                          : 'bg-purple-200 text-ink ring-2 ring-inset ring-ink'
+                      }`}>
+                        {actor.type === 'user' ? 'User' : actor.type === 'connector' ? 'Connector' : 'Service Account'}
+                      </span>
                     )}
                   </div>
-                  <span className={`text-xs px-2 py-1 rounded-full ${
-                    actor.type === 'user' 
-                      ? 'bg-blue-200 text-ink ring-2 ring-inset ring-ink' 
-                      : 'bg-purple-200 text-ink ring-2 ring-inset ring-ink'
-                  }`}>
-                    {actor.type === 'user' ? 'User' : 'Service Account'}
-                  </span>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="text-sm text-gray-500">No actor information available</p>

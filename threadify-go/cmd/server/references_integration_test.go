@@ -16,8 +16,8 @@ import (
 // verifies that persisted references still reject mismatches afterward.
 func prepareCrossStepSmoke(t *testing.T, baseURL, apiKey string, pool *pgxpool.Pool, request func(string, string, string, int) map[string]any) func() {
 	t.Helper()
-	contractName := fmt.Sprintf("reference_smoke_%d", time.Now().UnixNano())
-	source := `Feature: ` + contractName + `
+	rulebookName := fmt.Sprintf("reference_smoke_%d", time.Now().UnixNano())
+	source := `Feature: ` + rulebookName + `
 Version: 1
 Description: Verify delivery against the latest successful shipment.
 Rule: Record a shipment
@@ -31,7 +31,7 @@ Rule: Confirm delivery
  And content "tracking_number" must equal order_shipped.tracking_number
  And this step is terminal
 `
-	request("POST", "/v1/contracts", source, 200)
+	request("POST", "/v1/rulebooks", source, 200)
 	connect := func() *websocket.Conn {
 		t.Helper()
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(baseURL, "http")+"/threads", nil)
@@ -44,7 +44,7 @@ Rule: Confirm delivery
 	ws := connect()
 	defer ws.Close()
 	start := func() string {
-		return referenceSmokeSend(t, ws, "startThread", map[string]any{"contractName": contractName + ":1", "role": "carrier"}, "success")["threadId"].(string)
+		return referenceSmokeSend(t, ws, "startThread", map[string]any{"rulebookName": rulebookName + ":1", "role": "carrier"}, "success")["threadId"].(string)
 	}
 	a, b, c := start(), start(), start()
 	record := func(thread, key, status string, content map[string]string) {

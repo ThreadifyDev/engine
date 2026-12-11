@@ -46,7 +46,7 @@ Monitors overall thread execution time.
 ```go
 TimeoutEvent{
     Type:       TimeoutTypeMaxDuration,
-    DeadlineAt: thread.startedAt + contract.validation.max_duration,
+    DeadlineAt: thread.startedAt + rulebook.validation.max_duration,
 }
 ```
 

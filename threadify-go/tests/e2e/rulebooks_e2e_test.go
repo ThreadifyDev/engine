@@ -217,7 +217,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	connReply := wsSend(map[string]any{"action": "connect", "apiKey": apiKey, "serviceName": "e2e-svc", "subscribedEvents": []string{}})
 	require.Equal(t, "success", connReply["status"], "%v", connReply)
 
-	draftStart := wsSend(map[string]any{"action": "startThread", "label": "draft-check", "contractName": "payments", "role": "owner"})
+	draftStart := wsSend(map[string]any{"action": "startThread", "label": "draft-check", "rulebookName": "payments", "role": "owner"})
 	require.NotEqual(t, "success", draftStart["status"], "unpublished draft must not start live threads: %v", draftStart)
 	require.Contains(t, fmt.Sprint(draftStart["message"]), "no live published version")
 
@@ -252,7 +252,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	// 6. Run live WebSocket threads under `refunds` (which composes `payments`):
 	// Thread 1: waitFor ship_order DENIED by imported `payments` -> take_payment(150) -> waitFor ship_order ALLOWED -> issue_refund(100) -> complete (missing receipt).
 	t1Reply := wsSend(map[string]any{
-		"action": "startThread", "label": "order-1", "contractName": "refunds", "role": "owner",
+		"action": "startThread", "label": "order-1", "rulebookName": "refunds", "role": "owner",
 		"refs": map[string]string{"tier": "enterprise", "order_id": "ORD-1"},
 		"tags": []string{"checkout"},
 	})
@@ -289,7 +289,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 
 	// Thread 2: take_payment(50) -> issue_refund(80) -> send_receipt -> complete.
 	t2Reply := wsSend(map[string]any{
-		"action": "startThread", "label": "order-2", "contractName": "refunds", "role": "owner",
+		"action": "startThread", "label": "order-2", "rulebookName": "refunds", "role": "owner",
 		"refs": map[string]string{"tier": "enterprise", "order_id": "ORD-2"},
 		"tags": []string{"checkout"},
 	})
@@ -344,7 +344,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	// 9. `threadify rule test refunds.rulebook.ts` against real archived Postgres threads
 	// automatically picks up the local unsynced `payments.rulebook.ts` override and trips `--fail-on`.
 	out, _, err = runCLI(workDir, "", "rule", "test", refundsPath,
-		"--contract", "refunds",
+		"--rulebook", "refunds",
 		"--ref", "tier=enterprise",
 		"--step", "take_payment",
 		"--tag", "checkout",

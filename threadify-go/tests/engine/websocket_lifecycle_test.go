@@ -13,7 +13,7 @@ import (
 func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -39,7 +39,7 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -135,7 +135,7 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -160,7 +160,7 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -222,7 +222,7 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -247,7 +247,7 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -309,7 +309,7 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -334,7 +334,7 @@ func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -392,7 +392,7 @@ func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -417,7 +417,7 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -515,7 +515,7 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContractWithValidation(t, user.Token,
+	rulebookName := wsSetupRulebookWithValidation(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -545,7 +545,7 @@ func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)

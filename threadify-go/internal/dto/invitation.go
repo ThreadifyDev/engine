@@ -42,7 +42,7 @@ type JoinThreadResponse struct {
 	Status      string `json:"status"`
 	Code        string `json:"code,omitempty"`
 	ThreadID    string `json:"threadId"`
-	ContractID  string `json:"contractId"`
+	RulebookID  string `json:"rulebookId"`
 	Role        string `json:"role"`
 	AccessLevel string `json:"accessLevel"`
 	Message     string `json:"message"`

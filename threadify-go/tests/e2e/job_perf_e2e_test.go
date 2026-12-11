@@ -284,8 +284,8 @@ export default rulebook("baseline_orders", [
 	runCLI("rule", "sync", "threadify/rulebooks", "--publish", "--yes")
 	runCLI("job", "sync", "threadify/jobs", "--publish", "--yes")
 
-	graphASCII := runCLI("job", "graph", "--contract", "order_fulfillment")
-	t.Logf("\n=== Sample Service Topology (`threadify job graph --contract order_fulfillment`) ===\n%s", graphASCII)
+	graphASCII := runCLI("job", "graph", "--rulebook", "order_fulfillment")
+	t.Logf("\n=== Sample Service Topology (`threadify job graph --rulebook order_fulfillment`) ===\n%s", graphASCII)
 	require.Contains(t, graphASCII, "fulfill_paid_order")
 	require.Contains(t, graphASCII, "hold_seller_payouts")
 	require.Contains(t, graphASCII, "inventory_reserved")
@@ -347,7 +347,7 @@ export default rulebook("baseline_orders", [
 					started, _, sErr := wsRoundTrip(conn, map[string]any{
 						"action":       "startThread",
 						"label":        fmt.Sprintf("base-%d", idx),
-						"contractName": "baseline_orders",
+						"rulebookName": "baseline_orders",
 						"role":         "owner",
 						"refs":         map[string]string{"order_id": fmt.Sprintf("base_ord_%d", idx)},
 					})
@@ -382,7 +382,7 @@ export default rulebook("baseline_orders", [
 	// Wait for baseline queue to settle cleanly before Stage B.
 	require.Eventually(t, func() bool {
 		var doneCount int
-		_ = pool.QueryRow(ctx, `SELECT count(*) FROM threads WHERE contract_name='baseline_orders' AND status='completed'`).Scan(&doneCount)
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM threads WHERE rulebook_name='baseline_orders' AND status='completed'`).Scan(&doneCount)
 		return doneCount == baselineThreads
 	}, 20*time.Second, 100*time.Millisecond)
 
@@ -421,7 +421,7 @@ export default rulebook("baseline_orders", [
 					started, _, sErr := wsRoundTrip(conn, map[string]any{
 						"action":       "startThread",
 						"label":        fmt.Sprintf("order-%04d", idx),
-						"contractName": "order_fulfillment",
+						"rulebookName": "order_fulfillment",
 						"role":         "owner",
 						"refs":         refs,
 					})
@@ -468,13 +468,13 @@ export default rulebook("baseline_orders", [
 		var completedThreads int
 		_ = pool.QueryRow(ctx, `
 			SELECT count(*) FROM threads
-			WHERE contract_name='order_fulfillment' AND status IN ('completed', 'closed')
+			WHERE rulebook_name='order_fulfillment' AND status IN ('completed', 'closed')
 		`).Scan(&completedThreads)
 		return completedThreads == totalJobThreads
 	}) {
 		var activeTh, compTh, closedTh, qRuns, runRuns, compRuns, failRuns int
 		var sampleErr string
-		_ = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='active'), count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='closed') FROM threads WHERE contract_name='order_fulfillment'`).Scan(&activeTh, &compTh, &closedTh)
+		_ = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='active'), count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='closed') FROM threads WHERE rulebook_name='order_fulfillment'`).Scan(&activeTh, &compTh, &closedTh)
 		_ = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='queued'), count(*) FILTER (WHERE status='running'), count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='failed') FROM job_runs`).Scan(&qRuns, &runRuns, &compRuns, &failRuns)
 		_ = pool.QueryRow(ctx, `SELECT COALESCE(error, '') FROM job_runs WHERE status='failed' LIMIT 1`).Scan(&sampleErr)
 		t.Fatalf("threads did not settle: threads(active=%d completed=%d closed=%d) runs(queued=%d running=%d completed=%d failed=%d sampleErr=%q) partner(rsv=%d shp=%d hold=%d alert=%d)",
@@ -498,7 +498,7 @@ export default rulebook("baseline_orders", [
 
 	// Measure per-thread E2E completion time (submitAt[i] -> threads.closed_at / completed_at).
 	e2eLat := make([]time.Duration, 0, totalJobThreads)
-	rows, err := pool.Query(ctx, `SELECT id, COALESCE(closed_at, completed_at) FROM threads WHERE contract_name='order_fulfillment'`)
+	rows, err := pool.Query(ctx, `SELECT id, COALESCE(closed_at, completed_at) FROM threads WHERE rulebook_name='order_fulfillment'`)
 	require.NoError(t, err)
 	closedMap := make(map[string]time.Time, totalJobThreads)
 	for rows.Next() {

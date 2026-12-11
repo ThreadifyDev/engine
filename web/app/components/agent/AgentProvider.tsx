@@ -7,7 +7,7 @@ import { agentInput, connectedPageContext } from './agent-input';
 import { AgentStateContext } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
-import { executeFrontendTool, type ContractDraft } from './client-tools';
+import { executeFrontendTool, type RulebookDraft } from './client-tools';
 import { updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
 import { agentError } from './agent-error';
@@ -30,8 +30,8 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const [composer, setComposer] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
-  const [contractDraft, setContractDraft] = useState<ContractDraft>({ source: '', revision: 0, open: false });
-  const draftRef = useRef(contractDraft);
+  const [rulebookDraft, setRulebookDraft] = useState<RulebookDraft>({ source: '', revision: 0, open: false });
+  const draftRef = useRef(rulebookDraft);
   const sessionRef = useRef<string | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -43,14 +43,14 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const writeDraft = useCallback((source: string, open = draftRef.current.open) => {
     const next = { source, revision: draftRef.current.revision + 1, open };
     draftRef.current = next;
-    setContractDraft(next);
+    setRulebookDraft(next);
     return next;
   }, []);
-  const editContractDraft = (source: string) => { writeDraft(source); };
-  const setContractEditorOpen = (open: boolean) => {
+  const editRulebookDraft = (source: string) => { writeDraft(source); };
+  const setRulebookEditorOpen = (open: boolean) => {
     const next = { ...draftRef.current, open };
     draftRef.current = next;
-    setContractDraft(next);
+    setRulebookDraft(next);
   };
   const stop = useCallback(() => {
     runRef.current?.abort();
@@ -204,7 +204,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const newConversation = () => { stop(); setMessages([]); setComposer(''); setError(''); };
 
   return (
-    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, contractDraft, editContractDraft, setContractEditorOpen }}>
+    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

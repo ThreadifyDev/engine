@@ -182,9 +182,9 @@ func TestThreadDeleteAndEnd(t *testing.T) {
 		}
 	}
 
-	// Publish a contract with a $thread.cancelled rule that always violates when normal EndThread cancels.
-	contractName := "del_rb_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	contractJS := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+	// Publish a rulebook with a $thread.cancelled rule that always violates when normal EndThread cancels.
+	rulebookName := "del_rb_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	rulebookJS := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook(%q, [
   buildRule("flag cancel", {
     on: "$thread.cancelled",
@@ -194,8 +194,8 @@ module.exports = rulebook(%q, [
     },
   }),
 ]);
-`, contractName)
-	req, err := http.NewRequest("POST", base+"/v1/contracts", strings.NewReader(contractJS))
+`, rulebookName)
+	req, err := http.NewRequest("POST", base+"/v1/rulebooks", strings.NewReader(rulebookJS))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "text/plain")
 	req.Header.Set("X-API-Key", adminKey)
@@ -205,7 +205,7 @@ module.exports = rulebook(%q, [
 	cResp.Body.Close()
 	require.NoError(t, err)
 	require.Equal(t, 200, cResp.StatusCode, string(cBody))
-	pollCount(t, `SELECT count(*) FROM contracts c JOIN contract_versions cv ON cv.contract_id = c.id WHERE c.company_id=$1 AND c.name=$2`, 1, companyID, contractName)
+	pollCount(t, `SELECT count(*) FROM rulebooks c JOIN rulebook_versions cv ON cv.rulebook_id = c.id WHERE c.company_id=$1 AND c.name=$2`, 1, companyID, rulebookName)
 
 	// Create entity profile type + exclusive and shared entity profiles.
 	code, ptDoc, ptRaw := doJSON(t, "POST", "/v1/profiles/sync", adminKey, map[string]any{
@@ -231,7 +231,7 @@ module.exports = rulebook(%q, [
 		reply := sendWS(t, ws, map[string]any{
 			"action":       "startThread",
 			"label":        label,
-			"contractName": contractName,
+			"rulebookName": rulebookName,
 			"role":         "owner",
 			"tags":         tags,
 			"refs":         refs,
@@ -289,7 +289,7 @@ module.exports = rulebook(%q, [
 		// thread_cleaner can dry-run finished threads, but not includeRunning or end.
 		code, preview, raw := doJSON(t, "POST", "/v1/threads/delete", cleanerKey, map[string]any{
 			"filter": map[string]any{
-				"contractName": contractName,
+				"rulebookName": rulebookName,
 				"tags":         []string{"purge", "batch-a"},
 			},
 			"dryRun": true,
@@ -320,13 +320,13 @@ module.exports = rulebook(%q, [
 	// 2. GraphQL threads filter matches refKey / refValue / refs just like bulk delete.
 	t.Run("graphql_filter_parity", func(t *testing.T) {
 		data := gql(t, adminKey, `
-			query($contract: String, $tags: [String!], $refs: Map, $refKey: String, $refValue: String) {
-				threads(contractName: $contract, tags: $tags, refs: $refs, refKey: $refKey, refValue: $refValue) {
+			query($rulebook: String, $tags: [String!], $refs: Map, $refKey: String, $refValue: String) {
+				threads(rulebookName: $rulebook, tags: $tags, refs: $refs, refKey: $refKey, refValue: $refValue) {
 					totalCount
 					threads { id }
 				}
 			}`, map[string]any{
-			"contract": contractName,
+			"rulebook": rulebookName,
 			"tags":     []string{"purge"},
 			"refs":     map[string]string{"env": "staging"},
 			"refKey":   "customer_id",
@@ -343,7 +343,7 @@ module.exports = rulebook(%q, [
 	t.Run("filter_delete_and_full_cleanup", func(t *testing.T) {
 		code, res, raw := doJSON(t, "POST", "/v1/threads/delete", cleanerKey, map[string]any{
 			"filter": map[string]any{
-				"contractName": contractName,
+				"rulebookName": rulebookName,
 				"tags":         []string{"purge"},
 				"refs":         map[string]string{"env": "staging"},
 			},
@@ -520,7 +520,7 @@ module.exports = rulebook(%q, [
 	t.Run("threadkey_reusable_after_hard_delete", func(t *testing.T) {
 		key := "reusable-order-" + uuid.NewString()
 		first := sendWS(t, ws, map[string]any{
-			"action": "thread", "threadKey": key, "label": "First Keyed", "contractName": contractName, "role": "owner",
+			"action": "thread", "threadKey": key, "label": "First Keyed", "rulebookName": rulebookName, "role": "owner",
 		})
 		require.Equal(t, "success", first["status"], "%v", first)
 		threadID := first["threadId"].(string)
@@ -537,7 +537,7 @@ module.exports = rulebook(%q, [
 
 		// Reuse the same threadKey! Must clear tombstone and persist steps cleanly.
 		reused := sendWS(t, ws, map[string]any{
-			"action": "thread", "threadKey": key, "label": "Reused Keyed", "contractName": contractName, "role": "owner",
+			"action": "thread", "threadKey": key, "label": "Reused Keyed", "rulebookName": rulebookName, "role": "owner",
 		})
 		require.Equal(t, "success", reused["status"], "%v", reused)
 		require.Equal(t, threadID, reused["threadId"])

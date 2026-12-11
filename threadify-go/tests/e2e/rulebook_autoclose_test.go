@@ -130,7 +130,7 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 
 	publishRulebook := func(t *testing.T, name, js string) {
 		t.Helper()
-		req, err := http.NewRequest("POST", base+"/v1/contracts", strings.NewReader(js))
+		req, err := http.NewRequest("POST", base+"/v1/rulebooks", strings.NewReader(js))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "text/plain")
 		req.Header.Set("X-API-Key", apiKey)
@@ -141,7 +141,7 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		require.Eventually(t, func() bool {
 			var n int
-			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM contracts c JOIN contract_versions cv ON cv.contract_id = c.id WHERE c.company_id=$1 AND c.name=$2`, companyID, name).Scan(&n))
+			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM rulebooks c JOIN rulebook_versions cv ON cv.rulebook_id = c.id WHERE c.company_id=$1 AND c.name=$2`, companyID, name).Scan(&n))
 			return n == 1
 		}, 10*time.Second, 100*time.Millisecond)
 	}
@@ -222,7 +222,7 @@ module.exports = rulebook(%q, [
 
 	// 1. Thread auto-closed by rulebook maxDuration ("1500ms").
 	t.Run("maxDuration_auto_closes_and_seals_thread", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "maxdur-test", "contractName": rbName, "role": "owner"})
+		started := sendWS(t, map[string]any{"action": "startThread", "label": "maxdur-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 
@@ -245,7 +245,7 @@ module.exports = rulebook(%q, [
 
 	// 2. Thread closed immediately by step rule calling ctx.closeThread(...).
 	t.Run("step_rule_closeThread_closes_and_rejects_late_writes", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "step-close-test", "contractName": rbName, "role": "owner"})
+		started := sendWS(t, map[string]any{"action": "startThread", "label": "step-close-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 
@@ -282,7 +282,7 @@ module.exports = rulebook(%q, [
 
 	// 3. Thread closed by `after` timer rule calling ctx.closeThread(...).
 	t.Run("after_rule_closeThread_closes_and_seals_thread", func(t *testing.T) {
-		started := sendWS(t, map[string]any{"action": "startThread", "label": "after-close-test", "contractName": rbName, "role": "owner"})
+		started := sendWS(t, map[string]any{"action": "startThread", "label": "after-close-test", "rulebookName": rbName, "role": "owner"})
 		require.Equal(t, "success", started["status"], "%v", started)
 		tid := started["threadId"].(string)
 

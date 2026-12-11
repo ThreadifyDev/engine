@@ -26,7 +26,7 @@ try:
         idempotency_key=f"order:{order.id}:received",
         thread=RecordThreadOptions(
             label=f"Order {order.id}",
-            contract="order_processing",
+            rulebook="order_processing",
             refs={"order_id": order.id, "customer_id": order.customer_id},
         ),
     )
@@ -60,7 +60,7 @@ finally:
   `inv = await thread.invite_party(InviteOptions(role="partner", access_level="participant", expires_in="1h"))`
   → `await conn.join(token=inv.token)`. Direct `await conn.join(thread_id=..., role=...)`
   fails with `code="invite_required"` across teams.
-- Call `await thread.complete()` on contract-free multi-step threads; contracted
+- Call `await thread.complete()` on rulebook-free multi-step threads; rulebook-bound
   threads finish when their terminal step passes.
 - OpenTelemetry is handled by the standalone `threadify-otel` binary
   (`threadify otel install`), not an in-SDK exporter. Set standard span

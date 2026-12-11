@@ -44,7 +44,7 @@ class ThreadInstance {
   // Returns: 'active' | 'completed' | 'failed'
   
   getMetadata()
-  // Returns: { contractName, version, createdAt, updatedAt, ... }
+  // Returns: { rulebookName, version, createdAt, updatedAt, ... }
   // NOTE: Does NOT include access/permissions data
   
   // ==================
@@ -63,7 +63,7 @@ class ThreadInstance {
   // Permission-filtered based on caller's access scope
   
   async getAvailableSteps()
-  // Returns: ContractStep[] (all steps defined in contract graph)
+  // Returns: RulebookStep[] (all steps defined in rulebook graph)
   // Shows what steps are possible in this workflow
   
   // ==================
@@ -102,7 +102,7 @@ class ThreadInstance {
 ```javascript
 interface Step {
   stepId: string          // Unique step UUID
-  stepName: string        // Step name from contract
+  stepName: string        // Step name from rulebook
   idempKey: string        // Idempotency key
   status: string          // 'success' | 'failed' | 'error'
   context: object         // Business context (permission-filtered)
@@ -114,10 +114,10 @@ interface Step {
 }
 ```
 
-### ContractStep Object
+### RulebookStep Object
 
 ```javascript
-interface ContractStep {
+interface RulebookStep {
   stepName: string
   isEntryPoint: boolean
   isTerminal: boolean
@@ -259,7 +259,7 @@ allSteps.forEach(step => {
 });
 ```
 
-### Example 5: Get Available Steps from Contract
+### Example 5: Get Available Steps from Rulebook
 
 ```javascript
 const availableSteps = await thread.getAvailableSteps();
@@ -320,7 +320,7 @@ if (step && step.retryCount > 0) {
 GET  /api/threads/{threadId}
 ```
 - Returns thread metadata (no access/permissions data)
-- Response: `{ success: true, thread: { threadId, contractName, status, ... } }`
+- Response: `{ success: true, thread: { threadId, rulebookName, status, ... } }`
 
 ---
 
@@ -349,8 +349,8 @@ GET  /api/threads/{threadId}/steps/{stepIdentifier}/history?start=0&end=10
 ```
 GET  /api/threads/{threadId}/available-steps
 ```
-- Returns contract graph steps
-- Response: `{ success: true, steps: ContractStep[] }`
+- Returns rulebook graph steps
+- Response: `{ success: true, steps: RulebookStep[] }`
 
 ---
 
@@ -476,7 +476,7 @@ getThread does not return access control data:
 { access: [...], permissions: [...] }
 
 // ✅ Only metadata
-{ threadId, contractName, status, createdAt, ... }
+{ threadId, rulebookName, status, createdAt, ... }
 ```
 
 ---
@@ -527,7 +527,7 @@ getThread does not return access control data:
 - [Notification System](./NATS_MESSAGING.md)
 - [Two-Phase ACK Architecture](./TWO_PHASE_ACK.md) (to be created)
 - [Permission System](./PERMISSIONS.md) (to be created)
-- [Contract Validation](./VALIDATION.md)
+- [Rulebook Validation](./VALIDATION.md)
 
 ---
 

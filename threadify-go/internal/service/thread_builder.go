@@ -29,11 +29,11 @@ type ThreadServiceBuilder struct {
 	liveNotifier          *postgres.LiveNotifier
 	threadMirror          *postgres.ThreadMirrorStore
 	ruleStepLog           ruleStepLog
-	contractRepo          *postgres.ContractRepository
+	rulebookRepo          *postgres.RulebookRepository
 	codeRulebooks         *CodeRulebookService
 	stepEventService      *StepEventService
 	threadRepo            domain.ThreadRepository
-	contractTTLSeconds    int
+	rulebookTTLSeconds    int
 	natsClient            *natsrepo.Client
 	natsPublisher         domain.NotificationPublisher
 	natsArchivalPublisher *natsrepo.ArchivalPublisher
@@ -84,8 +84,8 @@ func (b *ThreadServiceBuilder) WithThreadRepository(threadRepo domain.ThreadRepo
 	return b
 }
 
-func (b *ThreadServiceBuilder) WithContractTTL(ttl int) *ThreadServiceBuilder {
-	b.contractTTLSeconds = ttl
+func (b *ThreadServiceBuilder) WithRulebookTTL(ttl int) *ThreadServiceBuilder {
+	b.rulebookTTLSeconds = ttl
 	return b
 }
 
@@ -129,8 +129,8 @@ func (b *ThreadServiceBuilder) WithLogger(logger *zap.Logger) *ThreadServiceBuil
 	return b
 }
 
-func (b *ThreadServiceBuilder) WithContractRepository(repo *postgres.ContractRepository) *ThreadServiceBuilder {
-	b.contractRepo = repo
+func (b *ThreadServiceBuilder) WithRulebookRepository(repo *postgres.RulebookRepository) *ThreadServiceBuilder {
+	b.rulebookRepo = repo
 	return b
 }
 
@@ -147,9 +147,9 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 
 	// --- Repositories ---
 
-	contractRepo := b.contractRepo
-	if contractRepo == nil {
-		contractRepo = postgres.NewContractRepository(b.db.Pool)
+	rulebookRepo := b.rulebookRepo
+	if rulebookRepo == nil {
+		rulebookRepo = postgres.NewRulebookRepository(b.db.Pool)
 	}
 	postgresAccessRepo := postgres.NewAccessRepository(b.db.Pool)
 	activityRepo := natsrepo.NewActivityRepository(b.natsArchivalPublisher, b.logger)
@@ -223,7 +223,7 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	notificationService.waitRepo = waitRepo
 	codeRulebooks := b.codeRulebooks
 	if codeRulebooks == nil {
-		codeRulebooks = NewCodeRulebookService(contractRepo, ruleSteps, b.logger)
+		codeRulebooks = NewCodeRulebookService(rulebookRepo, ruleSteps, b.logger)
 		if b.db != nil && b.db.Pool != nil {
 			codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
 		}

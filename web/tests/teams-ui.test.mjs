@@ -222,11 +222,11 @@ test('parseThreadSearchQuery parses team: syntax alone and combined with other p
     team: 'Customer Support',
     reference: 'order-123',
   });
-  assert.deepEqual(parseThreadSearchQuery('team:payments ref:customer@example.com tag:vip contract:checkout'), {
+  assert.deepEqual(parseThreadSearchQuery('team:payments ref:customer@example.com tag:vip rulebook:checkout'), {
     team: 'payments',
     reference: 'customer@example.com',
     tag: 'vip',
-    contract: 'checkout',
+    rulebook: 'checkout',
   });
   assert.deepEqual(parseThreadSearchQuery('customer@example.com team:payments'), {
     reference: 'customer@example.com',

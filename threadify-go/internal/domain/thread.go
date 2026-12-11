@@ -142,12 +142,12 @@ const (
 	StepStatusSkipped    StepStatus = "skipped"
 )
 
-// Thread represents a contract execution instance
+// Thread represents a rulebook execution instance
 type Thread struct {
 	ID                    string
-	ContractID            *string
-	ContractVersion       *int
-	ContractName          string            // New field for contract name
+	RulebookID            *string
+	RulebookVersion       *int
+	RulebookName          string            // New field for rulebook name
 	Refs                  map[string]string // New field for external references
 	OwnerID               string
 	CompanyID             string // Company ID for multi-tenancy
@@ -191,13 +191,13 @@ type StepState struct {
 }
 
 // NewThread creates a new thread instance
-// contractID and contractVersion can be empty/0 for threads without contracts
-func NewThread(id, contractID string, contractVersion int, ownerID string) *Thread {
-	return NewThreadWithCompany(id, contractID, contractVersion, ownerID, "")
+// rulebookID and rulebookVersion can be empty/0 for threads without rulebooks
+func NewThread(id, rulebookID string, rulebookVersion int, ownerID string) *Thread {
+	return NewThreadWithCompany(id, rulebookID, rulebookVersion, ownerID, "")
 }
 
 // NewThreadWithCompany creates a new thread instance with company information
-func NewThreadWithCompany(id, contractID string, contractVersion int, ownerID, companyID string) *Thread {
+func NewThreadWithCompany(id, rulebookID string, rulebookVersion int, ownerID, companyID string) *Thread {
 	thread := &Thread{
 		ID:        id,
 		OwnerID:   ownerID,
@@ -206,12 +206,12 @@ func NewThreadWithCompany(id, contractID string, contractVersion int, ownerID, c
 		StartedAt: time.Now(),
 	}
 
-	// Only set contract fields if provided
-	if contractID != "" {
-		thread.ContractID = &contractID
+	// Only set rulebook fields if provided
+	if rulebookID != "" {
+		thread.RulebookID = &rulebookID
 	}
-	if contractVersion >= 0 {
-		thread.ContractVersion = &contractVersion
+	if rulebookVersion >= 0 {
+		thread.RulebookVersion = &rulebookVersion
 	}
 
 	return thread

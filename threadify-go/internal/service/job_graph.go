@@ -17,7 +17,7 @@ type FlowGraphNode struct {
 	ID       string         `json:"id"`
 	Kind     string         `json:"kind"` // "input" | "step" | "event" | "rule" | "job"
 	Label    string         `json:"label"`
-	Contract string         `json:"contract,omitempty"`
+	Rulebook string         `json:"rulebook,omitempty"`
 	Status   string         `json:"status,omitempty"`
 	Version  int            `json:"version,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
@@ -28,7 +28,7 @@ type FlowGraphEdge struct {
 	To       string `json:"to"`
 	Kind     string `json:"kind"` // "maps_to_step" | "evaluates_rule" | "triggers_job" | "records_step"
 	Label    string `json:"label,omitempty"`
-	Contract string `json:"contract,omitempty"`
+	Rulebook string `json:"rulebook,omitempty"`
 }
 
 type FlowGraphWarning struct {
@@ -47,7 +47,7 @@ type FlowGraphSummary struct {
 }
 
 type FlowGraphResponse struct {
-	ContractFilter string             `json:"contract,omitempty"`
+	RulebookFilter string             `json:"rulebook,omitempty"`
 	IncludeDrafts  bool               `json:"includeDrafts"`
 	Nodes          []FlowGraphNode    `json:"nodes"`
 	Edges          []FlowGraphEdge    `json:"edges"`
@@ -58,8 +58,8 @@ type FlowGraphResponse struct {
 // FlowGraph dynamically stitches together input mappings, code rulebooks/rules,
 // explicit rule -> job triggers (`ctx.triggerJob`), and job-produced
 // ledger steps (`ctx.step`) into a directed topology graph with diagnostics.
-func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter string, includeDrafts bool) (int, any) {
-	contractFilter = strings.TrimSpace(contractFilter)
+func (s *JobService) FlowGraph(ctx context.Context, companyID, rulebookFilter string, includeDrafts bool) (int, any) {
+	rulebookFilter = strings.TrimSpace(rulebookFilter)
 	scope := postgres.TeamScopeFromContext(ctx)
 
 	nodeMap := map[string]FlowGraphNode{}
@@ -91,20 +91,20 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 		edges = append(edges, e)
 	}
 
-	stepNodeID := func(contract, step string) string {
-		if contract != "" {
-			return "step:" + contract + ":" + step
+	stepNodeID := func(rulebookRec, step string) string {
+		if rulebookRec != "" {
+			return "step:" + rulebookRec + ":" + step
 		}
 		return "step:*:" + step
 	}
-	eventNodeID := func(contract, ev string) string {
-		if contract != "" {
-			return "event:" + contract + ":" + ev
+	eventNodeID := func(rulebookRec, ev string) string {
+		if rulebookRec != "" {
+			return "event:" + rulebookRec + ":" + ev
 		}
 		return "event:*:" + ev
 	}
 
-	// 1. Load Rulebooks (Contracts)
+	// 1. Load Rulebooks
 	type loadedRulebook struct {
 		Name    string
 		Version int
@@ -114,12 +114,12 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 	var rulebooks []loadedRulebook
 	ruleCount := 0
 	referencedJobs := map[string][]string{}              // jobName -> []ruleNodeID
-	triggeredByContracts := map[string]map[string]bool{} // jobName -> set[contract]
+	triggeredByRulebooks := map[string]map[string]bool{} // jobName -> set[rulebook]
 
-	if s.contracts != nil {
-		items, _ := s.contracts.ListForFlowGraph(ctx, companyID, contractFilter, includeDrafts, 200)
+	if s.rulebooks != nil {
+		items, _ := s.rulebooks.ListForFlowGraph(ctx, companyID, rulebookFilter, includeDrafts, 200)
 		for i := range items {
-			c, ver := &items[i].Contract, &items[i].Version
+			c, ver := &items[i].Rulebook, &items[i].Version
 			if c.IsDeleted || !scope.AllowsRulebookRead(c) {
 				continue
 			}
@@ -158,7 +158,7 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 					ID:       rNodeID,
 					Kind:     "rule",
 					Label:    c.Name + "." + r.Name,
-					Contract: c.Name,
+					Rulebook: c.Name,
 					Status:   ver.Status,
 					Version:  ver.Version,
 					Metadata: map[string]any{
@@ -172,29 +172,29 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 				for _, on := range r.On {
 					if strings.HasPrefix(on, "$") {
 						evID := eventNodeID(c.Name, on)
-						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: on, Contract: c.Name})
-						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
+						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: on, Rulebook: c.Name})
+						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Rulebook: c.Name})
 					} else {
 						stID := stepNodeID(c.Name, on)
-						addNode(FlowGraphNode{ID: stID, Kind: "step", Label: on, Contract: c.Name})
-						addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Contract: c.Name})
+						addNode(FlowGraphNode{ID: stID, Kind: "step", Label: on, Rulebook: c.Name})
+						addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "on", Rulebook: c.Name})
 					}
 				}
 				for _, bef := range r.Before {
 					stID := stepNodeID(c.Name, bef)
-					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: bef, Contract: c.Name})
-					addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "before", Contract: c.Name})
+					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: bef, Rulebook: c.Name})
+					addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "before", Rulebook: c.Name})
 				}
 				if r.After != nil {
 					if len(r.After.Steps) == 0 {
 						evID := eventNodeID(c.Name, "$thread.started")
-						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: "$thread.started", Contract: c.Name})
-						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
+						addNode(FlowGraphNode{ID: evID, Kind: "event", Label: "$thread.started", Rulebook: c.Name})
+						addEdge(FlowGraphEdge{From: evID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Rulebook: c.Name})
 					} else {
 						for _, st := range r.After.Steps {
 							stID := stepNodeID(c.Name, st)
-							addNode(FlowGraphNode{ID: stID, Kind: "step", Label: st, Contract: c.Name})
-							addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Contract: c.Name})
+							addNode(FlowGraphNode{ID: stID, Kind: "step", Label: st, Rulebook: c.Name})
+							addEdge(FlowGraphEdge{From: stID, To: rNodeID, Kind: "evaluates_rule", Label: "after(" + r.After.Wait + ")", Rulebook: c.Name})
 						}
 					}
 				}
@@ -209,13 +209,13 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 						To:       wfNodeID,
 						Kind:     "triggers_job",
 						Label:    "triggerJob",
-						Contract: c.Name,
+						Rulebook: c.Name,
 					})
 					referencedJobs[wfName] = append(referencedJobs[wfName], rNodeID)
-					if triggeredByContracts[wfName] == nil {
-						triggeredByContracts[wfName] = map[string]bool{}
+					if triggeredByRulebooks[wfName] == nil {
+						triggeredByRulebooks[wfName] = map[string]bool{}
 					}
-					triggeredByContracts[wfName][c.Name] = true
+					triggeredByRulebooks[wfName][c.Name] = true
 				}
 			}
 		}
@@ -228,7 +228,7 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 				if !m.Enabled || !scope.AllowsTeam(m.TeamID) {
 					continue
 				}
-				if contractFilter != "" && m.ContractName != contractFilter {
+				if rulebookFilter != "" && m.RulebookName != rulebookFilter {
 					continue
 				}
 				label := "fused:" + m.ServiceSlug + "." + m.EventName
@@ -237,7 +237,7 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 					ID:       inID,
 					Kind:     "input",
 					Label:    label,
-					Contract: m.ContractName,
+					Rulebook: m.RulebookName,
 					Metadata: map[string]any{
 						"source":  "fused",
 						"mapping": m.Name,
@@ -246,13 +246,13 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 					},
 				})
 				if m.StepName != "" {
-					stID := stepNodeID(m.ContractName, m.StepName)
-					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: m.StepName, Contract: m.ContractName})
-					addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "fused_webhook", Contract: m.ContractName})
+					stID := stepNodeID(m.RulebookName, m.StepName)
+					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: m.StepName, Rulebook: m.RulebookName})
+					addEdge(FlowGraphEdge{From: inID, To: stID, Kind: "maps_to_step", Label: "fused_webhook", Rulebook: m.RulebookName})
 				}
 			}
 		}
-		if s.fusedSvc.webhookSvc != nil && contractFilter == "" {
+		if s.fusedSvc.webhookSvc != nil && rulebookFilter == "" {
 			if whList, err := s.fusedSvc.webhookSvc.ListAllByCompany(ctx, companyID); err == nil {
 				for _, wh := range whList {
 					if !wh.Enabled || !scope.AllowsTeam(wh.TeamID) {
@@ -308,7 +308,7 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 	wfCount := 0
 	for _, rec := range wfRecords {
 		isReferenced := len(referencedJobs[rec.Job.Name]) > 0
-		if contractFilter != "" && !isReferenced {
+		if rulebookFilter != "" && !isReferenced {
 			continue
 		}
 		wfCount++
@@ -358,39 +358,39 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 
 		// Job -> Declared Steps written back onto the thread ledger.
 		for _, ds := range declaredSteps {
-			matchedContracts := map[string]bool{}
-			for cName := range triggeredByContracts[rec.Job.Name] {
-				matchedContracts[cName] = true
+			matchedRulebooks := map[string]bool{}
+			for cName := range triggeredByRulebooks[rec.Job.Name] {
+				matchedRulebooks[cName] = true
 			}
 			for _, rb := range rulebooks {
 				for _, r := range rb.Rules {
 					if ruleReferencesStep(r, ds) {
-						matchedContracts[rb.Name] = true
+						matchedRulebooks[rb.Name] = true
 					}
 				}
 			}
-			if len(matchedContracts) == 0 && contractFilter != "" {
-				matchedContracts[contractFilter] = true
+			if len(matchedRulebooks) == 0 && rulebookFilter != "" {
+				matchedRulebooks[rulebookFilter] = true
 			}
-			if len(matchedContracts) == 0 {
+			if len(matchedRulebooks) == 0 {
 				stID := stepNodeID("", ds)
 				addNode(FlowGraphNode{ID: stID, Kind: "step", Label: ds})
 				addEdge(FlowGraphEdge{From: wfNodeID, To: stID, Kind: "records_step", Label: "job/" + rec.Job.Name})
 			} else {
 				var cNames []string
-				for cName := range matchedContracts {
+				for cName := range matchedRulebooks {
 					cNames = append(cNames, cName)
 				}
 				sort.Strings(cNames)
 				for _, cName := range cNames {
 					stID := stepNodeID(cName, ds)
-					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: ds, Contract: cName})
-					addEdge(FlowGraphEdge{From: wfNodeID, To: stID, Kind: "records_step", Label: "job/" + rec.Job.Name, Contract: cName})
+					addNode(FlowGraphNode{ID: stID, Kind: "step", Label: ds, Rulebook: cName})
+					addEdge(FlowGraphEdge{From: wfNodeID, To: stID, Kind: "records_step", Label: "job/" + rec.Job.Name, Rulebook: cName})
 				}
 			}
 		}
 
-		if contractFilter == "" && !isReferenced {
+		if rulebookFilter == "" && !isReferenced {
 			warnings = append(warnings, FlowGraphWarning{
 				Code:     "unused_job",
 				Severity: "info",
@@ -479,7 +479,7 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, contractFilter st
 	}
 
 	return 200, FlowGraphResponse{
-		ContractFilter: contractFilter,
+		RulebookFilter: rulebookFilter,
 		IncludeDrafts:  includeDrafts,
 		Nodes:          nodes,
 		Edges:          edges,

@@ -125,7 +125,7 @@ is still needed. Raw samples retain all phases and outliers.
 - A simulated lost acknowledgement after a real KV update returns an error,
   performs one debit, retains that usage, and never retries it as a new increment.
 - API Registry enforcement and archiver profile-cap integration tests passed.
-- Compiled Engine plus the real Node SDK passed contract enforcement, unhappy
+- Compiled Engine plus the real Node SDK passed rulebook enforcement, unhappy
   paths, and restart recovery. Both complete performance runs passed.
 - No SDK or validation behavior was changed by this migration.
 

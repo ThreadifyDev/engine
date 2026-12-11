@@ -1,7 +1,7 @@
 /**
  * Permission matching mirroring the Engine's rbac.Loader.CheckPermission:
- * exact match or trailing `.*` prefix wildcard (e.g. `contract.read.*` matches
- * `contract.read` and `contract.read.<id>`).
+ * exact match or trailing `.*` prefix wildcard (e.g. `rulebook.read.*` matches
+ * `rulebook.read` and `rulebook.read.<id>`).
  */
 export function hasPermission(
   permissions: readonly string[] | undefined | null,

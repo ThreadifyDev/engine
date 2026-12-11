@@ -581,11 +581,11 @@ func TestJobServiceActiveThreadSealedChildAndLedgerResume(t *testing.T) {
 
 	// Seed an active thread and a sealed completed thread.
 	ledger.threads["th-active"] = &domain.Thread{
-		ID: "th-active", CompanyID: "co-1", ContractName: "orders", OwnerID: "sa-1",
+		ID: "th-active", CompanyID: "co-1", RulebookName: "orders", OwnerID: "sa-1",
 		Status: domain.ThreadStatusActive, Refs: map[string]string{"order_id": "ord_1"}, StartedAt: time.Now().UTC(),
 	}
 	ledger.threads["th-sealed"] = &domain.Thread{
-		ID: "th-sealed", CompanyID: "co-1", ContractName: "orders", OwnerID: "sa-1",
+		ID: "th-sealed", CompanyID: "co-1", RulebookName: "orders", OwnerID: "sa-1",
 		Status: domain.ThreadStatusCompleted, IntegritySeal: []byte("pq-seal"),
 		Refs: map[string]string{"order_id": "ord_2"}, StartedAt: time.Now().UTC(),
 	}
@@ -609,7 +609,7 @@ module.exports = job("invoice_sync", {
 
 	// 1. Trigger on active thread via rule -> writes directly onto th-active with service "job/invoice_sync" and attaches ref.
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-active", ContractName: "orders",
+		CompanyID: "co-1", ThreadID: "th-active", ThreadRulebookName: "orders",
 		JobName: "invoice_sync", TriggerType: "step", EventID: "ev-active-1",
 		StepName: "order_paid", RulebookName: "orders", RulebookVersion: 1, Rule: "sync_on_paid",
 		Input: map[string]any{"amount": 150},
@@ -643,7 +643,7 @@ module.exports = job("invoice_sync", {
 
 	// 3. Trigger on completed/sealed thread -> creates linked child thread, never mutates sealed parent.
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-sealed", ContractName: "orders",
+		CompanyID: "co-1", ThreadID: "th-sealed", ThreadRulebookName: "orders",
 		JobName: "invoice_sync", TriggerType: "thread_end", EventID: "ev-sealed-1",
 		RulebookName: "orders", RulebookVersion: 1, Rule: "sync_on_end",
 	})
@@ -668,7 +668,7 @@ func TestCausationDepthGuardAndShadowIgnore(t *testing.T) {
 	svc := NewJobService(store, ledger, nil, nil, nil, config.JobsConfig{}, zap.NewNop())
 
 	ledger.threads["th-loop"] = &domain.Thread{
-		ID: "th-loop", CompanyID: "co-1", ContractName: "orders", OwnerID: "sa-1",
+		ID: "th-loop", CompanyID: "co-1", RulebookName: "orders", OwnerID: "sa-1",
 		Status: domain.ThreadStatusActive, StartedAt: time.Now().UTC(),
 	}
 
@@ -688,7 +688,7 @@ module.exports = job("ping_loop", {
 		depth := parseDepthValue(entry.metadata["causation_depth"])
 		n := triggerSeq.Add(1)
 		svc.HandleTrigger(ctx, domain.JobTriggerEvent{
-			CompanyID: th.CompanyID, ThreadID: th.ID, ContractName: th.ContractName,
+			CompanyID: th.CompanyID, ThreadID: th.ID, ThreadRulebookName: th.RulebookName,
 			JobName: "ping_loop", TriggerType: "step", EventID: fmt.Sprintf("loop-%d", n),
 			StepName: entry.stepName, Rule: "on_ping", CausationDepth: depth,
 		})
@@ -696,11 +696,11 @@ module.exports = job("ping_loop", {
 
 	// Shadow & backtest events must be ignored completely.
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-loop", ContractName: "orders",
+		CompanyID: "co-1", ThreadID: "th-loop", ThreadRulebookName: "orders",
 		JobName: "ping_loop", TriggerType: "step", EventID: "shadow-1", StepName: "ping", IsShadow: true,
 	})
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-loop", ContractName: "orders",
+		CompanyID: "co-1", ThreadID: "th-loop", ThreadRulebookName: "orders",
 		JobName: "ping_loop", TriggerType: "step", EventID: "bt-1", StepName: "ping", IsBacktest: true,
 	})
 	runs, _ := store.ListRuns(context.Background(), "co-1", domain.JobRunFilter{})
@@ -708,7 +708,7 @@ module.exports = job("ping_loop", {
 
 	// Start at depth 0 -> runs depths 0, 1, 2, 3, 4 (5 runs total) and stops at depth 5!
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-loop", ContractName: "orders",
+		CompanyID: "co-1", ThreadID: "th-loop", ThreadRulebookName: "orders",
 		JobName: "ping_loop", TriggerType: "step", EventID: "loop-start", StepName: "ping", CausationDepth: 0,
 	})
 	require.Eventually(t, func() bool {
@@ -728,19 +728,19 @@ func loopbackJobsConfig() config.JobsConfig {
 	return config.JobsConfig{HTTP: config.JobHTTPConfig{AllowedHosts: []string{"127.0.0.1"}}}
 }
 
-type stubFlowContracts struct {
-	domain.ContractRepository
-	contracts []*domain.Contract
-	versions  map[string]*domain.ContractVersion
+type stubFlowRulebooks struct {
+	domain.RulebookRepository
+	rulebooks []*domain.StoredRulebook
+	versions  map[string]*domain.StoredRulebookVersion
 }
 
-func (s *stubFlowContracts) ListForFlowGraph(_ context.Context, companyID, contractFilter string, includeDrafts bool, _ int) ([]domain.ContractWithSelectedVersion, error) {
-	var out []domain.ContractWithSelectedVersion
-	for _, c := range s.contracts {
+func (s *stubFlowRulebooks) ListForFlowGraph(_ context.Context, companyID, rulebookFilter string, includeDrafts bool, _ int) ([]domain.RulebookWithSelectedVersion, error) {
+	var out []domain.RulebookWithSelectedVersion
+	for _, c := range s.rulebooks {
 		if c == nil || c.IsDeleted || (c.CompanyID != "" && c.CompanyID != companyID) {
 			continue
 		}
-		if contractFilter != "" && c.Name != contractFilter {
+		if rulebookFilter != "" && c.Name != rulebookFilter {
 			continue
 		}
 		verNum := 0
@@ -753,7 +753,7 @@ func (s *stubFlowContracts) ListForFlowGraph(_ context.Context, companyID, contr
 			continue
 		}
 		if v := s.versions[fmt.Sprintf("%s@%d", c.ID, verNum)]; v != nil {
-			out = append(out, domain.ContractWithSelectedVersion{Contract: *c, Version: *v})
+			out = append(out, domain.RulebookWithSelectedVersion{Rulebook: *c, Version: *v})
 		}
 	}
 	return out, nil
@@ -769,16 +769,16 @@ func TestJobFlowGraphAndDiagnostics(t *testing.T) {
 			{Name: "check_notified", On: []string{"customer_notified"}, Severity: "minor", Triggers: []string{"retrigger_paid", "draft_only_wf", "ghost_wf"}},
 		},
 	})
-	contracts := &stubFlowContracts{
-		contracts: []*domain.Contract{
+	rulebooks := &stubFlowRulebooks{
+		rulebooks: []*domain.StoredRulebook{
 			{ID: "c1", Name: "orders", CompanyID: "co-1", TeamID: "team-1", LatestVersion: 1, LiveVersion: &liveVer},
 		},
-		versions: map[string]*domain.ContractVersion{
-			"c1@1": {ID: "v1", ContractID: "c1", Version: 1, Status: "live", Graph: rbGraph},
+		versions: map[string]*domain.StoredRulebookVersion{
+			"c1@1": {ID: "v1", RulebookID: "c1", Version: 1, Status: "live", Graph: rbGraph},
 		},
 	}
 	store := newMemJobStore()
-	svc := NewJobService(store, nil, contracts, nil, nil, config.JobsConfig{}, zap.NewNop())
+	svc := NewJobService(store, nil, rulebooks, nil, nil, config.JobsConfig{}, zap.NewNop())
 
 	// Job 1: triggered by check_paid -> writes "customer_notified" (evaluates check_notified!)
 	wf1 := `const { job } = require("@threadify/jobs");
@@ -816,7 +816,7 @@ module.exports = job("orphan_wf", {
 	code, _ = svc.SyncJob(context.Background(), "u1", "co-1", "u1", SyncJobRequest{Source: wf4, Compiled: wf4, Publish: true})
 	require.Equal(t, 200, code)
 
-	// Filtered live graph (`contract="orders"`, `includeDrafts=false`)
+	// Filtered live graph (`rulebook="orders"`, `includeDrafts=false`)
 	status, body := svc.FlowGraph(context.Background(), "co-1", "orders", false)
 	require.Equal(t, 200, status)
 	g := body.(FlowGraphResponse)
@@ -897,7 +897,7 @@ module.exports = rulebook("orders", [
 	notifSvc.SetJobTrigger(wfSvc.HandleTrigger)
 
 	th := &domain.Thread{
-		ID: "th-rule-1", CompanyID: "co-1", ContractName: "orders", OwnerID: "u1",
+		ID: "th-rule-1", CompanyID: "co-1", RulebookName: "orders", OwnerID: "u1",
 		Status: domain.ThreadStatusActive, StartedAt: time.Now().UTC(),
 	}
 	ledger.threads[th.ID] = th
@@ -910,7 +910,7 @@ module.exports = rulebook("orders", [
 	res, err := bundle.Evaluate(context.Background(), rulebook.Input{
 		Trigger: rulebook.TriggerStep,
 		Step:    &step,
-		Thread:  rulebook.Thread{ID: th.ID, Contract: "orders", Status: "active", Steps: []rulebook.Step{step}},
+		Thread:  rulebook.Thread{ID: th.ID, Rulebook: "orders", Status: "active", Steps: []rulebook.Step{step}},
 	})
 	require.NoError(t, err)
 	require.Len(t, res.Triggers, 1)

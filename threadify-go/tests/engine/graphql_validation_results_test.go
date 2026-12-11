@@ -25,12 +25,12 @@ func TestGraphQL_ValidationResults_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 	idempotencyKey := uuid.NewString()
 
 	// Create thread for User A
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// User A should be able to query validation results (even if empty)
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
@@ -83,8 +83,8 @@ func TestGraphQL_ValidationResults_NotFound(t *testing.T) {
 func TestGraphQL_ValidationResults_RequiredParameters(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with all required parameters
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -105,8 +105,8 @@ func TestGraphQL_ValidationResults_RequiredParameters(t *testing.T) {
 func TestGraphQL_ValidationResults_ResponseStructure(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $idempotencyKey: String!) { validationResults(threadId: $threadId, stepName: $stepName, idempotencyKey: $idempotencyKey) { validationId threadId stepId stepName idempotencyKey timestamp overallStatus hasCriticalViolation criticalCount warningCount minorCount infoCount totalValidations validations { type message field expected actual rule } } }",
@@ -126,8 +126,8 @@ func TestGraphQL_ValidationResults_ResponseStructure(t *testing.T) {
 func TestGraphQL_ValidationResults_EmptyResults(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with non-existent step
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -167,8 +167,8 @@ func TestGraphQL_ValidationResults_InvalidThreadId(t *testing.T) {
 func TestGraphQL_ValidationResults_EmptyStepName(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with empty step name
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -189,8 +189,8 @@ func TestGraphQL_ValidationResults_EmptyStepName(t *testing.T) {
 func TestGraphQL_ValidationResults_EmptyIdempotencyKey(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with empty idempotency key
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -211,8 +211,8 @@ func TestGraphQL_ValidationResults_EmptyIdempotencyKey(t *testing.T) {
 func TestGraphQL_ValidationResults_LongStepName(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with very long step name
 	longStepName := "this_is_a_very_long_step_name_that_exceeds_normal_limits_and_should_be_handled_gracefully_by_the_system"

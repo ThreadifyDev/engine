@@ -51,7 +51,7 @@ websocket:
 
 
 cache:
-  contract_ttl_ms: 18000000    # Contract data expires after 5 hours (hot cache, PostgreSQL fallback)
+  rulebook_ttl_ms: 18000000    # Rulebook data expires after 5 hours (hot cache, PostgreSQL fallback)
   thread_ttl_ms: 18000000      # Thread data expires after 5 hours (hot cache, PostgreSQL fallback)
   step_event_ttl_ms: 18000000  # Step events expire after 5 hours (hot cache, PostgreSQL fallback)
   session_ttl_ms: 1800000      # WebSocket session expires after 30 minutes (short-lived, no persistence)
@@ -59,7 +59,7 @@ cache:
 
   # LRU cache sizes for in-memory caching
   lru:
-    contract_cache_size: 1000        # Contract graph versions
+    rulebook_cache_size: 1000        # Rulebook graph versions
     thread_cache_size: 10000         # Thread metadata
     role_cache_size: 50000           # User roles per thread
     step_status_cache_size: 100000   # Step status for duplicate detection
@@ -69,7 +69,7 @@ invitations:
   default_permissions: "read,write"    # Default permissions for invitations
   default_expiry: "24h"               # Default expiry for invitation tokens
   max_expiry: "7d"                    # Maximum allowed expiry
-  # allowed_roles removed - roles now validated dynamically against contract parties
+  # allowed_roles removed - roles now validated dynamically against rulebook parties
 
 # Thread access batching configuration
 thread_access:

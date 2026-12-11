@@ -1,7 +1,7 @@
 # Live Registry integration validation
 
-The historical runs below include the former seven-field contract. The current
-contract has four allowances: monthly input/output bytes, incoming request
+The historical runs below include the former seven-field rulebook. The current
+rulebook has four allowances: monthly input/output bytes, incoming request
 count per second, and entity profile count. Outgoing message rates and
 byte-per-second limits have been removed. Current validation is recorded in
 `examples/license-sdk-server/VALIDATION.md` at the repository root.

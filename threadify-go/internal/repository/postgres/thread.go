@@ -42,13 +42,13 @@ func threadFetchOptionsFromContext(ctx context.Context) ThreadFetchOptions {
 	return opts
 }
 
-const threadBaseCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+const threadBaseCols = `t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 	t.owner_id, t.company_id, t.status, t.error,
 	COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 	t.created_at, t.updated_at, t.completed_at`
 
 // threadSelectCols is the canonical column list for full thread SELECT queries.
-const threadSelectCols = `t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+const threadSelectCols = `t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 	t.owner_id, t.company_id, t.status, t.error,
 	COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 	t.created_at, t.updated_at, t.completed_at,
@@ -69,8 +69,8 @@ func NewThreadRepository(pool *pgxpool.Pool) *ThreadRepository {
 func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 	var createdAt, updatedAt time.Time
 	var completedAt *time.Time
-	var contractID, contractName *string
-	var contractVersion *int
+	var rulebookID, rulebookName *string
+	var rulebookVersion *int
 	var ownerID sql.NullString
 	var status, errorMsg, label *string
 	var lastHash string
@@ -79,7 +79,7 @@ func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 	var tags []string
 
 	if err := row.Scan(
-		&thread.ID, &label, &contractID, &contractName, &contractVersion,
+		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 		&ownerID, &thread.CompanyID,
 		&status, &errorMsg,
 		&lastHash, &hashEventCount, &integritySeal,
@@ -99,14 +99,14 @@ func scanThreadRow(row pgx.Row, thread *domain.Thread) error {
 		thread.Label = *label
 	}
 
-	if contractID != nil {
-		thread.ContractID = contractID
+	if rulebookID != nil {
+		thread.RulebookID = rulebookID
 	}
-	if contractName != nil {
-		thread.ContractName = *contractName
+	if rulebookName != nil {
+		thread.RulebookName = *rulebookName
 	}
-	if contractVersion != nil {
-		thread.ContractVersion = contractVersion
+	if rulebookVersion != nil {
+		thread.RulebookVersion = rulebookVersion
 	}
 	if status != nil {
 		thread.Status = domain.NormalizeThreadStatus(*status)
@@ -193,18 +193,18 @@ func (r *ThreadRepository) Save(ctx context.Context, thread *domain.Thread) erro
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO threads (
-			id, label, contract_id, contract_name, contract_version, owner_id, company_id,
+			id, label, rulebook_id, rulebook_name, rulebook_version, owner_id, company_id,
 			status, created_at, updated_at, error
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT (id) DO UPDATE SET
 			label            = EXCLUDED.label,
-			contract_id      = EXCLUDED.contract_id,
-			contract_name    = EXCLUDED.contract_name,
-			contract_version = EXCLUDED.contract_version,
+			rulebook_id      = EXCLUDED.rulebook_id,
+			rulebook_name    = EXCLUDED.rulebook_name,
+			rulebook_version = EXCLUDED.rulebook_version,
 			status           = EXCLUDED.status,
 			updated_at       = EXCLUDED.updated_at,
 			error            = EXCLUDED.error`,
-		thread.ID, thread.Label, thread.ContractID, thread.ContractName, thread.ContractVersion,
+		thread.ID, thread.Label, thread.RulebookID, thread.RulebookName, thread.RulebookVersion,
 		thread.OwnerID, thread.CompanyID,
 		thread.Status, thread.StartedAt, time.Now(), thread.Error,
 	)
@@ -329,8 +329,8 @@ func (r *ThreadRepository) GetThreadsByRefWithFilters(
 func (r *ThreadRepository) QueryThreads(
 	ctx context.Context,
 	companyID string,
-	actor, contractName *string,
-	contractVersion *int,
+	actor, rulebookName *string,
+	rulebookVersion *int,
 	status *string,
 	tags []string,
 	startedAfter, startedBefore, completedAfter, completedBefore *string,
@@ -353,8 +353,8 @@ func (r *ThreadRepository) QueryThreads(
 		b.args = append(b.args, *actor)
 		b.argIdx++
 	}
-	b.addOptionalFilter("t.contract_name = $%d", contractName)
-	b.addOptionalIntFilter("t.contract_version = $%d", contractVersion)
+	b.addOptionalFilter("t.rulebook_name = $%d", rulebookName)
+	b.addOptionalIntFilter("t.rulebook_version = $%d", rulebookVersion)
 	b.addOptionalFilter("t.status = $%d", status)
 	b.addOptionalTagsFilter(tags)
 	b.addOptionalFilter("t.created_at >= $%d", startedAfter)
@@ -374,8 +374,8 @@ func (r *ThreadRepository) QueryThreads(
 // ThreadFilter defines the shared filter criteria for listing and deleting threads.
 type ThreadFilter struct {
 	Actor           *string
-	ContractName    *string
-	ContractVersion *int
+	RulebookName    *string
+	RulebookVersion *int
 	Status          *string
 	Tags            []string
 	Refs            map[string]string
@@ -398,9 +398,9 @@ func (b *threadQueryBuilder) applyThreadFilter(f ThreadFilter) {
 		// Filter by owner_id since actor column doesn't exist in threads table
 		b.addOptionalFilter("t.owner_id = $%d", f.Actor)
 	}
-	if f.ContractName != nil && *f.ContractName != "" {
-		b.addOptionalFilter("t.contract_name = $%d", f.ContractName)
-		b.addOptionalIntFilter("t.contract_version = $%d", f.ContractVersion)
+	if f.RulebookName != nil && *f.RulebookName != "" {
+		b.addOptionalFilter("t.rulebook_name = $%d", f.RulebookName)
+		b.addOptionalIntFilter("t.rulebook_version = $%d", f.RulebookVersion)
 	}
 	b.addOptionalFilter("t.status = $%d", f.Status)
 	b.addOptionalTagsFilter(f.Tags)
@@ -437,8 +437,8 @@ func (b *threadQueryBuilder) applyThreadFilter(f ThreadFilter) {
 func (r *ThreadRepository) QueryThreadsWithAccess(
 	ctx context.Context,
 	companyID, userID string,
-	actor, contractName *string,
-	contractVersion *int,
+	actor, rulebookName *string,
+	rulebookVersion *int,
 	status *string,
 	tags []string,
 	startedAfter, startedBefore, completedAfter, completedBefore *string,
@@ -446,8 +446,8 @@ func (r *ThreadRepository) QueryThreadsWithAccess(
 ) ([]*domain.Thread, int, error) {
 	return r.QueryThreadsWithFilter(ctx, companyID, ThreadFilter{
 		Actor:           actor,
-		ContractName:    contractName,
-		ContractVersion: contractVersion,
+		RulebookName:    rulebookName,
+		RulebookVersion: rulebookVersion,
 		Status:          status,
 		Tags:            tags,
 		StartedAfter:    startedAfter,
@@ -485,7 +485,7 @@ func (r *ThreadRepository) QueryThreadsWithFilter(
 			ORDER BY t.created_at DESC
 			LIMIT $%d OFFSET $%d
 		)
-		SELECT p.id, p.label, p.contract_id, p.contract_name, p.contract_version,
+		SELECT p.id, p.label, p.rulebook_id, p.rulebook_name, p.rulebook_version,
 		       p.owner_id, p.company_id, p.status, p.error,
 		       p.last_hash, p.hash_event_count, p.integrity_seal,
 		       p.created_at, p.updated_at, p.completed_at,
@@ -703,7 +703,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 
 	rows, err := r.pool.Query(ctx, `
 		WITH RECURSIVE thread_chain AS (
-			SELECT t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+			SELECT t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			       t.owner_id, t.company_id, t.status, t.error,
 			       COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 			       t.created_at, t.updated_at, t.completed_at, 1 AS depth
@@ -712,7 +712,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 			
 			UNION ALL
 			
-			SELECT t.id, t.label, t.contract_id, t.contract_name, t.contract_version,
+			SELECT t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			       t.owner_id, t.company_id, t.status, t.error,
 			       COALESCE(t.last_hash, '') AS last_hash, t.hash_event_count, t.integrity_seal,
 			       t.created_at, t.updated_at, t.completed_at, tc.depth+1
@@ -723,7 +723,7 @@ func (r *ThreadRepository) GetThreadChainWithPermissionCheck(ctx context.Context
 			  AND tc.depth < $3
 			  AND t.company_id = $2`+teamPred+`
 		)
-		SELECT tc.id, tc.label, tc.contract_id, tc.contract_name, tc.contract_version,
+		SELECT tc.id, tc.label, tc.rulebook_id, tc.rulebook_name, tc.rulebook_version,
 		       tc.owner_id, tc.company_id, tc.status, tc.error,
 		       tc.last_hash, tc.hash_event_count, tc.integrity_seal,
 		       tc.created_at, tc.updated_at, tc.completed_at,
@@ -784,8 +784,8 @@ func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.
 		var thread domain.Thread
 		var createdAt, updatedAt time.Time
 		var completedAt *time.Time
-		var contractID, contractName *string
-		var contractVersion *int
+		var rulebookID, rulebookName *string
+		var rulebookVersion *int
 		var ownerID sql.NullString
 		var status, errorMsg, label *string
 		var lastHash string
@@ -796,7 +796,7 @@ func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.
 		var refsRaw, teamsRaw []byte
 
 		if err := rows.Scan(
-			&thread.ID, &label, &contractID, &contractName, &contractVersion,
+			&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 			&ownerID, &thread.CompanyID,
 			&status, &errorMsg,
 			&lastHash, &hashEventCount, &integritySeal,
@@ -818,14 +818,14 @@ func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.
 		if label != nil {
 			thread.Label = *label
 		}
-		if contractID != nil {
-			thread.ContractID = contractID
+		if rulebookID != nil {
+			thread.RulebookID = rulebookID
 		}
-		if contractName != nil {
-			thread.ContractName = *contractName
+		if rulebookName != nil {
+			thread.RulebookName = *rulebookName
 		}
-		if contractVersion != nil {
-			thread.ContractVersion = contractVersion
+		if rulebookVersion != nil {
+			thread.RulebookVersion = rulebookVersion
 		}
 		if status != nil {
 			thread.Status = domain.NormalizeThreadStatus(*status)

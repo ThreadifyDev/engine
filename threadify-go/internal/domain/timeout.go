@@ -23,7 +23,7 @@ type TimeoutEvent struct {
 	Timeout      string // Duration string (e.g., "5m")
 	ScheduledAt  time.Time
 	DeadlineAt   time.Time
-	ContractName string
+	RulebookName string
 	Metadata     map[string]interface{}
 }
 

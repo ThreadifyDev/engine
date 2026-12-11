@@ -65,6 +65,58 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		}
 	}()
 	schema := `
+	-- Contract -> rulebook rename (Dec 2026). Renames tables, columns,
+	-- constraints, indexes and sequences still carrying the old name, then
+	-- rewrites stored permission strings and metric definitions. Idempotent:
+	-- once nothing is named contract, every step is a no-op.
+	DO $$
+	DECLARE r record;
+	BEGIN
+		FOR r IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND c.relname LIKE '%contract%' LOOP
+			IF to_regclass(quote_ident(replace(r.relname, 'contract', 'rulebook'))) IS NULL THEN
+				EXECUTE format('ALTER TABLE %I RENAME TO %I', r.relname, replace(r.relname, 'contract', 'rulebook'));
+			END IF;
+		END LOOP;
+		FOR r IN SELECT table_name, column_name FROM information_schema.columns
+			WHERE table_schema = current_schema() AND column_name LIKE '%contract%' LOOP
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+				AND table_name = r.table_name AND column_name = replace(r.column_name, 'contract', 'rulebook')) THEN
+				EXECUTE format('ALTER TABLE %I RENAME COLUMN %I TO %I', r.table_name, r.column_name, replace(r.column_name, 'contract', 'rulebook'));
+			END IF;
+		END LOOP;
+		FOR r IN SELECT con.conname, cls.relname FROM pg_constraint con
+			JOIN pg_class cls ON cls.oid = con.conrelid JOIN pg_namespace n ON n.oid = cls.relnamespace
+			WHERE n.nspname = current_schema() AND con.conname LIKE '%contract%' LOOP
+			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE connamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+				AND conname = replace(r.conname, 'contract', 'rulebook')) THEN
+				EXECUTE format('ALTER TABLE %I RENAME CONSTRAINT %I TO %I', r.relname, r.conname, replace(r.conname, 'contract', 'rulebook'));
+			END IF;
+		END LOOP;
+		FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = current_schema() AND c.relkind IN ('i', 'S', 'v', 'm') AND c.relname LIKE '%contract%' LOOP
+			IF to_regclass(quote_ident(replace(r.relname, 'contract', 'rulebook'))) IS NULL THEN
+				EXECUTE format(CASE r.relkind WHEN 'i' THEN 'ALTER INDEX %I RENAME TO %I' WHEN 'S' THEN 'ALTER SEQUENCE %I RENAME TO %I'
+					WHEN 'v' THEN 'ALTER VIEW %I RENAME TO %I' ELSE 'ALTER MATERIALIZED VIEW %I RENAME TO %I' END,
+					r.relname, replace(r.relname, 'contract', 'rulebook'));
+			END IF;
+		END LOOP;
+		IF to_regclass('thread_access') IS NOT NULL THEN
+			UPDATE thread_access SET permissions = ARRAY(SELECT regexp_replace(p, '^contract\.', 'rulebook.') FROM unnest(permissions) AS p)
+			WHERE EXISTS (SELECT 1 FROM unnest(permissions) AS p WHERE p LIKE 'contract.%');
+		END IF;
+		IF to_regclass('metrics_template') IS NOT NULL THEN
+			UPDATE metrics_template SET sql_content = regexp_replace(sql_content, 'contract', 'rulebook', 'g')
+			WHERE sql_content LIKE '%contract%';
+		END IF;
+		IF to_regclass('entity_profile_type_metrics') IS NOT NULL THEN
+			UPDATE entity_profile_type_metrics SET
+				query_ast = regexp_replace(query_ast::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb,
+				custom_definition = regexp_replace(custom_definition::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb
+			WHERE query_ast::text ~ '"(thread\.)?contract(Version)?"' OR custom_definition::text ~ '"(thread\.)?contract(Version)?"';
+		END IF;
+	END $$;
+
 	-- Shared tables (also created by Web API for independence)
 	CREATE TABLE IF NOT EXISTS companies (
 		id VARCHAR(255) PRIMARY KEY,
@@ -130,7 +182,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
 	CREATE INDEX IF NOT EXISTS idx_users_team_id ON users(team_id);
 	
-	CREATE TABLE IF NOT EXISTS contracts (
+	CREATE TABLE IF NOT EXISTS rulebooks (
 		id UUID PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		company_id VARCHAR(255) NOT NULL,
@@ -148,57 +200,57 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	);
 	
 	-- Add company_id column if it doesn't exist (for existing databases)
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
-	CREATE INDEX IF NOT EXISTS idx_contracts_team_id ON contracts(team_id) WHERE is_deleted = false;
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
+	CREATE INDEX IF NOT EXISTS idx_rulebooks_team_id ON rulebooks(team_id) WHERE is_deleted = false;
 
 	-- Rulebook sharing (private | teams | engine)
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS sharing VARCHAR(16) NOT NULL DEFAULT 'private';
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS sharing VARCHAR(16) NOT NULL DEFAULT 'private';
 	DO $$ BEGIN
-		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'contracts_sharing_check') THEN
-			ALTER TABLE contracts ADD CONSTRAINT contracts_sharing_check CHECK (sharing IN ('private', 'teams', 'engine'));
+		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'rulebooks'::regclass AND conname = 'rulebooks_sharing_check') THEN
+			ALTER TABLE rulebooks ADD CONSTRAINT rulebooks_sharing_check CHECK (sharing IN ('private', 'teams', 'engine'));
 		END IF;
 	END $$;
 
-	CREATE TABLE IF NOT EXISTS contract_shares (
-		contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+	CREATE TABLE IF NOT EXISTS rulebook_shares (
+		rulebook_id UUID NOT NULL REFERENCES rulebooks(id) ON DELETE CASCADE,
 		team_id     VARCHAR(255) NOT NULL REFERENCES teams(id),
 		shared_by   VARCHAR(255),
 		shared_at   TIMESTAMP NOT NULL DEFAULT NOW(),
-		PRIMARY KEY (contract_id, team_id)
+		PRIMARY KEY (rulebook_id, team_id)
 	);
-	CREATE INDEX IF NOT EXISTS idx_contract_shares_team ON contract_shares(team_id);
+	CREATE INDEX IF NOT EXISTS idx_rulebook_shares_team ON rulebook_shares(team_id);
 
 	-- Rulebook deprecation (notice only)
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecated_at TIMESTAMP;
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecated_by VARCHAR(255);
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecation_message TEXT;
-	ALTER TABLE contracts ADD COLUMN IF NOT EXISTS deprecation_date DATE;
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS deprecated_at TIMESTAMP;
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS deprecated_by VARCHAR(255);
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS deprecation_message TEXT;
+	ALTER TABLE rulebooks ADD COLUMN IF NOT EXISTS deprecation_date DATE;
 
-	-- Add live_version column and backfill once for existing contracts
+	-- Add live_version column and backfill once for existing rulebooks
 	DO $$ BEGIN
-		IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'contracts' AND column_name = 'live_version') THEN
-			ALTER TABLE contracts ADD COLUMN live_version INT;
-			UPDATE contracts SET live_version = latest_version WHERE is_deleted = false;
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'rulebooks' AND column_name = 'live_version') THEN
+			ALTER TABLE rulebooks ADD COLUMN live_version INT;
+			UPDATE rulebooks SET live_version = latest_version WHERE is_deleted = false;
 		END IF;
 	END $$;
 	
 	-- Drop old constraint if it exists
-	ALTER TABLE contracts DROP CONSTRAINT IF EXISTS unique_contract_name;
-	DROP INDEX IF EXISTS idx_contracts_name_owner_active;
+	ALTER TABLE rulebooks DROP CONSTRAINT IF EXISTS unique_rulebook_name;
+	DROP INDEX IF EXISTS idx_rulebooks_name_owner_active;
 	
-	-- Create partial unique index on (name, company_id) for non-deleted contracts
-	CREATE UNIQUE INDEX IF NOT EXISTS idx_contracts_name_active
-		ON contracts(name)
+	-- Create partial unique index on (name, company_id) for non-deleted rulebooks
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_rulebooks_name_active
+		ON rulebooks(name)
 		WHERE is_deleted = false;
 
-	CREATE TABLE IF NOT EXISTS contract_versions (
+	CREATE TABLE IF NOT EXISTS rulebook_versions (
 		id UUID PRIMARY KEY,
 		version INT NOT NULL,
 		content TEXT NOT NULL,
 		source TEXT,
 		content_hash VARCHAR(64) NOT NULL,
-		contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+		rulebook_id UUID NOT NULL REFERENCES rulebooks(id) ON DELETE CASCADE,
 		created_by VARCHAR(255) NOT NULL DEFAULT '',
 		graph JSONB,
 		status VARCHAR(32) NOT NULL DEFAULT 'live',
@@ -209,48 +261,48 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		CONSTRAINT unique_contract_version UNIQUE(contract_id, version)
+		CONSTRAINT unique_rulebook_version UNIQUE(rulebook_id, version)
 	);
 
 	DO $$ BEGIN
-		IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'contract_versions' AND column_name = 'yaml_content') THEN
-			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'contract_versions' AND column_name = 'source') THEN
-				ALTER TABLE contract_versions RENAME COLUMN yaml_content TO source;
+		IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'rulebook_versions' AND column_name = 'yaml_content') THEN
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'rulebook_versions' AND column_name = 'source') THEN
+				ALTER TABLE rulebook_versions RENAME COLUMN yaml_content TO source;
 			ELSE
-				UPDATE contract_versions SET source = yaml_content WHERE source IS NULL;
-				ALTER TABLE contract_versions DROP COLUMN yaml_content;
+				UPDATE rulebook_versions SET source = yaml_content WHERE source IS NULL;
+				ALTER TABLE rulebook_versions DROP COLUMN yaml_content;
 			END IF;
 		END IF;
 	END $$;
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS source TEXT;
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'live';
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS origin VARCHAR(32) NOT NULL DEFAULT 'dashboard';
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS git_commit VARCHAR(64);
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS published_by VARCHAR(255);
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS source TEXT;
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'live';
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS origin VARCHAR(32) NOT NULL DEFAULT 'dashboard';
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS git_commit VARCHAR(64);
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS published_at TIMESTAMP;
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS published_by VARCHAR(255);
 
-	CREATE INDEX IF NOT EXISTS idx_contract_versions_contract_id ON contract_versions(contract_id);
-	CREATE INDEX IF NOT EXISTS idx_contract_versions_graph ON contract_versions USING GIN (graph) WHERE graph IS NOT NULL;
-	ALTER TABLE contract_versions ADD COLUMN IF NOT EXISTS expected_duration_ms BIGINT;
+	CREATE INDEX IF NOT EXISTS idx_rulebook_versions_rulebook_id ON rulebook_versions(rulebook_id);
+	CREATE INDEX IF NOT EXISTS idx_rulebook_versions_graph ON rulebook_versions USING GIN (graph) WHERE graph IS NOT NULL;
+	ALTER TABLE rulebook_versions ADD COLUMN IF NOT EXISTS expected_duration_ms BIGINT;
 
 	CREATE TABLE IF NOT EXISTS rulebook_imports (
 		id UUID PRIMARY KEY,
 		company_id VARCHAR(255) NOT NULL,
-		importer_contract_id UUID NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+		importer_rulebook_id UUID NOT NULL REFERENCES rulebooks(id) ON DELETE CASCADE,
 		importer_version INT NOT NULL,
 		target_name VARCHAR(255) NOT NULL,
 		pinned_version INT,
 		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		CONSTRAINT unique_rulebook_import UNIQUE(importer_contract_id, importer_version, target_name)
+		CONSTRAINT unique_rulebook_import UNIQUE(importer_rulebook_id, importer_version, target_name)
 	);
 	CREATE INDEX IF NOT EXISTS idx_rulebook_imports_target ON rulebook_imports(company_id, target_name);
 
 	CREATE TABLE IF NOT EXISTS threads (
 		id VARCHAR(255) PRIMARY KEY,
 		label VARCHAR(255),
-		contract_id VARCHAR(255),
-		contract_name VARCHAR(255),
-		contract_version INT,
+		rulebook_id VARCHAR(255),
+		rulebook_name VARCHAR(255),
+		rulebook_version INT,
 		owner_id VARCHAR(255),  -- Service account ID (threads are always created by service accounts)
 		company_id VARCHAR(255) NOT NULL,  -- Required - every thread must belong to a company
 		status VARCHAR(50) DEFAULT 'active',
@@ -265,7 +317,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 
 	-- Add missing columns for existing databases (migration safety)
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS label VARCHAR(255);
-	ALTER TABLE threads ADD COLUMN IF NOT EXISTS contract_name VARCHAR(255);
+	ALTER TABLE threads ADD COLUMN IF NOT EXISTS rulebook_name VARCHAR(255);
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'active';
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP;
 	ALTER TABLE threads ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP;
@@ -310,15 +362,15 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE INDEX IF NOT EXISTS idx_threads_created ON threads(created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_threads_status_created ON threads(status, created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_threads_owner_created ON threads(owner_id, created_at DESC);
-	CREATE INDEX IF NOT EXISTS idx_threads_contract_created ON threads(contract_name, created_at DESC);
-	CREATE INDEX IF NOT EXISTS idx_threads_contract_version_created ON threads(contract_name, contract_version, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_threads_rulebook_created ON threads(rulebook_name, created_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_threads_rulebook_version_created ON threads(rulebook_name, rulebook_version, created_at DESC);
 	
 	-- Partial index for non-active threads (completed/failed queries)
 	CREATE INDEX IF NOT EXISTS idx_threads_status_completed 
 		ON threads(status, created_at DESC) WHERE status != 'active';
 	
-	-- Keep contract_id index for backward compatibility
-	CREATE INDEX IF NOT EXISTS idx_threads_contract_id ON threads(contract_id);
+	-- Keep rulebook_id index for backward compatibility
+	CREATE INDEX IF NOT EXISTS idx_threads_rulebook_id ON threads(rulebook_id);
 	
 
 	-- Retained after thread deletion so delayed archival events cannot restore
@@ -1379,13 +1431,13 @@ END $$;
 		IF v_default_team_id IS NOT NULL THEN
 			UPDATE users SET team_id = v_default_team_id WHERE team_id IS NULL;
 			UPDATE service_accounts SET team_id = v_default_team_id WHERE team_id IS NULL;
-			UPDATE contracts SET team_id = v_default_team_id WHERE team_id IS NULL;
+			UPDATE rulebooks SET team_id = v_default_team_id WHERE team_id IS NULL;
 			UPDATE entity_profile_type SET team_id = v_default_team_id WHERE team_id IS NULL;
 		END IF;
 
 		ALTER TABLE users ALTER COLUMN team_id SET NOT NULL;
 		ALTER TABLE service_accounts ALTER COLUMN team_id SET NOT NULL;
-		ALTER TABLE contracts ALTER COLUMN team_id SET NOT NULL;
+		ALTER TABLE rulebooks ALTER COLUMN team_id SET NOT NULL;
 		ALTER TABLE entity_profile_type ALTER COLUMN team_id SET NOT NULL;
 
 		IF v_default_team_id IS NOT NULL THEN
@@ -1491,6 +1543,27 @@ END $$;
 		PRIMARY KEY (run_id, seq)
 	);
 
+ CREATE TABLE IF NOT EXISTS nango_connections (
+  company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  base_url TEXT NOT NULL,
+  secret_key_ciphertext TEXT NOT NULL,
+  webhook_signing_key_ciphertext TEXT NOT NULL DEFAULT '',
+  webhooks_enabled BOOLEAN NOT NULL DEFAULT false,
+  updated_by VARCHAR(255) NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (company_id, team_id)
+ );
+ CREATE TABLE IF NOT EXISTS nango_webhook_deliveries (
+  company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  team_id VARCHAR(255) NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL,
+  delivery_id UUID NOT NULL DEFAULT gen_random_uuid(),
+  completed BOOLEAN NOT NULL DEFAULT false,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (company_id, team_id, digest)
+ );
+
 	CREATE TABLE IF NOT EXISTS fused_connections (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -1545,7 +1618,7 @@ END $$;
 		name VARCHAR(255) NOT NULL,
 		service_slug VARCHAR(255) NOT NULL,
 		event_name VARCHAR(255) NOT NULL,
-		contract_name VARCHAR(255) NOT NULL DEFAULT '',
+		rulebook_name VARCHAR(255) NOT NULL DEFAULT '',
 		step_name VARCHAR(255) NOT NULL DEFAULT '',
 		thread_ref_key VARCHAR(255) NOT NULL DEFAULT '',
 		thread_key_path TEXT NOT NULL DEFAULT '',
@@ -1665,9 +1738,9 @@ END $$;
 	for _, index := range []string{
 		"entity_profile_type_type_key",
 		"idx_thread_access_thread_id", "idx_thread_access_thread_user_status",
-		"idx_contracts_name_company_active", "idx_threads_company_created",
+		"idx_rulebooks_name_company_active", "idx_threads_company_created",
 		"idx_threads_company_status_created", "idx_threads_company_owner",
-		"idx_threads_company_contract", "idx_threads_company_contract_version",
+		"idx_threads_company_rulebook", "idx_threads_company_rulebook_version",
 		"idx_threads_company_id", "idx_thread_tags_company_tag",
 		"idx_service_accounts_company", "idx_service_accounts_company_id",
 		"idx_api_keys_company", "idx_team_invitations_company_email",
@@ -1709,17 +1782,17 @@ WHERE tr.ref_value = @ref_value
 	(
 		'metric_avg_delivery_time',
 		NULL,
-		'Avg Delivery Time per Contract',
+		'Avg Delivery Time per Rulebook',
 		'Average time taken from thread creation to completion vs expected SLA.',
 		'SELECT
-    t.contract_name,
+    t.rulebook_name,
     ROUND(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) * 1000)::numeric, 2) AS avg_duration_ms,
     cv.expected_duration_ms
 FROM thread_refs tr
 JOIN threads t ON t.id = tr.thread_id
-JOIN contract_versions cv
-  ON cv.contract_id::text = t.contract_id
-  AND cv.version = t.contract_version
+JOIN rulebook_versions cv
+  ON cv.rulebook_id::text = t.rulebook_id
+  AND cv.version = t.rulebook_version
 WHERE tr.ref_value = @ref_value
   AND tr.ref_key = ANY(@ref_keys)
   AND t.status = ''completed''
@@ -1727,7 +1800,7 @@ WHERE tr.ref_value = @ref_value
   AND t.created_at <= @end_time
   AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
   AND cv.expected_duration_ms IS NOT NULL
-GROUP BY t.contract_name, cv.expected_duration_ms',
+GROUP BY t.rulebook_name, cv.expected_duration_ms',
 		false
 	),
 	(
@@ -1885,7 +1958,7 @@ WHERE tr.ref_value = @ref_value
 		'Recovery Rate',
 		'When delivery fails for this entity, how often do they eventually succeed on retry.',
 		'WITH failed_threads AS (
-    SELECT t.id, t.contract_name, t.created_at
+    SELECT t.id, t.rulebook_name, t.created_at
     FROM thread_refs tr
     JOIN threads t ON t.id = tr.thread_id
     WHERE tr.ref_value = @ref_value
@@ -1901,7 +1974,7 @@ recovered_threads AS (
     JOIN thread_refs tr_rec ON tr_rec.ref_value = @ref_value AND tr_rec.ref_key = ANY(@ref_keys)
     JOIN threads t_rec ON t_rec.id = tr_rec.thread_id
     WHERE t_rec.status = ''completed''
-      AND t_rec.contract_name = ft.contract_name
+      AND t_rec.rulebook_name = ft.rulebook_name
       AND t_rec.created_at > ft.created_at
       AND EXISTS (SELECT 1 FROM thread_teams _tt_rec WHERE _tt_rec.thread_id = t_rec.id AND _tt_rec.team_id = ANY(@team_ids))
 )

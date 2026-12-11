@@ -1,0 +1,115 @@
+package domain
+
+// RulebookGraph represents the minimal workflow graph structure retained for
+// waitFor claims and GraphQL schema compatibility.
+type RulebookGraph struct {
+	SemanticsVersion   int
+	Graph              Graph
+	Transitions        []Transition
+	Validation         *Validation
+	Parties            []string
+	NotificationConfig *NotificationConfig
+}
+
+// CurrentRulebookGraphSemantics identifies graphs where depends_on is a
+// partial-order constraint rather than a synthesized immediate transition.
+const CurrentRulebookGraphSemantics = 2
+
+// Graph contains the nodes, entry points, and terminal steps of the workflow
+type Graph struct {
+	Nodes         map[string]GraphNode
+	EntryPoints   []string
+	TerminalSteps []string
+	FinalStep     string
+}
+
+// GraphNode represents a step or parallel group in the workflow
+type GraphNode struct {
+	ID              string
+	Description     string
+	Owner           string
+	Role            string
+	Type            string
+	Mode            string
+	Required        bool
+	DependsOn       []string
+	Next            []string
+	Steps           []string
+	Timeout         string
+	MaxDuration     string
+	BusinessContext *BusinessContext
+	ParentGroup     string
+}
+
+// RulebookDefinition represents a compiled rulebook
+type RulebookDefinition struct {
+	RulebookName       string
+	Version            int
+	Description        string
+	EntryPoints        []string
+	Parties            []string
+	Steps              []Step
+	Transitions        []Transition
+	TerminalSteps      []string
+	Groups             []Group
+	Validation         *Validation
+	Versioning         *Versioning
+	NotificationConfig *NotificationConfig
+}
+
+// Step represents a workflow step
+type Step struct {
+	ID              string
+	Description     string `json:"description,omitempty"`
+	Owner           string
+	Role            string
+	DependsOn       []string
+	Timeout         string
+	BusinessContext *BusinessContext
+}
+
+// Group represents a parallel group of steps
+type Group struct {
+	ID    string
+	Steps []string
+	Rules *GroupRules
+}
+
+// GroupRules defines execution rules for a group
+type GroupRules struct {
+	AllMustSucceed      bool
+	MaxCombinedDuration string
+}
+
+// Validation defines rulebook-level validation rules
+type Validation struct {
+	MaxDuration               string
+	AllowMultipleTerminals    bool
+	MultipleTerminalsSeverity string
+}
+
+// Transition represents a valid step-to-step flow
+type Transition struct {
+	From       string
+	To         []string
+	Timeout    string
+	MaxRetries int
+}
+
+// Versioning defines version locking rules
+type Versioning struct {
+	ThreadsLockToVersion bool
+}
+
+// BusinessContext represents the business context structure
+type BusinessContext struct {
+	Required     []string
+	Optional     []string
+	Descriptions map[string]string `json:"descriptions,omitempty"`
+}
+
+// NotificationConfig defines notification scope configuration for a rulebook
+type NotificationConfig struct {
+	DefaultScope string
+	RoleDefaults map[string]string
+}

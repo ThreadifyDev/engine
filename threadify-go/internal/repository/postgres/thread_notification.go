@@ -212,9 +212,9 @@ func (r *ThreadNotificationRepository) GetNotificationSummary(
 		return nil, fmt.Errorf("failed to query notification summary: %w", err)
 	}
 
-	// Set boolean flags
+	// Set boolean flags (major violations are higher severity than warning, so surface them too)
 	summary.HasCritical = summary.CriticalCount > 0
-	summary.HasWarnings = summary.WarningCount > 0
+	summary.HasWarnings = summary.WarningCount > 0 || summary.MajorCount > 0
 
 	// All archived notifications are validation source (execution is ephemeral)
 	summary.ValidationCount = summary.TotalNotifications
@@ -227,7 +227,7 @@ func (r *ThreadNotificationRepository) GetNotificationSummary(
 func (r *ThreadNotificationRepository) GetGlobalNotifications(
 	ctx context.Context,
 	companyID string,
-	contractName *string,
+	rulebookName *string,
 	refKey *string,
 	refValue *string,
 	severity []string,
@@ -272,9 +272,9 @@ func (r *ThreadNotificationRepository) GetGlobalNotifications(
 		argIndex += len(scopeArgs)
 	}
 
-	if contractName != nil && *contractName != "" {
-		query += fmt.Sprintf(" AND t.contract_name = $%d", argIndex)
-		args = append(args, *contractName)
+	if rulebookName != nil && *rulebookName != "" {
+		query += fmt.Sprintf(" AND t.rulebook_name = $%d", argIndex)
+		args = append(args, *rulebookName)
 		argIndex++
 	}
 

@@ -128,7 +128,7 @@ func (r *pgRelationResolver) Parent(ctx context.Context, threadID string, refs m
 	return &threads[0], nil
 }
 
-func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs map[string]string, contract string) ([]rulebook.Thread, error) {
+func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs map[string]string, rulebookRec string) ([]rulebook.Thread, error) {
 	if threadID == "" {
 		return []rulebook.Thread{}, nil
 	}
@@ -138,9 +138,9 @@ func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs
 	}
 
 	args := []any{threadID, r.companyID, directChild}
-	rkExtra := r.appendVisibilityFilters(ctx, "rt", contract, &args)
+	rkExtra := r.appendVisibilityFilters(ctx, "rt", rulebookRec, &args)
 	selectCols, useInlineLive := r.relationSelectCols(&args)
-	tExtra := r.appendVisibilityFilters(ctx, "t", contract, &args)
+	tExtra := r.appendVisibilityFilters(ctx, "t", rulebookRec, &args)
 
 	query := fmt.Sprintf(`
 		WITH reverse_kids AS (
@@ -176,11 +176,11 @@ func (r *pgRelationResolver) Children(ctx context.Context, threadID string, refs
 	return r.queryRelationThreads(ctx, query, args, useInlineLive)
 }
 
-func (r *pgRelationResolver) appendVisibilityFilters(ctx context.Context, alias, contractFilter string, args *[]any) string {
+func (r *pgRelationResolver) appendVisibilityFilters(ctx context.Context, alias, rulebookFilter string, args *[]any) string {
 	var sb strings.Builder
-	if contractFilter != "" {
-		*args = append(*args, contractFilter)
-		sb.WriteString(fmt.Sprintf(` AND %s.contract_name = $%d`, alias, len(*args)))
+	if rulebookFilter != "" {
+		*args = append(*args, rulebookFilter)
+		sb.WriteString(fmt.Sprintf(` AND %s.rulebook_name = $%d`, alias, len(*args)))
 	}
 	if r.enforceTeamScope() {
 		if clause, scopeArgs, ok := TeamScopeFromContext(ctx).ThreadClauses(alias, len(*args)+1); ok {
@@ -237,7 +237,7 @@ func (r *pgRelationResolver) relationSelectCols(args *[]any) (string, bool) {
 
 	cols := `
 		t.id,
-		COALESCE(t.contract_name, ''),
+		COALESCE(t.rulebook_name, ''),
 		COALESCE(t.status, ` + domain.SQLThreadStatusActive + `),
 		t.created_at,
 		t.completed_at,
@@ -275,7 +275,7 @@ func (r *pgRelationResolver) scanRelationRows(
 	}
 	type rawRelationRow struct {
 		id           string
-		contractName string
+		rulebookName string
 		status       string
 		createdAt    time.Time
 		completedAt  *time.Time
@@ -289,7 +289,7 @@ func (r *pgRelationResolver) scanRelationRows(
 	for rows.Next() {
 		var row rawRelationRow
 		if err := rows.Scan(
-			&row.id, &row.contractName, &row.status, &row.createdAt, &row.completedAt,
+			&row.id, &row.rulebookName, &row.status, &row.createdAt, &row.completedAt,
 			&row.tags, &row.refsRaw, &row.liveStepsRaw, &row.actStepsRaw,
 		); err != nil {
 			return nil, fmt.Errorf("scan linked thread: %w", err)
@@ -394,7 +394,7 @@ func (r *pgRelationResolver) scanRelationRows(
 
 		out = append(out, rulebook.Thread{
 			ID:        row.id,
-			Contract:  row.contractName,
+			Rulebook:  row.rulebookName,
 			Status:    status,
 			StartedAt: startedAt,
 			Refs:      refs,

@@ -23,22 +23,22 @@ const fusedOAuthSessionTTL = 15 * time.Minute
 // FusedConnectionStatusDTO is the safe, credential-free representation returned to UI and CLI callers.
 // Plaintext execution_token, OAuth tokens, and webhook_secret are NEVER included here.
 type FusedConnectionStatusDTO struct {
-	Connected             bool                    `json:"connected"`
-	CanManage             bool                    `json:"can_manage"`
-	Team                  FusedTeamRefDTO         `json:"team"`
-	ID                    string                  `json:"id,omitempty"`
-	EngineURL             string                  `json:"engineUrl,omitempty"`
-	GRPCURL               string                  `json:"grpcUrl,omitempty"`
-	AppFamilyID           string                  `json:"appFamilyId,omitempty"`
-	AppName               string                  `json:"appName,omitempty"`
-	ActiveVersionID       string                  `json:"activeVersionId,omitempty"`
-	ActiveVersionLabel    string                  `json:"activeVersionLabel,omitempty"`
-	HasExecutionToken     bool                    `json:"hasExecutionToken"`
-	ExecutionTokenPreview string                  `json:"executionTokenPreview,omitempty"`
-	OAuthLinked           bool                    `json:"oauthLinked"`
-	OAuthClientID         string                  `json:"oauthClientId,omitempty"`
-	WebhooksEnabled       bool                    `json:"webhooksEnabled"`
-	HasWebhookSecret      bool                    `json:"hasWebhookSecret"`
+	Connected             bool                     `json:"connected"`
+	CanManage             bool                     `json:"can_manage"`
+	Team                  FusedTeamRefDTO          `json:"team"`
+	ID                    string                   `json:"id,omitempty"`
+	EngineURL             string                   `json:"engineUrl,omitempty"`
+	GRPCURL               string                   `json:"grpcUrl,omitempty"`
+	AppFamilyID           string                   `json:"appFamilyId,omitempty"`
+	AppName               string                   `json:"appName,omitempty"`
+	ActiveVersionID       string                   `json:"activeVersionId,omitempty"`
+	ActiveVersionLabel    string                   `json:"activeVersionLabel,omitempty"`
+	HasExecutionToken     bool                     `json:"hasExecutionToken"`
+	ExecutionTokenPreview string                   `json:"executionTokenPreview,omitempty"`
+	OAuthLinked           bool                     `json:"oauthLinked"`
+	OAuthClientID         string                   `json:"oauthClientId,omitempty"`
+	WebhooksEnabled       bool                     `json:"webhooksEnabled"`
+	HasWebhookSecret      bool                     `json:"hasWebhookSecret"`
 	WebhookEndpointURL    string                   `json:"webhookEndpointUrl,omitempty"`
 	Operations            []FusedOperationSummary  `json:"operations"`
 	OperationCount        int                      `json:"operationCount"`
@@ -48,10 +48,10 @@ type FusedConnectionStatusDTO struct {
 	WebhookHandlers       []domain.WebhookHandler  `json:"webhookHandlers"`
 	WebhookHandlersCount  int                      `json:"webhookHandlersCount"`
 	EventMappingsCount    int                      `json:"eventMappingsCount"`
-	LastHealthStatus      string                  `json:"lastHealthStatus,omitempty"`
-	LastHealthError       string                  `json:"lastHealthError,omitempty"`
-	LastHealthCheckedAt   string                  `json:"lastHealthCheckedAt,omitempty"`
-	UpdatedAt             string                  `json:"updatedAt,omitempty"`
+	LastHealthStatus      string                   `json:"lastHealthStatus,omitempty"`
+	LastHealthError       string                   `json:"lastHealthError,omitempty"`
+	LastHealthCheckedAt   string                   `json:"lastHealthCheckedAt,omitempty"`
+	UpdatedAt             string                   `json:"updatedAt,omitempty"`
 	// GeneratedWebhookSecret is populated ONLY once on initial creation or explicit secret rotation.
 	GeneratedWebhookSecret string `json:"generatedWebhookSecret,omitempty"`
 }
@@ -140,7 +140,7 @@ type FusedEventMappingInput struct {
 	Name            string            `json:"name,omitempty"`
 	ServiceSlug     string            `json:"service"`
 	EventName       string            `json:"event"`
-	ContractName    string            `json:"contract"`
+	RulebookName    string            `json:"rulebook"`
 	StepName        string            `json:"step"`
 	ThreadRefKey    string            `json:"threadRefKey,omitempty"`
 	ThreadKeyPath   string            `json:"threadKeyPath,omitempty"`
@@ -212,12 +212,18 @@ func (s *FusedService) notifyChanged() {
 }
 
 func (s *FusedService) resolveScopedTeam(ctx context.Context, companyID, teamRef string) (*domain.FusedTeamInfo, int, map[string]any) {
+	return resolveConnectorTeam(ctx, s.store, companyID, teamRef)
+}
+
+func resolveConnectorTeam(ctx context.Context, store interface {
+	ResolveTeam(context.Context, string, string) (*domain.FusedTeamInfo, error)
+}, companyID, teamRef string) (*domain.FusedTeamInfo, int, map[string]any) {
 	scope := postgres.TeamScopeFromContext(ctx)
 	requested := strings.TrimSpace(teamRef)
 	if requested == "" && !scope.All && len(scope.TeamIDs) > 0 {
 		requested = scope.TeamIDs[0]
 	}
-	info, err := s.store.ResolveTeam(ctx, companyID, requested)
+	info, err := store.ResolveTeam(ctx, companyID, requested)
 	if err != nil {
 		if status, ok := teams.HTTPStatus(err); ok {
 			return nil, status, map[string]any{"error": "team_not_found", "message": err.Error()}
@@ -892,9 +898,9 @@ func (s *FusedService) TestConnection(ctx context.Context, companyID, teamRef st
 		conn.LastHealthError = checkErr.Error()
 		conn.LastHealthCheckedAt = &now
 		return http.StatusOK, map[string]any{
-			"ok":      false,
-			"error":   checkErr.Error(),
-			"status":  s.toStatusDTO(ctx, conn, team, canManage, requestOrigin, ""),
+			"ok":     false,
+			"error":  checkErr.Error(),
+			"status": s.toStatusDTO(ctx, conn, team, canManage, requestOrigin, ""),
 		}
 	}
 
@@ -1122,7 +1128,7 @@ func (s *FusedService) SyncEventMappings(ctx context.Context, companyID, userID 
 			Name:            strings.TrimSpace(in.Name),
 			ServiceSlug:     strings.TrimSpace(in.ServiceSlug),
 			EventName:       strings.TrimSpace(in.EventName),
-			ContractName:    strings.TrimSpace(in.ContractName),
+			RulebookName:    strings.TrimSpace(in.RulebookName),
 			StepName:        strings.TrimSpace(in.StepName),
 			ThreadRefKey:    threadRefKey,
 			ThreadKeyPath:   threadKeyPath,
@@ -1134,13 +1140,13 @@ func (s *FusedService) SyncEventMappings(ctx context.Context, companyID, userID 
 		if m.Status == "" {
 			m.Status = "success"
 		}
-		if m.Name == "" && m.ServiceSlug != "" && m.EventName != "" && m.ContractName != "" && m.StepName != "" {
-			m.Name = fmt.Sprintf("%s.%s->%s.%s", m.ServiceSlug, m.EventName, m.ContractName, m.StepName)
+		if m.Name == "" && m.ServiceSlug != "" && m.EventName != "" && m.RulebookName != "" && m.StepName != "" {
+			m.Name = fmt.Sprintf("%s.%s->%s.%s", m.ServiceSlug, m.EventName, m.RulebookName, m.StepName)
 		}
-		if m.ServiceSlug == "" || m.EventName == "" || m.ContractName == "" || m.StepName == "" || m.Name == "" {
+		if m.ServiceSlug == "" || m.EventName == "" || m.RulebookName == "" || m.StepName == "" || m.Name == "" {
 			return http.StatusBadRequest, map[string]any{
 				"error":   "invalid_mapping",
-				"message": fmt.Sprintf("mapping[%d] requires service, event, rulebook (contract), and step", i),
+				"message": fmt.Sprintf("mapping[%d] requires service, event, rulebook, and step", i),
 			}
 		}
 		switch m.Status {

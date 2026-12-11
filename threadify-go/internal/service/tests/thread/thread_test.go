@@ -10,26 +10,26 @@ import (
 	"github.com/threadify/engine/internal/service"
 )
 
-func TestParseContractIdentifier(t *testing.T) {
+func TestParseRulebookIdentifier(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
 		wantName string
 		wantVer  int
 	}{
-		{"no version suffix", "my_contract", "my_contract", 0},
-		{"version suffix", "my_contract:3", "my_contract", 3},
-		{"zero version ignored", "my_contract:0", "my_contract:0", 0},
-		{"negative version ignored", "my_contract:-1", "my_contract:-1", 0},
-		{"non-numeric suffix ignored", "my_contract:abc", "my_contract:abc", 0},
-		{"multiple colons uses last", "ns:my_contract:5", "ns:my_contract", 5},
+		{"no version suffix", "my_rulebook", "my_rulebook", 0},
+		{"version suffix", "my_rulebook:3", "my_rulebook", 3},
+		{"zero version ignored", "my_rulebook:0", "my_rulebook:0", 0},
+		{"negative version ignored", "my_rulebook:-1", "my_rulebook:-1", 0},
+		{"non-numeric suffix ignored", "my_rulebook:abc", "my_rulebook:abc", 0},
+		{"multiple colons uses last", "ns:my_rulebook:5", "ns:my_rulebook", 5},
 		{"empty string", "", "", 0},
 		{"colon only", ":", ":", 0},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			name, ver := service.ParseContractIdentifier(tc.input)
+			name, ver := service.ParseRulebookIdentifier(tc.input)
 			assert.Equal(t, tc.wantName, name)
 			assert.Equal(t, tc.wantVer, ver)
 		})

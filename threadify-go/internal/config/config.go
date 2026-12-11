@@ -132,7 +132,7 @@ type AuthConfig struct {
 
 // CacheConfig holds cache configuration
 type CacheConfig struct {
-	ContractTTLMs int `yaml:"contract_ttl_ms" mapstructure:"contract_ttl_ms"` // Default: 18000000ms (5 hours)
+	RulebookTTLMs int `yaml:"rulebook_ttl_ms" mapstructure:"rulebook_ttl_ms"` // Default: 18000000ms (5 hours)
 }
 
 // LoggingConfig holds logging configuration

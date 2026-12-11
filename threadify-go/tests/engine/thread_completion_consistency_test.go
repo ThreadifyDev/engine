@@ -29,7 +29,7 @@ func setupSingleCompanyTestUser(t *testing.T) *enginetest.TestUser {
 	return &enginetest.TestUser{ID: userID, Email: email, Token: token, ApiKey: apiKey, CompanyID: companyID, ServiceAccountID: serviceAccountID}
 }
 
-func TestWebSocket_ContractFreeCompletion_VisibleInGraphQL(t *testing.T) {
+func TestWebSocket_RulebookFreeCompletion_VisibleInGraphQL(t *testing.T) {
 	user := setupSingleCompanyTestUser(t)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 

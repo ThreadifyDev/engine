@@ -11,7 +11,7 @@ func TestThreadMirrorDenialsCoalesceAndInvalidate(t *testing.T) {
 	mirror := NewThreadMirrorStore()
 	mirror.SeedCreatedWithAccess(&domain.Thread{
 		ID:           "t-guard",
-		ContractName: "agent",
+		RulebookName: "agent",
 		Status:       domain.ThreadStatusActive,
 	}, "owner-1", nil)
 

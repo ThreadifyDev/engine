@@ -60,7 +60,7 @@ func verifyReadsAreGraphQL(t *testing.T, apiURL, apiKey string) {
 		// An integration key isn't a person, and the agent is for dashboard sessions.
 		{`{ userProfile }`, "userProfile", "/v1/user/profile", "", "human_profile_required", 0},
 		{`{ agentStatus }`, "agentStatus", "/v1/agent/status", "", "*", http.StatusUnauthorized},
-		{`{ rulebooks { totalCount } }`, "rulebooks", "/v1/contracts", "totalCount", "", 0},
+		{`{ rulebooks { totalCount } }`, "rulebooks", "/v1/rulebooks", "totalCount", "", 0},
 	} {
 		got := query(read.query)
 		switch {

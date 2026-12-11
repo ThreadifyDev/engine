@@ -40,7 +40,7 @@ threadify job diff threadify/jobs/refund_notify.job.ts [--against N]
 threadify job sync threadify/jobs/refund_notify.job.ts [--team <slug>] [--publish]
 threadify job publish refund_notify --version 1
 threadify job runs [name] [--thread-id ID] [--status STATUS]
-threadify job graph [--contract <name>] [--include-drafts]
+threadify job graph [--rulebook <name>] [--include-drafts]
 ```
 
 ## Inbound webhooks (`@threadify/webhooks`)
@@ -74,9 +74,9 @@ threadify profile sync threadify/profiles --yes                              # S
 
 ```sh
 threadify teams list [--include-deleted] [--json]
-threadify contracts list
-threadify contracts get --id CONTRACT_ID
-threadify contracts versions --id CONTRACT_ID
+threadify rulebooks list
+threadify rulebooks get --id RULEBOOK_ID
+threadify rulebooks versions --id RULEBOOK_ID
 threadify threads list --status active
 threadify threads get --id THREAD_ID
 threadify profiles create --type-id TYPE_ID --ref-value CUST-001 --name "Jane Doe"

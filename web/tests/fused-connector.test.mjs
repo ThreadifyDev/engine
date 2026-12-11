@@ -91,7 +91,6 @@ const baseProps = {
   onToggleWebhooks() {},
   onTestConnection() {},
   onDisconnect() {},
-  onReload() {},
 };
 
 test('FusedConnectorView renders OAuth and Direct Token modes when disconnected', () => {
@@ -216,7 +215,8 @@ test('FusedConnectorView renders decluttered connected bar with Actions dropdown
   assert.match(providersHtml, /href="\/u\/connectors\/providers\/fused\?team=payments"/);
   assert.match(providersHtml, /billing-sdk v1\.1\.0/);
   assert.match(providersHtml, /Nango/);
-  assert.match(providersHtml, /Coming soon/);
+  assert.match(providersHtml, /href="\/u\/connectors\/providers\/nango\?team=payments"/);
+  assert.doesNotMatch(providersHtml, /Coming soon/);
 
   // Dedicated Webhooks tab renders provider-agnostic @threadify/webhooks handlers + Pause toggle
   const webhooksHtml = renderWebhooksView({
@@ -335,7 +335,7 @@ test('Fused API client routes reads through GraphQL and writes through /v1/conne
         {
           service: 'stripe',
           event: 'charge.disputed',
-          contract: 'order_flow',
+          rulebook: 'order_flow',
           step: 'dispute_opened',
           threadRefKey: 'order_id',
           threadKeyPath: 'data.object.metadata.order_id',
@@ -343,7 +343,7 @@ test('Fused API client routes reads through GraphQL and writes through /v1/conne
         {
           service: 'shippo',
           event: 'track_updated',
-          contract: 'order_flow',
+          rulebook: 'order_flow',
           step: 'shipment_updated',
           threadRefKey: 'order_id',
           threadKeyPath: 'metadata.order_id',

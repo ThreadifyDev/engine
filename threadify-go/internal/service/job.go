@@ -170,8 +170,9 @@ func (l *ThreadJobLedger) LoadJobStepFromLedger(ctx context.Context, targetThrea
 type JobService struct {
 	store         domain.JobStore
 	ledger        JobLedger
-	contracts     domain.ContractRepository
+	rulebooks     domain.RulebookRepository
 	fusedSvc      *FusedService
+	nangoSvc      *NangoService
 	planSvc       domain.PlanService
 	pool          *workerpool.Pool
 	cfg           config.JobsConfig
@@ -208,7 +209,7 @@ const (
 func NewJobService(
 	store domain.JobStore,
 	ledger JobLedger,
-	contracts domain.ContractRepository,
+	rulebooks domain.RulebookRepository,
 	planSvc domain.PlanService,
 	pool *workerpool.Pool,
 	cfg config.JobsConfig,
@@ -220,7 +221,7 @@ func NewJobService(
 	return &JobService{
 		store:     store,
 		ledger:    ledger,
-		contracts: contracts,
+		rulebooks: rulebooks,
 		planSvc:   planSvc,
 		pool:      pool,
 		cfg:       cfg,
@@ -228,6 +229,8 @@ func NewJobService(
 		logger:    logger,
 	}
 }
+
+func (s *JobService) SetNangoService(svc *NangoService) { s.nangoSvc = svc }
 
 func (s *JobService) SetFusedService(fusedSvc *FusedService) {
 	if s != nil {
@@ -320,6 +323,8 @@ type TransitionJobStatusRequest struct {
 }
 
 type TestJobRequest struct {
+	MockNango   map[string]job.MockNangoResponse `json:"mockNango,omitempty"`
+	LiveNango   bool                             `json:"liveNango,omitempty"`
 	Compiled    string                           `json:"compiled"`
 	Source      string                           `json:"source,omitempty"`
 	ThreadID    string                           `json:"threadId,omitempty"`
@@ -335,6 +340,7 @@ type TestJobRequest struct {
 }
 
 type TestJobResponse struct {
+	NangoCalls       []job.NangoCallRecord `json:"nangoCalls"`
 	Job              string                `json:"job"`
 	DeclaredSteps    []string              `json:"declaredSteps"`
 	DeclaredFusedOps []string              `json:"declaredFusedOps,omitempty"`
@@ -696,7 +702,7 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 	} else {
 		snap = job.ThreadSnapshot{
 			ID:        "dry-run-thread",
-			Contract:  req.Rulebook,
+			Rulebook:  req.Rulebook,
 			Status:    domain.ThreadStatusActive.String(),
 			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 			Refs:      map[string]string{},
@@ -710,7 +716,7 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 		inputMap = map[string]any{}
 	}
 	trig := job.JobTriggerContext{
-		Rulebook:    fallbackStr(req.Rulebook, snap.Contract),
+		Rulebook:    fallbackStr(req.Rulebook, snap.Rulebook),
 		Rule:        req.Rule,
 		TriggerType: fallbackStr(req.TriggerType, "manual"),
 		EventID:     "dry-run-" + uuid.NewString(),
@@ -744,11 +750,14 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 		LiveHTTP:   req.LiveHTTP,
 		MockHTTP:   req.MockHTTP,
 		LiveFused:  req.LiveFused,
+		LiveNango:  req.LiveNango,
+		MockNango:  req.MockNango,
 		MockFused:  req.MockFused,
 		HTTPConfig: s.httpConfig(team),
 	}, job.RunDeps{
 		Secret:       s.secretResolver(team),
 		ResolveFused: s.fusedResolver(companyID, team),
+		CallNango:    s.nangoCaller(companyID, team),
 	})
 
 	resp := TestJobResponse{
@@ -760,6 +769,7 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 		resp.Steps = res.Steps
 		resp.HTTPCalls = res.HTTPCalls
 		resp.FusedCalls = res.FusedCalls
+		resp.NangoCalls = res.NangoCalls
 		resp.ExtractedRefs = res.ExtractedRefs
 		resp.DurationMs = res.DurationMs
 	}
@@ -861,7 +871,7 @@ func (s *JobService) prepareRun(
 	}
 	triggerType := fallbackStr(ev.TriggerType, "step")
 	trigCtxJSON, _ := json.Marshal(job.JobTriggerContext{
-		Rulebook:        fallbackStr(ev.RulebookName, ev.ContractName),
+		Rulebook:        fallbackStr(ev.RulebookName, ev.ThreadRulebookName),
 		RulebookVersion: ev.RulebookVersion,
 		Rule:            ev.Rule,
 		TriggerType:     triggerType,
@@ -1122,6 +1132,7 @@ func (s *JobService) runJob(ctx context.Context, wf *job.Job, run *domain.JobRun
 	deps := job.RunDeps{
 		Secret:       s.secretResolver(team),
 		ResolveFused: s.fusedResolver(run.CompanyID, team),
+		CallNango:    s.nangoCaller(run.CompanyID, team),
 		LoadStep: func(stepCtx context.Context, seq int, stepName, idempKey string) (bool, json.RawMessage, error) {
 			if run.FirstStart {
 				return false, nil, nil
@@ -1466,6 +1477,15 @@ func (s *JobService) httpConfig(team jobTeam) job.HTTPConfig {
 	}
 }
 
+func (s *JobService) nangoCaller(companyID string, team jobTeam) func(context.Context, job.NangoAction) (job.NangoResponse, error) {
+	return func(ctx context.Context, req job.NangoAction) (job.NangoResponse, error) {
+		if s.nangoSvc == nil {
+			return job.NangoResponse{}, errors.New("Nango connector service is not configured")
+		}
+		return s.nangoSvc.CallAction(ctx, companyID, team.ID, req)
+	}
+}
+
 func (s *JobService) fusedResolver(companyID string, team jobTeam) func(context.Context) (job.FusedTargetConfig, error) {
 	return func(ctx context.Context) (job.FusedTargetConfig, error) {
 		if s.fusedSvc == nil {
@@ -1786,7 +1806,7 @@ func buildThreadSnapshot(th *domain.Thread, steps []rulebook.Step) job.ThreadSna
 	}
 	return job.ThreadSnapshot{
 		ID:        th.ID,
-		Contract:  th.ContractName,
+		Rulebook:  th.RulebookName,
 		Status:    string(th.Status),
 		StartedAt: startedAt,
 		ParentID:  parentID,

@@ -21,8 +21,8 @@ export type ThreadTimeRange = 'all' | '24h' | '7d' | '30d' | '90d' | 'custom';
 export interface ThreadSearchFilterState {
   searchQuery?: string;
   threadId?: string;
-  contractName?: string;
-  contractVersion?: number;
+  rulebookName?: string;
+  rulebookVersion?: number;
   refs: RefFilter[];
   timeRange: ThreadTimeRange;
   startedAfter?: string;
@@ -35,8 +35,8 @@ export function hasActiveThreadFilters(filters: ThreadSearchFilterState): boolea
   return Boolean(
     filters.searchQuery?.trim() ||
     filters.threadId?.trim() ||
-    filters.contractName?.trim() ||
-    filters.contractVersion !== undefined ||
+    filters.rulebookName?.trim() ||
+    filters.rulebookVersion !== undefined ||
     filters.status ||
     filters.team ||
     filters.timeRange !== 'all' ||
@@ -60,8 +60,8 @@ export interface ThreadSearchFiltersProps {
   submitLabel?: string;
   loadingLabel?: string;
   submitIcon?: ReactNode;
-  contractLabel?: string;
-  contractPlaceholder?: string;
+  rulebookLabel?: string;
+  rulebookPlaceholder?: string;
   includeActiveStatus?: boolean;
   include90d?: boolean;
   defaultShowAdvanced?: boolean;
@@ -80,13 +80,13 @@ export default function ThreadSearchFilters({
   isLoading = false,
   embedded = false,
   label = 'Search Threads',
-  placeholder = 'Search by thread ID, contract, tag, team, or reference value...',
+  placeholder = 'Search by thread ID, rulebook, tag, team, or reference value...',
   tip,
   submitLabel = 'Search',
   loadingLabel = 'Searching...',
   submitIcon,
-  contractLabel = 'Filter by Contract',
-  contractPlaceholder = 'e.g., order_fulfillment (optional)',
+  rulebookLabel = 'Filter by Rulebook',
+  rulebookPlaceholder = 'e.g., order_fulfillment (optional)',
   includeActiveStatus = true,
   include90d = false,
   defaultShowAdvanced = false,
@@ -166,7 +166,7 @@ export default function ThreadSearchFilters({
           {tip ?? (
             <>
               <b>Tip</b>: Use{' '}
-              <code className="break-all rounded bg-gray-100 px-1 py-0.5">contract:order_fulfillment</code>,{' '}
+              <code className="break-all rounded bg-gray-100 px-1 py-0.5">rulebook:order_fulfillment</code>,{' '}
               <code className="break-all rounded bg-gray-100 px-1 py-0.5">ref:customer@example.com</code>,{' '}
               <code className="break-all rounded bg-gray-100 px-1 py-0.5">tag:vip</code> or{' '}
               <code className="break-all rounded bg-gray-100 px-1 py-0.5">team:payments</code> for specific searches
@@ -203,17 +203,17 @@ export default function ThreadSearchFilters({
       {/* Advanced Filters */}
       {showAdvanced && (
         <div className="grid gap-5 border-t border-stone-100 pt-5 md:grid-cols-2">
-          {/* Contract / Rulebook Filter */}
+          {/* Rulebook / Rulebook Filter */}
           <div>
             <label className="mb-2 block text-sm font-medium text-stone-700">
               <FileText className="mr-1 inline h-4 w-4" />
-              {contractLabel}
+              {rulebookLabel}
             </label>
             <input
               type="text"
-              placeholder={contractPlaceholder}
-              value={filters.contractName || ''}
-              onChange={(e) => onChange({ ...filters, contractName: e.target.value })}
+              placeholder={rulebookPlaceholder}
+              value={filters.rulebookName || ''}
+              onChange={(e) => onChange({ ...filters, rulebookName: e.target.value })}
               className={threadFilterInputClass}
             />
           </div>

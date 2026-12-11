@@ -68,9 +68,9 @@ type SubStep {
 type Thread {
   id: ID!
   label: String
-  contractId: String
-  contractVersion: Int
-  contractName: String
+  rulebookId: String
+  rulebookVersion: Int
+  rulebookName: String
   ownerId: String!
   companyId: String!
   status: String!
@@ -150,7 +150,7 @@ type HashChainStatus {
   seal: JSON
 }
 
-type ContractGraph {
+type RulebookGraph {
   graph: Graph!
   transitions: [Transition!]
   validation: Validation
@@ -204,8 +204,8 @@ type Query {
   # General thread search with flexible filtering (company-scoped by JWT, max limit: 100)
   threads(
     actor: String
-    contractName: String
-    contractVersion: Int
+    rulebookName: String
+    rulebookVersion: Int
     status: String
     tags: [String!]
     # Exact ref pairs to match, e.g. { order_id: "ORD-1" }. Values must be strings.
@@ -221,10 +221,10 @@ type Query {
     offset: Int = 0
   ): ThreadConnection!
   
-  # Contract-specific thread queries (optimized for contract monitoring, max limit: 100)
-  threadsByContract(
-    contractName: String!
-    contractVersion: Int
+  # Rulebook-specific thread queries (optimized for rulebook monitoring, max limit: 100)
+  threadsByRulebook(
+    rulebookName: String!
+    rulebookVersion: Int
     actor: String
     status: String
     tags: [String!]
@@ -261,8 +261,8 @@ type Query {
   # Get thread chain starting from root, following linkedThread relationships
   threadChain(rootId: ID!, maxDepth: Int = 3): [Thread!]!
   
-  # Get contract graph by name and version (version defaults to latest if not provided)
-  contractGraph(name: String!, version: Int): ContractGraph!
+  # Get the legacy rulebook graph by name and version (version defaults to latest if not provided)
+  rulebookGraph(name: String!, version: Int): RulebookGraph!
 
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
@@ -336,6 +336,7 @@ type Query {
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
   fusedConnector(team: String): JSON!
+  nangoConnector(team: String): JSON!
   # Fused App OpenAPI schema and generated TypeScript declaration for @threadify/jobs.
   fusedOpenApi(team: String): JSON!
   # Declarative inbound Fused webhook event-to-step mappings for a team.
@@ -402,7 +403,7 @@ type Query {
   jobRuns(job: String, threadId: String, status: String, limit: Int): [JobRunInfo!]!
 
   # Dynamic topology graph stitching inputs, rulebooks/rules, jobs, HTTP hosts, and job steps.
-  jobFlowGraph(contract: String, includeDrafts: Boolean): JobFlowGraph!
+  jobFlowGraph(rulebook: String, includeDrafts: Boolean): JobFlowGraph!
 
   # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and jobs.
   threadComparisonFlow(threadId: ID!): ThreadComparisonFlow!
@@ -419,9 +420,9 @@ type Query {
   # same threads. Read-only: save it as a draft version with POST /v1/rulebooks/sync.
   rulebookDraft(input: RulebookDraftInput!): RulebookDraft!
 
-  # Get violations across threads, filterable by contract, entity, and severity.
-  contractViolations(
-    contractName: String
+  # Get violations across threads, filterable by rulebook, entity, and severity.
+  rulebookViolations(
+    rulebookName: String
     refKey: String
     refValue: String
     severity: [String!]
@@ -641,7 +642,7 @@ type RulebookRecentViolation {
 
 # Which threads to map, draft from or backtest on. `since` and `until` are RFC 3339 times.
 input RulebookThreadSelector {
-  contract: String
+  rulebook: String
   refs: [RulebookRefFilter!]
   step: String
   tag: String
@@ -1177,7 +1178,7 @@ type FlowGraphNode {
   id: ID!
   kind: String!
   label: String!
-  contract: String
+  rulebook: String
   status: String
   version: Int
   metadata: JSON
@@ -1188,7 +1189,7 @@ type FlowGraphEdge {
   to: String!
   kind: String!
   label: String
-  contract: String
+  rulebook: String
 }
 
 type FlowGraphWarning {
@@ -1207,7 +1208,7 @@ type FlowGraphSummary {
 }
 
 type JobFlowGraph {
-  contract: String
+  rulebook: String
   includeDrafts: Boolean!
   nodes: [FlowGraphNode!]!
   edges: [FlowGraphEdge!]!
@@ -1260,8 +1261,8 @@ type ComparisonFlowEdge {
 type ThreadComparisonFlow {
   threadId: ID!
   threadStatus: String!
-  contractName: String
-  contractVersion: Int
+  rulebookName: String
+  rulebookVersion: Int
   hasRulebook: Boolean!
   rulebooks: [ComparisonRulebookInfo!]!
   nodes: [ComparisonFlowNode!]!

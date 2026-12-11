@@ -174,7 +174,7 @@ func NewThreadService(
 	db *database.PostgresDB,
 	stepEventService *StepEventService,
 	threadRepo domain.ThreadRepository,
-	contractTTLSeconds int,
+	rulebookTTLSeconds int,
 	natsClient *natsrepo.Client,
 	natsPublisher domain.NotificationPublisher,
 	natsArchivalPublisher *natsrepo.ArchivalPublisher,
@@ -189,7 +189,7 @@ func NewThreadService(
 		WithDatabase(db).
 		WithStepEventService(stepEventService).
 		WithThreadRepository(threadRepo).
-		WithContractTTL(contractTTLSeconds).
+		WithRulebookTTL(rulebookTTLSeconds).
 		WithNATSClient(natsClient).
 		WithNATSPublisher(natsPublisher).
 		WithNATSArchivalPublisher(natsArchivalPublisher).
@@ -293,13 +293,13 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 	}
 
 	start := perf.Now()
-	perf.LogStructured("HandleStartThread BEGIN", zap.String("owner", ownerID), zap.String("contract", req.ContractName))
+	perf.LogStructured("HandleStartThread BEGIN", zap.String("owner", ownerID), zap.String("rulebook", req.RulebookName))
 
 	if ownerID == "" || companyID == "" || (requireConnection && !s.connectionMgr.IsConnected(ownerID)) {
 		return errResp("Not authenticated. Please connect first.")
 	}
-	if req.ContractName != "" && req.Role == "" {
-		return errResp("Role is required when contract name is provided")
+	if req.RulebookName != "" && req.Role == "" {
+		return errResp("Role is required when a rulebook name is provided")
 	}
 
 	startedAt := time.Now()
@@ -316,19 +316,19 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 		return errResp("Cannot start thread: " + err.Error())
 	}
 
-	var contractVersion int
-	var parsedContractName, contractUUID string
+	var rulebookVersion int
+	var parsedRulebookName, rulebookUUID string
 
-	if req.ContractName != "" {
-		parsedContractName, contractVersion = parseContractIdentifier(req.ContractName)
+	if req.RulebookName != "" {
+		parsedRulebookName, rulebookVersion = parseRulebookIdentifier(req.RulebookName)
 		t := time.Now()
-		actualVersion, _, err := s.codeRulebooks.Resolve(ctx, parsedContractName, contractVersion, companyID)
-		metrics.OperationDuration.WithLabelValues(ActionStartThread, "contract_load").Observe(time.Since(t).Seconds())
+		actualVersion, _, err := s.codeRulebooks.Resolve(ctx, parsedRulebookName, rulebookVersion, companyID)
+		metrics.OperationDuration.WithLabelValues(ActionStartThread, "rulebook_load").Observe(time.Since(t).Seconds())
 		if err != nil {
-			s.logger.Warn("failed to load rulebook", zap.String("contract", parsedContractName), zap.Error(err))
+			s.logger.Warn("failed to load rulebook", zap.String("rulebook", parsedRulebookName), zap.Error(err))
 			return errResp("Failed to load rulebook: " + err.Error())
 		}
-		contractVersion = actualVersion
+		rulebookVersion = actualVersion
 	}
 
 	threadID := req.ThreadID
@@ -338,21 +338,21 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 
 	label := StartThreadLabel(req)
 
-	var contractIDPtr *string
-	if contractUUID != "" {
-		contractIDPtr = &contractUUID
+	var rulebookIDPtr *string
+	if rulebookUUID != "" {
+		rulebookIDPtr = &rulebookUUID
 	}
-	var contractVersionPtr *int
-	if parsedContractName != "" && contractVersion > 0 {
-		contractVersionPtr = &contractVersion
+	var rulebookVersionPtr *int
+	if parsedRulebookName != "" && rulebookVersion > 0 {
+		rulebookVersionPtr = &rulebookVersion
 	}
 
 	thread := &domain.Thread{
 		ID:              threadID,
 		Label:           label,
-		ContractID:      contractIDPtr,
-		ContractName:    parsedContractName,
-		ContractVersion: contractVersionPtr,
+		RulebookID:      rulebookIDPtr,
+		RulebookName:    parsedRulebookName,
+		RulebookVersion: rulebookVersionPtr,
 		OwnerID:         ownerID,
 		CompanyID:       companyID,
 		Status:          domain.ThreadStatusActive,
@@ -375,9 +375,9 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 	// Serialize thread to JSON using explicit mapping for storage
 	threadDataBytes, err := json.Marshal(map[string]interface{}{
 		"id":              thread.ID,
-		"contractId":      thread.ContractID,
-		"contractVersion": thread.ContractVersion,
-		"contractName":    thread.ContractName,
+		"rulebookId":      thread.RulebookID,
+		"rulebookVersion": thread.RulebookVersion,
+		"rulebookName":    thread.RulebookName,
 		"refs":            thread.Refs,
 		"ownerId":         thread.OwnerID,
 		"companyId":       thread.CompanyID,
@@ -408,7 +408,7 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 
 	s.cacheManager.SetThread(threadID, thread)
 
-	if s.codeRulebooks != nil && thread.ContractName != "" {
+	if s.codeRulebooks != nil && thread.RulebookName != "" {
 		if rb, rbErr := s.codeRulebooks.ForThread(ctx, thread); rbErr == nil && rb != nil && rb.HasThreadStartRules() {
 			if startRes, startErr := s.codeRulebooks.EvaluateThreadStart(ctx, rb, thread); startErr != nil {
 				s.logger.Warn("thread start rules failed", zap.String("thread_id", threadID), zap.Error(startErr))
@@ -420,7 +420,7 @@ func (s *ThreadService) startThread(ctx context.Context, req *domain.StartThread
 		}
 	}
 
-	if s.notificationService != nil && s.codeRulebooks != nil && thread.ContractName != "" {
+	if s.notificationService != nil && s.codeRulebooks != nil && thread.RulebookName != "" {
 		startedThread := *thread
 		s.runBackground(func() {
 			timerCtx, timerCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -532,7 +532,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 
 	// Enforce rulebook step scope (allow/ignore/onUnknown) before allocating step
 	// rows, hash-chain entries, or rulebook evaluations.
-	if thread.ContractName != "" && s.codeRulebooks != nil {
+	if thread.RulebookName != "" && s.codeRulebooks != nil {
 		if rb, rbErr := s.codeRulebooks.ForThread(ctx, thread); rbErr == nil && rb != nil {
 			scopeCheck := rb.CheckStepScope(req.StepName)
 			switch scopeCheck.Action {
@@ -677,8 +677,8 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		Metadata:       req.ThreadifyMetadata,
 	}
 
-	// No-contract threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.
-	needsWaitBarrier := s.waitRepo != nil && (thread.ContractName != "" || req.InvocationID != "")
+	// No-rulebook threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.
+	needsWaitBarrier := s.waitRepo != nil && (thread.RulebookName != "" || req.InvocationID != "")
 
 	type combinedStepEventProcessor interface {
 		CanCombineWaitAndRefs() bool
@@ -759,7 +759,7 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		}
 		s.notificationService.PerformCodeRulebookValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread)
 	} else if needsWaitBarrier {
-		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: "unvalidated", Message: "This status does not trigger contract validation"}, true)
+		_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: "unvalidated", Message: "This status does not trigger rule validation"}, true)
 	}
 
 	perf.LogStructured("HandleRecordEvent COMPLETE", zap.Duration("duration", perf.Since(start)), zap.Bool("success", true))
@@ -1089,13 +1089,14 @@ func (s *ThreadService) HandleAddRefs(ctx context.Context, req *domain.AddRefsCm
 }
 
 type endThreadOptions struct {
-	skipAccessCheck  bool
-	enforceTeamScope bool
-	allowClosed      bool
-	companyID        string
-	skipArchival     bool
-	skipEndRules     bool
-	waitMessage      string
+	skipAccessCheck     bool
+	enforceTeamScope    bool
+	allowClosed         bool
+	companyID           string
+	skipArchival        bool
+	skipEndRules        bool
+	skipValidationDrain bool
+	waitMessage         string
 }
 
 type threadWaitCanceller interface {
@@ -1103,7 +1104,7 @@ type threadWaitCanceller interface {
 }
 
 // EndThread marks a thread as cancelled or completed and records the activity.
-// Contract-linked threads auto-complete on terminal state; manual completion is rejected for them.
+// Rulebook-linked threads auto-complete on terminal state; manual completion is rejected for them.
 func (s *ThreadService) EndThread(
 	ctx context.Context,
 	threadID, actorID, actorService string,
@@ -1147,8 +1148,9 @@ func (s *ThreadService) AutoCloseThread(
 		recordedAt = time.Now().UTC()
 	}
 	err := s.endThreadInternal(ctx, threadID, "system", ActorServiceRuleEngine, status, reason, recordedAt, endThreadOptions{
-		skipAccessCheck: true,
-		allowClosed:     true,
+		skipAccessCheck:     true,
+		allowClosed:         true,
+		skipValidationDrain: true,
 	})
 	if errors.Is(err, ErrThreadAlreadyEnded) || errors.Is(err, shderrors.ErrThreadNotFound) {
 		return false, nil
@@ -1392,6 +1394,18 @@ func (s *ThreadService) endThreadInternal(
 		return ErrThreadAlreadyEnded
 	}
 
+	// Wait for any already-submitted step validations on this thread to finish
+	// committing before flipping the thread to a terminal status; otherwise a
+	// rapid `step.success()` followed immediately by `thread.complete()` races
+	// with async rulebook validation and drops the final step as thread_already_terminal.
+	if !opts.skipValidationDrain && s.notificationService != nil {
+		if drainErr := s.notificationService.DrainThreadValidations(ctx, threadID); drainErr != nil {
+			s.logger.Warn("timed out waiting for pending step validations before ending thread",
+				zap.String("thread_id", threadID),
+				zap.Error(drainErr))
+		}
+	}
+
 	// 1. Update thread status (and resolve pending waits/grants when supported) atomically in PostgreSQL.
 	waitMsg := opts.waitMessage
 	if waitMsg == "" {
@@ -1472,7 +1486,7 @@ func (s *ThreadService) endThreadInternal(
 			ThreadID:         threadID,
 			StepName:         "global",
 			OwnerID:          actorID,
-			ContractName:     thread.ContractName,
+			RulebookName:     thread.RulebookName,
 			Timestamp:        recordedAt,
 			StepStatus:       status.String(),
 			Status:           "none",
@@ -1482,7 +1496,7 @@ func (s *ThreadService) endThreadInternal(
 			NotificationType: notificationType,
 		})
 	}
-	if s.notificationService != nil && thread.ContractName != "" {
+	if s.notificationService != nil && thread.RulebookName != "" {
 		cancelCtx, cancelTimer := context.WithTimeout(context.Background(), 5*time.Second)
 		s.notificationService.CancelThreadAfterRules(cancelCtx, threadID, "thread "+status.String())
 		cancelTimer()
@@ -1499,7 +1513,7 @@ func (s *ThreadService) endThreadInternal(
 			_ = s.natsClient.Conn().Publish(natsrepo.ThreadUpdateSubject(threadID), msg)
 		}
 	}
-	if !opts.skipEndRules && s.codeRulebooks != nil && thread.ContractName != "" {
+	if !opts.skipEndRules && s.codeRulebooks != nil && thread.RulebookName != "" {
 		ended := *thread
 		ended.Status = status
 		s.runBackground(func() { s.publishThreadEndVerdicts(&ended, actorID, recordedAt) })
@@ -1751,13 +1765,13 @@ func (s *ThreadService) publishThreadInitialArchivalAsync(threadID, ownerID, com
 		}
 	}()
 
-	contractVersion := "0"
-	if thread.ContractVersion != nil {
-		contractVersion = fmt.Sprintf("%d", *thread.ContractVersion)
+	rulebookVersion := "0"
+	if thread.RulebookVersion != nil {
+		rulebookVersion = fmt.Sprintf("%d", *thread.RulebookVersion)
 	}
-	contractID := ""
-	if thread.ContractID != nil {
-		contractID = *thread.ContractID
+	rulebookID := ""
+	if thread.RulebookID != nil {
+		rulebookID = *thread.RulebookID
 	}
 
 	if s.natsArchivalPublisher == nil {
@@ -1778,9 +1792,9 @@ func (s *ThreadService) publishThreadInitialArchivalAsync(threadID, ownerID, com
 		"label":           thread.Label,
 		"ownerId":         ownerID,
 		"companyId":       companyID,
-		"contractId":      contractID,
-		"contractName":    thread.ContractName,
-		"contractVersion": contractVersion,
+		"rulebookId":      rulebookID,
+		"rulebookName":    thread.RulebookName,
+		"rulebookVersion": rulebookVersion,
 		"status":          string(thread.Status),
 		"error":           "",
 		"startedAt":       thread.StartedAt.Format(time.RFC3339Nano),
@@ -1826,9 +1840,9 @@ func (s *ThreadService) publishThreadInitialArchivalAsync(threadID, ownerID, com
 		"ownerId":         ownerID,
 		"actor":           ownerID,
 		"actorService":    serviceName,
-		"contractId":      contractID,
-		"contractName":    thread.ContractName,
-		"contractVersion": contractVersion,
+		"rulebookId":      rulebookID,
+		"rulebookName":    thread.RulebookName,
+		"rulebookVersion": rulebookVersion,
 		"role":            role,
 		"timestamp":       thread.StartedAt.Format(time.RFC3339Nano),
 	}); err != nil {
@@ -1865,9 +1879,9 @@ func (s *ThreadService) publishRefsToNATSWithContext(ctx context.Context, thread
 
 // --- package-level helpers ---
 
-// parseContractIdentifier parses "name" or "name:version" into its parts.
+// parseRulebookIdentifier parses "name" or "name:version" into its parts.
 // Returns version 0 if no valid version suffix is present.
-func parseContractIdentifier(identifier string) (name string, version int) {
+func parseRulebookIdentifier(identifier string) (name string, version int) {
 	if idx := strings.LastIndex(identifier, ":"); idx != -1 {
 		if v, err := strconv.Atoi(identifier[idx+1:]); err == nil && v > 0 {
 			return identifier[:idx], v
@@ -1876,9 +1890,9 @@ func parseContractIdentifier(identifier string) (name string, version int) {
 	return identifier, 0
 }
 
-// ParseContractIdentifier is an exported wrapper around parseContractIdentifier (primarily for tests).
-func ParseContractIdentifier(identifier string) (name string, version int) {
-	return parseContractIdentifier(identifier)
+// ParseRulebookIdentifier is an exported wrapper around parseRulebookIdentifier (primarily for tests).
+func ParseRulebookIdentifier(identifier string) (name string, version int) {
+	return parseRulebookIdentifier(identifier)
 }
 
 // validateRecordEventRequest checks that all required fields are present.

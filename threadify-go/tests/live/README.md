@@ -11,7 +11,7 @@ python3 -m unittest discover -s threadify-go/tests/live -v
 ```
 
 The six tests cover profile-type dry run/create/read/update/rename/archive,
-service-account create/read/update/delete, API-key create/list/revoke, contract
+service-account create/read/update/delete, API-key create/list/revoke, rulebook
 preview/create/read/version update/delete, account/team reads, and unauthenticated
 request rejection. Fixtures have unique names and are archived/deleted/revoked
 using the normal API; existing user records are not edited. No email is sent and

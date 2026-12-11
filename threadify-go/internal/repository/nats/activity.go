@@ -209,7 +209,7 @@ func (r *ActivityRepository) ArchiveValidationResults(
 			"stepName":         n.StepName,
 			"idempotencyKey":   idempotencyKey,
 			"ownerId":          n.OwnerID,
-			"contractName":     n.ContractName,
+			"rulebookName":     n.RulebookName,
 			"source":           string(n.Source),
 			"notificationType": string(n.NotificationType),
 			"stepStatus":       n.StepStatus,
@@ -317,14 +317,14 @@ func (r *ActivityRepository) ArchiveValidationResults(
 }
 
 func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *domain.Thread, status domain.ThreadStatus) error {
-	contractVersion := "0"
-	if thread.ContractVersion != nil {
-		contractVersion = fmt.Sprintf("%d", *thread.ContractVersion)
+	rulebookVersion := "0"
+	if thread.RulebookVersion != nil {
+		rulebookVersion = fmt.Sprintf("%d", *thread.RulebookVersion)
 	}
 
-	contractID := ""
-	if thread.ContractID != nil {
-		contractID = *thread.ContractID
+	rulebookID := ""
+	if thread.RulebookID != nil {
+		rulebookID = *thread.RulebookID
 	}
 
 	completedAt := ""
@@ -343,9 +343,9 @@ func (r *ActivityRepository) ArchiveThreadMetadata(ctx context.Context, thread *
 			"threadId":        thread.ID,
 			"ownerId":         thread.OwnerID,
 			"companyId":       thread.CompanyID,
-			"contractId":      contractID,
-			"contractVersion": contractVersion,
-			"contractName":    thread.ContractName,
+			"rulebookId":      rulebookID,
+			"rulebookVersion": rulebookVersion,
+			"rulebookName":    thread.RulebookName,
 			"status":          status.String(),
 			"lastHash":        thread.LastHash,
 			"startedAt":       thread.StartedAt.Format(time.RFC3339),

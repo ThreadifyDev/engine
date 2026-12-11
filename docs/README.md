@@ -7,7 +7,7 @@
 ## Core Documentation
 
 ### Features
-- **[Contracts](./CONTRACTS.md)** - Workflow definitions, validation rules, and examples
+- **[Rulebooks](./RULEBOOKS.md)** - Workflow definitions, validation rules, and examples
 - **[WebSocket API](./WEBSOCKET.md)** - Real-time communication protocol and client implementation
 - **[OTLP Trace Ingestion](./OTLP_INGESTION.md)** - Direct OpenTelemetry trace ingestion and Threadify attributes
 - **[JWT Authentication](./JWT_AUTHENTICATION.md)** - Authentication and authorization
@@ -40,7 +40,7 @@ Individual actions within a thread. Each step has:
 - **Context**: Business data associated with the step
 - **Timestamp**: When it occurred
 
-### Contracts
+### Rulebooks
 Optional workflow definitions that enforce:
 - Entry points (where threads can start)
 - Allowed transitions (valid step sequences)
@@ -51,7 +51,7 @@ Optional workflow definitions that enforce:
 Real-time validation results delivered via WebSocket:
 - **`"passed"`**: Step succeeded with no violations
 - **`"violated"`**: Step has validation violations
-- **`"none"`**: No validation performed (no contract)
+- **`"none"`**: No validation performed (no rulebook)
 
 ## Architecture Overview
 

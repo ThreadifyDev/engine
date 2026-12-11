@@ -41,10 +41,10 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	loader, err := NewEmbeddedLoader()
 	require.NoError(t, err)
 
-	// Viewer can use AI and read threads/contracts/profiles/members,
+	// Viewer can use AI and read threads/rulebooks/profiles/members,
 	// but has no settings, connectors, API keys, service accounts, or write permissions.
 	assert.True(t, loader.HasPermission([]string{"viewer"}, "agent.use"))
-	assert.True(t, loader.HasPermission([]string{"viewer"}, "contract.read.any-id"))
+	assert.True(t, loader.HasPermission([]string{"viewer"}, "rulebook.read.any-id"))
 	assert.True(t, loader.HasPermission([]string{"viewer"}, "entity_profile_type.read"))
 	assert.True(t, loader.HasPermission([]string{"viewer"}, "member.view"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "engine_settings.read"))
@@ -53,13 +53,17 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.True(t, loader.HasPermission([]string{"member"}, "fused_connector.read"))
 	assert.False(t, loader.HasPermission([]string{"member"}, "fused_connector.update"))
 	assert.True(t, loader.HasPermission([]string{"admin"}, "fused_connector.update"))
+	assert.False(t, loader.HasPermission([]string{"viewer"}, "nango_connector.read"))
+	assert.True(t, loader.HasPermission([]string{"member"}, "nango_connector.read"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "nango_connector.update"))
+	assert.True(t, loader.HasPermission([]string{"admin"}, "nango_connector.update"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "apikey.read"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "serviceaccount.read"))
 	assert.False(t, loader.HasPermission([]string{"viewer"}, "thread.write"))
 
-	// Member cannot delete contracts, edit company/admin settings, or read AI config.
-	assert.True(t, loader.HasPermission([]string{"member"}, "contract.update.any-id"))
-	assert.False(t, loader.HasPermission([]string{"member"}, "contract.delete.any-id"))
+	// Member cannot delete rulebooks, edit company/admin settings, or read AI config.
+	assert.True(t, loader.HasPermission([]string{"member"}, "rulebook.update.any-id"))
+	assert.False(t, loader.HasPermission([]string{"member"}, "rulebook.delete.any-id"))
 	assert.True(t, loader.HasPermission([]string{"member"}, "engine_settings.read"))
 	assert.False(t, loader.HasPermission([]string{"member"}, "engine_settings.update"))
 	assert.False(t, loader.HasPermission([]string{"member"}, "ai_settings.read"))
@@ -90,7 +94,7 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 
 	// Multi-role union grants combined capabilities without widening to admin.
 	combo := []string{"member", "thread_cleaner"}
-	assert.True(t, loader.HasPermission(combo, "contract.update.any-id"))
+	assert.True(t, loader.HasPermission(combo, "rulebook.update.any-id"))
 	assert.True(t, loader.HasPermission(combo, "thread.delete"))
 	assert.False(t, loader.HasPermission(combo, "thread.delete.running"))
 	assert.False(t, loader.HasPermission(combo, "thread.end"))
@@ -108,8 +112,8 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.False(t, loader.HasPermission([]string{"standard_service"}, "thread.end"))
 	assert.NotEmpty(t, loader.GetPermissionsForRoles([]string{"thread_manager"}, "api_level"))
 
-	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "contract.read.*"))
-	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "contract.update.*"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "rulebook.read.*"))
+	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "rulebook.update.*"))
 	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "entity_profile_type.read"))
 	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "entity_profile_type.update"))
 	assert.True(t, loader.HasPermission([]string{"ci_deployer"}, "thread.read"))

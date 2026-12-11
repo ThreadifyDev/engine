@@ -27,7 +27,7 @@ Rules enforced to prevent collisions:
 
 ---
 
-## 3. Canonical Contracts Between Slices
+## 3. Canonical Rulebooks Between Slices
 
 ### 3.1 TypeScript Authoring API (`@threadify/profiles`)
 
@@ -117,10 +117,10 @@ export default profile("customers", {
 #### Allowed Columns per `from` Root
 
 - **`threads`** (`threads t`):
-  - `id`, `contract`, `contractVersion`, `status`, `owner`, `createdAt`, `completedAt`, `durationMs`
+  - `id`, `rulebook`, `rulebookVersion`, `status`, `owner`, `createdAt`, `completedAt`, `durationMs`
 - **`steps`** (`thread_step_states s JOIN threads t ON s.thread_id = t.id`):
   - `id`, `threadId`, `stepName`, `status`, `retries`, `actor`, `service`, `startedAt`, `finishedAt`, `durationMs`, `firstSeenAt`, `lastUpdatedAt`
-  - Thread columns via `thread.id`, `thread.contract`, `thread.contractVersion`, `thread.status`, `thread.owner`, `thread.createdAt`, `thread.completedAt`, `thread.durationMs`
+  - Thread columns via `thread.id`, `thread.rulebook`, `thread.rulebookVersion`, `thread.status`, `thread.owner`, `thread.createdAt`, `thread.completedAt`, `thread.durationMs`
   - JSONB context via `kind: "context"`, `path: [...]`, `cast: "text" | "number" | "bool"` (reads `s.latest_context`)
 - **`violations`** (`thread_notifications v JOIN threads t ON v.thread_id = t.id` with `v.notification_type = 'rule.violated'`):
   - `id`, `threadId`, `stepId`, `stepName`, `severity`, `violationType`, `rule` (`v.details->>'rule'`), `rulebook` (`v.details->>'rulebook'`), `timestamp`

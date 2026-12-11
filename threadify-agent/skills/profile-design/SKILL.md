@@ -78,7 +78,7 @@ export default profile("customers", {
 - **Clauses**: `.where(...)`, `.select({ alias: expr })`, `.groupBy(...)`,
   `.having(...)`, `.orderBy(field, "asc" | "desc")`, `.limit(n)` (`1..1000`).
 - **Columns (`col`)**:
-  - `threads`: `id`, `contract`, `contractVersion`, `status`, `owner`,
+  - `threads`: `id`, `rulebook`, `rulebookVersion`, `status`, `owner`,
     `createdAt`, `completedAt`, `durationMs`
   - `steps`: `id`, `threadId`, `stepName`, `status`, `retries`, `actor`,
     `service`, `startedAt`, `finishedAt`, `durationMs`, `firstSeenAt`,

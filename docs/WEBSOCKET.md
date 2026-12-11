@@ -73,7 +73,7 @@ collaborate on one thread.
   "action": "thread",
   "threadKey": "order:12345",
   "label": "Order 12345",
-  "contractName": "payment_flow:3",
+  "rulebookName": "payment_flow:3",
   "serviceName": "merchant-service",
   "role": "merchant",
   "tags": ["payments", "high-value"],
@@ -84,9 +84,9 @@ collaborate on one thread.
 ```
 
 Only `action` and `threadKey` are required. Keys are trimmed, nonblank strings of
-at most 1024 UTF-8 bytes. SDK option `contract` maps to wire field `contractName`.
+at most 1024 UTF-8 bytes. SDK option `rulebook` maps to wire field `rulebookName`.
 The other fields supply creation defaults. Labels, refs, and tags are preserved
-on resume; a supplied conflicting contract or version is rejected.
+on resume; a supplied conflicting rulebook or version is rejected.
 
 **Response:**
 ```json
@@ -96,15 +96,15 @@ on resume; a supplied conflicting contract or version is rejected.
   "threadId": "thread-uuid",
   "threadKey": "order:12345",
   "label": "Order 12345",
-  "contractId": "contract-uuid",
-  "contractName": "payment_flow",
-  "contractVersion": 3,
+  "rulebookId": "rulebook-uuid",
+  "rulebookName": "payment_flow",
+  "rulebookVersion": 3,
   "tags": ["payments", "high-value"],
   "refs": {"orderId": "12345"}
 }
 ```
 
-Later requests omit the creation defaults and load the stored contract/version:
+Later requests omit the creation defaults and load the stored rulebook/version:
 
 ```json
 {
@@ -113,9 +113,9 @@ Later requests omit the creation defaults and load the stored contract/version:
 }
 ```
 
-An unknown key without a contract creates a free-form thread. Initialize a
-contracted run before workers or telemetry report its steps. A free-form thread
-cannot acquire a contract on resume. Normal write permissions apply, and closed
+An unknown key without a rulebook creates a free-form thread. Initialize a
+rulebook-bound run before workers or telemetry report its steps. A free-form thread
+cannot acquire a rulebook on resume. Normal write permissions apply, and closed
 threads reject resolution and further writes; the key is never reassigned.
 
 **Compatibility:** The `startThread` action still creates unkeyed threads for
@@ -164,7 +164,7 @@ sessions must send `threadId`.
   "threadKey": "order:ORD-123",
   "thread": {
     "label": "Order ORD-123",
-    "contractName": "order_processing",
+    "rulebookName": "order_processing",
     "role": "processor",
     "refs": { "order_id": "ORD-123" },
     "tags": ["web"]
@@ -179,7 +179,7 @@ sessions must send `threadId`.
 ```
 
 The response also carries the resolved `threadId` and the `threadKey`,
-duplicates included. If the thread can't be resolved (a conflicting contract, a
+duplicates included. If the thread can't be resolved (a conflicting rulebook, a
 completed thread), no step is recorded and the error says why.
 
 ### 4. Invite Party
@@ -499,9 +499,9 @@ class ThreadifyClient {
     });
   }
 
-  async thread(threadKey, { label, contract, role, refs, tags, serviceName } = {}) {
+  async thread(threadKey, { label, rulebook, role, refs, tags, serviceName } = {}) {
     await this.connect();
-    return this.request({ action: 'thread', threadKey, label, contractName: contract, role, refs, tags, serviceName });
+    return this.request({ action: 'thread', threadKey, label, rulebookName: rulebook, role, refs, tags, serviceName });
   }
 
   async recordStep(threadId, stepName, status, context) {
@@ -523,7 +523,7 @@ client.on('notification', (notif) => {
 
 const thread = await client.thread('order:12345', {
   label: 'Order 12345',
-  contract: 'payment_flow:3',
+  rulebook: 'payment_flow:3',
   role: 'merchant',
   serviceName: 'merchant-service',
   refs: { orderId: '12345' },

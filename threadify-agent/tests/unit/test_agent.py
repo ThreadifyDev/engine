@@ -12,7 +12,7 @@ def test_compiled_agent_has_threadify_tool(agent, tools):
         "get_oldest_thread",
         "get_thread",
         "get_entity_profile",
-        "get_contract_violations",
+        "get_rulebook_violations",
         "get_developer_reference",
     }
     compiled = {item.__name__: item for item in agent.tools}
@@ -25,8 +25,8 @@ def test_compiled_agent_has_threadify_tool(agent, tools):
 def test_threadify_tools_match_mcp_argument_names(agent, tools):
     expected = {
         "search_threads": {
-            "contractName",
-            "contractVersion",
+            "rulebookName",
+            "rulebookVersion",
             "status",
             "actor",
             "tags",
@@ -38,8 +38,8 @@ def test_threadify_tools_match_mcp_argument_names(agent, tools):
             "offset",
         },
         "get_oldest_thread": {
-            "contractName",
-            "contractVersion",
+            "rulebookName",
+            "rulebookVersion",
             "status",
             "actor",
             "tags",
@@ -50,8 +50,8 @@ def test_threadify_tools_match_mcp_argument_names(agent, tools):
         },
         "get_thread": {"id"},
         "get_entity_profile": {"refKey", "type", "range"},
-        "get_contract_violations": {
-            "contractName",
+        "get_rulebook_violations": {
+            "rulebookName",
             "refKey",
             "refValue",
             "severity",
@@ -70,7 +70,7 @@ def test_threadify_tools_match_mcp_argument_names(agent, tools):
 
 def test_ambiguous_threadify_parameters_are_described(tools):
     profile_docs = tools["get_entity_profile"].__doc__
-    violation_docs = tools["get_contract_violations"].__doc__
+    violation_docs = tools["get_rulebook_violations"].__doc__
     search_docs = tools["search_threads"].__doc__
 
     assert "identifier value" in profile_docs

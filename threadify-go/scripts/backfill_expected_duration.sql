@@ -1,4 +1,4 @@
--- Backfill expected_duration_ms for existing contract_versions
+-- Backfill expected_duration_ms for existing rulebook_versions
 -- This script adds the column if it doesn't exist, extracts max_duration from the graph JSONB column and converts it to milliseconds
 -- Run this manually after deploying the schema changes
 
@@ -7,10 +7,10 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'contract_versions'
+        WHERE table_name = 'rulebook_versions'
         AND column_name = 'expected_duration_ms'
     ) THEN
-        ALTER TABLE contract_versions ADD COLUMN expected_duration_ms BIGINT;
+        ALTER TABLE rulebook_versions ADD COLUMN expected_duration_ms BIGINT;
     END IF;
 END $$;
 
@@ -62,9 +62,9 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
 
--- Update contract_versions with expected_duration_ms
+-- Update rulebook_versions with expected_duration_ms
 -- This extracts graph->'validation'->>'max_duration' and converts it
-UPDATE contract_versions
+UPDATE rulebook_versions
 SET expected_duration_ms = parse_duration_to_ms(graph->'validation'->>'max_duration')
 WHERE expected_duration_ms IS NULL
   AND graph IS NOT NULL
@@ -76,7 +76,7 @@ SELECT
     COUNT(*) FILTER (WHERE expected_duration_ms IS NOT NULL) AS updated_count,
     COUNT(*) FILTER (WHERE expected_duration_ms IS NULL AND graph->'validation'->>'max_duration' IS NOT NULL) AS failed_count,
     COUNT(*) AS total_count
-FROM contract_versions;
+FROM rulebook_versions;
 
 -- Optional: Drop the helper function after backfill
 -- DROP FUNCTION IF EXISTS parse_duration_to_ms(TEXT);

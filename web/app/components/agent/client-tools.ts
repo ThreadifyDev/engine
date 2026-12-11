@@ -1,6 +1,6 @@
 import type { HarnestClientTool } from '~/lib/harnest';
 
-export type ContractDraft = {
+export type RulebookDraft = {
   source: string;
   revision: number;
   open: boolean;
@@ -10,8 +10,8 @@ export type ClientToolHost = {
   getContext: () => unknown;
   getEngineSettings: () => Promise<{ public_url: string; config_public_url: string; source: 'config' | 'ui' | 'unset' }>;
   navigate: (path: string) => Promise<void>;
-  getDraft: () => ContractDraft;
-  writeDraft: (source: string) => ContractDraft;
+  getDraft: () => RulebookDraft;
+  writeDraft: (source: string) => RulebookDraft;
   can?: (permission: string) => boolean;
 };
 
@@ -23,10 +23,10 @@ export function isCodeRulebookSource(source: string): boolean {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function navigationPath(args: Record<string, unknown>): string {
-  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', contracts: '/u/rulebooks', profiles: '/u/profiles', trace_settings: '/u/connectors?tab=opentelemetry' };
+  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', rulebooks: '/u/rulebooks', profiles: '/u/profiles', trace_settings: '/u/connectors?tab=opentelemetry' };
   const page = typeof args.page === 'string' ? args.page : '';
   if (Object.hasOwn(routes, page)) return routes[page];
-  if ((page === 'thread' || page === 'contract') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
+  if ((page === 'thread' || page === 'rulebook') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
   if (page === 'entity_profile' && typeof args.profile_type === 'string' && typeof args.ref_key === 'string'
     && args.profile_type.trim() && args.ref_key.trim() && args.profile_type.length <= 500 && args.ref_key.length <= 500
     && !['.', '..'].includes(args.profile_type) && !['.', '..'].includes(args.ref_key)) {
@@ -38,8 +38,8 @@ export function navigationPath(args: Record<string, unknown>): string {
 const pagePermissions: Record<string, string> = {
   threads: 'query.execution.read',
   thread: 'query.execution.read',
-  contracts: 'contract.read.*',
-  contract: 'contract.read.*',
+  rulebooks: 'rulebook.read.*',
+  rulebook: 'rulebook.read.*',
   profiles: 'entity_profile_type.read',
   entity_profile: 'entity_profile_type.read',
 };
@@ -73,9 +73,9 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
       await host.navigate(path);
       return { ok: true, path };
     }
-    if (call.name !== 'open_contract_draft') throw new Error('Unknown frontend tool.');
-    if (!permitted('contract.create') && !permitted('contract.update.*')) {
-      return { ok: false, error: 'Insufficient permissions: contract.create or contract.update.* required.' };
+    if (call.name !== 'open_rulebook_draft') throw new Error('Unknown frontend tool.');
+    if (!permitted('rulebook.create') && !permitted('rulebook.update.*')) {
+      return { ok: false, error: 'Insufficient permissions: rulebook.create or rulebook.update.* required.' };
     }
     const draft = host.getDraft();
     if (!Number.isInteger(args.expected_revision) || args.expected_revision !== draft.revision) {

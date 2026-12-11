@@ -18,7 +18,7 @@ import (
 )
 
 // Code rulebooks define runtime thread validation in sandboxed JavaScript.
-// A rulebook is stored as a contract version: Content holds the compiled
+// A rulebook is stored as a rulebook version: Content holds the compiled
 // JavaScript, Source what the author uploaded, and Graph a small JSON record
 // (codeRulebookGraph) that marks the version as code and lists its rules.
 
@@ -30,8 +30,8 @@ const (
 	ViolationRuleError    = "rule_error"
 )
 
-// ErrNotCodeRulebook is returned for contract versions without code rulebook metadata.
-var ErrNotCodeRulebook = errors.New("contract version is not a code rulebook")
+// ErrNotCodeRulebook is returned for rulebook versions without code rulebook metadata.
+var ErrNotCodeRulebook = errors.New("rulebook version is not a code rulebook")
 
 // ErrNoLiveRulebookVersion is returned when a rulebook has only draft/archived versions.
 var ErrNoLiveRulebookVersion = errors.New("rulebook has no live published version")
@@ -63,7 +63,7 @@ func WithCheckSharing() ResolveBundleOption {
 	return func(o *resolveBundleOptions) { o.checkSharing = true }
 }
 
-// codeRulebookGraph is stored in contract_versions.graph for code rulebooks.
+// codeRulebookGraph is stored in rulebook_versions.graph for code rulebooks.
 type codeRulebookGraph struct {
 	Format   string               `json:"format"`
 	Rulebook string               `json:"rulebook"`
@@ -93,7 +93,7 @@ func domainImportsFromRulebook(rb *rulebook.Rulebook) []domain.RulebookImport {
 	return out
 }
 
-func isCodeRulebookVersion(v *domain.ContractVersion) bool {
+func isCodeRulebookVersion(v *domain.StoredRulebookVersion) bool {
 	if v == nil || len(v.Graph) == 0 {
 		return false
 	}
@@ -123,9 +123,9 @@ type ThreadGuardrailStore interface {
 
 type ruleStepLog = RuleStepLog
 
-// contractRepo is the narrow contract persistence interface needed by CodeRulebookService.
-type contractRepo interface {
-	GetContractAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.Contract, *domain.ContractVersion, error)
+// rulebookRepo is the narrow rulebook persistence interface needed by CodeRulebookService.
+type rulebookRepo interface {
+	GetRulebookAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error)
 }
 
 // ThreadRelationProvider creates a company-scoped RelationResolver so rules can
@@ -134,7 +134,7 @@ type ThreadRelationProvider interface {
 	ForCompany(companyID string) rulebook.RelationResolver
 }
 
-type contractMutateNotifier interface {
+type rulebookMutateNotifier interface {
 	OnMutate(fn func())
 }
 
@@ -164,29 +164,29 @@ type cachedRulebookSharing struct {
 
 // CodeRulebookService loads compiled rulebooks and runs them for threads.
 type CodeRulebookService struct {
-	contracts    contractRepo
+	rulebooks    rulebookRepo
 	steps        ruleStepLog
 	guardrails   ThreadGuardrailStore
 	relations    ThreadRelationProvider
 	limits       rulebook.Limits
 	logger       *zap.Logger
 	cache        sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
-	liveCache    sync.Map // company/name -> cachedLiveRulebook (only when contracts notifies mutations)
+	liveCache    sync.Map // company/name -> cachedLiveRulebook (only when rulebooks notifies mutations)
 	bundleCache  sync.Map // company/name/reqVersion -> cachedRulebookBundle
-	sharingCache sync.Map // company/name -> cachedRulebookSharing (only when contracts notifies mutations)
+	sharingCache sync.Map // company/name -> cachedRulebookSharing (only when rulebooks notifies mutations)
 }
 
 // NewCodeRulebookService creates the service. Versions are immutable, so
 // compiled rulebooks are cached for the life of the process.
-func NewCodeRulebookService(contracts contractRepo, steps ruleStepLog, logger *zap.Logger) *CodeRulebookService {
+func NewCodeRulebookService(rulebooks rulebookRepo, steps ruleStepLog, logger *zap.Logger) *CodeRulebookService {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	s := &CodeRulebookService{contracts: contracts, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
+	s := &CodeRulebookService{rulebooks: rulebooks, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
 	if gs, ok := steps.(ThreadGuardrailStore); ok {
 		s.guardrails = gs
 	}
-	if notifier, ok := contracts.(contractMutateNotifier); ok {
+	if notifier, ok := rulebooks.(rulebookMutateNotifier); ok {
 		notifier.OnMutate(s.InvalidateLiveCache)
 	}
 	return s
@@ -319,7 +319,7 @@ func rulebookCacheKey(companyID, name string, version int) string {
 	return companyID + "\x00" + name + "\x00" + strconv.Itoa(version)
 }
 
-// Resolve returns the root rulebook for a contract name and version. Version 0
+// Resolve returns the root rulebook for a rulebook name and version. Version 0
 // means the live published version; the resolved version is returned so a new
 // thread can pin it. Also validates that transitive imports resolve without cycles
 // and satisfy sharing permissions for every import edge.
@@ -340,7 +340,7 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 		}
 	}
 
-	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
 	liveKey := companyID + "\x00" + name
 	if version == 0 && hasNotifier {
 		if raw, ok := s.liveCache.Load(liveKey); ok {
@@ -351,29 +351,29 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	}
 
 	wantLive := version == 0
-	contract, stored, err := s.contracts.GetContractAndVersionByName(ctx, name, companyID, version)
-	if err != nil && contract == nil {
+	rulebookRec, stored, err := s.rulebooks.GetRulebookAndVersionByName(ctx, name, companyID, version)
+	if err != nil && rulebookRec == nil {
 		return 0, nil, fmt.Errorf("rulebook %q: %w", name, err)
 	}
-	if hasNotifier && contract != nil {
+	if hasNotifier && rulebookRec != nil {
 		s.sharingCache.Store(liveKey, cachedRulebookSharing{
-			state:     contract.SharingState(),
+			state:     rulebookRec.SharingState(),
 			expiresAt: time.Now().Add(liveRulebookCacheTTL),
 		})
 	}
 	if wantLive {
-		if contract.LiveVersion != nil && *contract.LiveVersion > 0 {
-			version = *contract.LiveVersion
+		if rulebookRec.LiveVersion != nil && *rulebookRec.LiveVersion > 0 {
+			version = *rulebookRec.LiveVersion
 		} else {
-			version = contract.LatestVersion
+			version = rulebookRec.LatestVersion
 		}
 	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
 	}
 
-	if wantLive && contract.LiveVersion == nil &&
-		(stored.Status == domain.ContractVersionStatusDraft || stored.Status == domain.ContractVersionStatusArchived) {
+	if wantLive && rulebookRec.LiveVersion == nil &&
+		(stored.Status == domain.RulebookVersionStatusDraft || stored.Status == domain.RulebookVersionStatusArchived) {
 		return 0, nil, fmt.Errorf("%w: %q has no published live version", ErrNoLiveRulebookVersion, name)
 	}
 	if !isCodeRulebookVersion(stored) {
@@ -381,8 +381,8 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	}
 
 	key := rulebookCacheKey(companyID, name, version)
-	canCacheVersion := !wantLive || (contract.LiveVersion != nil && *contract.LiveVersion == version) ||
-		(stored.Status != domain.ContractVersionStatusDraft && stored.Status != domain.ContractVersionStatusArchived)
+	canCacheVersion := !wantLive || (rulebookRec.LiveVersion != nil && *rulebookRec.LiveVersion == version) ||
+		(stored.Status != domain.RulebookVersionStatusDraft && stored.Status != domain.RulebookVersionStatusArchived)
 	if canCacheVersion {
 		if cached, ok := s.cache.Load(key); ok {
 			rb := cached.(*rulebook.Rulebook)
@@ -433,7 +433,7 @@ func (s *CodeRulebookService) ResolveBundle(
 		}
 	}
 
-	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
 	bundleKey := rulebookCacheKey(companyID, name, version)
 	if len(overrides) == 0 {
 		if raw, ok := s.bundleCache.Load(bundleKey); ok {
@@ -485,7 +485,7 @@ func (s *CodeRulebookService) ResolveBundle(
 }
 
 func (s *CodeRulebookService) getSharingState(ctx context.Context, companyID, name string) (domain.RulebookSharingState, error) {
-	_, hasNotifier := s.contracts.(contractMutateNotifier)
+	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
 	key := companyID + "\x00" + name
 	if hasNotifier {
 		if raw, ok := s.sharingCache.Load(key); ok {
@@ -498,13 +498,13 @@ func (s *CodeRulebookService) getSharingState(ctx context.Context, companyID, na
 		st  domain.RulebookSharingState
 		err error
 	)
-	if sr, ok := s.contracts.(rulebookSharingReader); ok {
+	if sr, ok := s.rulebooks.(rulebookSharingReader); ok {
 		st, err = sr.GetRulebookSharing(ctx, companyID, name)
 		if err != nil {
 			return domain.RulebookSharingState{}, fmt.Errorf("rulebook %q: %w", name, err)
 		}
 	} else {
-		c, _, gErr := s.contracts.GetContractAndVersionByName(ctx, name, companyID, -1)
+		c, _, gErr := s.rulebooks.GetRulebookAndVersionByName(ctx, name, companyID, -1)
 		if gErr != nil && c == nil {
 			return domain.RulebookSharingState{}, fmt.Errorf("rulebook %q: %w", name, gErr)
 		}
@@ -671,14 +671,14 @@ func joinChain(names []string) string {
 
 // ForThread returns the resolved rulebook bundle a thread is pinned to.
 func (s *CodeRulebookService) ForThread(ctx context.Context, thread *domain.Thread) (*rulebook.Bundle, error) {
-	if thread == nil || thread.ContractName == "" {
+	if thread == nil || thread.RulebookName == "" {
 		return nil, errors.New("thread has no rulebook")
 	}
 	version := 0
-	if thread.ContractVersion != nil {
-		version = *thread.ContractVersion
+	if thread.RulebookVersion != nil {
+		version = *thread.RulebookVersion
 	}
-	_, bundle, err := s.ResolveBundle(ctx, thread.ContractName, version, thread.CompanyID, nil)
+	_, bundle, err := s.ResolveBundle(ctx, thread.RulebookName, version, thread.CompanyID, nil)
 	return bundle, err
 }
 
@@ -693,7 +693,7 @@ func ruleThread(thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
 	}
 	return rulebook.Thread{
 		ID:        thread.ID,
-		Contract:  thread.ContractName,
+		Rulebook:  thread.RulebookName,
 		Status:    string(thread.Status),
 		StartedAt: startedAt,
 		Refs:      thread.Refs,
@@ -896,7 +896,7 @@ func ruleViolations(rulebookName string, verdicts []rulebook.Verdict) []domain.V
 	return out
 }
 
-// openContractGraph lets the step-state transaction record a step without
+// openRulebookGraph lets the step-state transaction record a step without
 // static graph constraints: no transitions, prerequisites, terminal steps or retry
 // limits. Code rulebook verdicts are passed in alongside it.
-func openContractGraph() *domain.ContractGraph { return &domain.ContractGraph{} }
+func openRulebookGraph() *domain.RulebookGraph { return &domain.RulebookGraph{} }

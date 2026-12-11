@@ -15,7 +15,7 @@ async def submit_work(request: str) -> dict[str, str]:
 
     normalized = _required_request(request)
     invocation_id = context.current().invocation_id
-    contract_name = os.getenv("THREADIFY_CONTRACT_NAME", "nanite_work_v1")
+    rulebook_name = os.getenv("THREADIFY_RULEBOOK_NAME", "nanite_work_v1")
     existing = await threadify.connection.get_thread_by_ref(
         "harnestInvocation", invocation_id
     )
@@ -29,7 +29,7 @@ async def submit_work(request: str) -> dict[str, str]:
         f"nanite:{invocation_id}",
         None if existing is not None else {
             "label": f"nanite-job-{invocation_id[-12:]}",
-            "contract": contract_name,
+            "rulebook": rulebook_name,
             "refs": {"harnestInvocation": invocation_id},
             "role": "dispatcher",
         },

@@ -111,21 +111,21 @@ func TestNotificationService_ScheduleThreadTimeout(t *testing.T) {
 			return nil
 		}
 
-		graph := &domain.ContractGraph{
+		graph := &domain.RulebookGraph{
 			Validation: &domain.Validation{MaxDuration: "1h"},
 		}
-		thread := &domain.Thread{ID: "t1", ContractName: "c1"}
+		thread := &domain.Thread{ID: "t1", RulebookName: "c1"}
 
 		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", graph, thread, time.Now())
 		assert.True(t, scheduled)
 	})
 
 	t.Run("missing validation section", func(t *testing.T) {
-		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", &domain.ContractGraph{}, &domain.Thread{}, time.Now())
+		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", &domain.RulebookGraph{}, &domain.Thread{}, time.Now())
 	})
 
 	t.Run("invalid duration", func(t *testing.T) {
-		graph := &domain.ContractGraph{
+		graph := &domain.RulebookGraph{
 			Validation: &domain.Validation{MaxDuration: "bad"},
 		}
 		svc.ScheduleThreadMaxDurationTimeout(context.Background(), "t1", graph, &domain.Thread{}, time.Now())
@@ -147,7 +147,7 @@ func TestNotificationService_CancelThreadTimeout(t *testing.T) {
 	assert.True(t, cancelled)
 }
 
-func TestNotificationService_HandleNoContractStep(t *testing.T) {
+func TestNotificationService_HandleNoRulebookStep(t *testing.T) {
 	d := common.NewMockDeps(t)
 	defer d.Ctrl.Finish()
 
@@ -157,7 +157,7 @@ func TestNotificationService_HandleNoContractStep(t *testing.T) {
 
 	svc := service.NewNotificationService(nil, d.ActivityRepo, nil, nil, nil, pub, nil, nil, nil, nil, pool, nil, d.Logger)
 
-	thread := &domain.Thread{ID: "t1", ContractName: ""}
+	thread := &domain.Thread{ID: "t1", RulebookName: ""}
 	req := &domain.RecordEventCmd{
 		ThreadID: "t1",
 		StepName: "step1",
@@ -166,7 +166,7 @@ func TestNotificationService_HandleNoContractStep(t *testing.T) {
 
 	d.ActivityRepo.EXPECT().ArchiveStepState(gomock.Any(), gomock.Any()).Return(nil)
 
-	svc.HandleNoContractStep(context.Background(), "t1", "s1", "step1", "o1", req, thread)
+	svc.HandleNoRulebookStep(context.Background(), "t1", "s1", "step1", "o1", req, thread)
 }
 
 func TestGetRequiredPermissionsForNotification(t *testing.T) {

@@ -22,12 +22,18 @@ func (e *stubReadError) ReadFields() map[string]any { return e.fields }
 
 type stubSettingsReads struct {
 	SettingsReads
-	result          any
-	err             error
-	gotMinimal      bool
-	gotLevel        string
-	gotCodeType     string
-	gotProfileType  string
+	result         any
+	err            error
+	gotNangoTeam   string
+	gotMinimal     bool
+	gotLevel       string
+	gotCodeType    string
+	gotProfileType string
+}
+
+func (s *stubSettingsReads) NangoConnector(_ context.Context, team string) (any, error) {
+	s.gotNangoTeam = team
+	return s.result, s.err
 }
 
 func (s *stubSettingsReads) EngineSettings(context.Context) (any, error) { return s.result, s.err }
@@ -141,7 +147,11 @@ func TestSettingsReadResolverArgumentsAndOriginContext(t *testing.T) {
 	require.Equal(t, "https://engine.example.test", RequestOriginFrom(ctx))
 	require.Equal(t, "", RequestOriginFrom(context.Background()))
 
-	_, err := q.UserProfile(ctx, nil)
+	team := "payments"
+	_, err := q.NangoConnector(ctx, &team)
+	require.NoError(t, err)
+	require.Equal(t, team, stub.gotNangoTeam)
+	_, err = q.UserProfile(ctx, nil)
 	require.NoError(t, err)
 	require.False(t, stub.gotMinimal)
 

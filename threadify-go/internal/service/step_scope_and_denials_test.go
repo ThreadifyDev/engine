@@ -95,17 +95,17 @@ func (m *memoryGuardrailStore) GetNextSteps(_ context.Context, threadID string) 
 	return append([]rulebook.NextStepExpectation(nil), m.nextSteps[threadID]...), nil
 }
 
-type namedFakeContracts struct {
-	byName map[string]*domain.ContractVersion
+type namedFakeRulebooks struct {
+	byName map[string]*domain.StoredRulebookVersion
 }
 
-func (f *namedFakeContracts) GetContractAndVersionByName(_ context.Context, name, _ string, _ int) (*domain.Contract, *domain.ContractVersion, error) {
+func (f *namedFakeRulebooks) GetRulebookAndVersionByName(_ context.Context, name, _ string, _ int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	v, ok := f.byName[name]
 	if !ok {
 		return nil, nil, errors.New("not found")
 	}
 	live := 1
-	return &domain.Contract{ID: "c-" + name, Name: name, LatestVersion: 1, LiveVersion: &live}, v, nil
+	return &domain.StoredRulebook{ID: "c-" + name, Name: name, LatestVersion: 1, LiveVersion: &live}, v, nil
 }
 
 func TestHandleCodeCanRecordsDenialsAndTripsCircuitBreaker(t *testing.T) {
@@ -136,13 +136,13 @@ module.exports = rulebook("agent_guard", [
   }
 });`
 
-	contracts := &namedFakeContracts{
-		byName: map[string]*domain.ContractVersion{
+	rulebooks := &namedFakeRulebooks{
+		byName: map[string]*domain.StoredRulebookVersion{
 			"agent_guard": codeVersion(t, agentRulebook),
 		},
 	}
 	guardrails := newMemoryGuardrailStore()
-	codeSvc := NewCodeRulebookService(contracts, memoryStepLog{}, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, memoryStepLog{}, zap.NewNop())
 	codeSvc.SetGuardrailStore(guardrails)
 
 	ts := &ThreadService{
@@ -152,8 +152,8 @@ module.exports = rulebook("agent_guard", [
 	v := 1
 	thread := &domain.Thread{
 		ID:              "t-can-1",
-		ContractName:    "agent_guard",
-		ContractVersion: &v,
+		RulebookName:    "agent_guard",
+		RulebookVersion: &v,
 		CompanyID:       "co",
 		Status:          domain.ThreadStatusActive,
 	}
@@ -225,20 +225,20 @@ module.exports = rulebook("scoped_ingest", [
 	v := 1
 	thread := &domain.Thread{
 		ID:              "t-ingest-1",
-		ContractName:    "scoped_ingest",
-		ContractVersion: &v,
+		RulebookName:    "scoped_ingest",
+		RulebookVersion: &v,
 		OwnerID:         "owner-1",
 		CompanyID:       "co",
 		Status:          domain.ThreadStatusActive,
 	}
 
-	contracts := &namedFakeContracts{
-		byName: map[string]*domain.ContractVersion{
+	rulebooks := &namedFakeRulebooks{
+		byName: map[string]*domain.StoredRulebookVersion{
 			"scoped_ingest": codeVersion(t, scopedRulebook),
 		},
 	}
 	guardrails := newMemoryGuardrailStore()
-	codeSvc := NewCodeRulebookService(contracts, memoryStepLog{}, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, memoryStepLog{}, zap.NewNop())
 	codeSvc.SetGuardrailStore(guardrails)
 
 	ts := &ThreadService{
@@ -320,7 +320,7 @@ module.exports = rulebook("bt_scope", [
 	}
 
 	item := postgres.BacktestThreadData{
-		Thread: &domain.Thread{ID: "t-bt", ContractName: "bt_scope", Status: domain.ThreadStatusActive},
+		Thread: &domain.Thread{ID: "t-bt", RulebookName: "bt_scope", Status: domain.ThreadStatusActive},
 		Steps: []rulebook.Step{
 			{Name: "llm.token", Status: "success", At: "2026-01-01T00:00:01Z"},
 			{Name: "llm.token", Status: "success", At: "2026-01-01T00:00:02Z"},
@@ -370,21 +370,21 @@ module.exports = rulebook("strict_flow", [
 	v := 1
 	thread := &domain.Thread{
 		ID:              "t-strict-1",
-		ContractName:    "strict_flow",
-		ContractVersion: &v,
+		RulebookName:    "strict_flow",
+		RulebookVersion: &v,
 		OwnerID:         "owner-1",
 		CompanyID:       "co",
 		Status:          domain.ThreadStatusActive,
 		StartedAt:       time.Now().UTC(),
 	}
 
-	contracts := &namedFakeContracts{
-		byName: map[string]*domain.ContractVersion{
+	rulebooks := &namedFakeRulebooks{
+		byName: map[string]*domain.StoredRulebookVersion{
 			"strict_flow": codeVersion(t, strictFlowRulebook),
 		},
 	}
 	guardrails := newMemoryGuardrailStore()
-	codeSvc := NewCodeRulebookService(contracts, memoryStepLog{}, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, memoryStepLog{}, zap.NewNop())
 	codeSvc.SetGuardrailStore(guardrails)
 
 	ts := &ThreadService{

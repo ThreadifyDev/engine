@@ -61,8 +61,8 @@ func mountThreadManagementRoutes(
 
 type deleteThreadsFilterRequest struct {
 	Actor           *string           `json:"actor"`
-	ContractName    *string           `json:"contractName"`
-	ContractVersion *int              `json:"contractVersion"`
+	RulebookName    *string           `json:"rulebookName"`
+	RulebookVersion *int              `json:"rulebookVersion"`
 	Status          *string           `json:"status"`
 	Tags            []string          `json:"tags"`
 	Refs            map[string]string `json:"refs"`
@@ -423,14 +423,14 @@ func normalizeDeleteFilter(f *deleteThreadsFilterRequest) (*postgres.ThreadFilte
 	}
 	out := &postgres.ThreadFilter{
 		Actor:           trimOptString(f.Actor),
-		ContractName:    trimOptString(f.ContractName),
-		ContractVersion: f.ContractVersion,
+		RulebookName:    trimOptString(f.RulebookName),
+		RulebookVersion: f.RulebookVersion,
 		Tags:            normalizeStringSlice(f.Tags),
 		RefKey:          trimOptString(f.RefKey),
 		RefValue:        trimOptString(f.RefValue),
 	}
-	if out.ContractVersion != nil && out.ContractName == nil {
-		return nil, errors.New("contractVersion requires contractName")
+	if out.RulebookVersion != nil && out.RulebookName == nil {
+		return nil, errors.New("rulebookVersion requires rulebookName")
 	}
 	if s := trimOptString(f.Status); s != nil {
 		if _, ok := domain.ParseThreadStatus(*s); !ok {

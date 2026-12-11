@@ -189,10 +189,10 @@ func WrapWithContext(err error, context string) error {
 
 // Common error messages
 const (
-	MsgContractNotFound        = "Contract not found"
-	MsgContractInvalid         = "Contract configuration is invalid"
-	MsgContractVersionNotFound = "Contract version not found"
-	MsgContractIncomplete      = "Contract configuration is incomplete"
+	MsgRulebookNotFound        = "Rulebook not found"
+	MsgRulebookInvalid         = "Rulebook configuration is invalid"
+	MsgRulebookVersionNotFound = "Rulebook version not found"
+	MsgRulebookIncomplete      = "Rulebook configuration is incomplete"
 	MsgUnauthorized            = "Authentication required"
 	MsgForbidden               = "Access denied"
 	MsgInvalidInput            = "Invalid input provided"

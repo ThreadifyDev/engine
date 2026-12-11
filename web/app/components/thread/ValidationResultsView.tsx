@@ -86,6 +86,13 @@ export function ValidationResultsView({
                     icon: <XCircle className="w-4 h-4 text-red-600" />,
                     badge: 'bg-red-200 text-ink ring-2 ring-inset ring-ink',
                   };
+                case 'major':
+                  return {
+                    bg: 'bg-orange-50',
+                    border: 'border-l-orange-500',
+                    icon: <AlertTriangle className="w-4 h-4 text-orange-600" />,
+                    badge: 'bg-peach text-ink ring-2 ring-inset ring-ink',
+                  };
                 case 'warning':
                   return {
                     bg: 'bg-yellow-50',

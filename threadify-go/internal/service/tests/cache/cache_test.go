@@ -28,18 +28,18 @@ func TestCacheService_ClearThreadRoles_OnlyClearsPrefix(t *testing.T) {
 	require.Equal(t, "observer", role)
 }
 
-func TestCacheService_ContractGraph_RoundTripAndClear(t *testing.T) {
+func TestCacheService_RulebookGraph_RoundTripAndClear(t *testing.T) {
 	cache := service.NewCacheService(zap.NewNop())
 
-	graph := &domain.ContractGraph{}
-	cache.SetContractGraph("contract-1", 1, "owner-1", graph)
+	graph := &domain.RulebookGraph{}
+	cache.SetRulebookGraph("rulebook-1", 1, "owner-1", graph)
 
-	got, ok := cache.GetContractGraph("contract-1", 1, "owner-1")
+	got, ok := cache.GetRulebookGraph("rulebook-1", 1, "owner-1")
 	require.True(t, ok)
 	require.Equal(t, graph, got)
 
-	cache.ClearContractCache("contract-1", 1, "owner-1")
-	_, ok = cache.GetContractGraph("contract-1", 1, "owner-1")
+	cache.ClearRulebookCache("rulebook-1", 1, "owner-1")
+	_, ok = cache.GetRulebookGraph("rulebook-1", 1, "owner-1")
 	require.False(t, ok)
 }
 

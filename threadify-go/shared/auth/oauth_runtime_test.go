@@ -52,7 +52,7 @@ func TestBrowserMountedOAuthFlow(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
-	registration := `{"name":"Contract app","client_type":"confidential","redirect_uris":["https://client.example/callback"],"allowed_scopes":["contract.read.*"]}`
+	registration := `{"name":"Rulebook app","client_type":"confidential","redirect_uris":["https://client.example/callback"],"allowed_scopes":["rulebook.read.*"]}`
 	w := call("POST", "/v1/oauth/clients", registration, "application/json", false)
 	require.Equal(t, 403, w.Code)
 	w = call("POST", "/v1/oauth/clients", registration, "application/json", true)
@@ -69,11 +69,11 @@ func TestBrowserMountedOAuthFlow(t *testing.T) {
 	verifier := strings.Repeat("v", 43)
 	hash := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(hash[:])
-	query := url.Values{"client_id": {created.Client.ID}, "redirect_uri": {"https://client.example/callback"}, "response_type": {"code"}, "scope": {"contract.read.*"}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	query := url.Values{"client_id": {created.Client.ID}, "redirect_uri": {"https://client.example/callback"}, "response_type": {"code"}, "scope": {"rulebook.read.*"}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
 	w = call("GET", "/oauth/authorize?"+query.Encode(), "", "", false)
 	require.Equal(t, 200, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "Contract app")
-	form := url.Values{"client_id": {created.Client.ID}, "redirect_uri": {"https://client.example/callback"}, "scope": {"contract.read.*"}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "decision": {"allow"}}
+	require.Contains(t, w.Body.String(), "Rulebook app")
+	form := url.Values{"client_id": {created.Client.ID}, "redirect_uri": {"https://client.example/callback"}, "scope": {"rulebook.read.*"}, "state": {"state-1"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}, "decision": {"allow"}}
 	w = call("POST", "/oauth/authorize/consent", form.Encode(), "application/x-www-form-urlencoded", false)
 	require.Equal(t, 302, w.Code, w.Body.String())
 	redirect, err := url.Parse(w.Result().Header.Get("Location"))
@@ -95,8 +95,8 @@ func TestBrowserMountedOAuthFlow(t *testing.T) {
 	claims, err := VerifyOAuthAccess(t.Context(), tokens.Access)
 	require.NoError(t, err)
 	require.True(t, claims.OAuthAccess)
-	require.True(t, OAuthCanUse(t.Context(), claims, "contract.read.contract-1"))
-	require.False(t, OAuthCanUse(t.Context(), claims, "contract.delete.contract-1"))
+	require.True(t, OAuthCanUse(t.Context(), claims, "rulebook.read.rulebook-1"))
+	require.False(t, OAuthCanUse(t.Context(), claims, "rulebook.delete.rulebook-1"))
 	_, err = s.pool.Exec(t.Context(), `DELETE FROM user_roles WHERE principal_id=$1`, claims.UserID)
 	require.NoError(t, err)
 	_, err = VerifyOAuthAccess(t.Context(), tokens.Access)

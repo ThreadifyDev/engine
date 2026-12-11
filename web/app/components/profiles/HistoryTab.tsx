@@ -98,8 +98,8 @@ export default function HistoryTab({
         const threadIdSummary = thread.id.split('-').pop() || '';
         const threadTitle = thread.label 
           ? `${thread.label} (${threadIdSummary})` 
-          : thread.contractName 
-            ? `${thread.contractName} (${threadIdSummary})` 
+          : thread.rulebookName
+            ? `${thread.rulebookName} (${threadIdSummary})`
             : threadIdSummary;
 
         return (
@@ -118,8 +118,8 @@ export default function HistoryTab({
                   <ThreadIntegrityIcon verified={thread.hashChainVerified} hasSteps={Boolean(thread.lastHash)} />
                 </div>
                 <p className="mb-2 break-all font-mono text-xs text-gray-600 sm:truncate">
-                  {thread.contractName && thread.contractVersion
-                    ? `${thread.contractName} v${thread.contractVersion}`
+                  {thread.rulebookName && thread.rulebookVersion
+                    ? `${thread.rulebookName} v${thread.rulebookVersion}`
                     : '-'}
                 </p>
                 <div className="flex min-w-0 flex-col items-start gap-2 text-xs text-gray-700 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">

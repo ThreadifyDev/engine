@@ -89,7 +89,7 @@ HTTPS; certificate and hostname verification stay enabled.
 ## Agent sessions
 
 Each Engine started with `--with-agent` owns its agent. Conversations and pending
-tool state are temporary and reset when that agent restarts. Saved contracts,
+tool state are temporary and reset when that agent restarts. Saved rulebooks,
 rules and other completed changes remain in Threadify.
 
 Keep a conversation’s requests on the same Engine. Use a dedicated Engine address

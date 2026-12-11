@@ -25,7 +25,7 @@ import (
 
 type ClientSubscription struct {
 	StepName     string
-	ContractName string
+	RulebookName string
 	EventTypes   []string
 }
 
@@ -215,7 +215,7 @@ func (r *NotificationRouter) HandleDisconnect(sessionID string) error {
 	return nil
 }
 
-func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, contract string, eventTypes []string) error {
+func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error {
 	r.mu.RLock()
 	session, exists := r.sessions[sessionID]
 	r.mu.RUnlock()
@@ -224,7 +224,7 @@ func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, contract strin
 		return fmt.Errorf("session not found: %s", sessionID)
 	}
 
-	subscriptionKey := buildSubscriptionKey(stepName, contract)
+	subscriptionKey := buildSubscriptionKey(stepName, rulebook)
 
 	session.mu.Lock()
 	if session.Subscriptions == nil {
@@ -232,7 +232,7 @@ func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, contract strin
 	}
 	session.Subscriptions[subscriptionKey] = &ClientSubscription{
 		StepName:     stepName,
-		ContractName: contract,
+		RulebookName: rulebook,
 		EventTypes:   append([]string{}, eventTypes...),
 	}
 	session.mu.Unlock()
@@ -273,7 +273,7 @@ func (r *NotificationRouter) routeNotificationsForOwner(ownerID string) {
 		}
 
 		r.mu.RLock()
-		matchingSessions := r.getMatchingSessions(ownerID, notification.StepName, notification.ContractName, string(notification.NotificationType))
+		matchingSessions := r.getMatchingSessions(ownerID, notification.StepName, notification.RulebookName, string(notification.NotificationType))
 		r.mu.RUnlock()
 
 		if len(matchingSessions) == 0 {
@@ -309,7 +309,7 @@ func (r *NotificationRouter) routeNotificationsForOwner(ownerID string) {
 		metrics.NotificationsSent.WithLabelValues(
 			notification.OwnerID,
 			notification.StepName,
-			notification.ContractName,
+			notification.RulebookName,
 			notification.Status,
 		).Inc()
 	})
@@ -362,7 +362,7 @@ func (c *Session) sendNotificationWithAckToken(notification *domain.ValidationNo
 		StepID:           notification.StepID,
 		StepName:         notification.StepName,
 		OwnerID:          notification.OwnerID,
-		ContractName:     notification.ContractName,
+		RulebookName:     notification.RulebookName,
 		Source:           string(notification.Source),
 		NotificationType: string(notification.NotificationType),
 		StepStatus:       notification.StepStatus,
@@ -380,18 +380,18 @@ func (c *Session) sendNotificationWithAckToken(notification *domain.ValidationNo
 	})
 }
 
-func buildSubscriptionKey(stepName, contract string) string {
-	if contract != "" {
-		return fmt.Sprintf("%s@%s", stepName, contract)
+func buildSubscriptionKey(stepName, rulebook string) string {
+	if rulebook != "" {
+		return fmt.Sprintf("%s@%s", stepName, rulebook)
 	}
 	return fmt.Sprintf("%s@*", stepName)
 }
 
-func (r *NotificationRouter) getMatchingSessions(ownerID, stepName, contract, notificationType string) []string {
-	if contract == "" {
-		contract = "global"
+func (r *NotificationRouter) getMatchingSessions(ownerID, stepName, rulebook, notificationType string) []string {
+	if rulebook == "" {
+		rulebook = "global"
 	}
-	specificKey := buildSubscriptionKey(stepName, contract)
+	specificKey := buildSubscriptionKey(stepName, rulebook)
 	wildcardKey := buildSubscriptionKey(stepName, "")
 
 	specific := r.subscriptionIndex[ownerID][specificKey]

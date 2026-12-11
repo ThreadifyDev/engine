@@ -11,7 +11,7 @@ export default function InboundWebhooks() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { can, loading: permsLoading } = usePermissions();
-  const canView = can('fused_connector.read') || can('contract.read.*');
+  const canView = can('fused_connector.read') || can('nango_connector.read') || can('rulebook.read.*');
 
   useEffect(() => {
     if (!api.isAuthenticated()) navigate('/login');

@@ -66,7 +66,7 @@ The revised [71-second walkthrough](https://player.mux.com/qX87EoG4o8zpQULQJ3OPY
 
 Live inspection also exposed two display/notification issues:
 
-- Health scoring did not handle PostgreSQL numeric values. Numeric conversion and a new cache version produce 93.75 (displayed as 94, Healthy), rather than 55 (Degraded). The UI now calls eventual success **Completion Rate**. This formula does not score contract compliance; rule violations remain a separate metric.
+- Health scoring did not handle PostgreSQL numeric values. Numeric conversion and a new cache version produce 93.75 (displayed as 94, Healthy), rather than 55 (Degraded). The UI now calls eventual success **Completion Rate**. This formula does not score rulebook compliance; rule violations remain a separate metric.
 - Grouped violations omitted their aggregate severity. New grouped notifications now inherit the highest finding severity. The dashboard includes unclassified historical notifications and no longer calls an empty notification response a successful validation. Existing records were preserved unchanged.
 
 Validation: GraphQL and service package tests passed; three dashboard rendering regressions passed; the dashboard production build passed. The video and visible dashboard were checked against the preserved records.

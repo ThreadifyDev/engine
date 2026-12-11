@@ -17,21 +17,21 @@ import (
 	sharedauth "threadify-go/shared/auth"
 )
 
-func TestTeamScope_ContractClauseUnchangedVsRulebookReadClause(t *testing.T) {
+func TestTeamScope_RulebookClauseUnchangedVsRulebookReadClause(t *testing.T) {
 	scope := TeamScope{All: false, TeamIDs: []string{"team-b"}}
 
-	// ContractClause must stay team_id-only for jobs and entity profile types.
-	cClause, cArg, cOK := scope.ContractClause("w", 2)
+	// RulebookClause must stay team_id-only for jobs and entity profile types.
+	cClause, cArg, cOK := scope.RulebookClause("w", 2)
 	require.True(t, cOK)
 	require.Equal(t, "w.team_id = ANY($2)", cClause)
 	require.Equal(t, []string{"team-b"}, cArg)
 
-	// RulebookReadClause allows own team, engine, or explicit contract_shares.
+	// RulebookReadClause allows own team, engine, or explicit rulebook_shares.
 	rClause, rArg, rOK := scope.RulebookReadClause("c", 2)
 	require.True(t, rOK)
 	require.Contains(t, rClause, "c.team_id = ANY($2)")
 	require.Contains(t, rClause, "c.sharing = 'engine'")
-	require.Contains(t, rClause, "contract_shares")
+	require.Contains(t, rClause, "rulebook_shares")
 	require.Contains(t, rClause, "cardinality($2::text[]) > 0")
 	require.Equal(t, []string{"team-b"}, rArg)
 
@@ -41,9 +41,9 @@ func TestTeamScope_ContractClauseUnchangedVsRulebookReadClause(t *testing.T) {
 
 	// Empty restricted scope fails closed for AllowsRulebookRead even on engine-shared rulebooks.
 	emptyScope := TeamScope{All: false, TeamIDs: []string{}}
-	engineContract := &domain.Contract{TeamID: "team-a", Sharing: domain.RulebookSharingEngine}
-	require.False(t, emptyScope.AllowsRulebookRead(engineContract))
-	require.True(t, scope.AllowsRulebookRead(engineContract))
+	engineRulebook := &domain.StoredRulebook{TeamID: "team-a", Sharing: domain.RulebookSharingEngine}
+	require.False(t, emptyScope.AllowsRulebookRead(engineRulebook))
+	require.True(t, scope.AllowsRulebookRead(engineRulebook))
 }
 
 func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
@@ -86,18 +86,18 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 
 	// Verify CHECK constraint rejects invalid sharing values.
 	_, err = pool.Exec(ctx, `
-		INSERT INTO contracts (id, name, company_id, team_id, description, owner_id, sharing)
+		INSERT INTO rulebooks (id, name, company_id, team_id, description, owner_id, sharing)
 		VALUES ($1, 'bad_share', 'co-1', 'team-a', '', 'u-a', 'public')`, uuid.NewString())
-	require.Error(t, err, "contracts_sharing_check must reject invalid sharing values")
+	require.Error(t, err, "rulebooks_sharing_check must reject invalid sharing values")
 
-	repo := NewContractRepository(pool)
+	repo := NewRulebookRepository(pool)
 	mutateCount := 0
 	repo.OnMutate(func() { mutateCount++ })
 
 	now := time.Now().UTC()
-	makeContract := func(name, teamID string, imports []domain.RulebookImport) *domain.Contract {
+	makeRulebook := func(name, teamID string, imports []domain.RulebookImport) *domain.StoredRulebook {
 		lv := 1
-		c := &domain.Contract{
+		c := &domain.StoredRulebook{
 			ID:            uuid.NewString(),
 			Name:          name,
 			CompanyID:     "co-1",
@@ -108,74 +108,74 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
-		v := &domain.ContractVersion{
+		v := &domain.StoredRulebookVersion{
 			ID:          uuid.NewString(),
 			Version:     1,
 			Content:     "module.exports = {};",
 			Source:      "// src",
 			ContentHash: "h1-" + name,
-			ContractID:  c.ID,
+			RulebookID:  c.ID,
 			CreatedBy:   "u-owner",
 			Graph:       []byte(`{"format":"code","rulebook":"` + name + `","rules":[]}`),
-			Status:      domain.ContractVersionStatusLive,
-			Origin:      domain.ContractVersionOriginCLI,
+			Status:      domain.RulebookVersionStatusLive,
+			Origin:      domain.RulebookVersionOriginCLI,
 			Imports:     imports,
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}
-		require.NoError(t, repo.CreateContractWithVersion(ctx, c, v))
+		require.NoError(t, repo.CreateRulebookWithVersion(ctx, c, v))
 		return c
 	}
 
 	// Create target (Team A) with v1 live, v2 live (v1 becomes replaced), v3 draft.
-	target := makeContract("shared_core", "team-a", nil)
+	target := makeRulebook("shared_core", "team-a", nil)
 	v2Num := 2
-	target, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
-		ContractID:      target.ID,
+	target, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateRulebookParams{
+		RulebookID:      target.ID,
 		ContentHash:     "h2-shared_core",
 		LatestVersion:   2,
 		LiveVersion:     &v2Num,
 		ExpectedVersion: 1,
 		UpdatedAt:       now,
-	}, &domain.ContractVersion{
+	}, &domain.StoredRulebookVersion{
 		ID:          uuid.NewString(),
 		Version:     2,
 		Content:     "module.exports = {}; // v2",
 		Source:      "// v2",
 		ContentHash: "h2-shared_core",
-		ContractID:  target.ID,
+		RulebookID:  target.ID,
 		CreatedBy:   "u-owner",
 		Graph:       []byte(`{"format":"code","rulebook":"shared_core","rules":[]}`),
-		Status:      domain.ContractVersionStatusLive,
-		Origin:      domain.ContractVersionOriginCLI,
+		Status:      domain.RulebookVersionStatusLive,
+		Origin:      domain.RulebookVersionOriginCLI,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}, true)
 	require.NoError(t, err)
-	target, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
-		ContractID:      target.ID,
+	target, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateRulebookParams{
+		RulebookID:      target.ID,
 		ContentHash:     "h3-shared_core",
 		LatestVersion:   3,
 		ExpectedVersion: 2,
 		UpdatedAt:       now,
-	}, &domain.ContractVersion{
+	}, &domain.StoredRulebookVersion{
 		ID:          uuid.NewString(),
 		Version:     3,
 		Content:     "module.exports = {}; // v3",
 		Source:      "// v3",
 		ContentHash: "h3-shared_core",
-		ContractID:  target.ID,
+		RulebookID:  target.ID,
 		CreatedBy:   "u-owner",
 		Graph:       []byte(`{"format":"code","rulebook":"shared_core","rules":[]}`),
-		Status:      domain.ContractVersionStatusDraft,
-		Origin:      domain.ContractVersionOriginCLI,
+		Status:      domain.RulebookVersionStatusDraft,
+		Origin:      domain.RulebookVersionOriginCLI,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}, false)
 	require.NoError(t, err)
 
 	// Private rulebook owned by Team A (never shared).
-	_ = makeContract("private_a", "team-a", nil)
+	_ = makeRulebook("private_a", "team-a", nil)
 
 	teamACtx := context.WithValue(context.WithValue(ctx, sharedauth.CtxTeamID, "team-a"), sharedauth.CtxSeesAllTeams, false)
 	teamBCtx := context.WithValue(context.WithValue(ctx, sharedauth.CtxTeamID, "team-b"), sharedauth.CtxSeesAllTeams, false)
@@ -183,9 +183,9 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 	emptyCtx := WithTeamScope(ctx, TeamScope{All: false, TeamIDs: []string{}})
 
 	// 2. Before sharing: Team B sees neither shared_core nor private_a.
-	res, err := repo.GetAllByCompany(teamBCtx, "co-1", domain.ContractListOptions{Limit: 50})
+	res, err := repo.GetAllByCompany(teamBCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)
-	require.Empty(t, res.Contracts)
+	require.Empty(t, res.Rulebooks)
 
 	// Share shared_core with Team B.
 	beforeMut := mutateCount
@@ -207,82 +207,82 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 	require.False(t, st.AllowsTeamImport("team-c"))
 
 	// RulebookReadClause in GetAllByCompany & ListForFlowGraph: Team B sees shared_core (not private_a); Team C sees nothing.
-	resB, err := repo.GetAllByCompany(teamBCtx, "co-1", domain.ContractListOptions{Limit: 50})
+	resB, err := repo.GetAllByCompany(teamBCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)
-	require.Len(t, resB.Contracts, 1)
-	require.Equal(t, "shared_core", resB.Contracts[0].Name)
+	require.Len(t, resB.Rulebooks, 1)
+	require.Equal(t, "shared_core", resB.Rulebooks[0].Name)
 
 	fgB, err := repo.ListForFlowGraph(teamBCtx, "co-1", "", false, 50)
 	require.NoError(t, err)
 	require.Len(t, fgB, 1)
-	require.Equal(t, "shared_core", fgB[0].Contract.Name)
+	require.Equal(t, "shared_core", fgB[0].Rulebook.Name)
 
-	resC, err := repo.GetAllByCompany(teamCCtx, "co-1", domain.ContractListOptions{Limit: 50})
+	resC, err := repo.GetAllByCompany(teamCCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)
-	require.Empty(t, resC.Contracts)
+	require.Empty(t, resC.Rulebooks)
 
 	// Share engine-wide: Team C now sees shared_core, while empty fail-closed scope STILL sees nothing!
 	_, _, err = repo.UpdateRulebookSharing(ctx, "co-1", target.ID, domain.RulebookSharingEngine, nil, "u-admin")
 	require.NoError(t, err)
 
-	resC, err = repo.GetAllByCompany(teamCCtx, "co-1", domain.ContractListOptions{Limit: 50})
+	resC, err = repo.GetAllByCompany(teamCCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)
-	require.Len(t, resC.Contracts, 1)
-	require.Equal(t, "shared_core", resC.Contracts[0].Name)
+	require.Len(t, resC.Rulebooks, 1)
+	require.Equal(t, "shared_core", resC.Rulebooks[0].Name)
 
-	resEmpty, err := repo.GetAllByCompany(emptyCtx, "co-1", domain.ContractListOptions{Limit: 50})
+	resEmpty, err := repo.GetAllByCompany(emptyCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)
-	require.Empty(t, resEmpty.Contracts, "empty TeamScope must fail closed even for engine-shared rulebooks")
+	require.Empty(t, resEmpty.Rulebooks, "empty TeamScope must fail closed even for engine-shared rulebooks")
 
 	// 3. Create importers:
 	// - same_team_pin (Team A, v1 live, pins shared_core@1)
 	// - team_b_live (Team B, v1 live, follows live)
 	// - team_c_live (Team C, v1 replaced + v2 live following live + v3 archived following live)
 	pinV1 := 1
-	impA := makeContract("same_team_pin", "team-a", []domain.RulebookImport{{TargetName: "shared_core", PinnedVersion: &pinV1}})
-	impB := makeContract("team_b_live", "team-b", []domain.RulebookImport{{TargetName: "shared_core"}})
-	impC := makeContract("team_c_live", "team-c", []domain.RulebookImport{{TargetName: "shared_core"}})
+	impA := makeRulebook("same_team_pin", "team-a", []domain.RulebookImport{{TargetName: "shared_core", PinnedVersion: &pinV1}})
+	impB := makeRulebook("team_b_live", "team-b", []domain.RulebookImport{{TargetName: "shared_core"}})
+	impC := makeRulebook("team_c_live", "team-c", []domain.RulebookImport{{TargetName: "shared_core"}})
 	v2C := 2
-	_, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
-		ContractID:      impC.ID,
+	_, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateRulebookParams{
+		RulebookID:      impC.ID,
 		ContentHash:     "h2-c",
 		LatestVersion:   2,
 		LiveVersion:     &v2C,
 		ExpectedVersion: 1,
 		UpdatedAt:       now,
-	}, &domain.ContractVersion{
+	}, &domain.StoredRulebookVersion{
 		ID:          uuid.NewString(),
 		Version:     2,
 		Content:     "module.exports = {};",
 		Source:      "// v2",
 		ContentHash: "h2-c",
-		ContractID:  impC.ID,
+		RulebookID:  impC.ID,
 		CreatedBy:   "u-c",
 		Graph:       []byte(`{"format":"code","rulebook":"team_c_live","rules":[]}`),
-		Status:      domain.ContractVersionStatusLive,
-		Origin:      domain.ContractVersionOriginCLI,
+		Status:      domain.RulebookVersionStatusLive,
+		Origin:      domain.RulebookVersionOriginCLI,
 		Imports:     []domain.RulebookImport{{TargetName: "shared_core"}},
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}, true)
 	require.NoError(t, err)
-	_, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
-		ContractID:      impC.ID,
+	_, err = repo.UpdateAndCreateVersion(ctx, domain.UpdateRulebookParams{
+		RulebookID:      impC.ID,
 		ContentHash:     "h3-c",
 		LatestVersion:   3,
 		ExpectedVersion: 2,
 		UpdatedAt:       now,
-	}, &domain.ContractVersion{
+	}, &domain.StoredRulebookVersion{
 		ID:          uuid.NewString(),
 		Version:     3,
 		Content:     "module.exports = {};",
 		Source:      "// v3",
 		ContentHash: "h3-c",
-		ContractID:  impC.ID,
+		RulebookID:  impC.ID,
 		CreatedBy:   "u-c",
 		Graph:       []byte(`{"format":"code","rulebook":"team_c_live","rules":[]}`),
-		Status:      domain.ContractVersionStatusArchived,
-		Origin:      domain.ContractVersionOriginCLI,
+		Status:      domain.RulebookVersionStatusArchived,
+		Origin:      domain.RulebookVersionOriginCLI,
 		Imports:     []domain.RulebookImport{{TargetName: "shared_core"}},
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -374,26 +374,26 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 	require.NoError(t, delErr)
 
 	// - Once all active importers are replaced with versions without imports, shared_core deletes cleanly!
-	clearImports := func(c *domain.Contract, nextVer int) {
+	clearImports := func(c *domain.StoredRulebook, nextVer int) {
 		lv := nextVer
-		_, uErr := repo.UpdateAndCreateVersion(ctx, domain.UpdateContractParams{
-			ContractID:      c.ID,
+		_, uErr := repo.UpdateAndCreateVersion(ctx, domain.UpdateRulebookParams{
+			RulebookID:      c.ID,
 			ContentHash:     fmt.Sprintf("clean-%s-%d", c.Name, nextVer),
 			LatestVersion:   nextVer,
 			LiveVersion:     &lv,
 			ExpectedVersion: c.LatestVersion,
 			UpdatedAt:       now,
-		}, &domain.ContractVersion{
+		}, &domain.StoredRulebookVersion{
 			ID:          uuid.NewString(),
 			Version:     nextVer,
 			Content:     "module.exports = {};",
 			Source:      "// clean",
 			ContentHash: fmt.Sprintf("clean-%s-%d", c.Name, nextVer),
-			ContractID:  c.ID,
+			RulebookID:  c.ID,
 			CreatedBy:   "u-owner",
 			Graph:       []byte(`{"format":"code","rulebook":"` + c.Name + `","rules":[]}`),
-			Status:      domain.ContractVersionStatusLive,
-			Origin:      domain.ContractVersionOriginCLI,
+			Status:      domain.RulebookVersionStatusLive,
+			Origin:      domain.RulebookVersionOriginCLI,
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}, true)

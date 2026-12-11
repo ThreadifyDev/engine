@@ -39,7 +39,7 @@ days with zero over 7/30/90 calendar days, including a partial current day. Thes
 are current outcomes of creation-day cohorts, not completion-event timestamps.
 Unavailable daily data is never reconstructed from aggregate percentages.
 
-## Backend contract
+## Backend rulebook
 
 Both the combined Engine and standalone management API expose these routes:
 

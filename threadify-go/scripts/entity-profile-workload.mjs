@@ -16,9 +16,9 @@ const database = new URL(process.env.THREADIFY_SMOKE_POSTGRES_URL);
 const concurrency = 32;
 assert(Number.isInteger(count) && count >= 32 && count % concurrency === 0);
 const runRef = `refund-assistant-${Date.now()}`;
-const contract = `profile_workload_${Date.now()}`;
+const rulebook = `profile_workload_${Date.now()}`;
 const result = { synthetic: true, startedAt: new Date().toISOString(), concurrency, requestedRuns: count,
-  contract, runRef, checks: { blockedWaits: 0, contentRejections: 0, recordedViolations: 0, providerFailures: 0 }, runs: [], errors: [] };
+  rulebook, runRef, checks: { blockedWaits: 0, contentRejections: 0, recordedViolations: 0, providerFailures: 0 }, runs: [], errors: [] };
 const save = () => writeFileSync(output, JSON.stringify(result, null, 2) + '\n');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const latency = { permission: [], validation: [] };
@@ -40,7 +40,7 @@ async function gql(query, variables = {}) {
   assert(!data.errors?.length, JSON.stringify(data.errors));
   return data.data;
 }
-const source = `Feature: ${contract}
+const source = `Feature: ${rulebook}
 Rule: Request
  When step "requested" is submitted
  Then owner must be "processor"
@@ -77,10 +77,10 @@ module.exports = profile("refund_assistant_workload", {
 `;
 const connections = [];
 try {
-  await request('/v1/contracts', source, 'POST', true);
+  await request('/v1/rulebooks', source, 'POST', true);
   const profileType = await request('/v1/profiles/sync', { compiled: profileCompiled, publish: true }, 'POST');
   result.profileDefinition = profileCompiled;
-  result.contractSource = source;
+  result.rulebookSource = source;
   for (let n = 0; n < concurrency; n++) connections.push(await Threadify.connect(url, key, 'processor'));
   const report = (thread, step, status = 'success', context = { amount: 25, currency: 'GBP', reference: 'PAY-12345678' }) => timed('validation', () =>
     thread.step(step).idempotencyKey(randomUUID()).addContext(context)[status]('', { waitFor: true }));
@@ -93,11 +93,11 @@ try {
   const started = performance.now();
   const workers = await Promise.allSettled(connections.map(async (connection, worker) => {
     // One unrelated entity per connection must never leak into the target profile.
-    const control = await connection.thread(`${runRef}:control:${worker}`, { label: 'Control entity', contract: contract + ':1', refs: { agent_id: 'unrelated-control' } });
+    const control = await connection.thread(`${runRef}:control:${worker}`, { label: 'Control entity', rulebook: rulebook + ':1', refs: { agent_id: 'unrelated-control' } });
     await passed(control, 'requested'); await passed(control, 'approval'); await allowed(control); await passed(control, 'refund'); await passed(control, 'finish');
     for (let i = worker; i < count; i += concurrency) {
       const scenario = i % 4;
-      const thread = await connection.thread(`${runRef}:refund:${i}`, { label: `Refund-${String(i + 1).padStart(4, '0')}`, contract: contract + ':1', refs: { agent_id: runRef } });
+      const thread = await connection.thread(`${runRef}:refund:${i}`, { label: `Refund-${String(i + 1).padStart(4, '0')}`, rulebook: rulebook + ':1', refs: { agent_id: runRef } });
       await passed(thread, 'requested');
       if (scenario === 1) {
         await blocked(thread);

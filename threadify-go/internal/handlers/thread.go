@@ -164,9 +164,9 @@ func dtoStartThreadResponseFromDomain(r *domain.StartThreadResponse) *dto.StartT
 		ThreadID:        r.ThreadID,
 		ThreadKey:       r.ThreadKey,
 		Label:           r.Label,
-		ContractID:      r.ContractID,
-		ContractName:    r.ContractName,
-		ContractVersion: r.ContractVersion,
+		RulebookID:      r.RulebookID,
+		RulebookName:    r.RulebookName,
+		RulebookVersion: r.RulebookVersion,
 		Refs:            r.Refs,
 		Tags:            r.Tags,
 	}
@@ -196,7 +196,7 @@ func (h *WebSocketHandler) resolveRecordThread(ctx context.Context, session *WSS
 		ThreadKey:    req.ThreadKey,
 		ServiceName:  req.ServiceName,
 		Label:        opts.Label,
-		ContractName: opts.ContractName,
+		RulebookName: opts.RulebookName,
 		Role:         opts.Role,
 		Refs:         opts.Refs,
 		Tags:         opts.Tags,
@@ -272,7 +272,7 @@ func dtoJoinThreadResponseFromDomain(r *domain.JoinThreadResponse) *dto.JoinThre
 		Status:      r.Status,
 		Code:        r.Code,
 		ThreadID:    r.ThreadID,
-		ContractID:  r.ContractID,
+		RulebookID:  r.RulebookID,
 		Role:        r.Role,
 		AccessLevel: r.AccessLevel,
 		Message:     r.Message,
@@ -690,7 +690,7 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			ThreadKey:    req.ThreadKey,
 			ServiceName:  req.ServiceName,
 			Label:        req.Label,
-			ContractName: req.ContractName,
+			RulebookName: req.RulebookName,
 			Role:         req.Role,
 			Refs:         req.Refs,
 			Tags:         req.Tags,
@@ -928,18 +928,18 @@ func (h *WebSocketHandler) handleSubscribe(session *WSSession, stepNameRaw strin
 		return h.newErrorResponse(ActionSubscribe, "Notification router not available", "")
 	}
 
-	var contractName, stepName string
+	var rulebookName, stepName string
 	if strings.Contains(stepNameRaw, "@") {
 		parts := strings.SplitN(stepNameRaw, "@", 2)
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return h.newErrorResponse(ActionSubscribe, "Invalid format. Use 'stepName' or 'contract@stepName'", "")
+			return h.newErrorResponse(ActionSubscribe, "Invalid format. Use 'stepName' or 'rulebook@stepName'", "")
 		}
-		contractName, stepName = parts[0], parts[1]
+		rulebookName, stepName = parts[0], parts[1]
 	} else {
 		stepName = stepNameRaw
 	}
 
-	if err := h.notificationRouter.HandleSubscribe(session.sessionID, stepName, contractName, eventTypes); err != nil {
+	if err := h.notificationRouter.HandleSubscribe(session.sessionID, stepName, rulebookName, eventTypes); err != nil {
 		return h.newErrorResponse(ActionSubscribe, fmt.Sprintf("Failed to subscribe: %v", err), "")
 	}
 	return map[string]interface{}{"action": ActionSubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Subscribed to %s", stepNameRaw)}

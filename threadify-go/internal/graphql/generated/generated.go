@@ -98,14 +98,6 @@ type ComplexityRoot struct {
 		Wait        func(childComplexity int) int
 	}
 
-	ContractGraph struct {
-		Graph              func(childComplexity int) int
-		NotificationConfig func(childComplexity int) int
-		Parties            func(childComplexity int) int
-		Transitions        func(childComplexity int) int
-		Validation         func(childComplexity int) int
-	}
-
 	CustomMetricDefinition struct {
 		Field         func(childComplexity int) int
 		Filters       func(childComplexity int) int
@@ -171,19 +163,19 @@ type ComplexityRoot struct {
 	}
 
 	FlowGraphEdge struct {
-		Contract func(childComplexity int) int
 		From     func(childComplexity int) int
 		Kind     func(childComplexity int) int
 		Label    func(childComplexity int) int
+		Rulebook func(childComplexity int) int
 		To       func(childComplexity int) int
 	}
 
 	FlowGraphNode struct {
-		Contract func(childComplexity int) int
 		ID       func(childComplexity int) int
 		Kind     func(childComplexity int) int
 		Label    func(childComplexity int) int
 		Metadata func(childComplexity int) int
+		Rulebook func(childComplexity int) int
 		Status   func(childComplexity int) int
 		Version  func(childComplexity int) int
 	}
@@ -268,10 +260,10 @@ type ComplexityRoot struct {
 	}
 
 	JobFlowGraph struct {
-		Contract      func(childComplexity int) int
 		Edges         func(childComplexity int) int
 		IncludeDrafts func(childComplexity int) int
 		Nodes         func(childComplexity int) int
+		Rulebook      func(childComplexity int) int
 		Summary       func(childComplexity int) int
 		Warnings      func(childComplexity int) int
 	}
@@ -463,8 +455,6 @@ type ComplexityRoot struct {
 		BillingPlan                  func(childComplexity int) int
 		CheckCredits                 func(childComplexity int, meter *string, amount *int) int
 		CodeSamples                  func(childComplexity int, codeType *string) int
-		ContractGraph                func(childComplexity int, name string, version *int) int
-		ContractViolations           func(childComplexity int, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		EngineSettings               func(childComplexity int) int
 		EngineUsers                  func(childComplexity int) int
 		EntityProfile                func(childComplexity int, id *string, refKey *string, typeArg *string) int
@@ -477,11 +467,12 @@ type ComplexityRoot struct {
 		FusedEventMappings           func(childComplexity int, team *string) int
 		FusedOpenAPI                 func(childComplexity int, team *string) int
 		Job                          func(childComplexity int, name string, version *int, status *string) int
-		JobFlowGraph                 func(childComplexity int, contract *string, includeDrafts *bool) int
+		JobFlowGraph                 func(childComplexity int, rulebook *string, includeDrafts *bool) int
 		JobRuns                      func(childComplexity int, job *string, threadID *string, status *string, limit *int) int
 		Jobs                         func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		JobsSdk                      func(childComplexity int) int
 		MetricsTemplates             func(childComplexity int) int
+		NangoConnector               func(childComplexity int, team *string) int
 		ProfileDefinition            func(childComplexity int, slug string, version *int, status *string) int
 		ProfileDefinitions           func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		ProfileTest                  func(childComplexity int, input ProfileTestInput) int
@@ -491,12 +482,14 @@ type ComplexityRoot struct {
 		Roles                        func(childComplexity int, level string) int
 		Rulebook                     func(childComplexity int, id *string, name *string, version *int, status *string) int
 		RulebookDraft                func(childComplexity int, input RulebookDraftInput) int
+		RulebookGraph                func(childComplexity int, name string, version *int) int
 		RulebookPaths                func(childComplexity int, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) int
 		RulebookReach                func(childComplexity int, name string) int
 		RulebookResults              func(childComplexity int, name string, version *int, days *int) int
 		RulebookSharingImpact        func(childComplexity int, name string, sharing string, teams []string) int
 		RulebookTest                 func(childComplexity int, input RulebookTestInput) int
 		RulebookVersions             func(childComplexity int, id *string, name *string) int
+		RulebookViolations           func(childComplexity int, rulebookName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		Rulebooks                    func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		RulesSdk                     func(childComplexity int) int
 		ServiceAccounts              func(childComplexity int) int
@@ -506,9 +499,9 @@ type ComplexityRoot struct {
 		Thread                       func(childComplexity int, id string) int
 		ThreadChain                  func(childComplexity int, rootID string, maxDepth *int) int
 		ThreadComparisonFlow         func(childComplexity int, threadID string) int
-		Threads                      func(childComplexity int, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) int
-		ThreadsByContract            func(childComplexity int, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
+		Threads                      func(childComplexity int, actor *string, rulebookName *string, rulebookVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) int
 		ThreadsByRef                 func(childComplexity int, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
+		ThreadsByRulebook            func(childComplexity int, rulebookName string, rulebookVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) int
 		UserProfile                  func(childComplexity int, minimal *bool) int
 		ValidationResults            func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
 		VerifyStepIntegrity          func(childComplexity int, threadID string, stepName string, idempotencyKey string) int
@@ -614,6 +607,14 @@ type ComplexityRoot struct {
 	RulebookDraftSuggestion struct {
 		Soon func(childComplexity int) int
 		Text func(childComplexity int) int
+	}
+
+	RulebookGraph struct {
+		Graph              func(childComplexity int) int
+		NotificationConfig func(childComplexity int) int
+		Parties            func(childComplexity int) int
+		Transitions        func(childComplexity int) int
+		Validation         func(childComplexity int) int
 	}
 
 	RulebookImportRef struct {
@@ -878,9 +879,6 @@ type ComplexityRoot struct {
 	Thread struct {
 		CompanyID           func(childComplexity int) int
 		CompletedAt         func(childComplexity int) int
-		ContractID          func(childComplexity int) int
-		ContractName        func(childComplexity int) int
-		ContractVersion     func(childComplexity int) int
 		CreatedBy           func(childComplexity int) int
 		Denials             func(childComplexity int) int
 		Error               func(childComplexity int) int
@@ -895,6 +893,9 @@ type ComplexityRoot struct {
 		OmittedSteps        func(childComplexity int) int
 		OwnerID             func(childComplexity int) int
 		Refs                func(childComplexity int) int
+		RulebookID          func(childComplexity int) int
+		RulebookName        func(childComplexity int) int
+		RulebookVersion     func(childComplexity int) int
 		StartedAt           func(childComplexity int) int
 		Status              func(childComplexity int) int
 		Steps               func(childComplexity int, stepName *string, idempotencyKey *string, status *string) int
@@ -906,8 +907,6 @@ type ComplexityRoot struct {
 	}
 
 	ThreadComparisonFlow struct {
-		ContractName    func(childComplexity int) int
-		ContractVersion func(childComplexity int) int
 		Denials         func(childComplexity int) int
 		Edges           func(childComplexity int) int
 		HasRulebook     func(childComplexity int) int
@@ -915,6 +914,8 @@ type ComplexityRoot struct {
 		NextSteps       func(childComplexity int) int
 		Nodes           func(childComplexity int) int
 		OmittedSteps    func(childComplexity int) int
+		RulebookName    func(childComplexity int) int
+		RulebookVersion func(childComplexity int) int
 		Rulebooks       func(childComplexity int) int
 		ThreadID        func(childComplexity int) int
 		ThreadStatus    func(childComplexity int) int
@@ -1013,12 +1014,12 @@ type NotificationConfigResolver interface {
 }
 type QueryResolver interface {
 	Thread(ctx context.Context, id string) (*domain.Thread, error)
-	Threads(ctx context.Context, actor *string, contractName *string, contractVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
-	ThreadsByContract(ctx context.Context, contractName string, contractVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
+	Threads(ctx context.Context, actor *string, rulebookName *string, rulebookVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
+	ThreadsByRulebook(ctx context.Context, rulebookName string, rulebookVersion *int, actor *string, status *string, tags []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	EntityProfileHistory(ctx context.Context, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	ThreadChain(ctx context.Context, rootID string, maxDepth *int) ([]*domain.Thread, error)
-	ContractGraph(ctx context.Context, name string, version *int) (*domain.ContractGraph, error)
+	RulebookGraph(ctx context.Context, name string, version *int) (*domain.RulebookGraph, error)
 	StepHistory(ctx context.Context, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) ([]*domain.StepHistory, error)
 	ValidationResults(ctx context.Context, threadID string, stepName string, idempotencyKey string) ([]*domain.ValidationResultInfo, error)
 	ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error)
@@ -1042,6 +1043,7 @@ type QueryResolver interface {
 	MetricsTemplates(ctx context.Context) (scalars.JSON, error)
 	AgentStatus(ctx context.Context) (scalars.JSON, error)
 	FusedConnector(ctx context.Context, team *string) (scalars.JSON, error)
+	NangoConnector(ctx context.Context, team *string) (scalars.JSON, error)
 	FusedOpenAPI(ctx context.Context, team *string) (scalars.JSON, error)
 	FusedEventMappings(ctx context.Context, team *string) (scalars.JSON, error)
 	Teams(ctx context.Context, includeDeleted *bool) ([]*Team, error)
@@ -1062,12 +1064,12 @@ type QueryResolver interface {
 	Jobs(ctx context.Context, search *string, team *string, limit *int, offset *int) (*JobList, error)
 	Job(ctx context.Context, name string, version *int, status *string) (*JobWithVersion, error)
 	JobRuns(ctx context.Context, job *string, threadID *string, status *string, limit *int) ([]*JobRunInfo, error)
-	JobFlowGraph(ctx context.Context, contract *string, includeDrafts *bool) (*JobFlowGraph, error)
+	JobFlowGraph(ctx context.Context, rulebook *string, includeDrafts *bool) (*JobFlowGraph, error)
 	ThreadComparisonFlow(ctx context.Context, threadID string) (*ThreadComparisonFlow, error)
 	RulebookResults(ctx context.Context, name string, version *int, days *int) (*RulebookResults, error)
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
-	ContractViolations(ctx context.Context, contractName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
+	RulebookViolations(ctx context.Context, rulebookName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
 }
 type RulebookDeprecationResolver interface {
 	DeprecatedAt(ctx context.Context, obj *domain.RulebookDeprecation) (string, error)
@@ -1343,37 +1345,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ComparisonTimer.Wait(childComplexity), true
-
-	case "ContractGraph.graph":
-		if e.ComplexityRoot.ContractGraph.Graph == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ContractGraph.Graph(childComplexity), true
-	case "ContractGraph.notificationConfig":
-		if e.ComplexityRoot.ContractGraph.NotificationConfig == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ContractGraph.NotificationConfig(childComplexity), true
-	case "ContractGraph.parties":
-		if e.ComplexityRoot.ContractGraph.Parties == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ContractGraph.Parties(childComplexity), true
-	case "ContractGraph.transitions":
-		if e.ComplexityRoot.ContractGraph.Transitions == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ContractGraph.Transitions(childComplexity), true
-	case "ContractGraph.validation":
-		if e.ComplexityRoot.ContractGraph.Validation == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ContractGraph.Validation(childComplexity), true
 
 	case "CustomMetricDefinition.field":
 		if e.ComplexityRoot.CustomMetricDefinition.Field == nil {
@@ -1667,12 +1638,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.EntityTypeMetricConfig.TemplateID(childComplexity), true
 
-	case "FlowGraphEdge.contract":
-		if e.ComplexityRoot.FlowGraphEdge.Contract == nil {
-			break
-		}
-
-		return e.ComplexityRoot.FlowGraphEdge.Contract(childComplexity), true
 	case "FlowGraphEdge.from":
 		if e.ComplexityRoot.FlowGraphEdge.From == nil {
 			break
@@ -1691,6 +1656,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.FlowGraphEdge.Label(childComplexity), true
+	case "FlowGraphEdge.rulebook":
+		if e.ComplexityRoot.FlowGraphEdge.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphEdge.Rulebook(childComplexity), true
 	case "FlowGraphEdge.to":
 		if e.ComplexityRoot.FlowGraphEdge.To == nil {
 			break
@@ -1698,12 +1669,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.FlowGraphEdge.To(childComplexity), true
 
-	case "FlowGraphNode.contract":
-		if e.ComplexityRoot.FlowGraphNode.Contract == nil {
-			break
-		}
-
-		return e.ComplexityRoot.FlowGraphNode.Contract(childComplexity), true
 	case "FlowGraphNode.id":
 		if e.ComplexityRoot.FlowGraphNode.ID == nil {
 			break
@@ -1728,6 +1693,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.FlowGraphNode.Metadata(childComplexity), true
+	case "FlowGraphNode.rulebook":
+		if e.ComplexityRoot.FlowGraphNode.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.FlowGraphNode.Rulebook(childComplexity), true
 	case "FlowGraphNode.status":
 		if e.ComplexityRoot.FlowGraphNode.Status == nil {
 			break
@@ -2096,12 +2067,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.JobDefVersion.Version(childComplexity), true
 
-	case "JobFlowGraph.contract":
-		if e.ComplexityRoot.JobFlowGraph.Contract == nil {
-			break
-		}
-
-		return e.ComplexityRoot.JobFlowGraph.Contract(childComplexity), true
 	case "JobFlowGraph.edges":
 		if e.ComplexityRoot.JobFlowGraph.Edges == nil {
 			break
@@ -2120,6 +2085,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobFlowGraph.Nodes(childComplexity), true
+	case "JobFlowGraph.rulebook":
+		if e.ComplexityRoot.JobFlowGraph.Rulebook == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobFlowGraph.Rulebook(childComplexity), true
 	case "JobFlowGraph.summary":
 		if e.ComplexityRoot.JobFlowGraph.Summary == nil {
 			break
@@ -2924,28 +2895,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.CodeSamples(childComplexity, args["codeType"].(*string)), true
-	case "Query.contractGraph":
-		if e.ComplexityRoot.Query.ContractGraph == nil {
-			break
-		}
-
-		args, err := ec.field_Query_contractGraph_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.ContractGraph(childComplexity, args["name"].(string), args["version"].(*int)), true
-	case "Query.contractViolations":
-		if e.ComplexityRoot.Query.ContractViolations == nil {
-			break
-		}
-
-		args, err := ec.field_Query_contractViolations_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.ContractViolations(childComplexity, args["contractName"].(*string), args["refKey"].(*string), args["refValue"].(*string), args["severity"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.engineSettings":
 		if e.ComplexityRoot.Query.EngineSettings == nil {
 			break
@@ -3069,7 +3018,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.JobFlowGraph(childComplexity, args["contract"].(*string), args["includeDrafts"].(*bool)), true
+		return e.ComplexityRoot.Query.JobFlowGraph(childComplexity, args["rulebook"].(*string), args["includeDrafts"].(*bool)), true
 	case "Query.jobRuns":
 		if e.ComplexityRoot.Query.JobRuns == nil {
 			break
@@ -3104,6 +3053,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.MetricsTemplates(childComplexity), true
+	case "Query.nangoConnector":
+		if e.ComplexityRoot.Query.NangoConnector == nil {
+			break
+		}
+
+		args, err := ec.field_Query_nangoConnector_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.NangoConnector(childComplexity, args["team"].(*string)), true
 	case "Query.profileDefinition":
 		if e.ComplexityRoot.Query.ProfileDefinition == nil {
 			break
@@ -3198,6 +3158,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.RulebookDraft(childComplexity, args["input"].(RulebookDraftInput)), true
+	case "Query.rulebookGraph":
+		if e.ComplexityRoot.Query.RulebookGraph == nil {
+			break
+		}
+
+		args, err := ec.field_Query_rulebookGraph_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.RulebookGraph(childComplexity, args["name"].(string), args["version"].(*int)), true
 	case "Query.rulebookPaths":
 		if e.ComplexityRoot.Query.RulebookPaths == nil {
 			break
@@ -3264,6 +3235,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.RulebookVersions(childComplexity, args["id"].(*string), args["name"].(*string)), true
+	case "Query.rulebookViolations":
+		if e.ComplexityRoot.Query.RulebookViolations == nil {
+			break
+		}
+
+		args, err := ec.field_Query_rulebookViolations_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.RulebookViolations(childComplexity, args["rulebookName"].(*string), args["refKey"].(*string), args["refValue"].(*string), args["severity"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.rulebooks":
 		if e.ComplexityRoot.Query.Rulebooks == nil {
 			break
@@ -3363,18 +3345,7 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 			return 0, false
 		}
 
-		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["contractName"].(*string), args["contractVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"].(map[string]any), args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
-	case "Query.threadsByContract":
-		if e.ComplexityRoot.Query.ThreadsByContract == nil {
-			break
-		}
-
-		args, err := ec.field_Query_threadsByContract_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.ThreadsByContract(childComplexity, args["contractName"].(string), args["contractVersion"].(*int), args["actor"].(*string), args["status"].(*string), args["tags"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+		return e.ComplexityRoot.Query.Threads(childComplexity, args["actor"].(*string), args["rulebookName"].(*string), args["rulebookVersion"].(*int), args["status"].(*string), args["tags"].([]string), args["refs"].(map[string]any), args["refKey"].(*string), args["refValue"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["completedAfter"].(*string), args["completedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.threadsByRef":
 		if e.ComplexityRoot.Query.ThreadsByRef == nil {
 			break
@@ -3386,6 +3357,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ThreadsByRef(childComplexity, args["refKey"].(*string), args["refValue"].(string), args["status"].(*string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
+	case "Query.threadsByRulebook":
+		if e.ComplexityRoot.Query.ThreadsByRulebook == nil {
+			break
+		}
+
+		args, err := ec.field_Query_threadsByRulebook_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ThreadsByRulebook(childComplexity, args["rulebookName"].(string), args["rulebookVersion"].(*int), args["actor"].(*string), args["status"].(*string), args["tags"].([]string), args["startedAfter"].(*string), args["startedBefore"].(*string), args["team"].(*string), args["limit"].(*int), args["offset"].(*int)), true
 	case "Query.userProfile":
 		if e.ComplexityRoot.Query.UserProfile == nil {
 			break
@@ -3866,6 +3848,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.RulebookDraftSuggestion.Text(childComplexity), true
+
+	case "RulebookGraph.graph":
+		if e.ComplexityRoot.RulebookGraph.Graph == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookGraph.Graph(childComplexity), true
+	case "RulebookGraph.notificationConfig":
+		if e.ComplexityRoot.RulebookGraph.NotificationConfig == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookGraph.NotificationConfig(childComplexity), true
+	case "RulebookGraph.parties":
+		if e.ComplexityRoot.RulebookGraph.Parties == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookGraph.Parties(childComplexity), true
+	case "RulebookGraph.transitions":
+		if e.ComplexityRoot.RulebookGraph.Transitions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookGraph.Transitions(childComplexity), true
+	case "RulebookGraph.validation":
+		if e.ComplexityRoot.RulebookGraph.Validation == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RulebookGraph.Validation(childComplexity), true
 
 	case "RulebookImportRef.deprecation":
 		if e.ComplexityRoot.RulebookImportRef.Deprecation == nil {
@@ -4996,24 +5009,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.CompletedAt(childComplexity), true
-	case "Thread.contractId":
-		if e.ComplexityRoot.Thread.ContractID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Thread.ContractID(childComplexity), true
-	case "Thread.contractName":
-		if e.ComplexityRoot.Thread.ContractName == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Thread.ContractName(childComplexity), true
-	case "Thread.contractVersion":
-		if e.ComplexityRoot.Thread.ContractVersion == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Thread.ContractVersion(childComplexity), true
 	case "Thread.createdBy":
 		if e.ComplexityRoot.Thread.CreatedBy == nil {
 			break
@@ -5103,6 +5098,24 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.Refs(childComplexity), true
+	case "Thread.rulebookId":
+		if e.ComplexityRoot.Thread.RulebookID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.RulebookID(childComplexity), true
+	case "Thread.rulebookName":
+		if e.ComplexityRoot.Thread.RulebookName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.RulebookName(childComplexity), true
+	case "Thread.rulebookVersion":
+		if e.ComplexityRoot.Thread.RulebookVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.RulebookVersion(childComplexity), true
 	case "Thread.startedAt":
 		if e.ComplexityRoot.Thread.StartedAt == nil {
 			break
@@ -5167,18 +5180,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Thread.ViewerCanInvite(childComplexity), true
 
-	case "ThreadComparisonFlow.contractName":
-		if e.ComplexityRoot.ThreadComparisonFlow.ContractName == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ThreadComparisonFlow.ContractName(childComplexity), true
-	case "ThreadComparisonFlow.contractVersion":
-		if e.ComplexityRoot.ThreadComparisonFlow.ContractVersion == nil {
-			break
-		}
-
-		return e.ComplexityRoot.ThreadComparisonFlow.ContractVersion(childComplexity), true
 	case "ThreadComparisonFlow.denials":
 		if e.ComplexityRoot.ThreadComparisonFlow.Denials == nil {
 			break
@@ -5221,6 +5222,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.ThreadComparisonFlow.OmittedSteps(childComplexity), true
+	case "ThreadComparisonFlow.rulebookName":
+		if e.ComplexityRoot.ThreadComparisonFlow.RulebookName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.RulebookName(childComplexity), true
+	case "ThreadComparisonFlow.rulebookVersion":
+		if e.ComplexityRoot.ThreadComparisonFlow.RulebookVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ThreadComparisonFlow.RulebookVersion(childComplexity), true
 	case "ThreadComparisonFlow.rulebooks":
 		if e.ComplexityRoot.ThreadComparisonFlow.Rulebooks == nil {
 			break
@@ -5675,9 +5688,9 @@ type SubStep {
 type Thread {
   id: ID!
   label: String
-  contractId: String
-  contractVersion: Int
-  contractName: String
+  rulebookId: String
+  rulebookVersion: Int
+  rulebookName: String
   ownerId: String!
   companyId: String!
   status: String!
@@ -5757,7 +5770,7 @@ type HashChainStatus {
   seal: JSON
 }
 
-type ContractGraph {
+type RulebookGraph {
   graph: Graph!
   transitions: [Transition!]
   validation: Validation
@@ -5811,8 +5824,8 @@ type Query {
   # General thread search with flexible filtering (company-scoped by JWT, max limit: 100)
   threads(
     actor: String
-    contractName: String
-    contractVersion: Int
+    rulebookName: String
+    rulebookVersion: Int
     status: String
     tags: [String!]
     # Exact ref pairs to match, e.g. { order_id: "ORD-1" }. Values must be strings.
@@ -5828,10 +5841,10 @@ type Query {
     offset: Int = 0
   ): ThreadConnection!
   
-  # Contract-specific thread queries (optimized for contract monitoring, max limit: 100)
-  threadsByContract(
-    contractName: String!
-    contractVersion: Int
+  # Rulebook-specific thread queries (optimized for rulebook monitoring, max limit: 100)
+  threadsByRulebook(
+    rulebookName: String!
+    rulebookVersion: Int
     actor: String
     status: String
     tags: [String!]
@@ -5868,8 +5881,8 @@ type Query {
   # Get thread chain starting from root, following linkedThread relationships
   threadChain(rootId: ID!, maxDepth: Int = 3): [Thread!]!
   
-  # Get contract graph by name and version (version defaults to latest if not provided)
-  contractGraph(name: String!, version: Int): ContractGraph!
+  # Get the legacy rulebook graph by name and version (version defaults to latest if not provided)
+  rulebookGraph(name: String!, version: Int): RulebookGraph!
 
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
@@ -5943,6 +5956,7 @@ type Query {
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
   fusedConnector(team: String): JSON!
+  nangoConnector(team: String): JSON!
   # Fused App OpenAPI schema and generated TypeScript declaration for @threadify/jobs.
   fusedOpenApi(team: String): JSON!
   # Declarative inbound Fused webhook event-to-step mappings for a team.
@@ -6009,7 +6023,7 @@ type Query {
   jobRuns(job: String, threadId: String, status: String, limit: Int): [JobRunInfo!]!
 
   # Dynamic topology graph stitching inputs, rulebooks/rules, jobs, HTTP hosts, and job steps.
-  jobFlowGraph(contract: String, includeDrafts: Boolean): JobFlowGraph!
+  jobFlowGraph(rulebook: String, includeDrafts: Boolean): JobFlowGraph!
 
   # Expected-vs-actual comparison flow overlaying a thread's execution onto its pinned rulebook bundle and jobs.
   threadComparisonFlow(threadId: ID!): ThreadComparisonFlow!
@@ -6026,9 +6040,9 @@ type Query {
   # same threads. Read-only: save it as a draft version with POST /v1/rulebooks/sync.
   rulebookDraft(input: RulebookDraftInput!): RulebookDraft!
 
-  # Get violations across threads, filterable by contract, entity, and severity.
-  contractViolations(
-    contractName: String
+  # Get violations across threads, filterable by rulebook, entity, and severity.
+  rulebookViolations(
+    rulebookName: String
     refKey: String
     refValue: String
     severity: [String!]
@@ -6248,7 +6262,7 @@ type RulebookRecentViolation {
 
 # Which threads to map, draft from or backtest on. ` + "`" + `since` + "`" + ` and ` + "`" + `until` + "`" + ` are RFC 3339 times.
 input RulebookThreadSelector {
-  contract: String
+  rulebook: String
   refs: [RulebookRefFilter!]
   step: String
   tag: String
@@ -6784,7 +6798,7 @@ type FlowGraphNode {
   id: ID!
   kind: String!
   label: String!
-  contract: String
+  rulebook: String
   status: String
   version: Int
   metadata: JSON
@@ -6795,7 +6809,7 @@ type FlowGraphEdge {
   to: String!
   kind: String!
   label: String
-  contract: String
+  rulebook: String
 }
 
 type FlowGraphWarning {
@@ -6814,7 +6828,7 @@ type FlowGraphSummary {
 }
 
 type JobFlowGraph {
-  contract: String
+  rulebook: String
   includeDrafts: Boolean!
   nodes: [FlowGraphNode!]!
   edges: [FlowGraphEdge!]!
@@ -6867,8 +6881,8 @@ type ComparisonFlowEdge {
 type ThreadComparisonFlow {
   threadId: ID!
   threadStatus: String!
-  contractName: String
-  contractVersion: Int
+  rulebookName: String
+  rulebookVersion: Int
   hasRulebook: Boolean!
   rulebooks: [ComparisonRulebookInfo!]!
   nodes: [ComparisonFlowNode!]!
@@ -6979,22 +6993,6 @@ func (ec *executionContext) childFields_ComparisonTimer(ctx context.Context, fie
 		return ec.fieldContext_ComparisonTimer_message(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ComparisonTimer", field.Name)
-}
-
-func (ec *executionContext) childFields_ContractGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "graph":
-		return ec.fieldContext_ContractGraph_graph(ctx, field)
-	case "transitions":
-		return ec.fieldContext_ContractGraph_transitions(ctx, field)
-	case "validation":
-		return ec.fieldContext_ContractGraph_validation(ctx, field)
-	case "parties":
-		return ec.fieldContext_ContractGraph_parties(ctx, field)
-	case "notificationConfig":
-		return ec.fieldContext_ContractGraph_notificationConfig(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type ContractGraph", field.Name)
 }
 
 func (ec *executionContext) childFields_CustomMetricDefinition(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -7135,8 +7133,8 @@ func (ec *executionContext) childFields_FlowGraphEdge(ctx context.Context, field
 		return ec.fieldContext_FlowGraphEdge_kind(ctx, field)
 	case "label":
 		return ec.fieldContext_FlowGraphEdge_label(ctx, field)
-	case "contract":
-		return ec.fieldContext_FlowGraphEdge_contract(ctx, field)
+	case "rulebook":
+		return ec.fieldContext_FlowGraphEdge_rulebook(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type FlowGraphEdge", field.Name)
 }
@@ -7149,8 +7147,8 @@ func (ec *executionContext) childFields_FlowGraphNode(ctx context.Context, field
 		return ec.fieldContext_FlowGraphNode_kind(ctx, field)
 	case "label":
 		return ec.fieldContext_FlowGraphNode_label(ctx, field)
-	case "contract":
-		return ec.fieldContext_FlowGraphNode_contract(ctx, field)
+	case "rulebook":
+		return ec.fieldContext_FlowGraphNode_rulebook(ctx, field)
 	case "status":
 		return ec.fieldContext_FlowGraphNode_status(ctx, field)
 	case "version":
@@ -7321,8 +7319,8 @@ func (ec *executionContext) childFields_JobDefVersion(ctx context.Context, field
 
 func (ec *executionContext) childFields_JobFlowGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
-	case "contract":
-		return ec.fieldContext_JobFlowGraph_contract(ctx, field)
+	case "rulebook":
+		return ec.fieldContext_JobFlowGraph_rulebook(ctx, field)
 	case "includeDrafts":
 		return ec.fieldContext_JobFlowGraph_includeDrafts(ctx, field)
 	case "nodes":
@@ -7891,6 +7889,22 @@ func (ec *executionContext) childFields_RulebookDraftSuggestion(ctx context.Cont
 	return nil, fmt.Errorf("no field named %q was found under type RulebookDraftSuggestion", field.Name)
 }
 
+func (ec *executionContext) childFields_RulebookGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "graph":
+		return ec.fieldContext_RulebookGraph_graph(ctx, field)
+	case "transitions":
+		return ec.fieldContext_RulebookGraph_transitions(ctx, field)
+	case "validation":
+		return ec.fieldContext_RulebookGraph_validation(ctx, field)
+	case "parties":
+		return ec.fieldContext_RulebookGraph_parties(ctx, field)
+	case "notificationConfig":
+		return ec.fieldContext_RulebookGraph_notificationConfig(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type RulebookGraph", field.Name)
+}
+
 func (ec *executionContext) childFields_RulebookImportRef(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "name":
@@ -8415,12 +8429,12 @@ func (ec *executionContext) childFields_Thread(ctx context.Context, field graphq
 		return ec.fieldContext_Thread_id(ctx, field)
 	case "label":
 		return ec.fieldContext_Thread_label(ctx, field)
-	case "contractId":
-		return ec.fieldContext_Thread_contractId(ctx, field)
-	case "contractVersion":
-		return ec.fieldContext_Thread_contractVersion(ctx, field)
-	case "contractName":
-		return ec.fieldContext_Thread_contractName(ctx, field)
+	case "rulebookId":
+		return ec.fieldContext_Thread_rulebookId(ctx, field)
+	case "rulebookVersion":
+		return ec.fieldContext_Thread_rulebookVersion(ctx, field)
+	case "rulebookName":
+		return ec.fieldContext_Thread_rulebookName(ctx, field)
 	case "ownerId":
 		return ec.fieldContext_Thread_ownerId(ctx, field)
 	case "companyId":
@@ -8475,10 +8489,10 @@ func (ec *executionContext) childFields_ThreadComparisonFlow(ctx context.Context
 		return ec.fieldContext_ThreadComparisonFlow_threadId(ctx, field)
 	case "threadStatus":
 		return ec.fieldContext_ThreadComparisonFlow_threadStatus(ctx, field)
-	case "contractName":
-		return ec.fieldContext_ThreadComparisonFlow_contractName(ctx, field)
-	case "contractVersion":
-		return ec.fieldContext_ThreadComparisonFlow_contractVersion(ctx, field)
+	case "rulebookName":
+		return ec.fieldContext_ThreadComparisonFlow_rulebookName(ctx, field)
+	case "rulebookVersion":
+		return ec.fieldContext_ThreadComparisonFlow_rulebookVersion(ctx, field)
 	case "hasRulebook":
 		return ec.fieldContext_ThreadComparisonFlow_hasRulebook(ctx, field)
 	case "rulebooks":
@@ -8831,106 +8845,6 @@ func (ec *executionContext) field_Query_codeSamples_args(ctx context.Context, ra
 	return args, nil
 }
 
-func (ec *executionContext) field_Query_contractGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name",
-		func(ctx context.Context, v any) (string, error) {
-			return ec.unmarshalNString2string(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["name"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["version"] = arg1
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_contractViolations_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "contractName",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["contractName"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "refKey",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["refKey"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "refValue",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["refValue"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "severity",
-		func(ctx context.Context, v any) ([]string, error) {
-			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["severity"] = arg3
-	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["startedAfter"] = arg4
-	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["startedBefore"] = arg5
-	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "team",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["team"] = arg6
-	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "limit",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["limit"] = arg7
-	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "offset",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["offset"] = arg8
-	return args, nil
-}
-
 func (ec *executionContext) field_Query_entityProfileHistory_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9112,14 +9026,14 @@ func (ec *executionContext) field_Query_fusedOpenApi_args(ctx context.Context, r
 func (ec *executionContext) field_Query_jobFlowGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "contract",
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "rulebook",
 		func(ctx context.Context, v any) (*string, error) {
 			return ec.unmarshalOString2ᚖstring(ctx, v)
 		})
 	if err != nil {
 		return nil, err
 	}
-	args["contract"] = arg0
+	args["rulebook"] = arg0
 	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "includeDrafts",
 		func(ctx context.Context, v any) (*bool, error) {
 			return ec.unmarshalOBoolean2ᚖbool(ctx, v)
@@ -9234,6 +9148,20 @@ func (ec *executionContext) field_Query_jobs_args(ctx context.Context, rawArgs m
 		return nil, err
 	}
 	args["offset"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_nangoConnector_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "team",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg0
 	return args, nil
 }
 
@@ -9375,6 +9303,28 @@ func (ec *executionContext) field_Query_rulebookDraft_args(ctx context.Context, 
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_rulebookGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["name"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["version"] = arg1
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_rulebookPaths_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9504,6 +9454,84 @@ func (ec *executionContext) field_Query_rulebookVersions_args(ctx context.Contex
 		return nil, err
 	}
 	args["name"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_rulebookViolations_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "rulebookName",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["rulebookName"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "refKey",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["refKey"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "refValue",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["refValue"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "severity",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["severity"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["startedAfter"] = arg4
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["startedBefore"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "team",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg6
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "limit",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg7
+	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "offset",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg8
 	return args, nil
 }
 
@@ -9747,92 +9775,6 @@ func (ec *executionContext) field_Query_thread_args(ctx context.Context, rawArgs
 	return args, nil
 }
 
-func (ec *executionContext) field_Query_threadsByContract_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "contractName",
-		func(ctx context.Context, v any) (string, error) {
-			return ec.unmarshalNString2string(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["contractName"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "contractVersion",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["contractVersion"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "actor",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["actor"] = arg2
-	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "status",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["status"] = arg3
-	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "tags",
-		func(ctx context.Context, v any) ([]string, error) {
-			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["tags"] = arg4
-	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["startedAfter"] = arg5
-	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["startedBefore"] = arg6
-	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "team",
-		func(ctx context.Context, v any) (*string, error) {
-			return ec.unmarshalOString2ᚖstring(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["team"] = arg7
-	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "limit",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["limit"] = arg8
-	arg9, err := graphql.ProcessArgField(ctx, rawArgs, "offset",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["offset"] = arg9
-	return args, nil
-}
-
 func (ec *executionContext) field_Query_threadsByRef_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9903,6 +9845,92 @@ func (ec *executionContext) field_Query_threadsByRef_args(ctx context.Context, r
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_threadsByRulebook_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "rulebookName",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNString2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["rulebookName"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "rulebookVersion",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["rulebookVersion"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "actor",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["actor"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "status",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["status"] = arg3
+	arg4, err := graphql.ProcessArgField(ctx, rawArgs, "tags",
+		func(ctx context.Context, v any) ([]string, error) {
+			return ec.unmarshalOString2ᚕstringᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["tags"] = arg4
+	arg5, err := graphql.ProcessArgField(ctx, rawArgs, "startedAfter",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["startedAfter"] = arg5
+	arg6, err := graphql.ProcessArgField(ctx, rawArgs, "startedBefore",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["startedBefore"] = arg6
+	arg7, err := graphql.ProcessArgField(ctx, rawArgs, "team",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["team"] = arg7
+	arg8, err := graphql.ProcessArgField(ctx, rawArgs, "limit",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["limit"] = arg8
+	arg9, err := graphql.ProcessArgField(ctx, rawArgs, "offset",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["offset"] = arg9
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_threads_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9914,22 +9942,22 @@ func (ec *executionContext) field_Query_threads_args(ctx context.Context, rawArg
 		return nil, err
 	}
 	args["actor"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "contractName",
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "rulebookName",
 		func(ctx context.Context, v any) (*string, error) {
 			return ec.unmarshalOString2ᚖstring(ctx, v)
 		})
 	if err != nil {
 		return nil, err
 	}
-	args["contractName"] = arg1
-	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "contractVersion",
+	args["rulebookName"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "rulebookVersion",
 		func(ctx context.Context, v any) (*int, error) {
 			return ec.unmarshalOInt2ᚖint(ctx, v)
 		})
 	if err != nil {
 		return nil, err
 	}
-	args["contractVersion"] = arg2
+	args["rulebookVersion"] = arg2
 	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "status",
 		func(ctx context.Context, v any) (*string, error) {
 			return ec.unmarshalOString2ᚖstring(ctx, v)
@@ -11051,157 +11079,6 @@ func (ec *executionContext) _ComparisonTimer_message(ctx context.Context, field 
 }
 func (ec *executionContext) fieldContext_ComparisonTimer_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
-}
-
-func (ec *executionContext) _ContractGraph_graph(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ContractGraph_graph(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Graph, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v domain.Graph) graphql.Marshaler {
-			return ec.marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_ContractGraph_graph(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ContractGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Graph(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ContractGraph_transitions(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ContractGraph_transitions(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Transitions, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []domain.Transition) graphql.Marshaler {
-			return ec.marshalOTransition2ᚕgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransitionᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_ContractGraph_transitions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ContractGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Transition(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ContractGraph_validation(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ContractGraph_validation(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Validation, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.Validation) graphql.Marshaler {
-			return ec.marshalOValidation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidation(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_ContractGraph_validation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ContractGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Validation(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _ContractGraph_parties(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ContractGraph_parties(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Parties, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalOString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_ContractGraph_parties(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("ContractGraph", field, false, false, "String")
-}
-
-func (ec *executionContext) _ContractGraph_notificationConfig(ctx context.Context, field graphql.CollectedField, obj *domain.ContractGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ContractGraph_notificationConfig(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.NotificationConfig, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.NotificationConfig) graphql.Marshaler {
-			return ec.marshalONotificationConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNotificationConfig(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_ContractGraph_notificationConfig(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "ContractGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_NotificationConfig(ctx, field)
-		},
-	}
-	return fc, nil
 }
 
 func (ec *executionContext) _CustomMetricDefinition_name(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
@@ -12459,16 +12336,16 @@ func (ec *executionContext) fieldContext_FlowGraphEdge_label(_ context.Context, 
 	return graphql.NewScalarFieldContext("FlowGraphEdge", field, false, false, "String")
 }
 
-func (ec *executionContext) _FlowGraphEdge_contract(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
+func (ec *executionContext) _FlowGraphEdge_rulebook(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_FlowGraphEdge_contract(ctx, field)
+			return ec.fieldContext_FlowGraphEdge_rulebook(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.Contract, nil
+			return obj.Rulebook, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
@@ -12478,7 +12355,7 @@ func (ec *executionContext) _FlowGraphEdge_contract(ctx context.Context, field g
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_FlowGraphEdge_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_FlowGraphEdge_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("FlowGraphEdge", field, false, false, "String")
 }
 
@@ -12551,16 +12428,16 @@ func (ec *executionContext) fieldContext_FlowGraphNode_label(_ context.Context, 
 	return graphql.NewScalarFieldContext("FlowGraphNode", field, false, false, "String")
 }
 
-func (ec *executionContext) _FlowGraphNode_contract(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
+func (ec *executionContext) _FlowGraphNode_rulebook(ctx context.Context, field graphql.CollectedField, obj *FlowGraphNode) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_FlowGraphNode_contract(ctx, field)
+			return ec.fieldContext_FlowGraphNode_rulebook(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.Contract, nil
+			return obj.Rulebook, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
@@ -12570,7 +12447,7 @@ func (ec *executionContext) _FlowGraphNode_contract(ctx context.Context, field g
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_FlowGraphNode_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_FlowGraphNode_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("FlowGraphNode", field, false, false, "String")
 }
 
@@ -13995,16 +13872,16 @@ func (ec *executionContext) fieldContext_JobDefVersion_createdAt(_ context.Conte
 	return graphql.NewScalarFieldContext("JobDefVersion", field, false, false, "String")
 }
 
-func (ec *executionContext) _JobFlowGraph_contract(ctx context.Context, field graphql.CollectedField, obj *JobFlowGraph) (ret graphql.Marshaler) {
+func (ec *executionContext) _JobFlowGraph_rulebook(ctx context.Context, field graphql.CollectedField, obj *JobFlowGraph) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_JobFlowGraph_contract(ctx, field)
+			return ec.fieldContext_JobFlowGraph_rulebook(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.Contract, nil
+			return obj.Rulebook, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
@@ -14014,7 +13891,7 @@ func (ec *executionContext) _JobFlowGraph_contract(ctx context.Context, field gr
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_JobFlowGraph_contract(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_JobFlowGraph_rulebook(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("JobFlowGraph", field, false, false, "String")
 }
 
@@ -17130,7 +17007,7 @@ func (ec *executionContext) _Query_threads(ctx context.Context, field graphql.Co
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["contractName"].(*string), fc.Args["contractVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"].(map[string]any), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().Threads(ctx, fc.Args["actor"].(*string), fc.Args["rulebookName"].(*string), fc.Args["rulebookVersion"].(*int), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["refs"].(map[string]any), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["completedAfter"].(*string), fc.Args["completedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *domain.ThreadConnection) graphql.Marshaler {
@@ -17164,17 +17041,17 @@ func (ec *executionContext) fieldContext_Query_threads(ctx context.Context, fiel
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_threadsByContract(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+func (ec *executionContext) _Query_threadsByRulebook(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_threadsByContract(ctx, field)
+			return ec.fieldContext_Query_threadsByRulebook(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ThreadsByContract(ctx, fc.Args["contractName"].(string), fc.Args["contractVersion"].(*int), fc.Args["actor"].(*string), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().ThreadsByRulebook(ctx, fc.Args["rulebookName"].(string), fc.Args["rulebookVersion"].(*int), fc.Args["actor"].(*string), fc.Args["status"].(*string), fc.Args["tags"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *domain.ThreadConnection) graphql.Marshaler {
@@ -17184,7 +17061,7 @@ func (ec *executionContext) _Query_threadsByContract(ctx context.Context, field 
 		true,
 	)
 }
-func (ec *executionContext) fieldContext_Query_threadsByContract(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Query_threadsByRulebook(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Query",
 		Field:      field,
@@ -17201,7 +17078,7 @@ func (ec *executionContext) fieldContext_Query_threadsByContract(ctx context.Con
 		}
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_threadsByContract_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+	if fc.Args, err = ec.field_Query_threadsByRulebook_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -17340,34 +17217,34 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_contractGraph(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+func (ec *executionContext) _Query_rulebookGraph(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_contractGraph(ctx, field)
+			return ec.fieldContext_Query_rulebookGraph(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ContractGraph(ctx, fc.Args["name"].(string), fc.Args["version"].(*int))
+			return ec.Resolvers.Query().RulebookGraph(ctx, fc.Args["name"].(string), fc.Args["version"].(*int))
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.ContractGraph) graphql.Marshaler {
-			return ec.marshalNContractGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐContractGraph(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v *domain.RulebookGraph) graphql.Marshaler {
+			return ec.marshalNRulebookGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐRulebookGraph(ctx, selections, v)
 		},
 		true,
 		true,
 	)
 }
-func (ec *executionContext) fieldContext_Query_contractGraph(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Query_rulebookGraph(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Query",
 		Field:      field,
 		IsMethod:   true,
 		IsResolver: true,
 		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_ContractGraph(ctx, field)
+			return ec.childFields_RulebookGraph(ctx, field)
 		},
 	}
 	defer func() {
@@ -17377,7 +17254,7 @@ func (ec *executionContext) fieldContext_Query_contractGraph(ctx context.Context
 		}
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_contractGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+	if fc.Args, err = ec.field_Query_rulebookGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -18189,6 +18066,50 @@ func (ec *executionContext) fieldContext_Query_fusedConnector(ctx context.Contex
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_fusedConnector_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_nangoConnector(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_nangoConnector(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().NangoConnector(ctx, fc.Args["team"].(*string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_nangoConnector(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return nil, errors.New("field of type JSON does not have child fields")
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_nangoConnector_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -19049,7 +18970,7 @@ func (ec *executionContext) _Query_jobFlowGraph(ctx context.Context, field graph
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().JobFlowGraph(ctx, fc.Args["contract"].(*string), fc.Args["includeDrafts"].(*bool))
+			return ec.Resolvers.Query().JobFlowGraph(ctx, fc.Args["rulebook"].(*string), fc.Args["includeDrafts"].(*bool))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *JobFlowGraph) graphql.Marshaler {
@@ -19259,17 +19180,17 @@ func (ec *executionContext) fieldContext_Query_rulebookDraft(ctx context.Context
 	return fc, nil
 }
 
-func (ec *executionContext) _Query_contractViolations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+func (ec *executionContext) _Query_rulebookViolations(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_contractViolations(ctx, field)
+			return ec.fieldContext_Query_rulebookViolations(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
 			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().ContractViolations(ctx, fc.Args["contractName"].(*string), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["severity"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
+			return ec.Resolvers.Query().RulebookViolations(ctx, fc.Args["rulebookName"].(*string), fc.Args["refKey"].(*string), fc.Args["refValue"].(*string), fc.Args["severity"].([]string), fc.Args["startedAfter"].(*string), fc.Args["startedBefore"].(*string), fc.Args["team"].(*string), fc.Args["limit"].(*int), fc.Args["offset"].(*int))
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v []*domain.ThreadNotification) graphql.Marshaler {
@@ -19279,7 +19200,7 @@ func (ec *executionContext) _Query_contractViolations(ctx context.Context, field
 		true,
 	)
 }
-func (ec *executionContext) fieldContext_Query_contractViolations(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Query_rulebookViolations(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	fc = &graphql.FieldContext{
 		Object:     "Query",
 		Field:      field,
@@ -19296,7 +19217,7 @@ func (ec *executionContext) fieldContext_Query_contractViolations(ctx context.Co
 		}
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_contractViolations_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+	if fc.Args, err = ec.field_Query_rulebookViolations_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -21136,6 +21057,157 @@ func (ec *executionContext) _RulebookDraftSuggestion_soon(ctx context.Context, f
 }
 func (ec *executionContext) fieldContext_RulebookDraftSuggestion_soon(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("RulebookDraftSuggestion", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _RulebookGraph_graph(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RulebookGraph_graph(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Graph, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v domain.Graph) graphql.Marshaler {
+			return ec.marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RulebookGraph_graph(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Graph(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookGraph_transitions(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RulebookGraph_transitions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Transitions, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []domain.Transition) graphql.Marshaler {
+			return ec.marshalOTransition2ᚕgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransitionᚄ(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_RulebookGraph_transitions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Transition(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookGraph_validation(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RulebookGraph_validation(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Validation, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *domain.Validation) graphql.Marshaler {
+			return ec.marshalOValidation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidation(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_RulebookGraph_validation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_Validation(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _RulebookGraph_parties(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RulebookGraph_parties(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Parties, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalOString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_RulebookGraph_parties(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RulebookGraph", field, false, false, "String")
+}
+
+func (ec *executionContext) _RulebookGraph_notificationConfig(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RulebookGraph_notificationConfig(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.NotificationConfig, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *domain.NotificationConfig) graphql.Marshaler {
+			return ec.marshalONotificationConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNotificationConfig(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_RulebookGraph_notificationConfig(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "RulebookGraph",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_NotificationConfig(ctx, field)
+		},
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) _RulebookImportRef_name(ctx context.Context, field graphql.CollectedField, obj *RulebookImportRef) (ret graphql.Marshaler) {
@@ -25593,16 +25665,16 @@ func (ec *executionContext) fieldContext_Thread_label(_ context.Context, field g
 	return graphql.NewScalarFieldContext("Thread", field, false, false, "String")
 }
 
-func (ec *executionContext) _Thread_contractId(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+func (ec *executionContext) _Thread_rulebookId(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Thread_contractId(ctx, field)
+			return ec.fieldContext_Thread_rulebookId(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.ContractID, nil
+			return obj.RulebookID, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
@@ -25612,20 +25684,20 @@ func (ec *executionContext) _Thread_contractId(ctx context.Context, field graphq
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_Thread_contractId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Thread_rulebookId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Thread", field, false, false, "String")
 }
 
-func (ec *executionContext) _Thread_contractVersion(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+func (ec *executionContext) _Thread_rulebookVersion(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Thread_contractVersion(ctx, field)
+			return ec.fieldContext_Thread_rulebookVersion(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.ContractVersion, nil
+			return obj.RulebookVersion, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *int) graphql.Marshaler {
@@ -25635,20 +25707,20 @@ func (ec *executionContext) _Thread_contractVersion(ctx context.Context, field g
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_Thread_contractVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Thread_rulebookVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Thread", field, false, false, "Int")
 }
 
-func (ec *executionContext) _Thread_contractName(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+func (ec *executionContext) _Thread_rulebookName(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Thread_contractName(ctx, field)
+			return ec.fieldContext_Thread_rulebookName(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.ContractName, nil
+			return obj.RulebookName, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
@@ -25658,7 +25730,7 @@ func (ec *executionContext) _Thread_contractName(ctx context.Context, field grap
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_Thread_contractName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_Thread_rulebookName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Thread", field, false, false, "String")
 }
 
@@ -26343,16 +26415,16 @@ func (ec *executionContext) fieldContext_ThreadComparisonFlow_threadStatus(_ con
 	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "String")
 }
 
-func (ec *executionContext) _ThreadComparisonFlow_contractName(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+func (ec *executionContext) _ThreadComparisonFlow_rulebookName(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ThreadComparisonFlow_contractName(ctx, field)
+			return ec.fieldContext_ThreadComparisonFlow_rulebookName(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.ContractName, nil
+			return obj.RulebookName, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
@@ -26362,20 +26434,20 @@ func (ec *executionContext) _ThreadComparisonFlow_contractName(ctx context.Conte
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_ThreadComparisonFlow_contractName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_rulebookName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "String")
 }
 
-func (ec *executionContext) _ThreadComparisonFlow_contractVersion(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
+func (ec *executionContext) _ThreadComparisonFlow_rulebookVersion(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_ThreadComparisonFlow_contractVersion(ctx, field)
+			return ec.fieldContext_ThreadComparisonFlow_rulebookVersion(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.ContractVersion, nil
+			return obj.RulebookVersion, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v *int) graphql.Marshaler {
@@ -26385,7 +26457,7 @@ func (ec *executionContext) _ThreadComparisonFlow_contractVersion(ctx context.Co
 		false,
 	)
 }
-func (ec *executionContext) fieldContext_ThreadComparisonFlow_contractVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_ThreadComparisonFlow_rulebookVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ThreadComparisonFlow", field, false, false, "Int")
 }
 
@@ -29205,20 +29277,20 @@ func (ec *executionContext) unmarshalInputRulebookThreadSelector(ctx context.Con
 		asMap[k] = v
 	}
 
-	fieldsInOrder := [...]string{"contract", "refs", "step", "tag", "status", "since", "until", "limit"}
+	fieldsInOrder := [...]string{"rulebook", "refs", "step", "tag", "status", "since", "until", "limit"}
 	for _, k := range fieldsInOrder {
 		v, ok := asMap[k]
 		if !ok {
 			continue
 		}
 		switch k {
-		case "contract":
-			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("contract"))
+		case "rulebook":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("rulebook"))
 			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
 			if err != nil {
 				return it, err
 			}
-			it.Contract = data
+			it.Rulebook = data
 		case "refs":
 			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("refs"))
 			data, err := ec.unmarshalORulebookRefFilter2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookRefFilterᚄ(ctx, v)
@@ -29768,59 +29840,6 @@ func (ec *executionContext) _ComparisonTimer(ctx context.Context, sel ast.Select
 	return out
 }
 
-var contractGraphImplementors = []string{"ContractGraph"}
-
-func (ec *executionContext) _ContractGraph(ctx context.Context, sel ast.SelectionSet, obj *domain.ContractGraph) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, contractGraphImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("ContractGraph")
-		case "graph":
-			out.Values[i] = ec._ContractGraph_graph(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "transitions":
-			out.Values[i] = ec._ContractGraph_transitions(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "validation":
-			out.Values[i] = ec._ContractGraph_validation(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "parties":
-			out.Values[i] = ec._ContractGraph_parties(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "notificationConfig":
-			out.Values[i] = ec._ContractGraph_notificationConfig(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
 var customMetricDefinitionImplementors = []string{"CustomMetricDefinition"}
 
 func (ec *executionContext) _CustomMetricDefinition(ctx context.Context, sel ast.SelectionSet, obj *CustomMetricDefinition) graphql.Marshaler {
@@ -30252,8 +30271,8 @@ func (ec *executionContext) _FlowGraphEdge(ctx context.Context, sel ast.Selectio
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
-		case "contract":
-			out.Values[i] = ec._FlowGraphEdge_contract(ctx, field, obj)
+		case "rulebook":
+			out.Values[i] = ec._FlowGraphEdge_rulebook(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
@@ -30300,8 +30319,8 @@ func (ec *executionContext) _FlowGraphNode(ctx context.Context, sel ast.Selectio
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "contract":
-			out.Values[i] = ec._FlowGraphNode_contract(ctx, field, obj)
+		case "rulebook":
+			out.Values[i] = ec._FlowGraphNode_rulebook(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
@@ -30840,8 +30859,8 @@ func (ec *executionContext) _JobFlowGraph(ctx context.Context, sel ast.Selection
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("JobFlowGraph")
-		case "contract":
-			out.Values[i] = ec._JobFlowGraph_contract(ctx, field, obj)
+		case "rulebook":
+			out.Values[i] = ec._JobFlowGraph_rulebook(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
@@ -32089,11 +32108,11 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_threads(ctx, field)
 				})
-		case "threadsByContract":
+		case "threadsByRulebook":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_threadsByContract(ctx, field)
+					return ec._Query_threadsByRulebook(ctx, field)
 				})
 		case "threadsByRef":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -32113,11 +32132,11 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_threadChain(ctx, field)
 				})
-		case "contractGraph":
+		case "rulebookGraph":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_contractGraph(ctx, field)
+					return ec._Query_rulebookGraph(ctx, field)
 				})
 		case "stepHistory":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -32256,6 +32275,12 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_fusedConnector(ctx, field)
+				})
+		case "nangoConnector":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_nangoConnector(ctx, field)
 				})
 		case "fusedOpenApi":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -32407,11 +32432,11 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_rulebookDraft(ctx, field)
 				})
-		case "contractViolations":
+		case "rulebookViolations":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_contractViolations(ctx, field)
+					return ec._Query_rulebookViolations(ctx, field)
 				})
 		case "__type":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
@@ -33061,6 +33086,59 @@ func (ec *executionContext) _RulebookDraftSuggestion(ctx context.Context, sel as
 		case "soon":
 			out.Values[i] = ec._RulebookDraftSuggestion_soon(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var rulebookGraphImplementors = []string{"RulebookGraph"}
+
+func (ec *executionContext) _RulebookGraph(ctx context.Context, sel ast.SelectionSet, obj *domain.RulebookGraph) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookGraphImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RulebookGraph")
+		case "graph":
+			out.Values[i] = ec._RulebookGraph_graph(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "transitions":
+			out.Values[i] = ec._RulebookGraph_transitions(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "validation":
+			out.Values[i] = ec._RulebookGraph_validation(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "parties":
+			out.Values[i] = ec._RulebookGraph_parties(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "notificationConfig":
+			out.Values[i] = ec._RulebookGraph_notificationConfig(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
 		default:
@@ -34751,18 +34829,18 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
-		case "contractId":
-			out.Values[i] = ec._Thread_contractId(ctx, field, obj)
+		case "rulebookId":
+			out.Values[i] = ec._Thread_rulebookId(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
-		case "contractVersion":
-			out.Values[i] = ec._Thread_contractVersion(ctx, field, obj)
+		case "rulebookVersion":
+			out.Values[i] = ec._Thread_rulebookVersion(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
-		case "contractName":
-			out.Values[i] = ec._Thread_contractName(ctx, field, obj)
+		case "rulebookName":
+			out.Values[i] = ec._Thread_rulebookName(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
@@ -34930,13 +35008,13 @@ func (ec *executionContext) _ThreadComparisonFlow(ctx context.Context, sel ast.S
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "contractName":
-			out.Values[i] = ec._ThreadComparisonFlow_contractName(ctx, field, obj)
+		case "rulebookName":
+			out.Values[i] = ec._ThreadComparisonFlow_rulebookName(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
-		case "contractVersion":
-			out.Values[i] = ec._ThreadComparisonFlow_contractVersion(ctx, field, obj)
+		case "rulebookVersion":
+			out.Values[i] = ec._ThreadComparisonFlow_rulebookVersion(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
@@ -35884,14 +35962,6 @@ func (ec *executionContext) marshalNComparisonTimer2ᚖgithubᚗcomᚋthreadify�
 	return ec._ComparisonTimer(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNContractGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐContractGraph(ctx context.Context, sel ast.SelectionSet, v *domain.ContractGraph) graphql.Marshaler {
-	if v == nil {
-		graphql.AddInvalidNullError(ctx, "ContractGraph!")
-		return graphql.Null
-	}
-	return ec._ContractGraph(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalNEntityProfile2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityProfileᚄ(ctx context.Context, sel ast.SelectionSet, v []*EntityProfile) graphql.Marshaler {
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
@@ -36636,6 +36706,14 @@ func (ec *executionContext) marshalNRulebookDraftSuggestion2ᚖgithubᚗcomᚋth
 		return graphql.Null
 	}
 	return ec._RulebookDraftSuggestion(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRulebookGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐRulebookGraph(ctx context.Context, sel ast.SelectionSet, v *domain.RulebookGraph) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "RulebookGraph!")
+		return graphql.Null
+	}
+	return ec._RulebookGraph(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNRulebookImportRef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookImportRefᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookImportRef) graphql.Marshaler {

@@ -50,7 +50,7 @@ type RulebookResults struct {
 // Threads checked by one version: $1 company, $2 rulebook name, $3 version, $4 since.
 const rulebookResultThreads = `
 	SELECT t.id, t.status, t.label FROM threads t
-	WHERE t.company_id = $1 AND t.contract_name = $2 AND t.contract_version = $3
+	WHERE t.company_id = $1 AND t.rulebook_name = $2 AND t.rulebook_version = $3
 	  AND t.created_at >= ($4::timestamptz AT TIME ZONE 'UTC')`
 
 // Every violation recorded on a thread, whether a rule, a timeout or a rule that couldn't run.

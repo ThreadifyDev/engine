@@ -239,7 +239,7 @@ module.exports = rulebook("parity_flow", [
 		wsB := dialPerfWS(t, engineB, ownerKey, "inv-b")
 		defer wsB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "bound-inv", "contractName": "parity_flow", "role": "merchant"})
+		st, err := wsA.send("startThread", map[string]any{"label": "bound-inv", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -370,7 +370,7 @@ module.exports = rulebook("parity_flow", [
 		wsB := dialPerfWS(t, engineB, ownerKey, "look-b")
 		defer wsB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "look-back", "contractName": "parity_flow", "role": "merchant"})
+		st, err := wsA.send("startThread", map[string]any{"label": "look-back", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -456,7 +456,7 @@ module.exports = rulebook("parity_flow", [
 		wsIntruder := dialPerfWS(t, engineA, intruderKey, "intruder-svc")
 		defer wsIntruder.Close()
 
-		st, err := wsOwner.send("startThread", map[string]any{"label": "multi-party", "contractName": "parity_flow", "role": "merchant"})
+		st, err := wsOwner.send("startThread", map[string]any{"label": "multi-party", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -503,7 +503,7 @@ module.exports = rulebook("parity_flow", [
 		defer wsB.Close()
 
 		st, err := wsA.send("startThread", map[string]any{
-			"label": "refs-test", "contractName": "parity_flow", "role": "merchant",
+			"label": "refs-test", "rulebookName": "parity_flow", "role": "merchant",
 			"refs": map[string]string{"orderId": "ord-42"},
 		})
 		if err != nil || st["status"] != "success" {
@@ -541,7 +541,7 @@ module.exports = rulebook("parity_flow", [
 		wsB := dialPerfWS(t, engineB, ownerKey, "idem-b")
 		defer wsB.Close()
 
-		st, err := wsA.send("startThread", map[string]any{"label": "idem-term", "contractName": "parity_flow", "role": "merchant"})
+		st, err := wsA.send("startThread", map[string]any{"label": "idem-term", "rulebookName": "parity_flow", "role": "merchant"})
 		if err != nil || st["status"] != "success" {
 			t.Fatalf("startThread: %v %v", err, st)
 		}
@@ -607,7 +607,7 @@ module.exports = rulebook("parity_flow", [
 		// Wait briefly for archiver flush so GraphQL thread + steps are readable.
 		time.Sleep(250 * time.Millisecond)
 		gqlBody, _ := json.Marshal(map[string]any{
-			"query": `query($id: ID!) { thread(id: $id) { id status contractName steps { stepName status } } }`,
+			"query": `query($id: ID!) { thread(id: $id) { id status rulebookName steps { stepName status } } }`,
 			"variables": map[string]any{
 				"id": retainedThreadID,
 			},
@@ -629,7 +629,7 @@ module.exports = rulebook("parity_flow", [
 				Thread *struct {
 					ID           string `json:"id"`
 					Status       string `json:"status"`
-					ContractName string `json:"contractName"`
+					RulebookName string `json:"rulebookName"`
 					Steps        []struct {
 						StepName string `json:"stepName"`
 						Status   string `json:"status"`
@@ -644,7 +644,7 @@ module.exports = rulebook("parity_flow", [
 		if len(out.Errors) > 0 || out.Data.Thread == nil {
 			t.Fatalf("graphql error or nil thread: %s", raw)
 		}
-		if out.Data.Thread.ID != retainedThreadID || out.Data.Thread.Status != "completed" || out.Data.Thread.ContractName != "parity_flow" {
+		if out.Data.Thread.ID != retainedThreadID || out.Data.Thread.Status != "completed" || out.Data.Thread.RulebookName != "parity_flow" {
 			t.Fatalf("unexpected graphql thread: %+v", out.Data.Thread)
 		}
 	})

@@ -47,7 +47,7 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("threadify", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Threadify Engine. Use the separate threadify CLI client for login, contracts, profiles and threads.")
+		fmt.Fprintln(flags.Output(), "Threadify Engine. Use the separate threadify CLI client for login, rulebooks, profiles and threads.")
 		flags.PrintDefaults()
 	}
 	configPath := flags.String("config", os.Getenv("CONFIG_PATH"), "Engine configuration file")

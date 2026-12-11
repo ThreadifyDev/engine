@@ -106,35 +106,35 @@ func TestValidationService_CheckMaxDuration_Table(t *testing.T) {
 	tests := []struct {
 		name     string
 		thread   *domain.Thread
-		graph    *domain.ContractGraph
+		graph    *domain.RulebookGraph
 		wantViol bool
 		wantMsg  string
 	}{
 		{
 			name:   "no validation defined returns nil",
 			thread: &domain.Thread{},
-			graph:  &domain.ContractGraph{Validation: nil},
+			graph:  &domain.RulebookGraph{Validation: nil},
 		},
 		{
 			name:   "no max duration defined returns nil",
 			thread: &domain.Thread{},
-			graph:  &domain.ContractGraph{Validation: &domain.Validation{MaxDuration: ""}},
+			graph:  &domain.RulebookGraph{Validation: &domain.Validation{MaxDuration: ""}},
 		},
 		{
 			name:   "invalid max duration format returns nil",
 			thread: &domain.Thread{},
-			graph:  &domain.ContractGraph{Validation: &domain.Validation{MaxDuration: "invalid"}},
+			graph:  &domain.RulebookGraph{Validation: &domain.Validation{MaxDuration: "invalid"}},
 		},
 		{
 			name:     "duration within limit returns nil",
 			thread:   &domain.Thread{StartedAt: time.Now().Add(-10 * time.Minute)},
-			graph:    &domain.ContractGraph{Validation: &domain.Validation{MaxDuration: "1h"}},
+			graph:    &domain.RulebookGraph{Validation: &domain.Validation{MaxDuration: "1h"}},
 			wantViol: false,
 		},
 		{
 			name:     "duration exceeding limit returns violation",
 			thread:   &domain.Thread{StartedAt: time.Now().Add(-2 * time.Hour)},
-			graph:    &domain.ContractGraph{Validation: &domain.Validation{MaxDuration: "1h"}},
+			graph:    &domain.RulebookGraph{Validation: &domain.Validation{MaxDuration: "1h"}},
 			wantViol: true,
 			wantMsg:  "Thread exceeded maximum duration of 1h",
 		},
@@ -158,7 +158,7 @@ func TestValidationService_CheckMaxDurationUsesSourceTime(t *testing.T) {
 	svc := &service.ValidationService{}
 	startedAt := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
 	thread := &domain.Thread{StartedAt: startedAt}
-	graph := &domain.ContractGraph{Validation: &domain.Validation{MaxDuration: "1h"}}
+	graph := &domain.RulebookGraph{Validation: &domain.Validation{MaxDuration: "1h"}}
 
 	assert.Nil(t, svc.CheckMaxDuration(thread, graph, startedAt.Add(30*time.Minute)))
 	require.NotNil(t, svc.CheckMaxDuration(thread, graph, startedAt.Add(2*time.Hour)))

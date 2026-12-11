@@ -1,5 +1,5 @@
 import { BookOpen, Code2, ExternalLink, Fingerprint } from 'lucide-react';
-import RulebookCliGuide from '~/components/contracts/RulebookCliGuide';
+import RulebookCliGuide from '~/components/rulebooks/RulebookCliGuide';
 import ProfileCliGuide from '~/components/profiles/ProfileCliGuide';
 import ThreadsSdkGuide from '~/components/thread/ThreadsSdkGuide';
 import {

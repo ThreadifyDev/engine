@@ -18,7 +18,7 @@ _SOURCES = {
         "quickstart": _DOCS + "quickstart.md",
         "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "contracts": _DOCS + "core-concepts/working-with-contracts.md",
+        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
         "waits": _DOCS + "core-concepts/execution-waits.md",
         "browser": _DOCS + "core-concepts/browser.md",
         "idempotency": _DOCS + "core-concepts/idempotency.md",
@@ -31,7 +31,7 @@ _SOURCES = {
         "quickstart": _DOCS + "quickstart.md",
         "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "contracts": _DOCS + "core-concepts/working-with-contracts.md",
+        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
         "waits": _DOCS + "core-concepts/execution-waits.md",
         "idempotency": _DOCS + "core-concepts/idempotency.md",
         "refs": _DOCS + "core-concepts/external-references.md",
@@ -43,7 +43,7 @@ _SOURCES = {
         "quickstart": _DOCS + "quickstart.md",
         "connect": _DOCS + "core-concepts/threads.md",
         "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "contracts": _DOCS + "core-concepts/working-with-contracts.md",
+        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
         "waits": _DOCS + "core-concepts/execution-waits.md",
         "idempotency": _DOCS + "core-concepts/idempotency.md",
         "refs": _DOCS + "core-concepts/external-references.md",
@@ -85,7 +85,7 @@ async def get_developer_reference(kind: str, topic: str) -> dict[str, Any]:
 
     Args:
         kind: One of javascript, python, go, cli, profiles.
-        topic: For SDKs: install, quickstart, connect, workflows, contracts,
+        topic: For SDKs: install, quickstart, connect, workflows, rulebooks,
             waits, idempotency, refs, otel, api (plus browser for javascript).
             For CLI: commands. For profiles: overview, defining, metrics,
             queries.

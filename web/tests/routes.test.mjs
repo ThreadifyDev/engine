@@ -23,10 +23,9 @@ test('agent is available on every signed-in page and hidden on public routes', (
   }
 });
 
-test('deep links preserve thread, contract version and decoded entity identifiers', () => {
+test('deep links preserve thread, rulebook version and decoded entity identifiers', () => {
   for (const [url, expected, params] of [
     ['/u/threads/thread-123?tab=history', '/u/threads/:id', {id: 'thread-123'}],
-    ['/u/contracts/order-flow/versions/2', '/u/contracts/:id/versions/:version', {id: 'order-flow', version: '2'}],
     ['/u/rulebooks/order-flow', '/u/rulebooks/:id', {id: 'order-flow'}],
     ['/u/rulebooks/order-flow/versions/2', '/u/rulebooks/:id/versions/:version', {id: 'order-flow', version: '2'}],
     ['/u/rulebooks/by-name/checkout%20flow?version=3', '/u/rulebooks/by-name/:name', {name: 'checkout flow'}],
@@ -52,12 +51,11 @@ test('deep links preserve thread, contract version and decoded entity identifier
   assert.equal(matchRoutes(pages, '/u/profile-views/Customer%20Accounts'), null);
 });
 
-test('the four primary areas replace contracts, team and developer pages', () => {
-  assert.equal(redirects['/u/contracts'], '/u/rulebooks');
+test('team and developer pages redirect into Settings', () => {
   assert.equal(redirects['/u/team'], '/u/settings?tab=team');
   assert.equal(redirects['/u/developer'], '/u/settings?tab=api-keys');
   assert.equal(redirects['/u/service-accounts'], '/u/settings?tab=service-accounts');
-  for (const path of ['/u/contracts', '/u/team', '/u/developer', '/u/service-accounts']) {
+  for (const path of ['/u/team', '/u/developer', '/u/service-accounts']) {
     assert.equal(matchRoutes(pages, path), null, path + ' should only redirect');
   }
 });

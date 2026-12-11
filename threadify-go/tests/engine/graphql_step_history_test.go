@@ -25,11 +25,11 @@ func TestGraphQL_StepHistory_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
 	// Create thread for User A
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// User A should be able to query step history (even if empty)
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
@@ -79,10 +79,10 @@ func TestGraphQL_StepHistory_NotFound(t *testing.T) {
 func TestGraphQL_StepHistory_DefaultPagination(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test default values (limit: 100, offset: 0)
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -102,10 +102,10 @@ func TestGraphQL_StepHistory_DefaultPagination(t *testing.T) {
 func TestGraphQL_StepHistory_Pagination(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test limit
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -126,10 +126,10 @@ func TestGraphQL_StepHistory_Pagination(t *testing.T) {
 func TestGraphQL_StepHistory_Offset(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test offset
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
@@ -150,10 +150,10 @@ func TestGraphQL_StepHistory_Offset(t *testing.T) {
 func TestGraphQL_StepHistory_NegativeOffset_ClampedToZero(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $offset: Int) { stepHistory(threadId: $threadId, stepName: $stepName, offset: $offset) { attempt } }",
@@ -173,11 +173,11 @@ func TestGraphQL_StepHistory_NegativeOffset_ClampedToZero(t *testing.T) {
 func TestGraphQL_StepHistory_WithIdempotencyKey(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 	idempotencyKey := uuid.NewString()
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $idempotencyKey: String) { stepHistory(threadId: $threadId, stepName: $stepName, idempotencyKey: $idempotencyKey) { attempt timestamp } }",
@@ -197,10 +197,10 @@ func TestGraphQL_StepHistory_WithIdempotencyKey(t *testing.T) {
 func TestGraphQL_StepHistory_DateFilters(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test date range filters
 	now := time.Now()
@@ -225,10 +225,10 @@ func TestGraphQL_StepHistory_DateFilters(t *testing.T) {
 func TestGraphQL_StepHistory_ActivityTypeFilter(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $activityType: String) { stepHistory(threadId: $threadId, stepName: $stepName, activityType: $activityType) { attempt timestamp } }",
@@ -248,10 +248,10 @@ func TestGraphQL_StepHistory_ActivityTypeFilter(t *testing.T) {
 func TestGraphQL_StepHistory_ActorFilter(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $actor: String) { stepHistory(threadId: $threadId, stepName: $stepName, actor: $actor) { attempt actor } }",
@@ -271,10 +271,10 @@ func TestGraphQL_StepHistory_ActorFilter(t *testing.T) {
 func TestGraphQL_StepHistory_MaxLimit(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test maximum limit (1000)
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{

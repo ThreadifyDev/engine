@@ -34,7 +34,7 @@ curl http://127.0.0.1:3107/threads/THREAD_ID
 
 Archival is asynchronous; the final query can briefly return 404 before data is persisted. `POST /threads/THREAD_ID/refs` accepts `{"refs":{"customer":"example"}}`. The demonstration HTTP parser has a 2 MiB transport guard, independent of Registry license limits.
 
-`POST /threads` accepts an application `threadKey` and optional `label`, `refs`, and `contract`. Calling it again with the same key resumes the stored thread and contract. Omit `contract` when resuming. The response includes both `threadId` and `threadKey`; omitted keys are generated for one-off demo clients. A closed thread cannot be resumed for writes.
+`POST /threads` accepts an application `threadKey` and optional `label`, `refs`, and `rulebook`. Calling it again with the same key resumes the stored thread and rulebook. Omit `rulebook` when resuming. The response includes both `threadId` and `threadKey`; omitted keys are generated for one-off demo clients. A closed thread cannot be resumed for writes.
 
 ## Errors and recovery
 

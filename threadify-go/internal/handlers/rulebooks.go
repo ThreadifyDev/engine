@@ -35,7 +35,7 @@ func (h *RulebookHandler) SyncRulebook(c *gin.Context) {
 	}
 	actorID := c.GetString(sharedauth.CtxUserID)
 	code, resp := h.svc.SyncRulebook(c.Request.Context(), actorID, companyID, actorID, req)
-	recordContractMetrics(code)
+	recordRulebookMetrics(code)
 	c.JSON(code, resp)
 }
 

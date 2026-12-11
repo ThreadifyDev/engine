@@ -39,7 +39,7 @@ when the agent stops. No Threadify Web API or UI is needed.
 Ask “Find failed threads and explain their recorded errors,” “Inspect thread
 <UUID> and cite its steps,” or “Show delivery health for customer <reference>.”
 The agent exposes only `search_threads`, `get_thread`, `get_entity_profile`,
-and `get_contract_violations`, prefixed with `threadify`. The engine still
+and `get_rulebook_violations`, prefixed with `threadify`. The engine still
 enforces the API key's permissions.
 
 ## Create the connection using Harnest

@@ -266,7 +266,7 @@ export function WebhookHandlersTab({ team, hideTeamSelector, initialTeam }: { te
 
   // Prefer the parent-controlled team when embedded inside the Providers tab.
   const effectiveTeam = team !== undefined ? team : (selectedTeam || defaultSlug);
-  const canManage = can('fused_connector.update') || can('contract.update.*');
+  const canManage = can('fused_connector.update') || can('nango_connector.update') || can('rulebook.update.*');
 
   const load = useCallback(async (teamSlug: string) => {
     setError('');

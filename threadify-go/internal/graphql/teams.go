@@ -20,8 +20,8 @@ import (
 )
 
 func (r *Resolver) dbPool() *pgxpool.Pool {
-	if r.contractRepo != nil {
-		return r.contractRepo.Pool()
+	if r.rulebookRepo != nil {
+		return r.rulebookRepo.Pool()
 	}
 	if r.threadRepo != nil {
 		if pg := r.threadRepo.GetPostgresRepo(); pg != nil {
@@ -299,7 +299,7 @@ func (r *Resolver) preloadTeamChildren(ctx context.Context, pool *pgxpool.Pool, 
 						'created_at', (c.created_at AT TIME ZONE 'UTC'),
 						'updated_at', (c.updated_at AT TIME ZONE 'UTC')
 					) ORDER BY c.team_id, lower(c.name) ASC)
-					FROM contracts c
+					FROM rulebooks c
 					WHERE c.company_id = $1 AND c.team_id = ANY($2::text[]) AND c.is_deleted = false
 				), '[]'::jsonb) ELSE '[]'::jsonb END AS rbs_json,
 				CASE WHEN $6::boolean THEN COALESCE((
@@ -382,7 +382,7 @@ func (r *Resolver) preloadTeamChildren(ctx context.Context, pool *pgxpool.Pool, 
 			}
 			if json.Unmarshal(rbRaw, &rows) == nil {
 				for _, row := range rows {
-					c := domain.Contract{
+					c := domain.StoredRulebook{
 						ID:            row.ID,
 						Name:          row.Name,
 						Description:   row.Description,
@@ -593,7 +593,7 @@ func (r *teamResolver) teamRulebooks(ctx context.Context, obj *generated.Team) (
 	}
 	rows, err := pool.Query(ctx, `
 		SELECT id::text, name, COALESCE(description, ''), latest_version, live_version, company_id, team_id, created_at, updated_at
-		  FROM contracts
+		  FROM rulebooks
 		 WHERE company_id = $1 AND team_id = $2 AND is_deleted = false
 		 ORDER BY lower(name) ASC`, authCtx.CompanyID, obj.ID)
 	if err != nil {
@@ -603,7 +603,7 @@ func (r *teamResolver) teamRulebooks(ctx context.Context, obj *generated.Team) (
 	ref := &generated.TeamRef{ID: obj.ID, Name: obj.Name, Slug: obj.Slug, IsDefault: obj.IsDefault, Deleted: obj.Deleted}
 	out := make([]*generated.Rulebook, 0)
 	for rows.Next() {
-		var c domain.Contract
+		var c domain.StoredRulebook
 		if err := rows.Scan(&c.ID, &c.Name, &c.Description, &c.LatestVersion, &c.LiveVersion, &c.CompanyID, &c.TeamID, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}

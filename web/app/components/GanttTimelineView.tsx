@@ -1,9 +1,10 @@
 import { useMemo, useState, useRef, useEffect, useCallback, type CSSProperties } from 'react';
 import { CheckCircle2, XCircle, Clock, AlertTriangle, RefreshCw, ZoomIn, ZoomOut, Search, X, XOctagon } from 'lucide-react';
-import type { StepStateInfo } from '~/lib/graphql';
+import type { StepStateInfo, ValidationResultInfo } from '~/lib/graphql';
 
 interface GanttTimelineViewProps {
   steps: StepStateInfo[];
+  validations?: ValidationResultInfo[];
   onStepClick: (step: StepStateInfo) => void;
   threadStatus?: string;
   selectedService?: string | null;
@@ -86,15 +87,22 @@ function getStatusIcon(status: string, size = 'w-3 h-3') {
   }
 }
 
+interface StepViolationSummary {
+  count: number;
+  message?: string;
+}
+
 interface TooltipData {
   step: StepStateInfo;
+  effectiveStatus: string;
+  violation?: StepViolationSummary;
   durationMs: number;
   x: number;
   y: number;
 }
 
 function Tooltip({ data }: { data: TooltipData }) {
-  const colors = getStatusColors(data.step.status);
+  const colors = getStatusColors(data.effectiveStatus);
   const fmtTime = (iso: string) => {
     const d = new Date(iso);
     const base = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -110,19 +118,27 @@ function Tooltip({ data }: { data: TooltipData }) {
       style={{ left: data.x + 14, top: data.y - 12 }}
     >
       <div
-        className="bg-ink text-cream rounded-xl border-2 border-ink shadow-[4px_4px_0_0_#FFC83D] p-3 text-xs space-y-1.5 w-52"
+        className="bg-ink text-cream rounded-xl border-2 border-ink shadow-[4px_4px_0_0_#FFC83D] p-3 text-xs space-y-1.5 w-56"
         style={{ border: `1px solid ${colors.border}` }}
       >
         <div className="font-semibold text-sm leading-snug break-words">{data.step.stepName}</div>
         <div className="flex items-center gap-1" style={{ color: colors.bar }}>
-          {getStatusIcon(data.step.status)}
-          <span className="capitalize">{data.step.status.replace('_', ' ')}</span>
+          {getStatusIcon(data.effectiveStatus)}
+          <span className="capitalize">{data.effectiveStatus.replace('_', ' ')}</span>
+          {data.effectiveStatus === 'violated' && data.step.status === 'success' && (
+            <span className="text-[10px] text-gray-400 ml-0.5">(step succeeded)</span>
+          )}
           {data.step.retryCount > 1 && (
             <span className="flex items-center gap-0.5 text-orange-300 ml-1">
               <RefreshCw className="w-3 h-3" /> {data.step.retryCount}
             </span>
           )}
         </div>
+        {data.violation && (
+          <div className="rounded-md bg-orange-950/70 border border-orange-400/40 px-2 py-1 text-[11px] text-orange-200 leading-snug">
+            {data.violation.message || `${data.violation.count} rule ${data.violation.count === 1 ? 'violation' : 'violations'}`}
+          </div>
+        )}
         {data.step.actorService && (
           <div className="text-gray-400 truncate">{data.step.actorService}</div>
         )}
@@ -138,6 +154,7 @@ function Tooltip({ data }: { data: TooltipData }) {
 
 export default function GanttTimelineView({
   steps,
+  validations = [],
   onStepClick,
   selectedService = null,
   onServiceSelect,
@@ -162,6 +179,43 @@ export default function GanttTimelineView({
     return () => ro.disconnect();
   }, []);
 
+  const stepViolations = useMemo(() => {
+    const byKey = new Map<string, StepViolationSummary>();
+    const byName = new Map<string, StepViolationSummary>();
+    for (const v of validations) {
+      const issues = v.validations ?? [];
+      const hasIssue =
+        v.overallStatus === 'violated' ||
+        v.hasCriticalViolation ||
+        v.criticalCount > 0 ||
+        v.warningCount > 0 ||
+        issues.length > 0;
+      if (!hasIssue || !v.stepName) continue;
+      const count = issues.length || v.totalValidations || 1;
+      const msg = issues.find(i => i.message)?.message;
+      const merge = (map: Map<string, StepViolationSummary>, key: string) => {
+        const prev = map.get(key);
+        map.set(key, { count: (prev?.count ?? 0) + count, message: prev?.message ?? msg });
+      };
+      if (v.idempotencyKey) merge(byKey, `${v.stepName}:${v.idempotencyKey}`);
+      else merge(byName, v.stepName);
+    }
+    return {
+      get(step: StepStateInfo): StepViolationSummary | undefined {
+        return byKey.get(`${step.stepName}:${step.idempotencyKey}`) ?? byName.get(step.stepName);
+      },
+    };
+  }, [validations]);
+
+  const effectiveStatusOf = useCallback(
+    (step: StepStateInfo): string => {
+      if (step.status === 'failed') return 'failed';
+      if (step.status === 'violated' || stepViolations.get(step)) return 'violated';
+      return step.status;
+    },
+    [stepViolations],
+  );
+
   const { sortedSteps, timelineStart, totalMs, searchResults } = useMemo(() => {
     if (steps.length === 0) return { sortedSteps: [], timelineStart: 0, totalMs: 1, searchResults: [] };
 
@@ -171,8 +225,8 @@ export default function GanttTimelineView({
       new Date(b.startedAt ?? b.firstSeenAt).getTime()
     );
 
-    // Apply status filters
-    const filtered = sorted.filter(s => statusFilters.has(s.status));
+    // Apply status filters against effective status (including rulebook violations)
+    const filtered = sorted.filter(s => statusFilters.has(effectiveStatusOf(s)));
 
     // Filter for search results dropdown (from filtered steps)
     let results: typeof steps = [];
@@ -192,7 +246,7 @@ export default function GanttTimelineView({
     const start = Math.min(...starts);
     const end = Math.max(...ends, start + 1);
     return { sortedSteps: filtered, timelineStart: start, totalMs: end - start, searchResults: results };
-  }, [steps, searchTerm, statusFilters, selectedService]);
+  }, [steps, searchTerm, statusFilters, selectedService, effectiveStatusOf]);
 
   const services = useMemo(
     () => Array.from(new Set(sortedSteps.map(step => step.actorService).filter((service): service is string => !!service))),
@@ -481,6 +535,7 @@ export default function GanttTimelineView({
           {/* Labels */}
           {sortedSteps.map(step => {
             const svc = getServiceColor(step.actorService);
+            const effStatus = effectiveStatusOf(step);
             const stepKey = `lbl-${step.stepName}:${step.idempotencyKey}`;
             const isServiceMatch = !selectedService || step.actorService === selectedService;
             return (
@@ -495,14 +550,14 @@ export default function GanttTimelineView({
                 title="Click to scroll to step"
               >
                 {/* Status icons - positioned at top */}
-                {(step.status === 'violated' || step.status === 'failed' || step.retryCount > 1) && (
+                {(effStatus === 'violated' || effStatus === 'failed' || step.retryCount > 1) && (
                   <div className={`absolute top-1 right-1 flex items-center gap-1 transition-opacity ${isServiceMatch ? 'opacity-100' : 'opacity-0'}`}>
-                    {step.status === 'violated' && (
+                    {effStatus === 'violated' && (
                       <div className="flex items-center justify-center bg-sun text-ink rounded-full p-1 ring-2 ring-ink shadow-sm">
                         <AlertTriangle className="w-3.5 h-3.5" />
                       </div>
                     )}
-                    {step.status === 'failed' && (
+                    {effStatus === 'failed' && (
                       <div className="flex items-center justify-center bg-coral text-ink rounded-full p-1 ring-2 ring-ink shadow-sm">
                         <XOctagon className="w-3.5 h-3.5" />
                       </div>
@@ -518,7 +573,7 @@ export default function GanttTimelineView({
                 <div className="flex flex-col">
                   <span
                     className={`text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:underline transition-opacity ${isServiceMatch ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-                    style={{ color: step.status === 'failed' ? '#991b1b' : step.status === 'violated' ? '#9a3412' : step.status === 'success' ? '#166534' : '#3A3A55' }}
+                    style={{ color: effStatus === 'failed' ? '#991b1b' : effStatus === 'violated' ? '#9a3412' : effStatus === 'success' ? '#166534' : '#3A3A55' }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onStepClick(step);
@@ -589,6 +644,8 @@ export default function GanttTimelineView({
 
             {/* Step rows */}
             {sortedSteps.map(step => {
+              const effStatus = effectiveStatusOf(step);
+              const violation = stepViolations.get(step);
               const startMs = new Date(step.startedAt ?? step.firstSeenAt).getTime() - timelineStart;
               const endMs = step.finishedAt
                 ? new Date(step.finishedAt).getTime() - timelineStart
@@ -596,7 +653,7 @@ export default function GanttTimelineView({
               const durationMs = Math.max(0, endMs - startMs);
               const barLeft = CHART_PADDING_LEFT + (startMs * pxPerMs);
               const barWidth = Math.max(MIN_BAR_WIDTH, durationMs * pxPerMs);
-              const colors = getStatusColors(step.status);
+              const colors = getStatusColors(effStatus);
               const isInProgress = step.status === 'in_progress';
               const svc = getServiceColor(step.actorService);
               const isServiceMatch = !selectedService || step.actorService === selectedService;
@@ -628,6 +685,8 @@ export default function GanttTimelineView({
                     onClick={() => onStepClick(step)}
                     onMouseEnter={e => setTooltip({
                       step,
+                      effectiveStatus: effStatus,
+                      violation,
                       durationMs: new Date(step.finishedAt ?? step.lastUpdatedAt).getTime() -
                         new Date(step.startedAt ?? step.firstSeenAt).getTime(),
                       x: e.clientX, y: e.clientY,

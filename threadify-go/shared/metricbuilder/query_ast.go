@@ -131,8 +131,8 @@ var (
 
 	threadCols = map[string]string{
 		"id":              "t.id",
-		"contract":        "t.contract_name",
-		"contractVersion": "t.contract_version",
+		"rulebook":        "t.rulebook_name",
+		"rulebookVersion": "t.rulebook_version",
 		"status":          "t.status",
 		"owner":           "t.owner_id",
 		"createdAt":       "t.created_at",

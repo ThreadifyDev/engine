@@ -511,7 +511,7 @@ module.exports = rulebook("billing_rules", [
 
 	// Support SA starts a thread against Payments' rulebook -> BOTH Support (starter) and Payments (rulebook) land on thread_teams.
 	rbStart := wsRoundTrip(t, wsSup, map[string]any{
-		"action": "startThread", "contractName": "billing_rules", "role": "caller", "label": "cross-rb-thread",
+		"action": "startThread", "rulebookName": "billing_rules", "role": "caller", "label": "cross-rb-thread",
 	})
 	require.Equal(t, "success", rbStart["status"], rbStart)
 	rbThreadID := rbStart["threadId"].(string)

@@ -1,24 +1,33 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import ReactFlow, {
-  Background, BackgroundVariant, Controls, Handle, MarkerType, MiniMap, Position,
-  ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeProps,
+  Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, Handle,
+  MarkerType, MiniMap, Position, ReactFlowProvider, useReactFlow,
+  type Edge, type EdgeProps, type Node, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import {
-  AlertTriangle, ArrowDownUp, ArrowLeftRight, Ban, BookOpen, CheckCircle2, Clock,
+  AlertTriangle, ArrowDownUp, ArrowLeftRight, Ban, BookOpen, CheckCircle2, Circle, Clock,
   Eye, EyeOff, GitBranch, HelpCircle, Loader2, Maximize2, RefreshCw, Shield,
   Sparkles, Timer, Workflow as JobIcon, XCircle,
 } from 'lucide-react';
-import type { ComparisonFlowEdge, ComparisonFlowNode, ThreadComparisonFlow } from '~/lib/graphql';
+import type {
+  AttachedRuleCheck,
+  ComparisonFlowEdge,
+  ComparisonFlowNode,
+  ThreadComparisonFlow,
+} from '~/lib/graphql';
 import {
-  buildComparisonLayout, formatStepDuration, formatTimerDelta, nodeMeta,
-  summarizeComparisonFlow, type LayoutDirection,
+  attachedRulesOf, buildComparisonLayout, formatStepDuration, formatTimerDelta,
+  MAX_INLINE_RULES, nodeMeta, summarizeComparisonFlow,
+  type LayoutDirection, type Point2D,
 } from './comparison-layout';
 
 interface FlowNodeData {
   item: ComparisonFlowNode;
   direction: LayoutDirection;
+  width: number;
   dimmed: boolean;
+  showRuleChecks: boolean;
   nowMs: number;
 }
 
@@ -38,6 +47,7 @@ function styleForNode(item: ComparisonFlowNode): VisualStyle {
   const m = nodeMeta(item);
   const violCount = Number(m.violationCount ?? 0);
   const denyCount = Number(m.denialCount ?? 0);
+  const isMissingStep = item.kind === 'step' && item.status === 'missing';
   const map: Record<string, VisualStyle> = {
     passed: { bg: '#EEFAF2', border: '#1B1B2F', accent: '#2E7D4F', badgeBg: '#A9E6BE', badgeText: '#1B1B2F', badge: 'Matched', shadow: '3px 3px 0 0 #1B1B2F' },
     completed: { bg: '#EEFAF2', border: '#1B1B2F', accent: '#2E7D4F', badgeBg: '#A9E6BE', badgeText: '#1B1B2F', badge: 'Completed', shadow: '3px 3px 0 0 #1B1B2F' },
@@ -50,107 +60,216 @@ function styleForNode(item: ComparisonFlowNode): VisualStyle {
     timer_pending: { bg: '#EEF6FF', border: '#1B1B2F', accent: '#1D4ED8', badgeBg: '#DCEBFF', badgeText: '#1B1B2F', badge: 'Timer active', shadow: '3px 3px 0 0 #5B9BFF' },
     in_progress: { bg: '#EEF6FF', border: '#1B1B2F', accent: '#1D4ED8', badgeBg: '#DCEBFF', badgeText: '#1B1B2F', badge: 'In progress', shadow: '3px 3px 0 0 #5B9BFF' },
     running: { bg: '#EEF6FF', border: '#1B1B2F', accent: '#1D4ED8', badgeBg: '#DCEBFF', badgeText: '#1B1B2F', badge: 'Running', shadow: '3px 3px 0 0 #5B9BFF' },
-    missing: { bg: '#FFFBEB', border: '#1B1B2F', dashed: true, accent: '#B45309', badgeBg: '#FFE7A3', badgeText: '#1B1B2F', badge: 'Missing', shadow: '2px 2px 0 0 #1B1B2F' },
+    missing: isMissingStep
+      ? { bg: '#FFF1F2', border: '#DC2626', dashed: true, accent: '#B42318', badgeBg: '#FFC9C9', badgeText: '#1B1B2F', badge: 'Missing', shadow: '3px 3px 0 0 #FF6B6B' }
+      : { bg: '#FFFBEB', border: '#1B1B2F', dashed: true, accent: '#B45309', badgeBg: '#FFE7A3', badgeText: '#1B1B2F', badge: 'Missing', shadow: '2px 2px 0 0 #1B1B2F' },
     unpublished: { bg: '#FFFBEB', border: '#1B1B2F', dashed: true, accent: '#B45309', badgeBg: '#FFE7A3', badgeText: '#1B1B2F', badge: 'Draft only', shadow: '2px 2px 0 0 #1B1B2F' },
     timer_cancelled: { bg: '#FBF1DF', border: '#62607A', dashed: true, accent: '#62607A', badgeBg: '#F0E4CC', badgeText: '#4A4A63', badge: 'Cancelled early', shadow: 'none', opacity: 0.78 },
     pending: { bg: '#FFFBF3', border: '#62607A', dashed: true, accent: '#62607A', badgeBg: '#FFE7A3', badgeText: '#1B1B2F', badge: 'Awaiting', shadow: 'none', opacity: 0.85 },
   };
-  return map[item.status] ?? { bg: '#FFFBF3', border: '#827E96', dashed: true, accent: '#62607A', badgeBg: '#F0E4CC', badgeText: '#4A4A63', badge: 'Unreached', shadow: 'none', opacity: 0.72 };
+  return map[item.status] ?? { bg: '#FFFBF3', border: '#827E96', dashed: true, accent: '#62607A', badgeBg: '#F0E4CC', badgeText: '#4A4A63', badge: 'Unreached', shadow: 'none', opacity: 0.76 };
 }
 
 function StatusGlyph({ status, kind }: { status: string; kind: ComparisonFlowNode['kind'] }) {
   const cls = 'h-3.5 w-3.5 shrink-0';
   if (status === 'passed' || status === 'completed' || status === 'hit') return <CheckCircle2 className={cls} />;
-  if (status === 'violated') return <AlertTriangle className={cls} />;
+  if (status === 'violated' || status === 'missing') return <AlertTriangle className={cls} />;
   if (status === 'failed') return <XCircle className={cls} />;
   if (status === 'denied') return <Ban className={cls} />;
   if (status === 'pending_next') return <Sparkles className={cls} />;
   if (status === 'timer_pending' || status === 'timer_cancelled') return <Timer className={cls} />;
   if (status === 'in_progress' || status === 'running') return <Clock className={`${cls} animate-pulse`} />;
   if (status === 'unexpected') return <GitBranch className={cls} />;
-  return kind === 'job' ? <JobIcon className={cls} /> : kind === 'rule' ? <Shield className={cls} /> : <Clock className={cls} />;
+  return kind === 'job' ? <JobIcon className={cls} /> : <Clock className={cls} />;
+}
+
+function InlineRuleRow({ rule, nowMs }: { rule: AttachedRuleCheck; nowMs: number }) {
+  const countdown = rule.status === 'timer_pending' ? formatTimerDelta(rule.timerDeadlineAt, nowMs) : null;
+  const showMsg = Boolean(rule.message) && (rule.status === 'violated' || rule.status === 'denied');
+
+  let icon = <Circle className="h-3 w-3 shrink-0 text-stone-400" />;
+  let nameCls = 'text-stone-600';
+  let msgCls = 'bg-stone-100 text-stone-700 border-stone-200';
+  if (rule.status === 'passed') {
+    icon = <CheckCircle2 className="h-3 w-3 shrink-0 text-pitch-dark" />;
+    nameCls = 'text-ink';
+  } else if (rule.status === 'violated') {
+    icon = <XCircle className="h-3 w-3 shrink-0 text-red-600" />;
+    nameCls = 'font-bold text-red-900';
+    msgCls = 'bg-red-100/80 text-red-900 border-red-300';
+  } else if (rule.status === 'denied') {
+    icon = <Ban className="h-3 w-3 shrink-0 text-rose-700" />;
+    nameCls = 'font-bold text-rose-900';
+    msgCls = 'bg-rose-100/80 text-rose-900 border-rose-300';
+  } else if (rule.status === 'timer_pending') {
+    icon = <Timer className="h-3 w-3 shrink-0 text-blue-700" />;
+    nameCls = 'font-semibold text-blue-950';
+  }
+
+  return (
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-1.5 text-[10.5px] leading-tight">
+        <div className="flex min-w-0 items-center gap-1">
+          {icon}
+          <span className={`truncate ${nameCls}`} title={`${rule.name} (${rule.rulebook})`}>
+            {rule.name}
+          </span>
+        </div>
+        {countdown && (
+          <span className="shrink-0 rounded-full border border-ink bg-sun px-1.5 py-0.5 font-mono text-[8.5px] font-bold text-ink">
+            {countdown}
+          </span>
+        )}
+      </div>
+      {showMsg && (
+        <div
+          className={`ml-4 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${msgCls}`}
+          title={rule.message}
+        >
+          {rule.message}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const handles = (dir: LayoutDirection) =>
   dir === 'LR' ? { target: Position.Left, source: Position.Right } : { target: Position.Top, source: Position.Bottom };
 
 const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<FlowNodeData>) {
-  const { item, direction, dimmed, nowMs } = data;
+  const { item, direction, width, dimmed, showRuleChecks, nowMs } = data;
   const m = nodeMeta(item);
   const st = styleForNode(item);
   const pos = handles(direction);
+  const rules = showRuleChecks ? attachedRulesOf(item) : [];
+  const shownRules = rules.slice(0, MAX_INLINE_RULES);
+  const hiddenRuleCount = Math.max(0, rules.length - shownRules.length);
+
   const cardStyle = {
+    width,
     background: st.bg,
-    border: `${item.kind === 'rule' ? '2px' : '2.5px'} ${st.dashed ? 'dashed' : 'solid'} ${st.border}`,
+    border: `2.5px ${st.dashed ? 'dashed' : 'solid'} ${st.border}`,
     boxShadow: st.shadow,
     opacity: dimmed ? 0.3 : st.opacity ?? 1,
   };
 
   if (item.kind === 'event') {
+    const hasRules = shownRules.length > 0;
     return (
-      <div style={cardStyle} className="flex h-[56px] w-[196px] cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-ink transition-transform hover:-translate-y-0.5">
+      <div
+        style={cardStyle}
+        className={`flex cursor-pointer flex-col justify-center px-3.5 py-2 text-ink transition-transform hover:-translate-y-0.5 ${
+          hasRules ? 'rounded-2xl' : 'h-[56px] rounded-full'
+        }`}
+      >
         <Handle type="target" position={pos.target} className="!h-2 !w-2 !border-ink !bg-cream" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-xs font-bold" title={item.label}>{item.label}</div>
-          <div className="truncate text-[10px] font-semibold text-stone-600">{item.subtitle ?? 'Event'}</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-extrabold" title={item.label}>{item.label}</div>
+            <div className="truncate text-[10px] font-semibold text-stone-600">{item.subtitle ?? 'Event'}</div>
+          </div>
+          <span
+            style={{ background: st.badgeBg, color: st.badgeText }}
+            className="shrink-0 rounded-full border border-ink px-1.5 py-0.5 text-[9px] font-extrabold uppercase"
+          >
+            {st.badge}
+          </span>
         </div>
-        <span style={{ background: st.badgeBg, color: st.badgeText }} className="shrink-0 rounded-full border border-ink px-1.5 py-0.5 text-[9px] font-extrabold uppercase">{st.badge}</span>
+        {hasRules && (
+          <div className="mt-2 space-y-1 border-t border-ink/15 pt-1.5">
+            {shownRules.map(r => (
+              <InlineRuleRow key={`${r.rulebook}:${r.name}`} rule={r} nowMs={nowMs} />
+            ))}
+            {hiddenRuleCount > 0 && (
+              <div className="text-[9.5px] font-bold text-stone-500">+{hiddenRuleCount} more {hiddenRuleCount === 1 ? 'rule' : 'rules'}</div>
+            )}
+          </div>
+        )}
         <Handle type="source" position={pos.source} className="!h-2 !w-2 !border-ink !bg-cream" />
       </div>
     );
   }
 
   const duration = item.kind === 'step' ? formatStepDuration(m.startedAt, m.finishedAt) : null;
-  const countdown = item.kind === 'rule' && item.status === 'timer_pending' ? formatTimerDelta(m.timerDeadlineAt, nowMs) : null;
   const instanceCount = Number(m.instanceCount ?? 1);
   const retryCount = Number(m.retryCount ?? 0);
   const denialCount = Number(m.denialCount ?? 0);
   const runCount = Number(m.runCount ?? 0);
-  const sizeCls = item.kind === 'step' ? 'h-[92px] w-[244px] rounded-xl' : item.kind === 'rule' ? 'h-[86px] w-[238px] rounded-2xl' : 'h-[88px] w-[238px] rounded-xl';
-  const handleBg = item.kind === 'rule' ? '!bg-sun' : item.kind === 'job' ? '!bg-grape' : '!bg-white';
+  const handleBg = item.kind === 'job' ? '!bg-grape' : '!bg-white';
 
   return (
-    <div style={cardStyle} className={`flex ${sizeCls} cursor-pointer flex-col justify-between px-3 py-2 text-ink transition-transform hover:-translate-y-0.5`}>
+    <div
+      style={cardStyle}
+      className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2 text-ink transition-transform hover:-translate-y-0.5"
+    >
       <Handle type="target" position={pos.target} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
-      <div className="flex items-start justify-between gap-1.5">
-        <div className="flex min-w-0 items-center gap-1.5" style={{ color: st.accent }}>
-          {item.kind === 'job' ? (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-ink bg-grape text-ink"><JobIcon className="h-3 w-3" /></span>
-          ) : (
-            <StatusGlyph status={item.status} kind={item.kind} />
+      <div className="space-y-1.5">
+        <div className="flex items-start justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5" style={{ color: st.accent }}>
+            {item.kind === 'job' ? (
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-ink bg-grape text-ink">
+                <JobIcon className="h-3 w-3" />
+              </span>
+            ) : (
+              <StatusGlyph status={item.status} kind={item.kind} />
+            )}
+            <span className="truncate font-mono text-xs font-bold text-ink" title={item.label}>{item.label}</span>
+          </div>
+          {item.kind === 'step' && instanceCount > 1 && (
+            <span className="shrink-0 rounded border border-ink bg-white px-1 text-[9px] font-extrabold">×{instanceCount}</span>
           )}
-          <span className={`truncate text-xs ${item.kind === 'rule' ? 'font-extrabold' : 'font-mono font-bold'} text-ink`} title={item.label}>{item.label}</span>
+          {item.kind === 'job' && m.version ? (
+            <span className="shrink-0 font-mono text-[10px] font-bold text-stone-500">v{m.version}</span>
+          ) : null}
         </div>
-        {item.kind === 'step' && instanceCount > 1 && <span className="shrink-0 rounded border border-ink bg-white px-1 text-[9px] font-extrabold">×{instanceCount}</span>}
-        {item.kind === 'rule' && m.severity && <span className="shrink-0 rounded border border-ink/50 bg-white px-1 py-0.5 text-[9px] font-extrabold uppercase text-stone-700">{m.severity}</span>}
-        {item.kind === 'job' && m.version ? <span className="shrink-0 font-mono text-[10px] font-bold text-stone-500">v{m.version}</span> : null}
-      </div>
 
-      <div className="flex items-center justify-between gap-1.5 text-[10px] text-stone-600">
-        <span className="truncate">{item.subtitle || (item.kind === 'job' ? 'Hosted job' : 'Step')}</span>
-        {item.kind === 'step' && (duration || retryCount > 1) && (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-stone-700">
-            {duration}
-            {retryCount > 1 && <span className="inline-flex items-center gap-0.5 text-orange-700"><RefreshCw className="h-2.5 w-2.5" />{retryCount}</span>}
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <div className="flex flex-wrap items-center gap-1">
-          <span style={{ background: st.badgeBg, color: st.badgeText }} className="inline-flex items-center gap-1 rounded-md border border-ink px-1.5 py-0.5 text-[9px] font-extrabold uppercase">
-            {st.badge}
-          </span>
-          {item.kind === 'step' && !item.expected && item.actual && item.status !== 'unexpected' && (
-            <span className="rounded-md border border-ink bg-grape px-1.5 py-0.5 text-[9px] font-extrabold uppercase">Off-spec</span>
-          )}
-          {item.kind === 'step' && denialCount > 0 && item.status !== 'denied' && (
-            <span className="rounded-md border border-ink bg-coral/40 px-1.5 py-0.5 text-[9px] font-extrabold uppercase">{denialCount}× blocked</span>
+        <div className="flex items-center justify-between gap-1.5 text-[10px] text-stone-600">
+          <span className="truncate" title={item.subtitle}>{item.subtitle || (item.kind === 'job' ? 'Hosted job' : 'Step')}</span>
+          {item.kind === 'step' && (duration || retryCount > 1) && (
+            <span className="flex shrink-0 items-center gap-1 font-mono text-stone-700">
+              {duration}
+              {retryCount > 1 && (
+                <span className="inline-flex items-center gap-0.5 text-orange-700">
+                  <RefreshCw className="h-2.5 w-2.5" />{retryCount}
+                </span>
+              )}
+            </span>
           )}
         </div>
-        {countdown && <span className="rounded-full border border-ink bg-sun px-1.5 py-0.5 font-mono text-[9px] font-bold">{countdown}</span>}
-        {item.kind === 'job' && runCount > 0 && <span className="font-mono text-[10px] font-bold text-stone-700">{runCount} {runCount === 1 ? 'run' : 'runs'}</span>}
+
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <span
+              style={{ background: st.badgeBg, color: st.badgeText }}
+              className="inline-flex items-center gap-1 rounded-md border border-ink px-1.5 py-0.5 text-[9px] font-extrabold uppercase"
+            >
+              {st.badge}
+            </span>
+            {item.kind === 'step' && !item.expected && item.actual && item.status !== 'unexpected' && (
+              <span className="rounded-md border border-ink bg-grape px-1.5 py-0.5 text-[9px] font-extrabold uppercase">Off-spec</span>
+            )}
+            {item.kind === 'step' && denialCount > 0 && item.status !== 'denied' && (
+              <span className="rounded-md border border-ink bg-coral/40 px-1.5 py-0.5 text-[9px] font-extrabold uppercase">{denialCount}× blocked</span>
+            )}
+          </div>
+          {item.kind === 'job' && runCount > 0 && (
+            <span className="font-mono text-[10px] font-bold text-stone-700">{runCount} {runCount === 1 ? 'run' : 'runs'}</span>
+          )}
+        </div>
       </div>
+
+      {shownRules.length > 0 && (
+        <div className="mt-2 space-y-1 border-t border-ink/15 pt-1.5">
+          {shownRules.map(r => (
+            <InlineRuleRow key={`${r.rulebook}:${r.name}`} rule={r} nowMs={nowMs} />
+          ))}
+          {hiddenRuleCount > 0 && (
+            <div className="text-[9.5px] font-bold text-stone-500">
+              +{hiddenRuleCount} more {hiddenRuleCount === 1 ? 'rule' : 'rules'} — click to view
+            </div>
+          )}
+        </div>
+      )}
       <Handle type="source" position={pos.source} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
     </div>
   );
@@ -158,10 +277,150 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
 
 const NODE_TYPES = { event: ComparisonNodeCard, step: ComparisonNodeCard, rule: ComparisonNodeCard, job: ComparisonNodeCard };
 
+interface RoutedEdgeData {
+  waypoints: Point2D[];
+  labelPoint?: Point2D;
+  labelBg: string;
+}
+
+/** Builds a smooth rounded polyline SVG path through Dagre's obstacle-free waypoints. */
+function buildRoundedPolylinePath(points: Point2D[], cornerRadius = 22): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  if (points.length === 2) return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+
+  const parts: string[] = [`M ${points[0].x} ${points[0].y}`];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len2 = Math.hypot(dx2, dy2);
+
+    if (len1 < 1 || len2 < 1) {
+      parts.push(`L ${curr.x} ${curr.y}`);
+      continue;
+    }
+
+    const r = Math.min(cornerRadius, len1 * 0.45, len2 * 0.45);
+    const p1x = curr.x - (dx1 / len1) * r;
+    const p1y = curr.y - (dy1 / len1) * r;
+    const p2x = curr.x + (dx2 / len2) * r;
+    const p2y = curr.y + (dy2 / len2) * r;
+    parts.push(`L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`);
+  }
+  const last = points[points.length - 1];
+  parts.push(`L ${last.x} ${last.y}`);
+  return parts.join(' ');
+}
+
+function polylineMidpoint(points: Point2D[]): Point2D {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return points[0];
+  let total = 0;
+  const segs: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    segs.push(len);
+    total += len;
+  }
+  const half = total / 2;
+  let acc = 0;
+  for (let i = 0; i < segs.length; i++) {
+    if (acc + segs[i] >= half && segs[i] > 0) {
+      const t = (half - acc) / segs[i];
+      return {
+        x: points[i].x + (points[i + 1].x - points[i].x) * t,
+        y: points[i].y + (points[i + 1].y - points[i].y) * t,
+      };
+    }
+    acc += segs[i];
+  }
+  return points[Math.floor(points.length / 2)];
+}
+
+const RoutedComparisonEdge = memo(function RoutedComparisonEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  style,
+  markerEnd,
+  label,
+  data,
+}: EdgeProps<RoutedEdgeData>) {
+  const waypoints = data?.waypoints ?? [];
+  const allPoints: Point2D[] = [
+    { x: sourceX, y: sourceY },
+    ...waypoints,
+    { x: targetX, y: targetY },
+  ];
+  const path = buildRoundedPolylinePath(allPoints);
+  const labelPos = data?.labelPoint ?? polylineMidpoint(allPoints);
+
+  return (
+    <>
+      <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+      {label && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelPos.x}px, ${labelPos.y}px)`,
+              background: data?.labelBg ?? '#FFFBF3',
+              pointerEvents: 'none',
+            }}
+            className="nodrag nopan rounded-md border border-ink px-1.5 py-0.5 text-[10px] font-bold leading-none text-ink shadow-[1px_1px_0_0_#1B1B2F]"
+          >
+            {label}
+          </div>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+});
+
+const EDGE_TYPES = { routed: RoutedComparisonEdge };
+
 function edgeStyle(e: ComparisonFlowEdge) {
   if (e.kind === 'actual_sequence') {
-    const stroke = e.status === 'violated' ? '#FF6B6B' : e.status === 'unexpected' ? '#7C3AED' : '#1B1B2F';
-    return { stroke, width: 3, dash: e.status === 'unexpected' ? '6 4' : undefined, bg: '#FFF6E5' };
+    const stroke =
+      e.status === 'violated'
+        ? '#DC2626'
+        : e.status === 'matched'
+          ? '#2E7D4F'
+          : e.status === 'unexpected'
+            ? '#7C3AED'
+            : '#1B1B2F';
+    return {
+      stroke,
+      width: 3,
+      dash: e.status === 'unexpected' ? '6 4' : undefined,
+      bg: e.status === 'violated' ? '#FFF1F2' : e.status === 'matched' ? '#EEFAF2' : '#FFF6E5',
+    };
+  }
+  if (e.kind === 'references_step') {
+    return { stroke: '#827E96', width: 1.6, dash: '3 5', bg: '#FFFBF3' };
+  }
+  if (e.kind === 'expected_start') {
+    if (e.status === 'violated') {
+      return { stroke: '#DC2626', width: 2.5, dash: '6 4', bg: '#FFF1F2' };
+    }
+    if (e.status === 'denied') {
+      return { stroke: '#E11D48', width: 2.2, dash: '5 3', bg: '#FFF0F0' };
+    }
+    if (e.status === 'pending') {
+      return { stroke: '#D97706', width: 2.4, dash: '6 4', bg: '#FFF9E5' };
+    }
+    if (e.status === 'matched') {
+      return { stroke: '#2E7D4F', width: 2.2, bg: '#EEFAF2' };
+    }
+    return { stroke: '#827E96', width: 1.8, dash: '5 4', bg: '#FFFBF3' };
   }
   const map: Record<string, { stroke: string; width: number; dash?: string; bg: string }> = {
     violated: { stroke: '#DC2626', width: 2.5, bg: '#FFF1F2' },
@@ -182,7 +441,7 @@ function ComparisonCanvas({
   onOpenDenials?: () => void;
 }) {
   const { fitView } = useReactFlow();
-  const [showRules, setShowRules] = useState(true);
+  const [showRuleChecks, setShowRuleChecks] = useState(true);
   const [showJobs, setShowJobs] = useState(true);
   const [showUnreached, setShowUnreached] = useState(true);
   const [showActualPath, setShowActualPath] = useState(true);
@@ -199,27 +458,31 @@ function ComparisonCanvas({
   }, [summary.pendingTimersCount]);
 
   const positioned = useMemo(
-    () => buildComparisonLayout(flow, { showRules, showJobs, showUnreached, showActualPath, direction, selectedService }),
-    [flow, showRules, showJobs, showUnreached, showActualPath, direction, selectedService],
+    () => buildComparisonLayout(flow, { showRuleChecks, showJobs, showUnreached, showActualPath, direction, selectedService }),
+    [flow, showRuleChecks, showJobs, showUnreached, showActualPath, direction, selectedService],
   );
 
   const rfNodes: Node<FlowNodeData>[] = useMemo(
     () => positioned.nodes.map(pn => ({
-      id: pn.node.id, type: pn.node.kind, position: { x: pn.x, y: pn.y },
-      data: { item: pn.node, direction, dimmed: pn.dimmed, nowMs },
+      id: pn.node.id,
+      type: pn.node.kind,
+      position: { x: pn.x, y: pn.y },
+      data: { item: pn.node, direction, width: pn.width, dimmed: pn.dimmed, showRuleChecks, nowMs },
     })),
-    [positioned.nodes, direction, nowMs],
+    [positioned.nodes, direction, showRuleChecks, nowMs],
   );
 
-  const rfEdges: Edge[] = useMemo(
-    () => positioned.edges.map(e => {
+  const rfEdges: Edge<RoutedEdgeData>[] = useMemo(
+    () => positioned.edges.map(({ edge: e, waypoints, labelPoint }) => {
       const s = edgeStyle(e);
       return {
-        id: e.id, source: e.from, target: e.to, type: 'smoothstep', animated: e.animated, label: e.label,
-        labelStyle: { fill: '#1B1B2F', fontSize: 10, fontWeight: 700 },
-        labelBgStyle: { fill: s.bg, stroke: '#1B1B2F', strokeWidth: 1 },
-        labelBgPadding: [5, 2] as [number, number],
-        labelBgBorderRadius: 6,
+        id: e.id,
+        source: e.from,
+        target: e.to,
+        type: 'routed',
+        animated: e.animated,
+        label: e.label,
+        data: { waypoints, labelPoint, labelBg: s.bg },
         style: { stroke: s.stroke, strokeWidth: s.width, strokeDasharray: s.dash },
         markerEnd: { type: MarkerType.ArrowClosed, color: s.stroke, width: 16, height: 16 },
       };
@@ -230,7 +493,7 @@ function ComparisonCanvas({
   useEffect(() => {
     const t = window.setTimeout(() => fitView({ padding: 0.16, duration: 220 }), 30);
     return () => window.clearTimeout(t);
-  }, [fitView, direction, showRules, showJobs, showUnreached, showActualPath, flow.threadId]);
+  }, [fitView, direction, showRuleChecks, showJobs, showUnreached, showActualPath, flow.threadId]);
 
   const toggleCls = (active: boolean, activeBg: string) =>
     `inline-flex items-center gap-1 rounded-lg border-2 px-2.5 py-1 font-extrabold transition ${
@@ -246,8 +509,8 @@ function ComparisonCanvas({
               <>
                 <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-2.5 py-1 font-extrabold text-ink shadow-sm">
                   <BookOpen className="h-3.5 w-3.5 text-pitch-dark" />
-                  {flow.contractName}
-                  {flow.contractVersion ? <span className="font-mono text-stone-500">v{flow.contractVersion}</span> : null}
+                  {flow.rulebookName}
+                  {flow.rulebookVersion ? <span className="font-mono text-stone-500">v{flow.rulebookVersion}</span> : null}
                 </span>
                 {flow.rulebooks.length > 1 && (
                   <span className="rounded-lg border border-ink/40 bg-white px-2 py-1 font-bold text-stone-700">
@@ -269,8 +532,8 @@ function ComparisonCanvas({
 
           <div className="flex flex-wrap items-center gap-1.5">
             {flow.hasRulebook && (
-              <button type="button" onClick={() => setShowRules(v => !v)} className={toggleCls(showRules, 'bg-sun')}>
-                <Shield className="h-3.5 w-3.5" /> Rules
+              <button type="button" onClick={() => setShowRuleChecks(v => !v)} className={toggleCls(showRuleChecks, 'bg-sun')}>
+                <Shield className="h-3.5 w-3.5" /> Rule checks
               </button>
             )}
             {(summary.jobsExpected > 0 || summary.jobsTriggered > 0) && (
@@ -302,7 +565,12 @@ function ComparisonCanvas({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {flow.hasRulebook && (
             <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-green-200 px-2.5 py-0.5 font-extrabold">
-              <CheckCircle2 className="h-3.5 w-3.5" /> {summary.matchedSteps}/{summary.expectedSteps} expected steps matched
+              <CheckCircle2 className="h-3.5 w-3.5" /> {summary.matchedSteps}/{summary.expectedSteps} expected steps ran
+            </span>
+          )}
+          {summary.missingSteps > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-red-200 px-2.5 py-0.5 font-extrabold">
+              <AlertTriangle className="h-3.5 w-3.5" /> {summary.missingSteps} missing {summary.missingSteps === 1 ? 'prerequisite' : 'prerequisites'}
             </span>
           )}
           {summary.rulesViolated > 0 && (
@@ -352,6 +620,7 @@ function ComparisonCanvas({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border-2 border-ink bg-white px-3.5 py-2 text-[11px] font-bold">
             {[
               ['#EEFAF2', 'border-ink', 'Matched / Passed'],
+              ['#FFF1F2', 'border-dashed border-red-600', 'Missing prerequisite'],
               ['#FFF2EB', 'border-ink', 'Violated / Failed'],
               ['#FFF0F0', 'border-dashed border-ink', 'Denied'],
               ['#F6F2FF', 'border-dashed border-ink', 'Unexpected'],
@@ -364,6 +633,7 @@ function ComparisonCanvas({
               </span>
             ))}
             <span className="inline-flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 bg-ink" /> Actual path</span>
+            <span className="inline-flex items-center gap-1.5"><span className="inline-block w-5 border-t-2 border-dashed border-red-600" /> Expected / missing</span>
           </div>
         )}
       </div>
@@ -373,16 +643,17 @@ function ComparisonCanvas({
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
             <GitBranch className="mb-3 h-10 w-10 text-stone-400" />
             <h3 className="font-display text-xl text-ink">Nothing to display with current filters</h3>
-            <p className="mt-1 text-xs text-stone-600">Enable Rules, Jobs, or Unreached branches above to inspect the full flow.</p>
+            <p className="mt-1 text-xs text-stone-600">Enable Jobs or Unreached branches above to inspect the full flow.</p>
           </div>
         ) : (
           <ReactFlow
             nodes={rfNodes}
             edges={rfEdges}
             nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
             onNodeClick={(_, n) => n.data?.item && onNodeSelect(n.data.item)}
             fitView
-            fitViewOptions={{ padding: 0.16 }}
+            fitViewOptions={{ padding: 0.2 }}
             minZoom={0.2}
             maxZoom={1.8}
             proOptions={{ hideAttribution: true }}

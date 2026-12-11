@@ -10,8 +10,8 @@ from harnest.agent import tool
 
 _QUERY = """
 query GetOldestThread(
-  $contractName: String
-  $contractVersion: Int
+  $rulebookName: String
+  $rulebookVersion: Int
   $status: String
   $actor: String
   $tags: [String!]
@@ -23,8 +23,8 @@ query GetOldestThread(
   $offset: Int
 ) {
   threads(
-    contractName: $contractName
-    contractVersion: $contractVersion
+    rulebookName: $rulebookName
+    rulebookVersion: $rulebookVersion
     status: $status
     actor: $actor
     tags: $tags
@@ -38,8 +38,8 @@ query GetOldestThread(
     threads {
       id
       status
-      contractName
-      contractVersion
+      rulebookName
+      rulebookVersion
       startedAt
       completedAt
       error
@@ -52,8 +52,8 @@ query GetOldestThread(
 
 @tool
 async def get_oldest_thread(
-    contractName: str | None = None,
-    contractVersion: int | None = None,
+    rulebookName: str | None = None,
+    rulebookVersion: int | None = None,
     status: str | None = None,
     actor: str | None = None,
     tags: list[str] | None = None,
@@ -65,8 +65,8 @@ async def get_oldest_thread(
     """Return the single oldest Threadify thread matching typed filters.
 
     Args:
-        contractName: Exact contract name, not a thread identifier.
-        contractVersion: Exact integer contract version.
+        rulebookName: Exact rulebook name, not a thread identifier.
+        rulebookVersion: Exact integer rulebook version.
         status: Thread status such as ACTIVE, COMPLETED, or FAILED.
         actor: Exact actor identifier.
         tags: Tags that matching threads must contain.
@@ -77,8 +77,8 @@ async def get_oldest_thread(
     """
 
     variables = optional_variables(
-        contractName=contractName,
-        contractVersion=contractVersion,
+        rulebookName=rulebookName,
+        rulebookVersion=rulebookVersion,
         status=status,
         actor=actor,
         tags=tags,

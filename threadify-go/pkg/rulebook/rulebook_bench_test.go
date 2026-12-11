@@ -63,7 +63,7 @@ module.exports = rulebook("order_fulfillment", [
 		Step:    step,
 		Thread: Thread{
 			ID:        "th-bench-1",
-			Contract:  "order_fulfillment",
+			Rulebook:  "order_fulfillment",
 			Status:    "active",
 			StartedAt: "2026-12-06T00:00:00Z",
 			Refs:      map[string]string{"order_id": "ord_12345", "customer_id": "cust_99"},

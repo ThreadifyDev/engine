@@ -26,7 +26,7 @@ import (
 )
 
 // Opt-in black-box checks against an already running standalone binary. Only
-// identity and profile-type configuration are seeded; all contracts,
+// identity and profile-type configuration are seeded; all rulebooks,
 // threads, events, and entity profiles must be created through engine requests.
 func TestStandaloneJobs(t *testing.T) {
 	dir := standaloneDirectory(t)
@@ -147,8 +147,8 @@ func TestStandaloneJobs(t *testing.T) {
 		checks[t.Name()] = true
 	})
 
-	contractName := "e2e_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	contractSource := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+	rulebookName := "e2e_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	rulebookSource := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook(%q, [
   buildRule("Complete after receive", {
     on: "completed",
@@ -157,36 +157,36 @@ module.exports = rulebook(%q, [
     },
   }),
 ]);
-`, contractName)
-	var contractID string
-	contractCreated := t.Run("contract_creation", func(t *testing.T) {
-		code, data := request(t, "POST", "/v1/contracts", "text/plain", []byte(contractSource), false)
+`, rulebookName)
+	var rulebookID string
+	rulebookCreated := t.Run("rulebook_creation", func(t *testing.T) {
+		code, data := request(t, "POST", "/v1/rulebooks", "text/plain", []byte(rulebookSource), false)
 		require.Equal(t, 401, code, string(data))
-		code, data = request(t, "POST", "/v1/contracts", "text/plain", []byte(contractSource), true)
+		code, data = request(t, "POST", "/v1/rulebooks", "text/plain", []byte(rulebookSource), true)
 		require.Equal(t, 200, code, string(data))
 		var result struct {
-			Contract struct {
+			Rulebook struct {
 				ID string `json:"id"`
-			} `json:"contract"`
+			} `json:"rulebook"`
 		}
 		require.NoError(t, json.Unmarshal(data, &result))
-		contractID = result.Contract.ID
-		require.NotEmpty(t, contractID)
-		poll(t, "SELECT count(*) FROM contracts c JOIN contract_versions v ON v.contract_id=c.id WHERE c.id=$1 AND v.version=1", 1, contractID)
-		read := gql(t, "query($id: ID!){ rulebook(id: $id) { rulebook { name } } }", map[string]any{"id": contractID})
-		require.Equal(t, contractName, read["rulebook"].(map[string]any)["rulebook"].(map[string]any)["name"])
-		evidence["contract_id"] = contractID
-		testCompanyContractBrowserAccess(t, base, v.GetString("license_key"), contractID)
-		code, data = request(t, "POST", "/v1/contracts", "text/plain", []byte(contractSource), true)
-		require.Equal(t, 400, code, "duplicate contract: %s", data)
-		code, data = request(t, "POST", "/v1/contracts", "text/plain", []byte("contract_name: [invalid"), true)
-		require.Equal(t, 400, code, "invalid contract: %s", data)
+		rulebookID = result.Rulebook.ID
+		require.NotEmpty(t, rulebookID)
+		poll(t, "SELECT count(*) FROM rulebooks c JOIN rulebook_versions v ON v.rulebook_id=c.id WHERE c.id=$1 AND v.version=1", 1, rulebookID)
+		read := gql(t, "query($id: ID!){ rulebook(id: $id) { rulebook { name } } }", map[string]any{"id": rulebookID})
+		require.Equal(t, rulebookName, read["rulebook"].(map[string]any)["rulebook"].(map[string]any)["name"])
+		evidence["rulebook_id"] = rulebookID
+		testCompanyRulebookBrowserAccess(t, base, v.GetString("license_key"), rulebookID)
+		code, data = request(t, "POST", "/v1/rulebooks", "text/plain", []byte(rulebookSource), true)
+		require.Equal(t, 400, code, "duplicate rulebook: %s", data)
+		code, data = request(t, "POST", "/v1/rulebooks", "text/plain", []byte("rulebook_name: [invalid"), true)
+		require.Equal(t, 400, code, "invalid rulebook: %s", data)
 		checks[t.Name()] = true
 	})
 
-	t.Run("contract_thread_and_entity_profile", func(t *testing.T) {
-		if !contractCreated {
-			t.Skip("contract creation failed")
+	t.Run("rulebook_thread_and_entity_profile", func(t *testing.T) {
+		if !rulebookCreated {
+			t.Skip("rulebook creation failed")
 		}
 		profileType, ref := uuid.NewString(), "customer_"+uuid.NewString()
 		// Repeated runs share a licensed company, so each run needs its own type and ref key.
@@ -207,21 +207,21 @@ module.exports = rulebook(%q, [
 		require.NotNil(t, createdType)
 		require.Equal(t, "", createdType["description"])
 		ws := connect(t)
-		reply := send(t, ws, map[string]any{"action": "startThread", "contractName": contractName, "role": "worker", "refs": map[string]string{refName: ref}, "label": "Contract and profile verification"})
+		reply := send(t, ws, map[string]any{"action": "startThread", "rulebookName": rulebookName, "role": "worker", "refs": map[string]string{refName: ref}, "label": "Rulebook and profile verification"})
 		require.Equal(t, "success", reply["status"], reply)
 		id := reply["threadId"].(string)
 		for _, step := range []string{"received", "completed"} {
 			reply = send(t, ws, map[string]any{"action": "recordThreadEvent", "threadId": id, "stepName": step, "status": "success", "type": "managed", "actor": "worker", "startedAt": time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano), "finishedAt": time.Now().UTC().Format(time.RFC3339Nano), "context": map[string]string{"source": "e2e"}})
 			require.Equal(t, "success", reply["status"], reply)
-			// Contract validation completes asynchronously after the receipt.
+			// Rulebook validation completes asynchronously after the receipt.
 			poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND step_name=$2 AND status='success'", 1, id, step)
 		}
 		poll(t, "SELECT count(*) FROM thread_step_states WHERE thread_id=$1 AND status='success'", 2, id)
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND contract_name=$2 AND contract_version=1", 1, id, contractName)
+		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND rulebook_name=$2 AND rulebook_version=1", 1, id, rulebookName)
 		poll(t, "SELECT count(*) FROM entity_profile WHERE company_id=$1 AND entity_profile_type_id=$2 AND ref_key=$3", 1, company, profileType, ref)
-		result := gql(t, `query($id: ID!){thread(id:$id){id contractName contractVersion steps{stepName status}}}`, map[string]any{"id": id})
+		result := gql(t, `query($id: ID!){thread(id:$id){id rulebookName rulebookVersion steps{stepName status}}}`, map[string]any{"id": id})
 		thread := result["thread"].(map[string]any)
-		require.Equal(t, contractName, thread["contractName"])
+		require.Equal(t, rulebookName, thread["rulebookName"])
 		require.Len(t, thread["steps"], 2)
 		result = gql(t, `query($ref:String!,$type:String!){entityProfile(refKey:$ref,type:$type){id refKey companyId profileType{id description}}}`, map[string]any{"ref": ref, "type": slug})
 		profile, ok := result["entityProfile"].(map[string]any)
@@ -241,20 +241,20 @@ module.exports = rulebook(%q, [
 		reply = send(t, ws, map[string]any{"action": "threadEnd", "threadId": id, "status": "completed"})
 		require.Equal(t, "success", reply["status"], reply)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, id)
-		evidence["contract_thread_id"] = id
+		evidence["rulebook_thread_id"] = id
 		evidence["entity_profile_id"] = profile["id"]
 		checks[t.Name()] = true
 	})
 
 	t.Run("thread_key_sdk", func(t *testing.T) {
-		code, data := request(t, "POST", "/v1/contracts", "text/plain", []byte(contractSource), true)
+		code, data := request(t, "POST", "/v1/rulebooks", "text/plain", []byte(rulebookSource), true)
 		if code != 200 {
 			require.Equal(t, 400, code, string(data))
-			require.NotEmpty(t, contractID)
+			require.NotEmpty(t, rulebookID)
 		}
-		result := testThreadKeySDK(t, base, key, contractName)
+		result := testThreadKeySDK(t, base, key, rulebookName)
 		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND status='completed'", 1, result["threadId"])
-		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND contract_name=$2 AND contract_version=1", 1, result["contractThreadId"], contractName)
+		poll(t, "SELECT count(*) FROM threads WHERE id=$1 AND rulebook_name=$2 AND rulebook_version=1", 1, result["rulebookThreadId"], rulebookName)
 	})
 
 	data, err := json.MarshalIndent(evidence, "", "  ")

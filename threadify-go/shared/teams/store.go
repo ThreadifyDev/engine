@@ -621,8 +621,8 @@ func Delete(ctx context.Context, pool *pgxpool.Pool, companyID, id, moveTo, dele
 		upd_sa AS (
 			UPDATE service_accounts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
 		),
-		upd_contracts AS (
-			UPDATE contracts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		upd_rulebooks AS (
+			UPDATE rulebooks SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
 		),
 		upd_ept AS (
 			UPDATE entity_profile_type SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3 AND archived_at IS NULL
@@ -720,7 +720,7 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 	var (
 		destFound     bool
 		destDeleted   bool
-		contractFound bool
+		rulebookFound bool
 	)
 	err := pool.QueryRow(ctx, `
 		WITH dest AS (
@@ -733,13 +733,13 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 		),
 		cur_c AS (
 			SELECT c.id, c.team_id AS old_team_id
-			  FROM contracts c, dest d
+			  FROM rulebooks c, dest d
 			 WHERE NOT d.deleted
 			   AND c.company_id = $1 AND c.name = $3 AND c.is_deleted = false
 			 FOR UPDATE OF c
 		),
 		upd_c AS (
-			UPDATE contracts c
+			UPDATE rulebooks c
 			   SET team_id = d.id, updated_at = NOW()
 			  FROM cur_c cc, dest d
 			 WHERE c.id = cc.id
@@ -754,7 +754,7 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 			  CROSS JOIN dest d
 			 WHERE $4::boolean
 			   AND cc.old_team_id <> d.id
-			   AND t.company_id = $1 AND t.contract_name = $3
+			   AND t.company_id = $1 AND t.rulebook_name = $3
 			   AND tt.team_id = cc.old_team_id AND tt.source = 'rulebook'
 			ON CONFLICT DO NOTHING
 			RETURNING thread_id
@@ -765,7 +765,7 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 			 WHERE $4::boolean
 			   AND cc.old_team_id <> d.id
 			   AND tt.thread_id = t.id
-			   AND t.company_id = $1 AND t.contract_name = $3
+			   AND t.company_id = $1 AND t.rulebook_name = $3
 			   AND tt.team_id = cc.old_team_id AND tt.source = 'rulebook'
 			RETURNING tt.thread_id
 		),
@@ -780,7 +780,7 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 		       EXISTS(SELECT 1 FROM upd_c)
 		  FROM notify_all`,
 		companyID, teamIDOrSlug, name, moveThreads,
-	).Scan(&destFound, &destDeleted, &contractFound)
+	).Scan(&destFound, &destDeleted, &rulebookFound)
 	if err != nil {
 		return err
 	}
@@ -790,7 +790,7 @@ func MoveRulebook(ctx context.Context, pool *pgxpool.Pool, companyID, name, team
 	if destDeleted {
 		return ErrTeamDeleted
 	}
-	if !contractFound {
+	if !rulebookFound {
 		return ErrResourceNotFound
 	}
 	return nil
@@ -853,7 +853,7 @@ func MoveEntityProfileType(ctx context.Context, pool *pgxpool.Pool, companyID, i
 // fallback rows into thread_teams inside an existing transaction. If a team
 // previously joined only as observer/external and later receives write-eligible
 // participation, its source is upgraded in place.
-func RecordThreadTeams(ctx context.Context, q Querier, companyID, threadID, principalID, source, contractName string, creating bool) error {
+func RecordThreadTeams(ctx context.Context, q Querier, companyID, threadID, principalID, source, rulebookName string, creating bool) error {
 	_, err := q.Exec(ctx, `
 		WITH p AS (
 			SELECT CASE WHEN $2::text <> '' THEN threadify_principal_team($2::text) END AS team_id
@@ -864,7 +864,7 @@ func RecordThreadTeams(ctx context.Context, q Querier, companyID, threadID, prin
 			 WHERE p.team_id IS NOT NULL
 			UNION ALL
 			SELECT c.team_id, 'rulebook'::text AS source, 2 AS prio
-			  FROM contracts c
+			  FROM rulebooks c
 			 WHERE $4::boolean AND $5::text <> '' AND c.name = $5::text AND NOT c.is_deleted
 			   AND c.team_id IS NOT NULL
 			   AND ($6::text = '' OR c.company_id = $6::text)
@@ -888,7 +888,7 @@ func RecordThreadTeams(ctx context.Context, q Querier, companyID, threadID, prin
 		   SET source = EXCLUDED.source
 		 WHERE thread_teams.source IN ('joined_observer', 'joined_external')
 		   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external', 'default')`,
-		threadID, principalID, source, creating, contractName, companyID,
+		threadID, principalID, source, creating, rulebookName, companyID,
 	)
 	return err
 }

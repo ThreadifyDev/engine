@@ -1,4 +1,4 @@
-# Pydantic contracts
+# Pydantic rulebooks
 
 Store request, response, tool, WebSocket, and streaming Pydantic models here.
 Import them through the compiler-owned namespace:

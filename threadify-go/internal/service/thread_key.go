@@ -183,11 +183,11 @@ func (s *ThreadKeyService) StartKeyedThread(ctx context.Context, req *domain.Sta
 		return fail(err)
 	}
 	if thread == nil {
-		thread, err = s.validateThread(ctx, id, owner, company, req.ContractName)
+		thread, err = s.validateThread(ctx, id, owner, company, req.RulebookName)
 		if err != nil {
 			return fail(err)
 		}
-	} else if err := checkContractBinding(thread, req.ContractName); err != nil {
+	} else if err := checkRulebookBinding(thread, req.RulebookName); err != nil {
 		return fail(err)
 	}
 	if err := writableThread(thread); err != nil {
@@ -200,9 +200,9 @@ func (s *ThreadKeyService) StartKeyedThread(ctx context.Context, req *domain.Sta
 		ThreadID:        id,
 		ThreadKey:       ref,
 		Label:           thread.Label,
-		ContractID:      thread.ContractID,
-		ContractName:    thread.ContractName,
-		ContractVersion: thread.ContractVersion,
+		RulebookID:      thread.RulebookID,
+		RulebookName:    thread.RulebookName,
+		RulebookVersion: thread.RulebookVersion,
 		Refs:            thread.Refs,
 		Tags:            thread.Tags,
 	}
@@ -291,7 +291,7 @@ func (s *ThreadKeyService) createUnderLock(
 	}
 
 	candidateThreadID := correlatedThreadID(companyID, teamID, isDefault, correlationID)
-	recovered, lookupErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.ContractName)
+	recovered, lookupErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.RulebookName)
 	if lookupErr == nil {
 		winning, bErr := s.bind(ctx, companyID, scopedKey, candidateThreadID)
 		return winning, recovered, bErr
@@ -305,7 +305,7 @@ func (s *ThreadKeyService) createUnderLock(
 		serviceName = req.Refs["serviceName"]
 	}
 	role := req.Role
-	if req.ContractName != "" && role == "" {
+	if req.RulebookName != "" && role == "" {
 		role = strings.TrimSuffix(serviceName, "-service")
 		if role == "" || role == "unknown" {
 			role = "participant"
@@ -327,7 +327,7 @@ func (s *ThreadKeyService) createUnderLock(
 		Action:       ActionStartThread,
 		ThreadID:     candidateThreadID,
 		Label:        StartThreadLabel(req),
-		ContractName: req.ContractName,
+		RulebookName: req.RulebookName,
 		Role:         role,
 		ServiceName:  serviceName,
 		StartedAt:    startedAt,
@@ -335,7 +335,7 @@ func (s *ThreadKeyService) createUnderLock(
 		Tags:         req.Tags,
 	}, ownerID, companyID)
 	if resp == nil || resp.Status != StepStatusSuccess || resp.ThreadID == "" {
-		if recTh, recErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.ContractName); recErr == nil {
+		if recTh, recErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.RulebookName); recErr == nil {
 			if winning, bindErr := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, candidateThreadID); bindErr == nil && winning != "" {
 				if winning != candidateThreadID {
 					recTh, _ = s.threads.LookupThreadForIngestion(ctx, winning, ownerID, companyID)
@@ -369,24 +369,24 @@ func (s *ThreadKeyService) bind(ctx context.Context, companyID, scopedKey, threa
 	return threadID, nil
 }
 
-func (s *ThreadKeyService) validateThread(ctx context.Context, id, owner, company, contract string) (*domain.Thread, error) {
+func (s *ThreadKeyService) validateThread(ctx context.Context, id, owner, company, rulebook string) (*domain.Thread, error) {
 	thread, err := s.threads.LookupThreadForIngestion(ctx, id, owner, company)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkContractBinding(thread, contract); err != nil {
+	if err := checkRulebookBinding(thread, rulebook); err != nil {
 		return nil, err
 	}
 	return thread, nil
 }
 
-func checkContractBinding(thread *domain.Thread, contract string) error {
-	if contract == "" {
+func checkRulebookBinding(thread *domain.Thread, rulebook string) error {
+	if rulebook == "" {
 		return nil
 	}
-	name, version := parseContractIdentifier(contract)
-	if thread.ContractName != name || (version > 0 && (thread.ContractVersion == nil || *thread.ContractVersion != version)) {
-		return errors.New("contract conflicts with the existing thread binding")
+	name, version := parseRulebookIdentifier(rulebook)
+	if thread.RulebookName != name || (version > 0 && (thread.RulebookVersion == nil || *thread.RulebookVersion != version)) {
+		return errors.New("rulebook conflicts with the existing thread binding")
 	}
 	return nil
 }

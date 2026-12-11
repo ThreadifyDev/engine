@@ -61,8 +61,8 @@ declare module "@threadify/profiles" {
   /** Thread columns accessible via `col.thread.*` from step, violation, or substep queries. */
   export interface ThreadColumns {
     readonly id: Expr;
-    readonly contract: Expr;
-    readonly contractVersion: Expr;
+    readonly rulebook: Expr;
+    readonly rulebookVersion: Expr;
     readonly status: Expr;
     readonly owner: Expr;
     readonly createdAt: Expr;
@@ -89,8 +89,8 @@ declare module "@threadify/profiles" {
   /** Column and JSONB path helpers for building metric queries. */
   export interface ColumnHelpers {
     readonly id: Expr;
-    readonly contract: Expr;
-    readonly contractVersion: Expr;
+    readonly rulebook: Expr;
+    readonly rulebookVersion: Expr;
     readonly status: Expr;
     readonly owner: Expr;
     readonly createdAt: Expr;

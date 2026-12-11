@@ -154,8 +154,8 @@ export function TeamsTab() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['teams'] }),
         queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] }),
-        queryClient.invalidateQueries({ queryKey: ['contract'] }),
-        queryClient.invalidateQueries({ queryKey: ['contracts'] }),
+        queryClient.invalidateQueries({ queryKey: ['rulebook'] }),
+        queryClient.invalidateQueries({ queryKey: ['rulebooks'] }),
         queryClient.invalidateQueries({ queryKey: ['rulebook'] }),
         queryClient.invalidateQueries({ queryKey: ['auth-session'] }),
       ]);

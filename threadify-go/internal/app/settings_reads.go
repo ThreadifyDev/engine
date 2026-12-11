@@ -32,6 +32,7 @@ type settingsReads struct {
 	publicURL  string
 	aiDefaults sharedauth.AIGatewayDefaults
 	fused      *service.FusedService
+	nango      *service.NangoService
 }
 
 var _ graphql.SettingsReads = (*settingsReads)(nil)
@@ -322,14 +323,27 @@ func (s *settingsReads) AgentStatus(ctx context.Context) (any, error) {
 	return s.agent.snapshot(), nil
 }
 
-func fusedServiceReadResult(code int, body any) (any, error) {
+func connectorServiceReadResult(code int, body any) (any, error) {
 	if code >= 200 && code < 300 {
 		return body, nil
 	}
 	if fields, ok := body.(map[string]any); ok {
 		return nil, &sharedauth.ReadError{Status: code, Fields: fields}
 	}
-	return nil, sharedauth.NewReadError(code, "fused_read_failed")
+	return nil, sharedauth.NewReadError(code, "connector_read_failed")
+}
+
+func (s *settingsReads) NangoConnector(ctx context.Context, team string) (any, error) {
+	who, err := s.permitted(ctx, "nango_connector.read")
+	if err != nil {
+		return nil, err
+	}
+	if s.nango == nil {
+		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "nango_unavailable")
+	}
+	canManage := s.roles == nil || s.roles.HasPermission(who.roles, "nango_connector.update")
+	code, body := s.nango.GetStatus(ctx, who.companyID, team, canManage, graphql.RequestOriginFrom(ctx))
+	return connectorServiceReadResult(code, body)
 }
 
 func (s *settingsReads) FusedConnector(ctx context.Context, team string) (any, error) {
@@ -342,7 +356,7 @@ func (s *settingsReads) FusedConnector(ctx context.Context, team string) (any, e
 	}
 	canManage := s.roles == nil || s.roles.HasPermission(who.roles, "fused_connector.update")
 	code, body := s.fused.GetConnectionStatus(ctx, who.companyID, team, canManage, graphql.RequestOriginFrom(ctx))
-	return fusedServiceReadResult(code, body)
+	return connectorServiceReadResult(code, body)
 }
 
 func (s *settingsReads) FusedOpenAPI(ctx context.Context, team string) (any, error) {
@@ -354,7 +368,7 @@ func (s *settingsReads) FusedOpenAPI(ctx context.Context, team string) (any, err
 		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "fused_unavailable")
 	}
 	code, body := s.fused.GetOpenAPIAndTypes(ctx, who.companyID, team)
-	return fusedServiceReadResult(code, body)
+	return connectorServiceReadResult(code, body)
 }
 
 func (s *settingsReads) FusedEventMappings(ctx context.Context, team string) (any, error) {
@@ -366,5 +380,5 @@ func (s *settingsReads) FusedEventMappings(ctx context.Context, team string) (an
 		return nil, sharedauth.NewReadError(http.StatusServiceUnavailable, "fused_unavailable")
 	}
 	code, body := s.fused.ListEventMappings(ctx, who.companyID, team)
-	return fusedServiceReadResult(code, body)
+	return connectorServiceReadResult(code, body)
 }

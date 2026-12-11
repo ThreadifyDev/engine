@@ -72,7 +72,7 @@ type FusedEventMapping struct {
 	Name            string            `json:"name"`
 	ServiceSlug     string            `json:"service"`
 	EventName       string            `json:"event"`
-	ContractName    string            `json:"contract"`
+	RulebookName    string            `json:"rulebook"`
 	StepName        string            `json:"step"`
 	ThreadRefKey    string            `json:"threadRefKey,omitempty"`
 	ThreadKeyPath   string            `json:"threadKeyPath,omitempty"`
@@ -134,6 +134,6 @@ type FusedStore interface {
 	ClaimWebhookDelivery(ctx context.Context, delivery *FusedWebhookDelivery) (claimed bool, err error)
 	FinalizeWebhookDelivery(ctx context.Context, companyID, teamID, deliveryID string, matched int, threadIDs []string) error
 	ReleaseWebhookDelivery(ctx context.Context, companyID, teamID, deliveryID string) error
-	FindActiveThreadByRef(ctx context.Context, companyID, teamID, contractName, refKey, refValue string) (string, error)
+	FindActiveThreadByRef(ctx context.Context, companyID, teamID, rulebookName, refKey, refValue string) (string, error)
 	EnsureThreadTeam(ctx context.Context, threadID, teamID string) error
 }

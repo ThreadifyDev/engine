@@ -1,6 +1,6 @@
 {
   "account_id": "8bf9099d-2ff9-4d88-a2eb-acb114679909",
-  "scope": "Registry issuance contract only; Node SDK test separately verifies Engine enforcement",
+  "scope": "Registry issuance rulebook only; Node SDK test separately verifies Engine enforcement",
   "passed": 14,
   "checks": [
     {

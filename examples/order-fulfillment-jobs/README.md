@@ -43,5 +43,5 @@ End-to-end reference service demonstrating how a **Rulebook** (`order_fulfillmen
    ```bash
    threadify rule sync threadify/rulebooks/order_fulfillment.rulebook.ts --publish --yes
    threadify job sync threadify/jobs --publish --yes
-   threadify job graph --contract order_fulfillment
+   threadify job graph --rulebook order_fulfillment
    ```

@@ -65,5 +65,5 @@ func TestThreadServiceBuilder_WithMethods_ReturnSamePointer(t *testing.T) {
 	logger := zap.NewNop()
 	assert.Same(t, b, b.WithLogger(logger))
 
-	assert.Same(t, b, b.WithContractTTL(3600))
+	assert.Same(t, b, b.WithRulebookTTL(3600))
 }

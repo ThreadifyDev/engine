@@ -18,12 +18,12 @@ const { hasPermission, hasAnyPermission, hasAllPermissions, executeFrontendTool 
 );
 
 test('hasPermission matches exact permissions and trailing .* wildcards', () => {
-  const viewerPerms = ['contract.read.*', 'member.view', 'entity_profile_type.read', 'metrics_template.read', 'query.execution.read', 'agent.use', 'thread.read'];
+  const viewerPerms = ['rulebook.read.*', 'member.view', 'entity_profile_type.read', 'metrics_template.read', 'query.execution.read', 'agent.use', 'thread.read'];
   assert.equal(hasPermission(viewerPerms, 'agent.use'), true);
-  assert.equal(hasPermission(viewerPerms, 'contract.read'), true);
-  assert.equal(hasPermission(viewerPerms, 'contract.read.abc-123'), true);
-  assert.equal(hasPermission(viewerPerms, 'contract.read.*'), true);
-  assert.equal(hasPermission(viewerPerms, 'contract.create'), false);
+  assert.equal(hasPermission(viewerPerms, 'rulebook.read'), true);
+  assert.equal(hasPermission(viewerPerms, 'rulebook.read.abc-123'), true);
+  assert.equal(hasPermission(viewerPerms, 'rulebook.read.*'), true);
+  assert.equal(hasPermission(viewerPerms, 'rulebook.create'), false);
   assert.equal(hasPermission(viewerPerms, 'engine_settings.read'), false);
   assert.equal(hasPermission(viewerPerms, 'ai_settings.read'), false);
   assert.equal(hasPermission(viewerPerms, 'apikey.read'), false);
@@ -33,11 +33,11 @@ test('hasPermission matches exact permissions and trailing .* wildcards', () => 
   assert.equal(hasAnyPermission(viewerPerms, ['engine_settings.read', 'member.view']), true);
   assert.equal(hasAnyPermission(viewerPerms, ['engine_settings.read', 'apikey.read']), false);
   assert.equal(hasAllPermissions(viewerPerms, ['agent.use', 'query.execution.read']), true);
-  assert.equal(hasAllPermissions(viewerPerms, ['agent.use', 'contract.create']), false);
+  assert.equal(hasAllPermissions(viewerPerms, ['agent.use', 'rulebook.create']), false);
 });
 
 test('AI client tools enforce caller permissions', async () => {
-  const viewerPerms = ['contract.read.*', 'query.execution.read', 'entity_profile_type.read', 'agent.use'];
+  const viewerPerms = ['rulebook.read.*', 'query.execution.read', 'entity_profile_type.read', 'agent.use'];
   let navigated = '';
   let engineCalled = false;
   let draftWritten = false;
@@ -65,11 +65,11 @@ test('AI client tools enforce caller permissions', async () => {
   navigated = '';
 
   const draftRes = await executeFrontendTool({
-    id: '4', callId: 'c4', name: 'open_contract_draft',
+    id: '4', callId: 'c4', name: 'open_rulebook_draft',
     arguments: { expected_revision: 0, source: 'import { rulebook } from "@threadify/rules"; export default rulebook("x", []);' },
   }, host, signal);
   assert.equal(draftRes.ok, false);
-  assert.match(draftRes.error, /contract\.create/);
+  assert.match(draftRes.error, /rulebook\.create/);
   assert.equal(draftWritten, false);
 
   const navThreadsRes = await executeFrontendTool({ id: '5', callId: 'c5', name: 'navigate_ui', arguments: { page: 'threads' } }, host, signal);

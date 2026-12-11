@@ -85,7 +85,7 @@ const threadHealth = query
     )
   )
   .select({
-    contract: col.contract,
+    rulebook: col.rulebook,
     total: agg.count(),
     unique_owners: agg.countDistinct(col.owner),
     success_pct: expr.mul(agg.rate(col.status.eq("completed")), 100),
@@ -94,7 +94,7 @@ const threadHealth = query
     spread: expr.sub(agg.max(col.durationMs), agg.min(col.durationMs)),
     buffered: expr.add(agg.min(col.durationMs), 50),
   })
-  .groupBy("contract")
+  .groupBy("rulebook")
   .orderBy("total", "desc")
   .limit(20);
 
@@ -123,7 +123,7 @@ const substepFees = query
       col.payload("gateway").contains("stripe"),
       col.payloadBool("captured").eq(true),
       col.step.retries.lt(3),
-      col.thread.contract.neq("sandbox"),
+      col.thread.rulebook.neq("sandbox"),
       col.payloadNumber("feeCents").gt(0),
       col.payloadNumber("feeCents").lte(50000)
     )
@@ -148,7 +148,7 @@ module.exports = profile("customers", {
       query: dailyRefundVolume,
     },
     thread_health: {
-      label: "Thread health by contract",
+      label: "Thread health by rulebook",
       query: threadHealth,
     },
     violation_breakdown: {
@@ -175,7 +175,7 @@ module.exports = profile("customers", {
       { source: "totalDeliveries", title: "Total deliveries" },
       { source: "completedSuccessfully" },
       { metric: "daily_refund_volume", display: "line" },
-      { metric: "thread_health", display: "table", title: "Contracts", id: "contracts_tbl" },
+      { metric: "thread_health", display: "table", title: "Rulebooks", id: "rulebooks_tbl" },
       { metric: "violation_breakdown", display: "bar" },
       { metric: "substep_fees", display: "card" },
       { source: "details", title: "Profile details" },
@@ -323,10 +323,10 @@ module.exports = profile("customers", {
 		t.Fatalf("block 2 = %+v", ov.Blocks[2])
 	}
 	if ov.Blocks[3] != (OverviewBlockSpec{
-		ID:        "contracts_tbl",
+		ID:        "rulebooks_tbl",
 		Source:    "configuredMetric",
 		MetricKey: "thread_health",
-		Title:     "Contracts",
+		Title:     "Rulebooks",
 		Display:   "table",
 	}) {
 		t.Fatalf("block 3 = %+v", ov.Blocks[3])

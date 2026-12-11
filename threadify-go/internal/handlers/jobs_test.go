@@ -305,7 +305,7 @@ func TestJobHandlersAndGraphQLReads(t *testing.T) {
 	store := newStubJobStore()
 	ledger := &stubTestLedger{
 		thread: &domain.Thread{
-			ID: "th-real-1", CompanyID: "co-1", ContractName: "orders",
+			ID: "th-real-1", CompanyID: "co-1", RulebookName: "orders",
 			Status: domain.ThreadStatusActive, Refs: map[string]string{"order_id": "ord_123"},
 		},
 	}

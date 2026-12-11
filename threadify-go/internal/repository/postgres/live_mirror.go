@@ -92,13 +92,13 @@ func cloneThread(src domain.Thread) domain.Thread {
 	} else {
 		cp.Refs = make(map[string]string)
 	}
-	if src.ContractID != nil {
-		v := *src.ContractID
-		cp.ContractID = &v
+	if src.RulebookID != nil {
+		v := *src.RulebookID
+		cp.RulebookID = &v
 	}
-	if src.ContractVersion != nil {
-		v := *src.ContractVersion
-		cp.ContractVersion = &v
+	if src.RulebookVersion != nil {
+		v := *src.RulebookVersion
+		cp.RulebookVersion = &v
 	}
 	if src.CompletedAt != nil {
 		v := *src.CompletedAt
@@ -144,7 +144,7 @@ func (s *ThreadMirrorStore) SeedCreatedWithAccess(thread *domain.Thread, creator
 	e.hasMeta = true
 	e.metaDirty = false
 	e.seenKeysComplete = true
-	if thread.ContractName != "" {
+	if thread.RulebookName != "" {
 		e.steps = []rulebook.Step{}
 		e.lastStepSeq = 0
 		e.hasSteps = true

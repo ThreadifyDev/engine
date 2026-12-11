@@ -25,7 +25,7 @@ type StartThreadCmd struct {
 	ThreadKey    string // Caller identity, scoped to the authenticated company.
 	ThreadID     string
 	Label        string
-	ContractName string
+	RulebookName string
 	Role         string
 	ServiceName  string
 	StartedAt    string
@@ -41,9 +41,9 @@ type StartThreadResponse struct {
 	ThreadID        string
 	ThreadKey       string
 	Label           string
-	ContractID      *string
-	ContractName    string
-	ContractVersion *int
+	RulebookID      *string
+	RulebookName    string
+	RulebookVersion *int
 	Refs            map[string]string
 	Tags            []string
 }
@@ -104,7 +104,7 @@ type ErrorResponse struct {
 
 type ThreadWithRefs struct {
 	ThreadID   string
-	ContractID string
+	RulebookID string
 	Role       string
 	Refs       map[string]string
 	CreatedAt  string

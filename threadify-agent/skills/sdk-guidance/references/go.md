@@ -33,7 +33,7 @@ func run(ctx context.Context, order Order) error {
 		IdempotencyKey: "order:" + order.ID + ":received",
 		Thread: threadify.RecordThreadOptions{
 			Label:    "Order " + order.ID,
-			Contract: "order_processing",
+			Rulebook: "order_processing",
 			Refs:     map[string]string{"order_id": order.ID, "customer_id": order.CustomerID},
 		},
 	})
@@ -80,8 +80,8 @@ func run(ctx context.Context, order Order) error {
   → `conn.Join(ctx, threadify.WithJoinToken(inv.Token))`. Direct
   `conn.Join(ctx, threadify.WithJoinThreadID(id), threadify.WithJoinRole(role))`
   fails with `code: "invite_required"` across teams.
-- Call `thread.Complete(ctx, ...)` on contract-free multi-step threads;
-  contracted threads finish when their terminal step passes.
+- Call `thread.Complete(ctx, ...)` on rulebook-free multi-step threads;
+  rulebook-bound threads finish when their terminal step passes.
 - OpenTelemetry is handled by the standalone `threadify-otel` binary
   (`threadify otel install`), not an in-SDK exporter. Set standard span
   attributes (`threadify.step_name`, `threadify.thread_key`,

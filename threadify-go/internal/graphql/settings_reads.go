@@ -28,6 +28,7 @@ type SettingsReads interface {
 	MetricsTemplates(ctx context.Context) (any, error)
 	AgentStatus(ctx context.Context) (any, error)
 	FusedConnector(ctx context.Context, team string) (any, error)
+	NangoConnector(ctx context.Context, team string) (any, error)
 	FusedOpenAPI(ctx context.Context, team string) (any, error)
 	FusedEventMappings(ctx context.Context, team string) (any, error)
 }

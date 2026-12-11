@@ -77,7 +77,7 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 		{
 			name:   "startThread_success",
 			action: ActionStartThread,
-			msg:    map[string]interface{}{"action": ActionStartThread, "contractName": "Test"},
+			msg:    map[string]interface{}{"action": ActionStartThread, "rulebookName": "Test"},
 			setupMock: func(d *MockedEngineHandlers) {
 				d.PlanSvc.EXPECT().
 					CheckCompany(gomock.Any(), testCompanyID).
@@ -334,9 +334,9 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 		DoAndReturn(func(_ context.Context, cmd *domain.StartThreadCmd, _, _ string) *domain.StartThreadResponse {
 			assert.Equal(t, "thread", cmd.Action)
 			assert.Equal(t, "session-1", cmd.ThreadKey)
-			assert.Empty(t, cmd.ContractName, "resuming must not require the contract")
+			assert.Empty(t, cmd.RulebookName, "resuming must not require the rulebook")
 			assert.Equal(t, "worker-service", cmd.ServiceName)
-			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StatusSuccess, ThreadID: testThreadID, ThreadKey: "session-1", Label: "Original", ContractName: "agent", ContractVersion: &version, Refs: map[string]string{"customerId": "customer"}}
+			return &domain.StartThreadResponse{Action: ActionStartThread, Status: StatusSuccess, ThreadID: testThreadID, ThreadKey: "session-1", Label: "Original", RulebookName: "agent", RulebookVersion: &version, Refs: map[string]string{"customerId": "customer"}}
 		})
 	h := NewWebSocketHandler(d.ThreadSvc, d.StepEventSvc, d.InvitationSvc, d.NotificationConsumer, d.NotificationRouter, d.PlanSvc, &config.WebSocketConfig{}, d.Logger)
 	session := &WSSession{conn: &MockWSConnection{}, ownerID: testUserID, companyID: testCompanyID, ctx: context.Background()}
@@ -347,8 +347,8 @@ func TestWebSocketThreadKeyRequestAndStoredMetadata(t *testing.T) {
 	assert.Equal(t, "thread", response["action"])
 	assert.Equal(t, "request-1", response["requestId"])
 	assert.Equal(t, "session-1", response["threadKey"])
-	assert.Equal(t, "agent", response["contractName"])
-	assert.EqualValues(t, 3, response["contractVersion"])
+	assert.Equal(t, "agent", response["rulebookName"])
+	assert.EqualValues(t, 3, response["rulebookVersion"])
 	assert.Equal(t, "Original", response["label"])
 	assert.Equal(t, []string{testThreadID}, session.threadIDs)
 }
@@ -395,7 +395,7 @@ func TestWebSocketHandler_PropagatesTeamContext(t *testing.T) {
 		ctx:           context.Background(),
 	}
 
-	startMsg := map[string]interface{}{"action": ActionStartThread, "contractName": "Test"}
+	startMsg := map[string]interface{}{"action": ActionStartThread, "rulebookName": "Test"}
 	startBytes, _ := json.Marshal(startMsg)
 	h.handleMessage(ActionStartThread, startMsg, startBytes, session)
 

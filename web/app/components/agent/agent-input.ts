@@ -1,14 +1,14 @@
 import type { AgentContext } from './agent-preview';
-import type { ContractDraft } from './client-tools';
+import type { RulebookDraft } from './client-tools';
 
-export function pageContextForAgent(context: AgentContext, enabled: boolean, contractDraft: ContractDraft) {
+export function pageContextForAgent(context: AgentContext, enabled: boolean, rulebookDraft: RulebookDraft) {
   if (!enabled) return { pageContextEnabled: false, pageContentAvailable: false };
   const pathname = context.path.split('?')[0];
   return {
     ...context,
     pageContextEnabled: true,
     pageContentAvailable: false,
-    contractDraft: pathname === '/u/rulebooks' || pathname === '/u/contracts' ? contractDraft : undefined,
+    rulebookDraft: pathname === '/u/rulebooks' ? rulebookDraft : undefined,
   };
 }
 
@@ -17,11 +17,11 @@ type PublicEngineSettings = { public_url: string; config_public_url: string; sou
 export async function connectedPageContext(
   context: AgentContext,
   enabled: boolean,
-  contractDraft: ContractDraft,
+  rulebookDraft: RulebookDraft,
   readEngineSettings: (() => Promise<PublicEngineSettings>) | undefined,
   isCurrent: () => boolean,
 ) {
-  const base = pageContextForAgent(context, enabled, contractDraft);
+  const base = pageContextForAgent(context, enabled, rulebookDraft);
   if (!enabled || !readEngineSettings || context.path.split('?')[0] !== '/u/settings' || context.resource?.tab !== 'engine') return base;
   let settings: PublicEngineSettings;
   try {

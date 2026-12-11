@@ -86,7 +86,7 @@ func TestNotificationRouter_Integration(t *testing.T) {
 	})
 
 	t.Run("HandleSubscribe", func(t *testing.T) {
-		err := router.HandleSubscribe(sessionID, "test_step", "test_contract", []string{"rule.violated.timeout"})
+		err := router.HandleSubscribe(sessionID, "test_step", "test_rulebook", []string{"rule.violated.timeout"})
 		assert.NoError(t, err)
 
 		// Allow the consumer update to propagate.
@@ -95,14 +95,14 @@ func TestNotificationRouter_Integration(t *testing.T) {
 
 	t.Run("RouteNotification", func(t *testing.T) {
 		stepName := "test_step"
-		contractName := "test_contract"
+		rulebookName := "test_rulebook"
 		threadID := uuid.NewString()
 
 		notification := domain.ValidationNotification{
 			ThreadID:         threadID,
 			OwnerID:          ownerID,
 			StepName:         stepName,
-			ContractName:     contractName,
+			RulebookName:     rulebookName,
 			Source:           domain.NotificationSourceRule,
 			NotificationType: "rule.violated.timeout",
 			Status:           "violated",
@@ -115,7 +115,7 @@ func TestNotificationRouter_Integration(t *testing.T) {
 		data, err := json.Marshal(notification)
 		require.NoError(t, err)
 
-		msgSubject := fmt.Sprintf("notifications.user.%s.rule.violated.timeout.%s.%s", ownerID, contractName, stepName)
+		msgSubject := fmt.Sprintf("notifications.user.%s.rule.violated.timeout.%s.%s", ownerID, rulebookName, stepName)
 		_, err = js.Publish(ctx, msgSubject, data)
 		require.NoError(t, err)
 
@@ -140,7 +140,7 @@ func TestNotificationRouter_Integration(t *testing.T) {
 		n := envelope.Notification
 		assert.Equal(t, threadID, n.ThreadID)
 		assert.Equal(t, stepName, n.StepName)
-		assert.Equal(t, contractName, n.ContractName)
+		assert.Equal(t, rulebookName, n.RulebookName)
 		assert.Equal(t, "violated", n.Status)
 		assert.Equal(t, domain.NotificationType("rule.violated.timeout"), n.NotificationType)
 

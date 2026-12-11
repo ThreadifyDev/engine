@@ -11,25 +11,25 @@ var ErrThreadTerminal = errors.New("thread already terminal")
 
 //go:generate mockgen -package=enginemocks -destination=../service/mocks/engine/repository_mocks.go -source=repository.go
 
-type ContractRepository interface {
-	CreateContractWithVersion(ctx context.Context, contract *Contract, version *ContractVersion) error
-	UpdateAndCreateVersion(ctx context.Context, params UpdateContractParams, v *ContractVersion, replacePrevLive bool) (*Contract, error)
+type RulebookRepository interface {
+	CreateRulebookWithVersion(ctx context.Context, rulebook *StoredRulebook, version *StoredRulebookVersion) error
+	UpdateAndCreateVersion(ctx context.Context, params UpdateRulebookParams, v *StoredRulebookVersion, replacePrevLive bool) (*StoredRulebook, error)
 
-	// GetByID is the canonical single-contract lookup by primary key.
-	GetByID(ctx context.Context, contractID string) (*Contract, error)
-	GetByIDAndCompany(ctx context.Context, contractID, companyID string) (*Contract, error)
-	GetByNameAndCompany(ctx context.Context, name, companyID string) (*Contract, error)
+	// GetByID is the canonical single-rulebook lookup by primary key.
+	GetByID(ctx context.Context, rulebookID string) (*StoredRulebook, error)
+	GetByIDAndCompany(ctx context.Context, rulebookID, companyID string) (*StoredRulebook, error)
+	GetByNameAndCompany(ctx context.Context, name, companyID string) (*StoredRulebook, error)
 
-	GetContractAndVersionByID(ctx context.Context, contractID string, version int) (*Contract, *ContractVersion, error)
-	GetContractAndVersionByName(ctx context.Context, name, companyID string, version int) (*Contract, *ContractVersion, error)
-	GetContractsAndVersionsBatch(ctx context.Context, companyID string, names []string, versions []int) (map[string]ContractWithSelectedVersion, map[string]*Contract, error)
-	ListForFlowGraph(ctx context.Context, companyID, contractFilter string, includeDrafts bool, limit int) ([]ContractWithSelectedVersion, error)
+	GetRulebookAndVersionByID(ctx context.Context, rulebookID string, version int) (*StoredRulebook, *StoredRulebookVersion, error)
+	GetRulebookAndVersionByName(ctx context.Context, name, companyID string, version int) (*StoredRulebook, *StoredRulebookVersion, error)
+	GetRulebooksAndVersionsBatch(ctx context.Context, companyID string, names []string, versions []int) (map[string]RulebookWithSelectedVersion, map[string]*StoredRulebook, error)
+	ListForFlowGraph(ctx context.Context, companyID, rulebookFilter string, includeDrafts bool, limit int) ([]RulebookWithSelectedVersion, error)
 
-	GetAllByCompany(ctx context.Context, companyID string, opts ContractListOptions) (ContractListResult, error)
-	GetVersionsPage(ctx context.Context, contractID string, limit, offset int) ([]*ContractVersion, int, error)
+	GetAllByCompany(ctx context.Context, companyID string, opts RulebookListOptions) (RulebookListResult, error)
+	GetVersionsPage(ctx context.Context, rulebookID string, limit, offset int) ([]*StoredRulebookVersion, int, error)
 
-	SoftDeleteScoped(ctx context.Context, contractID, companyID string) (int, error)
-	SoftDeleteVersionScoped(ctx context.Context, contractID string, version int, companyID string) (int, string, error)
+	SoftDeleteScoped(ctx context.Context, rulebookID, companyID string) (int, error)
+	SoftDeleteVersionScoped(ctx context.Context, rulebookID string, version int, companyID string) (int, string, error)
 }
 
 type AuthRepository interface {

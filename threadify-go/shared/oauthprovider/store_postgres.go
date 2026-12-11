@@ -71,6 +71,21 @@ CREATE TABLE IF NOT EXISTS threadify_oauth_tokens (
 );
 CREATE INDEX IF NOT EXISTS threadify_oauth_tokens_expiry ON threadify_oauth_tokens(refresh_expires_at);
 CREATE INDEX IF NOT EXISTS threadify_oauth_tokens_family ON threadify_oauth_tokens(family_id);
+
+-- Persist the rulebook scope rename before serving OAuth requests. Runtime
+-- policy accepts only the current scope; existing grants retain their ceiling.
+UPDATE threadify_oauth_clients
+ SET allowed_scopes = array_replace(allowed_scopes, 'contract.read.*', 'rulebook.read.*')
+ WHERE 'contract.read.*' = ANY(allowed_scopes);
+UPDATE threadify_oauth_consents
+ SET granted_scope = array_replace(granted_scope, 'contract.read.*', 'rulebook.read.*')
+ WHERE 'contract.read.*' = ANY(granted_scope);
+UPDATE threadify_oauth_codes
+ SET scope = array_replace(scope, 'contract.read.*', 'rulebook.read.*')
+ WHERE 'contract.read.*' = ANY(scope);
+UPDATE threadify_oauth_tokens
+ SET scope = array_replace(scope, 'contract.read.*', 'rulebook.read.*')
+ WHERE 'contract.read.*' = ANY(scope);
 `)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Threadify OAuth schema: %w", err)

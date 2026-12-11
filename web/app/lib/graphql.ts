@@ -1,9 +1,9 @@
 import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
-import type { RulebookResults } from '../components/contracts/results';
-import type { RulebookDeprecation, RulebookImport, RulebookImporter, RulebookReach, RulebookSharing, RulebookVersion, RulebookVersionsInfo } from '../components/contracts/rulebook';
-import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/contracts/generate';
+import type { RulebookResults } from '../components/rulebooks/results';
+import type { RulebookDeprecation, RulebookImport, RulebookImporter, RulebookReach, RulebookSharing, RulebookVersion, RulebookVersionsInfo } from '../components/rulebooks/rulebook';
+import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/rulebooks/generate';
 
 const GRAPHQL_ENDPOINT = '/graphql';
 
@@ -75,7 +75,7 @@ export type RulebookSummary = {
 /** Which rulebook: by id (the dashboard's links) or by name (imports, the CLI). */
 export type RulebookRef = { id?: string; name?: string };
 
-type GraphRulebookVersion = Omit<RulebookVersion, 'contractName' | 'content' | 'graph'> & {
+type GraphRulebookVersion = Omit<RulebookVersion, 'rulebookName' | 'content' | 'graph'> & {
   name?: string;
   compiled?: string;
   rules?: NonNullable<RulebookVersion['graph']>['rules'];
@@ -84,7 +84,7 @@ type GraphRulebookVersion = Omit<RulebookVersion, 'contractName' | 'content' | '
 /** The views read a version's compiled code as `content` and its rules from `graph`. */
 export function toRulebookVersion(v: GraphRulebookVersion): RulebookVersion {
   const { name, compiled, rules, ...rest } = v;
-  return { ...rest, contractName: name, content: compiled, graph: { format: v.sourceFormat, rules: rules ?? [] } };
+  return { ...rest, rulebookName: name, content: compiled, graph: { format: v.sourceFormat, rules: rules ?? [] } };
 }
 
 /** GraphQL sends a missing optional field as null; the views treat it as absent. */
@@ -259,7 +259,7 @@ export interface NotificationSummary {
 export interface ActorInfo {
   id: string;
   name: string;
-  type: string; // "user" or "service_account"
+  type: string; // "user", "service_account", or "connector"
   companyName?: string;
 }
 
@@ -339,6 +339,33 @@ export interface ComparisonTimer {
   message?: string;
 }
 
+export interface AttachedRuleCheck {
+  name: string;
+  rulebook: string;
+  rulebookVersion?: number;
+  severity: string;
+  description?: string;
+  trigger: string;
+  status: 'passed' | 'violated' | 'denied' | 'timer_pending' | 'timer_cancelled' | 'unreached' | string;
+  message?: string;
+  stepReferences?: string[];
+  timerDeadlineAt?: string;
+  timerWait?: string;
+  violationCount?: number;
+  denialCount?: number;
+  violations?: Array<{
+    rule?: string;
+    rulebook?: string;
+    severity?: string;
+    message: string;
+    stepName?: string;
+    notificationId?: string;
+    timestamp?: string;
+    evidence?: any;
+  }>;
+  denials?: StepDenial[];
+}
+
 export interface ComparisonFlowNode {
   id: string;
   kind: 'event' | 'step' | 'rule' | 'job';
@@ -354,7 +381,16 @@ export interface ComparisonFlowEdge {
   id: string;
   from: string;
   to: string;
-  kind: 'actual_sequence' | 'evaluates_rule' | 'expects_next' | 'triggers_job' | 'records_step' | 'denied_attempt' | 'emits_event';
+  kind:
+    | 'actual_sequence'
+    | 'references_step'
+    | 'expected_start'
+    | 'expects_next'
+    | 'triggers_job'
+    | 'records_step'
+    | 'evaluates_rule'
+    | 'denied_attempt'
+    | 'emits_event';
   label?: string;
   status: string;
   animated: boolean;
@@ -363,8 +399,8 @@ export interface ComparisonFlowEdge {
 export interface ThreadComparisonFlow {
   threadId: string;
   threadStatus: string;
-  contractName?: string;
-  contractVersion?: number;
+  rulebookName?: string;
+  rulebookVersion?: number;
   hasRulebook: boolean;
   rulebooks: ComparisonRulebookInfo[];
   nodes: ComparisonFlowNode[];
@@ -379,9 +415,9 @@ export interface ThreadComparisonFlow {
 export interface Thread {
   id: string;
   label?: string;
-  contractId?: string;
-  contractVersion?: number;
-  contractName?: string;
+  rulebookId?: string;
+  rulebookVersion?: number;
+  rulebookName?: string;
   ownerId: string;
   companyId: string;
   status: string;
@@ -479,9 +515,9 @@ class GraphQLClient {
         thread(id: $id) {
           id
           label
-          contractId
-          contractVersion
-          contractName
+          rulebookId
+          rulebookVersion
+          rulebookName
           ownerId
           companyId
           status
@@ -804,11 +840,11 @@ class GraphQLClient {
     `;
     const data = await this.request<{ rulebookVersions: { rulebook: RulebookSummary; versions: GraphRulebookVersion[]; reach: RulebookReach } }>(query, ref);
     const res = withoutNulls(data.rulebookVersions);
-    return { contract: res.rulebook, versions: res.versions.map(toRulebookVersion), reach: res.reach };
+    return { rulebook: res.rulebook, versions: res.versions.map(toRulebookVersion), reach: res.reach };
   }
 
   /** One version of a rulebook, by id or name: `version`, or `status: 'live'`, otherwise the latest. */
-  async getRulebookVersion(ref: RulebookRef & { version?: number; status?: 'live' }): Promise<{ contract: RulebookSummary; version: RulebookVersion; reach: RulebookReach }> {
+  async getRulebookVersion(ref: RulebookRef & { version?: number; status?: 'live' }): Promise<{ rulebook: RulebookSummary; version: RulebookVersion; reach: RulebookReach }> {
     const query = `
       query Rulebook($id: ID, $name: String, $version: Int, $status: String) {
         rulebook(id: $id, name: $name, version: $version, status: $status) {
@@ -820,7 +856,7 @@ class GraphQLClient {
     `;
     const data = await this.request<{ rulebook: { rulebook: RulebookSummary; version: GraphRulebookVersion; reach: RulebookReach } }>(query, ref);
     const res = withoutNulls(data.rulebook);
-    return { contract: res.rulebook, version: toRulebookVersion(res.version), reach: res.reach };
+    return { rulebook: res.rulebook, version: toRulebookVersion(res.version), reach: res.reach };
   }
 
   /** Active importers that would lose access under a proposed sharing change (read-only). */
@@ -922,8 +958,8 @@ class GraphQLClient {
 
   async getThreads(options?: {
     actor?: string;
-    contractName?: string;
-    contractVersion?: number;
+    rulebookName?: string;
+    rulebookVersion?: number;
     status?: string;
     tags?: string[];
     refs?: Record<string, string>;
@@ -940,8 +976,8 @@ class GraphQLClient {
     const query = `
       query GetThreads(
         $actor: String
-        $contractName: String
-        $contractVersion: Int
+        $rulebookName: String
+        $rulebookVersion: Int
         $status: String
         $tags: [String!]
         $refs: Map
@@ -957,8 +993,8 @@ class GraphQLClient {
       ) {
         threads(
           actor: $actor
-          contractName: $contractName
-          contractVersion: $contractVersion
+          rulebookName: $rulebookName
+          rulebookVersion: $rulebookVersion
           status: $status
           tags: $tags
           refs: $refs
@@ -975,8 +1011,8 @@ class GraphQLClient {
           threads {
             id
             label
-            contractName
-            contractVersion
+            rulebookName
+            rulebookVersion
             status
             lastHash
             hashChainVerified
@@ -1024,8 +1060,8 @@ class GraphQLClient {
           threads {
             id
             label
-            contractName
-            contractVersion
+            rulebookName
+            rulebookVersion
             status
             lastHash
             hashChainVerified
@@ -1211,8 +1247,8 @@ class GraphQLClient {
         threadComparisonFlow(threadId: $threadId) {
           threadId
           threadStatus
-          contractName
-          contractVersion
+          rulebookName
+          rulebookVersion
           hasRulebook
           rulebooks { name version isRoot maxDuration stepScope ruleCount }
           nodes { id kind label subtitle status expected actual metadata }

@@ -99,8 +99,8 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
   timers, and what must succeed before acting. Every step is checked against
   them, the same way every time.
 - **Stop the foul.** Before an action you can't undo, your code asks Threadify
-  and only continues if the contract allows it. Agents can ask what they're
-  allowed to do next, and human approvals are part of the contract.
+  and only continues if the rulebook allows it. Agents can ask what they're
+  allowed to do next, and human approvals are part of the rulebook.
 - **Blow the whistle—and act.** Subscribe to broken rules, outcomes and finished
   threads, or trigger durable hosted TypeScript jobs (`@threadify/jobs`)
   directly from rulebooks to run checkpointed HTTP or Fused (`ctx.fused`) actions.
@@ -120,7 +120,7 @@ tells you when something breaks.
 | --- | --- |
 | Record your first thread | [Quick start](https://docs.threadify.dev/quickstart) |
 | Send existing traces | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) |
-| Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-contracts) |
+| Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-rulebooks) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
 | Run hosted jobs | [Hosted jobs](https://docs.threadify.dev/core-concepts/hosted-jobs) |

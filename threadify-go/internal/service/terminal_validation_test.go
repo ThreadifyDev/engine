@@ -21,6 +21,6 @@ func TestQueuedValidationCannotArchiveStateAfterThreadCloses(t *testing.T) {
 	// No archive or cache calls are permitted after the atomic terminal rejection.
 	svc := &NotificationService{stepStateRepo: states, activityRepo: enginemocks.NewMockActivityRepository(ctrl), cacheManager: enginemocks.NewMockCacheManager(ctrl), logger: zap.NewNop()}
 	req := &domain.RecordEventCmd{ThreadID: "thread", StepName: "charge", Status: "success", IdempotencyKey: "turn"}
-	accepted := svc.processValidationNotifications(context.Background(), "thread", "step", "charge", "owner", "turn", nil, &domain.ContractGraph{}, &domain.Thread{}, "success", req)
+	accepted := svc.processValidationNotifications(context.Background(), "thread", "step", "charge", "owner", "turn", nil, &domain.RulebookGraph{}, &domain.Thread{}, "success", req)
 	require.False(t, accepted, "rejected validation must not schedule transition timeouts")
 }

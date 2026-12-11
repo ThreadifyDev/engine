@@ -77,7 +77,7 @@
 
     return Object.freeze({
       id: data.id || "",
-      contract: data.contract || "",
+      rulebook: data.rulebook || "",
       status: data.status || "",
       startedAt: data.startedAt || "",
       parentId: parentId,
@@ -186,6 +186,16 @@
           out.kind = String(res.kind);
         }
         return Object.freeze(out);
+      },
+      nango: async function (action, actionInput, options) {
+        if (!currentStep) throw new Error("ctx.nango() must only be called inside ctx.step(...)");
+        if (typeof action !== "string" || !action.trim()) throw new TypeError("ctx.nango() requires an action name");
+        var res = parse(globalThis.__threadifyWfNango(stringify({
+          seq: currentStep.seq, stepName: currentStep.name, action: action.trim(),
+          input: actionInput === undefined ? {} : actionInput, options: options || {}
+        })));
+        if (res.error) throw new Error(res.error);
+        return Object.freeze({ ok: Boolean(res.ok), status: Number(res.status || 0), data: deepFreeze(res.data) });
       },
       step: async function (name, fn, options) {
         if (typeof name !== "string" || !name.trim()) {

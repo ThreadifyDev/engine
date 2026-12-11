@@ -259,7 +259,7 @@ func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live 
 	ctx := context.Background()
 	out := cohort{resp: GeneratePathsResponse{ThreadsMatched: len(items), Thresholds: th, LiveVersion: liveVersion}}
 	var runs []*threadRun
-	contracts := map[string]bool{}
+	rulebooks := map[string]bool{}
 	for _, item := range items {
 		if item.Thread == nil {
 			continue
@@ -278,12 +278,12 @@ func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live 
 			}
 		}
 		runs = append(runs, run)
-		if item.Thread.ContractName != "" {
-			contracts[item.Thread.ContractName] = true
+		if item.Thread.RulebookName != "" {
+			rulebooks[item.Thread.RulebookName] = true
 		}
 	}
 	out.resp.ThreadsFinished = len(runs)
-	for name := range contracts {
+	for name := range rulebooks {
 		out.resp.Rulebooks = append(out.resp.Rulebooks, name)
 	}
 	sort.Strings(out.resp.Rulebooks)
@@ -505,8 +505,8 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 		return cohort{}, 503, map[string]string{"message": "Thread history is not available on this engine"}
 	}
 	scope := postgres.TeamScopeFromContext(ctx)
-	if sel.Contract != "" && !scope.All && s.store != nil {
-		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Contract, companyID); cErr == nil && c != nil && !scope.AllowsRulebookRead(c) {
+	if sel.Rulebook != "" && !scope.All && s.store != nil {
+		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Rulebook, companyID); cErr == nil && c != nil && !scope.AllowsRulebookRead(c) {
 			return cohort{}, 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 		}
 	}
@@ -521,8 +521,8 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 	// Paths that break the live rulebook count against them, when there is one.
 	var live *rulebook.Bundle
 	var liveVersion *int
-	if sel.Contract != "" && s.codeRulebooks != nil {
-		if v, b, err := s.codeRulebooks.ResolveBundle(ctx, sel.Contract, 0, companyID, nil); err == nil {
+	if sel.Rulebook != "" && s.codeRulebooks != nil {
+		if v, b, err := s.codeRulebooks.ResolveBundle(ctx, sel.Rulebook, 0, companyID, nil); err == nil {
 			live, liveVersion = b, &v
 		}
 	}
@@ -608,7 +608,7 @@ func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string
 		s.logger.Error("generated rulebook doesn't compile", zap.String("name", name), zap.Error(err))
 		return 500, map[string]string{"message": "The generated rulebook didn't compile; please report this"}
 	}
-	var existing *domain.Contract
+	var existing *domain.StoredRulebook
 	if ex, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil && ex != nil {
 		d.Exists = true
 		existing = ex

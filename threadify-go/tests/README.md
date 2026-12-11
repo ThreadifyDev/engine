@@ -30,19 +30,19 @@ test records for inspection, revokes the temporary key, and writes
 
 The tests in `e2e/` check:
 
-- Combined-process health, authenticated contract creation/read, invalid and duplicate contracts.
-- Contract-backed thread execution through entry and terminal steps, with PostgreSQL and GraphQL assertions.
+- Combined-process health, authenticated rulebook creation/read, invalid and duplicate rulebooks.
+- Rulebook-backed thread execution through entry and terminal steps, with PostgreSQL and GraphQL assertions.
 - Automatic entity profile creation from thread references and reuse of the same profile.
 - OTLP protobuf ingestion, trace-to-thread and span-to-step conversion, producer timestamps,
   references, context, error status, span events, replay deduplication, and partial rejection of invalid spans.
 
 Identity, test credits, and entity **type configuration** are seeded as fixtures.
-Contracts, threads, events, and entity **profiles** are produced through the engine.
+Rulebooks, threads, events, and entity **profiles** are produced through the engine.
 Creating profile types through the external web API is covered separately by the
 API integration suite; the binary does not host that API.
 
-WebSocket event receipts precede asynchronous contract validation. The E2E waits
-for validated step persistence before advancing a dependent contract step.
+WebSocket event receipts precede asynchronous rulebook validation. The E2E waits
+for validated step persistence before advancing a dependent rulebook step.
 
 The `engine/` integration suite below exercises the in-process application with
 test services. It complements the compiled-binary E2E suite.
@@ -98,12 +98,12 @@ internal/
 │   ├── auth_test.go          # Tests for auth service
 │   ├── thread.go
 │   ├── thread_test.go        # Tests for thread service
-│   └── contract.go
+│   └── rulebook.go
 ├── queue/
 │   ├── client_queue.go
 │   └── client_queue_test.go  # Tests for client queue
 └── handlers/
-    ├── contracts.go
+    ├── rulebooks.go
     └── websocket.go
 ```
 
@@ -239,7 +239,7 @@ go test -race ./...
 
 ## Future Test Additions
 
-- [ ] Contract service integration tests
+- [ ] Rulebook service integration tests
 - [ ] WebSocket handler tests
 - [ ] Middleware tests (rate limiting, auth)
 - [ ] Database layer tests

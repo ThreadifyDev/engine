@@ -1,51 +1,51 @@
 {
   "app_level": [
     {
-      "name": "contract.*",
-      "description": "All contract operations",
+      "name": "rulebook.*",
+      "description": "All rulebook operations",
       "is_wildcard": true
     },
     {
-      "name": "contract.create",
-      "description": "Create contracts",
+      "name": "rulebook.create",
+      "description": "Create rulebooks",
       "is_wildcard": false
     },
     {
-      "name": "contract.read.*",
-      "description": "Read any contract",
+      "name": "rulebook.read.*",
+      "description": "Read any rulebook",
       "is_wildcard": true
     },
     {
-      "name": "contract.read.<contract_id>",
-      "description": "Read specific contract by ID (dynamic)",
+      "name": "rulebook.read.<rulebook_id>",
+      "description": "Read specific rulebook by ID (dynamic)",
       "is_wildcard": false,
       "is_dynamic": true
     },
     {
-      "name": "contract.update.*",
-      "description": "Update any contract",
+      "name": "rulebook.update.*",
+      "description": "Update any rulebook",
       "is_wildcard": true
     },
     {
-      "name": "contract.update.<contract_id>",
-      "description": "Update specific contract by ID (dynamic)",
+      "name": "rulebook.update.<rulebook_id>",
+      "description": "Update specific rulebook by ID (dynamic)",
       "is_wildcard": false,
       "is_dynamic": true
     },
     {
-      "name": "contract.delete.*",
-      "description": "Delete any contract",
+      "name": "rulebook.delete.*",
+      "description": "Delete any rulebook",
       "is_wildcard": true
     },
     {
-      "name": "contract.delete.<contract_id>",
-      "description": "Delete specific contract by ID (dynamic)",
+      "name": "rulebook.delete.<rulebook_id>",
+      "description": "Delete specific rulebook by ID (dynamic)",
       "is_wildcard": false,
       "is_dynamic": true
     },
     {
       "name": "query.execution.*",
-      "description": "Execute GraphQL queries for all contract types",
+      "description": "Execute GraphQL queries for all rulebook types",
       "is_wildcard": true
     },
     {
@@ -54,8 +54,8 @@
       "is_wildcard": false
     },
     {
-      "name": "query.execution.<contract_id>",
-      "description": "Execute GraphQL queries for specific contract (dynamic)",
+      "name": "query.execution.<rulebook_id>",
+      "description": "Execute GraphQL queries for specific rulebook (dynamic)",
       "is_wildcard": false,
       "is_dynamic": true
     },
@@ -172,6 +172,16 @@
     {
       "name": "ai_settings.update",
       "description": "Update and test AI provider configuration",
+      "is_wildcard": false
+    },
+    {
+      "name": "nango_connector.read",
+      "description": "View and test Nango connector configuration",
+      "is_wildcard": false
+    },
+    {
+      "name": "nango_connector.update",
+      "description": "Configure Nango credentials and inbound webhooks",
       "is_wildcard": false
     },
     {
@@ -295,27 +305,27 @@
     },
     {
       "name": "notification.rule.*",
-      "description": "All contract validation notifications",
+      "description": "All rulebook validation notifications",
       "is_wildcard": true
     },
     {
       "name": "notification.rule.violated.*",
-      "description": "All contract violations (business rules, timeout, retries)",
+      "description": "All rulebook violations (business rules, timeout, retries)",
       "is_wildcard": true
     },
     {
       "name": "notification.rule.violated.critical",
-      "description": "Critical contract violations only",
+      "description": "Critical rulebook violations only",
       "is_wildcard": false
     },
     {
       "name": "notification.rule.violated.own",
-      "description": "Own contract violations",
+      "description": "Own rulebook violations",
       "is_wildcard": false
     },
     {
       "name": "notification.rule.violated.timeout.*",
-      "description": "Step duration exceeded (contract rule)",
+      "description": "Step duration exceeded (rulebook rule)",
       "is_wildcard": true
     },
     {
@@ -325,7 +335,7 @@
     },
     {
       "name": "notification.rule.violated.retry_limit.*",
-      "description": "Max retries exceeded (contract rule)",
+      "description": "Max retries exceeded (rulebook rule)",
       "is_wildcard": true
     },
     {
@@ -335,12 +345,12 @@
     },
     {
       "name": "notification.rule.passed.*",
-      "description": "Contract validations passed",
+      "description": "Rulebook validations passed",
       "is_wildcard": true
     },
     {
       "name": "notification.rule.passed.own",
-      "description": "Own contract validations passed",
+      "description": "Own rulebook validations passed",
       "is_wildcard": false
     },
     {

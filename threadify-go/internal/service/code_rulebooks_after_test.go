@@ -80,13 +80,13 @@ func (r *stubThreadRepoForAfter) put(t *domain.Thread) {
 	r.threads[t.ID] = &cp
 }
 
-type stubContractsForAfter struct {
-	contracts map[string]*domain.Contract
-	versions  map[string]*domain.ContractVersion
+type stubRulebooksForAfter struct {
+	rulebooks map[string]*domain.StoredRulebook
+	versions  map[string]*domain.StoredRulebookVersion
 }
 
-func (m *stubContractsForAfter) GetContractAndVersionByName(_ context.Context, name, _ string, version int) (*domain.Contract, *domain.ContractVersion, error) {
-	c := m.contracts[name]
+func (m *stubRulebooksForAfter) GetRulebookAndVersionByName(_ context.Context, name, _ string, version int) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	c := m.rulebooks[name]
 	if c == nil {
 		return nil, nil, nil
 	}
@@ -144,11 +144,11 @@ func (p *stubPublisherForAfter) snapshot() []domain.ValidationNotification {
 
 func TestCodeRulebookAfterLiveScheduleFireAndCancel(t *testing.T) {
 	ctx := context.Background()
-	contracts := &stubContractsForAfter{
-		contracts: map[string]*domain.Contract{
+	rulebooks := &stubRulebooksForAfter{
+		rulebooks: map[string]*domain.StoredRulebook{
 			"order_sla": {ID: "c-sla", Name: "order_sla", CompanyID: "co-1", LatestVersion: 1},
 		},
-		versions: map[string]*domain.ContractVersion{
+		versions: map[string]*domain.StoredRulebookVersion{
 			"c-sla:1": {
 				ID:      "v-1",
 				Version: 1,
@@ -158,7 +158,7 @@ func TestCodeRulebookAfterLiveScheduleFireAndCancel(t *testing.T) {
 		},
 	}
 	steps := &stubStepLogForAfter{}
-	codeSvc := NewCodeRulebookService(contracts, steps, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, steps, zap.NewNop())
 
 	baseTime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	ver := 1
@@ -166,8 +166,8 @@ func TestCodeRulebookAfterLiveScheduleFireAndCancel(t *testing.T) {
 		ID:              "th-sla-1",
 		CompanyID:       "co-1",
 		OwnerID:         "owner-1",
-		ContractName:    "order_sla",
-		ContractVersion: &ver,
+		RulebookName:    "order_sla",
+		RulebookVersion: &ver,
 		Status:          domain.ThreadStatusActive,
 		StartedAt:       baseTime,
 	}
@@ -291,16 +291,16 @@ module.exports = rulebook("fast_sla", [
   }),
 ]);
 `
-	contracts := &stubContractsForAfter{
-		contracts: map[string]*domain.Contract{
+	rulebooks := &stubRulebooksForAfter{
+		rulebooks: map[string]*domain.StoredRulebook{
 			"fast_sla": {ID: "c-fast", Name: "fast_sla", CompanyID: "co-1", LatestVersion: 1},
 		},
-		versions: map[string]*domain.ContractVersion{
+		versions: map[string]*domain.StoredRulebookVersion{
 			"c-fast:1": {ID: "v-1", Version: 1, Content: fastRulebook, Graph: []byte(`{"format":"code"}`)},
 		},
 	}
 	steps := &stubStepLogForAfter{}
-	codeSvc := NewCodeRulebookService(contracts, steps, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, steps, zap.NewNop())
 	pub := &stubPublisherForAfter{}
 	threadRepo := &stubThreadRepoForAfter{threads: map[string]*domain.Thread{}}
 
@@ -330,7 +330,7 @@ module.exports = rulebook("fast_sla", [
 	// Thread 1: never acks -> thread-start timer fires over real NATS -> violation.
 	thMissingAck := &domain.Thread{
 		ID: "e2e-missing-ack", CompanyID: "co-1", OwnerID: "owner-1",
-		ContractName: "fast_sla", ContractVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
+		RulebookName: "fast_sla", RulebookVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
 	}
 	threadRepo.put(thMissingAck)
 	notifSvc.ScheduleThreadStartAfterRules(ctx, thMissingAck)
@@ -338,7 +338,7 @@ module.exports = rulebook("fast_sla", [
 	// Thread 2: pays, never ships -> step-to-step timer fires over real NATS -> critical violation.
 	thMissingShip := &domain.Thread{
 		ID: "e2e-missing-ship", CompanyID: "co-1", OwnerID: "owner-1",
-		ContractName: "fast_sla", ContractVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
+		RulebookName: "fast_sla", RulebookVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
 	}
 	threadRepo.put(thMissingShip)
 	payStep := rulebook.Step{Name: "pay", Status: StepStatusSuccess, At: now.Format(time.RFC3339Nano)}
@@ -348,7 +348,7 @@ module.exports = rulebook("fast_sla", [
 	// Thread 3: pays and ships immediately -> timer fires over real NATS -> passes (no violation).
 	thOnTime := &domain.Thread{
 		ID: "e2e-on-time", CompanyID: "co-1", OwnerID: "owner-1",
-		ContractName: "fast_sla", ContractVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
+		RulebookName: "fast_sla", RulebookVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
 	}
 	threadRepo.put(thOnTime)
 	require.NoError(t, steps.Append(ctx, thOnTime.ID, payStep))
@@ -358,7 +358,7 @@ module.exports = rulebook("fast_sla", [
 	// Thread 4: starts, then closes before deadline -> cancelled in NATS KV -> no violation.
 	thCancelled := &domain.Thread{
 		ID: "e2e-cancelled", CompanyID: "co-1", OwnerID: "owner-1",
-		ContractName: "fast_sla", ContractVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
+		RulebookName: "fast_sla", RulebookVersion: &ver, Status: domain.ThreadStatusActive, StartedAt: now,
 	}
 	threadRepo.put(thCancelled)
 	notifSvc.ScheduleThreadStartAfterRules(ctx, thCancelled)
@@ -481,10 +481,10 @@ func (m memRelationResolver) Parent(_ context.Context, threadID string, _ map[st
 	return m.parents[threadID], nil
 }
 
-func (m memRelationResolver) Children(_ context.Context, threadID string, _ map[string]string, contract string) ([]rulebook.Thread, error) {
+func (m memRelationResolver) Children(_ context.Context, threadID string, _ map[string]string, rulebookRec string) ([]rulebook.Thread, error) {
 	var out []rulebook.Thread
 	for _, c := range m.children[threadID] {
-		if contract == "" || c.Contract == contract {
+		if rulebookRec == "" || c.Rulebook == rulebookRec {
 			out = append(out, c)
 		}
 	}
@@ -517,25 +517,25 @@ module.exports = rulebook("shipment", [
   }),
 ]);
 `
-	contracts := &stubContractsForAfter{
-		contracts: map[string]*domain.Contract{
+	rulebooks := &stubRulebooksForAfter{
+		rulebooks: map[string]*domain.StoredRulebook{
 			"shipment": {ID: "c-ship", Name: "shipment", CompanyID: "co-1", LatestVersion: 1},
 		},
-		versions: map[string]*domain.ContractVersion{
+		versions: map[string]*domain.StoredRulebookVersion{
 			"c-ship:1": {ID: "v-1", Version: 1, Content: childRulebook, Graph: []byte(`{"format":"code"}`)},
 		},
 	}
 	steps := &stubStepLogForAfter{}
-	codeSvc := NewCodeRulebookService(contracts, steps, zap.NewNop())
+	codeSvc := NewCodeRulebookService(rulebooks, steps, zap.NewNop())
 
-	unapprovedParent := &rulebook.Thread{ID: "th-parent", Contract: "order", Status: "active", Steps: []rulebook.Step{}}
+	unapprovedParent := &rulebook.Thread{ID: "th-parent", Rulebook: "order", Status: "active", Steps: []rulebook.Step{}}
 	rel := memRelationResolver{parents: map[string]*rulebook.Thread{"th-child": unapprovedParent}}
 	codeSvc.SetRelationProvider(stubRelationProvider{resolver: rel})
 
 	ver := 1
 	child := &domain.Thread{
 		ID: "th-child", CompanyID: "co-1", OwnerID: "owner-1",
-		ContractName: "shipment", ContractVersion: &ver, Status: domain.ThreadStatusActive,
+		RulebookName: "shipment", RulebookVersion: &ver, Status: domain.ThreadStatusActive,
 		Refs: map[string]string{"linkedThread:parent": "th-parent"},
 	}
 	_, bundle, err := codeSvc.ResolveBundle(ctx, "shipment", 1, "co-1", nil)

@@ -24,7 +24,7 @@ func TestNormalizeDeleteFilter(t *testing.T) {
 
 	t.Run("normalizes valid fields and dates", func(t *testing.T) {
 		actor := "  svc-a "
-		contract := " order-flow "
+		rulebook := " order-flow "
 		version := 2
 		status := " completed "
 		refKey := " order_id "
@@ -34,8 +34,8 @@ func TestNormalizeDeleteFilter(t *testing.T) {
 
 		got, err := normalizeDeleteFilter(&deleteThreadsFilterRequest{
 			Actor:           &actor,
-			ContractName:    &contract,
-			ContractVersion: &version,
+			RulebookName:    &rulebook,
+			RulebookVersion: &version,
 			Status:          &status,
 			Tags:            []string{" beta ", "", "beta", "alpha"},
 			Refs:            map[string]string{" customer_id ": "c-1", "": "ignored"},
@@ -46,8 +46,8 @@ func TestNormalizeDeleteFilter(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, "svc-a", *got.Actor)
-		require.Equal(t, "order-flow", *got.ContractName)
-		require.Equal(t, 2, *got.ContractVersion)
+		require.Equal(t, "order-flow", *got.RulebookName)
+		require.Equal(t, 2, *got.RulebookVersion)
 		require.Equal(t, "completed", *got.Status)
 		require.Equal(t, []string{"beta", "alpha"}, got.Tags)
 		require.Equal(t, map[string]string{"customer_id": "c-1"}, got.Refs)
@@ -57,10 +57,10 @@ func TestNormalizeDeleteFilter(t *testing.T) {
 		require.Equal(t, "2026-02-01T17:00:00Z", *got.CompletedBefore)
 	})
 
-	t.Run("rejects contractVersion without contractName", func(t *testing.T) {
+	t.Run("rejects rulebookVersion without rulebookName", func(t *testing.T) {
 		version := 1
-		_, err := normalizeDeleteFilter(&deleteThreadsFilterRequest{ContractVersion: &version})
-		require.ErrorContains(t, err, "contractVersion requires contractName")
+		_, err := normalizeDeleteFilter(&deleteThreadsFilterRequest{RulebookVersion: &version})
+		require.ErrorContains(t, err, "rulebookVersion requires rulebookName")
 	})
 
 	t.Run("rejects invalid status", func(t *testing.T) {

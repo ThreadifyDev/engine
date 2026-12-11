@@ -94,7 +94,7 @@ declare module "@threadify/rules" {
    */
   export interface StepScopeOptions {
     /**
-     * Which steps belong to this thread's contract:
+     * Which steps belong to this thread's rulebook:
      * - `threadify.ALL`: allow all steps (default when omitted).
      * - `threadify.DECLARED`: auto-derive from all `on`, `before`, and `after.step`
      *   patterns declared in this rulebook and its `imports`.
@@ -206,8 +206,8 @@ declare module "@threadify/rules" {
 
   export interface Thread {
     readonly id: string;
-    /** Name of the rulebook (contract) the thread follows. */
-    readonly contract: string;
+    /** Name of the rulebook the thread follows. */
+    readonly rulebook: string;
     readonly status: string;
     /** When the thread started, as an ISO 8601 string. */
     readonly startedAt: string;
@@ -243,12 +243,12 @@ declare module "@threadify/rules" {
      * Lazily loads direct child threads linked to this thread (oldest first).
      * Pass a rulebook name to load only children following that rulebook.
      */
-    children(contract?: string): readonly Thread[];
+    children(rulebook?: string): readonly Thread[];
     /**
      * Lazily loads the latest direct child thread linked to this thread, or null.
      * Pass a rulebook name to match only children following that rulebook.
      */
-    child(contract?: string): Thread | null;
+    child(rulebook?: string): Thread | null;
   }
 
   export interface ViolationOptions {

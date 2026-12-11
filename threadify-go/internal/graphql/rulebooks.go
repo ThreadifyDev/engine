@@ -18,13 +18,13 @@ import (
 
 // SetRulebooks enables the code rulebook queries (rulebookResults,
 // rulebookPaths, rulebookDraft). The RBAC loader applies the same
-// `contract.read.*` check as the /v1/rulebooks REST routes.
+// `rulebook.read.*` check as the /v1/rulebooks REST routes.
 func (r *Resolver) SetRulebooks(svc *service.RulebookAPIService, rbacLoader domain.RBACLoader) {
 	r.rulebooks = svc
 	r.rbac = rbacLoader
 }
 
-const rulebookReadPermission = "contract.read.*"
+const rulebookReadPermission = "rulebook.read.*"
 
 // rulebookReader returns the caller's company once they may read rulebooks.
 func (r *Resolver) rulebookReader(ctx context.Context) (string, error) {
@@ -125,7 +125,7 @@ func toBacktestSelector(in *generated.RulebookThreadSelector) (postgres.Backtest
 		}
 		return strings.TrimSpace(*p)
 	}
-	sel.Contract, sel.Step, sel.Tag, sel.Status = deref(in.Contract), deref(in.Step), deref(in.Tag), deref(in.Status)
+	sel.Rulebook, sel.Step, sel.Tag, sel.Status = deref(in.Rulebook), deref(in.Step), deref(in.Tag), deref(in.Status)
 	for _, ref := range in.Refs {
 		if ref != nil {
 			sel.Refs = append(sel.Refs, postgres.BacktestRefFilter{Key: ref.Key, Value: ref.Value})

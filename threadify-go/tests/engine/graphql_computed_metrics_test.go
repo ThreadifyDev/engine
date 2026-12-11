@@ -27,10 +27,10 @@ func TestGraphQL_ComputedMetrics_FullFlow(t *testing.T) {
 	refValue := "cust_ABC"
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Customer ABC", refValue)
 
-	enginetest.CreateThread(t, env.Postgres.Pool, user, "contract_1", 1, dbhelpers.ThreadOption{
+	enginetest.CreateThread(t, env.Postgres.Pool, user, "rulebook_1", 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{"cust_id": refValue},
 	})
-	enginetest.CreateThread(t, env.Postgres.Pool, user, "contract_1", 1, dbhelpers.ThreadOption{
+	enginetest.CreateThread(t, env.Postgres.Pool, user, "rulebook_1", 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{"cust_id": refValue},
 	})
 
@@ -160,7 +160,7 @@ func TestGraphQL_ComputedMetrics_MultipleTemplates(t *testing.T) {
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Multi User", refValue)
 
 	// Create 1 thread to give count 1
-	enginetest.CreateThread(t, env.Postgres.Pool, user, "contract_1", 1, dbhelpers.ThreadOption{
+	enginetest.CreateThread(t, env.Postgres.Pool, user, "rulebook_1", 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{"multi_id": refValue},
 	})
 

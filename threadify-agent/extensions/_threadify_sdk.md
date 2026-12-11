@@ -28,4 +28,4 @@ required. `THREADIFY_SERVICE_NAME` defaults to the root agent name. Optional
 connection settings are `THREADIFY_MAX_IN_FLIGHT`, `THREADIFY_CONNECT_TIMEOUT`,
 and `THREADIFY_DEBUG`.
 
-Use an application session or workflow ID as `thread_key`. Pass creation defaults such as `{"label": "Support session", "contract": "support:1", "refs": {"customer": "C-123"}}` on the first call. Later invocations call `await threadify.thread(thread_key)` to load the stored contract. Closed threads reject writes; use a new key for a new process.
+Use an application session or workflow ID as `thread_key`. Pass creation defaults such as `{"label": "Support session", "rulebook": "support:1", "refs": {"customer": "C-123"}}` on the first call. Later invocations call `await threadify.thread(thread_key)` to load the stored rulebook. Closed threads reject writes; use a new key for a new process.

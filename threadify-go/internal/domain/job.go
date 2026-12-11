@@ -139,7 +139,7 @@ type JobTriggerEvent struct {
 	CompanyID             string
 	TeamID                string
 	ThreadID              string
-	ContractName          string
+	ThreadRulebookName    string
 	JobName               string
 	TriggerType           string // "step" | "after" | "thread_end" | "manual"
 	EventID               string

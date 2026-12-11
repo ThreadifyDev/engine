@@ -16,13 +16,13 @@ import (
 )
 
 // Uses the same disposable binary/database fixture as the other workflow checks.
-func testThreadKeySDK(t *testing.T, base, key, contract string) map[string]string {
+func testThreadKeySDK(t *testing.T, base, key, rulebook string) map[string]string {
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", filepath.Join(root, "threadify-sdk/tests/live-thread-key.mjs"))
-	cmd.Env = append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_API_KEY="+key, "THREADIFY_CONTRACT="+contract)
+	cmd.Env = append(os.Environ(), "THREADIFY_ENGINE_URL="+base, "THREADIFY_API_KEY="+key, "THREADIFY_RULEBOOK="+rulebook)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()

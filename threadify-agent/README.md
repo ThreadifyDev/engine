@@ -29,16 +29,16 @@ page context, or model messages. The browser does not handle bearer tokens.
 | `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
-| `open_contract_draft` | Place a TypeScript rulebook into the visible draft editor, requiring the latest draft revision. |
-| `list_contracts`, `get_contract` | Read rulebook source and versions. |
-| `search_threads`, `get_oldest_thread`, `get_thread`, `get_contract_violations` | Inspect observed execution and validation failures. |
+| `open_rulebook_draft` | Place a TypeScript rulebook into the visible draft editor, requiring the latest draft revision. |
+| `list_rulebooks`, `get_rulebook` | Read rulebook source and versions. |
+| `search_threads`, `get_oldest_thread`, `get_thread`, `get_rulebook_violations` | Inspect observed execution and validation failures. |
 | `list_entity_profile_types`, `list_entity_profiles`, `get_entity_profile` | Discover profile types and inspect entities. |
 | `get_developer_reference` | Read current public SDK and CLI guides from fixed official source paths for language-specific code and commands. |
 
 Server tools use fixed GraphQL documents or REST paths; they do not expose arbitrary
 queries or mutations. Frontend tools use an allowlist of shared handlers, not DOM
 selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agent
-writes and preview results. Saving uses the existing user-operated contract button.
+writes and preview results. Saving uses the existing user-operated rulebook button.
 
 ### Rulebook design
 

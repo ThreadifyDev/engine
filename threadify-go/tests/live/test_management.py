@@ -90,9 +90,9 @@ class ManagementLifecycle(unittest.TestCase):
             self.request('DELETE', '/api/api-keys/' + key_id)
         self.assertNotIn(key_id, [x['id'] for x in self.request('GET', '/api/api-keys')['api_keys'] or []])
 
-    def test_contract_lifecycle(self):
+    def test_rulebook_lifecycle(self):
         name = 'lifecycle_' + uuid.uuid4().hex[:12]
-        contract = f'''contract_name: {name}
+        rulebook = f'''rulebook_name: {name}
 version: 1
 description: Lifecycle check
 parties: [worker]
@@ -113,19 +113,19 @@ validation:
 versioning:
   threads_lock_to_version: true
 '''
-        self.request('POST', '/v1/contracts/preview', contract, engine=True)
-        result = self.request('POST', '/v1/contracts', contract, engine=True)
-        path = '/v1/contracts/' + result['contract']['id']
+        self.request('POST', '/v1/rulebooks/preview', rulebook, engine=True)
+        result = self.request('POST', '/v1/rulebooks', rulebook, engine=True)
+        path = '/v1/rulebooks/' + result['rulebook']['id']
         try:
-            self.assertEqual(self.request('GET', path, engine=True)['contract']['name'], name)
-            revised = contract.replace('version: 1', 'version: 2').replace('description: Lifecycle check', 'description: Updated lifecycle check')
+            self.assertEqual(self.request('GET', path, engine=True)['rulebook']['name'], name)
+            revised = rulebook.replace('version: 1', 'version: 2').replace('description: Lifecycle check', 'description: Updated lifecycle check')
             unchanged = self.request('PUT', path, revised, engine=True, status=400)
-            self.assertEqual(unchanged['message'], 'Contract content has not changed')
+            self.assertEqual(unchanged['message'], 'Rulebook content has not changed')
             revised = revised.replace('max_duration: 1h', 'max_duration: 2h')
             self.request('PUT', path, revised, engine=True)
             fetched = self.request('GET', path, engine=True)
-            self.assertEqual(fetched['contract']['latestVersion'], 2)
-            self.assertEqual(fetched['contract']['description'], 'Updated lifecycle check')
+            self.assertEqual(fetched['rulebook']['latestVersion'], 2)
+            self.assertEqual(fetched['rulebook']['description'], 'Updated lifecycle check')
         finally:
             self.request('DELETE', path, engine=True)
         self.request('GET', path, engine=True, status=404)
@@ -141,7 +141,7 @@ versioning:
         for path in ('/api/entity-profile-types', '/api/team/members', '/api/service-accounts', '/api/api-keys'):
             with self.subTest(path=path):
                 self.request('GET', path, authenticated=False, status=401)
-        self.request('GET', '/v1/contracts', engine=True, authenticated=False, status=401)
+        self.request('GET', '/v1/rulebooks', engine=True, authenticated=False, status=401)
 
 
 if __name__ == '__main__':

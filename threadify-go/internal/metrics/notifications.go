@@ -12,7 +12,7 @@ var (
 			Name: "threadify_notifications_sent_total",
 			Help: "Total number of notifications sent to clients",
 		},
-		[]string{"owner_id", "step_name", "contract", "status"},
+		[]string{"owner_id", "step_name", "rulebook", "status"},
 	)
 
 	// NotificationsAcked tracks total notifications ACKed by clients

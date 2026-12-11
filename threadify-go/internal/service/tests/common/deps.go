@@ -13,7 +13,7 @@ import (
 type MockedDependencies struct {
 	Ctrl *gomock.Controller
 
-	ContractRepo  *enginemocks.MockContractRepository
+	RulebookRepo  *enginemocks.MockRulebookRepository
 	ActorRepo     *enginemocks.MockActorRepository
 	AuthRepo      *enginemocks.MockAuthRepository
 	StepStateRepo *enginemocks.MockStepStateRepository
@@ -33,7 +33,7 @@ func NewMockDeps(t *testing.T) *MockedDependencies {
 	return &MockedDependencies{
 		Ctrl: ctrl,
 
-		ContractRepo:  enginemocks.NewMockContractRepository(ctrl),
+		RulebookRepo:  enginemocks.NewMockRulebookRepository(ctrl),
 		ActorRepo:     enginemocks.NewMockActorRepository(ctrl),
 		AuthRepo:      enginemocks.NewMockAuthRepository(ctrl),
 		StepStateRepo: enginemocks.NewMockStepStateRepository(ctrl),
@@ -48,9 +48,9 @@ func NewMockDeps(t *testing.T) *MockedDependencies {
 	}
 }
 
-func (d *MockedDependencies) NewContractService() *service.ContractService {
-	return service.NewContractService(
-		d.ContractRepo,
+func (d *MockedDependencies) NewRulebookService() *service.RulebookService {
+	return service.NewRulebookService(
+		d.RulebookRepo,
 		d.PlanSvc,
 		d.Logger,
 	)

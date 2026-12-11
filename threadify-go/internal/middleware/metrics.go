@@ -34,18 +34,18 @@ var (
 		},
 	)
 
-	contractValidationTotal = promauto.NewCounterVec(
+	rulebookValidationTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
-			Name: "contract_validation_total",
-			Help: "Total number of contract validations",
+			Name: "rulebook_validation_total",
+			Help: "Total number of rulebook validations",
 		},
 		[]string{"status"},
 	)
 
-	contractVersionsCreated = promauto.NewCounter(
+	rulebookVersionsCreated = promauto.NewCounter(
 		prometheus.CounterOpts{
-			Name: "contract_versions_created_total",
-			Help: "Total number of contract versions created",
+			Name: "rulebook_versions_created_total",
+			Help: "Total number of rulebook versions created",
 		},
 	)
 
@@ -96,18 +96,18 @@ func PrometheusMiddleware() gin.HandlerFunc {
 	}
 }
 
-// RecordContractValidation records contract validation metrics
-func RecordContractValidation(isValid bool) {
+// RecordRulebookValidation records rulebook validation metrics
+func RecordRulebookValidation(isValid bool) {
 	status := "success"
 	if !isValid {
 		status = "failed"
 	}
-	contractValidationTotal.WithLabelValues(status).Inc()
+	rulebookValidationTotal.WithLabelValues(status).Inc()
 }
 
-// RecordContractVersionCreated increments contract version counter
-func RecordContractVersionCreated() {
-	contractVersionsCreated.Inc()
+// RecordRulebookVersionCreated increments rulebook version counter
+func RecordRulebookVersionCreated() {
+	rulebookVersionsCreated.Inc()
 }
 
 // RecordWebSocketConnection records WebSocket connection metrics

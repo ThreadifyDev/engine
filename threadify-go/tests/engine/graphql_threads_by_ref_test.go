@@ -22,12 +22,12 @@ func TestGraphQL_ThreadsByRef_RequiresAuth(t *testing.T) {
 func TestGraphQL_ThreadsByRef_ByKeyAndValue(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "order_id"
 	refValue := "order_12345"
 
 	// Create thread with reference
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			refKey: refValue,
 		},
@@ -59,12 +59,12 @@ func TestGraphQL_ThreadsByRef_ByKeyAndValue(t *testing.T) {
 func TestGraphQL_ThreadsByRef_ByValueOnly(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "customer_id"
 	refValue := "customer_67890"
 
 	// Create thread with reference
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			refKey: refValue,
 		},
@@ -96,11 +96,11 @@ func TestGraphQL_ThreadsByRef_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "order_id"
 	refValue := "order_54321"
 
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1, dbhelpers.ThreadOption{
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			refKey: refValue,
 		},
@@ -136,13 +136,13 @@ func TestGraphQL_ThreadsByRef_CompanyIsolation(t *testing.T) {
 func TestGraphQL_ThreadsByRef_MultipleThreadsSameRef(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "batch_id"
 	refValue := "batch_999"
 
 	threadIDs := make([]string, 3)
 	for i := 0; i < 3; i++ {
-		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 			Refs: map[string]interface{}{
 				refKey: refValue,
 			},
@@ -172,7 +172,7 @@ func TestGraphQL_ThreadsByRef_MultipleThreadsSameRef(t *testing.T) {
 func TestGraphQL_ThreadsByRef_MultipleRefsSameThread(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 
 	// Create thread with multiple references
 	refs := map[string]interface{}{
@@ -180,7 +180,7 @@ func TestGraphQL_ThreadsByRef_MultipleRefsSameThread(t *testing.T) {
 		"customer_id": "customer_222",
 		"product_id":  "product_333",
 	}
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: refs,
 	})
 
@@ -221,12 +221,12 @@ func TestGraphQL_ThreadsByRef_MultipleRefsSameThread(t *testing.T) {
 func TestGraphQL_ThreadsByRef_WithStatusFilter(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "order_id"
 	refValue := "order_777"
 	status := "completed"
 
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			refKey: refValue,
 		},
@@ -261,12 +261,12 @@ func TestGraphQL_ThreadsByRef_WithStatusFilter(t *testing.T) {
 func TestGraphQL_ThreadsByRef_WithDateFilters(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "order_id"
 	refValue := "order_666"
 
 	startedAt := time.Now().Add(-1 * time.Hour)
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Refs: map[string]interface{}{
 			refKey: refValue,
 		},
@@ -315,12 +315,12 @@ func TestGraphQL_ThreadsByRef_NotFound(t *testing.T) {
 func TestGraphQL_ThreadsByRef_Pagination(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "batch_id"
 	refValue := "batch_pagination_test"
 
 	for i := 0; i < 5; i++ {
-		_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+		_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 			Refs: map[string]interface{}{
 				refKey: refValue,
 			},
@@ -351,13 +351,13 @@ func TestGraphQL_ThreadsByRef_Pagination(t *testing.T) {
 func TestGraphQL_ThreadsByRef_Offset(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	refKey := "batch_id"
 	refValue := "batch_offset_test"
 
 	threadIDs := make([]string, 5)
 	for i := 0; i < 5; i++ {
-		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 			Refs: map[string]interface{}{
 				refKey: refValue,
 			},

@@ -14,8 +14,8 @@ import (
 
 func runWaitSDKSmoke(t *testing.T, baseURL, apiKey string, request func(string, string, string, int) map[string]any) func() {
 	t.Helper()
-	contract := fmt.Sprintf("wait_smoke_%d", time.Now().UnixNano())
-	source := `Feature: ` + contract + `
+	rulebook := fmt.Sprintf("wait_smoke_%d", time.Now().UnixNano())
+	source := `Feature: ` + rulebook + `
 Rule: Approval
  When step "approval" is submitted
  Then owner must be "processor"
@@ -31,12 +31,12 @@ Rule: Finish
  And step "charge" must have succeeded
  And this step is terminal
 `
-	request("POST", "/v1/contracts", source, 200)
+	request("POST", "/v1/rulebooks", source, 200)
 	script, err := sdkSmokeScript("live-wait.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("node", script, baseURL, apiKey, contract+":1")
+	cmd := exec.Command("node", script, baseURL, apiKey, rulebook+":1")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("live Node SDK waits: %v\n%s", err, output)
@@ -51,7 +51,7 @@ Rule: Finish
 		return ws
 	}
 	ws := connect()
-	thread := referenceSmokeSend(t, ws, "startThread", map[string]any{"contractName": contract + ":1", "role": "processor"}, "success")["threadId"].(string)
+	thread := referenceSmokeSend(t, ws, "startThread", map[string]any{"rulebookName": rulebook + ":1", "role": "processor"}, "success")["threadId"].(string)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{"threadId": thread, "stepName": "approval", "status": "success", "startedAt": now, "finishedAt": now, "idempotencyKey": uuid.NewString(), "context": map[string]string{}}, "success")
 	// In the shared test the proxy puts consecutive connections on different

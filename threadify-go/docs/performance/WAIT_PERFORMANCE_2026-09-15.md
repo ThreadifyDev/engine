@@ -44,11 +44,11 @@ Each concurrency level contains 1,024 permission measurements, 1,024 approval va
 - Apple M4, 10 CPU cores, 16 GiB host RAM. Docker had 10 CPUs and about 7.65 GiB RAM. Go 1.26.0; Node 22.11.0. Existing developer services stayed running; CPU and network were not isolated.
 - `config.selfhost.yaml` plus `subscription.selfhost.yaml`; info logging, performance-monitoring logs disabled, normal validation and persistence workers enabled. The standalone harness sets archival block and step-state flush intervals to 100 ms.
 - Signed local Registry fixture grants unlimited request, bandwidth and profile allowances. Normal runtime checks/metering stay enabled. This measures runtime latency, not plan throttle behavior or the live Registry service.
-- Three-rule Gherkin contract: approval, charge requiring a fresh successful approval and positive amount, and an unused terminal finish step. Each report contains `amount: 1` and a 256-character ASCII payload, plus normal SDK metadata/protocol overhead.
+- Three-rule Gherkin rulebook: approval, charge requiring a fresh successful approval and positive amount, and an unused terminal finish step. Each report contains `amount: 1` and a 256-character ASCII payload, plus normal SDK metadata/protocol overhead.
 - Four warm-up cycles per worker, then 1,024 measured cycles at each concurrency. Threads rotate after 32 measured cycles, keeping history sizes comparable. Thread creation is excluded from operation latency and throughput timing. Threads remain attached to the shared connection during the run.
-- Closed-loop workload: each worker waits for its previous operation before issuing the next. This does not simulate an unbounded arrival rate, WAN latency, long histories, large contracts/payloads, many independent clients, or a soak test. Profiles ran sequentially in ascending concurrency order; no repeated-trial confidence intervals were calculated.
+- Closed-loop workload: each worker waits for its previous operation before issuing the next. This does not simulate an unbounded arrival rate, WAN latency, long histories, large rulebooks/payloads, many independent clients, or a soak test. Profiles ran sequentially in ascending concurrency order; no repeated-trial confidence intervals were calculated.
 - Engine binary SHA-256 and repository revisions are recorded in the JSON. The binary includes uncommitted workspace changes. No production implementation changes were made for this benchmark.
-- The first setup attempt used a contract that automatically completed after charge. That fixture was corrected by adding an explicit terminal finish step before the measured run; the failed setup contributed no latency samples.
+- The first setup attempt used a rulebook that automatically completed after charge. That fixture was corrected by adding an explicit terminal finish step before the measured run; the failed setup contributed no latency samples.
 
 ## Reproduce
 
@@ -59,7 +59,7 @@ GOCACHE=/private/tmp/threadify-go-build \
   threadify-go/scripts/performance-wait.sh /private/tmp/threadify-wait-results.json
 ```
 
-The runner builds the Engine, creates disposable containers on random loopback ports, provisions a test API key and Gherkin contract, runs the SDK workload, writes raw JSON and a test log, and removes only its own containers. `THREADIFY_PERF_SAMPLES` can change ready-profile sample count (default 1,024; use multiples of 32).
+The runner builds the Engine, creates disposable containers on random loopback ports, provisions a test API key and Gherkin rulebook, runs the SDK workload, writes raw JSON and a test log, and removes only its own containers. `THREADIFY_PERF_SAMPLES` can change ready-profile sample count (default 1,024; use multiples of 32).
 
 Benchmark code: `threadify-sdk/tests/performance-wait.mjs`. The opt-in `THREADIFY_PERF_OUTPUT` branch reuses the existing standalone integration harness.
 

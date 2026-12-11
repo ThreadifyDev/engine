@@ -204,8 +204,9 @@ func (p *EgressPolicy) dialContext(base *net.Dialer) func(ctx context.Context, n
 	}
 }
 
-// transport returns a shared transport whose dialer enforces the policy.
-func (p *EgressPolicy) transport() *http.Transport {
+// Transport returns a shared transport whose dialer enforces the policy.
+// Connector clients use the same DNS and metadata protections as hosted jobs.
+func (p *EgressPolicy) Transport() *http.Transport {
 	key := p.key()
 	if t, ok := egressTransports.Load(key); ok {
 		return t.(*http.Transport)

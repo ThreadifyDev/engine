@@ -341,7 +341,7 @@ export function APIKeysTab() {
                       highlighted: true,
                     },
                     {
-                      allowed: can('contract.read.*'),
+                      allowed: can('rulebook.read.*'),
                       path: '/u/rulebooks',
                       label: 'Rulebooks',
                       description: 'Validate workflow rules',

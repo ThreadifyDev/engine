@@ -7,7 +7,7 @@ root_agent = Agent(
     history="session",
     model=configured_model(),
     description=(
-        "Analyzes Threadify execution graphs and designs contracts from "
+        "Analyzes Threadify execution graphs and designs rulebooks from "
         "authenticated Threadify data."
     ),
 )

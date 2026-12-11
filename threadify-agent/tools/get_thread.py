@@ -12,9 +12,9 @@ _QUERY = """
 query GetThread($id: ID!) {
   thread(id: $id) {
     id
-    contractId
-    contractName
-    contractVersion
+    rulebookId
+    rulebookName
+    rulebookVersion
     status
     startedAt
     completedAt

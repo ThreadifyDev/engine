@@ -85,7 +85,7 @@ type Step struct {
 // ThreadSnapshot is the read-only thread view passed to ctx.thread.
 type ThreadSnapshot struct {
 	ID        string            `json:"id"`
-	Contract  string            `json:"contract"`
+	Rulebook  string            `json:"rulebook"`
 	Status    string            `json:"status"`
 	StartedAt string            `json:"startedAt,omitempty"`
 	ParentID  string            `json:"parentId,omitempty"`
@@ -123,12 +123,15 @@ type RunInput struct {
 	DryRun     bool                         `json:"-"`
 	LiveHTTP   bool                         `json:"-"`
 	MockHTTP   map[string]MockHTTPResponse  `json:"-"`
+	LiveNango  bool                         `json:"-"`
+	MockNango  map[string]MockNangoResponse `json:"-"`
 	LiveFused  bool                         `json:"-"`
 	MockFused  map[string]MockFusedResponse `json:"-"`
 }
 
 // RunDeps supplies host callbacks for secrets, Fused target resolution, ledger checkpoints, and step persistence.
 type RunDeps struct {
+	CallNango    func(context.Context, NangoAction) (NangoResponse, error)
 	Secret       func(name string) (string, bool)
 	ResolveFused func(ctx context.Context) (FusedTargetConfig, error)
 	LoadStep     func(ctx context.Context, seq int, stepName, idempotencyKey string) (hit bool, result json.RawMessage, err error)
@@ -137,6 +140,7 @@ type RunDeps struct {
 
 // RunResult summarizes a job execution (for both live runs and dry-run tests).
 type RunResult struct {
+	NangoCalls    []NangoCallRecord `json:"nangoCalls"`
 	Steps         []StepRecord      `json:"steps"`
 	HTTPCalls     []HTTPCallRecord  `json:"httpCalls"`
 	FusedCalls    []FusedCallRecord `json:"fusedCalls"`
@@ -261,6 +265,7 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 		Steps:         []StepRecord{},
 		HTTPCalls:     []HTTPCallRecord{},
 		FusedCalls:    []FusedCallRecord{},
+		NangoCalls:    []NangoCallRecord{},
 		ExtractedRefs: map[string]string{},
 	}
 
@@ -396,6 +401,25 @@ func (w *Job) registerHostFuncs(ctx context.Context, vm *quickjs.VM, in RunInput
 		b, err := json.Marshal(resp)
 		if err != nil {
 			return `{"error":"failed to encode Fused response"}`, nil
+		}
+		return string(b), nil
+	}); err != nil {
+		return err
+	}
+
+	if err := vm.RegisterHostFunc("__threadifyWfNango", func(args []any) (any, error) {
+		if len(args) < 1 {
+			return `{"error":"missing Nango request payload"}`, nil
+		}
+		var req nangoExecRequest
+		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+			return `{"error":"invalid Nango request"}`, nil
+		}
+		resp, rec := executeJobNango(ctx, in, deps, req)
+		result.NangoCalls = append(result.NangoCalls, rec)
+		b, err := json.Marshal(resp)
+		if err != nil {
+			return `{"error":"failed to encode Nango response"}`, nil
 		}
 		return string(b), nil
 	}); err != nil {

@@ -69,7 +69,7 @@ func TestJobRunsOutboxAndLeasesPostgres(t *testing.T) {
 		if id == "th-done" {
 			status = "completed"
 		}
-		_, err = pool.Exec(ctx, `INSERT INTO threads (id, company_id, contract_name, owner_id, status) VALUES ($1, 'co-1', 'payouts', 'sa-1', $2)`, id, status)
+		_, err = pool.Exec(ctx, `INSERT INTO threads (id, company_id, rulebook_name, owner_id, status) VALUES ($1, 'co-1', 'payouts', 'sa-1', $2)`, id, status)
 		require.NoError(t, err)
 	}
 

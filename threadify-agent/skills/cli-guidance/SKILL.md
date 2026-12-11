@@ -1,6 +1,6 @@
 ---
 name: cli-guidance
-description: Give accurate Threadify CLI installation, sign-in, team, contract, profile, thread, standalone OpenTelemetry bridge (threadify-otel), and scripting commands on request.
+description: Give accurate Threadify CLI installation, sign-in, team, rulebook, profile, thread, standalone OpenTelemetry bridge (threadify-otel), and scripting commands on request.
 ---
 
 # Threadify CLI guidance
@@ -17,7 +17,7 @@ load `references/commands.md` for a bundled command summary. Give the smallest
 copyable command sequence for the requested task. Call `get_engine_settings`
 for their saved Engine URL; if it is unavailable, use a clear placeholder.
 `threadify` is a separate client binary from the
-`threadify` Engine server. The CLI manages rulebooks/contracts, teams, profiles,
+`threadify` Engine server. The CLI manages rulebooks, teams, profiles,
 threads, and the standalone OpenTelemetry collector (`threadify otel
 install|init|validate|start|operations|status`); use an SDK or `threadify-otel`
 to record runtime events.

@@ -64,7 +64,7 @@ func (f *fakeThreadKeyWriter) StartThreadForIngestion(_ context.Context, req *do
 	defer f.mu.Unlock()
 	cp := *req
 	f.starts = append(f.starts, &cp)
-	name, ver := parseContractIdentifier(req.ContractName)
+	name, ver := parseRulebookIdentifier(req.RulebookName)
 	var verPtr *int
 	if ver > 0 {
 		v := ver
@@ -79,8 +79,8 @@ func (f *fakeThreadKeyWriter) StartThreadForIngestion(_ context.Context, req *do
 		CompanyID:       companyID,
 		OwnerID:         ownerID,
 		Label:           req.Label,
-		ContractName:    name,
-		ContractVersion: verPtr,
+		RulebookName:    name,
+		RulebookVersion: verPtr,
 		Status:          domain.ThreadStatusActive,
 		Refs:            refs,
 		Tags:            append([]string(nil), req.Tags...),
@@ -91,8 +91,8 @@ func (f *fakeThreadKeyWriter) StartThreadForIngestion(_ context.Context, req *do
 		Status:          StepStatusSuccess,
 		ThreadID:        req.ThreadID,
 		Label:           th.Label,
-		ContractName:    th.ContractName,
-		ContractVersion: th.ContractVersion,
+		RulebookName:    th.RulebookName,
+		RulebookVersion: th.RulebookVersion,
 		Refs:            th.Refs,
 		Tags:            th.Tags,
 	}
@@ -149,46 +149,46 @@ func (r *fakeThreadKeyCorrelationRepo) ReleaseCreationLock(_ context.Context, co
 	return nil
 }
 
-func TestThreadKeyCreationAndContractResume(t *testing.T) {
+func TestThreadKeyCreationAndRulebookResume(t *testing.T) {
 	ctx := context.Background()
 	writer := newFakeThreadKeyWriter()
 	repo := newFakeThreadKeyCorrelationRepo()
 	svc := NewThreadKeyService(writer, repo, zap.NewNop())
-	first := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: " session-1 ", Label: "Original", ContractName: "agent:3", Refs: map[string]string{"customer": "customer-1"}, Tags: []string{"agent"}}, "owner", "company")
+	first := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: " session-1 ", Label: "Original", RulebookName: "agent:3", Refs: map[string]string{"customer": "customer-1"}, Tags: []string{"agent"}}, "owner", "company")
 	require.Equal(t, StepStatusSuccess, first.Status, first.Message)
 	require.Equal(t, "session-1", first.ThreadKey)
-	require.Equal(t, "agent", first.ContractName)
-	require.Equal(t, 3, *first.ContractVersion)
+	require.Equal(t, "agent", first.RulebookName)
+	require.Equal(t, 3, *first.RulebookVersion)
 
-	for _, contract := range []string{"", "agent", "agent:3"} {
+	for _, rulebook := range []string{"", "agent", "agent:3"} {
 		// Recreate the service with an empty correlation cache, as after a restart.
 		repo.threads = map[string]string{}
 		svc = NewThreadKeyService(writer, repo, zap.NewNop())
-		resumed := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: "session-1", Label: "Ignored", ContractName: contract, Refs: map[string]string{"customer": "ignored"}}, "owner", "company")
+		resumed := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{Action: "thread", ThreadKey: "session-1", Label: "Ignored", RulebookName: rulebook, Refs: map[string]string{"customer": "ignored"}}, "owner", "company")
 		require.Equal(t, StepStatusSuccess, resumed.Status, resumed.Message)
 		require.Equal(t, first.ThreadID, resumed.ThreadID)
-		require.Equal(t, first.ContractVersion, resumed.ContractVersion)
+		require.Equal(t, first.RulebookVersion, resumed.RulebookVersion)
 		require.Equal(t, "Original", resumed.Label)
 		require.Equal(t, "customer-1", resumed.Refs["customer"])
 		require.Equal(t, []string{"agent"}, resumed.Tags)
 	}
-	for _, contract := range []string{"other", "agent:4"} {
-		rejected := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{ThreadKey: "session-1", ContractName: contract}, "owner", "company")
+	for _, rulebook := range []string{"other", "agent:4"} {
+		rejected := svc.StartKeyedThread(ctx, &domain.StartThreadCmd{ThreadKey: "session-1", RulebookName: rulebook}, "owner", "company")
 		require.Equal(t, StepStatusError, rejected.Status)
-		require.Contains(t, rejected.Message, "contract conflicts")
+		require.Contains(t, rejected.Message, "rulebook conflicts")
 	}
 	require.Len(t, writer.starts, 1)
 }
 
-func TestThreadKeyFreeFormCreationDoesNotAcquireContractOnResume(t *testing.T) {
+func TestThreadKeyFreeFormCreationDoesNotAcquireRulebookOnResume(t *testing.T) {
 	svc := NewThreadKeyService(newFakeThreadKeyWriter(), newFakeThreadKeyCorrelationRepo(), zap.NewNop())
 	first := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{Action: "thread", ThreadKey: "free"}, "owner", "company")
 	require.Equal(t, StepStatusSuccess, first.Status, first.Message)
-	require.Empty(t, first.ContractName)
-	require.Nil(t, first.ContractVersion)
-	rejected := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "free", ContractName: "agent"}, "owner", "company")
+	require.Empty(t, first.RulebookName)
+	require.Nil(t, first.RulebookVersion)
+	rejected := svc.StartKeyedThread(context.Background(), &domain.StartThreadCmd{ThreadKey: "free", RulebookName: "agent"}, "owner", "company")
 	require.Equal(t, StepStatusError, rejected.Status)
-	require.Contains(t, rejected.Message, "contract conflicts")
+	require.Contains(t, rejected.Message, "rulebook conflicts")
 }
 
 func TestThreadKeyClosedThreadsCannotResume(t *testing.T) {

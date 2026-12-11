@@ -296,7 +296,7 @@ func executeJobFused(
 			return fusedExecResponse{Error: err.Error()}, rec
 		}
 	case transport == nil && httpCfg.Egress != nil:
-		transport = httpCfg.Egress.transport()
+		transport = httpCfg.Egress.Transport()
 	case transport == nil:
 		transport = defaultHTTPTransport
 	}

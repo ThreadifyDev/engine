@@ -9,13 +9,13 @@ import (
 	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
-func startThreadViaWS(t *testing.T, apiKey, contractName, role string) string {
+func startThreadViaWS(t *testing.T, apiKey, rulebookName, role string) string {
 	t.Helper()
 	conn := wsConnectAndAuth(t, apiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         role,
 	})
 
@@ -39,7 +39,7 @@ func TestGraphQL_Thread_CrossCompanyDenied(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := wsSetupContract(t, userA.Token,
+	rulebookName := wsSetupRulebook(t, userA.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
 		[]map[string]interface{}{},
@@ -47,10 +47,10 @@ func TestGraphQL_Thread_CrossCompanyDenied(t *testing.T) {
 		[]string{"stepA"},
 	)
 
-	threadID := startThreadViaWS(t, userA.ApiKey, contractName, "actor1")
+	threadID := startThreadViaWS(t, userA.ApiKey, rulebookName, "actor1")
 
 	_, gqlResp := doGraphQL(t, userB.Token, "", graphQLRequest{
-		Query: "query($id: ID!) { thread(id: $id) { id companyId contractName } }",
+		Query: "query($id: ID!) { thread(id: $id) { id companyId rulebookName } }",
 		Variables: map[string]interface{}{
 			"id": threadID,
 		},
@@ -59,23 +59,23 @@ func TestGraphQL_Thread_CrossCompanyDenied(t *testing.T) {
 	require.NotEmpty(t, gqlResp.Errors)
 }
 
-func TestGraphQL_ThreadsByContract_CompanyIsolation(t *testing.T) {
+func TestGraphQL_ThreadsByRulebook_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// Query as the same company (service account via API key).
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
-		Query: "query($name: String!) { threadsByContract(contractName: $name, limit: 10, offset: 0) { totalCount threads { id contractName } } }",
+		Query: "query($name: String!) { threadsByRulebook(rulebookName: $name, limit: 10, offset: 0) { totalCount threads { id rulebookName } } }",
 		Variables: map[string]interface{}{
-			"name": contractName,
+			"name": rulebookName,
 		},
 	})
 	require.Empty(t, respA.Errors)
 
-	connA, ok := respA.Data["threadsByContract"].(map[string]interface{})
+	connA, ok := respA.Data["threadsByRulebook"].(map[string]interface{})
 	require.True(t, ok)
 	countA, ok := connA["totalCount"].(float64)
 	require.True(t, ok)
@@ -90,42 +90,42 @@ func TestGraphQL_ThreadsByContract_CompanyIsolation(t *testing.T) {
 
 	// User B (different company) should not see User A's threads.
 	_, respB := doGraphQL(t, "", userB.ApiKey, graphQLRequest{
-		Query: "query($name: String!) { threadsByContract(contractName: $name, limit: 10, offset: 0) { totalCount threads { id } } }",
+		Query: "query($name: String!) { threadsByRulebook(rulebookName: $name, limit: 10, offset: 0) { totalCount threads { id } } }",
 		Variables: map[string]interface{}{
-			"name": contractName,
+			"name": rulebookName,
 		},
 	})
 	require.Empty(t, respB.Errors)
 
-	connB, ok := respB.Data["threadsByContract"].(map[string]interface{})
+	connB, ok := respB.Data["threadsByRulebook"].(map[string]interface{})
 	require.True(t, ok)
 	countB, ok := connB["totalCount"].(float64)
 	require.True(t, ok)
 	require.Equal(t, 0, int(countB))
 }
 
-func TestGraphQL_ThreadsByContract_RequiresAuth(t *testing.T) {
+func TestGraphQL_ThreadsByRulebook_RequiresAuth(t *testing.T) {
 	resp := httpc.DoJSON(t, "POST", "/graphql", map[string]interface{}{
-		"query":     "query($name: String!) { threadsByContract(contractName: $name, limit: 1, offset: 0) { totalCount } }",
+		"query":     "query($name: String!) { threadsByRulebook(rulebookName: $name, limit: 1, offset: 0) { totalCount } }",
 		"variables": map[string]interface{}{"name": "nope"},
 	})
 	require.Equal(t, 401, resp.StatusCode)
 }
 
-func TestGraphQL_ThreadsByContract_NegativeOffset_ClampedToZero(t *testing.T) {
+func TestGraphQL_ThreadsByRulebook_NegativeOffset_ClampedToZero(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($name: String!, $offset: Int!) { threadsByContract(contractName: $name, limit: 10, offset: $offset) { totalCount threads { id } } }",
+		Query: "query($name: String!, $offset: Int!) { threadsByRulebook(rulebookName: $name, limit: 10, offset: $offset) { totalCount threads { id } } }",
 		Variables: map[string]interface{}{
-			"name":   contractName,
+			"name":   rulebookName,
 			"offset": -10,
 		},
 	})
 	require.Empty(t, gqlResp.Errors)
-	conn, ok := gqlResp.Data["threadsByContract"].(map[string]interface{})
+	conn, ok := gqlResp.Data["threadsByRulebook"].(map[string]interface{})
 	require.True(t, ok)
 	count, ok := conn["totalCount"].(float64)
 	require.True(t, ok)

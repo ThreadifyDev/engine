@@ -12,8 +12,8 @@ import (
 
 func TestGraphQL_ThreadNotifications_Success(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := "notif_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "notif_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	insertNotif := func(id, severity, msg string) {
 		payload := map[string]interface{}{

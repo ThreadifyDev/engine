@@ -80,6 +80,114 @@ func postgresFixture(t *testing.T) (*PostgresStore, *pgxpool.Pool, *Policy, *oau
 	return store, pool, policy, service
 }
 
+func TestPostgresOAuthScopeRenamePreservesGrants(t *testing.T) {
+	store, pool, policy, service := postgresFixture(t)
+	ctx := t.Context()
+	actor := policy.Actor("user-1", "browser-session-hash")
+	client, err := service.CreateClient(ctx, actor, oauthserver.CreateClientInput{
+		Name: "Existing integration", ClientType: oauthserver.OAuthClientConfidential,
+		RedirectURIs: []string{"https://client.example/callback"}, AllowedScopes: PilotScopes(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := strings.Repeat("v", 43)
+	digest := sha256.Sum256([]byte(verifier))
+	authReq := oauthserver.AuthorizeRequest{
+		ClientID: client.Client.ClientID, RedirectURI: client.Client.RedirectURIs[0],
+		ResponseType: "code", Scope: PilotScopes(), State: "state",
+		CodeChallenge: base64.RawURLEncoding.EncodeToString(digest[:]), CodeChallengeMethod: "S256",
+	}
+	redirect, err := service.Consent(ctx, actor, oauthserver.ConsentRequest{
+		ClientID: authReq.ClientID, RedirectURI: authReq.RedirectURI, Scope: authReq.Scope,
+		State: authReq.State, CodeChallenge: authReq.CodeChallenge, CodeChallengeMethod: authReq.CodeChallengeMethod,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenReq := oauthserver.TokenRequest{
+		GrantType: "authorization_code", Code: parsed.Query().Get("code"),
+		RedirectURI: authReq.RedirectURI, CodeVerifier: verifier,
+		ClientID: authReq.ClientID, ClientSecret: client.ClientSecret,
+	}
+	tokens, err := service.Token(ctx, tokenReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep an unredeemed code as well as an existing access/refresh token pair.
+	pending, err := service.Authorize(ctx, actor, authReq)
+	if err != nil || pending.RequiresConsent || pending.RedirectURL == "" {
+		t.Fatalf("pending authorization = %+v, %v", pending, err)
+	}
+	parsed, err = url.Parse(pending.RedirectURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenReq.Code = parsed.Query().Get("code")
+
+	// Recreate the persisted scope values from before the rename.
+	_, err = pool.Exec(ctx, `
+UPDATE threadify_oauth_clients SET allowed_scopes = array_replace(allowed_scopes, 'rulebook.read.*', 'contract.read.*');
+UPDATE threadify_oauth_consents SET granted_scope = array_replace(granted_scope, 'rulebook.read.*', 'contract.read.*');
+UPDATE threadify_oauth_codes SET scope = array_replace(scope, 'rulebook.read.*', 'contract.read.*');
+UPDATE threadify_oauth_tokens SET scope = array_replace(scope, 'rulebook.read.*', 'contract.read.*');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err = NewPostgresStore(ctx, pool, "company-1", "installation-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, query := range []string{
+			`SELECT allowed_scopes FROM threadify_oauth_clients`,
+			`SELECT granted_scope FROM threadify_oauth_consents`,
+			`SELECT scope FROM threadify_oauth_codes WHERE consumed_at IS NULL`,
+			`SELECT scope FROM threadify_oauth_tokens`,
+		} {
+			var scopes []string
+			if err := pool.QueryRow(ctx, query).Scan(&scopes); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(scopes, " ") != strings.Join(PilotScopes(), " ") {
+				t.Fatalf("migration %d changed the scope ceiling: %s = %v", attempt, query, scopes)
+			}
+		}
+	}
+	if policy.ValidateScope("contract.read.*") == nil || policy.CanUseWithRoles([]string{"viewer"}, []string{"contract.read.*"}, "rulebook.read.orders") {
+		t.Fatal("old scope remains accepted by runtime policy")
+	}
+	userID, grants, err := store.AccessGrant(ctx, tokens.AccessToken)
+	if err != nil || !policy.CanUse(ctx, userID, grants, "rulebook.read.orders") || policy.CanUse(ctx, userID, grants, "rulebook.delete.orders") {
+		t.Fatalf("migrated access grant = %s %v, %v", userID, grants, err)
+	}
+	service, err = NewService(store, testRevisions{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Token(ctx, tokenReq); err != nil {
+		t.Fatalf("redeem pre-migration code: %v", err)
+	}
+	if _, err := service.Token(ctx, oauthserver.TokenRequest{
+		GrantType: "refresh_token", RefreshToken: tokens.RefreshToken,
+		ClientID: authReq.ClientID, ClientSecret: client.ClientSecret,
+	}); err != nil {
+		t.Fatalf("refresh pre-migration token: %v", err)
+	}
+	authorized, err := service.Authorize(ctx, actor, authReq)
+	if err != nil || authorized.RequiresConsent || authorized.RedirectURL == "" {
+		t.Fatalf("existing client/consent after migration = %+v, %v", authorized, err)
+	}
+	authReq.Scope = []string{"contract.read.*"}
+	if _, err := service.Authorize(ctx, actor, authReq); err == nil {
+		t.Fatal("authorization accepted the old scope")
+	}
+}
+
 func TestPostgresOAuthRealGrantLifecycle(t *testing.T) {
 	store, pool, policy, service := postgresFixture(t)
 	ctx := t.Context()
@@ -87,7 +195,7 @@ func TestPostgresOAuthRealGrantLifecycle(t *testing.T) {
 	if _, err := service.CreateClient(ctx, actor, oauthserver.CreateClientInput{Name: "Untrusted redirect", ClientType: oauthserver.OAuthClientPublic, RedirectURIs: []string{"http://outside.example/callback"}, AllowedScopes: PilotScopes()}); !errors.Is(err, oauthserver.ErrInvalidOAuthClient) {
 		t.Fatalf("non-HTTPS external redirect accepted: %v", err)
 	}
-	client, err := service.CreateClient(ctx, actor, oauthserver.CreateClientInput{Name: "Contract app", ClientType: oauthserver.OAuthClientConfidential, RedirectURIs: []string{"https://client.example/callback"}, AllowedScopes: PilotScopes()})
+	client, err := service.CreateClient(ctx, actor, oauthserver.CreateClientInput{Name: "Rulebook app", ClientType: oauthserver.OAuthClientConfidential, RedirectURIs: []string{"https://client.example/callback"}, AllowedScopes: PilotScopes()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,10 +241,10 @@ func TestPostgresOAuthRealGrantLifecycle(t *testing.T) {
 		t.Fatalf("code replay: %v", err)
 	}
 	userID, grants, err := store.AccessGrant(ctx, tokens.AccessToken)
-	if err != nil || userID != "user-1" || !policy.CanUse(ctx, userID, grants, "contract.read.contract-1") {
+	if err != nil || userID != "user-1" || !policy.CanUse(ctx, userID, grants, "rulebook.read.rulebook-1") {
 		t.Fatalf("access grant: %s %v", userID, err)
 	}
-	if policy.CanUse(ctx, userID, grants, "contract.delete.contract-1") {
+	if policy.CanUse(ctx, userID, grants, "rulebook.delete.rulebook-1") {
 		t.Fatal("write permission escaped read scope")
 	}
 	apps, err := service.ListConnectedApps(ctx, actor)
@@ -180,7 +288,7 @@ func TestPostgresOAuthRealGrantLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if policy.CanUse(ctx, userID, grants, "contract.read.contract-1") {
+	if policy.CanUse(ctx, userID, grants, "rulebook.read.rulebook-1") {
 		t.Fatal("removed role still grants access")
 	}
 	if _, err := service.Authorize(ctx, actor, authReq); !errors.Is(err, oauthserver.ErrAccessDenied) {
@@ -194,7 +302,7 @@ func TestPostgresOAuthRealGrantLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if policy.CanUse(ctx, userID, grants, "contract.read.contract-1") {
+	if policy.CanUse(ctx, userID, grants, "rulebook.read.rulebook-1") {
 		t.Fatal("suspended user still grants access")
 	}
 	_, err = pool.Exec(ctx, `UPDATE users SET status='active' WHERE id='user-1'`)

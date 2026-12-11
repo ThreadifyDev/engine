@@ -233,7 +233,7 @@ func TestGraphQL_CheckCredits_WithMeter(t *testing.T) {
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($meter: String, $amount: Int) { checkCredits(meter: $meter, amount: $amount) }",
 		Variables: map[string]interface{}{
-			"meter":  "contract_execution",
+			"meter":  "rulebook_execution",
 			"amount": 1000, // 1 millicent
 		},
 	})
@@ -284,7 +284,7 @@ func TestGraphQL_CheckCredits_InsufficientCredits(t *testing.T) {
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($meter: String, $amount: Int) { checkCredits(meter: $meter, amount: $amount) }",
 		Variables: map[string]interface{}{
-			"meter":  "contract_execution",
+			"meter":  "rulebook_execution",
 			"amount": 100000000, // 100,000 cents = 1,000 dollars
 		},
 	})
@@ -350,7 +350,7 @@ func TestGraphQL_CheckCredits_NegativeMeterAmount(t *testing.T) {
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($meter: String, $amount: Int) { checkCredits(meter: $meter, amount: $amount) }",
 		Variables: map[string]interface{}{
-			"meter":  "contract_execution",
+			"meter":  "rulebook_execution",
 			"amount": -5000,
 		},
 	})

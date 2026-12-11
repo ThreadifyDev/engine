@@ -140,10 +140,10 @@ func (sr *ScopeResolver) ResolveUserScope(threadID, userID string) string {
         return "viewer"
     }
     
-    // 3. Check contract role
-    if thread.ContractName != "" {
+    // 3. Check rulebook role
+    if thread.RulebookName != "" {
         role := sr.getUserRole(userID)
-        if sr.hasRoleInContract(thread.ContractName, role) {
+        if sr.hasRoleInRulebook(thread.RulebookName, role) {
             return "participant"
         }
     }
@@ -308,7 +308,7 @@ func (h *WebSocketHandler) HandleMessage(conn *websocket.Conn, msg []byte) {
         
     case "thread":
         // Resolve or create req.ThreadKey under the authenticated company.
-        // Reject closed threads and conflicting contracts before subscribing.
+        // Reject closed threads and conflicting rulebooks before subscribing.
         threadID := h.resolveThread(req)
         h.consumer.SubscribeToThread(userID, threadID)
         

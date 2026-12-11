@@ -230,7 +230,7 @@ CREATE TABLE api_keys(id varchar(255) PRIMARY KEY, company_id varchar(255), user
 	require.False(t, result.IsError)
 	require.Contains(t, result.Content[0].(*mcp.TextContent).Text, "totalCount")
 
-	mutationReq, err := http.NewRequest("POST", serverURL+"/graphql", strings.NewReader(`{"query":"mutation { deleteAllContracts }"}`))
+	mutationReq, err := http.NewRequest("POST", serverURL+"/graphql", strings.NewReader(`{"query":"mutation { deleteAllRulebooks }"}`))
 	require.NoError(t, err)
 	mutationReq.Header.Set("Authorization", "Bearer "+tokens.Access)
 	resp, err = client.Do(mutationReq)

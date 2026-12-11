@@ -1,11 +1,11 @@
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PREFIX_REGEX = /^(tag|contract|ref|thread|team):/i;
+const PREFIX_REGEX = /^(tag|rulebook|ref|thread|team):/i;
 
-type SearchPrefix = 'tag' | 'contract' | 'ref' | 'thread' | 'team';
+type SearchPrefix = 'tag' | 'rulebook' | 'ref' | 'thread' | 'team';
 
 export interface ParsedThreadSearch {
   threadId?: string;
-  contract?: string;
+  rulebook?: string;
   reference?: string;
   tag?: string;
   team?: string;
@@ -60,8 +60,8 @@ function assignPrefixValue(result: ParsedThreadSearch, key: SearchPrefix, value:
     case 'tag':
       result.tag = value;
       break;
-    case 'contract':
-      result.contract = value;
+    case 'rulebook':
+      result.rulebook = value;
       break;
     case 'ref':
       result.reference = value;

@@ -7,7 +7,7 @@ import (
 // ThreadInvitationClaims represents JWT claims for thread invitations.
 type ThreadInvitationClaims struct {
 	ThreadID    string
-	Role        string // Business/contract role
+	Role        string // Business/rulebook role
 	AccessLevel string // owner | participant | observer | external
 	InvitedBy   string
 	jwt.RegisteredClaims
@@ -47,7 +47,7 @@ type JoinThreadResponse struct {
 	Status      string
 	Code        string
 	ThreadID    string
-	ContractID  string
+	RulebookID  string
 	Role        string
 	AccessLevel string
 	Message     string

@@ -31,25 +31,11 @@ import (
 
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/fusedpb"
-	"github.com/threadify/engine/pkg/webhook"
 )
 
-// FusedThreadWriter is the narrow ingestion interface satisfied by *ThreadService.
-type FusedThreadWriter interface {
-	LookupThreadForIngestion(ctx context.Context, threadID, ownerID, companyID string) (*domain.Thread, error)
-	StartThreadForIngestion(ctx context.Context, req *domain.StartThreadCmd, ownerID, companyID string) *domain.StartThreadResponse
-	RecordEventForIngestion(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string) *domain.RecordEventResponse
-}
-
-type FusedWebhookIngestResult struct {
-	Duplicate       bool     `json:"duplicate"`
-	DeliveryID      string   `json:"deliveryId"`
-	Service         string   `json:"service"`
-	Event           string   `json:"event"`
-	MatchedMappings int      `json:"matchedMappings"`
-	ThreadIDs       []string `json:"threadIds"`
-	StepIDs         []string `json:"stepIds"`
-}
+// Retain Fused's public types while sharing provider-neutral ingestion.
+type FusedThreadWriter = WebhookThreadWriter
+type FusedWebhookIngestResult = WebhookIngestResult
 
 // VerifyHTTPWebhookAuth validates an inbound HTTP webhook request against the team's decrypted webhook secret.
 // Supports HMAC-SHA256 (`X-Fused-Signature` / `X-Webhook-Signature`: `sha256=<hex>` or `<hex>`)
@@ -329,145 +315,7 @@ func (s *FusedService) applyCodeWebhookOutput(
 	deliveryID, serviceSlug, eventName string,
 	execOut ExecutedWebhookOutput,
 ) (string, string, error) {
-	out := execOut.Output
-	if out == nil {
-		return "", "", errors.New("webhook handler returned nil output")
-	}
-
-	linkRefKey := strings.TrimSpace(out.Thread.RefKey)
-	corrValue := strings.TrimSpace(out.Thread.Value)
-	if corrValue != "" && linkRefKey == "" {
-		linkRefKey = "threadify.thread_key"
-	}
-
-	businessRefs := map[string]string{}
-	if corrValue != "" && linkRefKey != "threadify.thread_key" {
-		businessRefs[linkRefKey] = corrValue
-	}
-	for k, v := range out.Refs {
-		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
-			businessRefs[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-	}
-
-	ctxMap := map[string]string{}
-	for k, v := range out.Context {
-		ctxMap[k] = v
-	}
-	ctxMap["fused_service"] = serviceSlug
-	ctxMap["fused_event"] = eventName
-	ctxMap["fused_delivery_id"] = deliveryID
-	ctxMap["webhook_handler"] = execOut.HandlerName
-
-	ownerID := "fused:" + fallbackNonEmpty(serviceSlug, "webhook")
-	serviceActor := "fused/" + fallbackNonEmpty(serviceSlug, "webhook")
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	rulebookOnNew := strings.TrimSpace(out.Thread.Rulebook)
-
-	// 1. Join any existing active thread in `(companyID, teamID)` matching `(linkRefKey == corrValue)`,
-	//    regardless of which rulebook (or general thread) governs that existing thread.
-	var existingThread *domain.Thread
-	threadID := ""
-	if corrValue != "" {
-		if foundID, fErr := s.store.FindActiveThreadByRef(ctx, team.CompanyID, team.ID, "", linkRefKey, corrValue); fErr == nil && foundID != "" {
-			if th, lErr := threads.LookupThreadForIngestion(ctx, foundID, ownerID, team.CompanyID); lErr == nil && th != nil {
-				existingThread = th
-				threadID = foundID
-			}
-		}
-	}
-
-	// 2. If no active thread matched yet, start a new thread (general thread by default, or governed by `thread.rulebook`).
-	seedKey := corrValue
-	if seedKey == "" {
-		seedKey = "fused:" + deliveryID + ":" + execOut.HandlerName
-	} else if linkRefKey != "threadify.thread_key" {
-		seedKey = linkRefKey + "=" + corrValue
-	}
-	if threadID == "" {
-		threadID = deterministicFusedThreadID(team.CompanyID, team.ID, rulebookOnNew, seedKey)
-		if th, lookupErr := threads.LookupThreadForIngestion(ctx, threadID, ownerID, team.CompanyID); lookupErr == nil && th != nil {
-			existingThread = th
-		} else if errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
-			startRefs := map[string]string{
-				"threadify.thread_key": seedKey,
-			}
-			if linkRefKey == "threadify.thread_key" && corrValue != "" {
-				startRefs["threadify.thread_key"] = corrValue
-			}
-			for k, v := range businessRefs {
-				startRefs[k] = v
-			}
-			label := strings.TrimSpace(out.Thread.Label)
-			if label == "" {
-				prefix := fallbackNonEmpty(rulebookOnNew, serviceSlug+"."+eventName)
-				displayKey := fallbackNonEmpty(corrValue, deliveryID)
-				label = fmt.Sprintf("%s (%s)", prefix, displayKey)
-			}
-			startResp := threads.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
-				Action:       ActionStartThread,
-				ThreadID:     threadID,
-				Label:        label,
-				ContractName: rulebookOnNew,
-				Role:         "owner",
-				ServiceName:  serviceActor,
-				StartedAt:    nowStr,
-				Refs:         startRefs,
-				Tags:         []string{"fused", "fused:" + serviceSlug},
-			}, ownerID, team.CompanyID)
-			if startResp == nil || (startResp.Status != StepStatusSuccess && !strings.Contains(strings.ToLower(startResp.Message), "already exists")) {
-				if th, recheckErr := threads.LookupThreadForIngestion(ctx, threadID, ownerID, team.CompanyID); recheckErr != nil {
-					msg := "failed to start thread for @threadify/webhooks handler"
-					if startResp != nil && startResp.Message != "" {
-						msg = startResp.Message
-					}
-					return "", "", errors.New(msg)
-				} else {
-					existingThread = th
-				}
-			}
-		} else if lookupErr != nil {
-			return "", "", lookupErr
-		}
-	}
-	_ = s.store.EnsureThreadTeam(ctx, threadID, team.ID)
-
-	stepRefs := map[string]string{}
-	for k, v := range businessRefs {
-		if k == "threadify.thread_key" && existingThread != nil {
-			continue
-		}
-		stepRefs[k] = v
-	}
-
-	stepStatus := strings.TrimSpace(out.Status)
-	if stepStatus == "" {
-		stepStatus = webhook.DefaultStepStatus()
-	}
-	idempKey := fmt.Sprintf("fused:%s:wh:%s", deliveryID, execOut.HandlerName)
-	recResp := threads.RecordEventForIngestion(ctx, &domain.RecordEventCmd{
-		Action:         ActionRecordThreadEvent,
-		ThreadID:       threadID,
-		StepName:       out.Step,
-		Type:           "fused_webhook",
-		StartedAt:      nowStr,
-		FinishedAt:     nowStr,
-		Context:        ctxMap,
-		Refs:           stepRefs,
-		Status:         stepStatus,
-		ServiceName:    serviceActor,
-		IdempotencyKey: idempKey,
-	}, ownerID, team.CompanyID)
-	if recResp == nil {
-		return "", "", errors.New("record step for @threadify/webhooks handler returned nil response")
-	}
-	if recResp.IsDuplicate {
-		return threadID, recResp.StepID, nil
-	}
-	if recResp.Status != StepStatusSuccess {
-		return "", "", fmt.Errorf("record step %q failed: %s", out.Step, recResp.Message)
-	}
-	return threadID, recResp.StepID, nil
+	return applyCodeWebhookOutput(ctx, s.store, threads, team, "fused", deliveryID, serviceSlug, eventName, execOut)
 }
 
 func (s *FusedService) matchMappingsFlexible(ctx context.Context, companyID, teamID, serviceSlug, eventName string) ([]domain.FusedEventMapping, error) {
@@ -569,7 +417,7 @@ func (s *FusedService) applySingleMapping(
 	ownerID := "fused:" + fallbackNonEmpty(serviceSlug, "webhook")
 	serviceActor := "fused/" + fallbackNonEmpty(serviceSlug, "webhook")
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	labelPrefix := fallbackNonEmpty(m.ContractName, serviceSlug+"."+eventName)
+	labelPrefix := fallbackNonEmpty(m.RulebookName, serviceSlug+"."+eventName)
 
 	// 1. If a thread connection key + value matched, first resolve any existing active thread
 	//    in this team carrying `(linkRefKey == corrValue)` so webhooks attach directly onto
@@ -577,7 +425,7 @@ func (s *FusedService) applySingleMapping(
 	var existingThread *domain.Thread
 	threadID := ""
 	if corrValue != "" {
-		if foundID, fErr := s.store.FindActiveThreadByRef(ctx, team.CompanyID, team.ID, m.ContractName, linkRefKey, corrValue); fErr == nil && foundID != "" {
+		if foundID, fErr := s.store.FindActiveThreadByRef(ctx, team.CompanyID, team.ID, m.RulebookName, linkRefKey, corrValue); fErr == nil && foundID != "" {
 			if th, lErr := threads.LookupThreadForIngestion(ctx, foundID, ownerID, team.CompanyID); lErr == nil && th != nil {
 				existingThread = th
 				threadID = foundID
@@ -593,7 +441,7 @@ func (s *FusedService) applySingleMapping(
 		seedKey = linkRefKey + "=" + corrValue
 	}
 	if threadID == "" {
-		threadID = deterministicFusedThreadID(team.CompanyID, team.ID, m.ContractName, seedKey)
+		threadID = deterministicFusedThreadID(team.CompanyID, team.ID, m.RulebookName, seedKey)
 		if th, lookupErr := threads.LookupThreadForIngestion(ctx, threadID, ownerID, team.CompanyID); lookupErr == nil && th != nil {
 			existingThread = th
 		} else if errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
@@ -611,7 +459,7 @@ func (s *FusedService) applySingleMapping(
 				Action:       ActionStartThread,
 				ThreadID:     threadID,
 				Label:        fmt.Sprintf("%s (%s)", labelPrefix, displayKey),
-				ContractName: m.ContractName,
+				RulebookName: m.RulebookName,
 				Role:         "owner",
 				ServiceName:  serviceActor,
 				StartedAt:    nowStr,
@@ -676,9 +524,8 @@ func (s *FusedService) applySingleMapping(
 	return threadID, recResp.StepID, nil
 }
 
-func deterministicFusedThreadID(companyID, teamID, contractName, threadKey string) string {
-	seed := fmt.Sprintf("threadify:fused-thread:%s:%s:%s:%s", companyID, teamID, contractName, threadKey)
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(seed)).String()
+func deterministicFusedThreadID(companyID, teamID, rulebookName, threadKey string) string {
+	return deterministicWebhookThreadID("fused", companyID, teamID, rulebookName, threadKey)
 }
 
 // ExtractDotPathAny traverses a JSON map by dot-separated path (e.g. "data.object.id").

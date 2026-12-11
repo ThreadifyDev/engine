@@ -1,13 +1,13 @@
 import { Link } from 'react-router';
 import {
   AlertTriangle, ArrowRight, Ban, BookOpen, CheckCircle2, Clock,
-  EyeOff, ExternalLink, ShieldAlert, Sparkles, Timer, Workflow as JobIcon, XCircle,
+  EyeOff, ExternalLink, Shield, ShieldAlert, Sparkles, Timer, Workflow as JobIcon, XCircle,
 } from 'lucide-react';
-import { rulebookLink } from '~/components/contracts/rulebook';
+import { rulebookLink } from '~/components/rulebooks/rulebook';
 import type {
-  ComparisonFlowNode, ComparisonRulebookInfo, ComparisonTimer, StepDenial, JobRunInfo,
+  AttachedRuleCheck, ComparisonFlowNode, ComparisonRulebookInfo, ComparisonTimer, StepDenial, JobRunInfo,
 } from '~/lib/graphql';
-import { formatStepDuration, formatTimerDelta, nodeMeta } from './comparison-layout';
+import { attachedRulesOf, formatStepDuration, formatTimerDelta, nodeMeta } from './comparison-layout';
 
 const STATUS_BADGE: Record<string, [string, string]> = {
   passed: ['Passed', 'bg-green-200 text-ink border-ink'],
@@ -51,7 +51,12 @@ export function ComparisonNodeDetail({
   onOpenActualStep?: (stepName: string, idempotencyKey?: string) => void;
 }) {
   const m = nodeMeta(node);
-  const [statusLabel, statusCls] = STATUS_BADGE[node.status] ?? [node.status, 'bg-stone-100 text-ink border-ink/50'];
+  const defaultBadge: [string, string] =
+    node.status === 'missing' && node.kind === 'step'
+      ? ['Missing prerequisite', 'bg-red-200 text-ink border-ink']
+      : STATUS_BADGE[node.status] ?? [node.status, 'bg-stone-100 text-ink border-ink/50'];
+  const [statusLabel, statusCls] = defaultBadge;
+  const attachedRules: AttachedRuleCheck[] = attachedRulesOf(node);
   const violations: any[] = Array.isArray(m.violations) ? m.violations : [];
   const denials: StepDenial[] = Array.isArray(m.denials) ? m.denials : [];
   const denialCount = Number(m.denialCount ?? 0);
@@ -60,6 +65,8 @@ export function ComparisonNodeDetail({
   const matchingTimer = node.kind === 'rule'
     ? timers.find(t => t.rule === node.label && (!m.rulebook || t.rulebook === m.rulebook))
     : undefined;
+  const attachedRuleNames = new Set(attachedRules.map(r => r.name));
+  const extraViolations = violations.filter(v => !v.rule || !attachedRuleNames.has(v.rule));
 
   return (
     <div className="space-y-4">
@@ -78,7 +85,7 @@ export function ComparisonNodeDetail({
         <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
           <div className="rounded-lg border border-ink/30 bg-white px-3 py-2">
             <div className="text-[10px] font-bold uppercase text-stone-500">Rulebook expected</div>
-            <div className="mt-0.5 font-bold text-ink">{node.expected ? 'Yes · Declared' : 'No · Undeclared'}</div>
+            <div className="mt-0.5 font-bold text-ink">{node.expected ? 'Yes · Declared' : m.referenced ? 'Referenced by a check' : 'No · Undeclared'}</div>
           </div>
           <div className="rounded-lg border border-ink/30 bg-white px-3 py-2">
             <div className="text-[10px] font-bold uppercase text-stone-500">Thread did</div>
@@ -149,6 +156,112 @@ export function ComparisonNodeDetail({
         </div>
       )}
 
+      {attachedRules.length > 0 && (
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-stone-600">
+            <Shield className="h-3.5 w-3.5" /> Rule checks on this {node.kind} ({attachedRules.length})
+          </div>
+          {attachedRules.map(rule => {
+            const [rLabel, rCls] = STATUS_BADGE[rule.status] ?? [rule.status, 'bg-stone-100 text-ink border-ink/50'];
+            const ruleTimer = timers.find(t => t.rule === rule.name && t.rulebook === rule.rulebook);
+            return (
+              <div
+                key={`${rule.rulebook}:${rule.name}`}
+                className={`rounded-xl border-2 border-ink p-3.5 space-y-2 shadow-sm ${
+                  rule.status === 'violated'
+                    ? 'bg-red-50/80'
+                    : rule.status === 'denied'
+                      ? 'bg-rose-50/80'
+                      : rule.status === 'timer_pending'
+                        ? 'bg-cloud-light/40'
+                        : 'bg-white'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-extrabold text-ink">{rule.name}</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-extrabold ${rCls}`}>{rLabel}</span>
+                    {rule.severity && (
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${SEV_CLS[rule.severity] ?? SEV_CLS.info}`}>
+                        {rule.severity}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {rule.description && <p className="text-stone-700">{rule.description}</p>}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {rule.trigger && (
+                      <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono font-bold text-stone-700">{rule.trigger}</span>
+                    )}
+                    <span className="font-mono text-stone-600">
+                      {rule.rulebook}{rule.rulebookVersion ? ` v${rule.rulebookVersion}` : ''}
+                    </span>
+                  </div>
+                  {rule.rulebook && (
+                    <Link
+                      to={rulebookLink(rule.rulebook, rule.rulebookVersion)}
+                      className="inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2"
+                    >
+                      Rulebook <ExternalLink className="h-3 w-3" />
+                    </Link>
+                  )}
+                </div>
+
+                {rule.stepReferences && rule.stepReferences.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-bold text-stone-500">References:</span>
+                    {rule.stepReferences.map(req => (
+                      <code key={req} className="rounded border border-stone-200 bg-cream px-1.5 py-0.5 font-mono text-ink">
+                        {req}
+                      </code>
+                    ))}
+                  </div>
+                )}
+
+                {rule.violations && rule.violations.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {rule.violations.map((v, idx) => (
+                      <div key={idx} className="rounded-lg border border-red-300 bg-white/90 p-2.5 space-y-1">
+                        <p className="font-semibold text-red-900">{v.message}</p>
+                        {v.evidence != null && (
+                          <pre className="max-h-32 overflow-auto rounded bg-ink p-2 font-mono text-[10.5px] text-cream">
+                            {JSON.stringify(v.evidence, null, 2)}
+                          </pre>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : rule.message && (rule.status === 'violated' || rule.status === 'denied') ? (
+                  <p className="rounded-lg border border-red-300 bg-white/90 p-2.5 font-semibold text-red-900">{rule.message}</p>
+                ) : null}
+
+                {ruleTimer && (
+                  <div className="rounded-lg border border-ink/25 bg-white/80 p-2.5 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold text-ink">
+                      <Timer className="h-3.5 w-3.5" /> Timer ({ruleTimer.wait}): <span className="capitalize">{ruleTimer.status}</span>
+                    </div>
+                    {ruleTimer.deadlineAt && (
+                      <div className="text-stone-700">
+                        Deadline: <span className="font-mono">{fmtTime(ruleTimer.deadlineAt)}</span>
+                        {ruleTimer.status === 'pending' && (
+                          <span className="ml-2 rounded-full border border-ink bg-sun px-2 py-0.5 font-bold text-ink">
+                            {formatTimerDelta(ruleTimer.deadlineAt)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {ruleTimer.message && <p className="text-stone-600">{ruleTimer.message}</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {m.nextMode && (
         <div className="rounded-xl border-2 border-ink bg-sun-light/70 p-3.5 text-xs space-y-1">
           <div className="flex items-center gap-1.5 font-extrabold text-ink">
@@ -212,12 +325,12 @@ export function ComparisonNodeDetail({
         </div>
       )}
 
-      {violations.length > 0 && (
+      {extraViolations.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-red-700">
-            <AlertTriangle className="h-3.5 w-3.5" /> Violations ({violations.length})
+            <AlertTriangle className="h-3.5 w-3.5" /> Violations ({extraViolations.length})
           </div>
-          {violations.map((v, idx) => (
+          {extraViolations.map((v, idx) => (
             <div key={idx} className="rounded-xl border-2 border-ink bg-red-50 p-3 text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-ink">{v.rule || 'Rule violation'}</span>

@@ -13,7 +13,7 @@ const output = await build({
         UnshareConfirmModal,
         DeleteBlockedModal,
         DeprecateRulebookModal,
-      } from './app/components/contracts/RulebookSharingModals';
+      } from './app/components/rulebooks/RulebookSharingModals';
       export { RulebookHasImportersError } from './app/lib/api';
       export const renderUnshareModal = (props) =>
         renderToStaticMarkup(React.createElement(UnshareConfirmModal, props));

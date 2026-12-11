@@ -40,10 +40,10 @@ type CacheManager interface {
 
 	ClearThreadRoles(threadID string)
 
-	// Contract graph caching
-	GetContractGraph(contractName string, version int, companyID string) (*ContractGraph, bool)
-	SetContractGraph(contractName string, version int, companyID string, graph *ContractGraph)
-	ClearContractCache(contractName string, version int, companyID string)
+	// Rulebook graph caching
+	GetRulebookGraph(rulebookName string, version int, companyID string) (*RulebookGraph, bool)
+	SetRulebookGraph(rulebookName string, version int, companyID string, graph *RulebookGraph)
+	ClearRulebookCache(rulebookName string, version int, companyID string)
 
 	// Step status caching (for duplicate detection)
 	GetStepStatus(stepHashKey string) (string, bool)
@@ -67,16 +67,16 @@ type TimeoutMonitor interface {
 	CancelTimeout(ctx context.Context, timeoutID, threadID, reason string) error
 }
 
-// ContractService defines the interface for rulebook/contract management
-type ContractService interface {
-	GetAllContracts(ctx context.Context, companyID string, search string, limit, offset int) (int, interface{})
-	CreateContract(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{})
-	GetContract(ctx context.Context, contractID, companyID string, version *int) (int, interface{})
-	UpdateContract(ctx context.Context, contractID, companyID, createdBy, source string) (int, interface{})
-	DeleteContract(ctx context.Context, contractID, companyID string) (int, interface{})
-	GetAllContractVersions(ctx context.Context, contractID, companyID string, limit, offset int) (int, interface{})
-	GetContractVersion(ctx context.Context, contractID string, version int, companyID string) (int, interface{})
-	DeleteContractVersion(ctx context.Context, contractID string, version int, companyID string) (int, interface{})
+// RulebookService defines the interface for rulebook management
+type RulebookService interface {
+	GetAllRulebooks(ctx context.Context, companyID string, search string, limit, offset int) (int, interface{})
+	CreateRulebook(ctx context.Context, ownerID, companyID, createdBy, source string) (int, interface{})
+	GetRulebook(ctx context.Context, rulebookID, companyID string, version *int) (int, interface{})
+	UpdateRulebook(ctx context.Context, rulebookID, companyID, createdBy, source string) (int, interface{})
+	DeleteRulebook(ctx context.Context, rulebookID, companyID string) (int, interface{})
+	GetAllRulebookVersions(ctx context.Context, rulebookID, companyID string, limit, offset int) (int, interface{})
+	GetRulebookVersion(ctx context.Context, rulebookID string, version int, companyID string) (int, interface{})
+	DeleteRulebookVersion(ctx context.Context, rulebookID string, version int, companyID string) (int, interface{})
 }
 
 // ThreadService defines the interface for thread-related operations
@@ -114,7 +114,7 @@ type NotificationConsumer interface {
 type NotificationRouter interface {
 	HandleConnect(sessionID, ownerID string, maxInFlight int, conn WSConnection, connMutex WSMutex) error
 	HandleDisconnect(sessionID string) error
-	HandleSubscribe(sessionID, stepName, contract string, eventTypes []string) error
+	HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error
 	HandleAck(ackToken string) error
 }
 

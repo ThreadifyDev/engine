@@ -263,7 +263,7 @@ func executeJobHTTP(
 			return httpExecResponse{Error: err.Error()}, rec
 		}
 	case transport == nil && cfg.Egress != nil:
-		transport = cfg.Egress.transport()
+		transport = cfg.Egress.Transport()
 	case transport == nil:
 		transport = defaultHTTPTransport
 	}

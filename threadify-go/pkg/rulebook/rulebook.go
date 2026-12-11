@@ -82,11 +82,11 @@ const (
 )
 
 // RelationResolver lazily loads a thread's direct parent or child threads when
-// a rule calls `thread.parent()`, `thread.children(contract?)`, or
-// `thread.child(contract?)`. Implementations must scope lookups to the owning company.
+// a rule calls `thread.parent()`, `thread.children(rulebook?)`, or
+// `thread.child(rulebook?)`. Implementations must scope lookups to the owning company.
 type RelationResolver interface {
 	Parent(ctx context.Context, threadID string, refs map[string]string) (*Thread, error)
-	Children(ctx context.Context, threadID string, refs map[string]string, contract string) ([]Thread, error)
+	Children(ctx context.Context, threadID string, refs map[string]string, rulebook string) ([]Thread, error)
 }
 
 // ImportRef names another rulebook imported by this rulebook.
@@ -138,14 +138,15 @@ type NextTargetSpec struct {
 
 // Rule describes one rule, as declared in the rulebook.
 type Rule struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	On          []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and job events ("$job.completed", "$job.failed", "$job.*")
-	Before      []string         `json:"before"`
-	After       *AfterSpec       `json:"after,omitempty"`
-	Severity    string           `json:"severity"`
-	Triggers    []string         `json:"triggers,omitempty"`
-	NextTargets []NextTargetSpec `json:"nextTargets,omitempty"`
+	Name           string           `json:"name"`
+	Description    string           `json:"description"`
+	On             []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and job events ("$job.completed", "$job.failed", "$job.*")
+	Before         []string         `json:"before"`
+	After          *AfterSpec       `json:"after,omitempty"`
+	Severity       string           `json:"severity"`
+	Triggers       []string         `json:"triggers,omitempty"`
+	NextTargets    []NextTargetSpec `json:"nextTargets,omitempty"`
+	StepReferences []string         `json:"stepReferences,omitempty"` // Inferred lookups; these do not imply required steps or ordering.
 }
 
 // Step is a recorded step as rules see it.
@@ -162,7 +163,7 @@ type Step struct {
 // Thread is the thread as rules see it. Steps are oldest first.
 type Thread struct {
 	ID           string                `json:"id"`
-	Contract     string                `json:"contract"`
+	Rulebook     string                `json:"rulebook"`
 	Status       string                `json:"status"`
 	StartedAt    string                `json:"startedAt,omitempty"`
 	Refs         map[string]string     `json:"refs"`
@@ -619,14 +620,14 @@ func registerRelationHostFuncs(ctx context.Context, vm *quickjs.VM, in Input) (*
 		if !allowed[threadID] {
 			return nil, errors.New("children lookup is only allowed on the evaluated thread or its linked relatives")
 		}
-		refsRaw, contract := "", ""
+		refsRaw, rulebook := "", ""
 		if len(args) >= 2 && args[1] != nil {
 			refsRaw = fmt.Sprint(args[1])
 		}
 		if len(args) >= 3 && args[2] != nil {
-			contract = strings.TrimSpace(fmt.Sprint(args[2]))
+			rulebook = strings.TrimSpace(fmt.Sprint(args[2]))
 		}
-		cacheKey := threadID + "\x00" + contract
+		cacheKey := threadID + "\x00" + rulebook
 		if cached, ok := childrenCache[cacheKey]; ok {
 			return cached, nil
 		}
@@ -634,7 +635,7 @@ func registerRelationHostFuncs(ctx context.Context, vm *quickjs.VM, in Input) (*
 			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
 		}
 		lookups++
-		children, err := in.Relations.Children(ctx, threadID, parseRefs(refsRaw), contract)
+		children, err := in.Relations.Children(ctx, threadID, parseRefs(refsRaw), rulebook)
 		if err != nil {
 			return nil, err
 		}

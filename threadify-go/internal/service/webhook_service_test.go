@@ -278,12 +278,12 @@ func (s *memWebhookStore) ListAllActiveLive(_ context.Context) ([]domain.LiveWeb
 
 type stubThreadLookup struct {
 	threadID string
-	contract string
+	rulebook string
 	label    string
 }
 
 func (s *stubThreadLookup) FindActiveThreadSummaryByRef(_ context.Context, _, _, _, _ string) (string, string, string, error) {
-	return s.threadID, s.contract, s.label, nil
+	return s.threadID, s.rulebook, s.label, nil
 }
 
 func TestCodeWebhookMultiEventSyncTestIngestAndPause(t *testing.T) {
@@ -360,7 +360,7 @@ module.exports.default = webhook("stripe-charges", {
 	require.Equal(t, "ord_100", resStart.RefValue)
 
 	lookup.threadID = "sdk-order-100"
-	lookup.contract = "order_flow"
+	lookup.rulebook = "order_flow"
 	lookup.label = "Checkout 100"
 	code, testRespJoin := whSvc.TestWebhook(ctx, "comp-1", TestWebhookRequest{
 		Compiled: compiledJS,
@@ -371,7 +371,7 @@ module.exports.default = webhook("stripe-charges", {
 	resJoin := testRespJoin.(map[string]any)["threadResolution"].(*WebhookThreadResolution)
 	require.Equal(t, "join_existing", resJoin.Action)
 	require.Equal(t, "sdk-order-100", resJoin.ThreadID)
-	require.Equal(t, "order_flow", resJoin.Contract)
+	require.Equal(t, "order_flow", resJoin.Rulebook)
 	require.Equal(t, "Checkout 100", resJoin.Label)
 
 	// 2. Sync & publish live.
@@ -392,7 +392,7 @@ module.exports.default = webhook("stripe-charges", {
 	writer.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
 		ThreadID:     existingThreadID,
 		Label:        "Checkout 100",
-		ContractName: "order_flow",
+		RulebookName: "order_flow",
 		Refs: map[string]string{
 			"threadify.thread_key": "checkout-key-100",
 			"order_id":             "ord_100",
@@ -417,7 +417,7 @@ module.exports.default = webhook("stripe-charges", {
 	require.Equal(t, 1, res1.MatchedMappings)
 	require.Equal(t, []string{existingThreadID}, res1.ThreadIDs)
 
-	// 4. Event 2 (`stripe.charge.disputed`) for unknown `ord_999` starts a new general thread (`ContractName == ""`)!
+	// 4. Event 2 (`stripe.charge.disputed`) for unknown `ord_999` starts a new general thread (`RulebookName == ""`)!
 	res2, err := fusedSvc.IngestWebhookEvent(ctx, writer, team, "deliv-wh-2", "stripe", "charge.disputed", "grpc", map[string]any{
 		"body": map[string]any{
 			"data": map[string]any{
@@ -446,8 +446,8 @@ module.exports.default = webhook("stripe-charges", {
 	require.False(t, leakedPII)
 	_, overwroteKey := writer.events[0].Refs["threadify.thread_key"]
 	require.False(t, overwroteKey)
-	// Second event started a new general thread (`ContractName == ""`) and recorded failed dispute step.
-	require.Equal(t, "", writer.threads[newThreadID].ContractName)
+	// Second event started a new general thread (`RulebookName == ""`) and recorded failed dispute step.
+	require.Equal(t, "", writer.threads[newThreadID].RulebookName)
 	require.Equal(t, "ord_999", writer.threads[newThreadID].Refs["order_id"])
 	require.Equal(t, "charge_disputed", writer.events[1].StepName)
 	require.Equal(t, "failed", writer.events[1].Status)

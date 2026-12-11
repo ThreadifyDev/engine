@@ -53,7 +53,7 @@ func (s *ThreadService) HandleWait(ctx context.Context, req domain.WaitRequest, 
 		if _, err := uuid.Parse(req.InvocationID); err != nil {
 			return deny("A UUID invocationId is required")
 		}
-		if thread.ContractName == "" {
+		if thread.RulebookName == "" {
 			return deny("can requires a rulebook")
 		}
 		return s.handleCodeCan(ctx, req, owner, thread, reply)

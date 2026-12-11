@@ -38,8 +38,8 @@ function toRFC3339(value?: string): string | undefined {
 
 function filtersFromSearchParams(searchParams: URLSearchParams): SearchFilters {
   const searchQuery = searchParams.get('q') || '';
-  const contractName = searchParams.get('contract') || undefined;
-  const contractVersion = searchParams.get('version');
+  const rulebookName = searchParams.get('rulebook') || undefined;
+  const rulebookVersion = searchParams.get('version');
   const threadId = searchParams.get('threadId') || undefined;
   const status = searchParams.get('status') || undefined;
   const team = searchParams.get('team') || undefined;
@@ -52,8 +52,8 @@ function filtersFromSearchParams(searchParams: URLSearchParams): SearchFilters {
     refs: refKey && refValue ? [{ key: refKey, value: refValue }] : [{ key: '', value: '' }],
     timeRange,
     threadId,
-    contractName,
-    contractVersion: contractVersion ? parseInt(contractVersion, 10) : undefined,
+    rulebookName,
+    rulebookVersion: rulebookVersion ? parseInt(rulebookVersion, 10) : undefined,
     status,
     team,
   };
@@ -140,11 +140,11 @@ export default function ThreadsPage() {
     const { startedAfter, startedBefore } = getTimeFilters(activeFilters);
     const filter: DeleteThreadsFilter = {};
 
-    const contractName = parsed?.contract || activeFilters.contractName?.trim() || undefined;
-    if (contractName) {
-      filter.contractName = contractName;
-      if (activeFilters.contractVersion !== undefined) {
-        filter.contractVersion = activeFilters.contractVersion;
+    const rulebookName = parsed?.rulebook || activeFilters.rulebookName?.trim() || undefined;
+    if (rulebookName) {
+      filter.rulebookName = rulebookName;
+      if (activeFilters.rulebookVersion !== undefined) {
+        filter.rulebookVersion = activeFilters.rulebookVersion;
       }
     }
 
@@ -194,8 +194,8 @@ export default function ThreadsPage() {
     };
     if (activeFilters.searchQuery) params.q = activeFilters.searchQuery;
     if (activeFilters.threadId) params.threadId = activeFilters.threadId;
-    if (activeFilters.contractName) params.contract = activeFilters.contractName;
-    if (activeFilters.contractVersion) params.version = activeFilters.contractVersion.toString();
+    if (activeFilters.rulebookName) params.rulebook = activeFilters.rulebookName;
+    if (activeFilters.rulebookVersion) params.version = activeFilters.rulebookVersion.toString();
     if (activeFilters.status) params.status = activeFilters.status;
     if (activeFilters.team) params.team = activeFilters.team;
     if (activeFilters.timeRange !== 'all') params.timeRange = activeFilters.timeRange;
@@ -590,8 +590,8 @@ function ThreadSearchResults({
         const threadIdSummary = thread.id.split('-').pop() || '';
         const threadTitle = thread.label 
           ? `${thread.label} (${threadIdSummary})` 
-          : thread.contractName 
-            ? `${thread.contractName} (${threadIdSummary})` 
+          : thread.rulebookName
+            ? `${thread.rulebookName} (${threadIdSummary})`
             : threadIdSummary;
         const isSelected = selectedIds.has(thread.id);
         const showCheckbox = isSelected || selectedIds.size > 0;
@@ -649,9 +649,9 @@ function ThreadSearchResults({
                   <ThreadIntegrityIcon verified={thread.hashChainVerified} hasSteps={Boolean(thread.lastHash)} />
                 </div>
 
-                {thread.contractName && thread.contractVersion ? (
+                {thread.rulebookName && thread.rulebookVersion ? (
                   <p className="text-xs text-gray-500 font-mono mb-2 truncate">
-                    {`${thread.contractName} v${thread.contractVersion}`}
+                    {`${thread.rulebookName} v${thread.rulebookVersion}`}
                   </p>
                 ) : (
                   <div className="flex items-center gap-1 mb-2">
@@ -702,8 +702,8 @@ function ThreadSearchResults({
                       )}
                     </div>
                   )}
-                  {/* Tags for threads with a contract are displayed next to the contract */}
-                  {thread.contractName && thread.tags && thread.tags.length > 0 && (
+                  {/* Tags for threads with a rulebook are displayed next to the rulebook */}
+                  {thread.rulebookName && thread.tags && thread.tags.length > 0 && (
                     <div className="flex max-w-full flex-wrap items-center gap-1">
                       {thread.tags.slice(0, 3).map((tag) => (
                         <span

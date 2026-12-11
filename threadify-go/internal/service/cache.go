@@ -13,7 +13,7 @@ import (
 
 // CacheService implements the CacheManager interface with LRU in-memory caching.
 type CacheService struct {
-	contractCache              *lru.Cache[string, *domain.ContractGraph]
+	rulebookCache              *lru.Cache[string, *domain.RulebookGraph]
 	threadCache                *lru.Cache[string, *domain.Thread]
 	runtimeRolePermissionCache *lru.Cache[string, []string] // runtime_role -> permissions (global)
 	roleCache                  *lru.Cache[string, string]   // "threadID:userID" -> role
@@ -24,17 +24,17 @@ type CacheService struct {
 // NewCacheService creates a new cache service with LRU eviction.
 // Cache sizes are configurable via config.yaml under cache.lru.
 func NewCacheService(logger *zap.Logger) domain.CacheManager {
-	viper.SetDefault("cache.lru.contract_cache_size", 1000)
+	viper.SetDefault("cache.lru.rulebook_cache_size", 1000)
 	viper.SetDefault("cache.lru.thread_cache_size", 10000)
 	viper.SetDefault("cache.lru.role_cache_size", 50000)
 	viper.SetDefault("cache.lru.step_status_cache_size", 100000)
 
-	contractCacheSize := viper.GetInt("cache.lru.contract_cache_size")
+	rulebookCacheSize := viper.GetInt("cache.lru.rulebook_cache_size")
 	threadCacheSize := viper.GetInt("cache.lru.thread_cache_size")
 	roleCacheSize := viper.GetInt("cache.lru.role_cache_size")
 	stepStatusCacheSize := viper.GetInt("cache.lru.step_status_cache_size")
 
-	contractCache := mustNewLRU[string, *domain.ContractGraph](contractCacheSize, "contract", logger)
+	rulebookCache := mustNewLRU[string, *domain.RulebookGraph](rulebookCacheSize, "rulebook", logger)
 	threadCache := mustNewLRU[string, *domain.Thread](threadCacheSize, "thread", logger)
 	// Runtime role permission cache — only ~5 entries (owner, participant, observer, external, etc.)
 	runtimeRolePermissionCache := mustNewLRU[string, []string](10, "runtime_role_permission", logger)
@@ -42,14 +42,14 @@ func NewCacheService(logger *zap.Logger) domain.CacheManager {
 	stepStatusCache := mustNewLRU[string, string](stepStatusCacheSize, "step_status", logger)
 
 	logger.Info("initialized LRU caches",
-		zap.Int("contracts", contractCacheSize),
+		zap.Int("rulebooks", rulebookCacheSize),
 		zap.Int("threads", threadCacheSize),
 		zap.Int("roles", roleCacheSize),
 		zap.Int("step_status", stepStatusCacheSize),
 	)
 
 	return &CacheService{
-		contractCache:              contractCache,
+		rulebookCache:              rulebookCache,
 		threadCache:                threadCache,
 		runtimeRolePermissionCache: runtimeRolePermissionCache,
 		roleCache:                  roleCache,
@@ -67,9 +67,9 @@ func mustNewLRU[K comparable, V any](size int, name string, logger *zap.Logger) 
 	return cache
 }
 
-// contractCacheKey returns the canonical cache key for a contract graph.
-func contractCacheKey(ownerID, contractID string, version int) string {
-	return fmt.Sprintf("%s:%s:v%d", ownerID, contractID, version)
+// rulebookCacheKey returns the canonical cache key for a rulebook graph.
+func graphCacheKey(ownerID, rulebookID string, version int) string {
+	return fmt.Sprintf("%s:%s:v%d", ownerID, rulebookID, version)
 }
 
 // GetThread retrieves a thread from cache.
@@ -82,19 +82,19 @@ func (c *CacheService) SetThread(threadID string, thread *domain.Thread) {
 	c.threadCache.Add(threadID, thread)
 }
 
-// GetContractGraph retrieves a contract graph from cache.
-func (c *CacheService) GetContractGraph(contractID string, version int, ownerID string) (*domain.ContractGraph, bool) {
-	return c.contractCache.Get(contractCacheKey(ownerID, contractID, version))
+// GetRulebookGraph retrieves a rulebook graph from cache.
+func (c *CacheService) GetRulebookGraph(rulebookID string, version int, ownerID string) (*domain.RulebookGraph, bool) {
+	return c.rulebookCache.Get(graphCacheKey(ownerID, rulebookID, version))
 }
 
-// SetContractGraph stores a contract graph in cache.
-func (c *CacheService) SetContractGraph(contractID string, version int, ownerID string, graph *domain.ContractGraph) {
-	c.contractCache.Add(contractCacheKey(ownerID, contractID, version), graph)
+// SetRulebookGraph stores a rulebook graph in cache.
+func (c *CacheService) SetRulebookGraph(rulebookID string, version int, ownerID string, graph *domain.RulebookGraph) {
+	c.rulebookCache.Add(graphCacheKey(ownerID, rulebookID, version), graph)
 }
 
-// ClearContractCache removes a contract graph from cache.
-func (c *CacheService) ClearContractCache(contractID string, version int, ownerID string) {
-	c.contractCache.Remove(contractCacheKey(ownerID, contractID, version))
+// ClearRulebookCache removes a rulebook graph from cache.
+func (c *CacheService) ClearRulebookCache(rulebookID string, version int, ownerID string) {
+	c.rulebookCache.Remove(graphCacheKey(ownerID, rulebookID, version))
 }
 
 // ClearThreadCache removes a thread from cache.

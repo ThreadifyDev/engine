@@ -21,8 +21,8 @@ export default function Connectors() {
   const canOTel = true;
   // Browser steps are declared in code, so this tab is setup guidance anyone here can read.
   const canBrowser = true;
-  const canProviders = can('fused_connector.read');
-  const canWebhooks = can('fused_connector.read') || can('contract.read.*');
+  const canProviders = can('fused_connector.read') || can('nango_connector.read');
+  const canWebhooks = can('fused_connector.read') || can('nango_connector.read') || can('rulebook.read.*');
   const visibleTabs = [
     ...(canOTel ? [{ value: 'opentelemetry' as const, label: 'OpenTelemetry', shortLabel: 'OTel' }] : []),
     ...(canBrowser ? [{ value: 'browser' as const, label: 'Browser' }] : []),

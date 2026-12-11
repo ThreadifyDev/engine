@@ -11,8 +11,8 @@ from harnest.agent import tool
 
 _QUERY = """
 query SearchThreads(
-  $contractName: String
-  $contractVersion: Int
+  $rulebookName: String
+  $rulebookVersion: Int
   $status: String
   $actor: String
   $tags: [String!]
@@ -24,8 +24,8 @@ query SearchThreads(
   $offset: Int
 ) {
   threads(
-    contractName: $contractName
-    contractVersion: $contractVersion
+    rulebookName: $rulebookName
+    rulebookVersion: $rulebookVersion
     status: $status
     actor: $actor
     tags: $tags
@@ -39,8 +39,8 @@ query SearchThreads(
     threads {
       id
       status
-      contractName
-      contractVersion
+      rulebookName
+      rulebookVersion
       startedAt
       completedAt
       error
@@ -53,8 +53,8 @@ query SearchThreads(
 
 @tool
 async def search_threads(
-    contractName: str | None = None,
-    contractVersion: int | None = None,
+    rulebookName: str | None = None,
+    rulebookVersion: int | None = None,
     status: str | None = None,
     actor: str | None = None,
     tags: list[str] | None = None,
@@ -68,8 +68,8 @@ async def search_threads(
     """Search newest-first Threadify threads with typed filters and pagination.
 
     Args:
-        contractName: Exact contract name, not a thread identifier.
-        contractVersion: Exact integer contract version.
+        rulebookName: Exact rulebook name, not a thread identifier.
+        rulebookVersion: Exact integer rulebook version.
         status: Thread status such as ACTIVE, COMPLETED, or FAILED.
         actor: Exact actor identifier.
         tags: Tags that matching threads must contain.
@@ -82,8 +82,8 @@ async def search_threads(
     """
 
     variables = optional_variables(
-        contractName=contractName,
-        contractVersion=contractVersion,
+        rulebookName=rulebookName,
+        rulebookVersion=rulebookVersion,
         status=status,
         actor=actor,
         tags=tags,

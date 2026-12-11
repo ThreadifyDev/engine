@@ -131,7 +131,7 @@ profiles when full while retaining the thread and updating existing profiles.
 
 ## Removed billing gates
 
-Thread creation, event insertion, token usage, seats, and contract operations no
+Thread creation, event insertion, token usage, seats, and rulebook operations no
 longer debit local credits. There is no thread-count or commercial per-thread-size
 quota. Database capacity limits retained data; self-hosted capacity is managed by
 the operator, while a cloud deployment must provision its purchased database

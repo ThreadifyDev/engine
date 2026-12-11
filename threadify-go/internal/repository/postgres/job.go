@@ -481,7 +481,7 @@ func (r *JobRepository) GetDispatchBundleByNameAndCompany(
 func (r *JobRepository) ListJobsByCompany(ctx context.Context, companyID string, opts domain.JobListOptions) ([]*domain.Job, int, error) {
 	args := []any{companyID}
 	where := `w.company_id = $1 AND w.is_deleted = false`
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 2); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("w", 2); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -543,7 +543,7 @@ func (r *JobRepository) GetByNamesAndCompany(ctx context.Context, companyID stri
 	}
 	args := []any{companyID, names}
 	where := `w.company_id = $1 AND w.name = ANY($2) AND w.is_deleted = false`
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 3); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("w", 3); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -589,7 +589,7 @@ func (r *JobRepository) ListActiveVersions(ctx context.Context, companyID string
 	if !includeDrafts {
 		args := []any{companyID}
 		where := `w.company_id = $1 AND w.is_deleted = false AND w.live_version IS NOT NULL AND wv.status = 'live'`
-		if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 2); ok {
+		if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("w", 2); ok {
 			where += " AND " + clause
 			args = append(args, arg)
 		}
@@ -612,7 +612,7 @@ func (r *JobRepository) ListActiveVersions(ctx context.Context, companyID string
 
 	args := []any{companyID}
 	where := `w.company_id = $1 AND w.is_deleted = false`
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("w", 2); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("w", 2); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
@@ -1062,7 +1062,7 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 	where := `company_id = $1`
 	args := []any{companyID}
 	idx := 2
-	if clause, arg, ok := TeamScopeFromContext(ctx).ContractClause("", idx); ok {
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("", idx); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 		idx++

@@ -7,7 +7,7 @@ import (
 // Domain-level sentinel errors for the service layer.
 // Use errors.Is for comparison — these are typed and comparable.
 var (
-	ErrCannotManuallyCompleteThreadLinkedToContract = errors.New("cannot manually complete thread linked to contract: thread will auto-complete when terminal state is reached")
+	ErrCannotManuallyCompleteThreadLinkedToRulebook = errors.New("cannot manually complete thread linked to rulebook: thread will auto-complete when terminal state is reached")
 	ErrStepAlreadyCompleted                         = errors.New("step already completed")
 
 	// Auth and Database errors
@@ -16,9 +16,9 @@ var (
 	ErrApiKeyExpired                = errors.New("API key has expired")
 	ErrJwtVerificationNotConfigured = errors.New("JWT verification not configured")
 
-	// Contract and Validation errors
-	ErrContractRepoNotAvailable = errors.New("contract repository not available")
-	ErrContractNotFound         = errors.New("contract not found")
+	// Rulebook and Validation errors
+	ErrRulebookRepoNotAvailable = errors.New("rulebook repository not available")
+	ErrRulebookNotFound         = errors.New("rulebook not found")
 	ErrInvalidToken             = errors.New("invalid token")
 	ErrInvalidThreadToken       = errors.New("invalid thread token")
 
@@ -26,7 +26,7 @@ var (
 	ErrConfigMissingDefaultScope = errors.New("notification_system.default_scope is not set")
 	ErrInvalidRuntimeRole        = errors.New("invalid runtime_role: cannot be empty")
 	ErrInvalidThreadStatus       = errors.New("invalid status: must be 'cancelled' or 'completed'")
-	ErrFailedToManualComplete    = errors.New("cannot manually complete thread linked to contract: thread will auto-complete when terminal state is reached")
+	ErrFailedToManualComplete    = errors.New("cannot manually complete thread linked to rulebook: thread will auto-complete when terminal state is reached")
 
 	// Step processing errors
 	ErrStepIdRequired      = errors.New("step_id is required")

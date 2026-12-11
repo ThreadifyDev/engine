@@ -18,7 +18,7 @@ import (
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
-// notifyingRulebookStore wraps teamAwareRulebookStore with contractMutateNotifier
+// notifyingRulebookStore wraps teamAwareRulebookStore with rulebookMutateNotifier
 // and rulebookSharingReader so tests exercise the live sharing cache and invalidation.
 type notifyingRulebookStore struct {
 	*teamAwareRulebookStore
@@ -51,7 +51,7 @@ func (s *notifyingRulebookStore) notify() {
 	}
 }
 
-func (s *notifyingRulebookStore) CreateContractWithVersion(ctx context.Context, c *domain.Contract, v *domain.ContractVersion) error {
+func (s *notifyingRulebookStore) CreateRulebookWithVersion(ctx context.Context, c *domain.StoredRulebook, v *domain.StoredRulebookVersion) error {
 	if c.TeamID != "" {
 		for _, tm := range s.teamsBySlug {
 			if tm.ID == c.TeamID {
@@ -60,14 +60,14 @@ func (s *notifyingRulebookStore) CreateContractWithVersion(ctx context.Context, 
 			}
 		}
 	}
-	err := s.teamAwareRulebookStore.CreateContractWithVersion(ctx, c, v)
+	err := s.teamAwareRulebookStore.CreateRulebookWithVersion(ctx, c, v)
 	if err == nil {
 		s.notify()
 	}
 	return err
 }
 
-func (s *notifyingRulebookStore) UpdateAndCreateVersion(ctx context.Context, p domain.UpdateContractParams, v *domain.ContractVersion, replacePrevLive bool) (*domain.Contract, error) {
+func (s *notifyingRulebookStore) UpdateAndCreateVersion(ctx context.Context, p domain.UpdateRulebookParams, v *domain.StoredRulebookVersion, replacePrevLive bool) (*domain.StoredRulebook, error) {
 	c, err := s.teamAwareRulebookStore.UpdateAndCreateVersion(ctx, p, v, replacePrevLive)
 	if err == nil {
 		s.notify()
@@ -75,8 +75,8 @@ func (s *notifyingRulebookStore) UpdateAndCreateVersion(ctx context.Context, p d
 	return c, err
 }
 
-func (s *notifyingRulebookStore) UpdateRulebookSharing(ctx context.Context, companyID, contractID, sharing string, teamIDs []string, actorID string) (*domain.Contract, []domain.RulebookImporter, error) {
-	c, affected, err := s.teamAwareRulebookStore.UpdateRulebookSharing(ctx, companyID, contractID, sharing, teamIDs, actorID)
+func (s *notifyingRulebookStore) UpdateRulebookSharing(ctx context.Context, companyID, rulebookID, sharing string, teamIDs []string, actorID string) (*domain.StoredRulebook, []domain.RulebookImporter, error) {
+	c, affected, err := s.teamAwareRulebookStore.UpdateRulebookSharing(ctx, companyID, rulebookID, sharing, teamIDs, actorID)
 	if err == nil {
 		s.notify()
 	}
@@ -286,7 +286,7 @@ func TestRulebookSharing_UnshareLifecycleCacheAndRunningThreads(t *testing.T) {
 	require.Equal(t, 200, st)
 	st, _ = api.SyncRulebook(teamCCtx, "u-c", "co", "u-c", SyncRulebookRequest{Compiled: simpleRulebookJS("app_c", "shared_base@1") + "\n// v3", Publish: false})
 	require.Equal(t, 200, st)
-	st, _ = api.TransitionStatus(teamCCtx, "co", "u-c", "app_c", 3, domain.ContractVersionStatusArchived)
+	st, _ = api.TransitionStatus(teamCCtx, "co", "u-c", "app_c", 3, domain.RulebookVersionStatusArchived)
 	require.Equal(t, 200, st)
 
 	// Warm caches with a thread start under app_c v2 (pinned -> immutable bundleCache entry!).
@@ -301,7 +301,7 @@ func TestRulebookSharing_UnshareLifecycleCacheAndRunningThreads(t *testing.T) {
 	require.Equal(t, readsBefore, store.reads, "hot path start should use cached sharing state")
 
 	// Existing running thread pinned to app_c v2.
-	runningThread := &domain.Thread{ID: "th-running", CompanyID: "co", ContractName: "app_c", ContractVersion: &verC}
+	runningThread := &domain.Thread{ID: "th-running", CompanyID: "co", RulebookName: "app_c", RulebookVersion: &verC}
 
 	// Narrow "shared_base" from engine -> teams:[team-b]. Team C loses access; Team B keeps access.
 	st, raw := api.UpdateSharing(teamACtx, "co", "u-a", "shared_base", UpdateRulebookSharingRequest{
@@ -314,7 +314,7 @@ func TestRulebookSharing_UnshareLifecycleCacheAndRunningThreads(t *testing.T) {
 	require.Len(t, shareResp.AffectedImporters, 1)
 	require.Equal(t, "app_c", shareResp.AffectedImporters[0].Name)
 	require.Equal(t, 2, shareResp.AffectedImporters[0].Version)
-	require.Equal(t, domain.ContractVersionStatusLive, shareResp.AffectedImporters[0].Status)
+	require.Equal(t, domain.RulebookVersionStatusLive, shareResp.AffectedImporters[0].Status)
 
 	// Team B's new threads still start.
 	_, _, err = codeSvc.Resolve(context.Background(), "app_b", 0, "co")
@@ -332,7 +332,7 @@ func TestRulebookSharing_UnshareLifecycleCacheAndRunningThreads(t *testing.T) {
 	require.Len(t, bundle.Members, 2)
 
 	// Team C cannot make replaced v1 live while it still imports shared_base.
-	st, resp := api.TransitionStatus(teamCCtx, "co", "u-c", "app_c", 1, domain.ContractVersionStatusLive)
+	st, resp := api.TransitionStatus(teamCCtx, "co", "u-c", "app_c", 1, domain.RulebookVersionStatusLive)
 	require.Equal(t, 403, st, "%v", resp)
 	require.Contains(t, fmt.Sprint(resp), "shared_base is no longer shared with your team. Remove the import to publish.")
 
@@ -362,7 +362,7 @@ func TestRulebookSharing_SharedReaderAndWriteRestrictions(t *testing.T) {
 	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
 	reader := &memoryBacktestReader{threads: refundsCohort()}
 	api := NewRulebookAPIService(store, nil, codeSvc, reader, zap.NewNop())
-	contractSvc := NewContractService(store, nil, zap.NewNop())
+	rulebookSvc := NewRulebookService(store, nil, zap.NewNop())
 
 	teamACtx := sharingTestCtx("team-a-id", false)
 	teamBCtx := sharingTestCtx("team-b-id", false)
@@ -375,12 +375,12 @@ func TestRulebookSharing_SharedReaderAndWriteRestrictions(t *testing.T) {
 	sharedJS := simpleRulebookJS("shared_a", "helper_a")
 	st, raw := api.SyncRulebook(teamACtx, "u-a", "co", "u-a", SyncRulebookRequest{Compiled: sharedJS, Publish: true})
 	require.Equal(t, 200, st)
-	sharedID := raw.(SyncRulebookResponse).Contract.ID
+	sharedID := raw.(SyncRulebookResponse).Rulebook.ID
 
 	// Before sharing, Team B cannot read shared_a.
 	st, _ = api.GetRulebook(teamBCtx, "co", "shared_a", nil, "")
 	require.Equal(t, 403, st)
-	st, _ = contractSvc.GetContract(teamBCtx, sharedID, "co", nil)
+	st, _ = rulebookSvc.GetRulebook(teamBCtx, sharedID, "co", nil)
 	require.Equal(t, 403, st)
 
 	// Team A shares shared_a with Team B.
@@ -390,22 +390,22 @@ func TestRulebookSharing_SharedReaderAndWriteRestrictions(t *testing.T) {
 	})
 	require.Equal(t, 200, st)
 
-	// Team B can read shared_a via all read paths (GetRulebook, GetReach, GetContract, GetAllContractVersions, GetContractVersion, GetAllContracts).
+	// Team B can read shared_a via all read paths (GetRulebook, GetReach, GetRulebook, GetAllRulebookVersions, GetRulebookVersion, GetAllRulebooks).
 	st, _ = api.GetRulebook(teamBCtx, "co", "shared_a", nil, "")
 	require.Equal(t, 200, st)
 	st, _ = api.GetReach(teamBCtx, "co", "shared_a")
 	require.Equal(t, 200, st)
-	st, _ = contractSvc.GetContract(teamBCtx, sharedID, "co", nil)
+	st, _ = rulebookSvc.GetRulebook(teamBCtx, sharedID, "co", nil)
 	require.Equal(t, 200, st)
-	st, _ = contractSvc.GetAllContractVersions(teamBCtx, sharedID, "co", 20, 0)
+	st, _ = rulebookSvc.GetAllRulebookVersions(teamBCtx, sharedID, "co", 20, 0)
 	require.Equal(t, 200, st)
-	st, _ = contractSvc.GetContractVersion(teamBCtx, sharedID, 1, "co")
+	st, _ = rulebookSvc.GetRulebookVersion(teamBCtx, sharedID, 1, "co")
 	require.Equal(t, 200, st)
-	st, listRaw := contractSvc.GetAllContracts(teamBCtx, "co", "", 50, 0)
+	st, listRaw := rulebookSvc.GetAllRulebooks(teamBCtx, "co", "", 50, 0)
 	require.Equal(t, 200, st)
-	listResp := listRaw.(dto.ContractListResponse)
-	require.Len(t, listResp.Contracts, 1)
-	require.Equal(t, "shared_a", listResp.Contracts[0].Name)
+	listResp := listRaw.(dto.RulebookListResponse)
+	require.Len(t, listResp.Rulebooks, 1)
+	require.Equal(t, "shared_a", listResp.Rulebooks[0].Name)
 
 	// Team B can run `rule test` (BacktestRulebook) against shared_a (even though shared_a imports Team A's helper_a).
 	st, resp := api.BacktestRulebook(teamBCtx, "co", BacktestRulebookRequest{Compiled: sharedJS})
@@ -418,13 +418,13 @@ func TestRulebookSharing_SharedReaderAndWriteRestrictions(t *testing.T) {
 	// Team B CANNOT mutate shared_a: sync, transition status, change sharing, or delete are all 403.
 	st, _ = api.SyncRulebook(teamBCtx, "u-b", "co", "u-b", SyncRulebookRequest{Compiled: sharedJS + "\n// hijack", Publish: false})
 	require.Equal(t, 403, st)
-	st, _ = api.TransitionStatus(teamBCtx, "co", "u-b", "shared_a", 1, domain.ContractVersionStatusArchived)
+	st, _ = api.TransitionStatus(teamBCtx, "co", "u-b", "shared_a", 1, domain.RulebookVersionStatusArchived)
 	require.Equal(t, 403, st)
 	st, _ = api.UpdateSharing(teamBCtx, "co", "u-b", "shared_a", UpdateRulebookSharingRequest{Sharing: domain.RulebookSharingPrivate})
 	require.Equal(t, 403, st)
-	st, _ = contractSvc.DeleteContract(teamBCtx, sharedID, "co")
+	st, _ = rulebookSvc.DeleteRulebook(teamBCtx, sharedID, "co")
 	require.Equal(t, 403, st)
-	st, _ = contractSvc.DeleteContractVersion(teamBCtx, sharedID, 1, "co")
+	st, _ = rulebookSvc.DeleteRulebookVersion(teamBCtx, sharedID, 1, "co")
 	require.Equal(t, 403, st)
 }
 
@@ -435,7 +435,7 @@ func TestRulebookSharing_DeleteGuards(t *testing.T) {
 	})
 	codeSvc := NewCodeRulebookService(store, memoryStepLog{}, zap.NewNop())
 	api := NewRulebookAPIService(store, nil, codeSvc, &memoryBacktestReader{}, zap.NewNop())
-	contractSvc := NewContractService(store, nil, zap.NewNop())
+	rulebookSvc := NewRulebookService(store, nil, zap.NewNop())
 
 	teamACtx := sharingTestCtx("team-a-id", false)
 	teamBCtx := sharingTestCtx("team-b-id", false)
@@ -443,7 +443,7 @@ func TestRulebookSharing_DeleteGuards(t *testing.T) {
 	// Team A publishes target v1 (live), v2 (live -> v1 replaced), and v3 (draft).
 	st, raw := api.SyncRulebook(teamACtx, "u-a", "co", "u-a", SyncRulebookRequest{Compiled: simpleRulebookJS("target"), Publish: true})
 	require.Equal(t, 200, st)
-	targetID := raw.(SyncRulebookResponse).Contract.ID
+	targetID := raw.(SyncRulebookResponse).Rulebook.ID
 	st, _ = api.SyncRulebook(teamACtx, "u-a", "co", "u-a", SyncRulebookRequest{Compiled: simpleRulebookJS("target") + "\n// v2", Publish: true})
 	require.Equal(t, 200, st)
 	st, _ = api.SyncRulebook(teamACtx, "u-a", "co", "u-a", SyncRulebookRequest{Compiled: simpleRulebookJS("target") + "\n// v3", Publish: false})
@@ -458,7 +458,7 @@ func TestRulebookSharing_DeleteGuards(t *testing.T) {
 	require.Equal(t, 200, st)
 
 	// Deleting target rulebook is refused with 409 + both active importers.
-	st, body := contractSvc.DeleteContract(teamACtx, targetID, "co")
+	st, body := rulebookSvc.DeleteRulebook(teamACtx, targetID, "co")
 	require.Equal(t, 409, st)
 	respMap := body.(map[string]any)
 	require.Equal(t, "rulebook_has_importers", respMap["error"])
@@ -466,17 +466,17 @@ func TestRulebookSharing_DeleteGuards(t *testing.T) {
 	require.Len(t, importers, 2)
 
 	// Deleting v1 (pinned by same_team_imp) is refused with 409.
-	st, body = contractSvc.DeleteContractVersion(teamACtx, targetID, 1, "co")
+	st, body = rulebookSvc.DeleteRulebookVersion(teamACtx, targetID, 1, "co")
 	require.Equal(t, 409, st)
 	require.Equal(t, "rulebook_has_importers", body.(map[string]any)["error"])
 
 	// Deleting live v2 (followed by other_team_imp) is refused with 409.
-	st, body = contractSvc.DeleteContractVersion(teamACtx, targetID, 2, "co")
+	st, body = rulebookSvc.DeleteRulebookVersion(teamACtx, targetID, 2, "co")
 	require.Equal(t, 409, st)
 	require.Equal(t, "rulebook_has_importers", body.(map[string]any)["error"])
 
 	// Deleting unpinned non-live draft v3 succeeds with 200!
-	st, _ = contractSvc.DeleteContractVersion(teamACtx, targetID, 3, "co")
+	st, _ = rulebookSvc.DeleteRulebookVersion(teamACtx, targetID, 3, "co")
 	require.Equal(t, 200, st)
 
 	// Remove the imports by publishing v2 without imports on both importers (old v1 becomes 'replaced', which doesn't block delete).
@@ -486,7 +486,7 @@ func TestRulebookSharing_DeleteGuards(t *testing.T) {
 	require.Equal(t, 200, st)
 
 	// Now deleting target succeeds!
-	st, _ = contractSvc.DeleteContract(teamACtx, targetID, "co")
+	st, _ = rulebookSvc.DeleteRulebook(teamACtx, targetID, "co")
 	require.Equal(t, 200, st)
 }
 
@@ -521,7 +521,7 @@ func TestRulebookSharing_StartThreadForIngestionRefusesUnsharedImport(t *testing
 	}
 	resp := threadSvc.StartThreadForIngestion(context.Background(), &domain.StartThreadCmd{
 		Action:       ActionStartThread,
-		ContractName: "checkout",
+		RulebookName: "checkout",
 		Role:         "owner",
 	}, "svc-b", "co")
 	require.Equal(t, StepStatusError, resp.Status)
@@ -673,7 +673,7 @@ module.exports = rulebook("importer_wf_rb", [
 
 	// Evaluate the importer's thread bundle.
 	v1 := 1
-	th := &domain.Thread{ID: "th-b", CompanyID: "co", ContractName: "importer_wf_rb", ContractVersion: &v1, Status: domain.ThreadStatusActive}
+	th := &domain.Thread{ID: "th-b", CompanyID: "co", RulebookName: "importer_wf_rb", RulebookVersion: &v1, Status: domain.ThreadStatusActive}
 	bundle, err := codeSvc.ForThread(context.Background(), th)
 	require.NoError(t, err)
 	evalRes, err := codeSvc.EvaluateStep(context.Background(), bundle, th, &domain.RecordEventCmd{
@@ -708,7 +708,7 @@ module.exports = job(%q, { run() { return { ok: true }; } });`, name)
 			CompanyID:    "co",
 			ThreadID:     "th-b",
 			TeamID:       "team-b-id",
-			ContractName: "importer_wf_rb",
+			ThreadRulebookName: "importer_wf_rb",
 			RulebookName: tr.SourceRulebook,
 			Rule:         tr.Rule,
 			JobName: tr.Job,

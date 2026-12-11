@@ -47,9 +47,9 @@ func TestThreadRelationsPostgresLiveAndBacktest(t *testing.T) {
 CREATE TABLE threads (
   id text PRIMARY KEY,
   label text,
-  contract_id text,
-  contract_name text,
-  contract_version int,
+  rulebook_id text,
+  rulebook_name text,
+  rulebook_version int,
   owner_id text,
   company_id text NOT NULL,
   status text,
@@ -77,7 +77,7 @@ CREATE TABLE thread_activities (
   recorded_at timestamptz NOT NULL
 );
 
-INSERT INTO threads (id, label, contract_name, contract_version, company_id, status, created_at, updated_at, completed_at) VALUES
+INSERT INTO threads (id, label, rulebook_name, rulebook_version, company_id, status, created_at, updated_at, completed_at) VALUES
   ('parent-1', 'Order 1', 'order', 1, 'co-a', 'completed', '2026-11-28T10:00:00Z', '2026-11-28T10:20:00Z', '2026-11-28T10:20:00Z'),
   ('child-ship', 'Ship 1', 'shipment', 1, 'co-a', 'active', '2026-11-28T10:05:00Z', '2026-11-28T10:06:00Z', NULL),
   ('child-refund', 'Refund 1', 'refund', 1, 'co-a', 'completed', '2026-11-28T10:15:00Z', '2026-11-28T10:18:00Z', '2026-11-28T10:18:00Z'),
@@ -133,7 +133,7 @@ INSERT INTO thread_activities (thread_id, activity_type, actor, actor_service, p
 	require.Equal(t, "label_created_live", children[0].Steps[0].Name)
 	require.Equal(t, "child-refund", children[1].ID)
 
-	// Contract filter.
+	// Rulebook filter.
 	shipOnly, err := live.Children(ctx, "parent-1", map[string]string{}, "shipment")
 	require.NoError(t, err)
 	require.Len(t, shipOnly, 1)

@@ -38,7 +38,7 @@ The generated agents use the current `extensions/threadify/` and `lifecycle/`
 layout. Each checked-in `harnest.lock` pins Google ADK 2.8.0, the framework
 version resolved by Harnest 0.12.1.
 
-Create `contract.feature` in the Threadify Engine. Give every Nanite its own
+Publish a `nanite_work_v1` rulebook to the Threadify Engine (see [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-rulebooks)). Give every Nanite its own
 Threadify service-account key. The dispatcher owns the workflow event stream;
 workers use their own key for joins and step mutations, plus the dispatcher's
 key for subscriptions:
@@ -63,7 +63,7 @@ export THREADIFY_API_KEY='<reviewer-service-account-key>'
 export THREADIFY_SUBSCRIPTION_API_KEY='<dispatcher-service-account-key>'
 ```
 
-Keep the workspace SDK on `PYTHONPATH` for compilation, tests, and all runtime processes until the keyed API is published and the extension dependency pins are updated. The pinned SDK 0.2.10 does not expose `thread()`. The dispatcher uses the invocation ID as its durable thread key; later turns can resolve that key without repeating its contract.
+Keep the workspace SDK on `PYTHONPATH` for compilation, tests, and all runtime processes until the keyed API is published and the extension dependency pins are updated. The pinned SDK 0.2.10 does not expose `thread()`. The dispatcher uses the invocation ID as its durable thread key; later turns can resolve that key without repeating its rulebook.
 
 `THREADIFY_API_KEY` is always the identity used for actions. Worker startup
 requires `THREADIFY_SUBSCRIPTION_API_KEY` to subscribe as the event owner; it
@@ -75,7 +75,7 @@ database.
 
 ## Test and run
 
-With the environment above set, run every offline agent contract:
+With the environment above set, run every offline agent rulebook:
 
 ```bash
 harnest test dispatcher

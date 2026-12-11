@@ -38,7 +38,7 @@ type Resolver struct {
 	accessRepo            AccessPermissionChecker // For permission checks (hot path)
 	threadAccessService   *service.ThreadAccessService
 	codeRulebooks         *service.CodeRulebookService
-	contractRepo          *postgres.ContractRepository
+	rulebookRepo          *postgres.RulebookRepository
 	refsRepo              *postgres.ThreadRefsRepository         // For batch loading refs
 	stepStatePostgres     *postgres.StepStateRepository          // For batch loading steps
 	activityRepo          *postgres.ActivityRepository           // For hash chain verification
@@ -78,7 +78,7 @@ func NewResolver(
 	accessRepo AccessPermissionChecker,
 	threadAccessService *service.ThreadAccessService,
 	codeRulebooks *service.CodeRulebookService,
-	contractRepo *postgres.ContractRepository,
+	rulebookRepo *postgres.RulebookRepository,
 	refsRepo *postgres.ThreadRefsRepository,
 	stepStatePostgres *postgres.StepStateRepository,
 	activityRepo *postgres.ActivityRepository,
@@ -98,7 +98,7 @@ func NewResolver(
 		accessRepo:            accessRepo,
 		threadAccessService:   threadAccessService,
 		codeRulebooks:         codeRulebooks,
-		contractRepo:          contractRepo,
+		rulebookRepo:          rulebookRepo,
 		refsRepo:              refsRepo,
 		stepStatePostgres:     stepStatePostgres,
 		activityRepo:          activityRepo,

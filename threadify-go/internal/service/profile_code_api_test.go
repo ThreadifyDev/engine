@@ -766,7 +766,7 @@ func TestProfileCodeService_BacktestReadOnlyAndLiveDiff(t *testing.T) {
 	require.Equal(t, 200, code)
 	require.Empty(t, body.(ProfileBacktestResult).Metrics[0].SQL)
 
-	// Verify JSON serialization matches CLI DTO contract field names.
+	// Verify JSON serialization matches CLI DTO rulebook field names.
 	raw, err := json.Marshal(bt)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"entitiesMatched":10`)
@@ -794,7 +794,7 @@ const dailyRefunds = query
 
 const p95Checkout = query
   .threads()
-  .where(and(col.contract.eq("checkout"), hasTag("vip"), hasStep("pay", "success")))
+  .where(and(col.rulebook.eq("checkout"), hasTag("vip"), hasStep("pay", "success")))
   .select({
     value: expr.round(agg.percentile(0.95, col.durationMs), 2),
   });

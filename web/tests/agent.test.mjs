@@ -9,7 +9,7 @@ const call = (name, args = {}, id = 'client-1') => ({ id, callId: 'call-1', name
 
 test('navigation only targets supported local pages and encodes entity identifiers', () => {
   for (const page of ['https://evil.test', '//evil.test', 'constructor', '__proto__', 'profile_designer']) assert.throws(() => navigationPath({ page, profile_type: 'Customer' }));
-  assert.throws(() => navigationPath({ page: 'contract', id: '../settings' }));
+  assert.throws(() => navigationPath({ page: 'rulebook', id: '../settings' }));
   assert.equal(navigationPath({ page: 'entity_profile', profile_type: 'Customer', ref_key: 'ACME/42' }), '/u/profiles/Customer/ACME%2F42');
 });
 
@@ -25,7 +25,7 @@ test('each page-enabled turn carries the current route, not an earlier page', ()
   assert.equal(agentInput('can you read this page', undefined), 'can you read this page');
   const settingsContext = pageContextForAgent(context, true, { source: 'Feature: old draft', revision: 4, open: true });
   assert.equal(settingsContext.pageContentAvailable, false);
-  assert.equal(settingsContext.contractDraft, undefined);
+  assert.equal(settingsContext.rulebookDraft, undefined);
   assert.equal(pageContextForAgent(context, false, { source: '', revision: 0, open: false }).pageContextEnabled, false);
 });
 
@@ -39,7 +39,7 @@ test('connected Engine page context reads saved settings and rejects a route cha
     kind: 'engine_settings', read_from: 'engine_settings_api', public_url: 'https://engine.example.test',
     config_public_url: '', source: 'ui', unsaved_form_values_included: false,
   });
-  assert.equal(result.contractDraft, undefined);
+  assert.equal(result.rulebookDraft, undefined);
   assert.equal(reads, 1);
   const toolResult = await executeFrontendTool(call('get_page_context'), {
     getContext: () => connectedPageContext(context, true, draft, read, () => true),
@@ -59,9 +59,9 @@ test('draft writes fail closed on stale revision and do not publish', async () =
   const paths = [];
   const host = { getDraft: () => draft, writeDraft: source => (draft = { source, revision: 3, open: true }), navigate: async path => paths.push(path) };
   const signal = new AbortController().signal;
-  assert.equal((await executeFrontendTool(call('open_contract_draft', { expected_revision: 1, source: codeRulebook }), host, signal)).error, 'DRAFT_CONFLICT');
+  assert.equal((await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 1, source: codeRulebook }), host, signal)).error, 'DRAFT_CONFLICT');
   assert.equal(draft.source, 'User changes');
-  const result = await executeFrontendTool(call('open_contract_draft', { expected_revision: 2, source: codeRulebook }), host, signal);
+  const result = await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 2, source: codeRulebook }), host, signal);
   assert.equal(result.ok, true);
   assert.equal(result.published, false);
   assert.equal(result.format, 'code');
@@ -76,7 +76,7 @@ test('code rulebook drafts reject non-TypeScript source', async () => {
     navigate: async () => {}, getContext: () => ({ path: '/u/rulebooks' }),
   };
   const signal = new AbortController().signal;
-  const rejected = await executeFrontendTool(call('open_contract_draft', { expected_revision: 1, source: 'not a rulebook' }), host, signal);
+  const rejected = await executeFrontendTool(call('open_rulebook_draft', { expected_revision: 1, source: 'not a rulebook' }), host, signal);
   assert.equal(rejected.ok, false);
   assert.match(rejected.error, /TypeScript rulebook/);
   assert.equal(draft.source, '', 'a rejected draft leaves the editor alone');
@@ -85,9 +85,9 @@ test('code rulebook drafts reject non-TypeScript source', async () => {
 });
 
 test('rulebook and trace navigation lands on the new pages', () => {
-  assert.equal(navigationPath({ page: 'contracts' }), '/u/rulebooks');
+  assert.equal(navigationPath({ page: 'rulebooks' }), '/u/rulebooks');
   assert.equal(navigationPath({ page: 'trace_settings' }), '/u/connectors?tab=opentelemetry');
-  assert.equal(navigationPath({ page: 'contract', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/rulebooks/123e4567-e89b-12d3-a456-426614174000');
+  assert.equal(navigationPath({ page: 'rulebook', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/rulebooks/123e4567-e89b-12d3-a456-426614174000');
   assert.equal(navigationPath({ page: 'thread', id: '123e4567-e89b-12d3-a456-426614174000' }), '/u/threads/123e4567-e89b-12d3-a456-426614174000');
 });
 
@@ -110,8 +110,8 @@ test('Engine settings read returns only saved public addresses and reports failu
 
 test('unknown tools and cancelled requests cannot run UI actions', async () => {
   const abort = new AbortController(); abort.abort();
-  await assert.rejects(executeFrontendTool(call('navigate_ui', { page: 'contracts' }), {}, abort.signal), { name: 'AbortError' });
-  assert.equal((await executeFrontendTool(call('delete_contract'), {}, new AbortController().signal)).ok, false);
+  await assert.rejects(executeFrontendTool(call('navigate_ui', { page: 'rulebooks' }), {}, abort.signal), { name: 'AbortError' });
+  assert.equal((await executeFrontendTool(call('delete_rulebook'), {}, new AbortController().signal)).ok, false);
 });
 
 test('SSE resumes multiple client tools through JSON without starting another turn', async () => {
@@ -119,7 +119,7 @@ test('SSE resumes multiple client tools through JSON without starting another tu
   globalThis.document = { cookie: 'threadify_csrf_dev=synthetic-csrf' };
   const calls = []; const executed = []; const events = [];
   const first = call('get_page_context');
-  const second = call('navigate_ui', { page: 'contracts' }, 'client-2');
+  const second = call('navigate_ui', { page: 'rulebooks' }, 'client-2');
   const stream = [
     { type: 'response.text.delta', delta: 'Looking at your page.' },
     { type: 'client_tool.requested', clientTool: first },
@@ -132,13 +132,13 @@ test('SSE resumes multiple client tools through JSON without starting another tu
       return new Response(new ReadableStream({ start(controller) { controller.enqueue(bytes.slice(0, 23)); controller.enqueue(bytes.slice(23)); controller.close(); } }));
     }
     if (calls.length === 2) return Response.json({ status: 'requires_action', requiredAction: { type: 'client_tool', ...second } });
-    return Response.json({ status: 'completed', outputText: 'Opened contracts.' });
+    return Response.json({ status: 'completed', outputText: 'Opened rulebooks.' });
   };
   try {
-    await harnest.streamResponse('Open contracts', 'session-1', event => events.push(event), undefined, async tool => { executed.push(tool.name); return { ok: true }; });
+    await harnest.streamResponse('Open rulebooks', 'session-1', event => events.push(event), undefined, async tool => { executed.push(tool.name); return { ok: true }; });
     assert.deepEqual(executed, ['get_page_context', 'navigate_ui']);
     assert.deepEqual(calls.map(item => item.url), ['/api/harnest/responses', '/api/harnest/client-tools/client-1', '/api/harnest/client-tools/client-2']);
-    assert.equal(events.at(-1).outputText, 'Opened contracts.');
+    assert.equal(events.at(-1).outputText, 'Opened rulebooks.');
     for (const { options } of calls) { assert.equal(options.credentials, 'include'); assert.equal(options.headers.Authorization, undefined); assert.equal(options.headers['X-Threadify-CSRF'], 'synthetic-csrf'); }
     assert.deepEqual(JSON.parse(calls[1].options.body), { output: { ok: true } });
   } finally { Object.assign(globalThis, saved); }

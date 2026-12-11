@@ -21,7 +21,7 @@ const output = await build({
       import ProfileGettingStarted from './app/components/profiles/ProfileGettingStarted';
       import ProfileCliGuide from './app/components/profiles/ProfileCliGuide';
       import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
-      import RulebookGettingStarted from './app/components/contracts/RulebookGettingStarted';
+      import RulebookGettingStarted from './app/components/rulebooks/RulebookGettingStarted';
       import { DOCS_URL } from './app/components/GettingStartedGuide';
       export { DOCS_URL };
       const wrap = el => renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/dashboard'] }, el));

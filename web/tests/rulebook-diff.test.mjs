@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({
-  stdin: {contents: "export * from './app/components/contracts/diff';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
+  stdin: {contents: "export * from './app/components/rulebooks/diff';", resolveDir: fileURLToPath(new URL('..', import.meta.url))},
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
 const d = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);

@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ArrowRight, CheckCircle2, Layers, Plug, Webhook } from 'lucide-react';
-import { api, type FusedConnectionStatus } from '~/lib/api';
+import { api, type NangoConnectionStatus, type FusedConnectionStatus } from '~/lib/api';
+import { usePermissions } from '~/components/SessionProvider';
 import { useTeams } from '~/hooks/useTeams';
 
 export interface ConnectorProvidersViewProps {
   fusedStatus: FusedConnectionStatus | null;
+  nangoStatus?: NangoConnectionStatus | null;
+  nangoLoading?: boolean;
+  canFused?: boolean;
+  canNango?: boolean;
   fusedLoading?: boolean;
   teams: Array<{ id: string; name: string; slug: string; isDefault: boolean }>;
   selectedTeam: string;
@@ -15,6 +20,7 @@ export interface ConnectorProvidersViewProps {
 export function ConnectorProvidersView({
   fusedStatus,
   fusedLoading,
+  nangoStatus, nangoLoading, canFused = true, canNango = true,
   teams,
   selectedTeam,
   onSelectTeam,
@@ -47,7 +53,7 @@ export function ConnectorProvidersView({
 
       <div className="grid gap-4 sm:grid-cols-2">
         {/* Fused Provider Card */}
-        <Link
+        {canFused && <Link
           to={`/u/connectors/providers/fused${teamQuery}`}
           className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark"
         >
@@ -83,7 +89,7 @@ export function ConnectorProvidersView({
             </div>
 
             <p className="text-xs leading-5 text-stone-600">
-              Connect a Fused App via OAuth or execution token to invoke typed <code>ctx.fused(...)</code> operations in jobs and stream subscribed webhooks onto threads.
+              Connect to your organization’s Fused to link threads with third-party services and trigger actions.
             </p>
 
             {fusedConnected && fusedStatus && (
@@ -103,38 +109,26 @@ export function ConnectorProvidersView({
             <span>{fusedConnected ? 'Manage Fused' : 'Configure Fused'}</span>
             <ArrowRight size={15} aria-hidden="true" className="transition group-hover:translate-x-0.5" />
           </div>
-        </Link>
+        </Link>}
 
-        {/* Nango Provider Card (Planned) */}
-        <div
-          aria-disabled="true"
-          className="flex flex-col justify-between rounded-2xl border-[3px] border-dashed border-stone-300 bg-stone-50/70 p-5 text-stone-600"
-        >
+        {canNango && <Link to={`/u/connectors/providers/nango${teamQuery}`}
+          className="group flex flex-col justify-between rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-stone-300 bg-white text-stone-500">
-                  <Layers size={18} aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 className="text-base font-extrabold text-stone-800">Nango</h3>
-                  <p className="text-xs text-stone-500">Managed OAuth, actions &amp; syncs</p>
-                </div>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-2 border-ink bg-cream text-ink"><Layers size={18} aria-hidden="true" /></span>
+                <div><h3 className="text-base font-extrabold text-ink">Nango</h3><p className="text-xs text-stone-500">API actions &amp; signed webhooks</p></div>
               </div>
-              <span className="rounded-full border border-stone-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-500">
-                Coming soon
+              <span className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">
+                {nangoLoading ? 'Checking…' : nangoStatus?.connected ? 'Configured' : 'Not connected'}
               </span>
             </div>
-
-            <p className="text-xs leading-5 text-stone-500">
-              Connect your Nango environment to trigger Nango actions from jobs and route forwarded provider webhooks into <code>@threadify/webhooks</code>.
-            </p>
+            <p className="text-xs leading-5 text-stone-600">Connect to your organization’s Nango to link threads with third-party services and trigger actions.</p>
           </div>
-
-          <div className="mt-5 flex items-center justify-between border-t border-stone-200/70 pt-3 text-xs font-semibold text-stone-400">
-            <span>Provider details coming soon</span>
+          <div className="mt-5 flex items-center justify-between border-t border-stone-100 pt-3 text-xs font-bold text-ink">
+            <span>{nangoStatus?.connected ? 'Manage Nango' : 'Configure Nango'}</span><ArrowRight size={15} aria-hidden="true" />
           </div>
-        </div>
+        </Link>}
       </div>
     </div>
   );
@@ -149,17 +143,22 @@ export function ConnectorProvidersTab({
   showWebhooks?: boolean;
 } = {}) {
   const { activeTeams } = useTeams();
+  const { can } = usePermissions();
+  const canFused = showProviders && can('fused_connector.read');
+  const canNango = showProviders && can('nango_connector.read');
   const defaultSlug = activeTeams.find(t => t.isDefault)?.slug ?? activeTeams[0]?.slug ?? '';
 
   const [selectedTeam, setSelectedTeam] = useState<string>('');
   const [fusedStatus, setFusedStatus] = useState<FusedConnectionStatus | null>(null);
   const [loading, setLoading] = useState(showProviders);
+  const [nangoStatus, setNangoStatus] = useState<NangoConnectionStatus | null>(null);
+  const [nangoLoading, setNangoLoading] = useState(false);
 
   const effectiveTeam = selectedTeam || defaultSlug;
 
   useEffect(() => {
     // Skip provider status requests when the actor can only inspect webhook handlers.
-    if (!showProviders) {
+    if (!canFused) {
       setLoading(false);
       return;
     }
@@ -179,12 +178,25 @@ export function ConnectorProvidersTab({
     return () => {
       active = false;
     };
-  }, [effectiveTeam, showProviders]);
+  }, [effectiveTeam, canFused]);
+
+  useEffect(() => {
+    if (!canNango) return;
+    let active = true;
+    setNangoStatus(null);
+    setNangoLoading(true);
+    api.getNangoConnectorStatus(effectiveTeam || undefined)
+      .then(value => { if (active) setNangoStatus(value); })
+      .catch(() => { if (active) setNangoStatus(null); })
+      .finally(() => { if (active) setNangoLoading(false); });
+    return () => { active = false; };
+  }, [effectiveTeam, canNango]);
 
   return (
     <div className="space-y-8">
       {showProviders && (
         <ConnectorProvidersView
+          nangoStatus={nangoStatus} nangoLoading={nangoLoading} canFused={canFused} canNango={canNango}
           fusedStatus={fusedStatus}
           fusedLoading={loading}
           teams={activeTeams}

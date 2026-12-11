@@ -26,7 +26,7 @@ await conn.record(`order:${order.id}`, 'order_received', {
   idempotencyKey: `order:${order.id}:received`,
   thread: {
     label: `Order ${order.id}`,
-    contract: 'order_processing',
+    rulebook: 'order_processing',
     refs: { order_id: order.id, customer_id: order.customerId },
   },
 });
@@ -71,5 +71,5 @@ const capture = ThreadifyBrowser.autoCapture({ thread }); // only captures data-
 
 - `threadKey` is scoped **per team** (`Default` keeps legacy derivation).
 - Cross-team joins require a signed invite token: `thread.inviteParty({ role, accessLevel, expiresIn })` → `conn.join(invite.token)`. Direct `conn.join(threadId, role)` fails with `code: "invite_required"` across teams.
-- Call `thread.complete()` on contract-free multi-step threads; contracted threads finish when their terminal step passes.
+- Call `thread.complete()` on rulebook-free multi-step threads; rulebook-bound threads finish when their terminal step passes.
 - OpenTelemetry is handled by the standalone `threadify-otel` binary (`threadify otel install`), not an in-SDK exporter. Set standard span attributes (`threadify.step_name`, `threadify.thread_key`, `threadify.thread_token`) on your OTel spans.

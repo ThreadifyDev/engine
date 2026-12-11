@@ -18,7 +18,7 @@ import (
 	sharedauth "threadify-go/shared/auth"
 )
 
-// agentStatus is the public capability contract; it contains no connection secrets.
+// agentStatus is the public capability rulebook; it contains no connection secrets.
 type agentStatus struct {
 	Enabled bool   `json:"enabled"`
 	Status  string `json:"status"`

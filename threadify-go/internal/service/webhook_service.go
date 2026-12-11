@@ -49,7 +49,7 @@ type TestWebhookRequest struct {
 
 // WebhookThreadLookup performs a read-only active-thread lookup for dry-run webhook testing.
 type WebhookThreadLookup interface {
-	FindActiveThreadSummaryByRef(ctx context.Context, companyID, teamID, refKey, refValue string) (threadID, contractName, label string, err error)
+	FindActiveThreadSummaryByRef(ctx context.Context, companyID, teamID, refKey, refValue string) (threadID, rulebookName, label string, err error)
 }
 
 // WebhookEventCatalogProvider supplies available `<service>.<event>` webhook specs
@@ -69,7 +69,6 @@ type WebhookTypesResponse struct {
 type WebhookThreadResolution struct {
 	Action   string `json:"action"` // "join_existing" | "start_new"
 	ThreadID string `json:"threadId,omitempty"`
-	Contract string `json:"contract,omitempty"`
 	Label    string `json:"label,omitempty"`
 	Rulebook string `json:"rulebook,omitempty"`
 	General  bool   `json:"general,omitempty"`
@@ -459,8 +458,8 @@ func (s *WebhookService) TestWebhook(ctx context.Context, companyID string, req 
 		Name:    evPath,
 		Service: svc,
 		Event:   ev,
-		Body:    unwrapFusedWebhookBody(raw),
-		Headers: extractFusedWebhookHeaders(raw, req.Headers),
+		Body:    unwrapWebhookBody(raw),
+		Headers: extractWebhookHeaders(raw, req.Headers),
 		Raw:     raw,
 	})
 	if execErr != nil {
@@ -498,11 +497,11 @@ func (s *WebhookService) dryRunResolveThread(ctx context.Context, companyID, tea
 	}
 	if s.threadLookup != nil && strings.TrimSpace(companyID) != "" {
 		if team, code, _ := s.resolveScopedTeam(ctx, companyID, teamRef); code == 0 && team != nil {
-			if tid, contract, label, err := s.threadLookup.FindActiveThreadSummaryByRef(ctx, companyID, team.ID, refKey, refVal); err == nil && tid != "" {
+			if tid, rulebookRec, label, err := s.threadLookup.FindActiveThreadSummaryByRef(ctx, companyID, team.ID, refKey, refVal); err == nil && tid != "" {
 				return &WebhookThreadResolution{
 					Action:   "join_existing",
 					ThreadID: tid,
-					Contract: contract,
+					Rulebook: rulebookRec,
 					Label:    label,
 					RefKey:   refKey,
 					RefValue: refVal,
@@ -561,8 +560,8 @@ func (s *WebhookService) ExecuteLiveForEvent(
 		return nil, nil
 	}
 
-	body := unwrapFusedWebhookBody(rawPayload)
-	headers := extractFusedWebhookHeaders(rawPayload, nil)
+	body := unwrapWebhookBody(rawPayload)
+	headers := extractWebhookHeaders(rawPayload, nil)
 	fullEventName := strings.TrimSpace(serviceSlug) + "." + strings.TrimSpace(eventName)
 
 	outputs := make([]ExecutedWebhookOutput, 0, len(matched))
@@ -592,7 +591,7 @@ func (s *WebhookService) ExecuteLiveForEvent(
 	return outputs, nil
 }
 
-func unwrapFusedWebhookBody(raw map[string]any) map[string]any {
+func unwrapWebhookBody(raw map[string]any) map[string]any {
 	if raw == nil {
 		return map[string]any{}
 	}
@@ -602,7 +601,7 @@ func unwrapFusedWebhookBody(raw map[string]any) map[string]any {
 	return raw
 }
 
-func extractFusedWebhookHeaders(raw map[string]any, explicit map[string]string) map[string]string {
+func extractWebhookHeaders(raw map[string]any, explicit map[string]string) map[string]string {
 	out := map[string]string{}
 	if raw != nil {
 		if hdrs, ok := raw["headers"].(map[string]any); ok {

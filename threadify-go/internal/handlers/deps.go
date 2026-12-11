@@ -23,7 +23,7 @@ func init() {
 type MockedEngineHandlers struct {
 	Ctrl *gomock.Controller
 
-	ContractSvc          *enginemocks.MockContractService
+	RulebookSvc          *enginemocks.MockRulebookService
 	ThreadSvc            *enginemocks.MockThreadService
 	StepEventSvc         *enginemocks.MockStepEventProcessor
 	InvitationSvc        *enginemocks.MockInvitationTokenService
@@ -42,7 +42,7 @@ func NewMockedEngineHandlers(t *testing.T) *MockedEngineHandlers {
 	return &MockedEngineHandlers{
 		Ctrl: ctrl,
 
-		ContractSvc:          enginemocks.NewMockContractService(ctrl),
+		RulebookSvc:          enginemocks.NewMockRulebookService(ctrl),
 		ThreadSvc:            enginemocks.NewMockThreadService(ctrl),
 		StepEventSvc:         enginemocks.NewMockStepEventProcessor(ctrl),
 		InvitationSvc:        enginemocks.NewMockInvitationTokenService(ctrl),

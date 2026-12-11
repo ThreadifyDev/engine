@@ -36,7 +36,7 @@ export interface ProfileViewResponse {
   can_manage: boolean;
 }
 
-import type { RulebookDeprecation, RulebookImporter, RulebookSharing } from '~/components/contracts/rulebook';
+import type { RulebookDeprecation, RulebookImporter, RulebookSharing } from '~/components/rulebooks/rulebook';
 
 export class RulebookHasImportersError extends Error {
   importers: RulebookImporter[];
@@ -106,7 +106,7 @@ export interface UsageMeterDTO {
   bandwidth_egress_balance: number;
   max_bandwidth_egress: number;
   max_team_seats: number;
-  max_contract_limit: number;
+  max_rulebook_limit: number;
   max_rate_limit: number;
   max_payload_bytes: number;
   hot_storage_days: number;
@@ -429,8 +429,8 @@ class ApiClient {
     return this.post(`/threads/${encodeURIComponent(threadId)}/end`, body ?? {});
   }
 
-  async deleteContract(id: string): Promise<any> {
-    return this.request(`/contracts/${id}`, {
+  async deleteRulebook(id: string): Promise<any> {
+    return this.request(`/rulebooks/${id}`, {
       method: 'DELETE',
     });
   }
@@ -683,6 +683,28 @@ class ApiClient {
     });
   }
 
+  // --- Nango Connector ---
+  getNangoConnectorStatus(team?: string): Promise<NangoConnectionStatus> {
+    return graphqlClient.readDocument(
+      'query NangoConnector($team: String) { nangoConnector(team: $team) }',
+      'nangoConnector', { team: team || null },
+    );
+  }
+
+  saveNangoConnection(data: NangoConnectionInput): Promise<NangoConnectionStatus> {
+    return this.request('/connectors/nango', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  testNangoConnection(team?: string): Promise<{ ok: boolean }> {
+    const query = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/connectors/nango/test${query}`, { method: 'POST' });
+  }
+
+  disconnectNango(team?: string): Promise<{ disconnected: boolean }> {
+    const query = team ? `?team=${encodeURIComponent(team)}` : '';
+    return this.request(`/connectors/nango${query}`, { method: 'DELETE' });
+  }
+
   // --- Fused Connector ---
   getFusedConnectorStatus(team?: string): Promise<FusedConnectionStatus> {
     return graphqlClient.readDocument(
@@ -827,7 +849,7 @@ class ApiClient {
       name?: string;
       service: string;
       event: string;
-      contract: string;
+      rulebook: string;
       step: string;
       threadRefKey?: string;
       threadKeyPath?: string;
@@ -854,7 +876,7 @@ class ApiClient {
       name?: string;
       service: string;
       event: string;
-      contract: string;
+      rulebook: string;
       step: string;
       threadRefKey?: string;
       threadKeyPath?: string;
@@ -1057,8 +1079,8 @@ export interface EngineUser {
 
 export interface DeleteThreadsFilter {
   actor?: string;
-  contractName?: string;
-  contractVersion?: number;
+  rulebookName?: string;
+  rulebookVersion?: number;
   status?: string;
   tags?: string[];
   refs?: Record<string, string>;
@@ -1133,6 +1155,7 @@ export interface FusedWebhookHandlerSummary {
 }
 
 export interface FusedConnectionStatus {
+  oauthLinked: boolean;
   connected: boolean;
   can_manage: boolean;
   team: FusedTeamRef;
@@ -1145,7 +1168,6 @@ export interface FusedConnectionStatus {
   activeVersionLabel?: string;
   hasExecutionToken: boolean;
   executionTokenPreview?: string;
-  oauthLinked: boolean;
   oauthClientId?: string;
   webhooksEnabled: boolean;
   hasWebhookSecret: boolean;
@@ -1193,7 +1215,7 @@ export interface FusedEventMapping {
   name: string;
   service: string;
   event: string;
-  contract: string;
+  rulebook: string;
   step: string;
   threadRefKey?: string;
   threadKeyPath?: string;
@@ -1201,4 +1223,23 @@ export interface FusedEventMapping {
   context?: Record<string, string>;
   status: string;
   enabled: boolean;
+}
+
+export interface NangoConnectionInput {
+  team?: string;
+  baseUrl: string;
+  secretKey: string;
+  webhookSigningKey: string;
+  webhooksEnabled: boolean;
+}
+
+export interface NangoConnectionStatus {
+  connected: boolean;
+  can_manage: boolean;
+  team: FusedTeamRef;
+  baseUrl: string;
+  hasSecretKey: boolean;
+  hasWebhookSigningKey: boolean;
+  webhooksEnabled: boolean;
+  webhookUrl: string;
 }

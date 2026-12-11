@@ -144,9 +144,9 @@ func (h *HTTPServer) authorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	redirect, _ := url.Parse(req.RedirectURI)
 	scopeLabel, scopeDescription := "Requested access", strings.Join(result.Scope, ", ")
-	if len(result.Scope) == 1 && result.Scope[0] == ScopeContractReadAll {
-		scopeLabel = "View contracts"
-		scopeDescription = "Read your contracts. This application cannot create, edit, or delete them."
+	if len(result.Scope) == 1 && result.Scope[0] == ScopeRulebookReadAll {
+		scopeLabel = "View rulebooks"
+		scopeDescription = "Read your rulebooks. This application cannot create, edit, or delete them."
 	}
 	_ = consentTemplate.Execute(w, struct{ Client, ClientID, RedirectURI, RedirectHost, Scope, ScopeLabel, ScopeDescription, State, Challenge string }{
 		result.Client.Name, req.ClientID, req.RedirectURI, redirect.Hostname(), strings.Join(result.Scope, " "), scopeLabel, scopeDescription, req.State, req.CodeChallenge,

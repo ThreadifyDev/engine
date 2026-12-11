@@ -21,10 +21,10 @@ func TestGraphQL_VerifyThreadIntegrity_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 
 	// Create thread for User A
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// User A should be able to verify thread integrity
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
@@ -80,8 +80,8 @@ func TestGraphQL_VerifyThreadIntegrity_NotFound(t *testing.T) {
 func TestGraphQL_VerifyThreadIntegrity_ResponseStructure(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!) { verifyThreadIntegrity(threadId: $threadId) { verified lastVerifiedAt totalEvents brokenAt error algorithm keyId signatureVerified sealedAt seal } }",
@@ -164,12 +164,12 @@ func TestGraphQL_VerifyStepIntegrity_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	stepName := "testStep"
 	idempotencyKey := uuid.NewString()
 
 	// Create thread for User A
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// User A should be able to verify step integrity
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
@@ -235,8 +235,8 @@ func TestGraphQL_VerifyStepIntegrity_NotFound(t *testing.T) {
 func TestGraphQL_VerifyStepIntegrity_ResponseStructure(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($threadId: String!, $stepName: String!, $idempotencyKey: String!) { verifyStepIntegrity(threadId: $threadId, stepName: $stepName, idempotencyKey: $idempotencyKey) { verified hash prevHash error } }",
@@ -261,8 +261,8 @@ func TestGraphQL_VerifyStepIntegrity_ResponseStructure(t *testing.T) {
 func TestGraphQL_VerifyStepIntegrity_RequiredParameters(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Test with all required parameters
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{

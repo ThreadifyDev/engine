@@ -230,6 +230,28 @@
     return out;
   }
 
+  function extractRuleStepReferences(fn) {
+    // These are possible reads, including optional and conditional lookups.
+    // They describe references only, never mandatory prerequisites.
+    var src = "";
+    try { src = String(fn || ""); } catch (_) { return []; }
+    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
+      return lit || " ";
+    });
+    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?(?:has|succeeded|step|stepsNamed|stepsMatching)\s*\(\s*(["'])([^"']+)\1/g;
+    var out = [];
+    var seen = {};
+    var m;
+    while ((m = re.exec(stripped)) !== null) {
+      var name = m[2].trim();
+      if (name && name !== "*" && name.charAt(0) !== "$" && !seen[name]) {
+        seen[name] = true;
+        out.push(name);
+      }
+    }
+    return out;
+  }
+
   function parseDuration(raw, label) {
     if (typeof raw !== "string" || !raw.trim()) {
       throw new TypeError(label + ' duration must be a string like "30s", "5m", "2h" or "1d"');
@@ -330,6 +352,7 @@
       severity: checkSeverity(options.severity || "major", name),
       triggers: Object.freeze(extractRuleTriggers(options.check)),
       nextTargets: Object.freeze(extractRuleNextTargets(options.check)),
+      stepReferences: Object.freeze(extractRuleStepReferences(options.check)),
       check: options.check
     });
   }
@@ -464,13 +487,13 @@
       parentValue = parsed ? threadView(parsed) : null;
       return parentValue;
     }
-    function loadChildren(contract) {
+    function loadChildren(rulebook) {
       var filter = "";
-      if (contract !== undefined && contract !== null) {
-        if (typeof contract !== "string") {
-          throw new TypeError("thread.children(contract) expects a rulebook name string");
+      if (rulebook !== undefined && rulebook !== null) {
+        if (typeof rulebook !== "string") {
+          throw new TypeError("thread.children(rulebook) expects a rulebook name string");
         }
-        filter = contract.trim();
+        filter = rulebook.trim();
       }
       if (Object.prototype.hasOwnProperty.call(childrenCache, filter)) {
         return childrenCache[filter];
@@ -487,7 +510,7 @@
     }
     return Object.freeze({
       id: data.id || "",
-      contract: data.contract || "",
+      rulebook: data.rulebook || "",
       status: data.status || "",
       startedAt: data.startedAt || "",
       parentId: parentId,
@@ -521,8 +544,8 @@
       succeeded: function (name) { var s = latest(name); return s !== null && s.status === "success"; },
       parent: loadParent,
       children: loadChildren,
-      child: function (contract) {
-        var list = loadChildren(contract);
+      child: function (rulebook) {
+        var list = loadChildren(rulebook);
         return list.length ? list[list.length - 1] : null;
       }
     });
@@ -590,6 +613,7 @@
         if (rule.after) r.after = rule.after;
         if (rule.triggers && rule.triggers.length) r.triggers = rule.triggers;
         if (rule.nextTargets && rule.nextTargets.length) r.nextTargets = rule.nextTargets;
+        if (rule.stepReferences && rule.stepReferences.length) r.stepReferences = rule.stepReferences;
         return r;
       })
     };

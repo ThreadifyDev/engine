@@ -28,16 +28,16 @@ func wsConnectAndAuth(t *testing.T, apiKey string) *websocket.Conn {
 	return conn
 }
 
-// wsSetupContract creates a contract and returns its name.
-func wsSetupContract(t *testing.T, token string, parties []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string) string {
-	return wsSetupContractWithValidation(t, token, parties, steps, transitions, entryPoints, terminalSteps, "")
+// wsSetupRulebook creates a rulebook and returns its name.
+func wsSetupRulebook(t *testing.T, token string, parties []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string) string {
+	return wsSetupRulebookWithValidation(t, token, parties, steps, transitions, entryPoints, terminalSteps, "")
 }
 
-func wsSetupContractWithValidation(t *testing.T, token string, _ []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string, maxDuration string) string {
+func wsSetupRulebookWithValidation(t *testing.T, token string, _ []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string, maxDuration string) string {
 	t.Helper()
-	contractName := "ws_contract_" + uuid.NewString()[:8]
+	rulebookName := "ws_rulebook_" + uuid.NewString()[:8]
 	var source strings.Builder
-	fmt.Fprintf(&source, "Feature: %s\nVersion: 1\nDescription: test contract\n", contractName)
+	fmt.Fprintf(&source, "Feature: %s\nVersion: 1\nDescription: test rulebook\n", rulebookName)
 	if maxDuration != "" {
 		fmt.Fprintf(&source, "\nBackground:\n  Given the thread must finish within %q\n", maxDuration)
 	}
@@ -69,9 +69,9 @@ func wsSetupContractWithValidation(t *testing.T, token string, _ []string, steps
 			fmt.Fprintf(&source, "  And next step must be one of %s\n", strings.Join(quoted, ", "))
 		}
 	}
-	resp := httpc.DoWithAuth(t, "POST", "/v1/contracts", []byte(source.String()), "text/plain", token)
-	require.Equal(t, 200, resp.StatusCode, "failed to create contract: %s", resp.Body)
-	return contractName
+	resp := httpc.DoWithAuth(t, "POST", "/v1/rulebooks", []byte(source.String()), "text/plain", token)
+	require.Equal(t, 200, resp.StatusCode, "failed to create rulebook: %s", resp.Body)
+	return rulebookName
 }
 
 func TestWebSocket_Auth_InvalidAPIKey(t *testing.T) {
@@ -108,7 +108,7 @@ func TestWebSocket_Auth_UnauthenticatedAction(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": "any_contract",
+		"rulebookName": "any_rulebook",
 		"role":         "actor1",
 	})
 
@@ -145,25 +145,25 @@ func TestWebSocket_MalformedJSON(t *testing.T) {
 	assert.Contains(t, resp["message"], "Invalid JSON payload")
 }
 
-func TestWebSocket_StartThread_NonexistentContract(t *testing.T) {
+func TestWebSocket_StartThread_NonexistentRulebook(t *testing.T) {
 	user := setupTestUser(t)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": "does_not_exist_" + uuid.NewString(),
+		"rulebookName": "does_not_exist_" + uuid.NewString(),
 		"role":         "actor1",
 	})
 
 	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"])
-	assert.Contains(t, resp["message"], "Failed to load contract",
-		"nonexistent contract must return descriptive error")
+	assert.Contains(t, resp["message"], "Failed to load rulebook",
+		"nonexistent rulebook must return descriptive error")
 }
 
 func TestWebSocket_StartThread_InvalidRole(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
 		[]map[string]interface{}{},
@@ -173,7 +173,7 @@ func TestWebSocket_StartThread_InvalidRole(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "nonexistent_role",
 	})
 
@@ -184,7 +184,7 @@ func TestWebSocket_StartThread_InvalidRole(t *testing.T) {
 
 func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -197,7 +197,7 @@ func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -223,7 +223,7 @@ func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
 
 func TestWebSocket_RecordEvent_OutOfOrder(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -236,7 +236,7 @@ func TestWebSocket_RecordEvent_OutOfOrder(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -285,7 +285,7 @@ func TestWebSocket_RecordEvent_FakeThreadID(t *testing.T) {
 
 func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1", "actor2"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -299,7 +299,7 @@ func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 	conn1 := wsConnectAndAuth(t, user.ApiKey)
 	enginetest.SendWSJSON(t, conn1, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second)
@@ -341,7 +341,7 @@ func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 
 func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -354,7 +354,7 @@ func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -387,7 +387,7 @@ func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
 
 func TestWebSocket_InviteParty_NonexistentRole(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
 		[]map[string]interface{}{},
@@ -397,7 +397,7 @@ func TestWebSocket_InviteParty_NonexistentRole(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -412,7 +412,7 @@ func TestWebSocket_InviteParty_NonexistentRole(t *testing.T) {
 
 	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"],
-		"inviting a role not in the contract must fail")
+		"inviting a role not in the rulebook must fail")
 	assert.NotEmpty(t, resp["message"])
 }
 
@@ -434,7 +434,7 @@ func TestWebSocket_JoinThread_NonexistentThread(t *testing.T) {
 
 func TestWebSocket_JoinThread_InvalidToken(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1", "actor2"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -447,7 +447,7 @@ func TestWebSocket_JoinThread_InvalidToken(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -482,7 +482,7 @@ func TestWebSocket_ThreadEnd_MissingThreadID(t *testing.T) {
 
 func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -495,7 +495,7 @@ func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -515,7 +515,7 @@ func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
 
 func TestWebSocket_ThreadEnd_AlreadyEnded(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -528,7 +528,7 @@ func TestWebSocket_ThreadEnd_AlreadyEnded(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -558,7 +558,7 @@ func TestWebSocket_Subscribe_InvalidFormat(t *testing.T) {
 	user := setupTestUser(t)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
-	for _, badStep := range []string{"@@", "@", "contract@", "@step"} {
+	for _, badStep := range []string{"@@", "@", "rulebook@", "@step"} {
 		enginetest.SendWSJSON(t, conn, map[string]interface{}{
 			"action":   "subscribe",
 			"stepName": badStep,
@@ -606,7 +606,7 @@ func TestWebSocket_CloseConnection(t *testing.T) {
 func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := wsSetupContractWithValidation(t, user.Token,
+	rulebookName := wsSetupRulebookWithValidation(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -635,7 +635,7 @@ func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSAction(t, conn, "startThread", 10*time.Second)
@@ -689,7 +689,7 @@ func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 
 func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
 	user := setupTestUser(t)
-	contractName := wsSetupContract(t, user.Token,
+	rulebookName := wsSetupRulebook(t, user.Token,
 		[]string{"actor1"},
 		[]map[string]interface{}{
 			{"id": "stepA", "owner": "actor1", "type": "managed"},
@@ -703,7 +703,7 @@ func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
-		"contractName": contractName,
+		"rulebookName": rulebookName,
 		"role":         "actor1",
 	})
 	startResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)

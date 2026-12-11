@@ -81,8 +81,8 @@ func (db *Helpers) CreateTestUser(t *testing.T, userID, email, companyID string)
 
 func (db *Helpers) CreateTestThread(
 	t *testing.T,
-	threadID, companyID, ownerID, contractName string,
-	contractVersion int,
+	threadID, companyID, ownerID, rulebookName string,
+	rulebookVersion int,
 	opts ...ThreadOption,
 ) {
 	t.Helper()
@@ -104,10 +104,10 @@ func (db *Helpers) CreateTestThread(
 
 	_, err := db.pool.Exec(context.Background(), `
 		INSERT INTO threads (
-			id, contract_name, contract_version, owner_id, company_id, status, created_at, updated_at
+			id, rulebook_name, rulebook_version, owner_id, company_id, status, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
 		ON CONFLICT (id) DO NOTHING`,
-		threadID, contractName, contractVersion, ownerID, companyID, status, startedAt,
+		threadID, rulebookName, rulebookVersion, ownerID, companyID, status, startedAt,
 	)
 	require.NoError(t, err)
 	db.ensureThreadTeam(t, threadID, ownerID)
@@ -153,11 +153,11 @@ func (db *Helpers) AssignRole(t *testing.T, principalID, principalType, roleName
 	require.NoError(t, err)
 }
 
-func (db *Helpers) CreateTestThreadWithRefs(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, refs map[string]interface{}) {
+func (db *Helpers) CreateTestThreadWithRefs(t *testing.T, threadID, companyID, ownerID, rulebookName string, rulebookVersion int, refs map[string]interface{}) {
 	t.Helper()
 
 	// Create the thread first
-	db.CreateTestThread(t, threadID, companyID, ownerID, contractName, contractVersion)
+	db.CreateTestThread(t, threadID, companyID, ownerID, rulebookName, rulebookVersion)
 
 	// Insert refs into the thread_refs table
 	for refKey, refValue := range refs {
@@ -174,23 +174,23 @@ func (db *Helpers) CreateTestThreadWithRefs(t *testing.T, threadID, companyID, o
 	}
 }
 
-func (db *Helpers) CreateTestThreadWithStatus(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, status string) {
+func (db *Helpers) CreateTestThreadWithStatus(t *testing.T, threadID, companyID, ownerID, rulebookName string, rulebookVersion int, status string) {
 	t.Helper()
 	_, err := db.pool.Exec(context.Background(), `
 		INSERT INTO threads (
-			id, contract_name, contract_version, owner_id, company_id, status, created_at, updated_at
+			id, rulebook_name, rulebook_version, owner_id, company_id, status, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,NOW(),NOW())
 		ON CONFLICT (id) DO NOTHING`,
-		threadID, contractName, contractVersion, ownerID, companyID, status,
+		threadID, rulebookName, rulebookVersion, ownerID, companyID, status,
 	)
 	require.NoError(t, err)
 	db.ensureThreadTeam(t, threadID, ownerID)
 }
 
-func (db *Helpers) CreateTestThreadWithRefsAndStatus(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, refs map[string]interface{}, status string) {
+func (db *Helpers) CreateTestThreadWithRefsAndStatus(t *testing.T, threadID, companyID, ownerID, rulebookName string, rulebookVersion int, refs map[string]interface{}, status string) {
 	t.Helper()
 	// Create the thread first (threads.refs column no longer exists; refs live in thread_refs)
-	db.CreateTestThreadWithStatus(t, threadID, companyID, ownerID, contractName, contractVersion, status)
+	db.CreateTestThreadWithStatus(t, threadID, companyID, ownerID, rulebookName, rulebookVersion, status)
 
 	// Insert refs into the thread_refs table
 	for refKey, refValue := range refs {
@@ -207,15 +207,15 @@ func (db *Helpers) CreateTestThreadWithRefsAndStatus(t *testing.T, threadID, com
 	}
 }
 
-func (db *Helpers) CreateTestThreadWithRefsAndTimestamp(t *testing.T, threadID, companyID, ownerID, contractName string, contractVersion int, refs map[string]interface{}, startedAt time.Time) {
+func (db *Helpers) CreateTestThreadWithRefsAndTimestamp(t *testing.T, threadID, companyID, ownerID, rulebookName string, rulebookVersion int, refs map[string]interface{}, startedAt time.Time) {
 	t.Helper()
 	// Create thread with a deterministic created_at for date-range filter tests.
 	_, err := db.pool.Exec(context.Background(), `
 		INSERT INTO threads (
-			id, contract_name, contract_version, owner_id, company_id, status, created_at, updated_at
+			id, rulebook_name, rulebook_version, owner_id, company_id, status, created_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,'active',$6,$6)
 		ON CONFLICT (id) DO NOTHING`,
-		threadID, contractName, contractVersion, ownerID, companyID, startedAt,
+		threadID, rulebookName, rulebookVersion, ownerID, companyID, startedAt,
 	)
 	require.NoError(t, err)
 	db.ensureThreadTeam(t, threadID, ownerID)

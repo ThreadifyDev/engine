@@ -15,7 +15,7 @@ def test_mcp_configuration_does_not_capture_credentials(monkeypatch):
     assert config.headers == {"X-API-Key": "${THREADIFY_API_KEY}"}
     assert "unit-test-secret-do-not-embed" not in repr(config)
     assert config.tool_name_prefix == "threadify"
-    assert set(config.tool_filter) == {"search_threads", "get_thread", "get_entity_profile", "get_contract_violations"}
+    assert set(config.tool_filter) == {"search_threads", "get_thread", "get_entity_profile", "get_rulebook_violations"}
 
 
 def test_mcp_endpoint_override(monkeypatch):

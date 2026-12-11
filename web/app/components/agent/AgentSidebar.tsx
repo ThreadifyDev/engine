@@ -9,7 +9,7 @@ import { usePermissions } from '~/components/SessionProvider';
 import Alert from '~/components/Alert';
 import { agentError, isFusedAICreditError } from './agent-error';
 
-const taskIcons = { contract: FileCode2, extraction: ScanLine, investigation: GitBranch };
+const taskIcons = { rulebook: FileCode2, extraction: ScanLine, investigation: GitBranch };
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {

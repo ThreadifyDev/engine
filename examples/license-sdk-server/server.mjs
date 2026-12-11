@@ -35,7 +35,7 @@ export function createDemoServer(config) {
       let result;
       if (req.method === 'POST' && path === '/threads') {
         const input = await body(req);
-        const thread = await (await connected()).thread(input.threadKey ?? randomUUID(), {label: input.label || 'Node SDK demonstration', refs: input.refs || {}, ...(input.contract ? {contract: input.contract} : {})});
+        const thread = await (await connected()).thread(input.threadKey ?? randomUUID(), {label: input.label || 'Node SDK demonstration', refs: input.refs || {}, ...(input.rulebook ? {rulebook: input.rulebook} : {})});
         threads.set(thread.id, thread);
         res.statusCode = 201;
         result = {threadId: thread.id, threadKey: thread.threadKey};

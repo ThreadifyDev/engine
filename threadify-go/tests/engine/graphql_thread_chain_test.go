@@ -20,11 +20,11 @@ func TestGraphQL_ThreadChain_RequiresAuth(t *testing.T) {
 func TestGraphQL_ThreadChain_SingleThread(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($rootId: ID!) { threadChain(rootId: $rootId) { id contractName } }",
+		Query: "query($rootId: ID!) { threadChain(rootId: $rootId) { id rulebookName } }",
 		Variables: map[string]interface{}{
 			"rootId": threadID,
 		},
@@ -38,15 +38,15 @@ func TestGraphQL_ThreadChain_SingleThread(t *testing.T) {
 	threadObj, ok := threads[0].(map[string]interface{})
 	require.True(t, ok)
 	require.Equal(t, threadID, threadObj["id"])
-	require.Equal(t, contractName, threadObj["contractName"])
+	require.Equal(t, rulebookName, threadObj["rulebookName"])
 }
 
 func TestGraphQL_ThreadChain_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
 		Query: "query($rootId: ID!) { threadChain(rootId: $rootId) { id } }",
@@ -90,8 +90,8 @@ func TestGraphQL_ThreadChain_NotFound(t *testing.T) {
 func TestGraphQL_ThreadChain_MaxDepth(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	rootThreadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	rootThreadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($rootId: ID!, $maxDepth: Int) { threadChain(rootId: $rootId, maxDepth: $maxDepth) { id } }",
@@ -110,8 +110,8 @@ func TestGraphQL_ThreadChain_MaxDepth(t *testing.T) {
 func TestGraphQL_ThreadChain_DefaultMaxDepth(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($rootId: ID!) { threadChain(rootId: $rootId) { id } }",
@@ -129,8 +129,8 @@ func TestGraphQL_ThreadChain_DefaultMaxDepth(t *testing.T) {
 func TestGraphQL_ThreadChain_ZeroMaxDepth(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($rootId: ID!, $maxDepth: Int) { threadChain(rootId: $rootId, maxDepth: $maxDepth) { id } }",
@@ -146,8 +146,8 @@ func TestGraphQL_ThreadChain_ZeroMaxDepth(t *testing.T) {
 func TestGraphQL_ThreadChain_NegativeMaxDepth_Clamped(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($rootId: ID!, $maxDepth: Int) { threadChain(rootId: $rootId, maxDepth: $maxDepth) { id } }",
@@ -163,8 +163,8 @@ func TestGraphQL_ThreadChain_NegativeMaxDepth_Clamped(t *testing.T) {
 func TestGraphQL_Thread_ThreadChain(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($id: ID!) { thread(id: $id) { id threadChain { id } } }",

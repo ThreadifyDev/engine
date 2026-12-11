@@ -1,6 +1,6 @@
 # Code rulebooks
 
-Rulebooks are moving from Gherkin contracts to TypeScript code. Teams write a
+Rulebooks are moving from Gherkin rulebooks to TypeScript code. Teams write a
 rulebook with the rules SDK (`@threadify/rules`), keep it in their repo, and
 ship it with `threadify rule sync`. The Engine runs it in a sandbox and turns
 its results into the same verdicts as today (`rule.passed`, `rule.violated`
@@ -114,13 +114,13 @@ Gherkin checks, so existing tests still cover the old path.
 
 | Moment | What happens | Where |
 | --- | --- | --- |
-| Upload | `POST /contracts` with the compiled JavaScript as `source` creates a rulebook; `PUT /contracts/:id` adds the next version. Code is compiled in the sandbox first, so a broken rulebook is rejected. The rulebook's name must match the contract's | `ContractService.createCodeRulebook`, `updateCodeRulebook` |
-| Storage | A contract version holds the JavaScript in `content` and `source`, and `graph` holds `{"format":"code", ...}` with the rule list. Version DTOs report `sourceFormat: "code"` | `contract_code_rulebooks.go`, `mapper/contract.go` |
-| Thread start | The contract name resolves to a code rulebook and the version is pinned. A Gherkin-only version is rejected with a clear message | `ThreadService.startThread` |
-| Step lands | The Gherkin checks (entry points, owner role, step context) are skipped. `on` rules run, and their failures become the step's violations. The existing step-state script still records the step, with an open contract (no transitions, prerequisites, terminal steps or retry limits), so history, snapshots, `waitFor` results and notifications work as before | `NotificationService.PerformCodeRulebookValidation` |
+| Upload | `POST /rulebooks` with the compiled JavaScript as `source` creates a rulebook; `PUT /rulebooks/:id` adds the next version. Code is compiled in the sandbox first, so a broken rulebook is rejected. The rulebook's name must match the stored rulebook's | `RulebookService.createCodeRulebook`, `updateCodeRulebook` |
+| Storage | A rulebook version holds the JavaScript in `content` and `source`, and `graph` holds `{"format":"code", ...}` with the rule list. Version DTOs report `sourceFormat: "code"` | `rulebook_code_rulebooks.go`, `mapper/rulebook.go` |
+| Thread start | The rulebook name resolves to a code rulebook and the version is pinned. A Gherkin-only version is rejected with a clear message | `ThreadService.startThread` |
+| Step lands | The Gherkin checks (entry points, owner role, step context) are skipped. `on` rules run, and their failures become the step's violations. The existing step-state script still records the step, with an open rulebook (no transitions, prerequisites, terminal steps or retry limits), so history, snapshots, `waitFor` results and notifications work as before | `NotificationService.PerformCodeRulebookValidation` |
 | `can` | `before` rules run with the request's `context` as the step's context. `deny` makes the decision `denied` with the rule's message; a rule that can't run makes it `unavailable`; otherwise the step is reserved for the invocation | `ThreadService.handleCodeCan` |
 | Thread ends | Rules `on` `"$thread." + status` or `"$thread.*"` run and publish `rule.violated` per failing rule, or one `rule.passed`. Threads linked to a rulebook can be completed manually, since rulebooks have no terminal steps | `ThreadService.publishThreadEndVerdicts`, `EndThread` |
-| Editor types | `GET /rules/sdk` (under the API group, contract read permission) returns `rules.d.ts`; the ETag changes when the SDK does | `handlers.RulesSDKTypes` |
+| Editor types | `GET /rules/sdk` (under the API group, rulebook read permission) returns `rules.d.ts`; the ETag changes when the SDK does | `handlers.RulesSDKTypes` |
 
 Verdicts use the same notification shapes as before: violation type
 `rule_violated` (or `rule_error` when a check couldn't run), the rule's
@@ -158,7 +158,7 @@ imports are rejected on sync and publish.
 ### Sharing, deprecation, and deletion guards
 
 Rulebooks have a `sharing` visibility setting: `private` (default), `teams`
-(shared with listed teams via `contract_shares`), or `engine` (every team in the
+(shared with listed teams via `rulebook_shares`), or `engine` (every team in the
 company; admin-only). Sharing is for **imports only** — recipient teams can read
 the shared rulebook (code, versions, explanation) and run `rule test`, but
 sharing never grants thread access and never changes who acts. If a shared rule
@@ -171,7 +171,7 @@ on an importer's thread because the owning team isn't on the thread.
   do not bypass it. Per-step evaluation (`ForThread`) does not re-check sharing,
   so threads already running finish cleanly after an unshare.
 - **Caching:** Sharing state is cached on `CodeRulebookService` alongside live
-  versions and invalidated via `contractMutateNotifier` whenever sharing,
+  versions and invalidated via `rulebookMutateNotifier` whenever sharing,
   ownership, or teams change.
 - **Unsharing:** Blocks new threads (including OTel/Fused ingestion) and
   publishing/syncing while the import remains; active running threads finish.
@@ -189,7 +189,7 @@ on an importer's thread because the owning team isn't on the thread.
 
 The CLI, the dashboard and the agent use the same APIs: every read is a GraphQL
 query (`POST /graphql`) and every write is a REST call. Both need the same
-permission: `contract.read.*` for reads, `contract.update.*` for writes.
+permission: `rulebook.read.*` for reads, `rulebook.update.*` for writes.
 
 **Reads (GraphQL).** None of these save anything.
 
@@ -201,7 +201,7 @@ permission: `contract.read.*` for reads, `contract.update.*` for writes.
 | `rulebookVersions(id \| name)` | Every version newest-first, with the rulebook's `reach` |
 | `rulebookReach(name)` | Importers (`followingLatest` and `pinned`, with `team` visible to owning team and admins) of a shared rulebook |
 | `rulebookSharingImpact(name, sharing, teams)` | Read-only preview of active importers (`live`, `testing`, `draft`) that would lose access under the proposed sharing setting |
-| `rulebookTest(input)` | Backtest unsynced compiled JS (plus local import `overrides`) on recorded threads selected by contract, refs, step, tag, status and date range (`since`/`until` as RFC 3339 strings); includes `deprecatedImports` and `warnings` |
+| `rulebookTest(input)` | Backtest unsynced compiled JS (plus local import `overrides`) on recorded threads selected by rulebook, refs, step, tag, status and date range (`since`/`until` as RFC 3339 strings); includes `deprecatedImports` and `warnings` |
 | `rulebookResults(name, version, days)` | What one version caught on real threads over the last `days` (default 30, up to 365): threads checked, split into broke a rule, finished clean and still running, plus how many ended failed; rules broken most; the 20 latest violations with thread IDs. Without `version`: the live version, otherwise the latest |
 | `rulebookPaths(selectors, thresholds)` | Map the paths a set of finished threads took (same selectors as `rulebookTest`) and score each as `right`, `wrong` or `unsure`, with reasons. Needs at least `thresholds.minThreads` finished threads (default 20) |
 | `rulebookDraft(input)` | Draft a rulebook (TypeScript `source` and CommonJS `compiled`) from the paths that are right, after every unsure path is decided in `decisions` (`[{pathId, decision}]`), and backtest it on the same threads. Save it with `/sync` and `origin: "generated"` |
@@ -215,8 +215,8 @@ permission: `contract.read.*` for reads, `contract.update.*` for writes.
 | `PUT /v1/rulebooks/:name/sharing` | Update rulebook sharing (`private`, `teams` with team slugs/IDs, or admin-only `engine`) |
 | `PUT /v1/rulebooks/:name/deprecation` | Mark a rulebook deprecated with a required `message` and optional `date` (`YYYY-MM-DD`) |
 | `DELETE /v1/rulebooks/:name/deprecation` | Remove a rulebook's deprecation notice |
-| `DELETE /v1/contracts/:id` | Delete a rulebook (returns `409 rulebook_has_importers` if active importers exist) |
-| `DELETE /v1/contracts/:id/versions/:version` | Delete one version (returns `409 rulebook_has_importers` if pinned by an active importer or live while an active importer follows live) |
+| `DELETE /v1/rulebooks/:id` | Delete a rulebook (returns `409 rulebook_has_importers` if active importers exist) |
+| `DELETE /v1/rulebooks/:id/versions/:version` | Delete one version (returns `409 rulebook_has_importers` if pinned by an active importer or live while an active importer follows live) |
 
 The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-process
 (no Node.js required) and provides:
@@ -235,9 +235,9 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
   (`Input.PrivateKeys`), but the Engine has no private-property marker to pass
   in yet.
 - **Gherkin-only features with no code equivalent yet:** step timeouts and
-  maximum thread duration, contract parties and role checks, and trace input
+  maximum thread duration, rulebook parties and role checks, and trace input
   classification. These are off while code rulebooks are on.
-- **Dashboard:** contract views show code rulebooks without a graph; the
+- **Dashboard:** rulebook views show code rulebooks without a graph; the
   read-only code view, version dropdown, Imports tab, and plain-English
   explanation come with the rulebook page.
 
@@ -254,6 +254,6 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
   job trigger skipping on importer threads.
 - `internal/handlers/rulebooks_test.go` and
   `internal/repository/postgres/rulebook_sharing_pg_test.go`: REST/GraphQL
-  sharing & deprecation endpoints, `RulebookReadClause` vs `ContractClause`,
+  sharing & deprecation endpoints, `RulebookReadClause` vs `RulebookClause`,
   and PostgreSQL transactional delete guards.
 - `internal/config/rules_test.go`: the engine setting.

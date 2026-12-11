@@ -41,7 +41,7 @@ func syncLive(t *testing.T, svc *JobService, code string) {
 
 func seedActiveThread(ledger *memJobLedger, id string) {
 	ledger.threads[id] = &domain.Thread{
-		ID: id, CompanyID: "co-1", ContractName: "payouts", OwnerID: "sa-1",
+		ID: id, CompanyID: "co-1", RulebookName: "payouts", OwnerID: "sa-1",
 		Status: domain.ThreadStatusActive, StartedAt: time.Now().UTC(),
 	}
 }
@@ -78,7 +78,7 @@ func TestJobRetryResumesAfterCompletedSteps(t *testing.T) {
 	seedActiveThread(ledger, "th-retry")
 
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-retry", ContractName: "payouts", JobName: "hold_payouts",
+		CompanyID: "co-1", ThreadID: "th-retry", ThreadRulebookName: "payouts", JobName: "hold_payouts",
 		TriggerType: "step", EventID: "ev-retry", Rule: "refund_before_settlement",
 		Input: map[string]any{"url": srv.URL},
 	})
@@ -126,7 +126,7 @@ func TestJobSweeperReclaimsOrphanedRun(t *testing.T) {
 
 	// Simulate an Engine that recorded and claimed the run, then crashed.
 	runs := svc.PrepareRuns(context.Background(), []domain.JobTriggerEvent{{
-		CompanyID: "co-1", ThreadID: "th-orphan", ContractName: "payouts", JobName: "hold_payouts",
+		CompanyID: "co-1", ThreadID: "th-orphan", ThreadRulebookName: "payouts", JobName: "hold_payouts",
 		TriggerType: "step", EventID: "ev-orphan", Input: map[string]any{"url": srv.URL},
 	}})
 	require.Len(t, runs, 1)
@@ -139,7 +139,7 @@ func TestJobSweeperReclaimsOrphanedRun(t *testing.T) {
 
 	// Re-delivering the same trigger is idempotent: no second run.
 	svc.HandleTrigger(context.Background(), domain.JobTriggerEvent{
-		CompanyID: "co-1", ThreadID: "th-orphan", ContractName: "payouts", JobName: "hold_payouts",
+		CompanyID: "co-1", ThreadID: "th-orphan", ThreadRulebookName: "payouts", JobName: "hold_payouts",
 		TriggerType: "step", EventID: "ev-orphan", Input: map[string]any{"url": srv.URL},
 	})
 	require.Len(t, runsFor(store, "th-orphan"), 1)

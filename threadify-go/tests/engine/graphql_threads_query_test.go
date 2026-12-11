@@ -23,12 +23,12 @@ func TestGraphQL_Threads_CompanyIsolation(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, userA, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, userA, rulebookName, 1)
 
 	// Query as the same company (service account via API key).
 	_, respA := doGraphQL(t, "", userA.ApiKey, graphQLRequest{
-		Query: "query { threads(limit: 10, offset: 0) { totalCount threads { id contractName } } }",
+		Query: "query { threads(limit: 10, offset: 0) { totalCount threads { id rulebookName } } }",
 	})
 
 	require.Empty(t, respA.Errors)
@@ -51,16 +51,16 @@ func TestGraphQL_Threads_CompanyIsolation(t *testing.T) {
 	require.Equal(t, 0, int(countB))
 }
 
-func TestGraphQL_Threads_ByContractName(t *testing.T) {
+func TestGraphQL_Threads_ByRulebookName(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($contractName: String) { threads(contractName: $contractName, limit: 10) { totalCount threads { id contractName } } }",
+		Query: "query($rulebookName: String) { threads(rulebookName: $rulebookName, limit: 10) { totalCount threads { id rulebookName } } }",
 		Variables: map[string]interface{}{
-			"contractName": contractName,
+			"rulebookName": rulebookName,
 		},
 	})
 
@@ -77,14 +77,14 @@ func TestGraphQL_Threads_ByContractName(t *testing.T) {
 	threadObj, ok := threads[0].(map[string]interface{})
 	require.True(t, ok)
 	require.Equal(t, threadID, threadObj["id"])
-	require.Equal(t, contractName, threadObj["contractName"])
+	require.Equal(t, rulebookName, threadObj["rulebookName"])
 }
 
 func TestGraphQL_Threads_ByActor(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
 		Query: "query($actor: String) { threads(actor: $actor, limit: 10) { totalCount threads { id } } }",
@@ -104,9 +104,9 @@ func TestGraphQL_Threads_ByActor(t *testing.T) {
 func TestGraphQL_Threads_ByStatus(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	status := "running"
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Status: "running",
 	})
 
@@ -136,8 +136,8 @@ func TestGraphQL_Threads_ByStatus(t *testing.T) {
 func TestGraphQL_Threads_ByDateRange(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 
 	// Query for threads started in the last hour (using created_at since started_at doesn't exist)
 	now := time.Now()
@@ -162,15 +162,15 @@ func TestGraphQL_Threads_ByDateRange(t *testing.T) {
 func TestGraphQL_Threads_MultipleFilters(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	status := "running"
-	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1, dbhelpers.ThreadOption{
+	_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1, dbhelpers.ThreadOption{
 		Status: "running",
 	})
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($contractName: String, $status: String) { threads(contractName: $contractName, status: $status, limit: 10) { totalCount threads { id contractName status } } }",
+		Query: "query($rulebookName: String, $status: String) { threads(rulebookName: $rulebookName, status: $status, limit: 10) { totalCount threads { id rulebookName status } } }",
 		Variables: map[string]interface{}{
-			"contractName": contractName,
+			"rulebookName": rulebookName,
 			"status":       status,
 		},
 	})
@@ -187,9 +187,9 @@ func TestGraphQL_Threads_Pagination(t *testing.T) {
 	user := setupTestUser(t)
 
 	// Create multiple threads
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	for i := 0; i < 5; i++ {
-		_ = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+		_ = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 	}
 
 	// Test limit
@@ -216,10 +216,10 @@ func TestGraphQL_Threads_Offset(t *testing.T) {
 	user := setupTestUser(t)
 
 	// Create multiple threads
-	contractName := "gql_contract_" + uuid.NewString()[:8]
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
 	threadIDs := make([]string, 5)
 	for i := 0; i < 5; i++ {
-		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, 1)
+		threadIDs[i] = enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, 1)
 	}
 
 	// Test offset
@@ -278,18 +278,18 @@ func TestGraphQL_Threads_DefaultPagination(t *testing.T) {
 	require.LessOrEqual(t, len(threads), 50)
 }
 
-func TestGraphQL_Threads_ContractVersion(t *testing.T) {
+func TestGraphQL_Threads_RulebookVersion(t *testing.T) {
 	user := setupTestUser(t)
 
-	contractName := "gql_contract_" + uuid.NewString()[:8]
-	contractVersion := 2
-	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, contractName, contractVersion)
+	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	rulebookVersion := 2
+	threadID := enginetest.CreateThread(t, env.Postgres.Pool, user, rulebookName, rulebookVersion)
 
 	_, gqlResp := doGraphQL(t, "", user.ApiKey, graphQLRequest{
-		Query: "query($contractName: String, $contractVersion: Int) { threads(contractName: $contractName, contractVersion: $contractVersion, limit: 10) { totalCount threads { id contractVersion } } }",
+		Query: "query($rulebookName: String, $rulebookVersion: Int) { threads(rulebookName: $rulebookName, rulebookVersion: $rulebookVersion, limit: 10) { totalCount threads { id rulebookVersion } } }",
 		Variables: map[string]interface{}{
-			"contractName":    contractName,
-			"contractVersion": contractVersion,
+			"rulebookName":    rulebookName,
+			"rulebookVersion": rulebookVersion,
 		},
 	})
 
@@ -306,5 +306,5 @@ func TestGraphQL_Threads_ContractVersion(t *testing.T) {
 	threadObj, ok := threads[0].(map[string]interface{})
 	require.True(t, ok)
 	require.Equal(t, threadID, threadObj["id"])
-	require.Equal(t, float64(contractVersion), threadObj["contractVersion"])
+	require.Equal(t, float64(rulebookVersion), threadObj["rulebookVersion"])
 }

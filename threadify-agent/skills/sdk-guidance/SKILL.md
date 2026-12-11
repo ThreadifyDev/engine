@@ -10,7 +10,7 @@ OpenTelemetry pipeline with Threadify. Identify the language/runtime from the
 request or ask if it materially changes the example. Choose the smallest
 relevant topic and call `get_developer_reference(kind, topic)` before giving
 exact method signatures. `kind` is `javascript`, `python`, or `go`; topics are
-`install`, `quickstart`, `connect`, `workflows`, `contracts`, `waits`,
+`install`, `quickstart`, `connect`, `workflows`, `rulebooks`, `waits`,
 `idempotency`, `refs`, `otel`, `api` (plus `browser` for `javascript`). Read
 only what the question needs.
 

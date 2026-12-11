@@ -52,7 +52,7 @@ func GenerateTestConfig(pgConn, natsURL string, jwksURL string) (*config.Config,
 	}
 
 	// Cache
-	cfg.Cache.ContractTTLMs = 1000
+	cfg.Cache.RulebookTTLMs = 1000
 
 	return cfg, nil
 }

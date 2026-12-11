@@ -85,7 +85,7 @@ func TestThreadifySharedOAuthFlowAndLiveRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := policy.Actor("threadify-user-1", "session-hash")
-	registered, err := service.CreateClient(t.Context(), actor, oauthserver.CreateClientInput{Name: "Contract integration", ClientType: oauthserver.OAuthClientConfidential, RedirectURIs: []string{"https://client.example/callback"}, AllowedScopes: PilotScopes()})
+	registered, err := service.CreateClient(t.Context(), actor, oauthserver.CreateClientInput{Name: "Rulebook integration", ClientType: oauthserver.OAuthClientConfidential, RedirectURIs: []string{"https://client.example/callback"}, AllowedScopes: PilotScopes()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,20 +121,20 @@ func TestThreadifySharedOAuthFlowAndLiveRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(tokens.AccessToken, "toat_") || !strings.HasPrefix(tokens.RefreshToken, "tort_") || len(tokens.Scope) != 2 || tokens.Scope[0] != ScopeContractReadAll || tokens.Scope[1] != ScopeMCPRead || store.code.SubjectID != "threadify-user-1" {
+	if !strings.HasPrefix(tokens.AccessToken, "toat_") || !strings.HasPrefix(tokens.RefreshToken, "tort_") || len(tokens.Scope) != 2 || tokens.Scope[0] != ScopeRulebookReadAll || tokens.Scope[1] != ScopeMCPRead || store.code.SubjectID != "threadify-user-1" {
 		t.Fatalf("unexpected Threadify token result: %+v", tokens)
 	}
 	if _, err := service.Token(t.Context(), tokenRequest); !errors.Is(err, oauthserver.ErrInvalidGrant) {
 		t.Fatalf("authorization code replay = %v", err)
 	}
-	if !policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "contract.read.contract-123") {
-		t.Fatal("viewer should be able to use contract read grant")
+	if !policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "rulebook.read.rulebook-123") {
+		t.Fatal("viewer should be able to use rulebook read grant")
 	}
-	if policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "contract.delete.contract-123") {
-		t.Fatal("contract write escaped read-only grant")
+	if policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "rulebook.delete.rulebook-123") {
+		t.Fatal("rulebook write escaped read-only grant")
 	}
 	roles = nil
-	if policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "contract.read.contract-123") {
+	if policy.CanUse(t.Context(), actor.SubjectID, tokens.Scope, "rulebook.read.rulebook-123") {
 		t.Fatal("removed membership retained OAuth access")
 	}
 	if _, err := service.Authorize(t.Context(), actor, request); !errors.Is(err, oauthserver.ErrAccessDenied) {
@@ -161,7 +161,7 @@ func TestThreadifyScopeAllowlist(t *testing.T) {
 	if policy.CanUse(t.Context(), "user", []string{"apikey.create"}, "apikey.create") {
 		t.Fatal("unallowlisted stored scope became usable")
 	}
-	if !policy.CanUse(t.Context(), "user", PilotScopes(), "contract.read.contract-123") {
+	if !policy.CanUse(t.Context(), "user", PilotScopes(), "rulebook.read.rulebook-123") {
 		t.Fatal("admin role lost permitted read scope")
 	}
 }

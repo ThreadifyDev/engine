@@ -162,7 +162,7 @@ module.exports = job("vip_sync", {
 	in := RunInput{
 		RunID:  "run-1",
 		Input:  map[string]any{"customerRef": "c_99"},
-		Thread: ThreadSnapshot{ID: "th-1", Contract: "orders", Status: "active"},
+		Thread: ThreadSnapshot{ID: "th-1", Rulebook: "orders", Status: "active"},
 		Trigger: JobTriggerContext{
 			Rulebook:        "orders",
 			RulebookVersion: 2,

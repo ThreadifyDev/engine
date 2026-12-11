@@ -55,7 +55,7 @@ func testManagementCLI(t *testing.T, base, key, company string, pool *pgxpool.Po
 	name := "cli_" + unique
 	refKey := "cli_customer_" + unique
 	typName := "CLI Customers " + unique
-	contract := fmt.Sprintf(`Feature: %s
+	rulebook := fmt.Sprintf(`Feature: %s
 Version: 1
 Description: CLI integration test
 
@@ -66,26 +66,26 @@ Rule: Receive work
   And this step is an entry point
   And this step is terminal
 `, name)
-	preview, err := run(contract, "contracts", "preview", "--file", "-")
+	preview, err := run(rulebook, "rulebooks", "preview", "--file", "-")
 	require.NoError(t, err)
 	require.Equal(t, true, preview["valid"])
-	result, err := run(contract, "contracts", "create", "--file", "-")
+	result, err := run(rulebook, "rulebooks", "create", "--file", "-")
 	require.NoError(t, err)
-	contractID := result["contract"].(map[string]any)["id"].(string)
-	_, err = run("", "contracts", "get", "--id", contractID)
+	rulebookID := result["rulebook"].(map[string]any)["id"].(string)
+	_, err = run("", "rulebooks", "get", "--id", rulebookID)
 	require.NoError(t, err)
-	_, err = run(contract, "contracts", "create", "--file", "-")
+	_, err = run(rulebook, "rulebooks", "create", "--file", "-")
 	require.Error(t, err, "duplicate create must fail")
-	_, err = run(strings.ReplaceAll(strings.Replace(contract, "Version: 1", "Version: 2", 1), "received", "received_v2"), "contracts", "update", "--id", contractID, "--file", "-")
+	_, err = run(strings.ReplaceAll(strings.Replace(rulebook, "Version: 1", "Version: 2", 1), "received", "received_v2"), "rulebooks", "update", "--id", rulebookID, "--file", "-")
 	require.NoError(t, err)
-	versions, err := run("", "contracts", "versions", "--id", contractID)
+	versions, err := run("", "rulebooks", "versions", "--id", rulebookID)
 	require.NoError(t, err)
 	require.Len(t, versions["versions"], 2)
-	_, err = run("", "contracts", "get", "--id", contractID, "--version", "1")
+	_, err = run("", "rulebooks", "get", "--id", rulebookID, "--version", "1")
 	require.NoError(t, err)
-	_, err = run("", "contracts", "list", "--search", name, "--limit", "1", "--offset", "0")
+	_, err = run("", "rulebooks", "list", "--search", name, "--limit", "1", "--offset", "0")
 	require.NoError(t, err)
-	_, err = run("", "contracts", "list", "--key", "invalid-test-key")
+	_, err = run("", "rulebooks", "list", "--key", "invalid-test-key")
 	require.Error(t, err, "invalid keys must fail")
 	profileFile := filepath.Join(dir, strings.ToLower(typName)+".profile.ts")
 	profileTS := fmt.Sprintf(`import { profile } from "@threadify/profiles";
@@ -106,7 +106,7 @@ export default profile(%q, {
 	require.NoError(t, err)
 	require.Equal(t, profileID, result["data"].(map[string]any)["id"])
 	refs, _ := json.Marshal(map[string]string{refKey: "automatic"})
-	result, err = run("", "threads", "start", "--label", "CLI workflow", "--contract", name, "--role", "worker", "--refs", string(refs))
+	result, err = run("", "threads", "start", "--label", "CLI workflow", "--rulebook", name, "--role", "worker", "--refs", string(refs))
 	require.NoError(t, err)
 	threadID := result["threadId"].(string)
 	require.Eventually(t, func() bool {
@@ -150,9 +150,9 @@ export default profile(%q, {
 	_, err = run("", "threads", "verify", "--id", threadID)
 	require.NoError(t, err)
 
-	_, err = run("", "contracts", "delete", "--id", contractID)
+	_, err = run("", "rulebooks", "delete", "--id", rulebookID)
 	require.Error(t, err, "destructive commands require confirmation")
-	_, err = run("", "contracts", "delete", "--id", contractID, "--yes")
+	_, err = run("", "rulebooks", "delete", "--id", rulebookID, "--yes")
 	require.NoError(t, err)
 
 	// Approve the real login transaction using a cookie-authenticated browser client.
@@ -229,7 +229,7 @@ export default profile(%q, {
 	require.Equal(t, "managed_cli_login", result["local_credential_source"])
 	_, err = run("", "threads", "start", "--label", "Managed CLI login")
 	require.NoError(t, err)
-	_, err = run("", "contracts", "list")
+	_, err = run("", "rulebooks", "list")
 	require.NoError(t, err)
 	_, err = run("", "threads", "list")
 	require.NoError(t, err)

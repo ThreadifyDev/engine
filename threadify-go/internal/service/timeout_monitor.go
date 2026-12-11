@@ -270,7 +270,7 @@ type timeoutEventModel struct {
 	Timeout      string                 `json:"timeout"`
 	DeadlineAt   time.Time              `json:"deadlineAt"`
 	ScheduledAt  time.Time              `json:"scheduledAt"`
-	ContractName string                 `json:"contractName"`
+	RulebookName string                 `json:"rulebookName"`
 	OwnerID      string                 `json:"ownerId"`
 	Metadata     map[string]interface{} `json:"metadata,omitempty"`
 }
@@ -291,7 +291,7 @@ func domainEventToModel(event domain.TimeoutEvent) timeoutEventModel {
 		Timeout:      event.Timeout,
 		DeadlineAt:   event.DeadlineAt,
 		ScheduledAt:  event.ScheduledAt,
-		ContractName: event.ContractName,
+		RulebookName: event.RulebookName,
 		OwnerID:      ownerID,
 		Metadata:     event.Metadata,
 	}
@@ -355,7 +355,7 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 
 	thread := &domain.Thread{
 		ID:           model.ThreadID,
-		ContractName: model.ContractName,
+		RulebookName: model.RulebookName,
 		OwnerID:      model.OwnerID,
 	}
 
@@ -368,7 +368,7 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		Timeout:      model.Timeout,
 		DeadlineAt:   model.DeadlineAt,
 		ScheduledAt:  model.ScheduledAt,
-		ContractName: model.ContractName,
+		RulebookName: model.RulebookName,
 		Metadata:     model.Metadata,
 	}
 
@@ -433,7 +433,7 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		zap.String("timeout_id", event.ID),
 		zap.String("thread_id", event.ThreadID),
 		zap.String("owner_id", thread.OwnerID),
-		zap.String("contract", event.ContractName),
+		zap.String("rulebook", event.RulebookName),
 	)
 
 	if err := tm.notificationPub.PublishNotification(publishCtx, violation); err != nil {
@@ -602,7 +602,7 @@ func BuildTimeoutViolationNotification(notificationID string, event domain.Timeo
 		StepID:           "",
 		StepName:         stepName,
 		OwnerID:          thread.OwnerID,
-		ContractName:     event.ContractName,
+		RulebookName:     event.RulebookName,
 		Status:           "violated",
 		Severity:         "critical",
 		ViolationType:    "timeout",
@@ -618,7 +618,7 @@ func BuildTimeoutViolationNotification(notificationID string, event domain.Timeo
 			"timeout":        event.Timeout,
 			"deadline":       event.DeadlineAt.Format(time.RFC3339),
 			"scheduled_at":   event.ScheduledAt.Format(time.RFC3339),
-			"contract_name":  event.ContractName,
+			"rulebook_name":  event.RulebookName,
 			"metadata":       event.Metadata,
 		},
 	}

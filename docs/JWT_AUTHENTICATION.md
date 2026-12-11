@@ -188,12 +188,12 @@ fun Application.module() {
 
 ### Protected Routes
 
-**File: `src/main/kotlin/Routers/Contracts.kt`**
+**File: `src/main/kotlin/Routers/Rulebooks.kt`**
 
 ```kotlin
-fun Route.contracts() {
+fun Route.rulebooks() {
     // Public route - no auth required
-    post("/contracts/login") {
+    post("/rulebooks/login") {
         val userId = call.receiveText()
         val authService = GlobalServices.authenticationService
         
@@ -210,12 +210,12 @@ fun Route.contracts() {
     
     // Protected routes - require JWT
     authenticate("auth-jwt") {
-        get("/contracts") {
+        get("/rulebooks") {
             val userId = call.getUserId()  // Get authenticated user
             val role = call.getClaim("role")  // Get custom claim
             
             call.respond(mapOf(
-                "message" to "Contracts list",
+                "message" to "Rulebooks list",
                 "user" to userId,
                 "role" to role
             ))
@@ -225,7 +225,7 @@ fun Route.contracts() {
 ```
 
 **Technical Flow:**
-1. Client calls `/v1/contracts/login` with user ID
+1. Client calls `/v1/rulebooks/login` with user ID
 2. Server creates JWT with user ID and custom claims
 3. Client receives token
 4. Client includes token in subsequent requests: `Authorization: Bearer <token>`
@@ -238,7 +238,7 @@ fun Route.contracts() {
 
 ```bash
 # Get a token
-curl -X POST http://localhost:8080/v1/contracts/login \
+curl -X POST http://localhost:8080/v1/rulebooks/login \
   -H "Content-Type: text/plain" \
   -d "user123"
 
@@ -254,15 +254,15 @@ curl -X POST http://localhost:8080/v1/contracts/login \
 
 ```bash
 # Without token - 401 Unauthorized
-curl http://localhost:8080/v1/contracts
+curl http://localhost:8080/v1/rulebooks
 
 # With valid token - 200 OK
-curl http://localhost:8080/v1/contracts \
+curl http://localhost:8080/v1/rulebooks \
   -H "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9..."
 
 # Response:
 {
-  "message": "Contracts list",
+  "message": "Rulebooks list",
   "authenticatedUser": "user123",
   "userRole": "user"
 }

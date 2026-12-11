@@ -56,13 +56,13 @@ function formatTimestampMs(iso: string): string {
 
 // Actor Section Component - Resolves actor ID to name
 function ActorSection({ actorId, actorService }: { actorId: string; actorService?: string }) {
-  const { data: actors, isLoading } = useQuery({
+  const { data: actors, isLoading, isError } = useQuery({
     queryKey: ['resolveActor', actorId],
     queryFn: () => graphqlClient.resolveActors([actorId]),
     enabled: !!actorId,
   });
 
-  const actor = actors?.[0];
+  const actor = actors?.find(actor => actor.id === actorId);
 
   return (
     <div className="space-y-2">
@@ -73,21 +73,24 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
       <div className="bg-cream border-2 border-ink p-3 rounded-lg">
         {isLoading ? (
           <div className="text-sm text-gray-500">Loading...</div>
-        ) : actor ? (
+        ) : (
           <>
-            <div className="font-medium text-black">{actor.name}</div>
-            {actor.companyName && (
+            <div className="font-medium text-black break-all">{actor?.name || actorId}</div>
+            {!actor && (
+              <div className="text-xs text-gray-500 mt-1">
+                {isError ? 'Actor details could not be loaded' : 'Recorded actor ID'}
+              </div>
+            )}
+            {actor?.companyName && (
               <div className="text-xs text-gray-600 mt-1">{actor.companyName}</div>
             )}
             {actorService && (
               <div className="mt-2 flex items-center gap-2">
                 <span className="text-xs text-gray-500">Service:</span>
-                <span className="text-xs font-mono text-blue-600">{actorService}</span>
+                <span className="text-xs font-mono text-blue-600 break-all">{actorService}</span>
               </div>
             )}
           </>
-        ) : (
-          <div className="text-sm text-gray-500">Actor not found</div>
         )}
       </div>
     </div>
@@ -112,7 +115,20 @@ export function StepDetailContent({
   onShowViolations?: (step: StepStateInfo) => void;
   onShowSubState?: (subSteps: any[], stepName: string, stepStartedAt?: string) => void;
 }) {
-  const [showValidations, setShowValidations] = useState(false);
+  // Count validations for this step
+  const stepValidations = validations.filter(
+    v => v.stepName === step.stepName && (!v.idempotencyKey || v.idempotencyKey === step.idempotencyKey)
+  );
+
+  // Only show validations if there are actual failures (not just success)
+  const hasActualIssues = stepValidations.some(v =>
+    v.overallStatus === 'violated' ||
+    v.hasCriticalViolation ||
+    v.criticalCount > 0 ||
+    v.warningCount > 0 ||
+    v.validations.length > 0
+  );
+  const [showValidations, setShowValidations] = useState(hasActualIssues);
   const [validationFilter, setValidationFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showErrorMessage, setShowErrorMessage] = useState(true);
@@ -127,18 +143,6 @@ export function StepDetailContent({
     }
   };
 
-  // Count validations for this step
-  const stepValidations = validations.filter(
-    v => v.stepName === step.stepName && v.idempotencyKey === step.idempotencyKey
-  );
-  
-  // Only show validations if there are actual failures (not just success)
-  const hasActualIssues = stepValidations.some(v => 
-    v.hasCriticalViolation || 
-    v.criticalCount > 0 || 
-    v.warningCount > 0 || 
-    v.validations.length > 0
-  );
   const hasCritical = stepValidations.some(v => v.hasCriticalViolation);
 
   // Determine severity for filtering
@@ -171,13 +175,20 @@ export function StepDetailContent({
               <Copy className="w-4 h-4 text-gray-500" />
             )}
           </button>
-          {step.status === 'success' && <CheckCircle2 className="w-6 h-6 text-green-600" />}
-          {step.status === 'failed' && <XCircle className="w-6 h-6 text-red-600" />}
-          {step.status === 'in_progress' && <Clock className="w-6 h-6 text-blue-600" />}
-          {step.status === 'pending' && <Clock className="w-6 h-6 text-gray-400" />}
+          {hasActualIssues ? (
+            <AlertTriangle className="w-6 h-6 text-orange-600" />
+          ) : step.status === 'success' ? (
+            <CheckCircle2 className="w-6 h-6 text-green-600" />
+          ) : step.status === 'failed' ? (
+            <XCircle className="w-6 h-6 text-red-600" />
+          ) : step.status === 'in_progress' ? (
+            <Clock className="w-6 h-6 text-blue-600" />
+          ) : step.status === 'pending' ? (
+            <Clock className="w-6 h-6 text-gray-400" />
+          ) : null}
         </div>
         
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${
             step.status === 'success' ? 'bg-green-200 text-ink ring-2 ring-inset ring-ink' :
             step.status === 'failed' ? 'bg-red-200 text-ink ring-2 ring-inset ring-ink' :
@@ -187,6 +198,12 @@ export function StepDetailContent({
           }`}>
             {step.status}
           </span>
+          {hasActualIssues && step.status !== 'violated' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-extrabold rounded-full bg-peach text-ink ring-2 ring-inset ring-ink">
+              <AlertTriangle className="w-3 h-3" />
+              violated
+            </span>
+          )}
 
           <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-extrabold rounded-full bg-cream text-gray-800 ring-2 ring-inset ring-ink`}>
             <Clock className="w-3 h-3" />

@@ -23,7 +23,7 @@ No production account, service, billing ledger, or deployment was changed.
   unknown proxy-like paths remain metered.
 - Automatic profile creation test preserves thread references at the profile cap
   and updates existing profiles without creating duplicates.
-- Compiled Engine job E2E: contract creation, threads, entity profiles, OTLP
+- Compiled Engine job E2E: rulebook creation, threads, entity profiles, OTLP
   conversion/completion/replay, persistence, and health with a signed fixture.
 - Compiled Engine against actual Registry handlers and separate test databases:
   handshake, heartbeat, all four usage metrics persisted in Registry, outbox

@@ -8,9 +8,9 @@ def _implementation(tool):
     return tool
 
 
-def test_bundled_contract_resources_exist():
+def test_bundled_rulebook_resources_exist():
     skills = Path(__file__).resolve().parents[2] / "skills"
-    root = skills / "contract-design"
+    root = skills / "rulebook-design"
     assert (root / "SKILL.md").is_file()
     assert (root / "references/wait-for.md").is_file()
     for name in ("sdk-guidance", "cli-guidance", "profile-design"):
