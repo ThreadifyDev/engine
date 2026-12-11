@@ -11,6 +11,7 @@ import UnderstandingEditor, { ProcessField, processButton, processInput } from '
 import ArtifactDetails from '~/components/processes/ArtifactDetails';
 import ArtifactNavigator from '~/components/processes/ArtifactNavigator';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
+import { TabBar } from '~/components/TabBar';
 import {
   artifactDisplayName, artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
   type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
@@ -229,14 +230,18 @@ export default function ProcessWorkspace() {
           <button type="button" className={processButton} onClick={() => { setState(openProcessEditor(remote)); setValidation(null); }}>Discard my edits and load saved version</button></div>
       </div>}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Process review views" className="flex flex-wrap gap-1 rounded-xl border-2 border-ink bg-white p-1">
-          {(['sources', 'understanding', 'files'] as const).map(item => <button type="button" key={item} disabled={state.dirty && tab !== item} aria-current={tab === item ? 'page' : undefined} onClick={() => setTab(item)} className={`rounded-lg px-3 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark ${tab === item ? 'bg-ink text-white' : 'text-stone-600 hover:bg-stone-50'}`}>{item === 'sources' ? 'Explanation & documents' : item === 'understanding' ? 'Understanding' : `Files (${process.artifacts.length})`}</button>)}
-        </nav>
-        <div className="flex items-center gap-3"><span className="text-xs text-stone-500">{state.dirty ? 'Save before switching views' : `Saved · revision ${remote.revision}`}</span><button type="button" className={`${processButton} bg-pitch`} disabled={!state.dirty || state.conflict || Boolean(busy) || Boolean(remote.receipts.length)} onClick={save}>{busy === 'Saving' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save changes</button></div>
+      <div className="mb-5 flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center">
+        <div className="min-w-0 xl:flex-1">
+          <TabBar<Tab> label="Process review views" value={tab} panelId="process-review-panel" onChange={next => { if (!state.dirty) setTab(next); }} items={[
+            { value: 'sources', label: 'Explanation & documents', shortLabel: 'Sources', disabled: state.dirty && tab !== 'sources' },
+            { value: 'understanding', label: 'Understanding', shortLabel: 'Process', disabled: state.dirty && tab !== 'understanding' },
+            { value: 'files', label: `Files (${process.artifacts.length})`, disabled: state.dirty && tab !== 'files' },
+          ]} />
+        </div>
+        <div className="flex items-center justify-between gap-3 xl:shrink-0"><span className="min-w-0 text-xs text-stone-500">{state.dirty ? 'Save before switching views' : `Saved · revision ${remote.revision}`}</span><button type="button" className={`${processButton} shrink-0 bg-pitch`} disabled={!state.dirty || state.conflict || Boolean(busy) || Boolean(remote.receipts.length)} onClick={save}>{busy === 'Saving' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save changes</button></div>
       </div>
 
-      {tab === 'sources' && <section className="space-y-6 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
+      {tab === 'sources' && <section id="process-review-panel" role="tabpanel" aria-label="Explanation and documents" className="space-y-6 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
         <ProcessField label="Process name"><input className={processInput} disabled={locked} maxLength={200} value={process.title} onChange={e => edit({ title: e.target.value })} /></ProcessField>
         <ProcessField label="Explain the entire process" hint="Changes to this explanation or the documents require a new analysis and confirmation."><textarea className={processInput} disabled={locked} rows={12} maxLength={1_000_000} value={process.description} onChange={e => edit({ description: e.target.value })} /></ProcessField>
         <section aria-labelledby="documents-heading" className="rounded-xl border-2 border-dashed border-stone-300 p-4">
@@ -252,7 +257,7 @@ export default function ProcessWorkspace() {
         <div className="flex flex-wrap items-center gap-4"><button type="button" className={`${processButton} bg-pitch px-5 py-3 text-sm`} disabled={!actionReady || locked || running || (!process.description.trim() && !process.documents.length)} onClick={() => launch('analysis')}><Sparkles className="h-4 w-4" />{process.understanding ? 'Analyze updated process' : 'Analyze process'}</button><p className="max-w-lg text-xs leading-5 text-stone-500">Large documents are analyzed in smaller tasks, then brought together for you to review. No resources are created yet.</p></div>
       </section>}
 
-      {tab === 'understanding' && <section className="space-y-5 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
+      {tab === 'understanding' && <section id="process-review-panel" role="tabpanel" aria-label="Understanding" className="space-y-5 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-7">
         <div><h2 className="text-2xl">Here is our understanding</h2><p className="mt-2 text-sm leading-6 text-stone-500">Check the business meaning and proposed resource boundaries. Your confirmation becomes the shared context used by every specialist.</p></div>
         {process.understanding ? <>
           {remote.approval && <p className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"><CheckCircle2 className="h-4 w-4" />Understanding confirmed. Editing it requires a new confirmation.</p>}
@@ -265,7 +270,7 @@ export default function ProcessWorkspace() {
         </> : <p className="rounded-xl bg-stone-50 p-6 text-sm text-stone-500">{running ? 'Analysis is in progress. The combined understanding will appear here.' : 'Add your explanation or documents, then ask the agent to analyze the process.'}</p>}
       </section>}
 
-      {tab === 'files' && <section className="min-w-0 space-y-5">
+      {tab === 'files' && <section id="process-review-panel" role="tabpanel" aria-label="Generated files" className="min-w-0 space-y-5">
         {!process.artifacts.length ? <div className="rounded-2xl border-[3px] border-ink bg-white p-7 text-sm text-stone-500">{running ? 'Specialists are preparing your files. Their completed proposals are saved as they finish.' : 'Confirm the process understanding to generate the rulebooks, jobs, and profiles for review.'}</div> : <>
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
             <ArtifactNavigator artifacts={process.artifacts} selectedId={artifact?.id} onSelect={setSelectedArtifact} />
