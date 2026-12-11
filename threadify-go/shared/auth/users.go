@@ -426,29 +426,21 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		u.TeamID = defaultTeamID
 	}
 
+	batch := &pgx.Batch{}
+	batch.Queue(`UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
 	if hasRoleUpdate {
-		_, err = tx.Exec(ctx, `
-			WITH upd_u AS (
-				UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1
-			),
-			del_r AS (
-				DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'
-			)
-			INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by)
-			SELECT $1,'user',r,$6
-			  FROM UNNEST($5::text[]) AS r`,
-			id, u.FullName, u.Status, u.TeamID, targetRoles, actor.UserID,
-		)
+		// Keep one round-trip while ensuring retained roles are deleted before reinsertion.
+		// Independent data-modifying CTEs do not guarantee that execution order.
+		batch.Queue(`DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, id)
+		batch.Queue(`INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by)
+			SELECT $1,'user',r,$3 FROM UNNEST($2::text[]) AS r`, id, targetRoles, actor.UserID)
 		u.Roles = append([]string{}, targetRoles...)
+	} else if existingRoles == nil {
+		u.Roles = []string{}
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
-		if existingRoles == nil {
-			u.Roles = []string{}
-		} else {
-			u.Roles = existingRoles
-		}
+		u.Roles = existingRoles
 	}
-	if err != nil {
+	if err = tx.SendBatch(ctx, batch).Close(); err != nil {
 		return EngineUser{}, err
 	}
 
