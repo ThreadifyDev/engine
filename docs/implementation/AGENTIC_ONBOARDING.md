@@ -126,3 +126,11 @@ multi-document supplier onboarding. Focused real-model checks confirmed that
 sample-only text introduces no policy requirements and a question answered in a
 different report is removed while retaining both reports' finding IDs. These
 checks do not establish general model quality or external provider behavior.
+
+The live GLM multi-resource run did not pass end to end: seven of eight authors
+saved drafts (11 of 19 author/reviewer tasks completed), but the activation
+rulebook author exceeded the 180-second deadline twice. The coordinator reported
+the repeated failure and preserved completed results. Final live-model validation
+and creation were therefore not reached; the successful four-resource browser
+approval check above used explicit controlled sources. Model latency and reliable
+completion of this larger live scenario remain open evaluation work.
