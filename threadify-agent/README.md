@@ -185,12 +185,24 @@ For deployments using externally issued JWTs, explicitly set
 From the repository root, with the Harnest 2.5.0 CLI:
 
 ```bash
-harnest env sync threadify-agent --profile development
+harnest env sync threadify-agent --profile development --frozen
 harnest test threadify-agent
 harnest test threadify-agent --smoke
 harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
+
+When changing dependencies, refresh both locks with the compiler that embeds the
+vendored Harnest wheel, then complete their cross-platform dependencies:
+
+```bash
+harnest env sync threadify-agent --profile runtime
+harnest env sync threadify-agent --profile development
+python threadify-agent/runtime/lock.py
+```
+
+The final command preserves existing versions and Harnest input fingerprints,
+adding hashed conditional dependencies such as Windows' `colorama` and `tzdata`.
 
 The Harnest test runner compiles the agent before running pytest, which registers `harnest.lib` for
 this project's `lib/` helpers and supplies the `agent`, `tools`, and `client`
