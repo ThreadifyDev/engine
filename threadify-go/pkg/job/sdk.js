@@ -16,6 +16,55 @@
   var MARK = typeof Symbol === "function" ? Symbol("threadify.job") : "__threadifyJob";
   var registeredNames = {};
 
+  function NonRetryableError(message) {
+    var err = new Error(message === undefined ? "Non-retryable job error" : String(message));
+    err.name = "NonRetryableError";
+    err.nonRetryable = true;
+    Object.setPrototypeOf(err, NonRetryableError.prototype);
+    return err;
+  }
+  NonRetryableError.prototype = Object.create(Error.prototype);
+  NonRetryableError.prototype.constructor = NonRetryableError;
+  NonRetryableError.prototype.name = "NonRetryableError";
+  NonRetryableError.prototype.nonRetryable = true;
+
+  function parseDurationMs(val, label) {
+    if (val === undefined || val === null || val === "") return 0;
+    if (typeof val === "number") {
+      if (!isFinite(val) || val <= 0) {
+        throw new TypeError(label + " must be a positive number of milliseconds or duration string");
+      }
+      return Math.floor(val);
+    }
+    if (typeof val !== "string") {
+      throw new TypeError(label + " must be a duration string (e.g. \"5m\", \"30s\") or milliseconds");
+    }
+    var trimmed = val.trim();
+    if (!trimmed) return 0;
+    var re = /(\d+)(ms|s|m|h|d)/g;
+    var total = 0;
+    var consumed = 0;
+    var m;
+    while ((m = re.exec(trimmed)) !== null) {
+      if (m.index !== consumed) {
+        throw new TypeError('Invalid ' + label + ' duration "' + val + '"');
+      }
+      consumed = re.lastIndex;
+      var n = parseInt(m[1], 10);
+      switch (m[2]) {
+        case "ms": total += n; break;
+        case "s": total += n * 1000; break;
+        case "m": total += n * 60 * 1000; break;
+        case "h": total += n * 60 * 60 * 1000; break;
+        case "d": total += n * 24 * 60 * 60 * 1000; break;
+      }
+    }
+    if (consumed !== trimmed.length || total <= 0) {
+      throw new TypeError('Invalid ' + label + ' duration "' + val + '"');
+    }
+    return total;
+  }
+
   function job(name, options) {
     if (typeof name !== "string" || !name.trim()) {
       throw new TypeError("job() needs a non-empty name");
@@ -31,17 +80,39 @@
       throw new TypeError('Job "' + name + '" needs a run(ctx) function');
     }
 
+    var timeoutMs = parseDurationMs(options.timeout, "timeout");
+    var retryAttempts = 0;
+    var retryBackoffMs = 0;
+    if (options.retries !== undefined && options.retries !== null) {
+      if (typeof options.retries !== "object" || Array.isArray(options.retries)) {
+        throw new TypeError('Job "' + name + '" retries must be an object { attempts?, backoff? }');
+      }
+      if (options.retries.attempts !== undefined) {
+        var att = Number(options.retries.attempts);
+        if (!isFinite(att) || att < 1 || Math.floor(att) !== att) {
+          throw new TypeError('Job "' + name + '" retries.attempts must be a positive integer');
+        }
+        retryAttempts = att;
+      }
+      if (options.retries.backoff !== undefined) {
+        retryBackoffMs = parseDurationMs(options.retries.backoff, "retries.backoff");
+      }
+    }
+
     registeredNames[name] = true;
     var wf = {
       name: name,
       description: typeof options.description === "string" ? options.description : "",
+      timeoutMs: timeoutMs,
+      retryAttempts: retryAttempts,
+      retryBackoffMs: retryBackoffMs,
       run: options.run
     };
     Object.defineProperty(wf, MARK, { value: true });
     return Object.freeze(wf);
   }
 
-  var sdk = Object.freeze({ job: job });
+  var sdk = Object.freeze({ job: job, NonRetryableError: NonRetryableError });
 
   function requireModule(id) {
     if (id === "@threadify/jobs") return sdk;
@@ -106,21 +177,31 @@
     var wf = loadedJob();
     return stringify({
       name: wf.name,
-      description: wf.description
+      description: wf.description,
+      timeoutMs: wf.timeoutMs || 0,
+      retryAttempts: wf.retryAttempts || 0,
+      retryBackoffMs: wf.retryBackoffMs || 0
     });
   }
 
-  var runState = { done: false, error: "" };
+  var runState = { done: false, error: "", retryable: true, hasOutput: false, output: null };
 
   function startRun(inputJson) {
-    runState = { done: false, error: "" };
+    runState = { done: false, error: "", retryable: true, hasOutput: false, output: null };
     var input = parse(inputJson);
     var wf = loadedJob();
     var stepSeq = 0;
     var currentStep = null;
+    var runId = String(input.runId || "");
+    var runInfo = Object.freeze({
+      id: runId,
+      attempt: Number(input.attempt || 1),
+      version: input.version !== undefined && input.version !== null ? String(input.version) : "0"
+    });
 
     var ctx = Object.freeze({
-      runId: String(input.runId || ""),
+      runId: runId,
+      run: runInfo,
       input: deepFreeze(input.input || {}),
       trigger: deepFreeze(input.trigger || { rulebook: "", rulebookVersion: 0, rule: "", triggerType: "", eventId: "" }),
       thread: threadView(input.thread || {}),
@@ -300,12 +381,33 @@
 
     Promise.resolve()
       .then(function () { return wf.run(ctx); })
-      .then(function () {
-        runState = { done: true, error: "" };
+      .then(function (out) {
+        if (out === undefined) {
+          runState = { done: true, error: "", retryable: true, hasOutput: false, output: null };
+          return;
+        }
+        var normalized;
+        try {
+          normalized = parse(stringify(out));
+        } catch (serErr) {
+          runState = {
+            done: true,
+            error: "Job return value must be plain JSON: " + String(serErr && serErr.message ? serErr.message : serErr),
+            retryable: false,
+            hasOutput: false,
+            output: null
+          };
+          return;
+        }
+        runState = { done: true, error: "", retryable: true, hasOutput: true, output: normalized };
       }, function (err) {
+        var nonRetryable = Boolean(err && (err.nonRetryable === true || err.name === "NonRetryableError"));
         runState = {
           done: true,
-          error: String(err && err.message ? err.message : err)
+          error: String(err && err.message ? err.message : err),
+          retryable: !nonRetryable,
+          hasOutput: false,
+          output: null
         };
       });
   }

@@ -232,13 +232,31 @@ func toGraphJobDef(w service.JobDTO) *generated.JobDef {
 	if w.Team != nil {
 		team = &generated.TeamRef{ID: w.Team.ID, Name: w.Team.Name, Slug: w.Team.Slug}
 	}
+	kind := w.Kind
+	if kind == "" {
+		kind = domain.JobKindHosted
+	}
+	services := append([]string{}, w.Services...)
+	if services == nil {
+		services = []string{}
+	}
+	var inputSchema any
+	if len(w.InputSchema) > 0 {
+		_ = json.Unmarshal(w.InputSchema, &inputSchema)
+	}
 	return &generated.JobDef{
 		ID:            w.ID,
 		Name:          w.Name,
+		Kind:          kind,
 		Description:   nonEmptyPtr(w.Description),
 		LatestVersion: w.LatestVersion,
 		LiveVersion:   w.LiveVersion,
 		Team:          team,
+		Services:      services,
+		OnlineWorkers: w.OnlineWorkers,
+		WorkerVersion: nonEmptyPtr(w.WorkerVersion),
+		LastSeenAt:    w.LastSeenAt,
+		InputSchema:   inputSchema,
 		CreatedBy:     w.CreatedBy,
 		CreatedAt:     w.CreatedAt,
 		UpdatedAt:     w.UpdatedAt,
@@ -270,11 +288,17 @@ func toGraphJobVersion(v service.JobVersionDTO) *generated.JobDefVersion {
 }
 
 func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
-	var payload any
+	var payload, output, attemptHistory any
 	if len(run.TriggerPayloadJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerPayloadJSON, &payload)
 	}
-	var startedAt, completedAt *string
+	if len(run.OutputJSON) > 0 {
+		_ = json.Unmarshal(run.OutputJSON, &output)
+	}
+	if len(run.AttemptHistoryJSON) > 0 {
+		_ = json.Unmarshal(run.AttemptHistoryJSON, &attemptHistory)
+	}
+	var startedAt, completedAt, deadlineAt *string
 	if run.StartedAt != nil {
 		s := timeString(*run.StartedAt)
 		startedAt = &s
@@ -282,6 +306,18 @@ func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
 	if run.CompletedAt != nil {
 		s := timeString(*run.CompletedAt)
 		completedAt = &s
+	}
+	if run.DeadlineAt != nil {
+		s := timeString(*run.DeadlineAt)
+		deadlineAt = &s
+	}
+	kind := run.Kind
+	if kind == "" {
+		kind = domain.JobKindHosted
+	}
+	maxAttempts := run.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = domain.MaxJobRunAttempts
 	}
 	steps := make([]*generated.JobRunStepInfo, 0, len(run.Steps))
 	for _, st := range run.Steps {
@@ -310,6 +346,7 @@ func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
 	}
 	return &generated.JobRunInfo{
 		ID:              run.ID,
+		Kind:            kind,
 		JobID:           run.JobID,
 		JobName:         run.JobName,
 		JobVersion:      run.JobVersion,
@@ -321,7 +358,14 @@ func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
 		CausationDepth:  run.CausationDepth,
 		Status:          run.Status,
 		AttemptCount:    run.AttemptCount,
+		MaxAttempts:     maxAttempts,
 		Error:           nonEmptyPtr(run.Error),
+		Output:          output,
+		DeadlineAt:      deadlineAt,
+		WorkerService:   nonEmptyPtr(run.WorkerService),
+		WorkerVersion:   nonEmptyPtr(run.WorkerVersion),
+		VersionMismatch: run.VersionMismatch,
+		AttemptHistory:  attemptHistory,
 		StartedAt:       startedAt,
 		CompletedAt:     completedAt,
 		CreatedAt:       timeString(run.CreatedAt),

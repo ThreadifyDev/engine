@@ -41,6 +41,13 @@ const (
 	ActionCloseThread       = "closeThread"
 	ActionThreadEnd         = "threadEnd"
 	ActionHeartbeat         = "heartbeat"
+	ActionRegisterJobs      = "register_jobs"
+	ActionJobHeartbeat      = "job_heartbeat"
+	ActionJobStepLoad       = "job_step_load"
+	ActionJobStepSave       = "job_step_save"
+	ActionJobComplete       = "job_complete"
+	ActionJobFail           = "job_fail"
+	ActionJobRelease        = "job_release"
 )
 
 const (
@@ -64,6 +71,7 @@ type WebSocketHandler struct {
 	notificationConsumer domain.NotificationConsumer
 	notificationRouter   domain.NotificationRouter
 	planService          domain.PlanService
+	jobService           *service.JobService
 	sessions             sync.Map
 	websocketConfig      *config.WebSocketConfig
 	logger               *zap.Logger
@@ -79,6 +87,7 @@ type WSSession struct {
 	sessionID     string
 	ownerID       string
 	companyID     string
+	serviceName   string
 	roles         []string
 	teamID        string
 	isDefaultTeam bool
@@ -518,12 +527,20 @@ func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
 		if err := session.SendMessage(correlatedResponse(response, msg)); err != nil {
 			break
 		}
+		if action == ActionRegisterJobs && h.jobService != nil {
+			if m, ok := response.(map[string]interface{}); ok && m["status"] == StatusSuccess {
+				h.jobService.DrainAppJobsForSession(session.sessionID)
+			}
+		}
 		if action == ActionCloseConnection {
 			break
 		}
 	}
 
 	stopWaits()
+	if h.jobService != nil {
+		h.jobService.HandleAppWorkerDisconnect(context.Background(), session.sessionID)
+	}
 	if session.ownerID != "" {
 		if session.browserToken == "" {
 			h.sessions.Delete(session.ownerID)
@@ -654,6 +671,7 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			session.mu.Lock()
 			session.ownerID = resp.OwnerID
 			session.companyID = resp.CompanyID
+			session.serviceName = strings.TrimSpace(req.ServiceName)
 			session.roles = resp.Roles
 			session.teamID = teamID
 			session.isDefaultTeam = isDefaultTeam
@@ -664,13 +682,14 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 			}
 
 			if h.notificationRouter != nil && session.browserToken == "" {
-				h.handleSubscribe(session, "global", req.SubscribedEvents)
 				maxInFlight := req.MaxInFlight
 				if maxInFlight < 1 || maxInFlight > h.websocketConfig.MaxInFlightMax {
 					maxInFlight = h.websocketConfig.MaxInFlightDefault
 				}
 				if err := h.notificationRouter.HandleConnect(session.sessionID, resp.OwnerID, maxInFlight, session.conn, &session.sendMu); err != nil {
 					perf.LogStructured("WebSocket NATS_SETUP_FAILED", zap.String("session", sessionID), zap.Error(err))
+				} else if len(req.SubscribedEvents) > 0 {
+					h.handleSubscribe(session, "global", req.SubscribedEvents)
 				}
 			}
 		}
@@ -818,7 +837,18 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 
 	case ActionAckNotification:
 		var ackMsg NotificationACKMessage
-		json.Unmarshal(msgBytes, &ackMsg) //nolint:errcheck
+		if err := json.Unmarshal(msgBytes, &ackMsg); err != nil {
+			return h.newErrorResponse(ActionAckNotification, "Invalid acknowledgement", "")
+		}
+		// Published SDKs use ackToken; the typed RPC contract retains the
+		// original ack_token spelling. Accept both during migration.
+		if ackMsg.AckToken == "" {
+			var legacy struct {
+				AckToken string `json:"ackToken"`
+			}
+			_ = json.Unmarshal(msgBytes, &legacy)
+			ackMsg.AckToken = legacy.AckToken
+		}
 		return h.handleNotificationAck(session, &ackMsg)
 
 	case ActionSubscribe:
@@ -837,7 +867,7 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		if req.StepName == "" {
 			return h.newErrorResponse(ActionUnsubscribe, "Step name is required", "")
 		}
-		return map[string]interface{}{"action": ActionUnsubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Unsubscribed from %s", req.StepName)}
+		return h.handleUnsubscribe(session, req.StepName)
 
 	case ActionHeartbeat:
 		return map[string]interface{}{"action": ActionHeartbeat, "status": StatusSuccess}
@@ -850,6 +880,27 @@ func (h *WebSocketHandler) handleMessageContext(action string, msg map[string]in
 		}
 		json.Unmarshal(msgBytes, &req) //nolint:errcheck
 		return h.handleThreadEnd(session, req.ThreadID, req.Status, req.Reason)
+
+	case ActionRegisterJobs:
+		return h.handleRegisterJobs(ctx, session, msgBytes)
+
+	case ActionJobHeartbeat:
+		return h.handleJobHeartbeat(ctx, session, msgBytes)
+
+	case ActionJobStepLoad:
+		return h.handleJobStepLoad(ctx, session, msgBytes)
+
+	case ActionJobStepSave:
+		return h.handleJobStepSave(ctx, session, msgBytes)
+
+	case ActionJobComplete:
+		return h.handleJobComplete(ctx, session, msgBytes)
+
+	case ActionJobFail:
+		return h.handleJobFail(ctx, session, msgBytes)
+
+	case ActionJobRelease:
+		return h.handleJobRelease(ctx, session, msgBytes)
 
 	default:
 		return h.newErrorResponse(action, "Unknown action: "+action, "")
@@ -945,6 +996,26 @@ func (h *WebSocketHandler) handleSubscribe(session *WSSession, stepNameRaw strin
 	return map[string]interface{}{"action": ActionSubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Subscribed to %s", stepNameRaw)}
 }
 
+func (h *WebSocketHandler) handleUnsubscribe(session *WSSession, stepNameRaw string) interface{} {
+	if h.notificationRouter == nil {
+		return h.newErrorResponse(ActionUnsubscribe, "Notification router not available", "")
+	}
+	var rulebookName, stepName string
+	if strings.Contains(stepNameRaw, "@") {
+		parts := strings.Split(stepNameRaw, "@")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return h.newErrorResponse(ActionUnsubscribe, "Invalid format. Use 'stepName' or 'rulebook@stepName'", "")
+		}
+		rulebookName, stepName = parts[0], parts[1]
+	} else {
+		stepName = stepNameRaw
+	}
+	if err := h.notificationRouter.HandleUnsubscribe(session.sessionID, stepName, rulebookName); err != nil {
+		return h.newErrorResponse(ActionUnsubscribe, fmt.Sprintf("Failed to unsubscribe: %v", err), "")
+	}
+	return map[string]interface{}{"action": ActionUnsubscribe, "status": StatusSuccess, "message": fmt.Sprintf("Unsubscribed from %s", stepNameRaw)}
+}
+
 func (h *WebSocketHandler) handleNotificationAck(session *WSSession, ackMsg *NotificationACKMessage) interface{} {
 	if !session.isAuthenticated() {
 		return h.newErrorResponse(ActionAckNotification, "Authentication required", "")
@@ -1032,6 +1103,11 @@ func (s *WSSession) closeForRegistryError(err error) {
 func (s *WSSession) SendMessage(message interface{}) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+	// RPC transports meter their protobuf envelope rather than the compatibility
+	// JSON representation used by domain handlers.
+	if writer, ok := s.conn.(interface{ WriteMeteredJSON(any) error }); ok {
+		return writer.WriteMeteredJSON(message)
+	}
 	data, err := json.Marshal(message)
 	if err != nil {
 		return err

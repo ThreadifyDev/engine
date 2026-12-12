@@ -1,4 +1,5 @@
 import type { HarnestClientTool } from '~/lib/harnest';
+import { questionSpec, type DraftKind, type QuestionSpec } from './chat-cards';
 
 export type RulebookDraft = {
   source: string;
@@ -13,6 +14,9 @@ export type ClientToolHost = {
   getDraft: () => RulebookDraft;
   writeDraft: (source: string) => RulebookDraft;
   can?: (permission: string) => boolean;
+  previewDraft?: (kind: DraftKind, source: string) => Promise<unknown>;
+  getChatDrafts?: () => unknown;
+  askQuestion?: (question: QuestionSpec) => Promise<string>;
 };
 
 /** A code rulebook imports the rules SDK and exports rulebook(...). */
@@ -23,9 +27,10 @@ export function isCodeRulebookSource(source: string): boolean {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function navigationPath(args: Record<string, unknown>): string {
-  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', rulebooks: '/u/rulebooks', profiles: '/u/profiles', trace_settings: '/u/connectors?tab=opentelemetry' };
+  const routes: Record<string, string> = { dashboard: '/u/dashboard', threads: '/u/threads', rulebooks: '/u/rulebooks', profiles: '/u/profiles', processes: '/u/processes', trace_settings: '/u/connectors?tab=opentelemetry' };
   const page = typeof args.page === 'string' ? args.page : '';
   if (Object.hasOwn(routes, page)) return routes[page];
+  if (page === 'process' && typeof args.id === 'string' && uuid.test(args.id)) return `/u/processes/${args.id}`;
   if ((page === 'thread' || page === 'rulebook') && typeof args.id === 'string' && uuid.test(args.id)) return page === 'thread' ? `/u/threads/${args.id}` : `/u/rulebooks/${args.id}`;
   if (page === 'entity_profile' && typeof args.profile_type === 'string' && typeof args.ref_key === 'string'
     && args.profile_type.trim() && args.ref_key.trim() && args.profile_type.length <= 500 && args.ref_key.length <= 500
@@ -42,6 +47,8 @@ const pagePermissions: Record<string, string> = {
   rulebook: 'rulebook.read.*',
   profiles: 'entity_profile_type.read',
   entity_profile: 'entity_profile_type.read',
+  processes: 'agent.use',
+  process: 'agent.use',
 };
 
 export async function executeFrontendTool(call: HarnestClientTool, host: ClientToolHost, signal: AbortSignal): Promise<unknown> {
@@ -50,6 +57,21 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
   const permitted = (permission: string) => (host.can ? host.can(permission) : true);
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object.');
+    if (call.name === 'ask_question') {
+      if (!host.askQuestion) throw new Error('Question cards are unavailable.');
+      const answer = await host.askQuestion(questionSpec(args));
+      signal.throwIfAborted();
+      return { ok: true, answer };
+    }
+    if (call.name === 'get_chat_drafts') return { ok: true, drafts: host.getChatDrafts?.() ?? [] };
+    if (call.name === 'preview_draft') {
+      if (!host.previewDraft) throw new Error('Draft previews are unavailable.');
+      if (args.kind !== 'rulebook' && args.kind !== 'profile') throw new Error('Choose rulebook or profile.');
+      if (typeof args.source !== 'string' || !args.source.trim() || new TextEncoder().encode(args.source).length > 100_000) throw new Error('Provide TypeScript source of up to 100000 bytes.');
+      const preview = await host.previewDraft(args.kind, args.source);
+      signal.throwIfAborted();
+      return { ok: true, preview, saved: false, published: false, message: 'Shown as an editable preview card in this chat. Definition compiled; behavior, dependencies, and live data have not been tested.' };
+    }
     if (call.name === 'get_page_context') {
       const context = await host.getContext();
       signal.throwIfAborted();

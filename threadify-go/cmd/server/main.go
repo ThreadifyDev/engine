@@ -18,6 +18,7 @@ import (
 	"github.com/threadify/engine/internal/agentbundle"
 	"github.com/threadify/engine/internal/app"
 	"github.com/threadify/engine/internal/config"
+	"github.com/threadify/engine/pkg/processdocs"
 	"go.uber.org/zap"
 	"threadify-go/shared/logger"
 )
@@ -31,6 +32,12 @@ var (
 const shutdownTimeout = 30 * time.Second
 
 func main() {
+	if handled, err := processdocs.RunWorker(os.Args[1:], os.Stdin, os.Stdout); handled {
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		log.Print(err)
 		os.Exit(1)
@@ -115,8 +122,16 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize app: %w", err)
 	}
+	// Keep HTTP/1 for the dashboard and legacy WebSockets, and accept native
+	// gRPC over HTTP/2 on the same listener. TLS terminates at the ingress;
+	// the ingress must use HTTP/2 on its connection to the Engine as well.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	protocols.SetUnencryptedHTTP2(true)
 	srv := &http.Server{
 		Addr: net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)), Handler: engineApp.Handler,
+		Protocols: protocols, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 	}
 	listener, err := net.Listen("tcp", srv.Addr)

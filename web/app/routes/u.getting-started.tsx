@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { api } from '~/lib/api';
 import CopyableCommand from '~/components/CopyableCommand';
+import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 const SKILL_INSTALL_COMMAND = 'threadify skills install --agent all';
 const CLI_DOWNLOAD_URL = 'https://docs.threadify.dev/cli#install';
@@ -161,6 +162,8 @@ export default function GettingStarted() {
           <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Connect your first workflow</h1>
           <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">Create an API key, instrument your application, and send your first thread.</p>
         </header>
+
+        <div className="mb-8"><ProcessDesignLink label="Explain or upload your business process" /></div>
 
         {/* Error Message */}
         {error && (

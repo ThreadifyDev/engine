@@ -65,6 +65,16 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		}
 	}()
 	schema := `
+	CREATE TABLE IF NOT EXISTS agent_process_designs (
+		id UUID PRIMARY KEY,
+		company_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		body JSONB NOT NULL,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	);
+	CREATE INDEX IF NOT EXISTS agent_process_designs_owner
+		ON agent_process_designs(company_id,user_id,updated_at DESC);
+
 	-- Contract -> rulebook rename (Dec 2026). Renames tables, columns,
 	-- constraints, indexes and sequences still carrying the old name, then
 	-- rewrites stored permission strings and metric definitions. Idempotent:
@@ -109,12 +119,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 			UPDATE metrics_template SET sql_content = regexp_replace(sql_content, 'contract', 'rulebook', 'g')
 			WHERE sql_content LIKE '%contract%';
 		END IF;
-		IF to_regclass('entity_profile_type_metrics') IS NOT NULL THEN
-			UPDATE entity_profile_type_metrics SET
-				query_ast = regexp_replace(query_ast::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb,
-				custom_definition = regexp_replace(custom_definition::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb
-			WHERE query_ast::text ~ '"(thread\.)?contract(Version)?"' OR custom_definition::text ~ '"(thread\.)?contract(Version)?"';
-		END IF;
+
 	END $$;
 
 	-- Shared tables (also created by Web API for independence)
@@ -1339,6 +1344,12 @@ END $$;
 	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS query_ast JSONB;
 	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS unit VARCHAR(64);
 
+	-- Rewrite legacy metric names only after older schemas gain these columns.
+		UPDATE entity_profile_type_metrics SET
+			query_ast = regexp_replace(query_ast::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb,
+			custom_definition = regexp_replace(custom_definition::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb
+		WHERE query_ast::text ~ '"(thread\.)?contract(Version)?"' OR custom_definition::text ~ '"(thread\.)?contract(Version)?"';
+
 	CREATE TABLE IF NOT EXISTS entity_profile_type_versions (
 		id VARCHAR(255) PRIMARY KEY,
 		profile_type_id VARCHAR(255) NOT NULL REFERENCES entity_profile_type(id) ON DELETE CASCADE,
@@ -1525,9 +1536,41 @@ END $$;
 	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS trigger_context_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
 	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'hosted';
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS output_json JSONB;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS max_attempts INT NOT NULL DEFAULT 5;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS retry_backoff_ms INT NOT NULL DEFAULT 5000;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS lease_token UUID;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS worker_service VARCHAR(255) NOT NULL DEFAULT '';
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS worker_session_id VARCHAR(255) NOT NULL DEFAULT '';
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS worker_version VARCHAR(128) NOT NULL DEFAULT '';
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS version_mismatch BOOLEAN NOT NULL DEFAULT false;
+	ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS attempt_history_json JSONB NOT NULL DEFAULT '[]'::jsonb;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_job_runs_trigger_event ON job_runs(company_id, job_name, trigger_event_id);
 	CREATE INDEX IF NOT EXISTS idx_job_runs_due ON job_runs(status, next_attempt_at) WHERE status IN ('queued', 'running');
+	CREATE INDEX IF NOT EXISTS idx_job_runs_deadline ON job_runs(deadline_at) WHERE status IN ('queued', 'running') AND deadline_at IS NOT NULL;
 	CREATE INDEX IF NOT EXISTS idx_job_runs_target_thread ON job_runs(target_thread_id) WHERE target_thread_id IS NOT NULL;
+
+	CREATE TABLE IF NOT EXISTS app_job_registrations (
+		id UUID PRIMARY KEY,
+		company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+		team_id VARCHAR(255) NOT NULL REFERENCES teams(id),
+		name VARCHAR(255) NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		service_name VARCHAR(255) NOT NULL,
+		version VARCHAR(128) NOT NULL DEFAULT '',
+		input_schema_json JSONB,
+		schema_hash VARCHAR(64) NOT NULL DEFAULT '',
+		timeout_ms INT NOT NULL DEFAULT 0,
+		retry_attempts INT NOT NULL DEFAULT 0,
+		retry_backoff_ms INT NOT NULL DEFAULT 0,
+		first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE (company_id, name, service_name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_app_job_reg_company_name ON app_job_registrations(company_id, name);
+	CREATE INDEX IF NOT EXISTS idx_app_job_reg_team ON app_job_registrations(team_id);
 
 	CREATE TABLE IF NOT EXISTS job_run_steps (
 		run_id UUID NOT NULL REFERENCES job_runs(id) ON DELETE CASCADE,

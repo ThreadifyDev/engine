@@ -23,9 +23,10 @@ const output = await build({
       import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
       import RulebookGettingStarted from './app/components/rulebooks/RulebookGettingStarted';
       import { DOCS_URL } from './app/components/GettingStartedGuide';
+      import { AgentStateContext } from './app/components/agent/agent-context';
       export { DOCS_URL };
       const wrap = el => renderToStaticMarkup(React.createElement(MemoryRouter, { initialEntries: ['/u/dashboard'] }, el));
-      export const renderSideNav = props => wrap(React.createElement(SideNav, props));
+      export const renderSideNav = props => wrap(React.createElement(AgentStateContext.Provider, { value: { isEnabled: false } }, React.createElement(SideNav, props)));
       export const renderThreadsGettingStarted = () => wrap(React.createElement(ThreadsGettingStarted));
       export const renderThreadsSdkGuide = props => wrap(React.createElement(ThreadsSdkGuide, props));
       export const renderProfileGettingStarted = () => wrap(React.createElement(ProfileGettingStarted));

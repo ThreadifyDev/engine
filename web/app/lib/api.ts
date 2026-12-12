@@ -435,6 +435,12 @@ class ApiClient {
     });
   }
 
+  async retryJobRun(runId: string): Promise<any> {
+    return this.request(`/jobs/runs/${encodeURIComponent(runId)}/retry`, {
+      method: 'POST',
+    });
+  }
+
   /** Upload a rulebook as a new draft version, the same way `threadify rule sync` does. */
   async syncRulebook(body: { source: string; compiled: string; origin: string; team?: string }): Promise<unknown> {
     return this.request('/rulebooks/sync', { method: 'POST', body: JSON.stringify(body) });

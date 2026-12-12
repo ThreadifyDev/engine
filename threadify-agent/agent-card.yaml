@@ -1,5 +1,5 @@
 name: Threadify Agent
-description: Analyzes Threadify execution graphs and designs rulebooks from live Threadify data.
+description: The universal Threadify agent for process onboarding, resource design, and execution investigation.
 version: 0.1.0
 supportedInterfaces:
   - url: http://127.0.0.1:8090
@@ -12,6 +12,12 @@ defaultInputModes:
 defaultOutputModes:
   - text/plain
 skills:
+  - id: design-process
+    name: Design a company process
+    description: Coordinates parallel document analysis and resource specialists, then presents understanding and code for user approval.
+    tags: [threadify, onboarding, processes, rulebooks, jobs, profiles]
+    examples:
+      - Analyze my uploaded process documents and help me set up supplier onboarding.
   - id: analyze-thread
     name: Analyze a Threadify thread
     description: Queries and explains authenticated thread, step, validation, and violation data.

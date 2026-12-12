@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/99designs/gqlgen v0.17.98
+	github.com/evanw/esbuild v0.25.12
 	github.com/gin-gonic/gin v1.11.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang/mock v1.6.0
@@ -12,6 +13,7 @@ require (
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/jackc/pgerrcode v0.0.0-20250907135507-afb5586c32a6
 	github.com/jackc/pgx/v5 v5.9.2
+	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 	github.com/modelcontextprotocol/go-sdk v1.6.0
 	github.com/nats-io/nats-server/v2 v2.14.3
 	github.com/nats-io/nats.go v1.51.0
@@ -30,6 +32,7 @@ require (
 )
 
 require (
+	connectrpc.com/connect v1.19.1
 	github.com/Usefused/fused-open-core v0.0.0-20260925151058-b91e769354ae // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.7.0-default-no-op // indirect

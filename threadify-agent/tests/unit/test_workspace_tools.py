@@ -8,9 +8,9 @@ import harnest.lib.identity as identity
 
 
 def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(tools):
-    for name in ("list_rulebooks", "get_rulebook", "list_entity_profiles", "list_entity_profile_types"):
+    for name in ("list_rulebooks", "get_rulebook", "list_entity_profiles", "list_entity_profile_types", "list_process_designs"):
         assert name in tools
-    for name in ("get_page_context", "get_engine_settings", "navigate_ui", "open_rulebook_draft"):
+    for name in ("get_page_context", "get_engine_settings", "navigate_ui", "open_rulebook_draft", "preview_draft", "get_chat_drafts", "ask_question"):
         assert getattr(tools[name], "__harnest_client_tool__", False)
 
 

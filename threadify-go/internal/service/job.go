@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go"
 	"go.uber.org/zap"
 
 	"threadify-go/shared/teams"
@@ -183,6 +184,11 @@ type JobService struct {
 
 	onOutcome JobOutcomeFunc
 
+	appRegistry *AppJobRegistry
+	natsConn    *nats.Conn
+	natsSub     *nats.Subscription
+	natsMu      sync.Mutex
+
 	defaultTeamMu sync.Mutex
 	defaultTeamID string
 
@@ -219,15 +225,38 @@ func NewJobService(
 		logger = zap.NewNop()
 	}
 	return &JobService{
-		store:     store,
-		ledger:    ledger,
-		rulebooks: rulebooks,
-		planSvc:   planSvc,
-		pool:      pool,
-		cfg:       cfg,
-		limits:    job.DefaultLimits,
-		logger:    logger,
+		store:       store,
+		ledger:      ledger,
+		rulebooks:   rulebooks,
+		planSvc:     planSvc,
+		pool:        pool,
+		cfg:         cfg,
+		limits:      job.DefaultLimits,
+		logger:      logger,
+		appRegistry: NewAppJobRegistry(),
 	}
+}
+
+func (s *JobService) maxPayloadBytes() int {
+	if s != nil && s.cfg.MaxPayloadBytes > 0 {
+		return s.cfg.MaxPayloadBytes
+	}
+	return job.DefaultMaxPayloadBytes
+}
+
+func (s *JobService) defaultTimeout() time.Duration {
+	if s != nil && s.cfg.DefaultTimeoutSeconds > 0 {
+		return time.Duration(s.cfg.DefaultTimeoutSeconds) * time.Second
+	}
+	return domain.DefaultJobRunTimeout
+}
+
+func (s *JobService) appStore() (domain.AppJobStore, bool) {
+	if s == nil || s.store == nil {
+		return nil, false
+	}
+	as, ok := s.store.(domain.AppJobStore)
+	return as, ok
 }
 
 func (s *JobService) SetNangoService(svc *NangoService) { s.nangoSvc = svc }
@@ -247,16 +276,22 @@ type JobTeamDTO struct {
 }
 
 type JobDTO struct {
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	Description   string      `json:"description,omitempty"`
-	LatestVersion int         `json:"latestVersion"`
-	LiveVersion   *int        `json:"liveVersion,omitempty"`
-	TeamID        string      `json:"-"`
-	Team          *JobTeamDTO `json:"team,omitempty"`
-	CreatedBy     string      `json:"createdBy"`
-	CreatedAt     string      `json:"createdAt"`
-	UpdatedAt     string      `json:"updatedAt"`
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Kind          string          `json:"kind"`
+	Description   string          `json:"description,omitempty"`
+	LatestVersion int             `json:"latestVersion"`
+	LiveVersion   *int            `json:"liveVersion,omitempty"`
+	TeamID        string          `json:"-"`
+	Team          *JobTeamDTO     `json:"team,omitempty"`
+	Services      []string        `json:"services,omitempty"`
+	OnlineWorkers int             `json:"onlineWorkers"`
+	WorkerVersion string          `json:"workerVersion,omitempty"`
+	LastSeenAt    *string         `json:"lastSeenAt,omitempty"`
+	InputSchema   json.RawMessage `json:"inputSchema,omitempty"`
+	CreatedBy     string          `json:"createdBy"`
+	CreatedAt     string          `json:"createdAt"`
+	UpdatedAt     string          `json:"updatedAt"`
 }
 
 type JobVersionDTO struct {
@@ -288,6 +323,8 @@ type JobListResponse struct {
 }
 
 type SyncJobRequest struct {
+	CreateOnly  bool    `json:"-"`
+	CreationID  string  `json:"-"`
 	Source      string  `json:"source"`
 	Compiled    string  `json:"compiled"`
 	BaseVersion *int    `json:"baseVersion,omitempty"`
@@ -348,6 +385,7 @@ type TestJobResponse struct {
 	HTTPCalls        []job.HTTPCallRecord  `json:"httpCalls"`
 	FusedCalls       []job.FusedCallRecord `json:"fusedCalls"`
 	ExtractedRefs    map[string]string     `json:"extractedRefs,omitempty"`
+	Output           json.RawMessage       `json:"output,omitempty"`
 	DurationMs       int64                 `json:"durationMs"`
 	Error            string                `json:"error,omitempty"`
 }
@@ -369,6 +407,9 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 	origin := normalizeOrigin(req.Origin)
 
 	existing, latest, err := s.store.GetJobAndVersionByName(ctx, compiled.Name, companyID, -1)
+	if existing != nil && req.CreateOnly {
+		return 409, map[string]string{"message": "A job with this name already exists"}
+	}
 	if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
 		return 500, map[string]string{"message": "Failed to look up job"}
 	}
@@ -390,6 +431,11 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 	}
 
 	if existing == nil {
+		if as, ok := s.appStore(); ok {
+			if regs, regErr := as.ListAppJobRegistrationsByName(ctx, companyID, compiled.Name); regErr == nil && len(regs) > 0 {
+				return 409, map[string]string{"message": fmt.Sprintf("An app job named %q is already registered in this workspace", compiled.Name)}
+			}
+		}
 		if s.planSvc != nil {
 			if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
 				return 500, map[string]string{"message": "Failed to verify Threadify license"}
@@ -405,7 +451,7 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 			liveVer = &v
 		}
 		wfModel := &domain.Job{
-			ID:            uuid.NewString(),
+			ID:            createResourceID(req.CreationID),
 			CompanyID:     companyID,
 			TeamID:        teamID,
 			Name:          compiled.Name,
@@ -604,8 +650,8 @@ func (s *JobService) ListJobs(ctx context.Context, companyID, search, team strin
 	}
 	items, total, err := s.store.ListJobsByCompany(ctx, companyID, domain.JobListOptions{
 		Search: search,
-		Limit:  limit,
-		Offset: offset,
+		Limit:  limit + offset,
+		Offset: 0,
 	})
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to list jobs"}
@@ -614,9 +660,30 @@ func (s *JobService) ListJobs(ctx context.Context, companyID, search, team strin
 	for _, wf := range items {
 		dtos = append(dtos, toJobDTO(wf))
 	}
+	appDTOs := s.listAppJobDTOs(ctx, companyID, search)
+	dtos = append(dtos, appDTOs...)
+	totalCount := total + len(appDTOs)
+
+	if len(appDTOs) > 0 {
+		// Sort combined list deterministically by name.
+		for i := 1; i < len(dtos); i++ {
+			for j := i; j > 0 && dtos[j-1].Name > dtos[j].Name; j-- {
+				dtos[j-1], dtos[j] = dtos[j], dtos[j-1]
+			}
+		}
+	}
+	if offset >= len(dtos) {
+		dtos = []JobDTO{}
+	} else {
+		end := offset + limit
+		if end > len(dtos) {
+			end = len(dtos)
+		}
+		dtos = dtos[offset:end]
+	}
 	return 200, JobListResponse{
 		Items:      dtos,
-		TotalCount: total,
+		TotalCount: totalCount,
 	}
 }
 
@@ -742,18 +809,21 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 	}
 
 	res, runErr := wf.Run(ctx, job.RunInput{
-		RunID:      "dry-" + uuid.NewString(),
-		Input:      inputMap,
-		Trigger:    trig,
-		Thread:     snap,
-		DryRun:     true,
-		LiveHTTP:   req.LiveHTTP,
-		MockHTTP:   req.MockHTTP,
-		LiveFused:  req.LiveFused,
-		LiveNango:  req.LiveNango,
-		MockNango:  req.MockNango,
-		MockFused:  req.MockFused,
-		HTTPConfig: s.httpConfig(team),
+		RunID:           "dry-" + uuid.NewString(),
+		Attempt:         1,
+		Version:         "0",
+		Input:           inputMap,
+		Trigger:         trig,
+		Thread:          snap,
+		MaxPayloadBytes: s.maxPayloadBytes(),
+		DryRun:          true,
+		LiveHTTP:        req.LiveHTTP,
+		MockHTTP:        req.MockHTTP,
+		LiveFused:       req.LiveFused,
+		LiveNango:       req.LiveNango,
+		MockNango:       req.MockNango,
+		MockFused:       req.MockFused,
+		HTTPConfig:      s.httpConfig(team),
 	}, job.RunDeps{
 		Secret:       s.secretResolver(team),
 		ResolveFused: s.fusedResolver(companyID, team),
@@ -771,6 +841,7 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 		resp.FusedCalls = res.FusedCalls
 		resp.NangoCalls = res.NangoCalls
 		resp.ExtractedRefs = res.ExtractedRefs
+		resp.Output = res.Output
 		resp.DurationMs = res.DurationMs
 	}
 	if runErr != nil {
@@ -878,9 +949,11 @@ func (s *JobService) prepareRun(
 		EventID:         ev.EventID,
 		StepName:        ev.StepName,
 	})
+	now := time.Now().UTC()
 	run := &domain.JobRun{
 		ID:                 uuid.NewString(),
 		CompanyID:          ev.CompanyID,
+		Kind:               domain.JobKindHosted,
 		JobName:            wfName,
 		TriggerThreadID:    ev.ThreadID,
 		TriggerType:        triggerType,
@@ -889,7 +962,9 @@ func (s *JobService) prepareRun(
 		TriggerContextJSON: trigCtxJSON,
 		CausationDepth:     ev.CausationDepth,
 		Status:             domain.JobRunStatusQueued,
-		CreatedAt:          time.Now().UTC(),
+		MaxAttempts:        domain.MaxJobRunAttempts,
+		RetryBackoffMs:     int(domain.DefaultJobRetryBackoff.Milliseconds()),
+		CreatedAt:          now,
 	}
 	if ev.TriggerThreadWritable {
 		tid := ev.ThreadID
@@ -958,6 +1033,9 @@ func (s *JobService) prepareRun(
 		wfRecord, ver, bundledTeams, err = bundler.GetDispatchBundleByNameAndCompany(ctx, wfName, ev.CompanyID, threadQueryID)
 		if err != nil {
 			if errors.Is(err, domain.ErrJobNotFound) {
+				if appRun, handled := s.prepareAppRun(ctx, run, ev, wfName, now, getThreadTeams, skip); handled {
+					return appRun
+				}
 				return skip(nil, 0, fmt.Sprintf("job %q does not exist", wfName))
 			}
 			s.logger.Error("failed to look up triggered job", zap.String("job", wfName), zap.Error(err))
@@ -971,6 +1049,9 @@ func (s *JobService) prepareRun(
 		wfRecord, err = s.store.GetByNameAndCompany(ctx, wfName, ev.CompanyID)
 		if err != nil {
 			if errors.Is(err, domain.ErrJobNotFound) {
+				if appRun, handled := s.prepareAppRun(ctx, run, ev, wfName, now, getThreadTeams, skip); handled {
+					return appRun
+				}
 				return skip(nil, 0, fmt.Sprintf("job %q does not exist", wfName))
 			}
 			s.logger.Error("failed to look up triggered job", zap.String("job", wfName), zap.Error(err))
@@ -998,15 +1079,29 @@ func (s *JobService) prepareRun(
 	if ver == nil || ver.Status != domain.JobVersionStatusLive {
 		return skip(wfRecord, *wfRecord.LiveVersion, fmt.Sprintf("job %q live version v%d is unavailable", wfName, *wfRecord.LiveVersion))
 	}
-	if _, err := s.compileCached(wfRecord.CompanyID, wfRecord.ID, wfRecord.Name, ver.Version, ver.CompiledJS); err != nil {
+	compiled, err := s.compileCached(wfRecord.CompanyID, wfRecord.ID, wfRecord.Name, ver.Version, ver.CompiledJS)
+	if err != nil {
 		return skip(wfRecord, ver.Version, fmt.Sprintf("job %q v%d failed to compile: %v", wfName, ver.Version, err))
 	}
 	run.TeamID = wfRecord.TeamID
 	if run.TeamID == "" {
 		run.TeamID = s.defaultTeam(ctx)
 	}
+	run.Kind = domain.JobKindHosted
 	run.JobID = wfRecord.ID
 	run.JobVersion = ver.Version
+	timeout := compiled.Timeout
+	if timeout <= 0 {
+		timeout = s.defaultTimeout()
+	}
+	deadline := now.Add(timeout)
+	run.DeadlineAt = &deadline
+	if compiled.RetryAttempts > 0 {
+		run.MaxAttempts = compiled.RetryAttempts
+	}
+	if compiled.RetryBackoff > 0 {
+		run.RetryBackoffMs = int(compiled.RetryBackoff.Milliseconds())
+	}
 	return run
 }
 
@@ -1022,7 +1117,11 @@ func (s *JobService) EnqueueRuns(ctx context.Context, runs []domain.JobRun) {
 	}
 	for i := range runs {
 		if createdSet[runs[i].ID] && runs[i].Status == domain.JobRunStatusQueued {
-			s.submit(runs[i].ID)
+			if runs[i].Kind == domain.JobKindApp {
+				s.kickAppRun(runs[i])
+			} else {
+				s.submit(runs[i].ID)
+			}
 		}
 	}
 }
@@ -1035,7 +1134,11 @@ func (s *JobService) KickRuns(runs []domain.JobRun) {
 	}
 	for _, run := range runs {
 		if run.Status == domain.JobRunStatusQueued {
-			s.submit(run.ID)
+			if run.Kind == domain.JobKindApp {
+				s.kickAppRun(run)
+			} else {
+				s.submit(run.ID)
+			}
 		}
 	}
 }
@@ -1065,8 +1168,20 @@ func (s *JobService) submit(runID string) {
 
 // executeClaimed runs a leased run with the job version it was triggered with.
 func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
+	if run.Kind == domain.JobKindApp {
+		return
+	}
+	if run.DeadlineAt != nil && !time.Now().UTC().Before(*run.DeadlineAt) {
+		s.finishRunWithOutput(ctx, run, nil, errors.New("job run timed out"), false)
+		return
+	}
+	maxAttempts := effectiveMaxAttempts(run)
+	if run.AttemptCount > maxAttempts {
+		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("job %q exhausted %d attempts", run.JobName, maxAttempts), false)
+		return
+	}
 	if run.JobID == "" {
-		s.finishRun(ctx, run, fmt.Errorf("job %q does not exist", run.JobName), false)
+		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("job %q does not exist", run.JobName), false)
 		return
 	}
 	// Job versions are immutable once created, so a cache hit on
@@ -1079,13 +1194,13 @@ func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
 			if err == nil {
 				err = fmt.Errorf("job %q v%d not found", run.JobName, run.JobVersion)
 			}
-			s.finishRun(ctx, run, fmt.Errorf("load job version: %w", err), !errors.Is(err, domain.ErrJobNotFound))
+			s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("load job version: %w", err), !errors.Is(err, domain.ErrJobNotFound))
 			return
 		}
 		var compErr error
 		compiled, compErr = s.compileCached(run.CompanyID, run.JobID, run.JobName, ver.Version, ver.CompiledJS)
 		if compErr != nil {
-			s.finishRun(ctx, run, fmt.Errorf("compile job: %w", compErr), false)
+			s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("compile job: %w", compErr), false)
 			return
 		}
 	}
@@ -1099,30 +1214,42 @@ func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
 	if len(run.TriggerPayloadJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerPayloadJSON, &inputMap)
 	}
-	s.finishRun(ctx, run, s.runJob(ctx, compiled, run, trig, inputMap), true)
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if run.DeadlineAt != nil {
+		runCtx, cancel = context.WithDeadline(ctx, *run.DeadlineAt)
+		defer cancel()
+	}
+	out, runErr := s.runJob(runCtx, compiled, run, trig, inputMap)
+	if runErr != nil && run.DeadlineAt != nil && !time.Now().UTC().Before(*run.DeadlineAt) && ctx.Err() == nil {
+		s.finishRunWithOutput(ctx, run, nil, errors.New("job run timed out"), false)
+		return
+	}
+	s.finishRunWithOutput(ctx, run, out, runErr, true)
 }
 
 // executeRun runs one attempt of a job and records its outcome. Kept for
 // callers that already hold a compiled job (tests, manual tooling).
 func (s *JobService) executeRun(ctx context.Context, wf *job.Job, run *domain.JobRun, ev job.JobTriggerContext, inputMap map[string]any) {
-	s.finishRun(ctx, run, s.runJob(ctx, wf, run, ev, inputMap), true)
+	out, runErr := s.runJob(ctx, wf, run, ev, inputMap)
+	s.finishRunWithOutput(ctx, run, out, runErr, true)
 }
 
-func (s *JobService) runJob(ctx context.Context, wf *job.Job, run *domain.JobRun, ev job.JobTriggerContext, inputMap map[string]any) error {
+func (s *JobService) runJob(ctx context.Context, wf *job.Job, run *domain.JobRun, ev job.JobTriggerContext, inputMap map[string]any) (json.RawMessage, error) {
 	if s.ledger == nil {
-		return errors.New("job ledger unavailable")
+		return nil, errors.New("job ledger unavailable")
 	}
 	triggerThread, err := s.ledger.GetThread(ctx, run.TriggerThreadID)
 	if err != nil || triggerThread == nil {
 		if err == nil {
 			err = errors.New("trigger thread not found")
 		}
-		return err
+		return nil, err
 	}
 
-	targetThreadID, ownerID, err := s.resolveTargetThread(ctx, wf, run, triggerThread)
+	targetThreadID, ownerID, err := s.resolveTargetThread(ctx, wf.Name, run, triggerThread)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	steps, _ := s.ledger.ListThreadSteps(ctx, triggerThread.ID)
@@ -1140,60 +1267,145 @@ func (s *JobService) runJob(ctx context.Context, wf *job.Job, run *domain.JobRun
 			return s.loadCheckpoint(stepCtx, targetThreadID, run.ID, seq, stepName, idempKey)
 		},
 		SaveStep: func(stepCtx context.Context, rec job.StepRecord) error {
-			return s.saveCheckpointAndRecord(stepCtx, wf, run, ev, targetThreadID, ownerID, rec)
+			return s.saveCheckpointAndRecord(stepCtx, wf.Name, run, ev, targetThreadID, ownerID, rec)
 		},
 	}
 
-	_, runErr := wf.Run(ctx, job.RunInput{
-		RunID:      run.ID,
-		Input:      inputMap,
-		Trigger:    ev,
-		Thread:     snap,
-		HTTPConfig: s.httpConfig(team),
+	res, runErr := wf.Run(ctx, job.RunInput{
+		RunID:           run.ID,
+		Attempt:         run.AttemptCount,
+		Version:         fmt.Sprintf("%d", run.JobVersion),
+		Input:           inputMap,
+		Trigger:         ev,
+		Thread:          snap,
+		MaxPayloadBytes: s.maxPayloadBytes(),
+		HTTPConfig:      s.httpConfig(team),
 	}, deps)
-	return runErr
+	if res == nil {
+		return nil, runErr
+	}
+	return res.Output, runErr
 }
 
-// finishRun records an attempt's outcome: completed, re-queued with backoff,
-// or failed for good after the last attempt.
+// finishRun records an attempt's outcome without a return value (backwards-compatible wrapper).
 func (s *JobService) finishRun(ctx context.Context, run *domain.JobRun, runErr error, retryable bool) {
+	s.finishRunWithOutput(ctx, run, nil, runErr, retryable)
+}
+
+func effectiveMaxAttempts(run *domain.JobRun) int {
+	if run != nil && run.MaxAttempts > 0 {
+		return run.MaxAttempts
+	}
+	return domain.MaxJobRunAttempts
+}
+
+func jobRetryDelayForRun(run *domain.JobRun) time.Duration {
+	attempt := 1
+	if run != nil && run.AttemptCount > 0 {
+		attempt = run.AttemptCount
+	}
+	base := jobRetryBase
+	if run != nil && run.RetryBackoffMs > 0 {
+		base = time.Duration(run.RetryBackoffMs) * time.Millisecond
+	}
+	d := base
+	for i := 1; i < attempt && d < jobRetryMax; i++ {
+		d *= 2
+	}
+	if d > jobRetryMax {
+		d = jobRetryMax
+	}
+	return d
+}
+
+// finishRunWithOutput records an attempt's outcome: completed (with optional JSON output),
+// re-queued with backoff, or failed for good after the last attempt or on NonRetryableError.
+func (s *JobService) finishRunWithOutput(ctx context.Context, run *domain.JobRun, output json.RawMessage, runErr error, retryable bool) bool {
 	// Outcome writes must land even when the job context is cancelled at shutdown.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	as, hasAppStore := s.appStore()
+
 	if runErr == nil {
-		if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusCompleted, ""); err != nil {
-			s.logger.Error("failed to mark job run completed", zap.String("run_id", run.ID), zap.Error(err))
-			return
+		if hasAppStore {
+			updated, err := as.MarkRunCompletedWithOutput(writeCtx, run.ID, run.LeaseToken, domain.JobRunStatusCompleted, "", output)
+			if err != nil {
+				s.logger.Error("failed to mark job run completed", zap.String("run_id", run.ID), zap.Error(err))
+				return false
+			}
+			if !updated {
+				return false
+			}
+		} else {
+			if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusCompleted, ""); err != nil {
+				s.logger.Error("failed to mark job run completed", zap.String("run_id", run.ID), zap.Error(err))
+				return false
+			}
 		}
 		run.Status = domain.JobRunStatusCompleted
 		run.Error = ""
+		run.OutputJSON = output
 		s.notifyOutcome(writeCtx, *run)
-		return
+		return true
+	}
+
+	if job.IsNonRetryable(runErr) {
+		retryable = false
 	}
 	msg := runErr.Error()
-	if retryable && run.AttemptCount < domain.MaxJobRunAttempts && ctx.Err() == nil {
-		next := time.Now().UTC().Add(jobRetryDelay(run.AttemptCount))
-		if err := s.store.ScheduleRunRetry(writeCtx, run.ID, msg, next); err != nil {
-			s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
-			return
+	maxAttempts := effectiveMaxAttempts(run)
+	if retryable && run.AttemptCount < maxAttempts && ctx.Err() == nil {
+		next := time.Now().UTC().Add(jobRetryDelayForRun(run))
+		if run.DeadlineAt != nil && !next.Before(*run.DeadlineAt) {
+			// Next retry would land after the run deadline; fail immediately.
+			retryable = false
+		} else {
+			if hasAppStore {
+				updated, err := as.ScheduleRunRetryFenced(writeCtx, run.ID, run.LeaseToken, msg, next)
+				if err != nil {
+					s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
+					return false
+				}
+				if !updated {
+					return false
+				}
+			} else if err := s.store.ScheduleRunRetry(writeCtx, run.ID, msg, next); err != nil {
+				s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
+				return false
+			}
+			s.logger.Warn("job run attempt failed; retrying",
+				zap.String("job", run.JobName),
+				zap.String("run_id", run.ID),
+				zap.Int("attempt", run.AttemptCount),
+				zap.Time("next_attempt_at", next),
+				zap.Error(runErr),
+			)
+			return true
 		}
-		s.logger.Warn("job run attempt failed; retrying",
-			zap.String("job", run.JobName),
-			zap.String("run_id", run.ID),
-			zap.Int("attempt", run.AttemptCount),
-			zap.Time("next_attempt_at", next),
-			zap.Error(runErr),
-		)
-		return
 	}
 	if retryable && ctx.Err() != nil {
 		// Shutting down: give the attempt back instead of burning it.
-		_ = s.store.ScheduleRunRetry(writeCtx, run.ID, msg, time.Now().UTC())
-		return
+		if hasAppStore {
+			_, _ = as.ReleaseRunWithoutAttempt(writeCtx, run.ID, run.LeaseToken, msg)
+		} else {
+			_ = s.store.ScheduleRunRetry(writeCtx, run.ID, msg, time.Now().UTC())
+		}
+		return true
 	}
-	if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusFailed, msg); err != nil {
-		s.logger.Error("failed to mark job run failed", zap.String("run_id", run.ID), zap.Error(err))
-		return
+	if hasAppStore {
+		updated, err := as.MarkRunCompletedWithOutput(writeCtx, run.ID, run.LeaseToken, domain.JobRunStatusFailed, msg, nil)
+		if err != nil {
+			s.logger.Error("failed to mark job run failed", zap.String("run_id", run.ID), zap.Error(err))
+			return false
+		}
+		if !updated {
+			return false
+		}
+	} else {
+		if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusFailed, msg); err != nil {
+			s.logger.Error("failed to mark job run failed", zap.String("run_id", run.ID), zap.Error(err))
+			return false
+		}
 	}
 	s.logger.Warn("job run failed",
 		zap.String("job", run.JobName),
@@ -1204,6 +1416,7 @@ func (s *JobService) finishRun(ctx context.Context, run *domain.JobRun, runErr e
 	run.Status = domain.JobRunStatusFailed
 	run.Error = msg
 	s.notifyOutcome(writeCtx, *run)
+	return true
 }
 
 func jobRetryDelay(attempt int) time.Duration {
@@ -1255,6 +1468,7 @@ func (s *JobService) Stop(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
+	s.stopAppJobWakeSub()
 	s.sweepMu.Lock()
 	stop, done := s.sweepStop, s.sweepDone
 	s.sweepStop, s.sweepDone = nil, nil
@@ -1287,8 +1501,19 @@ func (s *JobService) sweepLoop(stop <-chan struct{}, done chan<- struct{}) {
 	}
 }
 
-// SweepOnce claims due runs and executes them. It returns how many it claimed.
+// SweepOnce expires timed-out runs, claims due hosted runs, and claims due
+// app job runs for locally connected workers. It returns how many runs it claimed.
 func (s *JobService) SweepOnce(ctx context.Context) int {
+	if as, ok := s.appStore(); ok {
+		expired, err := as.ExpireTimedOutRuns(ctx, jobSweepBatch)
+		if err != nil {
+			s.logger.Error("job sweeper failed to expire timed-out runs", zap.Error(err))
+		} else {
+			for i := range expired {
+				s.notifyOutcome(ctx, expired[i])
+			}
+		}
+	}
 	runs, err := s.store.ClaimDueRuns(ctx, jobSweepBatch, jobRunLease)
 	if err != nil {
 		s.logger.Error("job sweeper failed to claim runs", zap.Error(err))
@@ -1302,7 +1527,8 @@ func (s *JobService) SweepOnce(ctx context.Context) int {
 			task(context.Background())
 		}
 	}
-	return len(runs)
+	appClaimed := s.sweepLocalAppJobs(ctx)
+	return len(runs) + appClaimed
 }
 
 // --- Retry, causation, teams, secrets, egress ---
@@ -1324,7 +1550,11 @@ func (s *JobService) RetryRun(ctx context.Context, companyID, runID string) (int
 		s.logger.Error("failed to requeue job run", zap.String("run_id", runID), zap.Error(err))
 		return 500, map[string]string{"message": "Failed to retry job run"}
 	}
-	s.submit(run.ID)
+	if run.Kind == domain.JobKindApp {
+		s.kickAppRun(*run)
+	} else {
+		s.submit(run.ID)
+	}
 	return 200, map[string]any{"run": run}
 }
 
@@ -1519,10 +1749,10 @@ func (s *JobService) fusedResolver(companyID string, team jobTeam) func(context.
 	}
 }
 
-func (s *JobService) resolveTargetThread(ctx context.Context, wf *job.Job, run *domain.JobRun, triggerThread *domain.Thread) (string, string, error) {
+func (s *JobService) resolveTargetThread(ctx context.Context, jobName string, run *domain.JobRun, triggerThread *domain.Thread) (string, string, error) {
 	ownerID := triggerThread.OwnerID
 	if ownerID == "" {
-		ownerID = "job:" + wf.Name
+		ownerID = "job:" + jobName
 	}
 	if run.TargetThreadID != nil && *run.TargetThreadID != "" {
 		if *run.TargetThreadID != triggerThread.ID || !run.FirstStart || writableThread(triggerThread) == nil {
@@ -1535,7 +1765,7 @@ func (s *JobService) resolveTargetThread(ctx context.Context, wf *job.Job, run *
 		run.TargetThreadID = &tid
 		return triggerThread.ID, ownerID, nil
 	}
-	childID, err := s.ledger.CreateLinkedChildThread(ctx, triggerThread, wf.Name, run.TeamID)
+	childID, err := s.ledger.CreateLinkedChildThread(ctx, triggerThread, jobName, run.TeamID)
 	if err != nil {
 		return "", "", fmt.Errorf("create linked child thread for sealed parent %s: %w", triggerThread.ID, err)
 	}
@@ -1567,11 +1797,9 @@ func (s *JobService) loadCheckpoint(ctx context.Context, targetThreadID, runID s
 	}
 	if found {
 		if runStep != nil && runStep.Status == domain.JobStepStatusCompleted && len(runStep.OutputJSON) > 0 {
-			// If options.context reshaped the ledger context, return the full step output;
-			// otherwise prefer the ledger context directly.
-			if string(ledgerCtx) != string(runStep.ContextJSON) {
-				return true, runStep.OutputJSON, nil
-			}
+			// The worker returns result, which can differ from its ledger context.
+			// Archiver timing must not change a replay from result to context.
+			return true, runStep.OutputJSON, nil
 		}
 		if wrapped {
 			var box struct {
@@ -1598,7 +1826,7 @@ func (s *JobService) loadCheckpoint(ctx context.Context, targetThreadID, runID s
 
 func (s *JobService) saveCheckpointAndRecord(
 	ctx context.Context,
-	wf *job.Job,
+	jobName string,
 	run *domain.JobRun,
 	ev job.JobTriggerContext,
 	targetThreadID, ownerID string,
@@ -1614,7 +1842,7 @@ func (s *JobService) saveCheckpointAndRecord(
 	}
 
 	wfMeta := map[string]any{
-		"name":           wf.Name,
+		"name":           jobName,
 		"version":        run.JobVersion,
 		"runId":          run.ID,
 		"seq":            rec.Seq,
@@ -1622,6 +1850,15 @@ func (s *JobService) saveCheckpointAndRecord(
 		"triggerType":    run.TriggerType,
 		"triggerEventId": run.TriggerEventID,
 		"wrappedResult":  rec.WrappedResult,
+	}
+	if run.Kind != "" {
+		wfMeta["kind"] = run.Kind
+	}
+	if run.WorkerVersion != "" {
+		wfMeta["workerVersion"] = run.WorkerVersion
+	}
+	if run.WorkerService != "" {
+		wfMeta["workerService"] = run.WorkerService
 	}
 	if ev.Rulebook != "" {
 		wfMeta["triggerRulebook"] = ev.Rulebook
@@ -1641,37 +1878,12 @@ func (s *JobService) saveCheckpointAndRecord(
 		meta["privateKeys"] = rec.PrivateKeys
 	}
 
-	if _, err := s.ledger.RecordJobStep(
-		ctx,
-		targetThreadID,
-		run.CompanyID,
-		ownerID,
-		"job/"+wf.Name,
-		rec.StepName,
-		rec.IdempotencyKey,
-		ctxMap,
-		rec.Refs,
-		meta,
-		time.Now().UTC(),
-	); err != nil {
-		_ = s.store.UpsertRunStep(ctx, domain.JobRunStep{
-			RunID:          run.ID,
-			Seq:            rec.Seq,
-			StepName:       rec.StepName,
-			IdempotencyKey: rec.IdempotencyKey,
-			Status:         domain.JobStepStatusFailed,
-			Error:          err.Error(),
-			CreatedAt:      time.Now().UTC(),
-		})
-		return err
-	}
-
 	ctxJSON, _ := json.Marshal(rec.Context)
 	var refsJSON json.RawMessage
 	if len(rec.Refs) > 0 {
 		refsJSON, _ = json.Marshal(rec.Refs)
 	}
-	return s.store.UpsertRunStep(ctx, domain.JobRunStep{
+	step := domain.JobRunStep{
 		RunID:          run.ID,
 		Seq:            rec.Seq,
 		StepName:       rec.StepName,
@@ -1681,7 +1893,33 @@ func (s *JobService) saveCheckpointAndRecord(
 		ContextJSON:    ctxJSON,
 		RefsJSON:       refsJSON,
 		CreatedAt:      time.Now().UTC(),
-	})
+	}
+	record := func(recordCtx context.Context) error {
+		_, err := s.ledger.RecordJobStep(
+			recordCtx, targetThreadID, run.CompanyID, ownerID,
+			"job/"+jobName, rec.StepName, rec.IdempotencyKey,
+			ctxMap, rec.Refs, meta, step.CreatedAt,
+		)
+		return err
+	}
+	if run.LeaseToken != "" {
+		as, ok := s.appStore()
+		if !ok {
+			return errors.New("fenced job checkpoint storage unavailable")
+		}
+		// Applies to hosted and app jobs alike. The lease must remain owned
+		// throughout both writes, not merely at a preceding access check.
+		return as.SaveRunStepFenced(ctx, run.LeaseToken, step, record)
+	}
+	if err := record(ctx); err != nil {
+		_ = s.store.UpsertRunStep(ctx, domain.JobRunStep{
+			RunID: run.ID, Seq: rec.Seq, StepName: rec.StepName,
+			IdempotencyKey: rec.IdempotencyKey, Status: domain.JobStepStatusFailed,
+			Error: err.Error(), CreatedAt: step.CreatedAt,
+		})
+		return err
+	}
+	return s.store.UpsertRunStep(ctx, step)
 }
 
 func compiledCacheKey(companyID, wfID, name string, version int) string {
@@ -1820,6 +2058,7 @@ func toJobDTO(wf *domain.Job) JobDTO {
 	dto := JobDTO{
 		ID:            wf.ID,
 		Name:          wf.Name,
+		Kind:          domain.JobKindHosted,
 		Description:   wf.Description,
 		LatestVersion: wf.LatestVersion,
 		LiveVersion:   wf.LiveVersion,

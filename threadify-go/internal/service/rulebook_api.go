@@ -104,6 +104,8 @@ func (s *RulebookAPIService) InvalidateLiveCache() {
 
 // SyncRulebookRequest is the JSON payload for POST /v1/rulebooks/sync.
 type SyncRulebookRequest struct {
+	CreateOnly  bool    `json:"-"`
+	CreationID  string  `json:"-"`
 	Source      string  `json:"source"`
 	Compiled    string  `json:"compiled"`
 	BaseVersion *int    `json:"baseVersion,omitempty"`
@@ -225,16 +227,16 @@ type BacktestThreadExample struct {
 
 // BacktestRulebookResponse is returned by POST /v1/rulebooks/test.
 type BacktestRulebookResponse struct {
-	Rulebook            string                  `json:"rulebook"`
-	BaselineVersion     *int                    `json:"baselineVersion,omitempty"`
-	OverridesUsed       []string                `json:"overridesUsed,omitempty"`
-	ThreadsEvaluated    int                     `json:"threadsEvaluated"`
-	WouldPass           int                     `json:"wouldPass"`
-	WouldFail           int                     `json:"wouldFail"`
-	BaselineViolations  int                     `json:"baselineViolations"`
-	CandidateViolations int                     `json:"candidateViolations"`
-	NewViolations       int                     `json:"newViolations"`
-	ResolvedViolations  int                     `json:"resolvedViolations"`
+	Rulebook            string                           `json:"rulebook"`
+	BaselineVersion     *int                             `json:"baselineVersion,omitempty"`
+	OverridesUsed       []string                         `json:"overridesUsed,omitempty"`
+	ThreadsEvaluated    int                              `json:"threadsEvaluated"`
+	WouldPass           int                              `json:"wouldPass"`
+	WouldFail           int                              `json:"wouldFail"`
+	BaselineViolations  int                              `json:"baselineViolations"`
+	CandidateViolations int                              `json:"candidateViolations"`
+	NewViolations       int                              `json:"newViolations"`
+	ResolvedViolations  int                              `json:"resolvedViolations"`
 	UnchangedViolations int                              `json:"unchangedViolations"`
 	Examples            []BacktestThreadExample          `json:"examples"`
 	DeprecatedImports   []domain.DeprecatedImportWarning `json:"deprecatedImports,omitempty"`
@@ -377,6 +379,9 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	if existing != nil && !postgres.TeamScopeFromContext(ctx).AllowsTeam(existing.TeamID) {
 		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
 	}
+	if existing != nil && req.CreateOnly {
+		return 409, map[string]string{"message": "A rulebook with this name already exists"}
+	}
 
 	var newTeamID string
 	var importerTeamID string
@@ -440,7 +445,7 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 			liveVer = &v
 		}
 		rulebookModel := &domain.StoredRulebook{
-			ID:            uuid.New().String(),
+			ID:            createResourceID(req.CreationID),
 			Name:          compiled.Name,
 			CompanyID:     companyID,
 			TeamID:        teamID,

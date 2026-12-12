@@ -234,11 +234,17 @@ type ComplexityRoot struct {
 		CreatedBy     func(childComplexity int) int
 		Description   func(childComplexity int) int
 		ID            func(childComplexity int) int
+		InputSchema   func(childComplexity int) int
+		Kind          func(childComplexity int) int
+		LastSeenAt    func(childComplexity int) int
 		LatestVersion func(childComplexity int) int
 		LiveVersion   func(childComplexity int) int
 		Name          func(childComplexity int) int
+		OnlineWorkers func(childComplexity int) int
+		Services      func(childComplexity int) int
 		Team          func(childComplexity int) int
 		UpdatedAt     func(childComplexity int) int
+		WorkerVersion func(childComplexity int) int
 	}
 
 	JobDefVersion struct {
@@ -275,14 +281,19 @@ type ComplexityRoot struct {
 
 	JobRunInfo struct {
 		AttemptCount    func(childComplexity int) int
+		AttemptHistory  func(childComplexity int) int
 		CausationDepth  func(childComplexity int) int
 		CompletedAt     func(childComplexity int) int
 		CreatedAt       func(childComplexity int) int
+		DeadlineAt      func(childComplexity int) int
 		Error           func(childComplexity int) int
 		ID              func(childComplexity int) int
 		JobID           func(childComplexity int) int
 		JobName         func(childComplexity int) int
 		JobVersion      func(childComplexity int) int
+		Kind            func(childComplexity int) int
+		MaxAttempts     func(childComplexity int) int
+		Output          func(childComplexity int) int
 		StartedAt       func(childComplexity int) int
 		Status          func(childComplexity int) int
 		Steps           func(childComplexity int) int
@@ -291,6 +302,9 @@ type ComplexityRoot struct {
 		TriggerPayload  func(childComplexity int) int
 		TriggerThreadID func(childComplexity int) int
 		TriggerType     func(childComplexity int) int
+		VersionMismatch func(childComplexity int) int
+		WorkerService   func(childComplexity int) int
+		WorkerVersion   func(childComplexity int) int
 	}
 
 	JobRunStepInfo struct {
@@ -1945,6 +1959,24 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobDef.ID(childComplexity), true
+	case "JobDef.inputSchema":
+		if e.ComplexityRoot.JobDef.InputSchema == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.InputSchema(childComplexity), true
+	case "JobDef.kind":
+		if e.ComplexityRoot.JobDef.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.Kind(childComplexity), true
+	case "JobDef.lastSeenAt":
+		if e.ComplexityRoot.JobDef.LastSeenAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.LastSeenAt(childComplexity), true
 	case "JobDef.latestVersion":
 		if e.ComplexityRoot.JobDef.LatestVersion == nil {
 			break
@@ -1963,6 +1995,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobDef.Name(childComplexity), true
+	case "JobDef.onlineWorkers":
+		if e.ComplexityRoot.JobDef.OnlineWorkers == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.OnlineWorkers(childComplexity), true
+	case "JobDef.services":
+		if e.ComplexityRoot.JobDef.Services == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.Services(childComplexity), true
 	case "JobDef.team":
 		if e.ComplexityRoot.JobDef.Team == nil {
 			break
@@ -1975,6 +2019,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobDef.UpdatedAt(childComplexity), true
+	case "JobDef.workerVersion":
+		if e.ComplexityRoot.JobDef.WorkerVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobDef.WorkerVersion(childComplexity), true
 
 	case "JobDefVersion.compiled":
 		if e.ComplexityRoot.JobDefVersion.Compiled == nil {
@@ -2123,6 +2173,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobRunInfo.AttemptCount(childComplexity), true
+	case "JobRunInfo.attemptHistory":
+		if e.ComplexityRoot.JobRunInfo.AttemptHistory == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.AttemptHistory(childComplexity), true
 	case "JobRunInfo.causationDepth":
 		if e.ComplexityRoot.JobRunInfo.CausationDepth == nil {
 			break
@@ -2141,6 +2197,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobRunInfo.CreatedAt(childComplexity), true
+	case "JobRunInfo.deadlineAt":
+		if e.ComplexityRoot.JobRunInfo.DeadlineAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.DeadlineAt(childComplexity), true
 	case "JobRunInfo.error":
 		if e.ComplexityRoot.JobRunInfo.Error == nil {
 			break
@@ -2171,6 +2233,24 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobRunInfo.JobVersion(childComplexity), true
+	case "JobRunInfo.kind":
+		if e.ComplexityRoot.JobRunInfo.Kind == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.Kind(childComplexity), true
+	case "JobRunInfo.maxAttempts":
+		if e.ComplexityRoot.JobRunInfo.MaxAttempts == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.MaxAttempts(childComplexity), true
+	case "JobRunInfo.output":
+		if e.ComplexityRoot.JobRunInfo.Output == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.Output(childComplexity), true
 	case "JobRunInfo.startedAt":
 		if e.ComplexityRoot.JobRunInfo.StartedAt == nil {
 			break
@@ -2219,6 +2299,24 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.JobRunInfo.TriggerType(childComplexity), true
+	case "JobRunInfo.versionMismatch":
+		if e.ComplexityRoot.JobRunInfo.VersionMismatch == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.VersionMismatch(childComplexity), true
+	case "JobRunInfo.workerService":
+		if e.ComplexityRoot.JobRunInfo.WorkerService == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.WorkerService(childComplexity), true
+	case "JobRunInfo.workerVersion":
+		if e.ComplexityRoot.JobRunInfo.WorkerVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.JobRunInfo.WorkerVersion(childComplexity), true
 
 	case "JobRunStepInfo.context":
 		if e.ComplexityRoot.JobRunStepInfo.Context == nil {
@@ -6724,10 +6822,16 @@ type JobsSdk {
 type JobDef {
   id: ID!
   name: String!
+  kind: String!
   description: String
   latestVersion: Int!
   liveVersion: Int
   team: TeamRef
+  services: [String!]!
+  onlineWorkers: Int!
+  workerVersion: String
+  lastSeenAt: String
+  inputSchema: JSON
   createdBy: String!
   createdAt: String!
   updatedAt: String!
@@ -6776,6 +6880,7 @@ type JobRunStepInfo {
 
 type JobRunInfo {
   id: ID!
+  kind: String!
   jobId: ID!
   jobName: String!
   jobVersion: Int!
@@ -6787,7 +6892,14 @@ type JobRunInfo {
   causationDepth: Int!
   status: String!
   attemptCount: Int!
+  maxAttempts: Int!
   error: String
+  output: JSON
+  deadlineAt: String
+  workerService: String
+  workerVersion: String
+  versionMismatch: Boolean!
+  attemptHistory: JSON
   startedAt: String
   completedAt: String
   createdAt: String!
@@ -7263,6 +7375,8 @@ func (ec *executionContext) childFields_JobDef(ctx context.Context, field graphq
 		return ec.fieldContext_JobDef_id(ctx, field)
 	case "name":
 		return ec.fieldContext_JobDef_name(ctx, field)
+	case "kind":
+		return ec.fieldContext_JobDef_kind(ctx, field)
 	case "description":
 		return ec.fieldContext_JobDef_description(ctx, field)
 	case "latestVersion":
@@ -7271,6 +7385,16 @@ func (ec *executionContext) childFields_JobDef(ctx context.Context, field graphq
 		return ec.fieldContext_JobDef_liveVersion(ctx, field)
 	case "team":
 		return ec.fieldContext_JobDef_team(ctx, field)
+	case "services":
+		return ec.fieldContext_JobDef_services(ctx, field)
+	case "onlineWorkers":
+		return ec.fieldContext_JobDef_onlineWorkers(ctx, field)
+	case "workerVersion":
+		return ec.fieldContext_JobDef_workerVersion(ctx, field)
+	case "lastSeenAt":
+		return ec.fieldContext_JobDef_lastSeenAt(ctx, field)
+	case "inputSchema":
+		return ec.fieldContext_JobDef_inputSchema(ctx, field)
 	case "createdBy":
 		return ec.fieldContext_JobDef_createdBy(ctx, field)
 	case "createdAt":
@@ -7349,6 +7473,8 @@ func (ec *executionContext) childFields_JobRunInfo(ctx context.Context, field gr
 	switch field.Name {
 	case "id":
 		return ec.fieldContext_JobRunInfo_id(ctx, field)
+	case "kind":
+		return ec.fieldContext_JobRunInfo_kind(ctx, field)
 	case "jobId":
 		return ec.fieldContext_JobRunInfo_jobId(ctx, field)
 	case "jobName":
@@ -7371,8 +7497,22 @@ func (ec *executionContext) childFields_JobRunInfo(ctx context.Context, field gr
 		return ec.fieldContext_JobRunInfo_status(ctx, field)
 	case "attemptCount":
 		return ec.fieldContext_JobRunInfo_attemptCount(ctx, field)
+	case "maxAttempts":
+		return ec.fieldContext_JobRunInfo_maxAttempts(ctx, field)
 	case "error":
 		return ec.fieldContext_JobRunInfo_error(ctx, field)
+	case "output":
+		return ec.fieldContext_JobRunInfo_output(ctx, field)
+	case "deadlineAt":
+		return ec.fieldContext_JobRunInfo_deadlineAt(ctx, field)
+	case "workerService":
+		return ec.fieldContext_JobRunInfo_workerService(ctx, field)
+	case "workerVersion":
+		return ec.fieldContext_JobRunInfo_workerVersion(ctx, field)
+	case "versionMismatch":
+		return ec.fieldContext_JobRunInfo_versionMismatch(ctx, field)
+	case "attemptHistory":
+		return ec.fieldContext_JobRunInfo_attemptHistory(ctx, field)
 	case "startedAt":
 		return ec.fieldContext_JobRunInfo_startedAt(ctx, field)
 	case "completedAt":
@@ -13357,6 +13497,29 @@ func (ec *executionContext) fieldContext_JobDef_name(_ context.Context, field gr
 	return graphql.NewScalarFieldContext("JobDef", field, false, false, "String")
 }
 
+func (ec *executionContext) _JobDef_kind(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_kind(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "String")
+}
+
 func (ec *executionContext) _JobDef_description(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -13456,6 +13619,121 @@ func (ec *executionContext) fieldContext_JobDef_team(_ context.Context, field gr
 		},
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _JobDef_services(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_services(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Services, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_services(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobDef_onlineWorkers(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_onlineWorkers(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OnlineWorkers, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_onlineWorkers(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "Int")
+}
+
+func (ec *executionContext) _JobDef_workerVersion(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_workerVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkerVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_workerVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobDef_lastSeenAt(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_lastSeenAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.LastSeenAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_lastSeenAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobDef_inputSchema(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobDef_inputSchema(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.InputSchema, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobDef_inputSchema(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobDef", field, false, false, "JSON")
 }
 
 func (ec *executionContext) _JobDef_createdBy(ctx context.Context, field graphql.CollectedField, obj *JobDef) (ret graphql.Marshaler) {
@@ -14124,6 +14402,29 @@ func (ec *executionContext) fieldContext_JobRunInfo_id(_ context.Context, field 
 	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "ID")
 }
 
+func (ec *executionContext) _JobRunInfo_kind(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_kind(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Kind, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_kind(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "String")
+}
+
 func (ec *executionContext) _JobRunInfo_jobId(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -14377,6 +14678,29 @@ func (ec *executionContext) fieldContext_JobRunInfo_attemptCount(_ context.Conte
 	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "Int")
 }
 
+func (ec *executionContext) _JobRunInfo_maxAttempts(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_maxAttempts(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.MaxAttempts, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_maxAttempts(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "Int")
+}
+
 func (ec *executionContext) _JobRunInfo_error(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -14398,6 +14722,144 @@ func (ec *executionContext) _JobRunInfo_error(ctx context.Context, field graphql
 }
 func (ec *executionContext) fieldContext_JobRunInfo_error(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobRunInfo_output(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_output(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Output, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_output(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "JSON")
+}
+
+func (ec *executionContext) _JobRunInfo_deadlineAt(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_deadlineAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DeadlineAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_deadlineAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobRunInfo_workerService(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_workerService(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkerService, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_workerService(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobRunInfo_workerVersion(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_workerVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.WorkerVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_workerVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _JobRunInfo_versionMismatch(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_versionMismatch(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.VersionMismatch, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_versionMismatch(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _JobRunInfo_attemptHistory(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_JobRunInfo_attemptHistory(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AttemptHistory, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_JobRunInfo_attemptHistory(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("JobRunInfo", field, false, false, "JSON")
 }
 
 func (ec *executionContext) _JobRunInfo_startedAt(ctx context.Context, field graphql.CollectedField, obj *JobRunInfo) (ret graphql.Marshaler) {
@@ -30693,6 +31155,11 @@ func (ec *executionContext) _JobDef(ctx context.Context, sel ast.SelectionSet, o
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "kind":
+			out.Values[i] = ec._JobDef_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "description":
 			out.Values[i] = ec._JobDef_description(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
@@ -30710,6 +31177,31 @@ func (ec *executionContext) _JobDef(ctx context.Context, sel ast.SelectionSet, o
 			}
 		case "team":
 			out.Values[i] = ec._JobDef_team(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "services":
+			out.Values[i] = ec._JobDef_services(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "onlineWorkers":
+			out.Values[i] = ec._JobDef_onlineWorkers(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "workerVersion":
+			out.Values[i] = ec._JobDef_workerVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "lastSeenAt":
+			out.Values[i] = ec._JobDef_lastSeenAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "inputSchema":
+			out.Values[i] = ec._JobDef_inputSchema(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
@@ -30960,6 +31452,11 @@ func (ec *executionContext) _JobRunInfo(ctx context.Context, sel ast.SelectionSe
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "kind":
+			out.Values[i] = ec._JobRunInfo_kind(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "jobId":
 			out.Values[i] = ec._JobRunInfo_jobId(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -31015,8 +31512,43 @@ func (ec *executionContext) _JobRunInfo(ctx context.Context, sel ast.SelectionSe
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "maxAttempts":
+			out.Values[i] = ec._JobRunInfo_maxAttempts(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "error":
 			out.Values[i] = ec._JobRunInfo_error(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "output":
+			out.Values[i] = ec._JobRunInfo_output(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "deadlineAt":
+			out.Values[i] = ec._JobRunInfo_deadlineAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "workerService":
+			out.Values[i] = ec._JobRunInfo_workerService(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "workerVersion":
+			out.Values[i] = ec._JobRunInfo_workerVersion(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "versionMismatch":
+			out.Values[i] = ec._JobRunInfo_versionMismatch(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "attemptHistory":
+			out.Values[i] = ec._JobRunInfo_attemptHistory(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}

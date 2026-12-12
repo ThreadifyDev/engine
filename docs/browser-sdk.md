@@ -1,8 +1,10 @@
 # Browser SDK access
 
-The JavaScript SDK package exports `@threadify/sdk/browser`. The browser uses
-native WebSocket and a short-lived Engine grant; it never receives a service
-API key.
+The JavaScript SDK package exports `@threadify/sdk/browser`. The browser connects
+directly to the Engine using a short-lived grant; it never receives a service
+API key. WebSocket remains the default. Pass `transport: 'grpc'` to use gRPC-Web
+with the same public SDK methods and grant restrictions. See
+[SDK gRPC transport](grpc-sdk.md) for deployment and migration details.
 
 Set `THREADIFY_BROWSER_ORIGINS` to the exact allowed application origins,
 separated by commas. HTTPS is required except for loopback development.
@@ -26,8 +28,8 @@ body such as:
 The response contains `token` and `expires_at`. The backend must decide which
 thread keys and actions the signed-in user may access. Grants last at most five
 minutes. `startThread` requires a listed thread key, including when resuming a
-thread. Other thread actions require a listed thread ID or a thread opened on
-the same WebSocket connection. Revoking the source service key invalidates its
+thread. Other thread actions require a listed thread ID or a thread opened in
+the same SDK session. Revoking the source service key invalidates its
 grants. Browser-origin requests cannot mint grants directly.
 
 Allowed actions are `startThread`, `recordThreadEvent`, `can`, `waitFor`, `addRefs`,

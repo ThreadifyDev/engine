@@ -26,10 +26,13 @@ page context, or model messages. The browser does not handle bearer tokens.
 
 | Tools | Capability |
 | --- | --- |
+| `create_process_design`, `list_process_designs`, `get_process_design`, `analyze_process`, `generate_process_resources`, `revise_process_design` | Read saved process drafts; coordinate parallel analysis/synthesis and fresh-context resource authors; revise and validate generated code. Understanding confirmation and resource creation remain user actions in the designer. |
 | `get_page_context` | Read the current route, resource identifiers, supported local editor drafts, and connected page data when page context is enabled. Settings → Engine includes the saved URL; rendered text and unsaved edits are unavailable. |
 | `get_engine_settings` | Read the saved public Engine URL from the authenticated Settings API; it cannot read unsaved form edits. |
 | `navigate_ui` | Navigate to allowlisted Threadify screens and selected resources. |
 | `open_rulebook_draft` | Place a TypeScript rulebook into the visible draft editor, requiring the latest draft revision. |
+| `preview_draft`, `get_chat_drafts` | Compile rulebook/profile definitions and show editable React preview cards inside chat; recover manual edits before revising. No resource is saved. |
+| `ask_question` | Show single-choice, multiple-choice or free-text question cards and resume the same suspended turn after the user's answer. |
 | `list_rulebooks`, `get_rulebook` | Read rulebook source and versions. |
 | `search_threads`, `get_oldest_thread`, `get_thread`, `get_rulebook_violations` | Inspect observed execution and validation failures. |
 | `list_entity_profile_types`, `list_entity_profiles`, `get_entity_profile` | Discover profile types and inspect entities. |
@@ -41,6 +44,28 @@ selectors or arbitrary JavaScript. Concurrent manual edits invalidate stale agen
 writes and preview results. Saving uses the existing user-operated rulebook button.
 
 ### Rulebook design
+
+For company-process onboarding, use **Describe your process** or `/u/processes`.
+The universal agent distributes large explanations/documents across analysis
+specialists, preserves source-linked requirements, and generates multiple files
+after the user confirms the understanding. The designer saves drafts in the
+Engine after a separate code review and approval. See the
+[implemented onboarding flow](../docs/implementation/AGENTIC_ONBOARDING.md) for
+supported documents, permissions, concurrency, recovery, and current limits.
+
+Standalone rulebook authoring remains available:
+
+Replies are concise by default. **Detailed replies** in the composer opts into
+longer explanations and is remembered in this browser. Markdown tables render
+inside a horizontally scrollable container.
+
+Chat drafts use the same rule list and profile overview components as the
+workspace. `POST /v1/agent/draft-preview` compiles TypeScript inside the existing
+bounded Engine sandboxes and returns typed definitions, never executable UI.
+Profile previews show layout placeholders until real entity data is available;
+they do not invent metrics. Each card supports source edits, preview refresh and
+copying into the repository. Drafts and question cards live in the current browser
+conversation; reloading or starting a new conversation clears them.
 
 Rulebook design drafts TypeScript `@threadify/rules` rulebooks for the user to
 copy into their repository and upload via CLI. Trace ingestion filters can be

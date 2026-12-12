@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   GitBranch,
   BookOpen,
+  Briefcase,
   Plug,
   Settings,
   Fingerprint,
@@ -18,6 +19,7 @@ import {
 import { api } from '~/lib/api';
 import { useSession } from '~/components/SessionProvider';
 import { DOCS_URL } from '~/components/GettingStartedGuide';
+import { useAgent } from '~/components/agent/agent-context';
 
 interface SideNavProps {
   isCollapsed?: boolean;
@@ -31,6 +33,7 @@ const isActiveAccount = (pathname: string) => pathname === '/u/account';
 export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, isMobileOpen = false, onCloseMobile }: SideNavProps = {}) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { isEnabled: agentEnabled } = useAgent();
   const [internalCollapsed, setInternalCollapsed] = useState(true);
   const [footerOpen, setFooterOpen] = useState(false);
   const footerRef = useRef<HTMLDivElement>(null);
@@ -100,9 +103,11 @@ export default function SideNav({ isCollapsed: controlledCollapsed, onToggle, is
     { path: '/u/dashboard', label: 'Dashboard', icon: LayoutDashboard, allowed: true },
     { path: '/u/threads', label: 'Threads', icon: GitBranch, allowed: can('query.execution.read') },
     { path: '/u/rulebooks', label: 'Rulebooks', icon: BookOpen, allowed: can('rulebook.read.*') },
+    { path: '/u/jobs', label: 'Jobs', icon: Briefcase, allowed: can('rulebook.read.*') },
     { path: '/u/connectors', label: 'Connectors', icon: Plug, allowed: true },
   ].filter(item => item.allowed);
   const moreItems = [
+    { path: '/u/processes', label: 'Process designer', icon: FileText, allowed: agentEnabled && can('agent.use') },
     { path: '/u/profiles', label: 'Entity Profiles', icon: Fingerprint, allowed: can('entity_profile_type.read') },
   ].filter(item => item.allowed);
   const navGroups = [navItems, moreItems].filter(group => group.length > 0);

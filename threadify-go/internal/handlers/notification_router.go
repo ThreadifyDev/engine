@@ -254,6 +254,34 @@ func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, rulebook strin
 	return nil
 }
 
+// HandleUnsubscribe removes only the requested filter. Other filters on the
+// same session (or filters belonging to another session) keep delivering.
+func (r *NotificationRouter) HandleUnsubscribe(sessionID, stepName, rulebook string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	session := r.sessions[sessionID]
+	if session == nil {
+		return fmt.Errorf("session not found: %s", sessionID)
+	}
+	key := buildSubscriptionKey(stepName, rulebook)
+	session.mu.Lock()
+	delete(session.Subscriptions, key)
+	session.mu.Unlock()
+	index := r.subscriptionIndex[session.OwnerID]
+	if index != nil {
+		remaining := slices.DeleteFunc(index[key], func(id string) bool { return id == sessionID })
+		if len(remaining) == 0 {
+			delete(index, key)
+		} else {
+			index[key] = remaining
+		}
+		if len(index) == 0 {
+			delete(r.subscriptionIndex, session.OwnerID)
+		}
+	}
+	return nil
+}
+
 func (r *NotificationRouter) routeNotificationsForOwner(ownerID string) {
 	r.mu.RLock()
 	consumer := r.consumers[ownerID]
@@ -394,34 +422,26 @@ func (r *NotificationRouter) getMatchingSessions(ownerID, stepName, rulebook, no
 	specificKey := buildSubscriptionKey(stepName, rulebook)
 	wildcardKey := buildSubscriptionKey(stepName, "")
 
-	specific := r.subscriptionIndex[ownerID][specificKey]
-	wildcard := r.subscriptionIndex[ownerID][wildcardKey]
-	candidates := append(append([]string{}, specific...), wildcard...)
-
-	if len(candidates) == 0 {
-		return candidates
-	}
-
-	result := make([]string, 0, len(candidates))
-	for _, sessionID := range candidates {
-		session := r.sessions[sessionID]
-		if session == nil {
-			continue
-		}
-
-		session.mu.RLock()
-		sub := session.Subscriptions[specificKey]
-		if sub == nil {
-			sub = session.Subscriptions[wildcardKey]
-		}
-		session.mu.RUnlock()
-
-		if sub == nil {
-			result = append(result, sessionID)
-			continue
-		}
-		if eventTypeMatches(sub.EventTypes, notificationType) {
-			result = append(result, sessionID)
+	keys := []string{specificKey, wildcardKey, buildSubscriptionKey("global", "")}
+	result := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, key := range keys {
+		for _, sessionID := range r.subscriptionIndex[ownerID][key] {
+			if seen[sessionID] {
+				continue
+			}
+			session := r.sessions[sessionID]
+			if session == nil {
+				continue
+			}
+			session.mu.RLock()
+			sub := session.Subscriptions[key]
+			matches := sub != nil && eventTypeMatches(sub.EventTypes, notificationType)
+			session.mu.RUnlock()
+			if matches {
+				seen[sessionID] = true
+				result = append(result, sessionID)
+			}
 		}
 	}
 
@@ -472,6 +492,9 @@ func eventTypeMatches(subscribed []string, notificationType string) bool {
 		et := strings.Trim(raw, ".")
 		if et == "" {
 			continue
+		}
+		if et == "*" || (strings.HasSuffix(et, ".*") && strings.HasPrefix(nt, strings.TrimSuffix(et, "*"))) {
+			return true
 		}
 		if nt == et {
 			return true

@@ -654,18 +654,24 @@ func scanLiveJobRows(rows pgx.Rows) ([]domain.LiveJobRecord, error) {
 }
 
 // jobRunCols is the column list scanned by scanJobRun. job_id is
-// NULL for skipped runs whose job doesn't exist.
-const jobRunCols = `id, company_id, team_id, COALESCE(job_id::text, ''), job_name, job_version,
+// NULL for skipped and app-job runs.
+const jobRunCols = `id, company_id, team_id, kind, COALESCE(job_id::text, ''), job_name, job_version,
 	trigger_thread_id, target_thread_id, trigger_type, trigger_event_id,
-	trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count, error,
-	next_attempt_at, lease_until, started_at, completed_at, created_at`
+	trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count,
+	max_attempts, retry_backoff_ms, error, output_json, deadline_at,
+	next_attempt_at, lease_until, COALESCE(lease_token::text, ''),
+	worker_service, worker_session_id, worker_version, version_mismatch, attempt_history_json,
+	started_at, completed_at, created_at`
 
 func scanJobRun(row pgx.Row, run *domain.JobRun) error {
 	return row.Scan(
-		&run.ID, &run.CompanyID, &run.TeamID, &run.JobID, &run.JobName, &run.JobVersion,
+		&run.ID, &run.CompanyID, &run.TeamID, &run.Kind, &run.JobID, &run.JobName, &run.JobVersion,
 		&run.TriggerThreadID, &run.TargetThreadID, &run.TriggerType, &run.TriggerEventID,
-		&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount, &run.Error,
-		&run.NextAttemptAt, &run.LeaseUntil, &run.StartedAt, &run.CompletedAt, &run.CreatedAt,
+		&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount,
+		&run.MaxAttempts, &run.RetryBackoffMs, &run.Error, &run.OutputJSON, &run.DeadlineAt,
+		&run.NextAttemptAt, &run.LeaseUntil, &run.LeaseToken,
+		&run.WorkerService, &run.WorkerSessionID, &run.WorkerVersion, &run.VersionMismatch, &run.AttemptHistoryJSON,
+		&run.StartedAt, &run.CompletedAt, &run.CreatedAt,
 	)
 }
 
@@ -675,6 +681,7 @@ type JobRunInsertRow struct {
 	ID                 string          `json:"id"`
 	CompanyID          string          `json:"company_id"`
 	TeamID             string          `json:"team_id"`
+	Kind               string          `json:"kind"`
 	JobID              string          `json:"job_id"`
 	JobName            string          `json:"job_name"`
 	JobVersion         int             `json:"job_version"`
@@ -686,6 +693,9 @@ type JobRunInsertRow struct {
 	TriggerContextJSON json.RawMessage `json:"trigger_context_json"`
 	CausationDepth     int             `json:"causation_depth"`
 	Status             string          `json:"status"`
+	MaxAttempts        int             `json:"max_attempts"`
+	RetryBackoffMs     int             `json:"retry_backoff_ms"`
+	DeadlineAt         *time.Time      `json:"deadline_at,omitempty"`
 	Error              string          `json:"error"`
 	CreatedAt          time.Time       `json:"created_at"`
 }
@@ -720,36 +730,55 @@ func toJobRunInsertRow(run *domain.JobRun) JobRunInsertRow {
 	if status == "" {
 		status = domain.JobRunStatusQueued
 	}
+	kind := run.Kind
+	if kind == "" {
+		kind = domain.JobKindHosted
+	}
+	maxAttempts := run.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = domain.MaxJobRunAttempts
+	}
+	retryBackoffMs := run.RetryBackoffMs
+	if retryBackoffMs <= 0 {
+		retryBackoffMs = int(domain.DefaultJobRetryBackoff.Milliseconds())
+	}
 	return JobRunInsertRow{
-		ID: run.ID, CompanyID: run.CompanyID, TeamID: run.TeamID, JobID: run.JobID,
+		ID: run.ID, CompanyID: run.CompanyID, TeamID: run.TeamID, Kind: kind, JobID: run.JobID,
 		JobName: run.JobName, JobVersion: run.JobVersion,
 		TriggerThreadID: run.TriggerThreadID, TargetThreadID: run.TargetThreadID,
 		TriggerType: run.TriggerType, TriggerEventID: run.TriggerEventID,
 		TriggerPayloadJSON: payload, TriggerContextJSON: trigCtx, CausationDepth: run.CausationDepth,
-		Status: status, Error: run.Error, CreatedAt: created,
+		Status: status, MaxAttempts: maxAttempts, RetryBackoffMs: retryBackoffMs, DeadlineAt: run.DeadlineAt,
+		Error: run.Error, CreatedAt: created,
 	}
 }
 
 // JobRunRecordsetSQL selects JobRunInsertRow values from a jsonb
 // array parameter; shared by CreateRunIfAbsent and the step-commit CTE.
 func JobRunRecordsetSQL(param string) string {
-	return `SELECT r.id::uuid, r.company_id, r.team_id, NULLIF(r.job_id, '')::uuid, r.job_name, r.job_version,
+	return `SELECT r.id::uuid, r.company_id, r.team_id, COALESCE(NULLIF(r.kind, ''), 'hosted'), NULLIF(r.job_id, '')::uuid, r.job_name, r.job_version,
 			r.trigger_thread_id, NULLIF(r.target_thread_id, ''), r.trigger_type, r.trigger_event_id,
 			COALESCE(r.trigger_payload_json, '{}'::jsonb), COALESCE(r.trigger_context_json, '{}'::jsonb),
-			r.causation_depth, r.status, 0, COALESCE(r.error, ''),
+			r.causation_depth, r.status, 0,
+			COALESCE(NULLIF(r.max_attempts, 0), 5),
+			COALESCE(NULLIF(r.retry_backoff_ms, 0), 5000),
+			r.deadline_at,
+			COALESCE(r.error, ''),
 			CASE WHEN r.status = 'skipped' THEN r.created_at END,
 			r.created_at
 		FROM jsonb_to_recordset(` + param + `) AS r(
-			id text, company_id varchar, team_id varchar, job_id text, job_name varchar,
+			id text, company_id varchar, team_id varchar, kind varchar, job_id text, job_name varchar,
 			job_version int, trigger_thread_id varchar, target_thread_id varchar, trigger_type varchar, trigger_event_id varchar,
 			trigger_payload_json jsonb, trigger_context_json jsonb, causation_depth int, status varchar,
+			max_attempts int, retry_backoff_ms int, deadline_at timestamptz,
 			error text, created_at timestamptz)`
 }
 
 // JobRunInsertColumns lists the job_runs columns written by JobRunRecordsetSQL.
-const JobRunInsertColumns = `id, company_id, team_id, job_id, job_name, job_version,
+const JobRunInsertColumns = `id, company_id, team_id, kind, job_id, job_name, job_version,
 			trigger_thread_id, target_thread_id, trigger_type, trigger_event_id,
-			trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count, error,
+			trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count,
+			max_attempts, retry_backoff_ms, deadline_at, error,
 			completed_at, created_at`
 
 // CreateRunsIfAbsentBatch inserts multiple job runs in a single jsonb_to_recordset query,
@@ -811,10 +840,13 @@ func (r *JobRepository) GetRun(ctx context.Context, runID string) (*domain.JobRu
 
 func scanClaimedJobRun(row pgx.Row, run *domain.JobRun) error {
 	return row.Scan(
-		&run.ID, &run.CompanyID, &run.TeamID, &run.JobID, &run.JobName, &run.JobVersion,
+		&run.ID, &run.CompanyID, &run.TeamID, &run.Kind, &run.JobID, &run.JobName, &run.JobVersion,
 		&run.TriggerThreadID, &run.TargetThreadID, &run.TriggerType, &run.TriggerEventID,
-		&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount, &run.Error,
-		&run.NextAttemptAt, &run.LeaseUntil, &run.StartedAt, &run.CompletedAt, &run.CreatedAt,
+		&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount,
+		&run.MaxAttempts, &run.RetryBackoffMs, &run.Error, &run.OutputJSON, &run.DeadlineAt,
+		&run.NextAttemptAt, &run.LeaseUntil, &run.LeaseToken,
+		&run.WorkerService, &run.WorkerSessionID, &run.WorkerVersion, &run.VersionMismatch, &run.AttemptHistoryJSON,
+		&run.StartedAt, &run.CompletedAt, &run.CreatedAt,
 		&run.FirstStart,
 	)
 }
@@ -825,13 +857,15 @@ func (r *JobRepository) ClaimRun(ctx context.Context, runID string, lease time.D
 		WITH prev AS (
 			SELECT id, (started_at IS NULL) AS first_start
 			FROM job_runs
-			WHERE id = $1 AND status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+			WHERE id = $1 AND kind = 'hosted' AND status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
 			FOR UPDATE SKIP LOCKED
 		)
 		UPDATE job_runs w
 		SET status = 'running', attempt_count = w.attempt_count + 1,
 		    started_at = COALESCE(w.started_at, NOW()),
-		    lease_until = NOW() + make_interval(secs => $2), next_attempt_at = NULL
+		    lease_until = NOW() + make_interval(secs => $2),
+		    lease_token = gen_random_uuid(),
+		    next_attempt_at = NULL
 		FROM prev
 		WHERE w.id = prev.id
 		RETURNING `+qualifyRunCols("w")+`, prev.first_start`, runID, lease.Seconds()), &run)
@@ -851,8 +885,9 @@ func (r *JobRepository) ClaimDueRuns(ctx context.Context, limit int, lease time.
 	rows, err := r.pool.Query(ctx, `
 		WITH due AS (
 			SELECT id, (started_at IS NULL) AS first_start FROM job_runs
-			WHERE (status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()))
-			   OR (status = 'running' AND lease_until IS NOT NULL AND lease_until < NOW())
+			WHERE kind = 'hosted'
+			  AND ((status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()))
+			   OR (status = 'running' AND lease_until IS NOT NULL AND lease_until < NOW()))
 			ORDER BY COALESCE(next_attempt_at, created_at)
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED
@@ -860,7 +895,9 @@ func (r *JobRepository) ClaimDueRuns(ctx context.Context, limit int, lease time.
 		UPDATE job_runs w
 		SET status = 'running', attempt_count = w.attempt_count + 1,
 		    started_at = COALESCE(w.started_at, NOW()),
-		    lease_until = NOW() + make_interval(secs => $2), next_attempt_at = NULL
+		    lease_until = NOW() + make_interval(secs => $2),
+		    lease_token = gen_random_uuid(),
+		    next_attempt_at = NULL
 		FROM due
 		WHERE w.id = due.id
 		RETURNING `+qualifyRunCols("w")+`, due.first_start`, limit, lease.Seconds())
@@ -937,7 +974,7 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 	)
 	err := r.pool.QueryRow(ctx, `
 		WITH cur AS (
-			SELECT id, status, job_id
+			SELECT id, status, job_id, kind, created_at, deadline_at
 			FROM job_runs
 			WHERE id = $1::uuid
 			  AND company_id = $2
@@ -945,18 +982,26 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 		),
 		upd AS (
 			UPDATE job_runs w
-			SET status = 'queued', attempt_count = 0, next_attempt_at = NOW(), lease_until = NULL, completed_at = NULL
+			SET status = 'queued', attempt_count = 0, next_attempt_at = NOW(),
+			    lease_until = NULL, lease_token = NULL, completed_at = NULL,
+			    output_json = NULL, worker_session_id = '',
+			    deadline_at = CASE
+			        WHEN cur.deadline_at IS NOT NULL THEN NOW() + GREATEST(cur.deadline_at - cur.created_at, interval '1 minute')
+			        ELSE NOW() + interval '15 minutes'
+			    END
 			FROM cur
 			WHERE w.id = cur.id
 			  AND cur.status = 'failed'
-			  AND cur.job_id IS NOT NULL
+			  AND (cur.job_id IS NOT NULL OR cur.kind = 'app')
 			RETURNING
-				w.id::text AS id, w.company_id, w.team_id, COALESCE(w.job_id::text, '') AS job_id,
+				w.id::text AS id, w.company_id, w.team_id, w.kind, COALESCE(w.job_id::text, '') AS job_id,
 				w.job_name, w.job_version, w.trigger_thread_id, w.target_thread_id,
 				w.trigger_type, w.trigger_event_id, w.trigger_payload_json, w.trigger_context_json,
-				w.causation_depth, w.status, w.attempt_count, w.error,
+				w.causation_depth, w.status, w.attempt_count, w.max_attempts, w.retry_backoff_ms,
+				w.error, w.output_json, w.deadline_at,
 				w.next_attempt_at,
 				w.lease_until,
+				w.worker_service, w.worker_session_id, w.worker_version, w.version_mismatch, w.attempt_history_json,
 				w.started_at,
 				w.completed_at,
 				w.created_at
@@ -981,6 +1026,7 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 		ID                 string          `json:"id"`
 		CompanyID          string          `json:"company_id"`
 		TeamID             string          `json:"team_id"`
+		Kind               string          `json:"kind"`
 		JobID              string          `json:"job_id"`
 		JobName            string          `json:"job_name"`
 		JobVersion         int             `json:"job_version"`
@@ -993,9 +1039,18 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 		CausationDepth     int             `json:"causation_depth"`
 		Status             string          `json:"status"`
 		AttemptCount       int             `json:"attempt_count"`
+		MaxAttempts        int             `json:"max_attempts"`
+		RetryBackoffMs     int             `json:"retry_backoff_ms"`
 		Error              string          `json:"error"`
+		OutputJSON         json.RawMessage `json:"output_json"`
+		DeadlineAt         *time.Time      `json:"deadline_at"`
 		NextAttemptAt      *time.Time      `json:"next_attempt_at"`
 		LeaseUntil         *time.Time      `json:"lease_until"`
+		WorkerService      string          `json:"worker_service"`
+		WorkerSessionID    string          `json:"worker_session_id"`
+		WorkerVersion      string          `json:"worker_version"`
+		VersionMismatch    bool            `json:"version_mismatch"`
+		AttemptHistoryJSON json.RawMessage `json:"attempt_history_json"`
 		StartedAt          *time.Time      `json:"started_at"`
 		CompletedAt        *time.Time      `json:"completed_at"`
 		CreatedAt          time.Time       `json:"created_at"`
@@ -1007,6 +1062,7 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 		ID:                 decoded.ID,
 		CompanyID:          decoded.CompanyID,
 		TeamID:             decoded.TeamID,
+		Kind:               decoded.Kind,
 		JobID:              decoded.JobID,
 		JobName:            decoded.JobName,
 		JobVersion:         decoded.JobVersion,
@@ -1019,9 +1075,18 @@ func (r *JobRepository) RequeueFailedRunScoped(ctx context.Context, companyID, r
 		CausationDepth:     decoded.CausationDepth,
 		Status:             decoded.Status,
 		AttemptCount:       decoded.AttemptCount,
+		MaxAttempts:        decoded.MaxAttempts,
+		RetryBackoffMs:     decoded.RetryBackoffMs,
 		Error:              decoded.Error,
+		OutputJSON:         decoded.OutputJSON,
+		DeadlineAt:         decoded.DeadlineAt,
 		NextAttemptAt:      decoded.NextAttemptAt,
 		LeaseUntil:         decoded.LeaseUntil,
+		WorkerService:      decoded.WorkerService,
+		WorkerSessionID:    decoded.WorkerSessionID,
+		WorkerVersion:      decoded.WorkerVersion,
+		VersionMismatch:    decoded.VersionMismatch,
+		AttemptHistoryJSON: decoded.AttemptHistoryJSON,
 		StartedAt:          decoded.StartedAt,
 		CompletedAt:        decoded.CompletedAt,
 		CreatedAt:          decoded.CreatedAt,
@@ -1089,6 +1154,8 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 			SELECT id, company_id, team_id, COALESCE(job_id::text, '') AS job_id, job_name, job_version,
 			       trigger_thread_id, target_thread_id, trigger_type, trigger_event_id,
 			       trigger_payload_json, trigger_context_json, causation_depth, status, attempt_count, error,
+			       kind, max_attempts, retry_backoff_ms, output_json, deadline_at,
+			       worker_service, worker_session_id, worker_version, version_mismatch, attempt_history_json,
 			       next_attempt_at, lease_until, started_at, completed_at, created_at
 			FROM job_runs
 			WHERE %s
@@ -1098,6 +1165,8 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 		SELECT p.id, p.company_id, p.team_id, p.job_id, p.job_name, p.job_version,
 		       p.trigger_thread_id, p.target_thread_id, p.trigger_type, p.trigger_event_id,
 		       p.trigger_payload_json, p.trigger_context_json, p.causation_depth, p.status, p.attempt_count, p.error,
+		       p.kind, p.max_attempts, p.retry_backoff_ms, p.output_json, p.deadline_at,
+		       p.worker_service, p.worker_session_id, p.worker_version, p.version_mismatch, p.attempt_history_json,
 		       p.next_attempt_at, p.lease_until, p.started_at, p.completed_at, p.created_at,
 		       COALESCE((
 		           SELECT jsonb_agg(jsonb_build_object(
@@ -1143,6 +1212,8 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 			&run.ID, &run.CompanyID, &run.TeamID, &run.JobID, &run.JobName, &run.JobVersion,
 			&run.TriggerThreadID, &run.TargetThreadID, &run.TriggerType, &run.TriggerEventID,
 			&run.TriggerPayloadJSON, &run.TriggerContextJSON, &run.CausationDepth, &run.Status, &run.AttemptCount, &run.Error,
+			&run.Kind, &run.MaxAttempts, &run.RetryBackoffMs, &run.OutputJSON, &run.DeadlineAt,
+			&run.WorkerService, &run.WorkerSessionID, &run.WorkerVersion, &run.VersionMismatch, &run.AttemptHistoryJSON,
 			&run.NextAttemptAt, &run.LeaseUntil, &run.StartedAt, &run.CompletedAt, &run.CreatedAt,
 			&stepsRaw,
 		); err != nil {
@@ -1196,7 +1267,13 @@ func (r *JobRepository) GetRunStep(ctx context.Context, runID string, seq int) (
 }
 
 func (r *JobRepository) UpsertRunStep(ctx context.Context, step domain.JobRunStep) error {
-	_, err := r.pool.Exec(ctx, `
+	return upsertRunStep(ctx, r.pool, step)
+}
+
+func upsertRunStep(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, step domain.JobRunStep) error {
+	_, err := db.Exec(ctx, `
 		INSERT INTO job_run_steps (run_id, seq, step_name, idempotency_key, status, output_json, context_json, refs_json, error, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10)
 		ON CONFLICT (run_id, seq) DO UPDATE SET

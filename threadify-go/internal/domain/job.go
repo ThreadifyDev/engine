@@ -14,6 +14,13 @@ const (
 	// retries (POST /v1/jobs/runs/:id/retry) start a fresh attempt budget.
 	MaxJobRunAttempts = 5
 
+	DefaultJobRunTimeout   = 15 * time.Minute
+	DefaultJobRetryBackoff = 5 * time.Second
+	AppJobRunLease         = 60 * time.Second
+
+	JobKindHosted = "hosted"
+	JobKindApp    = "app"
+
 	JobVersionStatusDraft    = "draft"
 	JobVersionStatusLive     = "live"
 	JobVersionStatusReplaced = "replaced"
@@ -32,11 +39,13 @@ const (
 )
 
 var (
-	ErrJobNotFound      = errors.New("job not found")
-	ErrJobAlreadyExists = errors.New("job already exists")
-	ErrJobRunExists     = errors.New("job run already exists for trigger event")
-	ErrJobRunNotFound   = errors.New("job run not found")
-	ErrJobRunNotFailed  = errors.New("only failed job runs can be retried")
+	ErrJobNotFound        = errors.New("job not found")
+	ErrJobAlreadyExists   = errors.New("job already exists")
+	ErrJobRunExists       = errors.New("job run already exists for trigger event")
+	ErrJobRunNotFound     = errors.New("job run not found")
+	ErrJobRunNotFailed    = errors.New("only failed job runs can be retried")
+	ErrJobLeaseMismatch   = errors.New("job run lease token expired or invalid")
+	ErrAppJobNameConflict = errors.New("app job name conflict")
 )
 
 // Job represents a hosted job definition scoped to a company and team.
@@ -81,11 +90,41 @@ type LiveJobRecord struct {
 	Version JobVersion
 }
 
+// JobRunAttempt records which worker instance and version executed an attempt.
+type JobRunAttempt struct {
+	Attempt   int       `json:"attempt"`
+	Service   string    `json:"service,omitempty"`
+	SessionID string    `json:"sessionId,omitempty"`
+	Version   string    `json:"version,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// AppJobRegistration records an app job registered by a connected service via the SDK.
+type AppJobRegistration struct {
+	ID              string          `json:"id"`
+	CompanyID       string          `json:"companyId"`
+	TeamID          string          `json:"teamId"`
+	TeamName        string          `json:"teamName,omitempty"`
+	TeamSlug        string          `json:"teamSlug,omitempty"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description,omitempty"`
+	ServiceName     string          `json:"serviceName"`
+	Version         string          `json:"version,omitempty"`
+	InputSchemaJSON json.RawMessage `json:"inputSchema,omitempty"`
+	SchemaHash      string          `json:"schemaHash,omitempty"`
+	TimeoutMs       int             `json:"timeoutMs,omitempty"`
+	RetryAttempts   int             `json:"retryAttempts,omitempty"`
+	RetryBackoffMs  int             `json:"retryBackoffMs,omitempty"`
+	FirstSeenAt     time.Time       `json:"firstSeenAt"`
+	LastSeenAt      time.Time       `json:"lastSeenAt"`
+}
+
 // JobRun represents one triggered execution of a job.
 type JobRun struct {
 	ID                 string          `json:"id"`
 	CompanyID          string          `json:"companyId"`
 	TeamID             string          `json:"teamId"`
+	Kind               string          `json:"kind"`
 	JobID              string          `json:"jobId"`
 	JobName            string          `json:"jobName"`
 	JobVersion         int             `json:"jobVersion"`
@@ -100,9 +139,19 @@ type JobRun struct {
 	CausationDepth     int             `json:"causationDepth"`
 	Status             string          `json:"status"`
 	AttemptCount       int             `json:"attemptCount"`
+	MaxAttempts        int             `json:"maxAttempts"`
+	RetryBackoffMs     int             `json:"retryBackoffMs"`
 	Error              string          `json:"error,omitempty"`
+	OutputJSON         json.RawMessage `json:"output,omitempty"`
+	DeadlineAt         *time.Time      `json:"deadlineAt,omitempty"`
 	NextAttemptAt      *time.Time      `json:"nextAttemptAt,omitempty"`
 	LeaseUntil         *time.Time      `json:"leaseUntil,omitempty"`
+	LeaseToken         string          `json:"-"`
+	WorkerService      string          `json:"workerService,omitempty"`
+	WorkerSessionID    string          `json:"workerSessionId,omitempty"`
+	WorkerVersion      string          `json:"workerVersion,omitempty"`
+	VersionMismatch    bool            `json:"versionMismatch,omitempty"`
+	AttemptHistoryJSON json.RawMessage `json:"attemptHistory,omitempty"`
 	StartedAt          *time.Time      `json:"startedAt,omitempty"`
 	CompletedAt        *time.Time      `json:"completedAt,omitempty"`
 	CreatedAt          time.Time       `json:"createdAt"`
@@ -200,4 +249,26 @@ type JobStore interface {
 
 	GetRunStep(ctx context.Context, runID string, seq int) (*JobRunStep, error)
 	UpsertRunStep(ctx context.Context, step JobRunStep) error
+}
+
+// AppJobStore extends JobStore with run durability fencing, outputs, timeouts,
+// and app job registration/dispatch persistence. Implemented by Postgres and test stores.
+type AppJobStore interface {
+	// SaveRunStepFenced holds the run's ownership lock while recording the ledger
+	// entry and persisting its checkpoint. It rejects stale/expired leases before
+	// invoking record, and prevents ownership changes until the checkpoint commits.
+	SaveRunStepFenced(ctx context.Context, leaseToken string, step JobRunStep, record func(context.Context) error) error
+	MarkRunCompletedWithOutput(ctx context.Context, runID, leaseToken, status, errMsg string, outputJSON json.RawMessage) (bool, error)
+	ScheduleRunRetryFenced(ctx context.Context, runID, leaseToken, errMsg string, next time.Time) (bool, error)
+	ReleaseRunWithoutAttempt(ctx context.Context, runID, leaseToken, reason string) (bool, error)
+	ExtendRunLease(ctx context.Context, runID, leaseToken string, lease time.Duration) (bool, error)
+	VerifyRunLease(ctx context.Context, runID, leaseToken string) (*JobRun, error)
+	ExpireTimedOutRuns(ctx context.Context, limit int) ([]JobRun, error)
+	ReleaseSessionRuns(ctx context.Context, sessionID string) ([]JobRun, error)
+
+	UpsertAppJobRegistration(ctx context.Context, reg *AppJobRegistration) (*AppJobRegistration, error)
+	ListAppJobRegistrationsByName(ctx context.Context, companyID, name string) ([]AppJobRegistration, error)
+	ListAppJobRegistrations(ctx context.Context, companyID string, opts JobListOptions) ([]AppJobRegistration, error)
+	ClaimAppJobRun(ctx context.Context, runID, workerService, sessionID, workerVersion string, lease time.Duration) (*JobRun, error)
+	ClaimDueAppJobRuns(ctx context.Context, companyID, teamID, jobName, workerService, sessionID, workerVersion string, limit int, lease time.Duration) ([]JobRun, error)
 }

@@ -177,6 +177,9 @@ export const harnest = {
       handled.add(pending.id);
       const output = await executeClientTool(pending);
       signal?.throwIfAborted();
+      // Client-tool continuations are JSON responses, so there are no text or
+      // tool deltas while the server works. Make that interval explicit in UI.
+      onEvent({ type: 'response.continuing', name: pending.name });
       const resumed = await request(`client-tools/${encodeURIComponent(pending.id)}`, {
         method: 'POST', body: JSON.stringify({ output }), signal,
       });

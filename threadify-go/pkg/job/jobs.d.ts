@@ -133,8 +133,15 @@ declare module "@threadify/jobs" {
     readonly privateKeys?: readonly string[];
   }
 
+  export interface JobRunInfo {
+    readonly id: string;
+    readonly attempt: number;
+    readonly version: string;
+  }
+
   export interface JobContext {
     readonly runId: string;
+    readonly run: JobRunInfo;
     /** Structured JSON payload passed from a rulebook's `ctx.triggerJob(name, input)`. */
     readonly input: Readonly<Record<string, Json>>;
     readonly trigger: JobTriggerInfo;
@@ -188,9 +195,26 @@ declare module "@threadify/jobs" {
     readonly data: T;
   }
 
+  export interface JobRetryOptions {
+    /** Maximum number of attempts before failing permanently (default 5). */
+    readonly attempts?: number;
+    /** Initial retry backoff delay, e.g. "5s" or milliseconds (default "5s", doubles up to 5m). */
+    readonly backoff?: string | number;
+  }
+
   export interface JobOptions {
     readonly description?: string;
-    run(ctx: JobContext): Promise<void> | void;
+    /** Overall run timeout, e.g. "5m" or milliseconds (default "15m"). */
+    readonly timeout?: string | number;
+    /** Per-job retry policy overriding the default 5 attempts / 5s backoff. */
+    readonly retries?: JobRetryOptions;
+    run(ctx: JobContext): Promise<Json | void> | Json | void;
+  }
+
+  /** Throw to fail a job run immediately without retrying. */
+  export class NonRetryableError extends Error {
+    readonly nonRetryable: true;
+    constructor(message?: string);
   }
 
   export interface Job {

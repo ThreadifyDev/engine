@@ -1104,10 +1104,16 @@ type JobsSdk {
 type JobDef {
   id: ID!
   name: String!
+  kind: String!
   description: String
   latestVersion: Int!
   liveVersion: Int
   team: TeamRef
+  services: [String!]!
+  onlineWorkers: Int!
+  workerVersion: String
+  lastSeenAt: String
+  inputSchema: JSON
   createdBy: String!
   createdAt: String!
   updatedAt: String!
@@ -1156,6 +1162,7 @@ type JobRunStepInfo {
 
 type JobRunInfo {
   id: ID!
+  kind: String!
   jobId: ID!
   jobName: String!
   jobVersion: Int!
@@ -1167,7 +1174,14 @@ type JobRunInfo {
   causationDepth: Int!
   status: String!
   attemptCount: Int!
+  maxAttempts: Int!
   error: String
+  output: JSON
+  deadlineAt: String
+  workerService: String
+  workerVersion: String
+  versionMismatch: Boolean!
+  attemptHistory: JSON
   startedAt: String
   completedAt: String
   createdAt: String!

@@ -23,6 +23,8 @@
 ### Implementation
 Technical documentation for developers working on Threadify internals.
 
+- **[Agentic Onboarding](./implementation/AGENTIC_ONBOARDING.md)** - Explain or upload a process, review its understanding, and create generated resource drafts
+- **[Business Process Design Agent](./implementation/PROCESS_DESIGN_AGENT.md)** - Product direction and architecture for process analysis and resource generation
 - **[Validation System](./implementation/VALIDATION_SYSTEM.md)** - Real-time validation and notification system
 - **[NATS Messaging](./implementation/NATS_MESSAGING.md)** - NATS JetStream integration and WebSocket delivery
 - **[Partitioned Streams](./implementation/PARTITIONED_STREAMS_IMPLEMENTATION.md)** - Scalable event archival

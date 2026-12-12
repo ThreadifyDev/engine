@@ -1200,14 +1200,14 @@ func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
 }
 
-// NangoConnector is the resolver for the nangoConnector field.
-func (r *queryResolver) NangoConnector(ctx context.Context, team *string) (scalars.JSON, error) {
-	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.NangoConnector(ctx, optionalString(team)) })
-}
-
 // FusedConnector is the resolver for the fusedConnector field.
 func (r *queryResolver) FusedConnector(ctx context.Context, team *string) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.FusedConnector(ctx, optionalString(team)) })
+}
+
+// NangoConnector is the resolver for the nangoConnector field.
+func (r *queryResolver) NangoConnector(ctx context.Context, team *string) (scalars.JSON, error) {
+	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.NangoConnector(ctx, optionalString(team)) })
 }
 
 // FusedOpenAPI is the resolver for the fusedOpenApi field.
