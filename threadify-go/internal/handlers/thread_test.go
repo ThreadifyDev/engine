@@ -42,10 +42,6 @@ func TestWebSocketHandler_HandleMessage(t *testing.T) {
 					Return(resp)
 
 				d.NotificationRouter.EXPECT().
-					HandleSubscribe(gomock.Any(), "global", "", nil).
-					Return(nil)
-
-				d.NotificationRouter.EXPECT().
 					HandleConnect(gomock.Any(), testUserID, gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil)
 			},

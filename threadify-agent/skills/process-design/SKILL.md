@@ -11,6 +11,12 @@ exact saved process with `get_process_design`; do not invent a design UUID.
 For a new explanation provided in chat, use `create_process_design` to save the
 user's account without dropping details. Open the returned process and analyze it;
 do not ask them to retype the explanation. Reuse the saved ID for subsequent work.
+Use `list_process_designs` to locate drafts by title when the ID is not in current
+context. IDs are tool routing details; never ask the user to copy them. Creation
+recovers a single exact saved match after an interrupted response. Respect its
+`save_state`: `not_saved` is a definite failure; `unknown` requires read-only
+recovery before retrying. A service failure is not a business decision and must
+not become a question asking the user to diagnose whether saving worked.
 
 The designer saves long explanations and uploaded documents. `analyze_process`
 splits source material into bounded sections, with independent policy/approval,

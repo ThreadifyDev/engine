@@ -1,7 +1,7 @@
 from typing import Any
 from harnest.agent import tool
 from harnest.lib.process_client import ProcessClient, ProcessError
-from harnest.lib.process_design import AUTHOR, UNDERSTANDING, artifact_context, artifact_task_id, artifact_output, specialist, validate_understanding, text
+from harnest.lib.process_design import AUTHOR, UNDERSTANDING, artifact_context, artifact_task_id, artifact_output, specialist, generated_understanding, text
 
 
 @tool
@@ -46,7 +46,7 @@ async def revise_process_design(design_id: str, expected_revision: int, instruct
             result = await specialist("understanding_revision", UNDERSTANDING,
                                      {"existingUnderstanding": process["understanding"], "userCorrections": instructions,
                                       "instruction": "Preserve existing requirements except those explicitly corrected. User corrections may cite source 'user-correction'."},
-                                     validate_understanding)
+                                     generated_understanding)
             # Preserve the user's exact clarification as source evidence for a
             # later reanalysis, instead of reverting to an older document.
             description = process.get("description", "") + "\n\nUser clarification (supersedes conflicting earlier material):\n" + instructions

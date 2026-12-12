@@ -21,6 +21,7 @@ export const pages: Page[] = [
   { path: '/u/rulebooks/:id/versions/:version', title: 'Rulebook Version', component: lazy(() => import('./routes/u.rulebooks_.$id_.versions.$version')) },
   { path: '/u/rulebooks/by-name/:name', title: params => params.name ?? 'Rulebook', component: lazy(() => import('./routes/u.rulebooks_.by-name.$name')) },
   { path: '/u/rulebooks/:id/compare', title: 'Compare versions', component: lazy(() => import('./routes/u.rulebooks_.$id_.compare')) },
+  { path: '/u/jobs', title: 'Jobs', component: lazy(() => import('./routes/u.jobs')) },
   { path: '/u/connectors', title: 'Connectors', component: lazy(() => import('./routes/u.connectors')) },
   { path: '/u/connectors/webhooks', title: 'Inbound webhooks', component: lazy(() => import('./routes/u.connectors_.webhooks')) },
   { path: '/u/connectors/providers/:provider', title: params => `${params.provider ? params.provider.charAt(0).toUpperCase() + params.provider.slice(1) : 'Provider'} · Connectors`, component: lazy(() => import('./routes/u.connectors_.providers.$provider')) },

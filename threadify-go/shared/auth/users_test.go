@@ -237,6 +237,10 @@ func TestEngineMultiRoleInviteUpdateAndLastAdmin(t *testing.T) {
 	patched := send("PATCH", "/v1/users/"+multiID, `{"roles":["member","thread_operator","thread_cleaner"]}`)
 	require.Equal(t, 200, patched.Code, patched.Body.String())
 	require.Contains(t, patched.Body.String(), `"roles":["member","thread_cleaner","thread_operator"]`)
+	var storedRoles []string
+	require.NoError(t, s.pool.QueryRow(ctx, `SELECT array_agg(role_name ORDER BY role_name)
+		FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, multiID).Scan(&storedRoles))
+	require.Equal(t, []string{"member", "thread_cleaner", "thread_operator"}, storedRoles)
 
 	// Last-admin protection applies even when admin holds multiple roles.
 	_, err = s.ChangeUser(ctx, owner, owner.UserID, UserChange{Roles: &[]string{"admin", "thread_manager"}})

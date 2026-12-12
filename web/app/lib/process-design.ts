@@ -70,11 +70,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options, credentials: 'include', headers,
   });
   let result;
-  try { result = await response.json(); } catch { throw new ProcessDesignError('The Engine returned an unreadable response. Try again.', response.status); }
+  try { result = await response.json(); } catch { /* HTTP errors can be plain text. */ }
   if (!response.ok) {
-    const message = typeof result?.message === 'string' ? result.message : typeof result?.error === 'string' ? result.error : 'The process could not be updated.';
+    if (response.status === 401 || response.status === 403) throw new ProcessDesignError('The Engine rejected access to this process operation.', response.status);
+    if (response.status === 404 || response.status === 405) throw new ProcessDesignError(
+      path === '' ? 'The process service is unavailable on this Engine.' : 'This process or the process service is unavailable.', response.status);
+    const message = typeof result?.message === 'string' ? result.message : typeof result?.error === 'string' ? result.error : `The process request failed (HTTP ${response.status}).`;
     throw new ProcessDesignError(response.status === 409 ? `This process changed. ${message}` : message, response.status);
   }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) throw new ProcessDesignError('The Engine returned an unreadable process response. Check saved processes before retrying a save.', response.status);
   return result;
 }
 

@@ -473,16 +473,23 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 	if len(run.TriggerPayloadJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerPayloadJSON, &input)
 	}
+	var output any
+	if len(run.OutputJSON) > 0 {
+		_ = json.Unmarshal(run.OutputJSON, &output)
+	}
 	outcome := rulebook.JobOutcome{
-		Name:     run.JobName,
-		RunID:    run.ID,
-		Version:  run.JobVersion,
-		Status:   run.Status,
-		Error:    run.Error,
-		Attempts: run.AttemptCount,
-		Rule:     trig.Rule,
-		Rulebook: trig.Rulebook,
-		Input:    input,
+		Name:          run.JobName,
+		RunID:         run.ID,
+		Kind:          run.Kind,
+		Version:       run.JobVersion,
+		WorkerVersion: run.WorkerVersion,
+		Status:        run.Status,
+		Error:         run.Error,
+		Output:        output,
+		Attempts:      run.AttemptCount,
+		Rule:          trig.Rule,
+		Rulebook:      trig.Rulebook,
+		Input:         input,
 	}
 	result, err := s.codeRulebooks.EvaluateJobEvent(ctx, rb, thread, outcome)
 	if err != nil {

@@ -292,12 +292,20 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, rulebookFilter st
 		activeByName[rec.Job.Name] = rec
 	}
 
+	appJobDTOs := s.listAppJobDTOs(ctx, companyID, "")
+	appByName := make(map[string]JobDTO, len(appJobDTOs))
+	for _, aj := range appJobDTOs {
+		appByName[aj.Name] = aj
+	}
+
 	var missingDraftByName map[string]*domain.Job
 	if !includeDrafts {
 		var missingNames []string
 		for wfName := range referencedJobs {
 			if _, ok := activeByName[wfName]; !ok {
-				missingNames = append(missingNames, wfName)
+				if _, isApp := appByName[wfName]; !isApp {
+					missingNames = append(missingNames, wfName)
+				}
 			}
 		}
 		if len(missingNames) > 0 {
@@ -400,6 +408,29 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, rulebookFilter st
 		}
 	}
 
+	// Add registered app jobs as job nodes in the flow graph.
+	for _, aj := range appJobDTOs {
+		isReferenced := len(referencedJobs[aj.Name]) > 0
+		if rulebookFilter != "" && !isReferenced {
+			continue
+		}
+		wfCount++
+		wfNodeID := "job:" + aj.Name
+		addNode(FlowGraphNode{
+			ID:     wfNodeID,
+			Kind:   "job",
+			Label:  aj.Name,
+			Status: "registered",
+			Metadata: map[string]any{
+				"jobKind":       domain.JobKindApp,
+				"description":   aj.Description,
+				"services":      aj.Services,
+				"onlineWorkers": aj.OnlineWorkers,
+				"workerVersion": aj.WorkerVersion,
+			},
+		})
+	}
+
 	// Ensure referenced jobs missing/unpublished also have deterministic diagnostics & nodes.
 	var refNames []string
 	for wfName := range referencedJobs {
@@ -408,6 +439,9 @@ func (s *JobService) FlowGraph(ctx context.Context, companyID, rulebookFilter st
 	sort.Strings(refNames)
 	for _, wfName := range refNames {
 		if _, ok := activeByName[wfName]; ok {
+			continue
+		}
+		if _, ok := appByName[wfName]; ok {
 			continue
 		}
 		wfNodeID := "job:" + wfName

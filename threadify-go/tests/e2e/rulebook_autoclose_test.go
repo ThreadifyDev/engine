@@ -168,7 +168,7 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 		}
 	}
 
-	assertClosedAndPQVerified := func(t *testing.T, threadID string, wantEvents int) {
+	assertClosedAndPQVerified := func(t *testing.T, threadID string, wantSteps, wantViolations int) {
 		t.Helper()
 		require.Eventually(t, func() bool {
 			var st string
@@ -178,11 +178,15 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 		}, 15*time.Second, 150*time.Millisecond, "thread %s should auto-close to status=closed", threadID)
 
 		require.Eventually(t, func() bool {
-			var n int
-			require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM thread_activities WHERE thread_id=$1 AND activity_type='step_recorded'`, threadID).Scan(&n))
-			return n == wantEvents
+			var steps, violations int
+			require.NoError(t, pool.QueryRow(ctx, `SELECT
+				count(*) FILTER (WHERE activity_type='step_recorded'),
+				count(*) FILTER (WHERE activity_type='validation_result')
+				FROM thread_activities WHERE thread_id=$1`, threadID).Scan(&steps, &violations))
+			return steps == wantSteps && violations == wantViolations
 		}, 15*time.Second, 150*time.Millisecond)
 
+		wantEvents := wantSteps + wantViolations
 		data := gql(t, `query($id:String!){verifyThreadIntegrity(threadId:$id){verified signatureVerified totalEvents seal error}}`, map[string]any{"id": threadID})
 		chain := data["verifyThreadIntegrity"].(map[string]any)
 		require.Equal(t, true, chain["verified"], "%v", chain)
@@ -194,6 +198,7 @@ func TestRulebookAutoCloseAndMaxDuration(t *testing.T) {
 		var seal ledger.Seal
 		require.NoError(t, json.Unmarshal(sealBytes, &seal))
 		require.Equal(t, "closed", seal.Payload.Status)
+		require.Equal(t, wantEvents, seal.Payload.EventCount)
 		require.NoError(t, ledger.VerifySeal(&activePub, &seal))
 	}
 
@@ -240,7 +245,7 @@ module.exports = rulebook(%q, [
 		})
 		require.Equal(t, "success", rec["status"], "%v", rec)
 
-		assertClosedAndPQVerified(t, tid, 1)
+		assertClosedAndPQVerified(t, tid, 1, 0)
 	})
 
 	// 2. Thread closed immediately by step rule calling ctx.closeThread(...).
@@ -263,7 +268,7 @@ module.exports = rulebook(%q, [
 		})
 		require.Equal(t, "success", rec["status"], "%v", rec)
 
-		assertClosedAndPQVerified(t, tid, 1)
+		assertClosedAndPQVerified(t, tid, 1, 0)
 
 		// Late write to the closed thread must be rejected.
 		late := sendWS(t, map[string]any{
@@ -300,6 +305,6 @@ module.exports = rulebook(%q, [
 		})
 		require.Equal(t, "success", rec["status"], "%v", rec)
 
-		assertClosedAndPQVerified(t, tid, 1)
+		assertClosedAndPQVerified(t, tid, 1, 1)
 	})
 }

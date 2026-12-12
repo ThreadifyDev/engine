@@ -170,10 +170,14 @@ declare module "@threadify/rules" {
   export interface JobOutcome {
     readonly name: string;
     readonly runId: string;
+    readonly kind?: "hosted" | "app";
     readonly version: number;
+    readonly workerVersion?: string;
     readonly status: "completed" | "failed";
     /** The last error, for failed runs. */
     readonly error?: string;
+    /** The JSON value returned by the job's `run(ctx)` function, if any. */
+    readonly output?: Json;
     readonly attempts: number;
     /** The rule and rulebook whose `ctx.triggerJob(...)` started the run. */
     readonly rule?: string;

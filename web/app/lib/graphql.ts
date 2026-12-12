@@ -295,8 +295,40 @@ export interface JobRunStepInfo {
   createdAt: string;
 }
 
+export interface JobRunAttemptInfo {
+  attempt: number;
+  service?: string;
+  sessionId?: string;
+  version?: string;
+  startedAt?: string;
+}
+
+export interface JobDef {
+  id: string;
+  name: string;
+  kind: 'hosted' | 'app' | string;
+  description?: string;
+  latestVersion: number;
+  liveVersion?: number;
+  team?: TeamRef;
+  services: string[];
+  onlineWorkers: number;
+  workerVersion?: string;
+  lastSeenAt?: string;
+  inputSchema?: Record<string, any>;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobListResponse {
+  items: JobDef[];
+  totalCount: number;
+}
+
 export interface JobRunInfo {
   id: string;
+  kind?: 'hosted' | 'app' | string;
   jobId: string;
   jobName: string;
   jobVersion: number;
@@ -308,7 +340,14 @@ export interface JobRunInfo {
   causationDepth: number;
   status: string;
   attemptCount: number;
+  maxAttempts?: number;
   error?: string;
+  output?: any;
+  deadlineAt?: string;
+  workerService?: string;
+  workerVersion?: string;
+  versionMismatch?: boolean;
+  attemptHistory?: JobRunAttemptInfo[];
   startedAt?: string;
   completedAt?: string;
   createdAt: string;
@@ -1258,8 +1297,9 @@ class GraphQLClient {
           nextSteps { steps mode reason rule rulebook setAt }
           timers { rule rulebook wait triggerStep deadlineAt status message }
           jobRuns {
-            id jobId jobName jobVersion triggerThreadId targetThreadId
-            triggerType triggerEventId causationDepth status attemptCount error
+            id kind jobId jobName jobVersion triggerThreadId targetThreadId
+            triggerType triggerEventId causationDepth status attemptCount maxAttempts error
+            output deadlineAt workerService workerVersion versionMismatch attemptHistory
             startedAt completedAt createdAt
             steps { runId seq stepName idempotencyKey status error createdAt }
           }
@@ -1268,6 +1308,40 @@ class GraphQLClient {
     `;
     const data = await this.request<{ threadComparisonFlow: ThreadComparisonFlow }>(query, { threadId });
     return withoutNulls(data.threadComparisonFlow);
+  }
+
+  async getJobs(options: { search?: string; team?: string; limit?: number; offset?: number } = {}): Promise<JobListResponse> {
+    const query = `
+      query Jobs($search: String, $team: String, $limit: Int, $offset: Int) {
+        jobs(search: $search, team: $team, limit: $limit, offset: $offset) {
+          totalCount
+          items {
+            id name kind description latestVersion liveVersion
+            services onlineWorkers workerVersion lastSeenAt inputSchema
+            createdBy createdAt updatedAt
+            team { id name slug }
+          }
+        }
+      }
+    `;
+    const data = await this.request<{ jobs: JobListResponse }>(query, options);
+    return withoutNulls(data.jobs);
+  }
+
+  async getJobRuns(options: { job?: string; threadId?: string; status?: string; limit?: number } = {}): Promise<JobRunInfo[]> {
+    const query = `
+      query JobRuns($job: String, $threadId: String, $status: String, $limit: Int) {
+        jobRuns(job: $job, threadId: $threadId, status: $status, limit: $limit) {
+          id kind jobId jobName jobVersion triggerThreadId targetThreadId
+          triggerType triggerEventId triggerPayload causationDepth status attemptCount maxAttempts
+          error output deadlineAt workerService workerVersion versionMismatch attemptHistory
+          startedAt completedAt createdAt
+          steps { runId seq stepName idempotencyKey status output context refs error createdAt }
+        }
+      }
+    `;
+    const data = await this.request<{ jobRuns: JobRunInfo[] }>(query, options);
+    return withoutNulls(data.jobRuns);
   }
 }
 

@@ -32,6 +32,7 @@ require (
 )
 
 require (
+	connectrpc.com/connect v1.19.1
 	github.com/Usefused/fused-open-core v0.0.0-20260925151058-b91e769354ae // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.7.0-default-no-op // indirect

@@ -8,10 +8,12 @@ import { AgentStateContext } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
 import { executeFrontendTool, type RulebookDraft } from './client-tools';
-import { updateToolActivity } from './tool-activity';
+import { completedToolActivities, updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
 import { agentError } from './agent-error';
 import { usePermissions } from '~/components/SessionProvider';
+import { previewDraft, waitForAnswer, type QuestionCard } from './chat-cards';
+import { finalResponseText } from './response-text';
 
 export default function AgentProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -26,7 +28,13 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isCompact, setIsCompact] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
   const [includeContext, setIncludeContext] = useState(true);
+  const [detailed, setDetailed] = useState(() => { try { return localStorage.getItem('threadify.agent.detailed') === 'true'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('threadify.agent.detailed', String(detailed)); } catch { /* Storage may be disabled. */ } }, [detailed]);
+  const [waitingForAnswer, setWaitingForAnswer] = useState(false);
+  const pendingAnswer = useRef<{ id: string; answer: (value: string) => void } | null>(null);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const [composer, setComposer] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
@@ -62,13 +70,17 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const stop = useCallback(() => {
     runRef.current?.abort();
     runRef.current = null;
+    pendingAnswer.current = null;
+    setWaitingForAnswer(false);
     // A stopped model turn may be partially persisted; use a fresh server
     // session on the next request instead of resuming an unknown pending action.
     sessionRef.current = null;
     setIsSending(false);
     setMessages(previous => previous.map(message => ({ ...message,
+      phase: message.phase && ['working', 'waiting', 'continuing'].includes(message.phase) ? 'stopped' : message.phase,
       text: message.role === 'assistant' && !message.text ? 'Response stopped.' : message.text,
       tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'stopped' } : tool),
+      cards: message.cards?.map(card => card.type === 'question' && card.status === 'pending' ? { ...card, status: 'cancelled' } : card),
     })));
   }, []);
   useEffect(() => () => runRef.current?.abort(), []);
@@ -141,7 +153,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     setIsSending(true);
     setError('');
     const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: displayText, context: includeContext ? context : undefined };
-    const reply: AgentMessage = { role: 'assistant', text: '', id: crypto.randomUUID(), tools: [] };
+    const reply: AgentMessage = { role: 'assistant', text: '', id: crypto.randomUUID(), tools: [], phase: 'working' };
     setMessages(previous => [...previous, user, reply]);
     setComposer('');
     const update = (change: (message: AgentMessage) => AgentMessage) => {
@@ -152,10 +164,12 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       tools: updateToolActivity(message.tools, { id, name, status }, claimStreamedCall),
     }));
     const onEvent = (event: HarnestStreamEvent) => {
+      if (event.output) update(message => ({ ...message, tools: completedToolActivities(message.tools, event.output) }));
+      if (event.type === 'response.continuing') update(message => ({ ...message, phase: 'continuing', continuingFrom: event.name }));
       if (event.type === 'response.text.delta') update(message => ({ ...message, text: message.text + (event.delta ?? '') }));
       if (event.type === 'response.tool_call' && event.name) toolStatus(event.id ?? event.name, event.name, 'running');
       if (event.type === 'response.tool_result' && event.name) toolStatus(event.callId ?? event.name, event.name, 'completed');
-      if (event.type === 'response.completed' && event.status === 'completed') update(message => ({ ...message, text: event.outputText || message.text,
+      if (event.type === 'response.completed' && event.status === 'completed') update(message => ({ ...message, phase: 'completed', text: finalResponseText(event.outputText || message.text, event.output),
         tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'completed' } : tool),
       }));
       if (event.type === 'error') throw new Error(typeof event.error === 'string' ? event.error : 'The agent could not complete this response.');
@@ -164,12 +178,30 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       const session = sessionRef.current ?? (await harnest.createSession(displayText.slice(0, 70), controller.signal)).id;
       controller.signal.throwIfAborted();
       sessionRef.current = session;
-      const input = agentInput(request, includeContext ? context : undefined);
+      const input = agentInput(request, includeContext ? context : undefined, detailed);
       await harnest.streamResponse(input, session, onEvent, controller.signal, async call => {
         controller.signal.throwIfAborted();
         toolStatus(`client:${call.id}`, call.name, 'running', true);
         const output = await executeFrontendTool(call, {
           can,
+          getChatDrafts: () => messagesRef.current.flatMap(message => message.cards ?? []).filter(card => card.type === 'draft').map(card => ({ id: card.id, kind: card.kind, source: card.source, revision: card.revision })),
+          previewDraft: async (kind, source) => {
+            const preview = await previewDraft(kind, source, controller.signal);
+            controller.signal.throwIfAborted();
+            update(message => ({ ...message, text: '', cards: [...(message.cards ?? []), { id: call.id, type: 'draft', kind, source, preview, revision: 0 }] }));
+            return { id: call.id, ...preview };
+          },
+          askQuestion: async question => {
+            const card: QuestionCard = { id: call.id, type: 'question', ...question, status: 'pending' };
+            update(message => ({ ...message, phase: 'waiting', text: '', cards: [...(message.cards ?? []), card] }));
+            setWaitingForAnswer(true);
+            try {
+              return await waitForAnswer(controller.signal, answer => { pendingAnswer.current = { id: call.id, answer }; });
+            } finally {
+              if (pendingAnswer.current?.id === call.id) pendingAnswer.current = null;
+              if (runRef.current === controller) setWaitingForAnswer(false);
+            }
+          },
           getContext: () => {
             const snapshot = current.current;
             return connectedPageContext(
@@ -202,7 +234,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
         sessionRef.current = null;
         const failure = agentError(cause);
         setError(failure.message);
-        update(message => ({ ...message, text: message.text || failure.reply, tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'failed' } : tool) }));
+        update(message => ({ ...message, phase: 'failed', text: message.text || failure.reply, tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'failed' } : tool) }));
       }
     } finally {
       if (runRef.current === controller) { runRef.current = null; setIsSending(false); }
@@ -211,8 +243,19 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
 
   const newConversation = () => { stop(); setMessages([]); setComposer(''); setError(''); };
 
+  const answerQuestion = (id: string, answer: string) => {
+    if (pendingAnswer.current?.id !== id || !answer.trim()) return;
+    const pending = pendingAnswer.current;
+    pendingAnswer.current = null;
+    setMessages(previous => previous.map(message => ({ ...message, cards: message.cards?.map(card => card.type === 'question' && card.id === id ? { ...card, status: 'answered', answer: answer.trim().slice(0, 4000) } : card) })));
+    pending.answer(answer);
+  };
+  const editChatDraft = (id: string, source: string) => {
+    setMessages(previous => previous.map(message => ({ ...message, cards: message.cards?.map(card => card.type === 'draft' && card.id === id ? { ...card, source, revision: card.revision + 1 } : card) })));
+  };
+
   return (
-    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, setContextDetail, includeContext, setIncludeContext, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
+    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

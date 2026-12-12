@@ -4,10 +4,43 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({
-  stdin: { contents: "export * from './app/lib/process-design';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  stdin: { contents: "export * from './app/lib/process-design'; export * from './app/lib/process-questions';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
-const { processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, processAgentLabel, userRequirement } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+const { processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, processAgentLabel, userRequirement, recordProcessAnswer, confirmedDecisions } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+
+test('confirming an answer preserves it as evidence and shares it with every resource', () => {
+  const value = { ...design().understanding, questions: ['Who handles escalations?', 'What starts a lookup?'], gaps: ['Connect Jira'], artifacts: [{ id: 'job', requirementIds: ['R1'] }, { id: 'policy', requirementIds: ['R1'] }] };
+  const before = structuredClone(value);
+  const next = recordProcessAnswer(value, 'question', value.questions[0], '  Support team  ');
+  assert.deepEqual(value, before);
+  assert.deepEqual(next.questions, ['What starts a lookup?']);
+  assert.deepEqual(next.gaps, ['Connect Jira']);
+  const decision = confirmedDecisions(next)[0];
+  assert.equal(decision.answer, 'Support team');
+  assert.equal(decision.question, 'Who handles escalations?');
+  assert.equal(next.requirements.at(-1).sources[0], 'user-defined');
+  assert.ok(next.artifacts.every(item => item.requirementIds.includes(decision.id)));
+  // Server normalizes manual evidence to description after saving. Editing the
+  // answer must retain its ID and mark the new value as a fresh correction.
+  next.requirements.at(-1).sources = ['description'];
+  const edited = recordProcessAnswer(next, 'question', decision.question, 'On-call support');
+  assert.equal(edited.requirements.length, next.requirements.length);
+  assert.equal(confirmedDecisions(edited)[0].id, decision.id);
+  assert.deepEqual(edited.requirements.at(-1).sources, ['description', 'user-correction']);
+  assert.ok(edited.artifacts.every(item => item.requirementIds.filter(id => id === decision.id).length === 1));
+  const resolved = recordProcessAnswer(edited, 'gap', 'Connect Jira', 'Connected with the support service account');
+  assert.deepEqual(resolved.gaps, []);
+  assert.equal(confirmedDecisions(resolved)[1].kind, 'gap');
+});
+
+test('invalid or stale answers never remove an unresolved question', () => {
+  const value = { ...design().understanding, questions: ['Who approves?'] };
+  const before = structuredClone(value);
+  for (const answer of ['', ' ', 'x'.repeat(3001)]) assert.throws(() => recordProcessAnswer(value, 'question', 'Who approves?', answer));
+  assert.throws(() => recordProcessAnswer(value, 'question', 'Changed question?', 'A manager'), /changed/);
+  assert.deepEqual(value, before);
+});
 
 const design = () => ({
   id: 'process-1', title: 'Supplier onboarding', description: 'Verify before activation', revision: 3,
@@ -132,4 +165,20 @@ test('generation requests reference saved designs and reserve creation approval 
     assert.ok(!processAgentLabel(phase, name).includes('design_id'));
     assert.ok(processAgentPrompt(phase, id).includes(id));
   }
+});
+
+test('plain-text HTTP failures retain their cause instead of reporting unreadable saves', async () => {
+  const saved = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document, localStorage: globalThis.localStorage };
+  globalThis.window = { location: { origin: 'https://engine.example' } };
+  globalThis.document = { cookie: '' };
+  globalThis.localStorage = { removeItem() {} };
+  try {
+    for (const [status, expected] of [[404, /service is unavailable/], [403, /rejected access/], [503, /HTTP 503/]]) {
+      globalThis.fetch = async () => new Response('plain-text failure', { status });
+      await assert.rejects(processDesignAPI.create('Support lookup', 'Check Jira first.'), error =>
+        error instanceof ProcessDesignError && error.status === status && expected.test(error.message) && !/unreadable/.test(error.message));
+    }
+    globalThis.fetch = async () => new Response('bad receipt', { status: 201 });
+    await assert.rejects(processDesignAPI.create('Support lookup', 'Check Jira first.'), /Check saved processes before retrying/);
+  } finally { Object.assign(globalThis, saved); }
 });

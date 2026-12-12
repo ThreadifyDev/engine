@@ -1,5 +1,6 @@
 import { matchPath } from 'react-router';
 import { pages } from '~/routes';
+import type { ChatCard } from './chat-cards';
 
 export type AgentContext = { title: string; path: string; detail?: string; resource?: Record<string, string | undefined> };
 
@@ -12,6 +13,9 @@ export type AgentMessage = {
   role: 'user' | 'assistant';
   text: string;
   context?: AgentContext;
+  cards?: ChatCard[];
+  phase?: 'working' | 'waiting' | 'continuing' | 'completed' | 'failed' | 'stopped';
+  continuingFrom?: string;
   tools?: { id: string; name: string; status: 'running' | 'completed' | 'failed' | 'stopped' }[];
 };
 

@@ -112,9 +112,15 @@ export default profile("customers", {
 
 ## Delivering the profile
 
-There is no dashboard editor for profile definitions. Provide a complete fenced
-`ts` file for `threadify/profiles/<slug>.profile.ts`, and give the minimal CLI
-workflow to test and upload it:
+Use `preview_draft(kind="profile", source=...)` to show the overview layout and
+editable TypeScript directly in chat. Use `get_chat_drafts` before revising it,
+and `ask_question` for missing business decisions. The preview uses the real
+profile renderer with empty data placeholders; do not invent sample metrics.
+Keep the prose reply brief; the card already contains the source and layout.
+If no frontend is connected, provide a fenced `ts` file instead.
+
+The user copies the source to `threadify/profiles/<slug>.profile.ts`. The CLI
+workflow to test and upload it is:
 
 ```sh
 threadify profile test threadify/profiles/<slug>.profile.ts --range 30d --show-sql
@@ -122,4 +128,5 @@ threadify profile sync threadify/profiles/<slug>.profile.ts          # uploads D
 threadify profile publish <slug> --version 1                       # promotes Live
 ```
 
-Never claim the profile was validated, synced, or published.
+Only claim definition compilation when preview_draft succeeds. Never claim the
+profile was backtested, synced, or published without corresponding evidence.

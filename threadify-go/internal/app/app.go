@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/viper"
-	"github.com/threadify/engine/internal/processdesign"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"go.uber.org/zap"
 
@@ -40,6 +39,7 @@ import (
 	"github.com/threadify/engine/internal/handlers"
 	"github.com/threadify/engine/internal/middleware"
 	"github.com/threadify/engine/internal/perf"
+	"github.com/threadify/engine/internal/processdesign"
 	natsrepo "github.com/threadify/engine/internal/repository/nats"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
@@ -121,7 +121,6 @@ type services struct {
 	job             *service.JobService
 	webhook         *service.WebhookService
 	fused           *service.FusedService
-	nango           *service.NangoService
 	fusedSubscriber *service.FusedWebhookSubscriberManager
 	invitation      *service.InvitationTokenService
 	rbacLoader      *rbac.Loader
@@ -129,13 +128,13 @@ type services struct {
 
 type appHandlers struct {
 	wsHandler            *handlers.WebSocketHandler
+	rpcHandler           *handlers.SDKRPCHandler
 	rulebookStoreHandler *handlers.RulebookStoreHandler
 	rulebookHandler      *handlers.RulebookHandler
 	profileCodeHandler   *handlers.ProfileCodeHandler
 	jobHandler           *handlers.JobHandler
 	webhookHandler       *handlers.WebhookHandler
 	fusedHandler         *handlers.FusedHandler
-	nangoHandler         *handlers.NangoHandler
 	notifRouter          *handlers.NotificationRouter
 	graphqlResolver      *graphql.Resolver
 }
@@ -252,9 +251,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 		inf: inf, browser: browser, mgmt: mgmt, roles: svcs.rbacLoader, agent: agent,
 		publicURL: cfg.Server.PublicURL, aiDefaults: aiDefaults,
 		fused: svcs.fused,
-		nango: svcs.nango,
 	})
-	hdlrs.nangoHandler = handlers.NewNangoHandler(svcs.nango, svcs.thread, browser)
 	if hdlrs.fusedHandler != nil {
 		// Give FusedHandler the browser service so OAuth redirect URIs & webhook URLs match request origin.
 		hdlrs.fusedHandler = handlers.NewFusedHandler(svcs.fused, svcs.thread, svcs.rbacLoader, browser, logger)
@@ -267,8 +264,9 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	if err != nil {
 		return nil, fmt.Errorf("initialize OAuth server: %w", err)
 	}
+	hdlrs.rpcHandler = handlers.NewSDKRPCHandler(hdlrs.wsHandler)
 	return &App{
-		Handler: appHandler,
+		Handler: hdlrs.rpcHandler.Wrap(appHandler),
 		infra:   inf,
 		svcs:    svcs,
 		hdlrs:   hdlrs,
@@ -297,16 +295,24 @@ func startPersistence(ctx context.Context, cfg *config.Config, inf *infra, metri
 	return nil
 }
 
-func (a *App) BeginShutdown() { a.infra.shuttingDown.Store(true) }
+func (a *App) BeginShutdown() {
+	a.infra.shuttingDown.Store(true)
+	if a.hdlrs != nil && a.hdlrs.rpcHandler != nil {
+		a.hdlrs.rpcHandler.BeginShutdown()
+	}
+}
 
 func (a *App) Close(ctx context.Context) error {
 	a.closeOnce.Do(func() {
-		a.infra.shuttingDown.Store(true)
+		a.BeginShutdown()
 		if a.agent != nil {
 			a.closeErr = errors.Join(a.closeErr, a.agent.close())
 		}
 		if a.hdlrs != nil && a.hdlrs.wsHandler != nil {
 			a.closeErr = errors.Join(a.closeErr, a.hdlrs.wsHandler.Shutdown(ctx))
+		}
+		if a.hdlrs != nil && a.hdlrs.rpcHandler != nil {
+			a.closeErr = errors.Join(a.closeErr, a.hdlrs.rpcHandler.Shutdown(ctx))
 		}
 		if a.hdlrs != nil && a.hdlrs.notifRouter != nil {
 			_ = a.hdlrs.notifRouter.Stop()
@@ -422,7 +428,6 @@ type repositories struct {
 	job               *postgres.JobRepository
 	webhook           *postgres.WebhookHandlerRepository
 	fused             *postgres.FusedRepository
-	nango             *postgres.NangoRepository
 
 	// live-state repositories (PostgreSQL-direct with local in-memory cache)
 	threadCache     liveThreadRepo
@@ -483,7 +488,6 @@ func initRepositories(
 	r.job = postgres.NewJobRepository(inf.db.Pool)
 	r.webhook = postgres.NewWebhookHandlerRepository(inf.db.Pool)
 	r.fused = postgres.NewFusedRepository(inf.db.Pool)
-	r.nango = postgres.NewNangoRepository(inf.db.Pool)
 
 	// --- live state (PostgreSQL + Engine-local ThreadMirror) ---
 	liveThread := postgres.NewLiveThreadRepository(inf.db.Pool, r.thread, inf.liveNotifier, inf.threadMirror, logger)
@@ -625,10 +629,6 @@ func initServices(
 	svcs.fused.SetOnConnectionSaved(svcs.fusedSubscriber.TriggerSync)
 	svcs.webhook.SetOnChanged(svcs.fusedSubscriber.TriggerSync)
 	svcs.job.SetFusedService(svcs.fused)
-	nangoCipher := service.NewFusedCipher(browserKey, []byte(strings.TrimSpace(cfg.Security.SigningMasterKey)), []byte(strings.TrimSpace(cfg.JWT.Secret)), []byte("nango"))
-	svcs.nango = service.NewNangoService(repos.nango, nangoCipher, svcs.webhook, cfg.Server.PublicURL)
-	svcs.webhook.RegisterEventProvider(svcs.nango)
-	svcs.job.SetNangoService(svcs.nango)
 	svcs.thread.SetJobTrigger(svcs.job.HandleTrigger)
 	svcs.thread.SetJobDispatcher(svcs.job)
 	svcs.job.SetOutcomeHandler(svcs.thread.PublishJobOutcome)
@@ -674,12 +674,15 @@ func initHandlers(
 	svcs.manager.Register(notifRouter)
 	h.notifRouter = notifRouter
 
+	svcs.job.SetNATSConn(natsClient.Conn())
+
 	h.wsHandler = handlers.NewWebSocketHandler(
 		svcs.thread, svcs.stepEvent, svcs.invitation,
 		svcs.thread.GetNotificationConsumer(), notifRouter,
 		svcs.plan,
 		&cfg.WebSocket, logger,
 	)
+	h.wsHandler.SetJobService(svcs.job)
 
 	h.graphqlResolver = graphql.NewResolver(
 		repos.threadCache, repos.stepStateCache, repos.validationCache, repos.access,
@@ -728,6 +731,11 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		managementPermission(svcs.rbacLoader, "agent.use"),
 		agentIdentity(svcs.rbacLoader),
 	)
+	r.POST("/v1/agent/draft-preview",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		agentDraftPreview(),
+	)
 
 	// WebSocket.
 	r.GET("/threads", hdlrs.wsHandler.HandleWebSocket)
@@ -765,9 +773,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	// Public v1.
 	v1Public := r.Group("/v1")
 	v1Public.GET("/pricing", pricingHandler(cfg))
-	if nh := hdlrs.nangoHandler; nh != nil {
-		v1Public.POST("/webhooks/nango/:teamSlug", nh.Webhook)
-	}
 	if fh := hdlrs.fusedHandler; fh != nil {
 		v1Public.GET("/connectors/fused/oauth/callback", fh.OAuthCallbackRedirect)
 		v1Public.POST("/webhooks/fused", fh.HandleWebhook)
@@ -788,8 +793,8 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		Writer:      &processdesign.EngineWriter{Pool: inf.db.Pool, Rulebooks: svcs.rulebookAPI, Jobs: svcs.job, Profiles: svcs.profileCode, Webhooks: svcs.webhook},
 		Permissions: svcs.rbacLoader,
 	}
-	processRoutes := v1.Group("/process-designs", middleware.RulebookRBACMiddleware(svcs.rbacLoader, "agent.use"))
-	processHandler.Register(processRoutes, middleware.CreditUsageMiddleware(svcs.plan, logger))
+	processHandler.Register(v1.Group("/process-designs", middleware.RulebookRBACMiddleware(svcs.rbacLoader, "agent.use")),
+		middleware.CreditUsageMiddleware(svcs.plan, logger))
 	mountRulebookRoutes(v1, hdlrs, svcs.rbacLoader, svcs.plan, logger)
 	mountManagementRoutes(v1, mgmt, inf, svcs.rbacLoader)
 	mountTeamRoutes(v1, inf, svcs, repos.metrics, svcs.rbacLoader)
@@ -814,8 +819,8 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	}
 	if wbh := hdlrs.webhookHandler; wbh != nil {
 		whGroup := v1.Group("/webhooks")
-		whReadGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.read", "nango_connector.read", "rulebook.read.*")
-		whWriteGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "nango_connector.update", "rulebook.update.*")
+		whReadGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.read", "rulebook.read.*")
+		whWriteGuard := anyPermissionRBACMiddleware(svcs.rbacLoader, "fused_connector.update", "rulebook.update.*")
 		whGroup.GET("", whReadGuard, wbh.ListWebhooks)
 		whGroup.GET("/types", whReadGuard, wbh.GetWebhookTypes)
 		whGroup.POST("/sync", middleware.CreditUsageMiddleware(svcs.plan, logger), whWriteGuard, wbh.SyncWebhook)
@@ -824,14 +829,6 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		whGroup.GET("/:name/versions", whReadGuard, wbh.ListVersions)
 		whGroup.POST("/:name/versions/:version/status", whWriteGuard, wbh.TransitionStatus)
 		whGroup.PATCH("/:name", whWriteGuard, wbh.SetEnabled)
-	}
-	if nh := hdlrs.nangoHandler; nh != nil {
-		nc := v1.Group("/connectors/nango")
-		read := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "nango_connector.read")
-		write := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "nango_connector.update")
-		nc.POST("", write, nh.Save)
-		nc.DELETE("", write, nh.Disconnect)
-		nc.POST("/test", read, nh.Test)
 	}
 	if fh := hdlrs.fusedHandler; fh != nil {
 		fusedReadGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "fused_connector.read")
@@ -886,25 +883,22 @@ func anyPermissionRBACMiddleware(rbacLoader *rbac.Loader, permissions ...string)
 func mountRulebookRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RBACLoader, plan domain.PlanService, logger *zap.Logger) {
 	ch := hdlrs.rulebookStoreHandler
 
-	rb := rg.Group("/rulebooks")
+	rulebooks := rg.Group("/rulebooks")
 	writeGuard := middleware.RulebookRBACMiddleware(rbac, "rulebook.update.*")
 	deleteGuard := middleware.RulebookRBACMiddleware(rbac, "rulebook.delete.*")
 	creditGuard := middleware.CreditUsageMiddleware(plan, logger)
 
 	// Reads are GraphQL (rulebooks, rulebook, rulebookVersions, ...), shared by
 	// the CLI, the dashboard and the agent. Writes stay here.
-	//
-	// The by-ID routes share the /rulebooks/:name wildcard with the code
-	// rulebook routes below (gin allows one wildcard name per segment), so the
-	// segment is exposed to the handlers as "id": it holds the rulebook ID.
-	rb.DELETE("/:name", rulebookIDParam, deleteGuard, ch.DeleteRulebook)
-	rb.DELETE("/:name/versions/:version", rulebookIDParam, deleteGuard, ch.DeleteRulebookVersion)
-	rb.POST("", creditGuard, middleware.RulebookRBACMiddleware(rbac, "rulebook.create"), ch.CreateRulebook)
-	rb.PUT("/:name", rulebookIDParam, creditGuard, writeGuard, ch.UpdateRulebook)
+	rulebooks.DELETE("/:name", rulebookIDParam, deleteGuard, ch.DeleteRulebook)
+	rulebooks.DELETE("/:name/versions/:version", rulebookIDParam, deleteGuard, ch.DeleteRulebookVersion)
+	rulebooks.POST("", creditGuard, middleware.RulebookRBACMiddleware(rbac, "rulebook.create"), ch.CreateRulebook)
+	rulebooks.PUT("/:name", rulebookIDParam, creditGuard, writeGuard, ch.UpdateRulebook)
 
 	// Code rulebook writes, shared by the `threadify rule` CLI and the Rulebook
 	// page. Reads, backtests and the rules SDK types are GraphQL queries.
 	if rh := hdlrs.rulebookHandler; rh != nil {
+		rb := rg.Group("/rulebooks")
 		rb.POST("/sync", creditGuard, writeGuard, rh.SyncRulebook)
 		rb.POST("/:name/versions/:version/status", writeGuard, rh.TransitionStatus)
 		rb.PUT("/:name/sharing", writeGuard, rh.UpdateSharing)
@@ -913,8 +907,7 @@ func mountRulebookRoutes(rg *gin.RouterGroup, hdlrs *appHandlers, rbac domain.RB
 	}
 }
 
-// rulebookIDParam exposes the /rulebooks/:name segment as the "id" param that
-// the RBAC guard and the rulebook-by-ID handlers read. It runs first in the chain.
+// rulebookIDParam shares the /rulebooks/:name segment with the by-ID handlers.
 func rulebookIDParam(c *gin.Context) {
 	c.Params = append(c.Params, gin.Param{Key: "id", Value: c.Param("name")})
 	c.Next()

@@ -58,8 +58,45 @@ func effectiveLimits(l Limits) Limits {
 	return l
 }
 
+// DefaultMaxPayloadBytes caps job inputs, step results, and run results (256 KB).
+const DefaultMaxPayloadBytes = 256 * 1024
+
 // ErrInvalidJob wraps every problem found while compiling or validating job code.
 var ErrInvalidJob = errors.New("invalid job")
+
+// NonRetryableError marks a job failure that must not be retried.
+type NonRetryableError struct {
+	Message string
+}
+
+func (e *NonRetryableError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+// IsNonRetryable reports whether err signals an immediate non-retryable failure.
+func IsNonRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var target *NonRetryableError
+	return errors.As(err, &target)
+}
+
+// CheckPayloadSize verifies that a JSON payload stays within maxBytes.
+func CheckPayloadSize(label string, raw []byte, maxBytes int) error {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxPayloadBytes
+	}
+	if len(raw) > maxBytes {
+		return &NonRetryableError{
+			Message: fmt.Sprintf("%s exceeds the %d-byte limit (%d bytes); store the large payload externally and pass a reference instead", label, maxBytes, len(raw)),
+		}
+	}
+	return nil
+}
 
 // JobTriggerContext describes the rule evaluation that triggered a job run.
 type JobTriggerContext struct {
@@ -115,18 +152,21 @@ type StepRecord struct {
 
 // RunInput is the input to Job.Run.
 type RunInput struct {
-	RunID      string                       `json:"runId"`
-	Input      map[string]any               `json:"input"`
-	Trigger    JobTriggerContext            `json:"trigger"`
-	Thread     ThreadSnapshot               `json:"thread"`
-	HTTPConfig HTTPConfig                   `json:"-"`
-	DryRun     bool                         `json:"-"`
-	LiveHTTP   bool                         `json:"-"`
-	MockHTTP   map[string]MockHTTPResponse  `json:"-"`
-	LiveNango  bool                         `json:"-"`
-	MockNango  map[string]MockNangoResponse `json:"-"`
-	LiveFused  bool                         `json:"-"`
-	MockFused  map[string]MockFusedResponse `json:"-"`
+	RunID           string                       `json:"runId"`
+	Attempt         int                          `json:"attempt,omitempty"`
+	Version         string                       `json:"version,omitempty"`
+	Input           map[string]any               `json:"input"`
+	Trigger         JobTriggerContext            `json:"trigger"`
+	Thread          ThreadSnapshot               `json:"thread"`
+	MaxPayloadBytes int                          `json:"-"`
+	HTTPConfig      HTTPConfig                   `json:"-"`
+	DryRun          bool                         `json:"-"`
+	LiveHTTP        bool                         `json:"-"`
+	MockHTTP        map[string]MockHTTPResponse  `json:"-"`
+	LiveNango       bool                         `json:"-"`
+	MockNango       map[string]MockNangoResponse `json:"-"`
+	LiveFused       bool                         `json:"-"`
+	MockFused       map[string]MockFusedResponse `json:"-"`
 }
 
 // RunDeps supplies host callbacks for secrets, Fused target resolution, ledger checkpoints, and step persistence.
@@ -145,6 +185,7 @@ type RunResult struct {
 	HTTPCalls     []HTTPCallRecord  `json:"httpCalls"`
 	FusedCalls    []FusedCallRecord `json:"fusedCalls"`
 	ExtractedRefs map[string]string `json:"extractedRefs,omitempty"`
+	Output        json.RawMessage   `json:"output,omitempty"`
 	DurationMs    int64             `json:"durationMs"`
 }
 
@@ -152,6 +193,9 @@ type RunResult struct {
 type Job struct {
 	Name             string
 	Description      string
+	Timeout          time.Duration
+	RetryAttempts    int
+	RetryBackoff     time.Duration
 	DeclaredSteps    []string
 	DeclaredFusedOps []string
 	bytecode         []byte
@@ -221,8 +265,11 @@ func Compile(code string, limits Limits) (*Job, error) {
 	}
 
 	var described struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+		Name           string `json:"name"`
+		Description    string `json:"description"`
+		TimeoutMs      int64  `json:"timeoutMs"`
+		RetryAttempts  int    `json:"retryAttempts"`
+		RetryBackoffMs int64  `json:"retryBackoffMs"`
 	}
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJob, err)
@@ -234,6 +281,9 @@ func Compile(code string, limits Limits) (*Job, error) {
 	return &Job{
 		Name:             strings.TrimSpace(described.Name),
 		Description:      described.Description,
+		Timeout:          time.Duration(described.TimeoutMs) * time.Millisecond,
+		RetryAttempts:    described.RetryAttempts,
+		RetryBackoff:     time.Duration(described.RetryBackoffMs) * time.Millisecond,
 		DeclaredSteps:    ExtractDeclaredSteps(code),
 		DeclaredFusedOps: ExtractDeclaredFusedOps(code),
 		bytecode:         bytecode,
@@ -249,6 +299,20 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 	}
 	if in.Input == nil {
 		in.Input = map[string]any{}
+	}
+	if rawInput, err := json.Marshal(in.Input); err == nil {
+		if sizeErr := CheckPayloadSize("job input", rawInput, in.MaxPayloadBytes); sizeErr != nil {
+			return &RunResult{
+				Steps:         []StepRecord{},
+				HTTPCalls:     []HTTPCallRecord{},
+				FusedCalls:    []FusedCallRecord{},
+				NangoCalls:    []NangoCallRecord{},
+				ExtractedRefs: map[string]string{},
+			}, sizeErr
+		}
+	}
+	if in.Attempt <= 0 {
+		in.Attempt = 1
 	}
 	if in.Thread.Refs == nil {
 		in.Thread.Refs = map[string]string{}
@@ -316,8 +380,11 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 			return result, w.formatRunErr(err)
 		}
 		var st struct {
-			Done  bool   `json:"done"`
-			Error string `json:"error"`
+			Done      bool            `json:"done"`
+			Error     string          `json:"error"`
+			Retryable *bool           `json:"retryable"`
+			HasOutput bool            `json:"hasOutput"`
+			Output    json.RawMessage `json:"output"`
 		}
 		if err := json.Unmarshal([]byte(fmt.Sprint(rawStatus)), &st); err != nil {
 			result.DurationMs = time.Since(started).Milliseconds()
@@ -326,7 +393,16 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 		if st.Done {
 			result.DurationMs = time.Since(started).Milliseconds()
 			if st.Error != "" {
+				if st.Retryable != nil && !*st.Retryable {
+					return result, &NonRetryableError{Message: fmt.Sprintf("job %q failed: %s", w.Name, st.Error)}
+				}
 				return result, fmt.Errorf("job %q failed: %s", w.Name, st.Error)
+			}
+			if st.HasOutput {
+				if sizeErr := CheckPayloadSize("job result", st.Output, in.MaxPayloadBytes); sizeErr != nil {
+					return result, sizeErr
+				}
+				result.Output = st.Output
 			}
 			return result, nil
 		}
@@ -484,6 +560,10 @@ func (w *Job) registerHostFuncs(ctx context.Context, vm *quickjs.VM, in RunInput
 			HasCustomContext bool              `json:"hasCustomContext"`
 		}
 		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &payload); err != nil {
+			b, _ := json.Marshal(map[string]any{"error": err.Error()})
+			return string(b), nil
+		}
+		if err := CheckPayloadSize(fmt.Sprintf("step %q result", payload.Name), payload.Result, in.MaxPayloadBytes); err != nil {
 			b, _ := json.Marshal(map[string]any{"error": err.Error()})
 			return string(b), nil
 		}

@@ -145,15 +145,21 @@ type FlowGraphWarning struct {
 }
 
 type JobDef struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Description   *string  `json:"description,omitempty"`
-	LatestVersion int      `json:"latestVersion"`
-	LiveVersion   *int     `json:"liveVersion,omitempty"`
-	Team          *TeamRef `json:"team,omitempty"`
-	CreatedBy     string   `json:"createdBy"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	Kind          string       `json:"kind"`
+	Description   *string      `json:"description,omitempty"`
+	LatestVersion int          `json:"latestVersion"`
+	LiveVersion   *int         `json:"liveVersion,omitempty"`
+	Team          *TeamRef     `json:"team,omitempty"`
+	Services      []string     `json:"services"`
+	OnlineWorkers int          `json:"onlineWorkers"`
+	WorkerVersion *string      `json:"workerVersion,omitempty"`
+	LastSeenAt    *string      `json:"lastSeenAt,omitempty"`
+	InputSchema   scalars.JSON `json:"inputSchema,omitempty"`
+	CreatedBy     string       `json:"createdBy"`
+	CreatedAt     string       `json:"createdAt"`
+	UpdatedAt     string       `json:"updatedAt"`
 }
 
 type JobDefVersion struct {
@@ -190,6 +196,7 @@ type JobList struct {
 
 type JobRunInfo struct {
 	ID              string            `json:"id"`
+	Kind            string            `json:"kind"`
 	JobID           string            `json:"jobId"`
 	JobName         string            `json:"jobName"`
 	JobVersion      int               `json:"jobVersion"`
@@ -201,7 +208,14 @@ type JobRunInfo struct {
 	CausationDepth  int               `json:"causationDepth"`
 	Status          string            `json:"status"`
 	AttemptCount    int               `json:"attemptCount"`
+	MaxAttempts     int               `json:"maxAttempts"`
 	Error           *string           `json:"error,omitempty"`
+	Output          scalars.JSON      `json:"output,omitempty"`
+	DeadlineAt      *string           `json:"deadlineAt,omitempty"`
+	WorkerService   *string           `json:"workerService,omitempty"`
+	WorkerVersion   *string           `json:"workerVersion,omitempty"`
+	VersionMismatch bool              `json:"versionMismatch"`
+	AttemptHistory  scalars.JSON      `json:"attemptHistory,omitempty"`
 	StartedAt       *string           `json:"startedAt,omitempty"`
 	CompletedAt     *string           `json:"completedAt,omitempty"`
 	CreatedAt       string            `json:"createdAt"`

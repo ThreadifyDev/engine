@@ -1,5 +1,19 @@
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorView } from '@codemirror/view';
+import { javascript } from '@codemirror/lang-javascript';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
+import { useMemo } from 'react';
+
+const codeColors = HighlightStyle.define([
+  { tag: tags.keyword, color: '#7c3aed' },
+  { tag: tags.string, color: '#167044' },
+  { tag: [tags.number, tags.bool, tags.null], color: '#b45309' },
+  { tag: tags.comment, color: '#64748b', fontStyle: 'italic' },
+  { tag: tags.function(tags.variableName), color: '#0369a1' },
+  { tag: tags.typeName, color: '#9d174d' },
+  { tag: tags.propertyName, color: '#334155' },
+]);
 
 interface RulebookEditorProps {
   value: string;
@@ -7,8 +21,9 @@ interface RulebookEditorProps {
   placeholder?: string;
   height?: string;
   readOnly?: boolean;
-  appearance?: 'default' | 'soft';
+  appearance?: 'default' | 'soft' | 'chat';
   ariaLabel?: string;
+  wrapLines?: boolean;
 }
 
 export default function RulebookEditor({
@@ -19,25 +34,31 @@ export default function RulebookEditor({
   readOnly = false,
   appearance = 'default',
   ariaLabel = 'Rulebook source',
+  wrapLines = true,
 }: RulebookEditorProps) {
+  const extensions = useMemo(() => [
+    javascript({ typescript: true }),
+    syntaxHighlighting(codeColors),
+    ...(wrapLines ? [EditorView.lineWrapping] : []),
+    EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'false' }),
+    ...(appearance !== 'default' ? [EditorView.theme({
+      '&': { backgroundColor: '#fff', color: '#1e293b' },
+      '&.cm-focused': { outline: 'none' },
+      '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', lineHeight: '1.7', overflow: 'auto' },
+      '.cm-content': { padding: appearance === 'chat' ? '10px 0' : '20px 0' },
+      '.cm-line': { padding: appearance === 'chat' ? '0 10px' : '0 16px' },
+      '.cm-gutters': { backgroundColor: '#f8fafc', color: '#94a3b8', border: 'none', padding: '0 4px' },
+      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#f1f5f9' },
+      '.cm-cursor': { borderLeftColor: '#334155' },
+    })] : []),
+  ], [appearance, ariaLabel, wrapLines]);
   return (
-    <div className={appearance === 'soft' ? 'overflow-hidden' : 'border-2 border-black'}>
+    <div className={appearance === 'default' ? 'border-2 border-black' : 'min-w-0 overflow-hidden'}>
       <CodeMirror
         value={value}
         height={height}
-        extensions={[
-          EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
-          ...(appearance === 'soft' ? [EditorView.theme({
-            '&': { backgroundColor: '#fff' },
-            '&.cm-focused': { outline: 'none' },
-            '.cm-scroller': { fontFamily: '"Space Mono", ui-monospace, SFMono-Regular, Menlo, monospace', lineHeight: '1.8' },
-            '.cm-content': { padding: '20px 0' },
-            '.cm-line': { padding: '0 16px' },
-            '.cm-gutters': { backgroundColor: '#FFFBF3', color: '#827E96', border: 'none', padding: '0 4px 0 8px' },
-            '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: '#FFF6E5' },
-          })] : []),
-        ]}
+        extensions={extensions}
+        indentWithTab
         onChange={onChange}
         placeholder={placeholder}
         readOnly={readOnly}
@@ -66,7 +87,7 @@ export default function RulebookEditor({
         }}
         theme="light"
         style={{
-          fontSize: '14px',
+          fontSize: appearance === 'chat' ? '12px' : '14px',
           fontFamily: '"Space Mono", Monaco, Menlo, "Ubuntu Mono", Consolas, monospace',
         }}
       />

@@ -1,3 +1,4 @@
+import RuleList from './RuleList';
 import { Link, useSearchParams } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { ArrowDownToLine, CalendarDays, Code2 } from 'lucide-react';
@@ -6,8 +7,8 @@ import { graphqlClient } from '~/lib/graphql';
 import RulebookLifecycle from '~/components/rulebooks/RulebookLifecycle';
 import RulebookResults from '~/components/rulebooks/RulebookResults';
 import {
-  codeRules, defaultVersion, displayDate, displayStatus, rulebookLink, ruleTiming,
-  type CodeRule, type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
+  codeRules, defaultVersion, displayDate, displayStatus, rulebookLink,
+  type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
 } from '~/components/rulebooks/rulebook';
 import { actorIds, actorName, importedVersion, versionTab, type VersionTab } from '~/components/rulebooks/results';
 
@@ -19,31 +20,6 @@ export type LifecycleProps = {
   canManage?: boolean;
   onOpenDeprecate?: () => void;
 };
-
-const severityClass: Record<string, string> = {
-  critical: 'bg-red-200 text-ink ring-ink ring-2 ring-inset',
-  major: 'bg-amber-200 text-ink ring-ink ring-2 ring-inset',
-  minor: 'bg-sky-200 text-ink ring-ink ring-2 ring-inset',
-  warning: 'bg-yellow-200 text-ink ring-ink ring-2 ring-inset',
-  info: 'bg-stone-100 text-stone-600 ring-stone-200',
-};
-
-function RuleList({ rules, muted = false }: { rules: CodeRule[]; muted?: boolean }) {
-  return (
-    <ul className="divide-y divide-stone-100">
-      {rules.map(rule => (
-        <li key={rule.name} className="px-5 py-4 sm:px-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`break-all text-sm font-semibold ${muted ? 'text-stone-700' : 'text-stone-900'}`}>{rule.name}</span>
-            <span className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${severityClass[rule.severity] ?? severityClass.info}`}>{rule.severity}</span>
-          </div>
-          {rule.description && <p className="mt-1 text-sm text-stone-600">{rule.description}</p>}
-          <p className="mt-1.5 text-xs text-stone-500">{ruleTiming(rule)}</p>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** One imported rulebook's rules at the version this one runs, read-only. */
 function ImportedRulebook({ item, info, loading, failed }: { item: RulebookImport; info?: RulebookVersionsInfo; loading: boolean; failed?: string }) {

@@ -196,17 +196,20 @@ type Input struct {
 	Job *JobOutcome `json:"job,omitempty"`
 }
 
-// JobOutcome is a finished hosted job run, exposed to rules as ctx.job.
+// JobOutcome is a finished job run, exposed to rules as ctx.job.
 type JobOutcome struct {
-	Name     string         `json:"name"`
-	RunID    string         `json:"runId"`
-	Version  int            `json:"version"`
-	Status   string         `json:"status"` // "completed" | "failed"
-	Error    string         `json:"error,omitempty"`
-	Attempts int            `json:"attempts"`
-	Rule     string         `json:"rule,omitempty"`     // rule that triggered the run
-	Rulebook string         `json:"rulebook,omitempty"` // rulebook that triggered the run
-	Input    map[string]any `json:"input"`
+	Name          string         `json:"name"`
+	RunID         string         `json:"runId"`
+	Kind          string         `json:"kind,omitempty"`
+	Version       int            `json:"version"`
+	WorkerVersion string         `json:"workerVersion,omitempty"`
+	Status        string         `json:"status"` // "completed" | "failed"
+	Error         string         `json:"error,omitempty"`
+	Output        any            `json:"output,omitempty"`
+	Attempts      int            `json:"attempts"`
+	Rule          string         `json:"rule,omitempty"`     // rule that triggered the run
+	Rulebook      string         `json:"rulebook,omitempty"` // rulebook that triggered the run
+	Input         map[string]any `json:"input"`
 }
 
 // CloseThreadAction requests closing the thread when a rule check finishes.

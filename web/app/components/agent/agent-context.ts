@@ -17,6 +17,11 @@ type AgentState = {
   setContextDetail: (path: string, detail?: string) => void;
   includeContext: boolean;
   setIncludeContext: (include: boolean) => void;
+  detailed: boolean;
+  setDetailed: (detailed: boolean) => void;
+  waitingForAnswer: boolean;
+  answerQuestion: (id: string, answer: string) => void;
+  editChatDraft: (id: string, source: string) => void;
   messages: AgentMessage[];
   composer: string;
   setComposer: (value: string) => void;

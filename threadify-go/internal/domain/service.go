@@ -115,6 +115,7 @@ type NotificationRouter interface {
 	HandleConnect(sessionID, ownerID string, maxInFlight int, conn WSConnection, connMutex WSMutex) error
 	HandleDisconnect(sessionID string) error
 	HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error
+	HandleUnsubscribe(sessionID, stepName, rulebook string) error
 	HandleAck(ackToken string) error
 }
 

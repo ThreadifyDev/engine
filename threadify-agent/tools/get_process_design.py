@@ -8,7 +8,7 @@ async def get_process_design(design_id: str, artifact_id: str = "") -> dict[str,
     """Read a saved process understanding, artifacts, approval and task progress.
 
     Args:
-        design_id: Exact saved process UUID from the process designer route or user.
+        design_id: Exact saved process UUID from list_process_designs, creation, or current page context.
         artifact_id: Optional exact artifact ID to read that file's source; otherwise returns metadata only.
     """
     try:

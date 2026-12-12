@@ -22,7 +22,9 @@ test('each page-enabled turn carries the current route, not an earlier page', ()
   assert.match(input, /"path":"\/u\/settings\?tab=engine"/);
   assert.match(input, /"renderedPageContentAvailable":false/);
   assert.doesNotMatch(input, /\/u\/threads/);
-  assert.equal(agentInput('can you read this page', undefined), 'can you read this page');
+  assert.match(agentInput('can you read this page', undefined), /Response style for this turn: concise/);
+  assert.match(agentInput('explain it', undefined, true), /Response style for this turn: detailed/);
+  assert.match(agentInput('can you read this page', undefined), /User request:\ncan you read this page$/);
   const settingsContext = pageContextForAgent(context, true, { source: 'Feature: old draft', revision: 4, open: true });
   assert.equal(settingsContext.pageContentAvailable, false);
   assert.equal(settingsContext.rulebookDraft, undefined);
@@ -194,4 +196,36 @@ test('unavailable connection errors use Threadify terminology', async () => {
   globalThis.fetch = async () => new Response('', { status: 503 });
   try { await assert.rejects(harnest.createSession('Test connection'), { message: 'The agent is unavailable. Check the Engine’s agent connection.' }); }
   finally { Object.assign(globalThis, saved); }
+});
+
+test('question answers show continuation progress while JSON waits and resume the exact invocation', async () => {
+  const saved = { fetch: globalThis.fetch, document: globalThis.document };
+  globalThis.document = { cookie: 'threadify_csrf_dev=synthetic-csrf' };
+  const first = call('ask_question', { question: 'Choose a route?', options: ['Jira'] }, 'question-1');
+  const second = call('ask_question', { question: 'Choose a fallback?', options: ['GCP'] }, 'question-2');
+  const calls = [], events = [], answered = [];
+  let finishContinuation;
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (calls.length === 1) return new Response(`data: ${JSON.stringify({ type: 'response.completed', status: 'requires_action', requiredAction: { type: 'client_tool', ...first } })}\n\n`);
+    if (calls.length === 2) return new Promise(resolve => { finishContinuation = () => resolve(Response.json({ status: 'requires_action', requiredAction: { type: 'client_tool', ...second } })); });
+    return Response.json({ status: 'completed', outputText: 'Both answers received.' });
+  };
+  try {
+    const work = harnest.streamResponse('Ask me', 'same-session', event => events.push(event), undefined, async tool => {
+      answered.push(tool.id); return { ok: true, answer: tool.id === first.id ? 'Jira' : 'GCP' };
+    });
+    // Await the request boundary, not completion of the deliberately blocked server.
+    for (let i = 0; !finishContinuation && i < 30; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(finishContinuation);
+    assert.equal(events.at(-1).type, 'response.continuing');
+    assert.equal(events.at(-1).name, 'ask_question');
+    assert.deepEqual(answered, ['question-1']);
+    finishContinuation();
+    await work;
+    assert.deepEqual(answered, ['question-1', 'question-2']);
+    assert.deepEqual(calls.map(c => c.url), ['/api/harnest/responses', '/api/harnest/client-tools/question-1', '/api/harnest/client-tools/question-2']);
+    assert.deepEqual(JSON.parse(calls[1].options.body), { output: { ok: true, answer: 'Jira' } });
+    assert.equal(events.at(-1).status, 'completed');
+  } finally { Object.assign(globalThis, saved); }
 });

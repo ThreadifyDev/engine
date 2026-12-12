@@ -110,10 +110,38 @@ Return exactly:
  "name": string, "area": string, "purpose": string,
  "requirementIds": [string], "dependsOn": [string]}],
  "questions": [string], "gaps": [string]}.
-Use Markdown in process to explain triggers, people, services, decisions,
-handoffs, deadlines, and failure/completion paths. Contracts must specify exact
-step names and payloads, entity ref keys, and job inputs/outputs so independent
-code specialists agree. Resource names start with a letter and contain only
+Summary is the Overview tab: write 3–4 short Markdown bullets, at most 600
+characters total. Use brief bold labels and plain business language to cover the
+goal, main flow, key exception (if any), and outcome. State unresolved outcomes
+as unresolved; never invent them to complete a bullet. Do not include analysis
+history, source inventories, specialist reports, resource catalogs, or lists of
+open questions in summary. Keep detailed behavior in process, exact agreements
+in contracts, evidence in requirements, resource plans in artifacts, and open
+decisions or missing capabilities in questions/gaps. When revising, rewrite an
+overlong summary to this format and preserve its substantive details in those
+fields. Never merely truncate the existing summary or discard a requirement.
+Process is the Process flow tab, not an analysis report. Use short Markdown
+headings: Steps, Decision points, and Outcomes. Steps are a numbered list with
+one brief action per item, naming its owner and trigger where known. Put branches
+in a compact table: At | If | Then. Make skip paths, stopping conditions, human
+handoffs, and any deadlines explicit. Mark provisional branches Pending; never
+present an unanswered decision as agreed. Put open questions and integration
+gaps in their dedicated fields, with only a brief pointer from process. State
+each rule once; omit analyst scope, report history, evidence inventories, and
+repeated narrative. Aim for about 200 words for a simple process; add steps only
+when needed to preserve real business behavior.
+Contracts is a compact reference, not prose. Group it under short Markdown
+headings for shared identity/data, job inputs/outputs, and events/state changes.
+Prefer two-column Field | Contract or Job | Checkpoint tables and short bullets;
+keep each cell brief. Define common payloads once, then list only each job's
+differences. Preserve exact step/event names, field names, types, enum values,
+optional markers, entity ref keys, correlation, and terminal writes so independent
+code specialists agree. Do not rename or merge superficially similar fields.
+Reference Process flow for routing rather than repeating its narrative. Mark
+proposed schemas and unconfirmed agreements explicitly. Keep undecided APIs,
+retries, timeouts, and human handoff mechanisms in gaps/questions; never invent
+them. Do not truncate schemas or discard exceptions to meet a length target.
+Resource names start with a letter and contain only
 letters, digits, underscores or hyphens (<=128 chars); IDs use those characters
 (<=100 chars). Requirement IDs are unique and artifact references must resolve.
 Split policies by cohesive business responsibility and ownership. Rulebooks judge
@@ -123,6 +151,13 @@ threads. Imports and explicit dependencies must form a DAG. Do not create one
 giant rulebook/job or mechanically create one artifact per sentence. Clearly
 identify initiating events and correlation; entity refs do not start a thread.
 Keep manual approvals explicit: a human decision needs a real recording mechanism.
+Questions and gaps appear as individual answer cards. Keep each to one short
+question or gap (aim for 160 characters), in plain language. Omit analysis history,
+parenthetical essays, and questions already answered by the user or source. Split
+independent decisions. Requirements recorded as "Question: ...\nAnswer: ..." or
+"Gap: ...\nResolution: ..." are confirmed user decisions: preserve their IDs/text
+when revising and apply them over conflicting provisional descriptions. Do not
+ask them again. Keep supporting evidence in requirements, not in question text.
 Ask focused questions for material missing business decisions. Unverified service
 capabilities are gaps, not made-up provider APIs. Stay within 64 artifacts and
 1000 requirements; explain if the scope must be split into separate processes.
@@ -136,6 +171,8 @@ understanding, preserve existing IDs and covers is not needed.
 
 AUTHOR = COMMON + """
 Implement exactly the assigned approved artifact plan in TypeScript, using the
+confirmed question answers and gap resolutions in its requirements over any
+conflicting earlier provisional text in the process or contracts. Use the
 supplied Engine SDK declaration. Return {"source": string, "summary": string, "notes": string}.
 Summary is a public implementation summary, at most 600 characters: explain what
 this draft actually implements in 1–3 short sentences using business language.
@@ -245,7 +282,7 @@ def validate_finding(value: dict, sources: set[str], evidence_ids: set[str] | No
 
 def final_understanding(value: dict, sources: set[str], catalog: dict[str, dict]) -> dict:
     """Keep leaf policies losslessly; summaries only organize their assignments."""
-    result = validate_understanding(value, sources)
+    result = generated_understanding(value, sources)
     coverage = {}
     for requirement in value["requirements"]:
         covered = strings(requirement.get("covers"), "covered original requirements", 1000)
@@ -268,6 +305,14 @@ def final_understanding(value: dict, sources: set[str], catalog: dict[str, dict]
     for artifact in result["artifacts"]:
         artifact["requirementIds"] = list(dict.fromkeys(aliases[id] for merged in artifact["requirementIds"] for id in coverage[merged]))
     return validate_understanding(result, sources)
+
+
+def generated_understanding(value: dict, sources: set[str] | None = None) -> dict:
+    """Bound new summaries without invalidating saved or user-edited understandings."""
+    result = validate_understanding(value, sources)
+    if len(result["summary"]) > 600:
+        raise ProcessError("Overview summary must fit 600 characters. Rewrite it as 3–4 short Markdown bullets; move details into process, contracts, requirements, artifacts, questions, or gaps without losing them.")
+    return result
 
 
 def validate_understanding(value: dict, sources: set[str] | None = None) -> dict:

@@ -26,6 +26,20 @@ def understanding():
     }
 
 
+def test_generated_overview_is_bounded_without_rejecting_legacy_or_losing_details():
+    value = understanding()
+    value["summary"] = "A long saved overview. " * 40
+    before = copy.deepcopy(value)
+    assert design.validate_understanding(value) == before
+    with pytest.raises(ProcessError, match="Overview summary must fit 600 characters"):
+        design.generated_understanding(value)
+    assert value == before
+
+    value["summary"] = "- **Goal:** Activate verified suppliers.\n- **Flow:** Operations checks registration.\n- **Exception:** Failed checks need review."
+    assert design.generated_understanding(value) == value
+    assert {k: v for k, v in value.items() if k != "summary"} == {k: v for k, v in before.items() if k != "summary"}
+
+
 class MemoryClient:
     """Engine double with atomic claims, revisions, immutable results, and durable commits."""
     def __init__(self):
@@ -1074,3 +1088,84 @@ def test_author_summary_is_required_and_bounded_separately_from_details():
         with pytest.raises(ProcessError, match="implementation summary"):
             design.artifact_output({**value, "summary": summary})
     assert len(design.artifact_output({**value, "summary": "界" * 600})["summary"]) == 600
+
+
+@pytest.mark.parametrize('status', [401, 403, 404, 405, 422])
+def test_create_plain_text_rejection_is_not_an_ambiguous_save(tools, monkeypatch, status):
+    requests = []
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(status, text='plain text rejection')
+    _mock_process_transport(monkeypatch, handler)
+    result = asyncio.run(tools['create_process_design']('Support lookup', 'Check Jira first.'))
+    assert result['save_state'] == 'not_saved'
+    assert result['http_status'] == status
+    assert 'unreadable' not in result['message']
+    assert 'may already be saved' not in result['next']
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'invalid_json', 'invalid_receipt', 'server_error'])
+def test_create_recovers_exact_saved_draft_without_duplicate_post(tools, monkeypatch, failure):
+    process_id = str(uuid4())
+    saved = {'id': process_id, 'title': 'Support lookup', 'description': 'Check Jira first.', 'revision': 1}
+    requests = []
+    def handler(request):
+        requests.append(request)
+        if request.method == 'POST':
+            if failure == 'timeout':
+                raise httpx.ReadTimeout('private network detail', request=request)
+            if failure == 'invalid_json':
+                return httpx.Response(201, text='interrupted receipt')
+            if failure == 'invalid_receipt':
+                return httpx.Response(201, json={})
+            return httpx.Response(502, text='upstream failed after commit')
+        if request.url.path == '/v1/process-designs':
+            return httpx.Response(200, json={'items': [{'id': process_id, 'title': saved['title']}]})
+        return httpx.Response(200, json=saved)
+    _mock_process_transport(monkeypatch, handler)
+    result = asyncio.run(tools['create_process_design'](saved['title'], saved['description']))
+    assert result['status'] == 'recovered'
+    assert result['design_id'] == process_id
+    assert [r.method for r in requests] == ['POST', 'GET', 'GET']
+    assert all(r.headers['authorization'] == 'Bearer process-caller' for r in requests)
+    assert 'private network' not in json.dumps(result)
+    assert 'description' not in result
+
+
+@pytest.mark.parametrize('scenario', ['different_description', 'multiple_matches', 'list_unavailable', 'no_match'])
+def test_create_does_not_guess_or_retry_when_recovery_is_inconclusive(tools, monkeypatch, scenario):
+    requests = []
+    saved = {'id': str(uuid4()), 'title': 'Support lookup', 'description': 'Check Jira first.', 'revision': 1}
+    def handler(request):
+        requests.append(request)
+        if request.method == 'POST':
+            raise httpx.ReadTimeout('lost receipt', request=request)
+        if request.url.path == '/v1/process-designs':
+            if scenario == 'list_unavailable':
+                return httpx.Response(503, text='not ready')
+            items = [saved, {**saved, 'id': str(uuid4())}] if scenario == 'multiple_matches' else [saved]
+            return httpx.Response(200, json={'items': [] if scenario == 'no_match' else items})
+        return httpx.Response(200, json={**saved, 'description': 'Different explanation' if scenario == 'different_description' else saved['description']})
+    _mock_process_transport(monkeypatch, handler)
+    result = asyncio.run(tools['create_process_design'](saved['title'], saved['description']))
+    assert result['save_state'] == 'unknown'
+    assert 'design_id' not in result
+    assert sum(r.method == 'POST' for r in requests) == 1
+
+
+def test_list_process_designs_is_bounded_and_excludes_private_content(tools, monkeypatch):
+    def handler(request):
+        assert request.method == 'GET'
+        assert request.url.path == '/v1/process-designs'
+        assert request.headers['authorization'] == 'Bearer process-caller'
+        items = [{'id': str(uuid4()), 'title': f'Support lookup {i}', 'revision': 1,
+                  'description': 'PRIVATE', 'documents': ['PRIVATE'], 'artifacts': ['PRIVATE']} for i in range(100)]
+        items.append({'id': str(uuid4()), 'title': 'Supplier onboarding', 'revision': 1})
+        return httpx.Response(200, json={'items': items})
+    _mock_process_transport(monkeypatch, handler)
+    result = asyncio.run(tools['list_process_designs'](search=' SUPPORT ', limit=2))
+    assert len(result['items']) == 2
+    assert result['more_matches']
+    assert 'PRIVATE' not in json.dumps(result)
+    assert all(item['path'] == '/u/processes/' + item['design_id'] for item in result['items'])

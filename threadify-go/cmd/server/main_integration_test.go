@@ -37,6 +37,10 @@ func TestTwoEnginesSharePostgres(t *testing.T) {
 	runStandalone(t, true)
 }
 func runStandalone(t *testing.T, shared bool) {
+	runStandaloneWorkload(t, shared, nil)
+}
+
+func runStandaloneWorkload(t *testing.T, shared bool, workload func(*testing.T, string, string, *pgxpool.Pool)) {
 	binary, pgURL := os.Getenv("THREADIFY_SMOKE_BINARY"), os.Getenv("THREADIFY_SMOKE_POSTGRES_URL")
 	if binary == "" || pgURL == "" {
 		t.Skip("requires a built binary and explicitly supplied disposable PostgreSQL")
@@ -250,6 +254,14 @@ func runStandalone(t *testing.T, shared bool) {
 			t.Fatal(err)
 		}
 	}
+	if workload != nil {
+		workload(t, apiURL, apiKey, pool)
+		if stopJoiner != nil {
+			stopJoiner()
+		}
+		stop()
+		return
+	}
 	// Opt-in workloads reuse the isolated binary/Registry fixture.
 	output := os.Getenv("THREADIFY_PERF_OUTPUT")
 	profileOutput := os.Getenv("THREADIFY_PROFILE_WORKLOAD_OUTPUT")
@@ -280,18 +292,23 @@ func runStandalone(t *testing.T, shared bool) {
 		stop()
 		return
 	}
-	verifyReadsAreGraphQL(t, apiURL, apiKey)
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(apiURL, "http")+"/threads", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ws.Close()
+	var sentBytes int64
 	send := func(action string, payload map[string]any) map[string]any {
 		t.Helper()
 		payload["action"] = action
-		if err := ws.WriteJSON(payload); err != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if err := ws.WriteMessage(websocket.TextMessage, encoded); err != nil {
+			t.Fatal(err)
+		}
+		sentBytes += int64(len(encoded))
 		ws.SetReadDeadline(time.Now().Add(10 * time.Second))
 		for {
 			var response map[string]any
@@ -313,14 +330,30 @@ func runStandalone(t *testing.T, shared bool) {
 		response := send("startThread", map[string]any{"label": "standalone smoke", "role": "owner"})
 		ids = append(ids, response["threadId"].(string))
 	}
-	// Bandwidth counters must survive restart without legacy credit tables.
+	// Admission commits usage to JetStream before acknowledging requests. SQL
+	// reporting follows asynchronously, so wait for the projection to include
+	// all bytes sent over this socket before taking the restart baseline.
 	var usageBefore int64
-	if err := pool.QueryRow(ctx, "SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'").Scan(&usageBefore); err != nil {
-		t.Fatal(err)
+	meteringCtx, cancelMetering := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelMetering()
+	for {
+		if err := pool.QueryRow(meteringCtx, "SELECT COALESCE(sum(count),0) FROM threadify_registry_usage WHERE bucket_seconds>1 AND metric='threadify.input.bytes'").Scan(&usageBefore); err != nil {
+			t.Fatalf("read input bandwidth projection (last count %d, need at least %d): %v", usageBefore, sentBytes, err)
+		}
+		if usageBefore >= sentBytes {
+			break
+		}
+		select {
+		case <-meteringCtx.Done():
+			t.Fatalf("input bandwidth projection did not catch up: got %d bytes, need at least %d", usageBefore, sentBytes)
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
-	if usageBefore <= 0 {
-		t.Fatal("input bandwidth was not metered")
-	}
+	cancelMetering()
+	t.Logf("input bandwidth projected: %d bytes (WebSocket sent %d)", usageBefore, sentBytes)
+	// Exercise HTTP reads after this check so their request bodies cannot mask
+	// missing WebSocket accounting.
+	verifyReadsAreGraphQL(t, apiURL, apiKey)
 	// The real-handler run must exercise the periodic signed heartbeat and usage
 	// acknowledgement, not just the startup handshake. Fixture-only runs stay quick.
 	if os.Getenv("THREADIFY_SMOKE_REGISTRY_URL") != "" {

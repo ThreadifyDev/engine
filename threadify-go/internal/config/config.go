@@ -48,6 +48,10 @@ type JobsConfig struct {
 	ShareGlobalSecrets bool `yaml:"share_global_secrets" mapstructure:"share_global_secrets"`
 	// HTTP controls where ctx.http(...) may connect.
 	HTTP JobHTTPConfig `yaml:"http" mapstructure:"http"`
+	// MaxPayloadBytes caps job input, step results, and run results (default 256 KB).
+	MaxPayloadBytes int `yaml:"max_payload_bytes" mapstructure:"max_payload_bytes"`
+	// DefaultTimeoutSeconds is the default overall run timeout when a job doesn't set one (default 900s = 15m).
+	DefaultTimeoutSeconds int `yaml:"default_timeout_seconds" mapstructure:"default_timeout_seconds"`
 }
 
 // JobHTTPConfig is the egress policy for hosted job ctx.http(...) calls.
