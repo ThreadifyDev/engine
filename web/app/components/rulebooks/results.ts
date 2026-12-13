@@ -23,9 +23,9 @@ export function resultWindow(raw: string | null | undefined): number {
 }
 
 /** The version page tab from `?tab=`. */
-export type VersionTab = 'rules' | 'results';
+export type VersionTab = 'rules' | 'results' | 'source';
 export function versionTab(raw: string | null | undefined): VersionTab {
-  return raw === 'results' ? 'results' : 'rules';
+  return raw === 'results' || raw === 'source' ? raw : 'rules';
 }
 
 export type ResultPart = { key: 'violated' | 'clean' | 'running'; label: string; count: number; percent: number };

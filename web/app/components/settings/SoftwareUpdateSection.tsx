@@ -17,7 +17,6 @@ const complete = (state: ThreadifySoftwareState, target: string) =>
 
 function unavailableReason(reason: string): string {
   switch (reason) {
-    case 'not_hosted': return 'This Engine is not hosted by Fused Registry. Update your self-hosted installation through your deployment process.';
     case 'hosting_unavailable': return 'Hosted software updates are unavailable right now.';
     case 'unsupported_backend': return 'This hosted Engine needs an operator-assisted update.';
     case 'release_unpinned': return 'No immutable release is configured for online updates yet.';
@@ -52,12 +51,12 @@ export function SoftwareUpdateSection() {
     if (!canRead) return;
     let mounted = true;
     api.getThreadifySoftware().then(result => { if (mounted) { setState(result); setLoading(false); } })
-      .catch(() => { if (mounted) { setLoading(false); setError('Could not load the hosted software version.'); } });
+      .catch(() => { if (mounted) { setLoading(false); setError('Could not check for Engine updates.'); } });
     return () => { mounted = false; };
   }, [canRead]);
 
   useEffect(() => {
-    if (!canRead || !state || (!progressing(state) && !checking)) return;
+    if (!canRead || !state?.hosted || (!progressing(state) && !checking)) return;
     const timer = window.setInterval(async () => {
       try {
         const result = await refresh();
@@ -122,11 +121,16 @@ export function SoftwareUpdateSection() {
 
   return <section className="space-y-4 rounded-2xl border-[3px] border-ink bg-white p-6 text-sm leading-6 shadow-md sm:p-8" aria-labelledby="software-update-heading">
     <h3 id="software-update-heading" className="font-display border-b border-stone-100 pb-4 text-xl text-ink">Engine software</h3>
-    <p className="text-gray-600">View the release on this Registry-hosted Engine and apply an available software update. This does not change your subscription plan.</p>
-    {error && <p role="alert" className="rounded border-2 border-ink bg-red-50 p-3 text-red-800">{error} <button type="button" onClick={() => { setError(''); refresh().catch(() => setError('Could not load the hosted software version.')); }} className="underline">Retry status</button></p>}
+    {state?.hosted && <p className="text-gray-600">Review and update the hosted Engine release without changing your subscription plan.</p>}
+    {state && !state.hosted && <p className="text-gray-600">{state.reason === 'not_hosted'
+      ? 'This Engine is self-hosted. Use your deployment tools to update it.'
+      : state.reason === 'no_rollout'
+        ? 'Registry updates are unavailable for this installation. For self-hosted Engines, use your deployment tools to update.'
+        : unavailableReason(state.reason)}</p>}
+    {error && <p role="alert" className="rounded border-2 border-ink bg-red-50 p-3 text-red-800">{error} <button type="button" onClick={() => { setError(''); refresh().catch(() => setError('Could not check for Engine updates.')); }} className="underline">Retry status</button></p>}
     {notice && <p role="status" className="rounded border-2 border-ink bg-blue-50 p-3 text-blue-900">{notice}</p>}
     {loading && <p role="status">Loading software version…</p>}
-    {state && <>
+    {state?.hosted && <>
       {state.status && <p><span className="font-bold">Deployment status:</span> <span className="capitalize">{state.status.replaceAll('_', ' ')}</span></p>}
       {state.current_image && <p className="min-w-0"><span className="font-bold">Running release:</span> <code className="break-all">{state.current_image}</code></p>}
       {state.desired_image && state.desired_image !== state.current_image && <p className="min-w-0"><span className="font-bold">Applying release:</span> <code className="break-all">{state.desired_image}</code></p>}

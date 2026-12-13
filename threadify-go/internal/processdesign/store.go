@@ -47,7 +47,7 @@ func (s *PGStore) Get(ctx context.Context, company, user, id string) (*Process, 
 	return &p, err
 }
 func (s *PGStore) List(ctx context.Context, company, user string) ([]Process, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT (body - 'documents' - 'artifacts' - 'run' - 'understanding' - 'review') ||
+	rows, err := s.Pool.Query(ctx, `SELECT (body - 'intakeQuestion' - 'documents' - 'artifacts' - 'run' - 'understanding' - 'review') ||
  jsonb_build_object('description','','hasUnderstanding',body ? 'understanding',
  'artifactCount',COALESCE(jsonb_array_length(body->'artifacts'),0),
  'run',CASE WHEN body ? 'run' THEN ((body->'run') - 'tasks') || '{"tasks":[]}'::jsonb ELSE NULL END)

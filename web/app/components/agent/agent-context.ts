@@ -1,7 +1,18 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
 import type { AgentContext, AgentMessage } from './agent-preview';
 import type { RulebookDraft } from './client-tools';
+import type { IntakeDraft, ProcessDesign } from '~/lib/process-design';
 import type { AgentStatus } from './agent-status';
+
+export type ProcessSetupDraft = {
+  text: string;
+  source?: string;
+  draft?: ProcessDesign;
+  files: File[];
+  hidden?: boolean;
+  saving?: boolean;
+  error?: string;
+};
 
 type AgentState = {
   isEnabled: boolean;
@@ -13,6 +24,14 @@ type AgentState = {
   isCompact: boolean;
   openAgent: () => void;
   closeAgent: () => void;
+  processSetup: ProcessSetupDraft | null;
+  submitIntake: (answer?: string) => Promise<void>;
+  resumeIntake: (id: string) => void;
+  processReviewBlocked: boolean;
+  setProcessReviewBlocked: (blocked: boolean) => void;
+  returnToChat: () => void;
+  openProcessSetup: (context?: string) => void;
+  setProcessSetup: Dispatch<SetStateAction<ProcessSetupDraft | null>>;
   context: AgentContext;
   setContextDetail: (path: string, detail?: string) => void;
   includeContext: boolean;
@@ -20,12 +39,12 @@ type AgentState = {
   detailed: boolean;
   setDetailed: (detailed: boolean) => void;
   waitingForAnswer: boolean;
-  answerQuestion: (id: string, answer: string) => void;
+  answerQuestion: (id: string, answer: string) => Promise<void>;
   editChatDraft: (id: string, source: string) => void;
   messages: AgentMessage[];
   composer: string;
   setComposer: (value: string) => void;
-  sendMessage: (text: string, options?: { displayText?: string }) => void;
+  sendMessage: (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft }) => void;
   newConversation: () => void;
   isSending: boolean;
   error: string;

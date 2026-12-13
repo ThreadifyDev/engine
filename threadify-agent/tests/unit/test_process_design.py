@@ -1169,3 +1169,80 @@ def test_list_process_designs_is_bounded_and_excludes_private_content(tools, mon
     assert result['more_matches']
     assert 'PRIVATE' not in json.dumps(result)
     assert all(item['path'] == '/u/processes/' + item['design_id'] for item in result['items'])
+
+
+def test_intake_read_is_opt_in_and_keeps_the_latest_answer(tools, monkeypatch):
+    client = MemoryClient()
+    client.process.pop("understanding", None)
+    client.process["description"] = "Trigger " + "details " * 3000 + "Only managers approve."
+    client.process["intakeQuestion"] = {"question": "What happens next?", "options": []}
+    client.process["documents"] = [{"id": "doc1", "name": "SOP.txt", "size": 25, "status": "ready",
+                                    "text": "Private uploaded document"}]
+    read = tools["get_process_design"]
+    monkeypatch.setitem(_implementation(read).__globals__, "ProcessClient", lambda _id: client)
+    assert "intake" not in asyncio.run(read(client.id))
+    saved = asyncio.run(read(client.id, include_intake=True))
+    intake = saved["intake"]
+    assert intake["truncated"] and len(intake["excerpt"]) < 12100
+    assert intake["excerpt"].startswith("Trigger") and intake["excerpt"].endswith("Only managers approve.")
+    assert intake["pendingQuestion"] == client.process["intakeQuestion"]
+    assert saved["documents"][0]["name"] == "SOP.txt"
+    assert "Private uploaded document" not in json.dumps(saved)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_single_file_review_and_recovery_keep_diagnostics_out_of_completion(monkeypatch, legacy):
+    async def scenario():
+        client = MemoryClient()
+        u = understanding()
+        u["artifacts"] = [u["artifacts"][1]]
+        plan = u["artifacts"][0]
+        client.process.update(understanding=u, approval={"hash": "approved"})
+        source = {"source": "export default {}", "summary": "Check registration", "notes": ""}
+        result = {**plan, **source, "validation": {"valid": True}, "repairAttempts": 1, "repairBlocked": ""}
+        calls = []
+        repairs = []
+        original = client.task
+
+        async def task(*args, **kwargs):
+            if "repairAttempt" in kwargs:
+                repairs.append(kwargs["repairAttempt"])
+            return await original(*args, **kwargs)
+
+        async def invalid(revision, artifact):
+            return {"valid": False}
+
+        async def fake(role, instruction, payload, validate, tools=(), check=None):
+            calls.append(role)
+            if check:
+                await check(validate(source))
+                return result
+            return validate({"review": "File reviewed"})
+
+        monkeypatch.setattr(client, "task", task)
+        monkeypatch.setattr(client, "validate_candidate", invalid)
+        monkeypatch.setattr(design, "specialist", fake)
+        if legacy:
+            # A rejected /complete left the old three-task plan fully persisted.
+            work = design.generation_work(u, resume_single_synthesis=True)
+            await client.start(client.process["revision"], "generation", [item.task() for item in work])
+            for task_info, data in zip(client.process["run"]["tasks"], [
+                result, {"review": "File reviewed"}, {"review": "Combined review"}
+            ], strict=True):
+                task_info.update(status="completed", result=data)
+        else:
+            progress = await design.generate(client)
+            assert (progress["completed"], progress["total"]) == (1, 2)
+        async def unexpected_refs():
+            pytest.fail("No SDK download needed for review or recovery")
+        monkeypatch.setattr(client, "references", unexpected_refs)
+        outcome = await design.generate(client)
+        assert outcome["status"] == "resources_ready_for_review"
+        assert calls == ([] if legacy else [design.artifact_task_id(plan["id"]), "review_artifact_0"])
+        assert repairs == ([] if legacy else [1])
+        assert client.process["artifacts"] == [{**plan, **source}]
+        assert client.process["run"]["tasks"][0]["result"] == result
+        assert client.process["review"] == ("Combined review" if legacy else "File reviewed")
+        assert client.process["receipts"] == []
+
+    asyncio.run(scenario())

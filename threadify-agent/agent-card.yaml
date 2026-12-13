@@ -14,9 +14,11 @@ defaultOutputModes:
 skills:
   - id: design-process
     name: Design a company process
-    description: Coordinates parallel document analysis and resource specialists, then presents understanding and code for user approval.
+    description: Guides conversational onboarding, resumes saved drafts, and prepares connected resources for review.
     tags: [threadify, onboarding, processes, rulebooks, jobs, profiles]
     examples:
+      - Help me map how we handle returns.
+      - Resume my supplier onboarding draft.
       - Analyze my uploaded process documents and help me set up supplier onboarding.
   - id: analyze-thread
     name: Analyze a Threadify thread

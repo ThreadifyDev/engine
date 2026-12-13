@@ -431,3 +431,33 @@ func TestApplyRulebookCreationPermissionDoesNotGrantJobCreation(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessIntakeSurvivesASecondBrowserSession(t *testing.T) {
+	h := &Handler{Store: newMemoryStore()}
+	first := router(h, "company", "owner")
+	w := request(first, "POST", "/v1/process-designs", `{"title":"Returns","description":"A customer requests a return."}`)
+	require.Equal(t, 201, w.Code)
+	var p Process
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
+	path := "/v1/process-designs/" + p.ID
+	w = request(first, "PUT", path, `{"revision":1,"intakeQuestion":{"question":"Who reviews returns?","options":["Finance","Support"],"multiple":false}}`)
+	require.Equal(t, 200, w.Code, w.Body.String())
+
+	second := router(h, "company", "owner")
+	w = request(second, "GET", path, "")
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), "Who reviews returns?")
+	answer := `{"revision":2,"intakeAnswer":"Support"}`
+	require.Equal(t, 404, request(router(h, "company", "other"), "PUT", path, answer).Code)
+	w = request(second, "PUT", path, answer)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, 409, request(first, "PUT", path, answer).Code)
+	w = request(second, "GET", path, "")
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
+	require.Nil(t, p.IntakeQuestion)
+	require.Equal(t, 3, p.Revision)
+	require.Contains(t, p.Description, "A customer requests a return.")
+	require.Contains(t, p.Description, "Who reviews returns?")
+	require.Contains(t, p.Description, "Support")
+	require.Nil(t, p.Run)
+}

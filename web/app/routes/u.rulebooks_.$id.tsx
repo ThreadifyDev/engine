@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRightLeft, GitCompare, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, GitCompare, ShieldAlert, Users } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import AppLayout from '~/components/AppLayout';
 import { MoveToTeamModal } from '~/components/MoveToTeamModal';
 import { DeprecateRulebookModal } from '~/components/rulebooks/RulebookSharingModals';
 import { usePermissions } from '~/components/SessionProvider';
-import { TeamChip } from '~/components/TeamChip';
 import OverflowMenu from '~/components/OverflowMenu';
 import { useTeams } from '~/hooks/useTeams';
 import RulebookVersionView from '~/components/rulebooks/RulebookVersionView';
-import { comparedWith, displayDate, displayStatus, statusLabel } from '~/components/rulebooks/rulebook';
+import { comparedWith, displayStatus, statusLabel } from '~/components/rulebooks/rulebook';
 
-type RulebookVersion = { version: number; createdAt?: string; status?: string };
+type RulebookVersion = { version: number; status?: string };
 
 /** A rulebook opens on its latest version; the dropdown switches versions, and
  * /versions/:version links open that version directly. */
@@ -95,12 +94,8 @@ export default function RulebookDetail() {
 
   return (
     <AppLayout>
-      <div className="min-h-screen bg-cream px-4 py-7 sm:px-7 sm:py-10 lg:px-10">
+      <div className="min-h-screen bg-cream px-4 py-4 sm:px-7 sm:py-6 lg:px-10">
         <div className="mx-auto max-w-6xl">
-          <Link to="/u/rulebooks" className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-stone-500 hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
-            <ArrowLeft className="h-4 w-4" /> All rulebooks
-          </Link>
-
           {isLoading ? (
             <div role="status" className="space-y-4">
               <div className="h-28 animate-pulse rounded-2xl bg-stone-200" />
@@ -113,71 +108,60 @@ export default function RulebookDetail() {
             </div>
           ) : (
             <>
-              <header className="mb-6 flex flex-wrap items-start justify-between gap-5">
-                <div className="min-w-0">
-                  <p className="eyebrow mb-4">Rulebook</p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">{rulebook?.name || id}</h1>
-                    {rulebook?.team && <TeamChip team={rulebook.team} />}
-                    {(isSharedOut || isSharedFromOtherTeam) && (
-                      <span className="rounded-md bg-sky-100 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">
-                        {detailRulebook?.sharing === 'engine' ? 'Shared · Engine' : 'Shared'}
+              <header className="mb-4">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <Link to="/u/rulebooks" className="inline-flex min-h-11 min-w-10 shrink-0 items-center gap-1.5 text-sm font-semibold text-stone-500 hover:text-stone-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    <span className={versionOptions.length > 1 ? 'sr-only sm:not-sr-only' : 'sr-only min-[375px]:not-sr-only'}>All rulebooks</span>
+                  </Link>
+                  <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+                    {versionOptions.length === 1 && (
+                      <span className="text-sm font-semibold text-stone-600">
+                        Version {selectedVersion}{statusOf(selectedVersion) && ` · ${statusOf(selectedVersion)}`}
                       </span>
                     )}
-                    {detailRulebook?.deprecation && (
-                      <span className="rounded-md bg-amber-200 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">
-                        Deprecated
-                      </span>
+                    {versionOptions.length > 1 && (
+                      <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-stone-500">
+                        <span className="sr-only">Version</span>
+                        <select value={selectedVersion} onChange={event => navigate(`/u/rulebooks/${id}/versions/${event.target.value}${search}`)}
+                          className="min-w-0 max-w-full h-10 rounded-lg border border-stone-300 bg-white px-2 text-sm font-semibold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
+                          {versionOptions.map(option => (
+                            <option key={option.version} value={option.version}>
+                              Version {option.version}{option.version === latestVersion ? ' (latest)' : ''}{statusOf(option.version) ? ` · ${statusOf(option.version)}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {versionOptions.length > 1 && (
+                      <Link to={`/u/rulebooks/${id}/compare?from=${comparedWith(versionOptions.map(o => o.version), selectedVersion)}&to=${selectedVersion}`}
+                        title="Compare versions"
+                        className="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-ink hover:bg-stone-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark">
+                        <GitCompare className="h-4 w-4" aria-hidden="true" /> <span className="sr-only sm:not-sr-only">Compare</span>
+                      </Link>
+                    )}
+                    {(canAssignTeam || canManage) && rulebook?.name && (
+                      <OverflowMenu className="shrink-0" variant="plain" label="Actions for this rulebook" buttonLabel="Actions"
+                        items={[
+                          ...(canManage ? [{ label: detailRulebook?.deprecation ? 'Edit deprecation' : 'Deprecate', icon: <ShieldAlert className="h-4 w-4" />, onClick: () => setShowDeprecateModal(true) }] : []),
+                          ...(canAssignTeam ? [{ label: 'Move to team', icon: <ArrowRightLeft className="h-4 w-4" />, onClick: () => setShowMoveModal(true) }] : []),
+                        ]} />
                     )}
                   </div>
-                  {rulebook?.description && rulebook.description !== rulebook.name && <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">{rulebook.description}</p>}
                 </div>
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-                  {versionOptions.length > 0 && (
-                    <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-stone-500">
-                      <span className="sr-only sm:not-sr-only">Version</span>
-                      <select value={selectedVersion} onChange={event => navigate(`/u/rulebooks/${id}/versions/${event.target.value}${search}`)}
-                        className="min-w-0 max-w-full rounded-lg border-2 border-ink bg-white px-3 py-2.5 text-sm font-medium text-stone-900 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark">
-                        {versionOptions.map(option => (
-                          <option key={option.version} value={option.version}>
-                            Version {option.version}{option.version === latestVersion ? ' (latest)' : ''}{statusOf(option.version) ? ` · ${statusOf(option.version)}` : ''} · {displayDate(option.createdAt)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                <h1 className="[overflow-wrap:anywhere] text-2xl leading-tight text-ink sm:text-3xl">{rulebook?.name || id}</h1>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-stone-500">
+                  {rulebook?.team && (
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="[overflow-wrap:anywhere]">{rulebook.team.name}{rulebook.team.deleted && ' (deleted)'}</span>
+                    </span>
                   )}
-                  {versionOptions.length > 1 && (
-                    <Link to={`/u/rulebooks/${id}/compare?from=${comparedWith(versionOptions.map(o => o.version), selectedVersion)}&to=${selectedVersion}`}
-                      className="inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press">
-                      <GitCompare className="h-4 w-4" aria-hidden="true" /> Compare
-                    </Link>
-                  )}
-                  {canManage && rulebook?.name && (
-                    <button
-                      type="button"
-                      onClick={() => setShowDeprecateModal(true)}
-                      className="hidden items-center gap-2 rounded-lg sm:inline-flex border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
-                    >
-                      <ShieldAlert className="h-4 w-4" aria-hidden="true" /> {detailRulebook?.deprecation ? 'Deprecation' : 'Deprecate'}
-                    </button>
-                  )}
-                  {canAssignTeam && rulebook?.name && (
-                    <button
-                      type="button"
-                      onClick={() => setShowMoveModal(true)}
-                      className="hidden items-center gap-2 rounded-lg sm:inline-flex border-2 border-ink bg-white px-4 py-2.5 text-sm font-extrabold text-ink shadow-sm hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark press"
-                    >
-                      <ArrowRightLeft className="h-4 w-4" aria-hidden="true" /> Move to team
-                    </button>
-                  )}
-                  {(canAssignTeam || canManage) && rulebook?.name && (
-                    <OverflowMenu className="sm:hidden" label="More rulebook actions"
-                      items={[
-                        ...(canManage ? [{ label: detailRulebook?.deprecation ? 'Edit deprecation' : 'Deprecate', icon: <ShieldAlert className="h-4 w-4" />, onClick: () => setShowDeprecateModal(true) }] : []),
-                        ...(canAssignTeam ? [{ label: 'Move to team', icon: <ArrowRightLeft className="h-4 w-4" />, onClick: () => setShowMoveModal(true) }] : []),
-                      ]} />
+                  {(isSharedOut || isSharedFromOtherTeam) && (
+                    <span>{isSharedFromOtherTeam ? 'Shared · Read-only' : detailRulebook?.sharing === 'engine' ? 'Shared across engine' : 'Shared with teams'}</span>
                   )}
                 </div>
+                {rulebook?.description && rulebook.description !== rulebook.name && <p className="mt-3 max-w-2xl text-sm leading-6 text-stone-700">{rulebook.description}</p>}
               </header>
               {detailRulebook?.deprecation && (
                 <div role="status" className="mb-4 rounded-xl border-2 border-ink bg-amber-100 px-4 py-3 text-sm text-amber-950">
@@ -211,13 +195,8 @@ export default function RulebookDetail() {
                   </ul>
                 </div>
               )}
-              <p className="mb-6 hidden rounded-xl border-2 border-ink bg-white px-4 py-3 text-sm text-stone-600 sm:block">
-                {isSharedFromOtherTeam
-                  ? `Shared from ${detailRulebook?.team?.name ?? 'another team'} (read-only). You can inspect its rules and import it from your team's rulebooks.`
-                  : "Rulebook code is read-only here. It's edited in your repo, and each upload becomes a new version."}
-              </p>
               {id && selectedVersion > 0
-                ? <RulebookVersionView id={id} version={selectedVersion}
+                ? <RulebookVersionView id={id} version={selectedVersion} sharedFromOtherTeam={isSharedFromOtherTeam}
                     lifecycle={name ? { name, info: lifecycleInfo, onChanged: refreshLifecycle, canManage, onOpenDeprecate: canManage ? () => setShowDeprecateModal(true) : undefined } : undefined} />
                 : <p className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-500">No versions are available for this rulebook.</p>}
             </>

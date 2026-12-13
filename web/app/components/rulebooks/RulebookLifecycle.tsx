@@ -25,7 +25,7 @@ const actionLabel: Record<VersionStatus, string> = { draft: 'Draft', testing: 'M
 function labelFor(target: VersionStatus, from: DisplayStatus) {
   return target === 'live' && from === 'replaced' ? 'Make live again' : actionLabel[target];
 }
-const card = 'rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md';
+const card = 'min-w-0 rounded-xl border border-stone-200 bg-white p-5 [overflow-wrap:anywhere]';
 const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export function StatusBadge({ status }: { status: DisplayStatus }) {
@@ -68,7 +68,7 @@ function StatusCard({ id, name, version, versionData, info, onChanged, published
   return (
     <section aria-labelledby="status-heading" className={card}>
       <div className="flex items-center justify-between gap-2">
-        <h2 id="status-heading" className="text-sm font-semibold text-stone-900">Status</h2>
+        <h2 id="status-heading" className="font-sans text-sm font-bold text-ink">Status</h2>
         <StatusBadge status={status} />
       </div>
       {info && (
@@ -212,7 +212,7 @@ function SharingCard({
   return (
     <section aria-labelledby="sharing-heading" className={card}>
       <div className="flex items-center justify-between gap-2">
-        <h2 id="sharing-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+        <h2 id="sharing-heading" className="flex items-center gap-2 font-sans text-sm font-bold text-ink">
           <Share2 className="h-4 w-4 text-stone-400" aria-hidden="true" /> Sharing
         </h2>
         <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-stone-700 ring-1 ring-stone-200">
@@ -341,7 +341,7 @@ export default function RulebookLifecycle(props: {
 
       {origin && (
         <section aria-labelledby="origin-heading" className={card}>
-          <h2 id="origin-heading" className="text-sm font-semibold text-stone-900">Where it came from</h2>
+          <h2 id="origin-heading" className="font-sans text-sm font-bold text-ink">Where it came from</h2>
           <p className="mt-2 flex items-start gap-2 text-xs leading-5 text-stone-600">
             {versionData.gitCommit
               ? <GitCommitHorizontal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-400" aria-hidden="true" />
@@ -355,7 +355,7 @@ export default function RulebookLifecycle(props: {
       )}
 
       <section aria-labelledby="imports-heading" className={card}>
-        <h2 id="imports-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><ArrowDownToLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Imports</h2>
+        <h2 id="imports-heading" className="flex items-center gap-2 font-sans text-sm font-bold text-ink"><ArrowDownToLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Imports</h2>
         {versionData.imports?.length ? (
           <ul className="mt-3 space-y-2">
             {versionData.imports.map(item => (
@@ -370,7 +370,7 @@ export default function RulebookLifecycle(props: {
 
       {info && (
         <section aria-labelledby="used-by-heading" className={card}>
-          <h2 id="used-by-heading" className="flex items-center gap-2 text-sm font-semibold text-stone-900"><ArrowUpFromLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Used by</h2>
+          <h2 id="used-by-heading" className="flex items-center gap-2 font-sans text-sm font-bold text-ink"><ArrowUpFromLine className="h-4 w-4 text-stone-400" aria-hidden="true" /> Used by</h2>
           {importers.length ? (
             <ul className="mt-3 space-y-2">
               {importers.map(item => (

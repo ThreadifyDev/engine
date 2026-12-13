@@ -1,7 +1,8 @@
+import { lazy, Suspense } from 'react';
 import RuleList from './RuleList';
 import { Link, useSearchParams } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowDownToLine, CalendarDays, Code2 } from 'lucide-react';
+import { ArrowDownToLine } from 'lucide-react';
 import { api } from '~/lib/api';
 import { graphqlClient } from '~/lib/graphql';
 import RulebookLifecycle from '~/components/rulebooks/RulebookLifecycle';
@@ -11,6 +12,8 @@ import {
   type RulebookImport, type RulebookVersion, type RulebookVersionsInfo,
 } from '~/components/rulebooks/rulebook';
 import { actorIds, actorName, importedVersion, versionTab, type VersionTab } from '~/components/rulebooks/results';
+
+const RulebookEditor = lazy(() => import('~/components/RulebookEditor'));
 
 /** What the version view needs to show a rulebook's status, imports and reach. */
 export type LifecycleProps = {
@@ -68,10 +71,10 @@ function ImportedRules({ imports }: { imports: RulebookImport[] }) {
     })),
   });
   return (
-    <section aria-labelledby="imported-heading" className="overflow-hidden rounded-2xl border-2 border-dashed border-ink/40 bg-white">
+    <section aria-labelledby="imported-heading" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
       <div className="flex flex-wrap items-start gap-2 border-b border-stone-200 px-5 py-4 sm:px-6">
         <div className="min-w-0">
-          <h2 id="imported-heading" className="text-sm font-semibold text-stone-900">Imported rules</h2>
+          <h2 id="imported-heading" className="font-sans text-sm font-bold text-ink">Imported rules</h2>
           <p className="mt-1 text-xs text-stone-500">These run on every thread alongside the rules above. Change them in their own rulebook.</p>
         </div>
         <span className="ml-auto rounded-md bg-cream px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">Read-only</span>
@@ -90,46 +93,65 @@ function CodeRulebookBody({ versionData }: { versionData: RulebookVersion }) {
   const imports = versionData.imports ?? [];
   return (
     <div className="min-w-0 space-y-5">
-      <section aria-labelledby="rules-heading" className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-        <div className="border-b border-stone-200 px-5 py-4 sm:px-6">
-          <h2 id="rules-heading" className="text-sm font-semibold text-stone-900">Rules</h2>
-          <p className="mt-1 text-xs text-stone-500">
-            {rules.length} {rules.length === 1 ? 'rule' : 'rules'} in this version
-            {imports.length > 0 && `, plus the rules of ${imports.length} imported ${imports.length === 1 ? 'rulebook' : 'rulebooks'} below`}.
-          </p>
-        </div>
-        <RuleList rules={rules} />
+      <section aria-label="Rules in this version" className="overflow-hidden rounded-xl border border-stone-200 bg-white">
+        {rules.length ? <RuleList rules={rules} expandable /> : (
+          <p className="px-5 py-4 text-sm text-stone-500">This version has no local rules.</p>
+        )}
       </section>
       {imports.length > 0 && <ImportedRules imports={imports} />}
-      <section aria-labelledby="code-heading" className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-        <div className="flex items-center gap-2 border-b border-stone-200 px-5 py-4 sm:px-6">
-          <Code2 className="h-4 w-4 text-stone-500" />
-          <h2 id="code-heading" className="text-sm font-semibold text-stone-900">Code</h2>
-          <span className="ml-auto rounded-md bg-cream px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-ink ring-2 ring-inset ring-ink">Read-only</span>
-        </div>
-        <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words bg-ink p-5 font-mono text-xs leading-6 text-cream">{versionData?.source ?? ''}</pre>
-      </section>
     </div>
   );
 }
 
-const tabs: { key: VersionTab; label: string }[] = [{ key: 'rules', label: 'Rules' }, { key: 'results', label: 'Results' }];
+function RulebookSource({ versionData, uploadedBy, sharedFromOtherTeam }: {
+  versionData: RulebookVersion;
+  uploadedBy?: string | null;
+  sharedFromOtherTeam?: boolean;
+}) {
+  return (
+    <section aria-label="Rulebook source" className="min-w-0 space-y-3">
+      <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">
+        Uploaded {displayDate(versionData.createdAt)}{uploadedBy && ` by ${uploadedBy}`}
+      </p>
+      <p className="text-sm text-stone-600">
+        {sharedFromOtherTeam
+          ? 'This shared rulebook is read-only. You can import it into your team’s rulebooks.'
+          : 'Read-only. Edit the code in your repository and upload it to create a new version.'}
+      </p>
+      {versionData.source ? (
+        <div className="overflow-hidden rounded-xl border border-stone-200">
+          <Suspense fallback={<p role="status" className="p-4 text-sm">Loading source…</p>}>
+            <RulebookEditor value={versionData.source} readOnly appearance="soft" height="min(60vh, 36rem)" onChange={() => {}} />
+          </Suspense>
+        </div>
+      ) : <p className="text-sm text-stone-500">No source available.</p>}
+    </section>
+  );
+}
 
-/** Rules and Results, as links so each view has its own URL. */
-function VersionTabs({ current }: { current: VersionTab }) {
+const tabs: { key: VersionTab; label: string }[] = [
+  { key: 'rules', label: 'Rules' },
+  { key: 'results', label: 'Results' },
+  { key: 'source', label: 'Source' },
+];
+
+function VersionTabs({ current, count, showResults }: { current: VersionTab; count: number; showResults: boolean }) {
   const [searchParams] = useSearchParams();
   const hrefFor = (key: VersionTab) => {
     const next = new URLSearchParams(searchParams);
-    if (key === 'rules') { next.delete('tab'); next.delete('days'); } else next.set('tab', key);
+    if (key === 'rules') next.delete('tab');
+    else next.set('tab', key);
+    if (key !== 'results') next.delete('days');
     const query = next.toString();
     return query ? `?${query}` : '?';
   };
   return (
-    <nav aria-label="Version views" className="scrollbar-hide mb-5 flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border-[3px] border-ink bg-white p-1.5 shadow-md">
-      {tabs.map(tab => (
+    <nav aria-label="Version views" className="mb-4 flex gap-6 border-b border-stone-300">
+      {tabs.filter(tab => showResults || tab.key !== 'results').map(tab => (
         <Link key={tab.key} to={hrefFor(tab.key)} replace aria-current={current === tab.key ? 'page' : undefined}
-          className={`shrink-0 whitespace-nowrap rounded-xl border-[2.5px] px-4 py-1.5 text-sm font-extrabold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark ${current === tab.key ? 'border-ink bg-sun text-ink shadow-sm' : 'border-transparent text-stone-600 hover:border-ink hover:bg-cream hover:text-ink'}`}>
+          className={`inline-flex items-center gap-2 border-b-2 py-3 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cloud-dark ${current === tab.key ? 'border-ink text-ink' : 'border-transparent text-stone-500 hover:text-ink'}`}>
           {tab.label}
+          {tab.key === 'rules' && <span className="rounded-md bg-sun-light px-1.5 text-xs font-bold text-ink">{count}</span>}
         </Link>
       ))}
     </nav>
@@ -137,14 +159,17 @@ function VersionTabs({ current }: { current: VersionTab }) {
 }
 
 /** One version of a code rulebook: its rules, code, and lifecycle controls. */
-export default function RulebookVersionView({ id, version, lifecycle }: { id: string; version: number; lifecycle?: LifecycleProps }) {
+export default function RulebookVersionView({ id, version, lifecycle, sharedFromOtherTeam }: {
+  id: string; version: number; lifecycle?: LifecycleProps; sharedFromOtherTeam?: boolean;
+}) {
   const { data: versionData, isLoading, error } = useQuery({
     queryKey: ['rulebook', id, 'version', version],
     queryFn: (): Promise<RulebookVersion> => graphqlClient.getRulebookVersion({ id, version }).then(res => res.version),
     staleTime: 5 * 60 * 1000,
   });
   const [searchParams] = useSearchParams();
-  const tab = lifecycle ? versionTab(searchParams.get('tab')) : 'rules';
+  const requested = versionTab(searchParams.get('tab'));
+  const tab = requested === 'results' && !lifecycle ? 'rules' : requested;
   const ids = actorIds(versionData?.createdBy, versionData?.publishedBy);
   // Team members and service accounts, by ID; a missing name falls back to a short ID.
   const { data: actors } = useQuery({
@@ -169,28 +194,21 @@ export default function RulebookVersionView({ id, version, lifecycle }: { id: st
     return <div role="alert" className="rounded-xl border-2 border-ink bg-white p-6 text-sm text-red-700">{error instanceof Error ? error.message : 'Failed to load this version'}</div>;
   }
 
+  const data = versionData ?? {};
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-stone-600">
-        <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5"><CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Uploaded {displayDate(versionData?.createdAt)}{uploadedBy && <> by <span className="font-medium text-stone-800">{uploadedBy}</span></>}</span>
-        <span className="inline-flex items-center gap-1.5 rounded-md border-2 border-ink bg-white px-2.5 py-1.5">Code rulebook</span>
+      <VersionTabs current={tab} count={codeRules(data).length} showResults={Boolean(lifecycle)} />
+      <div className={lifecycle ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]' : undefined}>
+        {tab === 'results' && lifecycle ? (
+          <RulebookResults name={lifecycle.name} version={version}
+            status={displayStatus(version, data.status, lifecycle.info)} defaultVersion={defaultVersion(lifecycle.info)} />
+        ) : tab === 'source' ? (
+          <RulebookSource versionData={data} uploadedBy={uploadedBy} sharedFromOtherTeam={sharedFromOtherTeam} />
+        ) : (
+          <CodeRulebookBody versionData={data} />
+        )}
+        {lifecycle && <RulebookLifecycle id={id} version={version} versionData={data} publishedBy={publishedBy} {...lifecycle} />}
       </div>
-
-      {lifecycle ? (
-        <>
-          <VersionTabs current={tab} />
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
-            {tab === 'results'
-              ? <RulebookResults name={lifecycle.name} version={version}
-                  status={displayStatus(version, versionData?.status, lifecycle.info)} defaultVersion={defaultVersion(lifecycle.info)} />
-              : <CodeRulebookBody versionData={versionData ?? {}} />}
-            <RulebookLifecycle id={id} version={version} versionData={versionData ?? {}} publishedBy={publishedBy} {...lifecycle} />
-          </div>
-        </>
-      ) : (
-        <CodeRulebookBody versionData={versionData ?? {}} />
-      )}
-
     </>
   );
 }

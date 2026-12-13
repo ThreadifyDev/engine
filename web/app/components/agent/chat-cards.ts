@@ -58,7 +58,7 @@ export function waitForAnswer(signal: AbortSignal, present: (answer: (value: str
     present(value => {
       if (!value.trim() || signal.aborted) return;
       signal.removeEventListener('abort', cancel);
-      resolve(value.trim().slice(0, 4000));
+      resolve(value.trim().slice(0, 5000));
     });
   });
 }

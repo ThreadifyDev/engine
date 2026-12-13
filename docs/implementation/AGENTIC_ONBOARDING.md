@@ -2,16 +2,33 @@
 
 The universal Threadify agent can turn a saved company-process description and
 uploaded documents into a reviewed understanding, then generate separate
-rulebooks, jobs, entity profile definitions, and webhook handlers. The process
-workspace is `/u/processes`; it uses the existing bottom-right agent conversation.
+rulebooks, jobs, entity profile definitions, and webhook handlers. Open **Ask agent → Set up a process** to start or resume work.
+During a conversation, choose **Process design**. Saved drafts belong to your
+workspace account and remain available across chats and reloads. The old
+`/u/processes` link opens setup in the agent. Direct review links still work.
+
+## Skill selection
+
+The [process-design skill](../../threadify-agent/skills/process-design/SKILL.md)
+defines how the agent conducts intake, analyzes sources, revises designs and
+generates resources. Ask in plain language or type `$process-design` in chat.
+For plain language the agent can discover the skill through the Harnest catalog.
+For explicit actions the browser sends `$process-design` followed by a JSON
+object containing only `action` and `design_id`. Harnest loads the skill for
+that turn. The browser handles attachments, question cards and saving replies.
+The Engine checks permissions, revisions and approvals independently.
 
 ## Using the flow
 
-1. Choose **Describe your process** during onboarding, from the agent, or from
-   Rulebooks/Entity Profiles. Save an explanation and optionally upload documents.
-   A process explained in the universal agent's chat can be saved directly with
-   `create_process_design`, without retyping it in the designer.
-2. Start analysis. Each bounded source section has separate specialists for
+1. Tell the agent what happens first, or attach a document. Sending the first
+   message creates a private draft with an editable working title. The agent
+   asks for missing details one question at a time. Each answer becomes source
+   evidence before the agent continues. **Resume a process** restores any
+   unanswered card, even after a reload. The agent reads the saved evidence
+   to continue. The chat transcript itself is not needed for recovery.
+   Reviewed drafts open at their current review stage. Choose **Analyze process**
+   when you're ready. Resuming alone never starts analysis.
+2. During analysis, each bounded source section has separate specialists for
    policies/approvals, services/integrations, entities/data, and operations/exceptions.
    Larger inputs create multiple independent assignments within each specialty.
    Synthesis combines their findings into business areas, requirements, resource
@@ -68,6 +85,12 @@ and conflicting policies remain intact. Operations specialists also retain
 material facts outside the other specialties. Original saved analysis plans can
 still resume after this upgrade; explicit reanalysis adopts the specialty plan.
 Generation assignments receive relevant portions of that canonical catalog.
+For a single file, its independent review serves as the final report. Multiple
+files still get a combined review. Older runs keep their original task plan.
+Chat shows saved task labels, completion counts and validation repair attempts.
+The Engine stores validation feedback on each task. The final save sends only
+the approved plan and draft fields. If all tasks finished but saving was
+interrupted, **Finish saving** resumes assembly without running authors again.
 
 Specialists use Harnest `SubAgent` with the configured model gateway, inherited
 caller identity, and private task histories. `THREADIFY_PROCESS_CONCURRENCY`

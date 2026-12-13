@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -53,6 +54,25 @@ func TestThreadifySoftwareUsesAccountLicenseAndRetainedUpgradeKey(t *testing.T) 
 	}
 	if upgrades != 2 {
 		t.Fatalf("expected both retry requests, got %d", upgrades)
+	}
+}
+
+func TestThreadifySoftwareMissingRollout(t *testing.T) {
+	for _, code := range []int{404, 403, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+		}))
+		rt := &Runtime{cfg: Config{URL: srv.URL, LicenseKey: "test"}, client: srv.Client()}
+		state, err := rt.ThreadifySoftware(context.Background())
+		srv.Close()
+		var apiErr *RegistryAPIError
+		if code == 404 {
+			if err != nil || state == nil || state.Hosted || state.UpdateAvailable || state.Reason != "no_rollout" {
+				t.Fatalf("unexpected missing rollout: %+v, %v", state, err)
+			}
+		} else if !errors.As(err, &apiErr) || apiErr.Status != code {
+			t.Fatalf("expected status %d, got %v", code, err)
+		}
 	}
 }
 

@@ -10,13 +10,14 @@ export type RulebookDraft = {
 export type ClientToolHost = {
   getContext: () => unknown;
   getEngineSettings: () => Promise<{ public_url: string; config_public_url: string; source: 'config' | 'ui' | 'unset' }>;
+  openProcessSetup: () => void;
   navigate: (path: string) => Promise<void>;
   getDraft: () => RulebookDraft;
   writeDraft: (source: string) => RulebookDraft;
   can?: (permission: string) => boolean;
   previewDraft?: (kind: DraftKind, source: string) => Promise<unknown>;
   getChatDrafts?: () => unknown;
-  askQuestion?: (question: QuestionSpec) => Promise<string>;
+  askQuestion?: (question: QuestionSpec, designId?: string) => Promise<string>;
 };
 
 /** A code rulebook imports the rules SDK and exports rulebook(...). */
@@ -59,7 +60,10 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object.');
     if (call.name === 'ask_question') {
       if (!host.askQuestion) throw new Error('Question cards are unavailable.');
-      const answer = await host.askQuestion(questionSpec(args));
+      if (args.design_id && (!permitted('agent.use') || typeof args.design_id !== 'string' || !uuid.test(args.design_id))) {
+        throw new Error('Invalid process for this question.');
+      }
+      const answer = await host.askQuestion(questionSpec(args), typeof args.design_id === 'string' && args.design_id ? args.design_id : undefined);
       signal.throwIfAborted();
       return { ok: true, answer };
     }
@@ -90,6 +94,10 @@ export async function executeFrontendTool(call: HarnestClientTool, host: ClientT
       const requiredPerm = pagePermissions[page];
       if (requiredPerm && !permitted(requiredPerm)) {
         return { ok: false, error: `Insufficient permissions: ${requiredPerm} required.` };
+      }
+      if (page === 'processes') {
+        host.openProcessSetup();
+        return { ok: true, view: 'Process setup in the agent sidebar' };
       }
       const path = navigationPath(args);
       await host.navigate(path);

@@ -1,25 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useParams } from 'react-router';
-import { ArrowLeft, Check, CheckCircle2, Copy, Download, FileText, ListChecks, Loader2, Play, Save, Sparkles, Square, Trash2, Upload } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Download, FileText, ListChecks, Loader2, Play, Save, Sparkles, Square, Trash2, Upload } from 'lucide-react';
 import ProcessMarkdown from '~/components/processes/ProcessMarkdown';
 import WorkspacePage from '~/components/WorkspacePage';
 import Alert from '~/components/Alert';
-import RulebookEditor from '~/components/RulebookEditor';
+import { processActivity } from '~/components/agent/process-activity';
 import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import UnderstandingEditor, { ProcessField, processButton, processInput } from '~/components/processes/UnderstandingEditor';
 import MarkdownField from '~/components/processes/MarkdownField';
-import ArtifactDetails from '~/components/processes/ArtifactDetails';
+import ArtifactReview from '~/components/processes/ArtifactReview';
 import ArtifactNavigator from '~/components/processes/ArtifactNavigator';
 import { GuideDisclosure } from '~/components/GettingStartedGuide';
 import { TabBar } from '~/components/TabBar';
 import { recordProcessAnswer, type DecisionKind } from '~/lib/process-questions';
 import {
-  artifactDisplayName, artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview,
-  type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessValidation,
+  artifactDisplayName, artifactFilename, openProcessEditor, processAgentLabel, processAgentPrompt, processChanges, processResume, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, uploadProcessDocuments,
+  type ProcessDesign, type ProcessDocument, type ProcessEditorState, type ProcessStage, type ProcessValidation,
 } from '~/lib/process-design';
 
-type Tab = 'sources' | 'understanding' | 'files';
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The process could not be updated. Try again.';
 
 function download(name: string, contents: string, type = 'text/plain') {
@@ -54,7 +53,9 @@ export default function ProcessWorkspace() {
   const agent = useAgent();
   const [state, setState] = useState<ProcessEditorState | null>(null);
   const stateRef = useRef(state); stateRef.current = state;
-  const [tab, setTab] = useState<Tab>('sources');
+  // Follow saved progress until the user chooses a step or starts editing.
+  const [selectedTab, setTab] = useState<ProcessStage | null>(null);
+  const tab = selectedTab ?? (state ? processResume(state.remote).tab : 'sources');
   const [selectedArtifact, setSelectedArtifact] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -67,7 +68,11 @@ export default function ProcessWorkspace() {
   const uploadInput = useRef<HTMLInputElement>(null);
   const permitted = can('agent.use');
   const ready = agent.isEnabled && agent.agentStatus.status === 'ready';
-  const { setContextDetail } = agent;
+  const { setContextDetail, setProcessReviewBlocked } = agent;
+  useEffect(() => {
+    setProcessReviewBlocked(Boolean(state?.dirty || busy));
+    return () => setProcessReviewBlocked(false);
+  }, [state?.dirty, busy, setProcessReviewBlocked]);
   const savedTitle = state?.remote.id === designID ? state.remote.title : undefined;
   useEffect(() => {
     const path = `/u/processes/${designID}`;
@@ -80,7 +85,7 @@ export default function ProcessWorkspace() {
   }, []);
 
   useEffect(() => {
-    setState(null); setError(''); setValidation(null); setTab('sources');
+    setState(null); setError(''); setValidation(null); setTab(null); setNotice(''); setSyncError(''); setSelectedArtifact('');
     if (!permitted) return;
     const controller = new AbortController();
     let inFlight = false;
@@ -93,7 +98,10 @@ export default function ProcessWorkspace() {
         if (controller.signal.aborted || epoch !== requestEpoch.current) return;
         if (!progress || stateRef.current?.remote.revision !== progress.revision || stateRef.current?.remote.id !== designID) {
           const process = await processDesignAPI.get(designID, controller.signal);
-          if (!controller.signal.aborted && epoch === requestEpoch.current) { accept(process); loaded = true; }
+          if (!controller.signal.aborted && epoch === requestEpoch.current) {
+            accept(process);
+            loaded = true;
+          }
         } else {
           setState(current => current ? receiveProcessProgress(current, progress) : current);
         }
@@ -130,6 +138,7 @@ export default function ProcessWorkspace() {
   };
 
   const edit = (patch: Partial<ProcessDesign>) => {
+    setTab(tab);
     setState(current => current ? { ...current, working: { ...current.working, ...patch }, dirty: true } : current);
     setValidation(null); setCopied(''); setNotice('');
   };
@@ -175,15 +184,7 @@ export default function ProcessWorkspace() {
     const files = Array.from(event.target.files ?? []); event.target.value = '';
     const current = stateRef.current;
     if (!current || current.dirty || !files.length) return;
-    await mutate('Uploading documents', async () => {
-      let process = current.remote;
-      for (const file of files) {
-        if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name} exceeds the 10 MB document limit. Split it into smaller documents and try again.`);
-        process = await processDesignAPI.upload(designID, process.revision, file);
-        accept(process, true);
-      }
-      return process;
-    });
+    await mutate('Uploading documents', () => uploadProcessDocuments(current.remote, files, process => accept(process, true)));
   };
 
   const validate = async () => {
@@ -205,36 +206,36 @@ export default function ProcessWorkspace() {
   const remote = state?.remote;
   const run = remote?.run;
   const running = run?.status === 'running';
-  const locked = Boolean(busy || remote?.receipts?.length);
+  const activity = running && run.phase === 'generation' ? processActivity(run) : undefined;
+  const needsSave = activity && activity.completed === activity.total;
+  const locked = Boolean(busy || remote?.receipts?.length || agent.processSetup?.saving);
   const unchanged = Boolean(state && !state.dirty && !state.conflict);
-  const actionReady = unchanged && ready && !agent.isSending && !busy;
+  const actionReady = unchanged && ready && !agent.isSending && !busy && !agent.processSetup?.saving;
   const artifact = process?.artifacts.find(item => item.id === selectedArtifact) ?? process?.artifacts[0];
   const checked = validation && validation.revision === remote?.revision && !state?.dirty ? validation.value : null;
   const allCreated = Boolean(remote?.artifacts.length && remote.receipts.length === remote.artifacts.length);
   const canApply = Boolean(remote?.artifacts.every(item => item.kind === 'profile' ? can('entity_profile_type.update') : item.kind === 'webhook' ? can('rulebook.update.*') || can('fused_connector.update') || can('nango_connector.update') : item.kind === 'job' ? can('rulebook.update.*') : can('rulebook.create') || can('rulebook.update.*')));
 
-  return <WorkspacePage wide eyebrow="Process designer" title={process?.title || 'Your process'}
-    description="Understand the process together, generate connected resources, and approve the exact code you want to create."
-    actions={<button type="button" className={processButton} disabled={!agent.isEnabled} onClick={agent.openAgent}><Sparkles className="h-4 w-4" />Open agent</button>}>
-    <Link to="/u/processes" className="mb-5 inline-flex items-center gap-2 rounded text-sm font-semibold text-stone-500 hover:text-ink"><ArrowLeft className="h-4 w-4" />All process drafts</Link>
+  return <WorkspacePage wide fullWidthTitle eyebrow="Process review" title={process?.title || 'Your process'}
+    description="Review the agent’s understanding, then check the generated files before creating drafts."
+    actions={agent.isEnabled ? <>
+      <button type="button" className={processButton} onClick={() => agent.openProcessSetup()}>Start or resume a process</button>
+      {!agent.isOpen && <button type="button" className={processButton} onClick={agent.openAgent}><Sparkles className="h-4 w-4" />Open agent</button>}
+    </> : permitted && <Link className={processButton} to="/u/processes">Saved processes</Link>}>
     {!permitted ? <Alert type="error" message="You need agent access to view this process." /> : !state || !process || !remote ? syncError ? <div role="alert"><Alert type="error" message={syncError} /></div> : <p role="status" className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600">Loading process…</p> : <>
       {syncError && <div role="status" className="mb-4"><Alert type="error" message={`Progress could not be refreshed: ${syncError}`} /></div>}
       {error && <div role="alert" className="mb-4"><Alert type="error" message={error} /></div>}
       {notice && <div role="status" className="mb-4"><Alert type="info" message={notice} /></div>}
       {!ready && <div className="mb-4"><Alert type="info" message={`${agent.agentStatus.status === 'starting' ? 'The agent is starting.' : 'The agent is unavailable.'} You can still review and edit this saved process.`} /></div>}
-      <ol aria-label="Process design stages" className="mb-6 grid grid-cols-3 gap-2 text-xs font-bold">
-        {['Explain or upload', 'Confirm understanding', 'Review and create'].map((label, index) => <li key={label} className={`rounded-lg border-2 border-ink px-3 py-3 ${index === 0 ? 'bg-cloud-light' : index === 1 && remote.approval || index === 2 && allCreated ? 'bg-mint' : 'bg-white'}`}><span className="mr-1.5">{index + 1}.</span>{label}</li>)}
-      </ol>
-
       {run && <section aria-labelledby="process-progress-heading" className="mb-6 rounded-2xl border-[3px] border-ink bg-white p-5 shadow-md sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="process-progress-heading" className="text-xl">{run.phase === 'analysis' ? 'Process analysis' : 'Resource generation'}</h2><p className="mt-1 text-xs text-stone-500">{run.tasks.filter(task => task.status === 'completed').length} of {run.tasks.length} tasks complete · {run.status}</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="process-progress-heading" className="text-xl">{run.phase === 'analysis' ? 'Process analysis' : 'Resource generation'}</h2><p className="mt-1 text-xs text-stone-500">{run.tasks.filter(task => task.status === 'completed').length} of {run.tasks.length} tasks complete · {needsSave ? agent.isSending ? 'saving' : 'save pending' : run.status}</p></div>
           <div className="flex gap-2">{running && <button type="button" className={processButton} disabled={Boolean(busy)} onClick={stop}><Square className="h-3 w-3" />Stop tasks</button>}
-            {run.status !== 'completed' && <button type="button" className={processButton} disabled={!actionReady || run.status === 'cancelled'} onClick={() => launch(run.phase)}><Play className="h-3.5 w-3.5" />Continue {run.phase}</button>}</div>
+            {run.status !== 'completed' && <button type="button" className={processButton} disabled={!actionReady || run.status === 'cancelled'} onClick={() => launch(run.phase)}><Play className="h-3.5 w-3.5" />{needsSave ? 'Finish saving' : `Continue ${run.phase}`}</button>}</div>
         </div>
         <GuideDisclosure openLabel="Specialist tasks and reviewer findings" closeLabel="Hide specialist tasks and reviewer findings" icon={ListChecks} className="mt-3">
         <ul className="grid max-h-96 gap-2 overflow-auto md:grid-cols-2">{run.tasks.map(task => <li key={task.id} className="flex items-start gap-2 rounded-lg bg-stone-50 px-3 py-2 text-xs">
           {task.status === 'running' ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : task.status === 'completed' ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" /> : <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-stone-300" />}
-          <div className="min-w-0 flex-1"><span className="font-semibold">{task.label}</span><span className="ml-2 text-stone-500">{task.status}</span>{task.error && <p className="mt-1 break-words text-red-700">{task.error}</p>}{taskReview(task) && <GuideDisclosure openLabel="Reviewer findings" closeLabel="Hide reviewer findings" icon={CheckCircle2} className="mt-2 rounded border border-stone-200 bg-white p-2"><ProcessMarkdown>{taskReview(task)!}</ProcessMarkdown></GuideDisclosure>}</div>
+          <div className="min-w-0 flex-1"><span className="font-semibold">{task.label}</span><span className="ml-2 text-stone-500">{task.repairAttempt ? `Fixing validation errors · attempt ${task.repairAttempt}` : task.status}</span>{task.error && <p className="mt-1 break-words text-red-700">{task.error}</p>}{taskReview(task) && <GuideDisclosure openLabel="Reviewer findings" closeLabel="Hide reviewer findings" icon={CheckCircle2} className="mt-2 rounded border border-stone-200 bg-white p-2"><ProcessMarkdown>{taskReview(task)!}</ProcessMarkdown></GuideDisclosure>}</div>
         </li>)}</ul></GuideDisclosure>
       </section>}
 
@@ -246,10 +247,10 @@ export default function ProcessWorkspace() {
 
       <div className="mb-5 flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center">
         <div className="min-w-0 xl:flex-1">
-          <TabBar<Tab> label="Process review views" value={tab} panelId="process-review-panel" onChange={next => { if (!state.dirty) setTab(next); }} items={[
-            { value: 'sources', label: 'Explanation & documents', shortLabel: 'Sources', disabled: state.dirty && tab !== 'sources' },
-            { value: 'understanding', label: 'Understanding', shortLabel: 'Process', disabled: state.dirty && tab !== 'understanding' },
-            { value: 'files', label: `Files (${process.artifacts.length})`, disabled: state.dirty && tab !== 'files' },
+          <TabBar<ProcessStage> label="Process review views" value={tab} panelId="process-review-panel" onChange={next => { if (!state.dirty) setTab(next); }} items={[
+            { value: 'sources', label: '1. Explain or upload', shortLabel: 'Sources', disabled: state.dirty && tab !== 'sources' },
+            { value: 'understanding', label: '2. Confirm understanding', shortLabel: 'Process', disabled: state.dirty && tab !== 'understanding' },
+            { value: 'files', label: `3. Review files (${process.artifacts.length})`, shortLabel: `Files (${process.artifacts.length})`, disabled: state.dirty && tab !== 'files' },
           ]} />
         </div>
         <div className="flex items-center justify-between gap-3 xl:shrink-0"><span className="min-w-0 text-xs text-stone-500">{state.dirty ? 'Unsaved changes' : `Saved · revision ${remote.revision}`}</span><button type="button" className={`${processButton} shrink-0 bg-pitch`} disabled={!state.dirty || state.conflict || Boolean(busy) || Boolean(remote.receipts.length)} onClick={save}>{busy === 'Saving' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}Save changes</button></div>
@@ -284,9 +285,12 @@ export default function ProcessWorkspace() {
         </> : <p className="rounded-xl border-2 border-dashed border-stone-300 p-6 text-sm text-stone-500">{running ? 'Analysis is in progress. The combined understanding will appear here.' : 'Add your explanation or documents, then ask the agent to analyze the process.'}</p>}
       </section>}
 
-      {tab === 'files' && <section id="process-review-panel" role="tabpanel" aria-label="Generated files" className="min-w-0 space-y-5">
-        {!process.artifacts.length ? <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600 shadow-md">{running ? 'Specialists are preparing your files. Their completed proposals are saved as they finish.' : 'Confirm the process understanding to generate the rulebooks, jobs, and profiles for review.'}</div> : <>
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+      {tab === 'files' && <section id="process-review-panel" role="tabpanel" aria-label="Generated files" className="process-files min-w-0 space-y-5">
+        {!process.artifacts.length ? <div className="rounded-2xl border-[3px] border-ink bg-white px-6 py-10 text-sm text-stone-600 shadow-md">{needsSave && !agent.isSending
+          ? 'Review is complete. Choose Finish saving to assemble the saved work without generating it again.'
+          : activity ? <><strong className="block">{activity.label}</strong>{activity.detail}</>
+          : 'Confirm the process understanding to generate the rulebooks, jobs, and profiles for review.'}</div> : <>
+          <div className="process-file-layout grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-4">
             <ArtifactNavigator artifacts={process.artifacts} selectedId={artifact?.id} onSelect={setSelectedArtifact} />
             {artifact && <div className="min-w-0 overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
               <div className="space-y-3 border-b border-stone-200 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1 basis-48">
@@ -296,8 +300,9 @@ export default function ProcessWorkspace() {
               </div><div className="flex flex-wrap gap-2">
                 <button type="button" className={processButton} onClick={async () => { try { await navigator.clipboard.writeText(artifact.source); setCopied(artifact.id); } catch { setError('Could not copy. Select the code and copy it manually.'); } }}><Copy className="h-3.5 w-3.5" />{copied === artifact.id ? 'Copied' : 'Copy'}</button>
                 <button type="button" className={processButton} onClick={() => download(artifactFilename(artifact), artifact.source)}><Download className="h-3.5 w-3.5" />Download</button>
-              </div></div><ArtifactDetails key={artifact.id} artifact={artifact} understanding={process.understanding} /></div>
-              <RulebookEditor key={artifact.id} appearance="soft" ariaLabel={`${artifact.kind} source for ${artifact.name}`} value={artifact.source} readOnly={locked} onChange={source => edit({ artifacts: process.artifacts.map(item => item.id === artifact.id ? { ...item, source, summary: '' } : item) })} height="480px" />
+              </div></div></div>
+              <ArtifactReview key={artifact.id} artifact={artifact} understanding={process.understanding} locked={locked}
+                onChange={source => edit({ artifacts: process.artifacts.map(item => item.id === artifact.id ? { ...item, source, summary: '' } : item) })} />
               {checked?.artifacts.find(item => item.id === artifact.id)?.errors.map((message, i) => <p key={i} className="border-t border-red-100 bg-red-50 px-4 py-2 text-xs text-red-800">{message}</p>)}
             </div>}
           </div>

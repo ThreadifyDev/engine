@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { processAgentPrompt, processDesignAPI, uploadProcessDocuments, type IntakeDraft, type ProcessDesign } from '~/lib/process-design';
+import { canContinueIntake, intakeDraft, intakeTitle, saveIntakeAnswer, saveIntakeQuestion } from '~/lib/process-intake';
 import AgentSidebar from './AgentSidebar';
 import AgentToggleButton from './AgentToggleButton';
-import { getAgentContext, supportsAgent, type AgentMessage } from './agent-preview';
+import { getAgentContext, supportsAgent, type AgentMessage, type AgentContext } from './agent-preview';
 import { agentInput, connectedPageContext } from './agent-input';
-import { AgentStateContext } from './agent-context';
+import { AgentStateContext, type ProcessSetupDraft } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
 import { executeFrontendTool, type RulebookDraft } from './client-tools';
-import { completedToolActivities, updateToolActivity } from './tool-activity';
+import { processPhase } from './process-activity';
+import { completedToolActivities, toolResult, updateToolActivity } from './tool-activity';
 import { useAgentStatus } from './use-agent-status';
 import { agentError } from './agent-error';
 import { usePermissions } from '~/components/SessionProvider';
@@ -25,13 +28,16 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const enabled = signedInRoute && canUseAgent && agentStatus.enabled;
   const isReady = enabled && agentStatus.status === 'ready';
   const isSupported = supportsAgent(location.pathname);
+  const intakeBusy = useRef(false);
+  const [processSetup, setProcessSetup] = useState<ProcessSetupDraft | null>(null);
+  const [processReviewBlocked, setProcessReviewBlocked] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [isCompact, setIsCompact] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
   const [includeContext, setIncludeContext] = useState(true);
   const [detailed, setDetailed] = useState(() => { try { return localStorage.getItem('threadify.agent.detailed') === 'true'; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem('threadify.agent.detailed', String(detailed)); } catch { /* Storage may be disabled. */ } }, [detailed]);
   const [waitingForAnswer, setWaitingForAnswer] = useState(false);
-  const pendingAnswer = useRef<{ id: string; answer: (value: string) => void } | null>(null);
+  const pendingAnswer = useRef<{ id: string; answer: (value: string) => void; save?: (value: string) => Promise<void> } | null>(null);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -51,8 +57,8 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     const route = getAgentContext(location.pathname, location.search);
     return pageDetail?.path === location.pathname ? { ...route, detail: pageDetail.detail } : route;
   }, [location.pathname, location.search, pageDetail]);
-  const current = useRef({ context, includeContext, enabled });
-  current.current = { context, includeContext, enabled };
+  const current = useRef({ context, includeContext, enabled, processReviewBlocked });
+  current.current = { context, includeContext, enabled, processReviewBlocked };
   const visible = enabled && isSupported && isOpen;
 
   const writeDraft = useCallback((source: string, open = draftRef.current.open) => {
@@ -90,6 +96,19 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setIsOpen(true);
   }, [enabled, isSupported]);
+  const openProcessSetup = useCallback((source?: string) => {
+    if (!enabled || !isSupported) return;
+    if (pendingAnswer.current) { openAgent(); return; }
+    setProcessSetup(draft => draft?.hidden ? { ...draft, hidden: false } : draft ?? { text: '', files: [], source: includeContext ? source : undefined });
+    if (!isOpen) openAgent();
+  }, [enabled, isSupported, includeContext, isOpen, openAgent]);
+  const returnToChat = useCallback(() => {
+    setProcessSetup(draft => {
+      if (!draft || draft.saving || draft.hidden) return draft;
+      if (draft.draft || !(draft.text || draft.files.length)) return null;
+      return { ...draft, hidden: true };
+    });
+  }, []);
   const closeAgent = useCallback(() => {
     setIsOpen(false);
     requestAnimationFrame(() => {
@@ -111,6 +130,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     if (!enabled) {
       stop();
       setIsOpen(false);
+      setProcessSetup(null);
       setMessages([]);
       setComposer('');
       setIncludeContext(true);
@@ -144,18 +164,22 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     if (!isSupported) setIsOpen(false);
   }, [isSupported]);
 
-  const sendMessage = async (text: string, options?: { displayText?: string }) => {
+  const sendMessage = async (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft }) => {
+    let intake = options?.intake;
+    const turnContext = includeContext && !intake ? options?.context ?? context : undefined;
     const request = text.trim().slice(0, 4000);
-    const displayText = options?.displayText?.trim().slice(0, 4000) || request;
-    if (!request || runRef.current || !isReady || !isSupported) return;
+    const label = options?.displayText?.trim() || request;
+    const displayText = label.length > 4000 ? label.slice(0, 4000) + '…' : label;
+    if (!request || runRef.current || !isReady || !isSupported || (intakeBusy.current && !intake)) return;
     const controller = new AbortController();
     runRef.current = controller;
     setIsSending(true);
     setError('');
-    const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: displayText, context: includeContext ? context : undefined };
-    const reply: AgentMessage = { role: 'assistant', text: '', id: crypto.randomUUID(), tools: [], phase: 'working' };
+    const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: displayText, context: turnContext };
+    const reply: AgentMessage = { intake, role: 'assistant', text: '', id: crypto.randomUUID(), tools: [], phase: 'working' };
     setMessages(previous => [...previous, user, reply]);
-    setComposer('');
+    returnToChat();
+    if (!options?.displayText) setComposer('');
     const update = (change: (message: AgentMessage) => AgentMessage) => {
       if (controller.signal.aborted) return;
       setMessages(previous => previous.map(message => message.id === reply.id ? change(message) : message));
@@ -167,10 +191,17 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       if (event.output) update(message => ({ ...message, tools: completedToolActivities(message.tools, event.output) }));
       if (event.type === 'response.continuing') update(message => ({ ...message, phase: 'continuing', continuingFrom: event.name }));
       if (event.type === 'response.text.delta') update(message => ({ ...message, text: message.text + (event.delta ?? '') }));
-      if (event.type === 'response.tool_call' && event.name) toolStatus(event.id ?? event.name, event.name, 'running');
-      if (event.type === 'response.tool_result' && event.name) toolStatus(event.callId ?? event.name, event.name, 'completed');
+      if (event.type === 'response.tool_call' && event.name) {
+        const name = event.name;
+        const designId = processPhase(name) && typeof event.arguments?.design_id === 'string' ? event.arguments.design_id : undefined;
+        update(message => ({ ...message, tools: updateToolActivity(message.tools, { id: event.id ?? name, name, status: 'running', designId }) }));
+      }
+      if (event.type === 'response.tool_result' && event.name) {
+        const result = toolResult(event.callId ?? event.name, event.name, event.output);
+        update(message => ({ ...message, tools: updateToolActivity(message.tools, result) }));
+      }
       if (event.type === 'response.completed' && event.status === 'completed') update(message => ({ ...message, phase: 'completed', text: finalResponseText(event.outputText || message.text, event.output),
-        tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: 'completed' } : tool),
+        tools: message.tools?.map(tool => tool.status === 'running' ? { ...tool, status: processPhase(tool.name) ? 'partial' : 'completed' } : tool),
       }));
       if (event.type === 'error') throw new Error(typeof event.error === 'string' ? event.error : 'The agent could not complete this response.');
     };
@@ -178,7 +209,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       const session = sessionRef.current ?? (await harnest.createSession(displayText.slice(0, 70), controller.signal)).id;
       controller.signal.throwIfAborted();
       sessionRef.current = session;
-      const input = agentInput(request, includeContext ? context : undefined, detailed);
+      const input = agentInput(request, turnContext, detailed);
       await harnest.streamResponse(input, session, onEvent, controller.signal, async call => {
         controller.signal.throwIfAborted();
         toolStatus(`client:${call.id}`, call.name, 'running', true);
@@ -191,12 +222,29 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
             update(message => ({ ...message, text: '', cards: [...(message.cards ?? []), { id: call.id, type: 'draft', kind, source, preview, revision: 0 }] }));
             return { id: call.id, ...preview };
           },
-          askQuestion: async question => {
+          askQuestion: async (question, designId) => {
+            if ((intake || designId) && current.current.processReviewBlocked) {
+              throw new Error('Save your changes in process review before continuing.');
+            }
+            const saved = await saveIntakeQuestion(intake, designId, question);
+            controller.signal.throwIfAborted();
+            if (saved) intake = saved;
             const card: QuestionCard = { id: call.id, type: 'question', ...question, status: 'pending' };
-            update(message => ({ ...message, phase: 'waiting', text: '', cards: [...(message.cards ?? []), card] }));
+            update(message => ({ ...message, phase: 'waiting', intake, text: '', cards: [...(message.cards ?? []), card] }));
+            returnToChat();
             setWaitingForAnswer(true);
             try {
-              return await waitForAnswer(controller.signal, answer => { pendingAnswer.current = { id: call.id, answer }; });
+              return await waitForAnswer(controller.signal, answer => {
+                pendingAnswer.current = {
+                  id: call.id, answer,
+                  save: saved ? async value => {
+                    if (current.current.processReviewBlocked) throw new Error('Save your edits before answering this question.');
+                    const updated = await saveIntakeAnswer(saved, value);
+                    intake = intakeDraft(updated);
+                    update(message => ({ ...message, intake }));
+                  } : undefined,
+                };
+              });
             } finally {
               if (pendingAnswer.current?.id === call.id) pendingAnswer.current = null;
               if (runRef.current === controller) setWaitingForAnswer(false);
@@ -215,8 +263,13 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
           getEngineSettings: () => api.getEngineSettings(),
           getDraft: () => draftRef.current,
           writeDraft: source => writeDraft(source, true),
+          openProcessSetup,
           navigate: async path => {
             controller.signal.throwIfAborted();
+            if (current.current.processReviewBlocked && current.current.context.path !== path) {
+              throw new Error('Save changes to this process before switching pages.');
+            }
+            if (path.startsWith('/u/processes/')) returnToChat();
             navigate(path);
             const deadline = Date.now() + 5000;
             while (current.current.context.path !== path) {
@@ -228,7 +281,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
         }, controller.signal);
         toolStatus(`client:${call.id}`, call.name, output && typeof output === 'object' && 'ok' in output && !output.ok ? 'failed' : 'completed');
         return output;
-      }, includeContext ? context : undefined);
+      }, turnContext);
     } catch (cause) {
       if (!controller.signal.aborted) {
         sessionRef.current = null;
@@ -241,13 +294,77 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const newConversation = () => { stop(); setMessages([]); setComposer(''); setError(''); };
+  const guide = (process: ProcessDesign, displayText: string) => {
+    setProcessSetup(null);
+    // A resumed draft has its own saved context, independent of previous chat turns.
+    sessionRef.current = null;
+    void sendMessage(processAgentPrompt('intake', process.id), { displayText, intake: intakeDraft(process) });
+  };
 
-  const answerQuestion = (id: string, answer: string) => {
+  const resumeIntake = async (id: string) => {
+    if (!processSetup || intakeBusy.current || runRef.current || processReviewBlocked) return;
+    intakeBusy.current = true;
+    setProcessSetup({ ...processSetup, saving: true, error: undefined });
+    try {
+      const process = await processDesignAPI.get(id);
+      if (!current.current.enabled) return;
+      if (!canContinueIntake(process)) {
+        setProcessSetup(null);
+        if (!current.current.processReviewBlocked) navigate(`/u/processes/${encodeURIComponent(id)}`);
+      } else if (process.intakeQuestion || !isReady) {
+        setProcessSetup({ draft: process, text: '', files: [] });
+      } else {
+        guide(process, `Let’s continue “${process.title}”.`);
+      }
+    } catch (cause) {
+      if (current.current.enabled) setProcessSetup({ ...processSetup, error: cause instanceof Error ? cause.message : 'Could not load this draft.' });
+    } finally { intakeBusy.current = false; }
+  };
+
+  const submitIntake = async (answer?: string) => {
+    if (!processSetup || intakeBusy.current || runRef.current || processReviewBlocked) return;
+    const { draft, files, source } = processSetup;
+    const text = processSetup.text.trim();
+    if (!draft && !text && !files.length) return;
+    intakeBusy.current = true;
+    setProcessSetup({ ...processSetup, saving: true, error: undefined });
+    let saved = draft;
+    let uploaded = 0;
+    try {
+      if (draft?.intakeQuestion) {
+        if (!answer?.trim()) throw new Error('Enter your answer to continue.');
+        saved = await saveIntakeAnswer(draft, answer);
+      } else if (!saved) {
+        const description = source && includeContext ? `Process context: ${source}\n\n${text}` : text;
+        saved = await processDesignAPI.create(intakeTitle(text, files), description);
+      }
+      saved = await uploadProcessDocuments(saved, files, updated => { saved = updated; uploaded++; });
+      if (!current.current.enabled) return;
+      if (isReady) {
+        const label = answer || [text, ...files.map(file => file.name)].filter(Boolean).join('\n') || `Let’s continue “${saved.title}”.`;
+        guide(saved, label);
+      } else {
+        setProcessSetup({ draft: saved, files: [], text: '' });
+      }
+    } catch (cause) {
+      if (current.current.enabled) setProcessSetup({
+        ...processSetup, draft: saved, files: files.slice(uploaded),
+        error: cause instanceof Error ? cause.message : 'Could not save your progress.',
+      });
+    } finally { intakeBusy.current = false; }
+  };
+
+  const newConversation = () => { stop(); setProcessSetup(null); setMessages([]); setComposer(''); setError(''); };
+
+  const answerQuestion = async (id: string, answer: string) => {
     if (pendingAnswer.current?.id !== id || !answer.trim()) return;
     const pending = pendingAnswer.current;
+    // Keep the card editable on a failed write. The suspended model cannot
+    // continue until the user's exact reply is durable.
+    await pending.save?.(answer);
+    if (pendingAnswer.current !== pending) return;
     pendingAnswer.current = null;
-    setMessages(previous => previous.map(message => ({ ...message, cards: message.cards?.map(card => card.type === 'question' && card.id === id ? { ...card, status: 'answered', answer: answer.trim().slice(0, 4000) } : card) })));
+    setMessages(previous => previous.map(message => ({ ...message, cards: message.cards?.map(card => card.type === 'question' && card.id === id ? { ...card, status: 'answered', answer: answer.trim().slice(0, 5000) } : card) })));
     pending.answer(answer);
   };
   const editChatDraft = (id: string, source: string) => {
@@ -255,7 +372,9 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent, context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
+    <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent,
+      processSetup: processSetup?.hidden ? null : processSetup, submitIntake, resumeIntake, setProcessSetup, openProcessSetup, returnToChat, processReviewBlocked, setProcessReviewBlocked,
+      context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

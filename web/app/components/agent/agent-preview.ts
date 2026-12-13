@@ -1,5 +1,6 @@
 import { matchPath } from 'react-router';
 import { pages } from '~/routes';
+import type { IntakeDraft } from '~/lib/process-design';
 import type { ChatCard } from './chat-cards';
 
 export type AgentContext = { title: string; path: string; detail?: string; resource?: Record<string, string | undefined> };
@@ -13,14 +14,15 @@ export type AgentMessage = {
   role: 'user' | 'assistant';
   text: string;
   context?: AgentContext;
+  intake?: IntakeDraft;
   cards?: ChatCard[];
   phase?: 'working' | 'waiting' | 'continuing' | 'completed' | 'failed' | 'stopped';
   continuingFrom?: string;
-  tools?: { id: string; name: string; status: 'running' | 'completed' | 'failed' | 'stopped' }[];
+  tools?: { id: string; name: string; designId?: string; status: 'running' | 'completed' | 'failed' | 'stopped' | 'partial' }[];
 };
 
 export const previewTasks: { id: PreviewTask; title: string; description: string; prompt: string; requiredPermission: string }[] = [
-  { id: 'process', title: 'Design a business process', description: 'Explain it or upload your process documents', prompt: 'Open the process designer so I can explain my company process or upload documents. Help me review your understanding before generating rulebooks, jobs, and entity profiles.', requiredPermission: 'agent.use' },
+  { id: 'process', title: 'Set up a process', description: 'Describe it, attach documents or resume a draft', prompt: '', requiredPermission: 'agent.use' },
   { id: 'rulebook', title: 'Write a rulebook', description: 'Turn a workflow into rules', prompt: 'Help me write a rulebook for a refund workflow.', requiredPermission: 'rulebook.create' },
   { id: 'extraction', title: 'Set up OpenTelemetry', description: 'Configure the threadify-otel collector', prompt: 'Open the OpenTelemetry connector guide and explain how to configure threadify-otel.yaml.', requiredPermission: 'agent.use' },
   { id: 'investigation', title: 'Understand a workflow', description: 'Inspect steps, owners, and dependencies', prompt: 'Help me understand the workflow on this page, or help me find a thread to inspect.', requiredPermission: 'query.execution.read' },

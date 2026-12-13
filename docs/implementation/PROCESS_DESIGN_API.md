@@ -41,6 +41,7 @@ type Receipt = { artifactId: string; kind: ArtifactKind; name: string; id: strin
 type Process = {
   id: string; title: string; description: string; revision: number;
   documents: Document[]; understanding?: Understanding;
+  intakeQuestion?: { question: string; options: string[]; multiple: boolean };
   approval?: { id: string; hash: string; revision: number; approvedAt: string };
   artifacts: Artifact[]; run?: Run; receipts: Receipt[];
   review?: string; updatedAt: string;
@@ -57,6 +58,11 @@ type Process = {
   Source/understanding edits invalidate approval and active runs. Artifact edits
   invalidate resource validation and active generation, but preserve understanding
   approval when meaning is unchanged. All manual updates require exact revision.
+- During onboarding, send a separate `PUT` with `{ revision, intakeQuestion }`
+  to save one pending card. Send `{ revision, intakeAnswer: string }` to append
+  that question and answer to the explanation and clear the card atomically.
+  A new source edit or analysis invalidates the card. Stale replies return 409.
+  The draft list omits pending questions. A full read restores the card.
 - `POST /:designID/documents`: multipart `file` and `revision`; extracts and appends
   a document. `DELETE /:designID/documents/:documentID` with `{ revision }` removes it.
 - `POST /:designID/approve`: `{ revision }`; browser-session-only understanding
@@ -95,7 +101,7 @@ type Process = {
 
 The Python agent exposes fixed-purpose read, analyze, generate and revise tools;
 it exposes no understanding approval or resource apply tool. The universal agent
-opens `/u/processes` or `/u/processes/:designID`. UI buttons save/approve through
+opens setup in its sidebar or a saved review at `/u/processes/:designID`. UI buttons save/approve through
 the Engine and ask the universal agent to call the matching orchestration tool.
 
 Large-input analysis uses bounded parallel chunks, hierarchical synthesis, and a

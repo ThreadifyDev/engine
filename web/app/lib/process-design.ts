@@ -21,7 +21,7 @@ export type ProcessDocument = {
 export type ProcessTask = {
   id: string; role: string; label: string;
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-  result?: unknown; error?: string; leaseExpiresAt?: string;
+  result?: unknown; error?: string; leaseExpiresAt?: string; repairAttempt?: number;
 };
 export type ProcessRun = {
   id: string; phase: 'analysis' | 'generation';
@@ -29,7 +29,10 @@ export type ProcessRun = {
   approvalHash?: string; tasks: ProcessTask[];
 };
 export type ProcessReceipt = { artifactId: string; kind: ArtifactKind; name: string; id: string; version: number };
+export type IntakeQuestion = { question: string; options: string[]; multiple: boolean };
+export type IntakeDraft = Pick<ProcessDesign, 'id' | 'revision' | 'title'>;
 export type ProcessDesign = {
+  intakeQuestion?: IntakeQuestion;
   id: string; title: string; description: string; revision: number;
   documents: ProcessDocument[]; understanding?: ProcessUnderstanding;
   approval?: { id: string; hash: string; revision: number; approvedAt: string };
@@ -38,6 +41,7 @@ export type ProcessDesign = {
   hasUnderstanding?: boolean; artifactCount?: number;
 };
 export type ProcessUpdate = {
+  intakeQuestion?: IntakeQuestion; intakeAnswer?: string;
   revision: number; title?: string; description?: string;
   understanding?: ProcessUnderstanding; artifacts?: ProcessArtifact[];
 };
@@ -45,6 +49,8 @@ export type ProcessValidation = {
   valid: boolean; artifacts: { id: string; valid: boolean; errors: string[] }[];
 };
 export type ProcessProgress = Pick<ProcessDesign, 'id' | 'revision' | 'run' | 'updatedAt'>;
+
+export type ProcessStage = 'sources' | 'understanding' | 'files';
 
 /** User edits are evidence too; retain document references alongside the correction. */
 export function userRequirement(text = '', existing?: ProcessRequirement): ProcessRequirement {
@@ -99,6 +105,16 @@ export const processDesignAPI = {
   apply: (id: string, revision: number) => request<ProcessDesign>(`/${segment(id)}/apply`, { method: 'POST', body: JSON.stringify({ revision }) }),
 };
 
+// Each uploaded document advances the revision required by the next upload.
+export async function uploadProcessDocuments(process: ProcessDesign, files: File[], onUploaded?: (updated: ProcessDesign) => void) {
+  for (const file of files) {
+    if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name} exceeds the 10 MB document limit. Split it into smaller documents and try again.`);
+    process = await processDesignAPI.upload(process.id, process.revision, file);
+    onUploaded?.(process);
+  }
+  return process;
+}
+
 export type ProcessEditorState = { remote: ProcessDesign; working: ProcessDesign; baseRevision: number; dirty: boolean; conflict: boolean };
 export function openProcessEditor(process: ProcessDesign): ProcessEditorState {
   return { remote: process, working: process, baseRevision: process.revision, dirty: false, conflict: false };
@@ -143,14 +159,32 @@ export function artifactDisplayName(artifact: Pick<ProcessArtifact, 'name'>): st
     .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
-export function processAgentPrompt(phase: 'analysis' | 'generation', id: string): string {
-  const tool = phase === 'analysis' ? 'analyze_process' : 'generate_process_resources';
-  return `Please call ${tool} with design_id=${JSON.stringify(id)}. Use the saved process and report progress here. ${phase === 'analysis' ? 'Analyze all saved explanations and documents, splitting large content among specialists, then save the understanding for my review.' : 'Use only the approved understanding as fresh context and run independent resource specialists concurrently. Generate reviewable drafts; I will approve resource creation separately.'}`;
+// Harnest selects the skill for this turn. Process instructions live in its SKILL.md.
+export function processAgentPrompt(action: 'intake' | 'analysis' | 'generation' | 'review', id: string): string {
+  return `$process-design ${JSON.stringify({ action, design_id: id })}`;
 }
 
 export function processAgentLabel(phase: 'analysis' | 'generation', title: string): string {
   const name = title.trim() || 'this process';
   return phase === 'analysis'
     ? `Analyze ${name} and prepare an understanding for my review.`
-    : `Generate the resources for ${name} from the confirmed understanding, and correct validation errors before my review.`;
+    : `Generate drafts for ${name} from the confirmed understanding.`;
+}
+
+/** The list uses counts, while a full review contains the actual files and understanding. */
+export function processResume(process: ProcessDesign): { tab: ProcessStage; label: string } {
+  const files = process.artifactCount ?? process.artifacts?.length ?? 0;
+  const created = process.receipts?.length ?? 0;
+  const { phase, status } = process.run ?? {};
+  const tab = files || created || (phase === 'generation' && status === 'running') ? 'files'
+    : process.hasUnderstanding || process.understanding || process.approval || (phase === 'analysis' && status === 'running') ? 'understanding'
+    : 'sources';
+  let label = 'Add details or documents';
+  if (status === 'running') label = phase === 'analysis' ? 'Analyzing…' : 'Generating files…';
+  else if (status === 'failed') label = phase === 'analysis' ? 'Continue analysis' : 'Continue generation';
+  else if (created) label = created < files ? `${created} of ${files} resources created` : 'View created resources';
+  else if (files) label = 'Review generated files';
+  else if (process.approval) label = 'Generate files';
+  else if (tab === 'understanding') label = 'Review understanding';
+  return { tab, label };
 }

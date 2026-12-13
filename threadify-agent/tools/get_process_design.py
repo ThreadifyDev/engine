@@ -4,11 +4,12 @@ from harnest.lib.process_client import ProcessClient, ProcessError
 
 
 @tool
-async def get_process_design(design_id: str, artifact_id: str = "") -> dict[str, Any]:
+async def get_process_design(design_id: str, artifact_id: str = "", include_intake: bool = False) -> dict[str, Any]:
     """Read a saved process understanding, artifacts, approval and task progress.
 
     Args:
         design_id: Exact saved process UUID from list_process_designs, creation, or current page context.
+        include_intake: Read a bounded explanation and recent answers during onboarding.
         artifact_id: Optional exact artifact ID to read that file's source; otherwise returns metadata only.
     """
     try:
@@ -24,7 +25,12 @@ async def get_process_design(design_id: str, artifact_id: str = "") -> dict[str,
         def preview(items):
             return {"count": len(items), "preview": [item[:1000] for item in items[:10]],
                     "completeInDesigner": True}
-        return {"id": process["id"], "title": process["title"], "revision": process["revision"],
+        intake = {}
+        if include_intake and not understanding:
+            source = process.get("description", "")
+            intake = {"intake": {"excerpt": source if len(source) <= 12000 else source[:6000] + "\n…\n" + source[-6000:],
+                                 "truncated": len(source) > 12000, "pendingQuestion": process.get("intakeQuestion")}}
+        return {**intake, "id": process["id"], "title": process["title"], "revision": process["revision"],
                 "descriptionCharacters": len(process.get("description", "")),
                 "approval": process.get("approval"), "receipts": process.get("receipts", []),
                 "understanding": {"summary": understanding["summary"],

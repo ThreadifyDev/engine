@@ -4,10 +4,10 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 
 const output = await build({
-  stdin: { contents: "export * from './app/lib/process-design'; export * from './app/lib/process-questions';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
+  stdin: { contents: "export * from './app/lib/process-design'; export * from './app/lib/process-questions'; export * from './app/lib/process-intake';", resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
-const { processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, processAgentLabel, userRequirement, recordProcessAnswer, confirmedDecisions } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
+const { canContinueIntake, intakeTitle, saveIntakeQuestion, saveIntakeAnswer, processResume, uploadProcessDocuments, processDesignAPI, ProcessDesignError, receiveProcess, receiveProcessProgress, taskReview, openProcessEditor, processChanges, artifactFilename, processAgentPrompt, processAgentLabel, userRequirement, recordProcessAnswer, confirmedDecisions } = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString('base64')}`);
 
 test('confirming an answer preserves it as evidence and shares it with every resource', () => {
   const value = { ...design().understanding, questions: ['Who handles escalations?', 'What starts a lookup?'], gaps: ['Connect Jira'], artifacts: [{ id: 'job', requirementIds: ['R1'] }, { id: 'policy', requirementIds: ['R1'] }] };
@@ -146,17 +146,19 @@ test('process actions use session cookies, CSRF, and exact revisions without cre
   } finally { Object.assign(globalThis, saved); }
 });
 
-test('generation requests reference saved designs and reserve creation approval for the user', () => {
-  assert.match(processAgentPrompt('analysis', 'process-1'), /analyze_process/);
-  const prompt = processAgentPrompt('generation', 'process-1');
-  assert.match(prompt, /generate_process_resources/);
-  assert.match(prompt, /approved understanding as fresh context/);
-  assert.match(prompt, /concurrently/);
-  assert.match(prompt, /approve resource creation separately/);
+test('process actions invoke the process-design skill with only the action and saved ID', () => {
+  for (const action of ['intake', 'analysis', 'generation', 'review']) {
+    const prompt = processAgentPrompt(action, 'saved-id');
+    assert.match(prompt, /^\$process-design /);
+    assert.deepEqual(JSON.parse(prompt.slice('$process-design '.length)), { action, design_id: 'saved-id' });
+  }
+});
+
+test('artifact filenames cannot escape the download folder', () => {
   assert.equal(artifactFilename({ name: '../../unsafe/name', kind: 'job' }), '.._.._unsafe_name.job.ts');
 });
 
- test('process action labels use names while internal prompts keep stable identifiers', () => {
+test('process action labels use names while internal prompts keep stable identifiers', () => {
   const name = 'Supplier onboarding';
   const id = '11111111-1111-4111-8111-111111111111';
   for (const phase of ['analysis', 'generation']) {
@@ -181,4 +183,75 @@ test('plain-text HTTP failures retain their cause instead of reporting unreadabl
     globalThis.fetch = async () => new Response('bad receipt', { status: 201 });
     await assert.rejects(processDesignAPI.create('Support lookup', 'Check Jira first.'), /Check saved processes before retrying/);
   } finally { Object.assign(globalThis, saved); }
+});
+
+test('saved summaries and full reviews resume at the same stage', () => {
+  assert.equal(processResume({}).tab, 'sources');
+  assert.deepEqual(processResume({ hasUnderstanding: true }), processResume({ understanding: {} }));
+  assert.deepEqual(processResume({ hasUnderstanding: true }), { tab: 'understanding', label: 'Review understanding' });
+  assert.deepEqual(processResume({ approval: {} }), { tab: 'understanding', label: 'Generate files' });
+  assert.deepEqual(processResume({ artifactCount: 2 }), processResume({ artifacts: [{}, {}] }));
+  assert.deepEqual(processResume({ artifactCount: 2, receipts: [{}] }), { tab: 'files', label: '1 of 2 resources created' });
+  assert.deepEqual(processResume({ artifactCount: 2, receipts: [{}, {}] }), { tab: 'files', label: 'View created resources' });
+});
+
+test('resume points to work in progress and allows retry after a failed run', () => {
+  const run = (phase, status) => ({ run: { phase, status } });
+  assert.equal(processResume(run('analysis', 'running')).tab, 'understanding');
+  assert.equal(processResume(run('generation', 'running')).tab, 'files');
+  assert.deepEqual(processResume(run('analysis', 'failed')), { tab: 'sources', label: 'Continue analysis' });
+  assert.deepEqual(processResume({ ...run('generation', 'failed'), approval: {} }), { tab: 'understanding', label: 'Continue generation' });
+});
+
+test('document uploads use successive saved revisions and stop on a partial failure', async () => {
+  const upload = processDesignAPI.upload;
+  const calls = [], accepted = [];
+  processDesignAPI.upload = async (id, revision, file) => {
+    calls.push([id, revision, file.name]);
+    if (file.name === 'bad.pdf') throw new Error('Unreadable document');
+    return { id, revision: revision + 1 };
+  };
+  try {
+    const files = ['first.txt', 'bad.pdf', 'last.md'].map(name => new File(['source'], name));
+    await assert.rejects(uploadProcessDocuments({ id: 'saved', revision: 1 }, files, p => accepted.push(p.revision)), /Unreadable/);
+    assert.deepEqual(calls, [['saved', 1, 'first.txt'], ['saved', 2, 'bad.pdf']]);
+    assert.deepEqual(accepted, [2]);
+    const result = await uploadProcessDocuments({ id: 'saved', revision: 2 }, [files[2]]);
+    assert.equal(result.revision, 3);
+    await assert.rejects(uploadProcessDocuments(result, [{ name: 'big.txt', size: 10 * 1024 * 1024 + 1 }]), /10 MB/);
+    assert.equal(calls.length, 3);
+  } finally {
+    processDesignAPI.upload = upload;
+  }
+});
+
+test('onboarding derives a bounded title and resumes only intake drafts', () => {
+  assert.equal(intakeTitle('A supplier signs up. Then…', []), 'A supplier signs up');
+  assert.ok(Buffer.byteLength(intakeTitle('💡'.repeat(100), [])) <= 200);
+  assert.equal(intakeTitle('', [{name: 'Purchases.pdf'}]), 'Purchases');
+  assert.equal(canContinueIntake({}), true);
+  for (const reviewed of [{hasUnderstanding:true}, {approval:{}}, {artifactCount:2}, {run:{status:'running'}}, {understanding:{}}]) {
+    assert.equal(canContinueIntake(reviewed), false);
+  }
+});
+
+test('question and answer writes use the same draft and advance the saved revision', async () => {
+  const {update} = processDesignAPI;
+  const writes = [];
+  const question = {question:'Who handles refunds?', options:['Finance'], multiple:false};
+  processDesignAPI.update = async (id, patch) => {
+    writes.push([id, patch]);
+    return {id, title:'Returns', revision:patch.revision + 1, intakeQuestion:patch.intakeQuestion};
+  };
+  try {
+    const draft = {id:'returns', title:'Returns', revision:3};
+    assert.equal(await saveIntakeQuestion(undefined, undefined, question), undefined);
+    await assert.rejects(saveIntakeQuestion(draft, 'other', question), /another process/);
+    const saved = await saveIntakeQuestion(draft, undefined, question);
+    const answered = await saveIntakeAnswer(saved, 'Finance');
+    assert.equal(answered.revision,5);
+    assert.deepEqual(writes, [['returns',{revision:3,intakeQuestion:question}], ['returns',{revision:4,intakeAnswer:'Finance'}]]);
+    processDesignAPI.update = async () => { throw new Error('stale revision'); };
+    await assert.rejects(saveIntakeAnswer(saved, 'Another'), /stale revision/);
+  } finally { processDesignAPI.update = update; }
 });

@@ -75,6 +75,7 @@ type Approval struct {
 	ApprovedAt string `json:"approvedAt"`
 }
 type Task struct {
+	RepairAttempt  int             `json:"repairAttempt,omitempty"`
 	ID             string          `json:"id"`
 	Role           string          `json:"role"`
 	Label          string          `json:"label"`
@@ -99,19 +100,28 @@ type Receipt struct {
 	Version    int    `json:"version"`
 	SourceHash string `json:"sourceHash,omitempty"`
 }
+
+// IntakeQuestion is kept separately from evidence until the user answers.
+type IntakeQuestion struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+	Multiple bool     `json:"multiple"`
+}
+
 type Process struct {
-	ID            string         `json:"id"`
-	Title         string         `json:"title"`
-	Description   string         `json:"description"`
-	Revision      int            `json:"revision"`
-	Documents     []Document     `json:"documents"`
-	Understanding *Understanding `json:"understanding,omitempty"`
-	Approval      *Approval      `json:"approval,omitempty"`
-	Artifacts     []Artifact     `json:"artifacts"`
-	Run           *Run           `json:"run,omitempty"`
-	Receipts      []Receipt      `json:"receipts"`
-	Review        string         `json:"review,omitempty"`
-	UpdatedAt     string         `json:"updatedAt"`
+	IntakeQuestion *IntakeQuestion `json:"intakeQuestion,omitempty"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Description    string          `json:"description"`
+	Revision       int             `json:"revision"`
+	Documents      []Document      `json:"documents"`
+	Understanding  *Understanding  `json:"understanding,omitempty"`
+	Approval       *Approval       `json:"approval,omitempty"`
+	Artifacts      []Artifact      `json:"artifacts"`
+	Run            *Run            `json:"run,omitempty"`
+	Receipts       []Receipt       `json:"receipts"`
+	Review         string          `json:"review,omitempty"`
+	UpdatedAt      string          `json:"updatedAt"`
 	// Populated only by list projection; full designs carry the actual content.
 	HasUnderstanding bool `json:"hasUnderstanding,omitempty"`
 	ArtifactCount    int  `json:"artifactCount,omitempty"`
@@ -145,11 +155,13 @@ func ProgressOf(p *Process) *Progress {
 }
 
 type Edit struct {
-	Revision      int            `json:"revision"`
-	Title         *string        `json:"title,omitempty"`
-	Description   *string        `json:"description,omitempty"`
-	Understanding *Understanding `json:"understanding,omitempty"`
-	Artifacts     *[]Artifact    `json:"artifacts,omitempty"`
+	IntakeQuestion *IntakeQuestion `json:"intakeQuestion,omitempty"`
+	IntakeAnswer   *string         `json:"intakeAnswer,omitempty"`
+	Revision       int             `json:"revision"`
+	Title          *string         `json:"title,omitempty"`
+	Description    *string         `json:"description,omitempty"`
+	Understanding  *Understanding  `json:"understanding,omitempty"`
+	Artifacts      *[]Artifact     `json:"artifacts,omitempty"`
 }
 type Start struct {
 	Revision int    `json:"revision"`
@@ -157,10 +169,11 @@ type Start struct {
 	Tasks    []Task `json:"tasks"`
 }
 type TaskUpdate struct {
-	Claim  string          `json:"claim"`
-	Status string          `json:"status"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	RepairAttempt int             `json:"repairAttempt,omitempty"`
+	Claim         string          `json:"claim"`
+	Status        string          `json:"status"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	Error         string          `json:"error,omitempty"`
 }
 type Complete struct {
 	Understanding *Understanding `json:"understanding,omitempty"`
@@ -193,11 +206,13 @@ func (p *Process) cancelRun() {
 		for i := range p.Run.Tasks {
 			if p.Run.Tasks[i].Status != "completed" {
 				p.Run.Tasks[i].Status = "cancelled"
+				p.Run.Tasks[i].RepairAttempt = 0
 			}
 		}
 	}
 }
 func (p *Process) resetUnderstanding() {
+	p.IntakeQuestion = nil
 	p.cancelRun()
 	p.Approval = nil
 	p.Artifacts = []Artifact{}
@@ -209,6 +224,51 @@ func (p *Process) editable() error {
 	}
 	return nil
 }
+
+// Answer the exact saved question under the same revision check as other edits.
+// A late chat reply must never invalidate an analysis or an approval.
+func (p *Process) editIntake(e Edit) error {
+	if e.Title != nil || e.Description != nil || e.Understanding != nil || e.Artifacts != nil || (e.IntakeQuestion != nil && e.IntakeAnswer != nil) {
+		return invalid("Save one intake question or answer at a time")
+	}
+	if p.Understanding != nil || p.Approval != nil || len(p.Artifacts) > 0 || (p.Run != nil && p.Run.Status != "cancelled") {
+		return conflict("This process has moved on. Open its review to continue.")
+	}
+	if q := e.IntakeQuestion; q != nil {
+		if p.IntakeQuestion != nil {
+			return conflict("Answer the saved question before asking another")
+		}
+		if strings.TrimSpace(q.Question) == "" || utf8.RuneCountInString(q.Question) > 600 || len(q.Options) > 8 {
+			return invalid("Provide a short question with up to eight options")
+		}
+		seen := map[string]bool{}
+		for _, option := range q.Options {
+			key := strings.TrimSpace(option)
+			if key == "" || utf8.RuneCountInString(option) > 200 || seen[key] {
+				return invalid("Provide distinct, short options")
+			}
+			seen[key] = true
+		}
+		p.IntakeQuestion = q
+	} else {
+		if p.IntakeQuestion == nil {
+			return conflict("This question is no longer pending. Reopen the draft.")
+		}
+		answer := strings.TrimSpace(*e.IntakeAnswer)
+		if answer == "" || utf8.RuneCountInString(answer) > 5000 {
+			return invalid("Provide an answer up to 5,000 characters")
+		}
+		description := p.Description + "\n\n**Agent question**\n\n" + p.IntakeQuestion.Question + "\n\n**Your answer**\n\n" + answer
+		if len(description) > 2<<20 {
+			return invalid("Description exceeds 2 MB")
+		}
+		p.Description = description
+		p.IntakeQuestion = nil
+	}
+	p.changed()
+	return nil
+}
+
 func (p *Process) Edit(e Edit) error {
 	if e.Artifacts != nil && (e.Understanding != nil || e.Description != nil) {
 		return invalid("Edit understanding or resource source separately")
@@ -218,6 +278,9 @@ func (p *Process) Edit(e Edit) error {
 	}
 	if err := p.editable(); err != nil {
 		return err
+	}
+	if e.IntakeQuestion != nil || e.IntakeAnswer != nil {
+		return p.editIntake(e)
 	}
 	if e.Title != nil && (strings.TrimSpace(*e.Title) == "" || len(*e.Title) > 200) {
 		return invalid("Title must contain 1–200 characters")
@@ -392,11 +455,13 @@ func (p *Process) Start(s Start) error {
 		}
 		seen[t.ID] = true
 		t.Status = "queued"
+		t.RepairAttempt = 0
 		t.Result = nil
 		t.Error = ""
 		t.Claim = ""
 		t.LeaseExpiresAt = ""
 	}
+	p.IntakeQuestion = nil
 	p.Run = &Run{ID: uuid.NewString(), Phase: s.Phase, Status: "running", Tasks: s.Tasks}
 	if s.Phase == "generation" {
 		p.Run.ApprovalHash = p.Approval.Hash
@@ -425,6 +490,9 @@ func (p *Process) UpdateTask(runID, taskID string, u TaskUpdate) error {
 	if len(u.Result) > 1<<20 || len(u.Error) > 2000 {
 		return invalid("Task result exceeds its size limit")
 	}
+	if u.RepairAttempt < 0 || u.RepairAttempt > 2 || (u.RepairAttempt != 0 && (u.Status != "running" || p.Run.Phase != "generation")) {
+		return invalid("Invalid draft repair attempt")
+	}
 	if u.Status != "running" && u.Status != "completed" && u.Status != "failed" {
 		return invalid("Unsupported task status")
 	}
@@ -450,10 +518,17 @@ func (p *Process) UpdateTask(runID, taskID string, u TaskUpdate) error {
 			if t.Status == "running" && t.Claim != u.Claim && time.Now().Before(lease) {
 				return conflict("This task is running in another invocation")
 			}
+			// A heartbeat preserves the current repair stage. A new worker starts fresh.
+			if t.Status != "running" || t.Claim != u.Claim || u.RepairAttempt != 0 {
+				t.RepairAttempt = u.RepairAttempt
+			}
 			t.Claim = u.Claim
 			t.LeaseExpiresAt = time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339Nano)
 		} else if t.Status != "running" || t.Claim != u.Claim || !time.Now().Before(lease) {
 			return conflict("Task claim expired or belongs to another invocation")
+		}
+		if u.Status != "running" {
+			t.RepairAttempt = 0
 		}
 		t.Status = u.Status
 		t.Result = u.Result

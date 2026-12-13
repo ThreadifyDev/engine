@@ -23,7 +23,7 @@ async def create_process_design(title: str, description: str) -> dict[str, Any]:
         process = await ProcessClient.create(title, description)
         return {"status": "created", "design_id": process["id"], "revision": process["revision"],
                 "title": process["title"], "path": "/u/processes/" + process["id"],
-                "next": "Open this process for review or call analyze_process with its design_id. Documents can be uploaded in the designer."}
+                "next": "Continue intake using this design_id. Ask one essential question at a time if needed. Analyze when requested."}
     except ProcessError as error:
         if error.outcome_unknown:
             # A lost write response must not lead to a duplicate POST. Recover only

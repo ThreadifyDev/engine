@@ -384,6 +384,7 @@ class Work:
     dependencies: tuple[str, ...] = ()
     passages: tuple[dict, ...] = ()
     specialty: str = ""
+    claim: str = ""
 
     def task(self):
         return {"id": self.id, "role": self.role, "label": self.label}
@@ -514,7 +515,7 @@ async def _wave(client: ProcessClient, process: dict, work: list[Work],
             return  # Another invocation already owns this task; preserve its work.
         owned_claims[item.id] = claim
         try:
-            result = await execute(item, results)
+            result = await execute(replace(item, claim=claim), results)
             await client.task(run["id"], item.id, "completed", result=result, claim=claim)
         except asyncio.CancelledError:
             try:
@@ -694,7 +695,7 @@ def artifact_task_id(id: str) -> str:
     return "artifact_" + hashlib.sha256(id.encode()).hexdigest()[:24]
 
 
-def generation_work(understanding: dict) -> list[Work]:
+def generation_work(understanding: dict, *, resume_single_synthesis: bool = False) -> list[Work]:
     plans = understanding["artifacts"]
     # Resource source generation uses shared contracts, so individual authors can
     # run together even when saving their resulting definitions has a dependency.
@@ -716,7 +717,10 @@ def generation_work(understanding: dict) -> list[Work]:
             work.append(Work(id, "review_synthesis", f"Review handoffs in group {depth}.{i // REDUCE_WIDTH + 1}", tuple(level[i:i+REDUCE_WIDTH])))
             next_level.append(id)
         level = next_level
-    work.append(Work("review_process", "review_synthesis", "Review the complete process", tuple(level)))
+    # One file's review already covers the entire plan. Keep the original
+    # task graph for in-flight runs created before this optimization.
+    if len(authors) > 1 or resume_single_synthesis:
+        work.append(Work("review_process", "review_synthesis", "Review the complete process", tuple(level)))
     return work
 
 
@@ -761,8 +765,9 @@ async def generate(client: ProcessClient, restart: bool = False) -> dict:
     if not process.get("approval") or not process.get("understanding"):
         raise ProcessError("The user must confirm the saved process understanding before generation can start.")
     understanding = validate_understanding(process["understanding"])
-    work = generation_work(understanding)
     existing = process.get("run") or {}
+    work = generation_work(understanding, resume_single_synthesis=(
+        existing.get("status") == "running" and any(t["id"] == "review_process" for t in existing["tasks"])))
     if (not restart and existing.get("status") == "completed" and existing.get("phase") == "generation"
             and existing.get("approvalHash") == process["approval"]["hash"] and process.get("artifacts")):
         return await resources_ready(client, process)
@@ -773,8 +778,9 @@ async def generate(client: ProcessClient, restart: bool = False) -> dict:
         process = await client.start(process["revision"], "generation", [w.task() for w in work])
     if {t["id"] for t in process["run"]["tasks"]} != {w.id for w in work}:
         raise ProcessError("Generation assignments changed. Cancel this run and review the current understanding.")
-    references = await client.references()
     plans = {artifact_task_id(a["id"]): a for a in understanding["artifacts"]}
+    references = await client.references() if any(
+        t["id"] in plans and t["status"] != "completed" for t in process["run"]["tasks"]) else {}
 
     async def inspect_integration_operations() -> dict:
         """Read the caller's connected Fused operation schemas. Does not execute an operation."""
@@ -805,8 +811,22 @@ async def generate(client: ProcessClient, restart: bool = False) -> dict:
         def validate(value):
             return {**plan, **artifact_output(value)}
 
+        attempts = 0
+
         async def check(value):
-            return await client.validate_candidate(process["revision"], value)
+            nonlocal attempts
+            feedback = await client.validate_candidate(process["revision"], value)
+            if feedback.get("valid") is False and attempts < MAX_CODE_REPAIRS:
+                attempts += 1
+                try:
+                    await client.task(process["run"]["id"], item.id, "running",
+                                      claim=item.claim, repairAttempt=attempts)
+                except ProcessConflict:
+                    raise
+                except ProcessError:
+                    # Progress is optional on older Engines. Preserve validation.
+                    pass
+            return feedback
 
         return await specialist(item.id, AUTHOR,
                                 {"approvedUnderstanding": artifact_context(understanding, plan),
@@ -816,10 +836,12 @@ async def generate(client: ProcessClient, restart: bool = False) -> dict:
     process = await _wave(client, process, work, execute)
     if all(t["status"] == "completed" for t in process["run"]["tasks"]):
         results = {t["id"]: t["result"] for t in process["run"]["tasks"]}
-        artifacts = [results[artifact_task_id(a["id"])] for a in understanding["artifacts"]]
+        # Task results also contain validation and repair diagnostics. The
+        # strict Engine completion endpoint accepts only the plan and draft.
+        artifacts = [{**plan, **artifact_output(results[task_id])} for task_id, plan in plans.items()]
         # Individual reports remain in durable task results. Concatenating all
         # of them would exceed the Engine's review limit for large processes.
-        review = results["review_process"]["review"]
+        review = results[work[-1].id]["review"]
         saved = await client.complete(process["run"]["id"], artifacts=artifacts, review=review)
         return await resources_ready(client, saved)
     return progress(process, "generate_process_resources", work)

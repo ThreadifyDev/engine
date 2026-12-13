@@ -186,3 +186,26 @@
     color: #827E96;
   }
 }
+
+/* The navigation and agent sidebars can both resize the file review. */
+.process-files {
+  container-type: inline-size;
+}
+.process-file-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+@container (min-width: 50rem) {
+  .process-file-layout {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+  .process-file-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 70vh;
+    overflow-y: auto;
+    padding: 0.25rem;
+  }
+  .process-file-select {
+    display: none;
+  }
+}

@@ -31,6 +31,12 @@ func (r *Runtime) ThreadifySoftware(ctx context.Context) (*ThreadifySoftwareStat
 	}
 	var out ThreadifySoftwareState
 	if err := r.doAccountBillingRequest(ctx, http.MethodGet, "/account/threadify", nil, nil, &out); err != nil {
+		// Self-hosted installations and older registries may have no rollout
+		// resource. A missing resource alone doesn't establish hosting mode.
+		var apiErr *RegistryAPIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			return &ThreadifySoftwareState{Reason: "no_rollout"}, nil
+		}
 		return nil, err
 	}
 	return &out, nil

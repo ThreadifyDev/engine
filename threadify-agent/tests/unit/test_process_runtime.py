@@ -7,6 +7,7 @@ import asyncio
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 
 from google.adk.models.base_llm import BaseLlm
@@ -20,6 +21,39 @@ from harnest.runtime_auth import AuthPrincipal, _activate_authenticated_principa
 from harnest._subagent import SubAgentHost
 from harnest._subagent_owner import SubAgentOwner
 from harnest.lib import process_design as design
+
+
+def test_process_skill_selected_only_for_requested_turn(request, agent):
+    application = next(plugin.compiled_application for plugin in request.config.pluginmanager.get_plugins()
+                       if hasattr(plugin, "compiled_application"))
+
+    async def instructions(task):
+        parts = []
+        callback = SimpleNamespace(user_content=types.Content(role="user", parts=[types.Part(text=task)]),
+                                   state=SimpleNamespace(to_dict=lambda: {}))
+        await agent.before_model_callback(callback, SimpleNamespace(append_instructions=parts.extend))
+        return "".join(parts)
+
+    async def scenario():
+        active = create_agent_context(
+            framework=application.framework, agent_name=agent.name, invocation_id="process-selection",
+            user_id="synthetic-user", session_id="process-session", metadata={}, resources={},
+            skill_registry=application.skill_registry)
+        with activate_context(active):
+            catalog = await context.skills.list(query="onboarding")
+            assert "process-design" in [item.descriptor.id for item in catalog.items]
+            skill = await context.skills.load("process-design")
+            for action in ("intake", "analysis", "generation", "review"):
+                payload = json.dumps({"action": action, "design_id": "saved-id"})
+                selected = await instructions(f"User request:\n$process-design {payload}")
+                assert skill.instructions in selected
+            assert skill.instructions in await instructions("$process-design")
+            assert skill.instructions not in await instructions("What is a thread?")
+            standalone = await instructions("$rulebook-design Check a single rule")
+            assert "Skill rulebook-design " in standalone
+            assert skill.instructions not in standalone
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("unresolved", [False, True])

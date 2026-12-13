@@ -19,6 +19,7 @@ test('the results window and tab come from the URL, with safe defaults', () => {
   assert.equal(resultWindow('45'), 30);
   assert.equal(resultWindow(null), 30);
   assert.equal(versionTab('results'), 'results');
+  assert.equal(versionTab('source'), 'source');
   assert.equal(versionTab('code'), 'rules');
   assert.equal(versionTab(null), 'rules');
 });

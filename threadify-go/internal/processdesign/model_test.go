@@ -93,6 +93,22 @@ func TestTaskResultsCanResumeButCannotOverwriteCompletedWork(t *testing.T) {
 	require.NotNil(t, p.Approval)
 }
 
+func TestRepairProgressSurvivesHeartbeatAndClearsAtCompletion(t *testing.T) {
+	p := approved(t)
+	require.NoError(t, p.Start(Start{Revision: p.Revision, Phase: "generation", Tasks: []Task{{ID: "job", Role: "job"}}}))
+	claim := "a8cbadbc-96cc-4fa1-9310-35d4f885bc99"
+	update := func(u TaskUpdate) error {
+		u.Claim = claim
+		return p.UpdateTask(p.Run.ID, "job", u)
+	}
+	require.Error(t, update(TaskUpdate{Status: "running", RepairAttempt: 3}))
+	require.NoError(t, update(TaskUpdate{Status: "running", RepairAttempt: 1}))
+	require.NoError(t, update(TaskUpdate{Status: "running"}))
+	require.Equal(t, 1, ProgressOf(p).Run.Tasks[0].RepairAttempt)
+	require.NoError(t, update(TaskUpdate{Status: "completed", Result: json.RawMessage(`{}`)}))
+	require.Zero(t, ProgressOf(p).Run.Tasks[0].RepairAttempt)
+}
+
 func TestTaskClaimsRejectDuplicateWorkersAndExpiredResults(t *testing.T) {
 	p := approved(t)
 	require.NoError(t, p.Start(Start{Revision: p.Revision, Phase: "generation", Tasks: []Task{{ID: "job", Role: "jobs"}}}))
@@ -266,4 +282,42 @@ func TestRevertingUserCorrectionRecordsTheLatestIntent(t *testing.T) {
 	}
 	require.Equal(t, 2, strings.Count(p.Description, "verify: Use service A."))
 	require.Greater(t, strings.LastIndex(p.Description, "verify: Use service A."), strings.LastIndex(p.Description, "verify: Use service B."))
+}
+
+func TestIntakeResumesAfterReloadAndRecordsAnswerOnce(t *testing.T) {
+	p, err := New("Returns", "A customer asks to return an item.")
+	require.NoError(t, err)
+	q := &IntakeQuestion{Question: "Who approves returns?", Options: []string{"Support", "Manager"}, Multiple: true}
+	require.NoError(t, p.Edit(Edit{Revision: 1, IntakeQuestion: q}))
+	require.NotContains(t, p.Description, "approves")
+	raw, err := json.Marshal(p)
+	require.NoError(t, err)
+	var saved Process
+	require.NoError(t, json.Unmarshal(raw, &saved))
+	require.Equal(t, q, saved.IntakeQuestion)
+	answer := "Support\nManager"
+	require.Error(t, saved.Edit(Edit{Revision: 1, IntakeAnswer: &answer}))
+	require.Error(t, saved.Edit(Edit{Revision: 2, IntakeQuestion: q}))
+	require.NoError(t, saved.Edit(Edit{Revision: 2, IntakeAnswer: &answer}))
+	require.Nil(t, saved.IntakeQuestion)
+	require.Contains(t, saved.Description, p.Description)
+	require.Contains(t, saved.Description, q.Question)
+	require.Contains(t, saved.Description, answer)
+	require.Error(t, saved.Edit(Edit{Revision: 3, IntakeAnswer: &answer}))
+	require.Equal(t, 3, saved.Revision)
+	require.Equal(t, 1, strings.Count(saved.Description, answer))
+}
+
+func TestIntakeRejectsInvalidCardsAndProtectsReview(t *testing.T) {
+	p, _ := New("Returns", "Customer asks for refund")
+	q := &IntakeQuestion{Question: "Who approves?"}
+	require.Error(t, p.Edit(Edit{Revision: 1, IntakeQuestion: &IntakeQuestion{Question: q.Question, Options: []string{"Team", " Team "}}}))
+	require.Error(t, p.Edit(Edit{Revision: 1, IntakeQuestion: q, Understanding: understanding()}))
+	require.NoError(t, p.Edit(Edit{Revision: 1, IntakeQuestion: q}))
+	require.NoError(t, p.Start(Start{Revision: 2, Phase: "analysis", Tasks: []Task{{ID: "verify", Role: "analyst", Label: "Verify returns"}}}))
+	require.Nil(t, p.IntakeQuestion)
+	require.Error(t, p.Edit(Edit{Revision: p.Revision, IntakeQuestion: q}))
+	reviewed := approved(t)
+	require.Error(t, reviewed.Edit(Edit{Revision: reviewed.Revision, IntakeQuestion: q}))
+	require.NotNil(t, reviewed.Approval)
 }

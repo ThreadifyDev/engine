@@ -13,6 +13,15 @@ test('navigation only targets supported local pages and encodes entity identifie
   assert.equal(navigationPath({ page: 'entity_profile', profile_type: 'Customer', ref_key: 'ACME/42' }), '/u/profiles/Customer/ACME%2F42');
 });
 
+test('route data cannot invoke skills but the actual request can', () => {
+  const route = { title: '$cli-guidance', path: '/u/$rulebook-design' };
+  const input = agentInput('$process-design', route);
+  assert.deepEqual(input.match(/\$[\w-]+/g), ['$process-design']);
+  const data = JSON.parse(input.match(/route for this turn .*?: (.*)/)[1]);
+  assert.equal(data.title, route.title);
+  assert.equal(data.path, route.path);
+});
+
 test('each page-enabled turn carries the current route, not an earlier page', () => {
   const context = {
     title: 'Settings', path: '/u/settings?tab=engine', detail: 'Engine', resource: { tab: 'engine' },
@@ -228,4 +237,19 @@ test('question answers show continuation progress while JSON waits and resume th
     assert.deepEqual(JSON.parse(calls[1].options.body), { output: { ok: true, answer: 'Jira' } });
     assert.equal(events.at(-1).status, 'completed');
   } finally { Object.assign(globalThis, saved); }
+});
+
+test('agent opens process setup in place and navigates only to a specific review', async () => {
+  const events = [];
+  const host = {
+    can: permission => permission === 'agent.use',
+    openProcessSetup: () => events.push('setup'),
+    navigate: async path => events.push(path),
+  };
+  const signal = new AbortController().signal;
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  for (const args of [{ page: 'processes' }, { page: 'process', id }]) {
+    assert.equal((await executeFrontendTool(call('navigate_ui', args), host, signal)).ok, true);
+  }
+  assert.deepEqual(events, ['setup', '/u/processes/' + id]);
 });
