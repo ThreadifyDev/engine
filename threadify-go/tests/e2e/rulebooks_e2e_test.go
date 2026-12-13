@@ -198,7 +198,7 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	// 3. `threadify rule sync` creates a Draft by default.
 	out, stderr, err = runCLI(workDir, "", "rule", "sync", paymentsPath)
 	require.NoError(t, err, stderr)
-	require.Contains(t, out, "Synced payments v1 (draft)")
+	require.Contains(t, out, "Uploaded payments v1 as a draft")
 
 	// Connect WebSocket client and verify starting a live thread against draft-only `payments` is rejected.
 	ws, _, err := websocket.DefaultDialer.Dial(wsBase, nil)
@@ -236,18 +236,27 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 	require.NoError(t, err, stderr)
 	require.Contains(t, out, "Published checkout v1 (live)")
 
-	// Verify reach endpoint on payments reports 1 following latest (refunds) + 1 pinned (checkout@1).
-	code, body = apiReq("GET", "/v1/rulebooks/payments/reach", nil)
+	// Verify GraphQL rulebookReach on payments reports 1 following latest (refunds) + 1 pinned (checkout@1).
+	code, body = apiReq("POST", "/graphql", map[string]any{
+		"query":     `query($name: String!) { rulebookReach(name: $name) { followingLatest { name } pinned { name } } }`,
+		"variables": map[string]any{"name": "payments"},
+	})
 	require.Equal(t, 200, code, string(body))
-	var reach struct {
-		FollowingLatest []map[string]any `json:"followingLatest"`
-		Pinned          []map[string]any `json:"pinned"`
+	var reachResp struct {
+		Data struct {
+			RulebookReach struct {
+				FollowingLatest []map[string]any `json:"followingLatest"`
+				Pinned          []map[string]any `json:"pinned"`
+			} `json:"rulebookReach"`
+		} `json:"data"`
+		Errors []map[string]any `json:"errors"`
 	}
-	require.NoError(t, json.Unmarshal(body, &reach))
-	require.Len(t, reach.FollowingLatest, 1)
-	require.Equal(t, "refunds", reach.FollowingLatest[0]["name"])
-	require.Len(t, reach.Pinned, 1)
-	require.Equal(t, "checkout", reach.Pinned[0]["name"])
+	require.NoError(t, json.Unmarshal(body, &reachResp))
+	require.Empty(t, reachResp.Errors, string(body))
+	require.Len(t, reachResp.Data.RulebookReach.FollowingLatest, 1)
+	require.Equal(t, "refunds", reachResp.Data.RulebookReach.FollowingLatest[0]["name"])
+	require.Len(t, reachResp.Data.RulebookReach.Pinned, 1)
+	require.Equal(t, "checkout", reachResp.Data.RulebookReach.Pinned[0]["name"])
 
 	// 6. Run live WebSocket threads under `refunds` (which composes `payments`):
 	// Thread 1: waitFor ship_order DENIED by imported `payments` -> take_payment(150) -> waitFor ship_order ALLOWED -> issue_refund(100) -> complete (missing receipt).
@@ -352,9 +361,9 @@ export default rulebook("checkout", [], { imports: ["payments@1"] });
 		"--fail-on", "new-violations>0",
 	)
 	require.Error(t, err, "expected --fail-on new-violations>0 to exit nonzero")
-	require.Contains(t, out, "2 threads evaluated")
-	require.Contains(t, out, "1 new violations")
-	require.Contains(t, out, "Local import overrides: payments")
+	require.Contains(t, out, "0 of 2 threads would pass, 2 would fail")
+	require.Contains(t, out, "1 new, 0 resolved")
+	require.Contains(t, out, "Using local imports: payments")
 	require.Contains(t, out, "max amount")
 
 	// 10. `threadify rule sync payments.rulebook.ts --publish` prompts with reach:

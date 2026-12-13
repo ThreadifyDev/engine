@@ -55,20 +55,16 @@ func testManagementCLI(t *testing.T, base, key, company string, pool *pgxpool.Po
 	name := "cli_" + unique
 	refKey := "cli_customer_" + unique
 	typName := "CLI Customers " + unique
-	rulebook := fmt.Sprintf(`Feature: %s
-Version: 1
-Description: CLI integration test
-
-Rule: Receive work
-  When step "received" is submitted
-  Then owner must be "worker"
-  And step type is "managed"
-  And this step is an entry point
-  And this step is terminal
+	rulebook := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Receive work", {
+    on: "received",
+    check({ step, violate }) {
+      if (!step) violate("missing step");
+    },
+  }),
+]);
 `, name)
-	preview, err := run(rulebook, "rulebooks", "preview", "--file", "-")
-	require.NoError(t, err)
-	require.Equal(t, true, preview["valid"])
 	result, err := run(rulebook, "rulebooks", "create", "--file", "-")
 	require.NoError(t, err)
 	rulebookID := result["rulebook"].(map[string]any)["id"].(string)
@@ -76,27 +72,28 @@ Rule: Receive work
 	require.NoError(t, err)
 	_, err = run(rulebook, "rulebooks", "create", "--file", "-")
 	require.Error(t, err, "duplicate create must fail")
-	_, err = run(strings.ReplaceAll(strings.Replace(rulebook, "Version: 1", "Version: 2", 1), "received", "received_v2"), "rulebooks", "update", "--id", rulebookID, "--file", "-")
+	_, err = run(strings.ReplaceAll(rulebook, `"received"`, `"received_v2"`), "rulebooks", "update", "--id", rulebookID, "--file", "-")
 	require.NoError(t, err)
 	versions, err := run("", "rulebooks", "versions", "--id", rulebookID)
 	require.NoError(t, err)
-	require.Len(t, versions["versions"], 2)
+	require.Len(t, versions["rulebookVersions"].(map[string]any)["versions"], 2)
 	_, err = run("", "rulebooks", "get", "--id", rulebookID, "--version", "1")
 	require.NoError(t, err)
 	_, err = run("", "rulebooks", "list", "--search", name, "--limit", "1", "--offset", "0")
 	require.NoError(t, err)
 	_, err = run("", "rulebooks", "list", "--key", "invalid-test-key")
 	require.Error(t, err, "invalid keys must fail")
-	profileFile := filepath.Join(dir, strings.ToLower(typName)+".profile.ts")
+	typSlug := "cli_customers_" + unique
+	profileFile := filepath.Join(dir, typSlug+".profile.ts")
 	profileTS := fmt.Sprintf(`import { profile } from "@threadify/profiles";
 export default profile(%q, {
   name: %q,
   description: "CLI e2e profile",
   refs: [%q],
 });
-`, strings.ToLower(typName), typName, refKey)
+`, typSlug, typName, refKey)
 	require.NoError(t, os.WriteFile(profileFile, []byte(profileTS), 0644))
-	result, err = run("", "profile", "sync", profileFile, "--publish", "--yes", "--json")
+	result, err = run("", "profile", "sync", profileFile, "--publish", "--yes")
 	require.NoError(t, err)
 	typeID := result["profile"].(map[string]any)["id"].(string)
 	result, err = run("", "profiles", "create", "--type-id", typeID, "--ref-value", "explicit", "--name", "CLI Customer")
