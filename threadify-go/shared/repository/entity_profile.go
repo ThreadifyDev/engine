@@ -22,160 +22,200 @@ func NewEntityProfileRepo(pool *pgxpool.Pool) *EntityProfileRepo {
 	return &EntityProfileRepo{pool: pool}
 }
 
+type upsertNamedProfileRow struct {
+	typeExists bool
+	upserted   bool
+	profile    domain.EntityProfile
+	createdAt  *time.Time
+	activeAt   *time.Time
+}
+
+func resolveProfileLimit(companyID string) (int64, error) {
+	licensed := registry.Default()
+	if licensed == nil {
+		return -1, nil
+	}
+	if err := licensed.CheckCompany(companyID); err != nil {
+		return 0, err
+	}
+	snapshot, err := licensed.Snapshot()
+	if err != nil {
+		return 0, err
+	}
+	return snapshot.Entitlements.EntityProfileLimit, nil
+}
+
+func (r *EntityProfileRepo) upsertNamedProfileUnbounded(
+	ctx context.Context,
+	candidateID, companyID, profileTypeID, refKey, name string,
+	scoped bool,
+	teamID string,
+) (upsertNamedProfileRow, error) {
+	var row upsertNamedProfileRow
+	err := r.pool.QueryRow(ctx, `
+		WITH valid_type AS (
+			SELECT id
+			  FROM entity_profile_type
+			 WHERE id = $3
+			   AND company_id = $2
+			   AND archived_at IS NULL
+			   AND (NOT $6::boolean OR team_id = $7)
+		),
+		ins AS (
+			INSERT INTO entity_profile (id, company_id, entity_profile_type_id, name, ref_key)
+			SELECT $1, $2, $3, $4, $5
+			  FROM valid_type
+			ON CONFLICT (entity_profile_type_id, ref_key) DO UPDATE SET
+				name = EXCLUDED.name,
+				last_active_at = NOW()
+			RETURNING id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at
+		)
+		SELECT
+			EXISTS (SELECT 1 FROM valid_type),
+			EXISTS (SELECT 1 FROM ins),
+			COALESCE((SELECT id FROM ins), ''),
+			COALESCE((SELECT company_id FROM ins), ''),
+			COALESCE((SELECT entity_profile_type_id FROM ins), ''),
+			COALESCE((SELECT name FROM ins), ''),
+			COALESCE((SELECT ref_key FROM ins), ''),
+			(SELECT created_at FROM ins),
+			(SELECT last_active_at FROM ins)`,
+		candidateID, companyID, profileTypeID, name, refKey, scoped, teamID,
+	).Scan(
+		&row.typeExists, &row.upserted,
+		&row.profile.ID, &row.profile.CompanyID, &row.profile.ProfileTypeID,
+		&row.profile.Name, &row.profile.RefKey, &row.createdAt, &row.activeAt,
+	)
+	return row, err
+}
+
+func (r *EntityProfileRepo) upsertNamedProfileWithLimit(
+	ctx context.Context,
+	candidateID, companyID, profileTypeID, refKey, name string,
+	limit int64,
+	scoped bool,
+	teamID string,
+) (upsertNamedProfileRow, error) {
+	var row upsertNamedProfileRow
+	conn, err := r.pool.Acquire(ctx)
+	if err != nil {
+		return row, err
+	}
+	defer releaseConnWithRollback(conn)
+
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN")
+	batch.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "threadify:profiles:"+companyID)
+	batch.Queue(`
+		WITH valid_type AS (
+			SELECT id
+			  FROM entity_profile_type
+			 WHERE id = $3
+			   AND company_id = $2
+			   AND archived_at IS NULL
+			   AND (NOT $7::boolean OR team_id = $8)
+		),
+		existing AS (
+			SELECT 1 AS hit
+			  FROM entity_profile, valid_type
+			 WHERE company_id = $2
+			   AND entity_profile_type_id = $3
+			   AND ref_key = $5
+		),
+		allowed AS (
+			SELECT 1 AS ok
+			  FROM valid_type
+			 WHERE EXISTS (SELECT 1 FROM existing)
+			    OR (SELECT COUNT(*) FROM entity_profile WHERE company_id = $2) < $6::bigint
+		),
+		ins AS (
+			INSERT INTO entity_profile (id, company_id, entity_profile_type_id, name, ref_key)
+			SELECT $1, $2, $3, $4, $5
+			  FROM allowed
+			ON CONFLICT (entity_profile_type_id, ref_key) DO UPDATE SET
+				name = EXCLUDED.name,
+				last_active_at = NOW()
+			RETURNING id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at
+		)
+		SELECT
+			EXISTS (SELECT 1 FROM valid_type),
+			EXISTS (SELECT 1 FROM ins),
+			COALESCE((SELECT id FROM ins), ''),
+			COALESCE((SELECT company_id FROM ins), ''),
+			COALESCE((SELECT entity_profile_type_id FROM ins), ''),
+			COALESCE((SELECT name FROM ins), ''),
+			COALESCE((SELECT ref_key FROM ins), ''),
+			(SELECT created_at FROM ins),
+			(SELECT last_active_at FROM ins)`,
+		candidateID, companyID, profileTypeID, name, refKey, limit, scoped, teamID,
+	)
+	batch.Queue("COMMIT")
+
+	br := conn.SendBatch(ctx, batch)
+	_, errBegin := br.Exec()
+	_, errLock := br.Exec()
+	errUpsert := br.QueryRow().Scan(
+		&row.typeExists, &row.upserted,
+		&row.profile.ID, &row.profile.CompanyID, &row.profile.ProfileTypeID,
+		&row.profile.Name, &row.profile.RefKey, &row.createdAt, &row.activeAt,
+	)
+	_, errCommit := br.Exec()
+	errClose := br.Close()
+
+	return row, firstErr(errBegin, errLock, errUpsert, errCommit, errClose)
+}
+
+func releaseConnWithRollback(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 // UpsertNamedProfile validates that profileTypeID exists, belongs to companyID (and CallerTeamScope),
 // and is not archived, enforces the Registry EntityProfileLimit under company advisory lock, and
 // upserts + returns the resulting EntityProfile in a single network round-trip.
 func (r *EntityProfileRepo) UpsertNamedProfile(ctx context.Context, candidateID, companyID, profileTypeID, refKey, name string) (*domain.EntityProfile, error) {
-	limit := int64(-1)
-	if licensed := registry.Default(); licensed != nil {
-		if err := licensed.CheckCompany(companyID); err != nil {
-			return nil, err
-		}
-		snapshot, err := licensed.Snapshot()
-		if err != nil {
-			return nil, err
-		}
-		limit = snapshot.Entitlements.EntityProfileLimit
+	limit, err := resolveProfileLimit(companyID)
+	if err != nil {
+		return nil, err
 	}
 
 	teamID, scoped := sharedauth.CallerTeamScope(ctx)
-	var (
-		typeExists bool
-		upserted   bool
-		out        domain.EntityProfile
-		createdAt  *time.Time
-		activeAt   *time.Time
-	)
-
+	var row upsertNamedProfileRow
 	if limit == -1 {
-		err := r.pool.QueryRow(ctx, `
-			WITH valid_type AS (
-				SELECT id
-				  FROM entity_profile_type
-				 WHERE id = $3
-				   AND company_id = $2
-				   AND archived_at IS NULL
-				   AND (NOT $6::boolean OR team_id = $7)
-			),
-			ins AS (
-				INSERT INTO entity_profile (id, company_id, entity_profile_type_id, name, ref_key)
-				SELECT $1, $2, $3, $4, $5
-				  FROM valid_type
-				ON CONFLICT (entity_profile_type_id, ref_key) DO UPDATE SET
-					name = EXCLUDED.name,
-					last_active_at = NOW()
-				RETURNING id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at
-			)
-			SELECT
-				EXISTS (SELECT 1 FROM valid_type),
-				EXISTS (SELECT 1 FROM ins),
-				COALESCE((SELECT id FROM ins), ''),
-				COALESCE((SELECT company_id FROM ins), ''),
-				COALESCE((SELECT entity_profile_type_id FROM ins), ''),
-				COALESCE((SELECT name FROM ins), ''),
-				COALESCE((SELECT ref_key FROM ins), ''),
-				(SELECT created_at FROM ins),
-				(SELECT last_active_at FROM ins)`,
-			candidateID, companyID, profileTypeID, name, refKey, scoped, teamID,
-		).Scan(
-			&typeExists, &upserted,
-			&out.ID, &out.CompanyID, &out.ProfileTypeID, &out.Name, &out.RefKey, &createdAt, &activeAt,
-		)
-		if err != nil {
-			return nil, err
-		}
+		row, err = r.upsertNamedProfileUnbounded(ctx, candidateID, companyID, profileTypeID, refKey, name, scoped, teamID)
 	} else {
-		conn, err := r.pool.Acquire(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if conn.Conn().PgConn().TxStatus() != 'I' {
-				rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = conn.Exec(rbCtx, "ROLLBACK")
-				rbCancel()
-			}
-			conn.Release()
-		}()
-
-		batch := &pgx.Batch{}
-		batch.Queue("BEGIN")
-		batch.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "threadify:profiles:"+companyID)
-		batch.Queue(`
-			WITH valid_type AS (
-				SELECT id
-				  FROM entity_profile_type
-				 WHERE id = $3
-				   AND company_id = $2
-				   AND archived_at IS NULL
-				   AND (NOT $7::boolean OR team_id = $8)
-			),
-			existing AS (
-				SELECT 1 AS hit
-				  FROM entity_profile, valid_type
-				 WHERE company_id = $2
-				   AND entity_profile_type_id = $3
-				   AND ref_key = $5
-			),
-			allowed AS (
-				SELECT 1 AS ok
-				  FROM valid_type
-				 WHERE EXISTS (SELECT 1 FROM existing)
-				    OR (SELECT COUNT(*) FROM entity_profile WHERE company_id = $2) < $6::bigint
-			),
-			ins AS (
-				INSERT INTO entity_profile (id, company_id, entity_profile_type_id, name, ref_key)
-				SELECT $1, $2, $3, $4, $5
-				  FROM allowed
-				ON CONFLICT (entity_profile_type_id, ref_key) DO UPDATE SET
-					name = EXCLUDED.name,
-					last_active_at = NOW()
-				RETURNING id, company_id, entity_profile_type_id, name, ref_key, created_at, last_active_at
-			)
-			SELECT
-				EXISTS (SELECT 1 FROM valid_type),
-				EXISTS (SELECT 1 FROM ins),
-				COALESCE((SELECT id FROM ins), ''),
-				COALESCE((SELECT company_id FROM ins), ''),
-				COALESCE((SELECT entity_profile_type_id FROM ins), ''),
-				COALESCE((SELECT name FROM ins), ''),
-				COALESCE((SELECT ref_key FROM ins), ''),
-				(SELECT created_at FROM ins),
-				(SELECT last_active_at FROM ins)`,
-			candidateID, companyID, profileTypeID, name, refKey, limit, scoped, teamID,
-		)
-		batch.Queue("COMMIT")
-
-		br := conn.SendBatch(ctx, batch)
-		_, errBegin := br.Exec()
-		_, errLock := br.Exec()
-		errUpsert := br.QueryRow().Scan(
-			&typeExists, &upserted,
-			&out.ID, &out.CompanyID, &out.ProfileTypeID, &out.Name, &out.RefKey, &createdAt, &activeAt,
-		)
-		_, errCommit := br.Exec()
-		errClose := br.Close()
-
-		for _, e := range []error{errBegin, errLock, errUpsert, errCommit, errClose} {
-			if e != nil {
-				return nil, e
-			}
-		}
+		row, err = r.upsertNamedProfileWithLimit(ctx, candidateID, companyID, profileTypeID, refKey, name, limit, scoped, teamID)
+	}
+	if err != nil {
+		return nil, err
 	}
 
-	if !typeExists {
+	if !row.typeExists {
 		return nil, serror.ErrEntityProfileTypeNotFound
 	}
-	if !upserted {
+	if !row.upserted {
 		return nil, registry.ErrLimit
 	}
-	if createdAt != nil {
-		out.CreatedAt = *createdAt
+	if row.createdAt != nil {
+		row.profile.CreatedAt = *row.createdAt
 	}
-	if activeAt != nil {
-		out.LastActiveAt = *activeAt
+	if row.activeAt != nil {
+		row.profile.LastActiveAt = *row.activeAt
 	}
-	return &out, nil
+	return &row.profile, nil
 }
 
 // GetProfileWithTypeByID loads an entity profile together with its non-archived profile type,
@@ -346,21 +386,9 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 		total   int
 	)
 	for rows.Next() {
-		var (
-			curPT                                 domain.EntityProfileType
-			metricsRaw                            []byte
-			pID, pCompID, pTypeID, pName, pRefKey *string
-			pCreatedAt, pLastActiveAt             *time.Time
-			rowTotal                              int
-		)
-		if err := rows.Scan(
-			&curPT.ID, &curPT.CompanyID, &curPT.TeamID, &curPT.Name, &curPT.Slug, &curPT.Type,
-			&curPT.Description, &curPT.ArchivedAt, &curPT.CreatedAt, &curPT.UpdatedAt,
-			&curPT.TeamName, &curPT.TeamSlug, &curPT.TeamIsDefault, &curPT.TeamDeleted, &metricsRaw,
-			&pID, &pCompID, &pTypeID, &pName, &pRefKey, &pCreatedAt, &pLastActiveAt,
-			&rowTotal,
-		); err != nil {
-			return nil, 0, nil, fmt.Errorf("scan profiles with type: %w", err)
+		curPT, metricsRaw, profile, rowTotal, err := scanProfileWithTypeRow(rows)
+		if err != nil {
+			return nil, 0, nil, err
 		}
 		if pt == nil {
 			metrics, err := decodeEPTMetrics(metricsRaw)
@@ -371,29 +399,51 @@ func (r *EntityProfileRepo) ListProfilesWithType(ctx context.Context, companyID,
 			pt = &curPT
 		}
 		total = rowTotal
-		if pID != nil {
-			p := domain.EntityProfile{
-				ID:           *pID,
-				CreatedAt:    *pCreatedAt,
-				LastActiveAt: *pLastActiveAt,
-			}
-			if pCompID != nil {
-				p.CompanyID = *pCompID
-			}
-			if pTypeID != nil {
-				p.ProfileTypeID = *pTypeID
-			}
-			if pName != nil {
-				p.Name = *pName
-			}
-			if pRefKey != nil {
-				p.RefKey = *pRefKey
-			}
-			results = append(results, &p)
+		if profile != nil {
+			results = append(results, profile)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, nil, fmt.Errorf("iterate profiles with type: %w", err)
 	}
 	return results, total, pt, nil
+}
+
+func scanProfileWithTypeRow(rows pgx.Rows) (domain.EntityProfileType, []byte, *domain.EntityProfile, int, error) {
+	var (
+		curPT                                 domain.EntityProfileType
+		metricsRaw                            []byte
+		pID, pCompID, pTypeID, pName, pRefKey *string
+		pCreatedAt, pLastActiveAt             *time.Time
+		rowTotal                              int
+	)
+	if err := rows.Scan(
+		&curPT.ID, &curPT.CompanyID, &curPT.TeamID, &curPT.Name, &curPT.Slug, &curPT.Type,
+		&curPT.Description, &curPT.ArchivedAt, &curPT.CreatedAt, &curPT.UpdatedAt,
+		&curPT.TeamName, &curPT.TeamSlug, &curPT.TeamIsDefault, &curPT.TeamDeleted, &metricsRaw,
+		&pID, &pCompID, &pTypeID, &pName, &pRefKey, &pCreatedAt, &pLastActiveAt,
+		&rowTotal,
+	); err != nil {
+		return curPT, nil, nil, 0, fmt.Errorf("scan profiles with type: %w", err)
+	}
+	if pID == nil {
+		return curPT, metricsRaw, nil, rowTotal, nil
+	}
+	profile := &domain.EntityProfile{
+		ID:            *pID,
+		CompanyID:     derefString(pCompID),
+		ProfileTypeID: derefString(pTypeID),
+		Name:          derefString(pName),
+		RefKey:        derefString(pRefKey),
+		CreatedAt:     *pCreatedAt,
+		LastActiveAt:  *pLastActiveAt,
+	}
+	return curPT, metricsRaw, profile, rowTotal, nil
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

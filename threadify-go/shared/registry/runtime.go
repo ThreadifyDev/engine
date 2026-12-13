@@ -168,68 +168,17 @@ func resolveConfig(c Config) Config {
 // here, or call EnableJetStream before serving traffic after identity-only startup.
 func Start(ctx context.Context, cfg Config, pool *pgxpool.Pool, coordinators ...jetstream.JetStream) (*Runtime, error) {
 	cfg = resolveConfig(cfg)
-	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || cfg.LicenseKey == "" {
-		return nil, errors.New("Registry URL and license key are required")
+	if err := validateStartConfig(cfg, pool); err != nil {
+		return nil, err
 	}
-
-	if pool == nil {
-		return nil, errors.New("Registry usage accounting requires PostgreSQL")
-	}
-	tx, err := pool.Begin(ctx)
+	installationID, err := ensureInstallationID(ctx, pool, cfg.InstallationID)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('threadify:registry:schema',0))`); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS threadify_registry_installation (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), installation_id text NOT NULL)`); err != nil {
-		return nil, err
-	}
-	proposedID := cfg.InstallationID
-	if proposedID == "" {
-		proposedID = newID()
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO threadify_registry_installation(singleton,installation_id) VALUES(true,$1) ON CONFLICT DO NOTHING`, proposedID); err != nil {
-		return nil, err
-	}
-	var installationID string
-	if err := tx.QueryRow(ctx, `SELECT installation_id FROM threadify_registry_installation WHERE singleton=true`).Scan(&installationID); err != nil {
-		return nil, err
-	}
-	if cfg.InstallationID != "" && cfg.InstallationID != installationID {
-		return nil, errors.New("configured installation ID differs from database binding")
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
 	cfg.InstallationID = installationID
 
 	r := &Runtime{cfg: cfg, pool: pool, client: &http.Client{Timeout: 15 * time.Second}, done: make(chan struct{})}
-	if err := r.refresh(ctx, false); err != nil {
-		return nil, fmt.Errorf("Threadify Registry handshake: %w", err)
-	}
-	r.accountID = r.snapshot.AccountID
-	if r.cfg.CompanyID == "" {
-		r.cfg.CompanyID = r.snapshot.AccountID
-	}
-	if err := r.initializeStore(ctx); err != nil {
-		return nil, err
-	}
-	if len(coordinators) > 0 {
-		if err := r.EnableJetStream(ctx, coordinators[0]); err != nil {
-			return nil, err
-		}
-	}
-	// Attempt liveness immediately, but a failed heartbeat cannot invalidate the
-	// successful handshake. Explicit suspension/revocation still denies access.
-	_ = r.refresh(ctx, true)
-	if _, err := r.Snapshot(); err != nil {
-		return nil, fmt.Errorf("Threadify Registry initial heartbeat: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := r.bootstrap(ctx, coordinators); err != nil {
 		return nil, err
 	}
 	// Recover committed usage from a previous process before the normal timer.
@@ -239,6 +188,74 @@ func Start(ctx context.Context, cfg Config, pool *pgxpool.Pool, coordinators ...
 	r.cancel = cancel
 	go r.run(runCtx)
 	return r, nil
+}
+
+func validateStartConfig(cfg Config, pool *pgxpool.Pool) error {
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || cfg.LicenseKey == "" {
+		return errors.New("Registry URL and license key are required")
+	}
+	if pool == nil {
+		return errors.New("Registry usage accounting requires PostgreSQL")
+	}
+	return nil
+}
+
+func ensureInstallationID(ctx context.Context, pool *pgxpool.Pool, configuredID string) (string, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('threadify:registry:schema',0))`); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS threadify_registry_installation (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), installation_id text NOT NULL)`); err != nil {
+		return "", err
+	}
+	proposedID := configuredID
+	if proposedID == "" {
+		proposedID = newID()
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO threadify_registry_installation(singleton,installation_id) VALUES(true,$1) ON CONFLICT DO NOTHING`, proposedID); err != nil {
+		return "", err
+	}
+	var installationID string
+	if err := tx.QueryRow(ctx, `SELECT installation_id FROM threadify_registry_installation WHERE singleton=true`).Scan(&installationID); err != nil {
+		return "", err
+	}
+	if configuredID != "" && configuredID != installationID {
+		return "", errors.New("configured installation ID differs from database binding")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return installationID, nil
+}
+
+func (r *Runtime) bootstrap(ctx context.Context, coordinators []jetstream.JetStream) error {
+	if err := r.refresh(ctx, false); err != nil {
+		return fmt.Errorf("Threadify Registry handshake: %w", err)
+	}
+	r.accountID = r.snapshot.AccountID
+	if r.cfg.CompanyID == "" {
+		r.cfg.CompanyID = r.snapshot.AccountID
+	}
+	if err := r.initializeStore(ctx); err != nil {
+		return err
+	}
+	if len(coordinators) > 0 {
+		if err := r.EnableJetStream(ctx, coordinators[0]); err != nil {
+			return err
+		}
+	}
+	// Attempt liveness immediately, but a failed heartbeat cannot invalidate the
+	// successful handshake. Explicit suspension/revocation still denies access.
+	_ = r.refresh(ctx, true)
+	if _, err := r.Snapshot(); err != nil {
+		return fmt.Errorf("Threadify Registry initial heartbeat: %w", err)
+	}
+	return ctx.Err()
 }
 func (r *Runtime) Close() {
 	if r == nil {
@@ -285,17 +302,43 @@ func (r *Runtime) CheckCompany(company string) error {
 	return nil
 }
 func (r *Runtime) request(ctx context.Context, method, path string, body any, out any) error {
+	req, err := r.buildSignedRequest(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	res, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return r.handleRegistryHTTPStatus(res.StatusCode)
+	}
+	// Validate the entire bounded response; a valid prefix must not hide trailing
+	// JSON or an oversized payload that would otherwise renew verification.
+	const maxResponseBytes = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxResponseBytes {
+		return errors.New("Registry response is too large")
+	}
+	return json.Unmarshal(data, out)
+}
+
+func (r *Runtime) buildSignedRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	var data []byte
-	var err error
 	if body != nil {
+		var err error
 		data, err = json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(r.cfg.URL, "/")+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.cfg.LicenseKey)
 	req.Header.Set("X-Threadify-Installation-ID", r.cfg.InstallationID)
@@ -305,46 +348,48 @@ func (r *Runtime) request(ctx context.Context, method, path string, body any, ou
 		req.Header.Set("X-Threadify-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := r.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		if res.StatusCode == 401 || res.StatusCode == 403 {
-			r.mu.Lock()
-			r.snapshot.Suspended = true
-			r.mu.Unlock()
-		}
-		return fmt.Errorf("Registry returned HTTP %d", res.StatusCode)
-	}
-	// Validate the entire bounded response; a valid prefix must not hide trailing
-	// JSON or an oversized payload that would otherwise renew verification.
-	const maxResponseBytes = 1 << 20
-	data, err = io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > maxResponseBytes {
-		return errors.New("Registry response is too large")
-	}
-	return json.Unmarshal(data, out)
+	return req, nil
 }
-func (r *Runtime) refresh(ctx context.Context, heartbeat bool) error {
-	var s Snapshot
-	method, path := http.MethodGet, "/api/threadify/handshake"
-	var body any
-	if heartbeat {
-		method = http.MethodPost
-		path = "/api/threadify/heartbeat"
-		r.mu.RLock()
-		rev := r.snapshot.Entitlements.Revision
-		r.mu.RUnlock()
-		body = map[string]any{"reported_at": time.Now().UTC(), "installation_id": r.cfg.InstallationID, "version": "threadify", "build_hash": "", "applied_entitlement_revision": rev}
+
+func (r *Runtime) handleRegistryHTTPStatus(statusCode int) error {
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+		r.mu.Lock()
+		r.snapshot.Suspended = true
+		r.mu.Unlock()
 	}
+	return fmt.Errorf("Registry returned HTTP %d", statusCode)
+}
+
+func (r *Runtime) refresh(ctx context.Context, heartbeat bool) error {
+	method, path, body := r.buildRefreshCall(heartbeat)
+	var s Snapshot
 	if err := r.request(ctx, method, path, body, &s); err != nil {
 		return err
 	}
+	if err := validateSnapshot(s); err != nil {
+		return err
+	}
+	return r.applySnapshot(s)
+}
+
+func (r *Runtime) buildRefreshCall(heartbeat bool) (string, string, any) {
+	if !heartbeat {
+		return http.MethodGet, "/api/threadify/handshake", nil
+	}
+	r.mu.RLock()
+	rev := r.snapshot.Entitlements.Revision
+	r.mu.RUnlock()
+	body := map[string]any{
+		"reported_at":                  time.Now().UTC(),
+		"installation_id":              r.cfg.InstallationID,
+		"version":                      "threadify",
+		"build_hash":                   "",
+		"applied_entitlement_revision": rev,
+	}
+	return http.MethodPost, "/api/threadify/heartbeat", body
+}
+
+func validateSnapshot(s Snapshot) error {
 	if s.AccountID == "" || s.WorkspaceID == "" || s.Entitlements.Revision == "" || s.HeartbeatIntervalSeconds <= 0 || s.GracePeriodSeconds < s.HeartbeatIntervalSeconds {
 		return errors.New("invalid Registry entitlement response")
 	}
@@ -357,6 +402,10 @@ func (r *Runtime) refresh(ctx context.Context, heartbeat bool) error {
 			return errors.New("invalid Registry limit")
 		}
 	}
+	return nil
+}
+
+func (r *Runtime) applySnapshot(s Snapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.snapshot.AccountID != "" && r.snapshot.AccountID != s.AccountID {
@@ -421,17 +470,9 @@ func (r *Runtime) CheckBatch(ctx context.Context, usage ...Usage) error {
 		if u.Count < 0 {
 			return errors.New("negative usage")
 		}
-		monthly, rate := int64(-1), int64(-1)
-		switch u.Metric {
-		case InputBytes:
-			monthly = s.Entitlements.InputBandwidthBytes
-		case OutputBytes:
-			monthly = s.Entitlements.OutputBandwidthBytes
-		case InputRequests:
-			rate = s.Entitlements.InputRequestsPerSecond
-		case OutputMessages:
-		default:
-			return errors.New("unknown Registry usage metric")
+		monthly, rate, err := entitlementLimitsForMetric(s.Entitlements, u.Metric)
+		if err != nil {
+			return err
 		}
 		if u.Count != 0 {
 			reservations = append(reservations, usageReservation{u.Metric, u.Count, monthly, rate})
@@ -441,4 +482,19 @@ func (r *Runtime) CheckBatch(ctx context.Context, usage ...Usage) error {
 		return nil
 	}
 	return r.reserveMany(ctx, reservations, time.Now().UTC())
+}
+
+func entitlementLimitsForMetric(e Entitlements, metric string) (monthly, rate int64, err error) {
+	switch metric {
+	case InputBytes:
+		return e.InputBandwidthBytes, -1, nil
+	case OutputBytes:
+		return e.OutputBandwidthBytes, -1, nil
+	case InputRequests:
+		return -1, e.InputRequestsPerSecond, nil
+	case OutputMessages:
+		return -1, -1, nil
+	default:
+		return 0, 0, errors.New("unknown Registry usage metric")
+	}
 }

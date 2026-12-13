@@ -109,84 +109,116 @@ func InstallRuntime(ctx context.Context, options Options) (string, error) {
 	}
 	defer unlock()
 	destination := filepath.Join(root, entry.SHA256)
-	if validRuntime(destination, entry) {
-		return destination, nil
+	if ready, err := checkCachedRuntime(destination, entry); err != nil || ready {
+		return destination, err
 	}
-	if _, err := os.Stat(destination); err == nil {
-		return "", errors.New("agent runtime cache is incomplete; remove the affected cache directory and retry")
-	}
-	stage, err := os.MkdirTemp(root, ".install-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(stage)
-	var input io.ReadCloser
-	if options.ArchivePath != "" {
-		input, err = os.Open(options.ArchivePath)
-	} else {
-		version := strings.TrimPrefix(options.Version, "v")
-		if version == "" || version == "dev" || strings.ContainsAny(version, "/\\?#") {
-			return "", errors.New("development Engine requires --agent-runtime-archive or a preinstalled runtime")
-		}
-		url := "https://github.com/ThreadifyDev/engine/releases/download/v" + version + "/" + entry.Archive
-		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if requestErr != nil {
-			return "", requestErr
-		}
-		client := &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" || len(via) > 5 {
-				return errors.New("unsafe runtime download redirect")
-			}
-			return nil
-		}}
-		response, requestErr := client.Do(request)
-		if requestErr != nil {
-			return "", fmt.Errorf("download agent runtime: %w", requestErr)
-		}
-		if response.StatusCode != http.StatusOK {
-			response.Body.Close()
-			return "", fmt.Errorf("download agent runtime: HTTP %d", response.StatusCode)
-		}
-		input = response.Body
-	}
+	input, err := openRuntimeArchive(ctx, options, entry)
 	if err != nil {
 		return "", err
 	}
 	defer input.Close()
-	downloaded, err := os.CreateTemp(root, ".archive-")
-	if err != nil {
+	if err := installRuntimeFromStream(ctx, input, root, destination, entry); err != nil {
 		return "", err
+	}
+	return destination, nil
+}
+
+func checkCachedRuntime(destination string, entry runtimeEntry) (bool, error) {
+	if validRuntime(destination, entry) {
+		return true, nil
+	}
+	if _, err := os.Stat(destination); err == nil {
+		return false, errors.New("agent runtime cache is incomplete; remove the affected cache directory and retry")
+	}
+	return false, nil
+}
+
+func openRuntimeArchive(ctx context.Context, options Options, entry runtimeEntry) (io.ReadCloser, error) {
+	if options.ArchivePath != "" {
+		return os.Open(options.ArchivePath)
+	}
+	version := strings.TrimPrefix(options.Version, "v")
+	if version == "" || version == "dev" || strings.ContainsAny(version, "/\\?#") {
+		return nil, errors.New("development Engine requires --agent-runtime-archive or a preinstalled runtime")
+	}
+	url := "https://github.com/ThreadifyDev/engine/releases/download/v" + version + "/" + entry.Archive
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Timeout: 15 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) > 5 {
+				return errors.New("unsafe runtime download redirect")
+			}
+			return nil
+		},
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("download agent runtime: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		return nil, fmt.Errorf("download agent runtime: HTTP %d", response.StatusCode)
+	}
+	return response.Body, nil
+}
+
+func installRuntimeFromStream(ctx context.Context, input io.Reader, root, destination string, entry runtimeEntry) error {
+	stage, err := os.MkdirTemp(root, ".install-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	downloaded, err := downloadVerifiedArchive(ctx, input, root, entry.SHA256)
+	if err != nil {
+		return err
 	}
 	defer os.Remove(downloaded.Name())
 	defer downloaded.Close()
+	if err := extract(ctx, downloaded, stage, 1<<30); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".verified"), []byte(entry.SHA256), 0600); err != nil {
+		return err
+	}
+	if !validRuntime(stage, entry) {
+		return errors.New("agent runtime archive is missing required files")
+	}
+	return os.Rename(stage, destination)
+}
+
+func downloadVerifiedArchive(ctx context.Context, input io.Reader, root, expectedSHA string) (*os.File, error) {
+	downloaded, err := os.CreateTemp(root, ".archive-")
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func() {
+		downloaded.Close()
+		os.Remove(downloaded.Name())
+	}
 	hash := sha256.New()
 	limited := io.LimitReader(&contextReader{ctx, input}, 512<<20+1)
 	count, err := io.Copy(io.MultiWriter(downloaded, hash), limited)
 	if err != nil {
-		return "", err
+		cleanup()
+		return nil, err
 	}
 	if count > 512<<20 {
-		return "", errors.New("agent runtime archive exceeds limit")
+		cleanup()
+		return nil, errors.New("agent runtime archive exceeds limit")
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
-		return "", errors.New("agent runtime checksum mismatch")
+	if hex.EncodeToString(hash.Sum(nil)) != expectedSHA {
+		cleanup()
+		return nil, errors.New("agent runtime checksum mismatch")
 	}
 	if _, err = downloaded.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		cleanup()
+		return nil, err
 	}
-	if err = extract(ctx, downloaded, stage, 1<<30); err != nil {
-		return "", err
-	}
-	if err = os.WriteFile(filepath.Join(stage, ".verified"), []byte(entry.SHA256), 0600); err != nil {
-		return "", err
-	}
-	if !validRuntime(stage, entry) {
-		return "", errors.New("agent runtime archive is missing required files")
-	}
-	if err = os.Rename(stage, destination); err != nil {
-		return "", err
-	}
-	return destination, nil
+	return downloaded, nil
 }
 
 func validRuntime(root string, entry runtimeEntry) bool {
@@ -229,43 +261,49 @@ func extract(ctx context.Context, input io.Reader, destination string, limit int
 		if count > 100000 {
 			return errors.New("too many runtime archive entries")
 		}
-		if !safePath(header.Name) {
-			return errors.New("unsafe runtime archive path")
-		}
-		target := filepath.Join(destination, filepath.FromSlash(header.Name))
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err = os.MkdirAll(target, 0700); err != nil {
-				return err
-			}
-		case tar.TypeReg, tar.TypeRegA:
-			total += header.Size
-			if header.Size < 0 || total > limit {
-				return errors.New("expanded runtime archive exceeds limit")
-			}
-			if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-				return err
-			}
-			mode := os.FileMode(0600)
-			if header.Mode&0111 != 0 {
-				mode = 0700
-			}
-			file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(file, &contextReader{ctx, tarReader})
-			closeErr := file.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-		default:
-			return errors.New("runtime archive links and special files are forbidden")
+		if err := extractTarEntry(ctx, tarReader, header, destination, limit, &total); err != nil {
+			return err
 		}
 	}
+}
+
+func extractTarEntry(ctx context.Context, tarReader *tar.Reader, header *tar.Header, destination string, limit int64, total *int64) error {
+	if !safePath(header.Name) {
+		return errors.New("unsafe runtime archive path")
+	}
+	target := filepath.Join(destination, filepath.FromSlash(header.Name))
+	switch header.Typeflag {
+	case tar.TypeDir:
+		return os.MkdirAll(target, 0700)
+	case tar.TypeReg, tar.TypeRegA:
+		*total += header.Size
+		if header.Size < 0 || *total > limit {
+			return errors.New("expanded runtime archive exceeds limit")
+		}
+		return extractRegularFile(ctx, tarReader, target, header)
+	default:
+		return errors.New("runtime archive links and special files are forbidden")
+	}
+}
+
+func extractRegularFile(ctx context.Context, tarReader *tar.Reader, target string, header *tar.Header) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return err
+	}
+	mode := os.FileMode(0600)
+	if header.Mode&0111 != 0 {
+		mode = 0700
+	}
+	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(file, &contextReader{ctx, tarReader})
+	closeErr := file.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
 }
 
 type contextReader struct {

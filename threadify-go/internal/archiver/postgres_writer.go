@@ -136,11 +136,42 @@ func (w *PostgresWriter) WriteThreadMetadata(ctx context.Context, events []Strea
 	return profileIDs, nil
 }
 
+type newThreadBatch struct {
+	rb                     *rowBuilder
+	candidateThreadIDs     []string
+	candidateCompanyIDs    []string
+	candidateOwnerIDs      []string
+	candidateRulebookNames []string
+	tagThreadIDs           []string
+	tagValues              []string
+	tagCompanyIDs          []string
+	skippedEmpty           int
+}
+
 func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
 	}
 
+	events = dedupeAndSortThreadEvents(events)
+	b := w.buildNewThreadBatch(events)
+	if b.rb.len() == 0 {
+		w.logger.Info("wrote thread metadata", zap.Int("count", 0), zap.Int("skipped", b.skippedEmpty))
+		return nil
+	}
+
+	threadsQuery := buildUpsertThreadsQuery(b.rb.placeholders())
+	writtenCount, err := w.execNewThreadsBatch(ctx, threadsQuery, upsertThreadChildrenQuery, b)
+	if err != nil {
+		return err
+	}
+
+	skipped := b.skippedEmpty + (b.rb.len() - int(writtenCount))
+	w.logger.Info("wrote thread metadata", zap.Int64("count", writtenCount), zap.Int("skipped", skipped))
+	return nil
+}
+
+func dedupeAndSortThreadEvents(events []StreamEvent) []StreamEvent {
 	// Keep the latest creation event per threadId so ON CONFLICT (id) DO UPDATE
 	// never touches the same target row twice in a single batch (e.g., threadKey reuse).
 	dedupIdx := make(map[string]int, len(events))
@@ -158,107 +189,113 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			deduped = append(deduped, e)
 		}
 	}
-	events = deduped
-	sort.Slice(events, func(i, j int) bool {
-		return events[i].Data["threadId"] < events[j].Data["threadId"]
+	sort.Slice(deduped, func(i, j int) bool {
+		return deduped[i].Data["threadId"] < deduped[j].Data["threadId"]
 	})
+	return deduped
+}
 
+func (w *PostgresWriter) buildNewThreadBatch(events []StreamEvent) newThreadBatch {
 	tsOverride := map[int]string{
 		8:  "COALESCE($%d::timestamptz, NOW())",
 		9:  "COALESCE($%d::timestamptz, NOW())",
 		11: "$%d::timestamptz",
 	}
-
 	const cols = 12
-	rb := newRowBuilder(cols)
-	candidateThreadIDs := make([]string, 0, len(events))
-	candidateCompanyIDs := make([]string, 0, len(events))
-	candidateOwnerIDs := make([]string, 0, len(events))
-	candidateRulebookNames := make([]string, 0, len(events))
-	tagThreadIDs := make([]string, 0)
-	tagValues := make([]string, 0)
-	tagCompanyIDs := make([]string, 0)
-	var skippedEmpty int
-
+	b := newThreadBatch{
+		rb:                     newRowBuilder(cols),
+		candidateThreadIDs:     make([]string, 0, len(events)),
+		candidateCompanyIDs:    make([]string, 0, len(events)),
+		candidateOwnerIDs:      make([]string, 0, len(events)),
+		candidateRulebookNames: make([]string, 0, len(events)),
+	}
 	for _, e := range events {
 		companyID := e.Data["companyId"]
 		if companyID == "" {
 			w.logger.Warn("skipping thread with empty company_id",
 				zap.String("thread_id", e.Data["threadId"]),
 			)
-			skippedEmpty++
+			b.skippedEmpty++
 			continue
 		}
-
-		var rulebookVersion interface{}
-		if cv := e.Data["rulebookVersion"]; cv != "" && cv != "0" {
-			rulebookVersion = cv
-		}
-
-		rulebookID := e.Data["rulebookId"]
-		rulebookName := e.Data["rulebookName"]
-
-		ts := e.Data["createdAt"]
-		if ts == "" {
-			ts = e.Data["startedAt"]
-		}
-		var terminalArchivedAt interface{}
-		if domain.ThreadStatus(e.Data["status"]).IsTerminal() {
-			terminalArchivedAt = time.Now().UTC()
-		}
-
-		rb.addRaw(tsOverride,
-			e.Data["threadId"],             // 1
-			companyID,                      // 2
-			rulebookID,                     // 3
-			rulebookName,                   // 4
-			rulebookVersion,                // 5
-			nullableStr(e.Data["ownerId"]), // 6
-			e.Data["error"],                // 7
-			e.Data["status"],               // 8
-			nullableStr(ts),                // 9 (created_at)
-			nullableStr(ts),                // 10 (updated_at)
-			e.Data["label"],                // 11
-			terminalArchivedAt,             // 12
+		b.rb.addRaw(tsOverride,
+			e.Data["threadId"],                      // 1
+			companyID,                               // 2
+			e.Data["rulebookId"],                    // 3
+			e.Data["rulebookName"],                  // 4
+			nullableRulebookVersion(e.Data),         // 5
+			nullableStr(e.Data["ownerId"]),          // 6
+			e.Data["error"],                         // 7
+			e.Data["status"],                        // 8
+			nullableStr(threadCreatedAt(e.Data)),    // 9 (created_at)
+			nullableStr(threadCreatedAt(e.Data)),    // 10 (updated_at)
+			e.Data["label"],                         // 11
+			terminalArchivedTimestamp(e.Data),       // 12
 		)
-		candidateThreadIDs = append(candidateThreadIDs, e.Data["threadId"])
-		candidateCompanyIDs = append(candidateCompanyIDs, companyID)
-		candidateOwnerIDs = append(candidateOwnerIDs, e.Data["ownerId"])
-		candidateRulebookNames = append(candidateRulebookNames, rulebookName)
+		b.candidateThreadIDs = append(b.candidateThreadIDs, e.Data["threadId"])
+		b.candidateCompanyIDs = append(b.candidateCompanyIDs, companyID)
+		b.candidateOwnerIDs = append(b.candidateOwnerIDs, e.Data["ownerId"])
+		b.candidateRulebookNames = append(b.candidateRulebookNames, e.Data["rulebookName"])
+		w.appendThreadTags(e.Data["threadId"], companyID, e.Data["tags"], &b)
+	}
+	return b
+}
 
-		if tagsJSON := e.Data["tags"]; tagsJSON != "" {
-			var tags []string
-			if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
-				w.logger.Warn("failed to parse tags JSON, skipping tags",
-					zap.String("thread_id", e.Data["threadId"]),
-					zap.String("tags_json", tagsJSON),
-					zap.Error(err),
-				)
-			} else if len(tags) > 0 {
-				seenTags := make(map[string]struct{}, len(tags))
-				dedupTags := make([]string, 0, len(tags))
-				for _, tg := range tags {
-					if _, dup := seenTags[tg]; !dup {
-						seenTags[tg] = struct{}{}
-						dedupTags = append(dedupTags, tg)
-					}
-				}
-				sort.Strings(dedupTags)
-				for _, tag := range dedupTags {
-					tagThreadIDs = append(tagThreadIDs, e.Data["threadId"])
-					tagValues = append(tagValues, tag)
-					tagCompanyIDs = append(tagCompanyIDs, companyID)
-				}
-			}
+func nullableRulebookVersion(data map[string]string) interface{} {
+	if cv := data["rulebookVersion"]; cv != "" && cv != "0" {
+		return cv
+	}
+	return nil
+}
+
+func threadCreatedAt(data map[string]string) string {
+	if ts := data["createdAt"]; ts != "" {
+		return ts
+	}
+	return data["startedAt"]
+}
+
+func terminalArchivedTimestamp(data map[string]string) interface{} {
+	if domain.ThreadStatus(data["status"]).IsTerminal() {
+		return time.Now().UTC()
+	}
+	return nil
+}
+
+func (w *PostgresWriter) appendThreadTags(threadID, companyID, tagsJSON string, b *newThreadBatch) {
+	if tagsJSON == "" {
+		return
+	}
+	var tags []string
+	if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
+		w.logger.Warn("failed to parse tags JSON, skipping tags",
+			zap.String("thread_id", threadID),
+			zap.String("tags_json", tagsJSON),
+			zap.Error(err),
+		)
+		return
+	}
+	if len(tags) == 0 {
+		return
+	}
+	seenTags := make(map[string]struct{}, len(tags))
+	dedupTags := make([]string, 0, len(tags))
+	for _, tg := range tags {
+		if _, dup := seenTags[tg]; !dup {
+			seenTags[tg] = struct{}{}
+			dedupTags = append(dedupTags, tg)
 		}
 	}
-
-	if rb.len() == 0 {
-		w.logger.Info("wrote thread metadata", zap.Int("count", 0), zap.Int("skipped", skippedEmpty))
-		return nil
+	sort.Strings(dedupTags)
+	for _, tag := range dedupTags {
+		b.tagThreadIDs = append(b.tagThreadIDs, threadID)
+		b.tagValues = append(b.tagValues, tag)
+		b.tagCompanyIDs = append(b.tagCompanyIDs, companyID)
 	}
+}
 
-	threadsQuery := `
+func buildUpsertThreadsQuery(placeholders string) string {
+	return `
 		INSERT INTO threads (
 			id, company_id, rulebook_id, rulebook_name, rulebook_version,
 			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
@@ -282,7 +319,7 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 			v.updated_at,
 			NULLIF(v.label, ''),
 			v.terminal_archived_at::timestamptz
-		FROM (VALUES ` + rb.placeholders() + `) AS v(
+		FROM (VALUES ` + placeholders + `) AS v(
 			id, company_id, rulebook_id, rulebook_name, rulebook_version,
 			owner_id, error, status, created_at, updated_at, label, terminal_archived_at
 		)
@@ -307,8 +344,9 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		   OR threads.error IS DISTINCT FROM EXCLUDED.error
 		   OR (threads.status NOT IN (` + domain.SQLThreadStatusTerminalList + `) AND threads.status IS DISTINCT FROM EXCLUDED.status)
 		   OR threads.label IS DISTINCT FROM EXCLUDED.label`
+}
 
-	childrenQuery := `
+const upsertThreadChildrenQuery = `
 		WITH input AS MATERIALIZED (
 			SELECT v.thread_id,
 			       v.company_id,
@@ -352,63 +390,63 @@ func (w *PostgresWriter) writeNewThreads(ctx context.Context, events []StreamEve
 		  JOIN threads t ON t.id = tg.tid
 		ON CONFLICT (thread_id, tag) DO NOTHING`
 
-	var writtenCount int64
+func (w *PostgresWriter) execNewThreadsBatch(ctx context.Context, threadsQuery, childrenQuery string, b newThreadBatch) (int64, error) {
 	if pool, ok := w.db.(*pgxpool.Pool); ok {
-		conn, err := pool.Acquire(ctx)
-		if err != nil {
-			return fmt.Errorf("acquire writeNewThreads conn: %w", err)
-		}
-		defer func() {
-			if conn.Conn().PgConn().TxStatus() != 'I' {
-				rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = conn.Exec(rbCtx, "ROLLBACK")
-				rbCancel()
-			}
-			conn.Release()
-		}()
-
-		// Pipeline both autocommit statements in 1 network round-trip without wrapping them
-		// in BEGIN/COMMIT so row locks from threadsQuery are released immediately before childrenQuery runs.
-		batch := &pgx.Batch{}
-		batch.Queue(threadsQuery, rb.Values...)
-		batch.Queue(childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateRulebookNames, tagThreadIDs, tagValues, tagCompanyIDs)
-
-		br := conn.SendBatch(ctx, batch)
-		tagThreads, errThreads := br.Exec()
-		_, errChildren := br.Exec()
-		errClose := br.Close()
-
-		if errThreads != nil {
-			w.logger.Error("batch upsert threads failed",
-				zap.Int("cols", cols),
-				zap.Int("values", len(rb.Values)),
-				zap.Int("rows", rb.len()),
-				zap.Error(errThreads),
-			)
-			return fmt.Errorf("batch upsert threads: %w", errThreads)
-		}
-		if errChildren != nil {
-			return fmt.Errorf("batch upsert thread teams and tags: %w", errChildren)
-		}
-		if errClose != nil {
-			return fmt.Errorf("close writeNewThreads batch: %w", errClose)
-		}
-		writtenCount = tagThreads.RowsAffected()
-	} else {
-		tagThreads, err := w.db.Exec(ctx, threadsQuery, rb.Values...)
-		if err != nil {
-			return fmt.Errorf("batch upsert threads: %w", err)
-		}
-		writtenCount = tagThreads.RowsAffected()
-
-		if _, err := w.db.Exec(ctx, childrenQuery, candidateThreadIDs, candidateCompanyIDs, candidateOwnerIDs, candidateRulebookNames, tagThreadIDs, tagValues, tagCompanyIDs); err != nil {
-			return fmt.Errorf("batch upsert thread teams and tags: %w", err)
-		}
+		return w.execNewThreadsPipelined(ctx, pool, threadsQuery, childrenQuery, b)
 	}
+	tagThreads, err := w.db.Exec(ctx, threadsQuery, b.rb.Values...)
+	if err != nil {
+		return 0, fmt.Errorf("batch upsert threads: %w", err)
+	}
+	if _, err := w.db.Exec(ctx, childrenQuery, b.candidateThreadIDs, b.candidateCompanyIDs, b.candidateOwnerIDs, b.candidateRulebookNames, b.tagThreadIDs, b.tagValues, b.tagCompanyIDs); err != nil {
+		return 0, fmt.Errorf("batch upsert thread teams and tags: %w", err)
+	}
+	return tagThreads.RowsAffected(), nil
+}
 
-	skipped := skippedEmpty + (rb.len() - int(writtenCount))
-	w.logger.Info("wrote thread metadata", zap.Int64("count", writtenCount), zap.Int("skipped", skipped))
-	return nil
+func (w *PostgresWriter) execNewThreadsPipelined(ctx context.Context, pool *pgxpool.Pool, threadsQuery, childrenQuery string, b newThreadBatch) (int64, error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("acquire writeNewThreads conn: %w", err)
+	}
+	defer releasePoolConnClean(conn)
+
+	// Pipeline both autocommit statements in 1 network round-trip without wrapping them
+	// in BEGIN/COMMIT so row locks from threadsQuery are released immediately before childrenQuery runs.
+	batch := &pgx.Batch{}
+	batch.Queue(threadsQuery, b.rb.Values...)
+	batch.Queue(childrenQuery, b.candidateThreadIDs, b.candidateCompanyIDs, b.candidateOwnerIDs, b.candidateRulebookNames, b.tagThreadIDs, b.tagValues, b.tagCompanyIDs)
+
+	br := conn.SendBatch(ctx, batch)
+	tagThreads, errThreads := br.Exec()
+	_, errChildren := br.Exec()
+	errClose := br.Close()
+
+	if errThreads != nil {
+		w.logger.Error("batch upsert threads failed",
+			zap.Int("cols", b.rb.cols),
+			zap.Int("values", len(b.rb.Values)),
+			zap.Int("rows", b.rb.len()),
+			zap.Error(errThreads),
+		)
+		return 0, fmt.Errorf("batch upsert threads: %w", errThreads)
+	}
+	if errChildren != nil {
+		return 0, fmt.Errorf("batch upsert thread teams and tags: %w", errChildren)
+	}
+	if errClose != nil {
+		return 0, fmt.Errorf("close writeNewThreads batch: %w", errClose)
+	}
+	return tagThreads.RowsAffected(), nil
+}
+
+func releasePoolConnClean(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
 }
 
 func (w *PostgresWriter) batchUpdateThreadStatus(ctx context.Context, events []StreamEvent) error {
@@ -472,11 +510,38 @@ func (w *PostgresWriter) batchUpdateThreadStatus(ctx context.Context, events []S
 	return nil
 }
 
+type threadRefBatch struct {
+	distinctThreadIDs []string
+	distinctRefKeys   []string
+	refThreads        []string
+	refKeys           []string
+	refVals           []string
+	count             int
+}
+
 func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEvent) ([]string, error) {
 	if len(events) == 0 {
 		return nil, nil
 	}
 
+	b := buildThreadRefBatch(events)
+	allExist, matchedCompanies, err := w.writeThreadRefsFastPath(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	if !allExist {
+		return nil, ErrThreadNotFound
+	}
+	if len(matchedCompanies) == 0 {
+		w.logger.Info("wrote thread refs (no matching profile types)",
+			zap.Int("refs", b.count),
+		)
+		return nil, nil
+	}
+	return w.writeThreadRefsWithProfiles(ctx, b, matchedCompanies)
+}
+
+func buildThreadRefBatch(events []StreamEvent) threadRefBatch {
 	// Deduplicate refs by (threadID, refKey) composite key (latest value wins)
 	// and collect distinct threadIDs + refKeys.
 	type refKey struct {
@@ -508,20 +573,27 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 	})
 
 	refKeySet := make(map[string]struct{}, len(ordered))
-	distinctRefKeys := make([]string, 0, len(ordered))
-	refThreads := make([]string, 0, len(ordered))
-	refKeys := make([]string, 0, len(ordered))
-	refVals := make([]string, 0, len(ordered))
+	b := threadRefBatch{
+		distinctThreadIDs: distinctThreadIDs,
+		distinctRefKeys:   make([]string, 0, len(ordered)),
+		refThreads:        make([]string, 0, len(ordered)),
+		refKeys:           make([]string, 0, len(ordered)),
+		refVals:           make([]string, 0, len(ordered)),
+		count:             len(ordered),
+	}
 	for _, k := range ordered {
 		if _, seen := refKeySet[k.key]; !seen {
 			refKeySet[k.key] = struct{}{}
-			distinctRefKeys = append(distinctRefKeys, k.key)
+			b.distinctRefKeys = append(b.distinctRefKeys, k.key)
 		}
-		refThreads = append(refThreads, k.threadID)
-		refKeys = append(refKeys, k.key)
-		refVals = append(refVals, unique[k].Data["refValue"])
+		b.refThreads = append(b.refThreads, k.threadID)
+		b.refKeys = append(b.refKeys, k.key)
+		b.refVals = append(b.refVals, unique[k].Data["refValue"])
 	}
+	return b
+}
 
+func (w *PostgresWriter) writeThreadRefsFastPath(ctx context.Context, b threadRefBatch) (bool, []string, error) {
 	// Single autocommit CTE fast path: validates all distinct threads exist, checks whether
 	// any active entity_profile_type matches, and upserts thread_refs in 1 round-trip when
 	// no profile types match (99% of batches). If any thread is missing, 0 rows are inserted.
@@ -557,59 +629,29 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 		)
 		SELECT meta.all_exist, meta.matched_companies
 		  FROM meta`,
-		distinctThreadIDs, distinctRefKeys, refThreads, refKeys, refVals,
+		b.distinctThreadIDs, b.distinctRefKeys, b.refThreads, b.refKeys, b.refVals,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("write thread refs fast path: %w", err)
+		return false, nil, fmt.Errorf("write thread refs fast path: %w", err)
 	}
+	defer fastRows.Close()
+
 	var (
 		allExist         bool
 		matchedCompanies []string
 	)
 	if fastRows.Next() {
 		if err := fastRows.Scan(&allExist, &matchedCompanies); err != nil {
-			fastRows.Close()
-			return nil, fmt.Errorf("scan thread refs fast path: %w", err)
+			return false, nil, fmt.Errorf("scan thread refs fast path: %w", err)
 		}
 	}
-	fastRows.Close()
 	if err := fastRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate thread refs fast path: %w", err)
+		return false, nil, fmt.Errorf("iterate thread refs fast path: %w", err)
 	}
-	if !allExist {
-		return nil, ErrThreadNotFound
-	}
-	if len(matchedCompanies) == 0 {
-		w.logger.Info("wrote thread refs (no matching profile types)",
-			zap.Int("refs", len(ordered)),
-		)
-		return nil, nil
-	}
+	return allExist, matchedCompanies, nil
+}
 
-	// Profile-matching path: serialize automatic profile creation under company advisory lock,
-	// then upsert thread_refs + entity_profile + threads.has_entity_refs in 1 single CTE inside tx.
-	tx, err := w.db.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin WriteThreadRefs tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	profileLimit := int64(-1)
-	if licensed := registry.Default(); licensed != nil {
-		snapshot, err := licensed.Snapshot()
-		if err != nil {
-			return nil, err
-		}
-		profileLimit = snapshot.Entitlements.EntityProfileLimit
-		sort.Strings(matchedCompanies)
-		for _, id := range matchedCompanies {
-			if err := registry.GuardProfileCreation(ctx, tx, id, 0); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	profilesQuery := `
+const syncThreadRefProfilesQuery = `
 		WITH ins_refs AS (
 			INSERT INTO thread_refs (thread_id, ref_key, ref_value)
 			SELECT u.tid, u.rk, u.rv
@@ -675,25 +717,30 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 		)
 		SELECT DISTINCT profile_id FROM matched_pairs`
 
-	profileRows, err := tx.Query(ctx, profilesQuery, refThreads, refKeys, refVals, profileLimit)
+func (w *PostgresWriter) writeThreadRefsWithProfiles(ctx context.Context, b threadRefBatch, matchedCompanies []string) ([]string, error) {
+	// Profile-matching path: serialize automatic profile creation under company advisory lock,
+	// then upsert thread_refs + entity_profile + threads.has_entity_refs in 1 single CTE inside tx.
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin WriteThreadRefs tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	profileLimit, err := guardLicensedProfileCreation(ctx, tx, matchedCompanies)
+	if err != nil {
+		return nil, err
+	}
+
+	profileRows, err := tx.Query(ctx, syncThreadRefProfilesQuery, b.refThreads, b.refKeys, b.refVals, profileLimit)
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return nil, ErrThreadNotFound
 		}
 		return nil, fmt.Errorf("auto-create entity profiles: %w", err)
 	}
-	var profileIDs []string
-	for profileRows.Next() {
-		var pid string
-		if err := profileRows.Scan(&pid); err != nil {
-			profileRows.Close()
-			return nil, fmt.Errorf("scan profile id: %w", err)
-		}
-		profileIDs = append(profileIDs, pid)
-	}
-	profileRows.Close()
-	if err := profileRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate profile rows: %w", err)
+	profileIDs, err := scanProfileIDs(profileRows)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -701,9 +748,43 @@ func (w *PostgresWriter) WriteThreadRefs(ctx context.Context, events []StreamEve
 	}
 
 	w.logger.Info("wrote thread refs and synced profiles",
-		zap.Int("refs", len(ordered)),
+		zap.Int("refs", b.count),
 		zap.Int("profiles_touched", len(profileIDs)),
 	)
+	return profileIDs, nil
+}
+
+func guardLicensedProfileCreation(ctx context.Context, tx pgx.Tx, matchedCompanies []string) (int64, error) {
+	licensed := registry.Default()
+	if licensed == nil {
+		return -1, nil
+	}
+	snapshot, err := licensed.Snapshot()
+	if err != nil {
+		return 0, err
+	}
+	sort.Strings(matchedCompanies)
+	for _, id := range matchedCompanies {
+		if err := registry.GuardProfileCreation(ctx, tx, id, 0); err != nil {
+			return 0, err
+		}
+	}
+	return snapshot.Entitlements.EntityProfileLimit, nil
+}
+
+func scanProfileIDs(rows pgx.Rows) ([]string, error) {
+	defer rows.Close()
+	var profileIDs []string
+	for rows.Next() {
+		var pid string
+		if err := rows.Scan(&pid); err != nil {
+			return nil, fmt.Errorf("scan profile id: %w", err)
+		}
+		profileIDs = append(profileIDs, pid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate profile rows: %w", err)
+	}
 	return profileIDs, nil
 }
 
@@ -712,6 +793,30 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 		return nil
 	}
 
+	accessKeys, lastAccess := dedupeAndSortAccessKeys(events)
+	rb := w.buildThreadAccessRows(events, accessKeys, lastAccess)
+	if rb.len() == 0 {
+		return nil
+	}
+
+	query := fmt.Sprintf(upsertThreadAccessQueryFmt, rb.placeholders())
+	written, err := w.queryThreadAccessWrittenCount(ctx, query, rb.Values)
+	if err != nil {
+		return err
+	}
+	skipped := rb.len() - written
+	if written == 0 && skipped > 0 {
+		return ErrThreadNotFound
+	}
+
+	w.logger.Info("wrote thread access events",
+		zap.Int("success", written),
+		zap.Int("skipped", skipped),
+	)
+	return nil
+}
+
+func dedupeAndSortAccessKeys(events []StreamEvent) ([][2]string, map[[2]string]int) {
 	// Keep the last state in stream order for each (threadId, userId) pair.
 	lastAccess := make(map[[2]string]int, len(events))
 	accessKeys := make([][2]string, 0, len(events))
@@ -728,7 +833,10 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 		}
 		return accessKeys[i][1] < accessKeys[j][1]
 	})
+	return accessKeys, lastAccess
+}
 
+func (w *PostgresWriter) buildThreadAccessRows(events []StreamEvent, accessKeys [][2]string, lastAccess map[[2]string]int) *rowBuilder {
 	const cols = 8
 	accessOverrides := map[int]string{
 		4: "$%d::text[]",
@@ -736,17 +844,7 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 	rb := newRowBuilder(cols)
 	for _, k := range accessKeys {
 		e := events[lastAccess[k]]
-		var permissions []string
-		if permStr := e.Data["permissions"]; permStr != "" {
-			if err := json.Unmarshal([]byte(permStr), &permissions); err != nil {
-				w.logger.Error("failed to parse permissions JSON",
-					zap.String("thread_id", e.Data["threadId"]),
-					zap.Error(err),
-				)
-				permissions = []string{}
-			}
-		}
-
+		permissions := w.parseAccessPermissions(e.Data["threadId"], e.Data["permissions"])
 		rb.addRaw(accessOverrides,
 			e.Data["threadId"],
 			e.Data["userId"],
@@ -758,12 +856,25 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 			e.Data["status"],
 		)
 	}
+	return rb
+}
 
-	if rb.len() == 0 {
+func (w *PostgresWriter) parseAccessPermissions(threadID, permStr string) []string {
+	if permStr == "" {
 		return nil
 	}
+	var permissions []string
+	if err := json.Unmarshal([]byte(permStr), &permissions); err != nil {
+		w.logger.Error("failed to parse permissions JSON",
+			zap.String("thread_id", threadID),
+			zap.Error(err),
+		)
+		return []string{}
+	}
+	return permissions
+}
 
-	query := fmt.Sprintf(`
+const upsertThreadAccessQueryFmt = `
 		WITH input(thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, status) AS (
 			VALUES %s
 		),
@@ -814,38 +925,28 @@ func (w *PostgresWriter) WriteThreadAccess(ctx context.Context, events []StreamE
 			 WHERE thread_teams.source IN ('joined_observer', 'joined_external')
 			   AND EXCLUDED.source NOT IN ('joined_observer', 'joined_external')
 		)
-		SELECT (SELECT COUNT(*) FROM valid_input)::int`,
-		rb.placeholders(),
-	)
+		SELECT (SELECT COUNT(*) FROM valid_input)::int`
 
-	rows, err := w.db.Query(ctx, query, rb.Values...)
+func (w *PostgresWriter) queryThreadAccessWrittenCount(ctx context.Context, query string, values []interface{}) (int, error) {
+	rows, err := w.db.Query(ctx, query, values...)
 	if err != nil {
 		if isForeignKeyViolation(err) {
-			return ErrThreadNotFound
+			return 0, ErrThreadNotFound
 		}
-		return fmt.Errorf("write thread access: %w", err)
+		return 0, fmt.Errorf("write thread access: %w", err)
 	}
+	defer rows.Close()
+
 	var written int
 	if rows.Next() {
 		if err := rows.Scan(&written); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan thread access count: %w", err)
+			return 0, fmt.Errorf("scan thread access count: %w", err)
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate thread access count: %w", err)
+		return 0, fmt.Errorf("iterate thread access count: %w", err)
 	}
-	skipped := rb.len() - written
-	if written == 0 && skipped > 0 {
-		return ErrThreadNotFound
-	}
-
-	w.logger.Info("wrote thread access events",
-		zap.Int("success", written),
-		zap.Int("skipped", skipped),
-	)
-	return nil
+	return written, nil
 }
 
 func parseIntOrZero(s string) int {
@@ -934,70 +1035,11 @@ func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []
 		return nil
 	}
 
-	sortedEvents := append([]StreamEvent(nil), events...)
-	sort.SliceStable(sortedEvents, func(i, j int) bool {
-		ti := firstNonEmpty(sortedEvents[i].Data["threadID"], sortedEvents[i].Data["threadId"])
-		tj := firstNonEmpty(sortedEvents[j].Data["threadID"], sortedEvents[j].Data["threadId"])
-		if ti != tj {
-			return ti < tj
-		}
-		return sortedEvents[i].Data["validationID"] < sortedEvents[j].Data["validationID"]
-	})
+	sortedEvents := sortEventsByThreadAndKey(events, "validationID")
 	const cols = 14
 	rb := newRowBuilder(cols)
 	for _, e := range sortedEvents {
-		if rawList := strings.TrimSpace(e.Data["notifications"]); rawList != "" {
-			var items []map[string]interface{}
-			if err := json.Unmarshal([]byte(rawList), &items); err == nil {
-				parentThreadID := firstNonEmpty(e.Data["threadId"], e.Data["threadID"])
-				parentStepID := firstNonEmpty(e.Data["stepId"], e.Data["stepID"])
-				parentStepName := e.Data["stepName"]
-				for _, item := range items {
-					m := convertToStringMap(item)
-					notifID := firstNonEmpty(m["notificationId"], m["notificationID"])
-					threadID := firstNonEmpty(m["threadId"], m["threadID"], parentThreadID)
-					if notifID == "" || threadID == "" {
-						continue
-					}
-					rb.add(
-						notifID,
-						threadID,
-						firstNonEmpty(m["stepId"], m["stepID"], parentStepID),
-						firstNonEmpty(m["stepName"], parentStepName),
-						m["idempotencyKey"],
-						firstNonEmpty(m["source"], "rule"),
-						firstNonEmpty(m["notificationType"], "rule.violated"),
-						m["stepStatus"],
-						firstNonEmpty(m["validationStatus"], m["status"]),
-						m["violationType"],
-						m["severity"],
-						m["message"],
-						nullableJSON(m["details"]),
-						nullableStr(m["timestamp"]),
-					)
-				}
-				continue
-			}
-		}
-		if e.Data["notificationID"] == "" && e.Data["notificationId"] == "" {
-			continue
-		}
-		rb.add(
-			firstNonEmpty(e.Data["notificationID"], e.Data["notificationId"]),
-			firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
-			firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
-			e.Data["stepName"],
-			e.Data["idempotencyKey"],
-			e.Data["source"],
-			e.Data["notificationType"],
-			e.Data["stepStatus"],
-			firstNonEmpty(e.Data["validationStatus"], e.Data["status"]),
-			e.Data["violationType"],
-			e.Data["severity"],
-			e.Data["message"],
-			nullableJSON(e.Data["details"]),
-			nullableStr(e.Data["timestamp"]),
-		)
+		appendThreadNotificationRows(rb, e)
 	}
 	if rb.len() == 0 {
 		return nil
@@ -1020,6 +1062,83 @@ func (w *PostgresWriter) WriteThreadNotifications(ctx context.Context, events []
 	return nil
 }
 
+func sortEventsByThreadAndKey(events []StreamEvent, secondaryKey string) []StreamEvent {
+	sorted := append([]StreamEvent(nil), events...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ti := firstNonEmpty(sorted[i].Data["threadID"], sorted[i].Data["threadId"])
+		tj := firstNonEmpty(sorted[j].Data["threadID"], sorted[j].Data["threadId"])
+		if ti != tj {
+			return ti < tj
+		}
+		return sorted[i].Data[secondaryKey] < sorted[j].Data[secondaryKey]
+	})
+	return sorted
+}
+
+func appendThreadNotificationRows(rb *rowBuilder, e StreamEvent) {
+	if appendEmbeddedNotificationItems(rb, e) {
+		return
+	}
+	if e.Data["notificationID"] == "" && e.Data["notificationId"] == "" {
+		return
+	}
+	rb.add(
+		firstNonEmpty(e.Data["notificationID"], e.Data["notificationId"]),
+		firstNonEmpty(e.Data["threadID"], e.Data["threadId"]),
+		firstNonEmpty(e.Data["stepID"], e.Data["stepId"]),
+		e.Data["stepName"],
+		e.Data["idempotencyKey"],
+		e.Data["source"],
+		e.Data["notificationType"],
+		e.Data["stepStatus"],
+		firstNonEmpty(e.Data["validationStatus"], e.Data["status"]),
+		e.Data["violationType"],
+		e.Data["severity"],
+		e.Data["message"],
+		nullableJSON(e.Data["details"]),
+		nullableStr(e.Data["timestamp"]),
+	)
+}
+
+func appendEmbeddedNotificationItems(rb *rowBuilder, e StreamEvent) bool {
+	rawList := strings.TrimSpace(e.Data["notifications"])
+	if rawList == "" {
+		return false
+	}
+	var items []map[string]interface{}
+	if err := json.Unmarshal([]byte(rawList), &items); err != nil {
+		return false
+	}
+	parentThreadID := firstNonEmpty(e.Data["threadId"], e.Data["threadID"])
+	parentStepID := firstNonEmpty(e.Data["stepId"], e.Data["stepID"])
+	parentStepName := e.Data["stepName"]
+	for _, item := range items {
+		m := convertToStringMap(item)
+		notifID := firstNonEmpty(m["notificationId"], m["notificationID"])
+		threadID := firstNonEmpty(m["threadId"], m["threadID"], parentThreadID)
+		if notifID == "" || threadID == "" {
+			continue
+		}
+		rb.add(
+			notifID,
+			threadID,
+			firstNonEmpty(m["stepId"], m["stepID"], parentStepID),
+			firstNonEmpty(m["stepName"], parentStepName),
+			m["idempotencyKey"],
+			firstNonEmpty(m["source"], "rule"),
+			firstNonEmpty(m["notificationType"], "rule.violated"),
+			m["stepStatus"],
+			firstNonEmpty(m["validationStatus"], m["status"]),
+			m["violationType"],
+			m["severity"],
+			m["message"],
+			nullableJSON(m["details"]),
+			nullableStr(m["timestamp"]),
+		)
+	}
+	return true
+}
+
 func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -1033,29 +1152,7 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 		}
 	}
 
-	seen := make(map[string]struct{}, len(events))
-	deduped := make([]StreamEvent, 0, len(events))
-	for _, e := range events {
-		h := e.Data["hash"]
-		if h == "" {
-			if e.Data["type"] == "step_recorded" {
-				w.logger.Warn("step activity event missing hash, including without dedup",
-					zap.String("thread_id", e.Data["threadId"]),
-				)
-			} else {
-				w.logger.Debug("non-step activity lacks hash, including without dedup",
-					zap.String("type", e.Data["type"]),
-				)
-			}
-			deduped = append(deduped, e)
-			continue
-		}
-		if _, dup := seen[h]; !dup {
-			seen[h] = struct{}{}
-			deduped = append(deduped, e)
-		}
-	}
-
+	deduped, hasHashes := w.dedupeActivityEvents(events)
 	if len(deduped) == 0 {
 		if isLivePool && len(notifications) > 0 {
 			return w.WriteThreadNotifications(ctx, notifications)
@@ -1066,38 +1163,88 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 		return deduped[i].Data["threadId"] < deduped[j].Data["threadId"]
 	})
 
-	tsOverride := map[int]string{6: "COALESCE($%d::timestamptz, NOW())"}
+	rb, err := buildActivityLogRows(deduped)
+	if err != nil {
+		return err
+	}
 
+	withPrefix, allArgs := maybeBuildActivityNotificationsCTE(isLivePool, notifications, rb.Values)
+	query := buildActivityLogQuery(rb, hasHashes, withPrefix)
+	if err := w.execActivityLogBatch(ctx, query, allArgs); err != nil {
+		return err
+	}
+
+	w.logger.Info("wrote activity log events",
+		zap.Int("total", len(events)),
+		zap.Int("unique", rb.len()),
+	)
+	return nil
+}
+
+func maybeBuildActivityNotificationsCTE(isLivePool bool, notifications []StreamEvent, baseArgs []interface{}) (string, []interface{}) {
+	if !isLivePool || len(notifications) == 0 {
+		return "", baseArgs
+	}
+	return buildActivityNotificationsCTE(notifications, baseArgs)
+}
+
+func (w *PostgresWriter) execActivityLogBatch(ctx context.Context, query string, args []interface{}) error {
+	if err := w.batchExec(ctx, "write activity log", query, args); err != nil {
+		if isForeignKeyViolation(err) {
+			return ErrThreadNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (w *PostgresWriter) dedupeActivityEvents(events []StreamEvent) ([]StreamEvent, bool) {
+	seen := make(map[string]struct{}, len(events))
+	deduped := make([]StreamEvent, 0, len(events))
+	for _, e := range events {
+		h := e.Data["hash"]
+		if h == "" {
+			w.logUnhashedActivity(e)
+			deduped = append(deduped, e)
+			continue
+		}
+		if _, dup := seen[h]; !dup {
+			seen[h] = struct{}{}
+			deduped = append(deduped, e)
+		}
+	}
+	return deduped, len(seen) > 0
+}
+
+func (w *PostgresWriter) logUnhashedActivity(e StreamEvent) {
+	if e.Data["type"] == "step_recorded" {
+		w.logger.Warn("step activity event missing hash, including without dedup",
+			zap.String("thread_id", e.Data["threadId"]),
+		)
+		return
+	}
+	w.logger.Debug("non-step activity lacks hash, including without dedup",
+		zap.String("type", e.Data["type"]),
+	)
+}
+
+func buildActivityLogRows(deduped []StreamEvent) (*rowBuilder, error) {
+	tsOverride := map[int]string{6: "COALESCE($%d::timestamptz, NOW())"}
 	const cols = 14
 	rb := newRowBuilder(cols)
 
 	for _, e := range deduped {
-		payload := make(map[string]interface{})
-		for k, v := range e.Data {
-			if !activityTopLevelKeys[k] {
-				payload[k] = v
-			}
-		}
-		payloadJSON, err := json.Marshal(payload)
+		payloadJSON, err := marshalActivityPayload(e.Data)
 		if err != nil {
-			return fmt.Errorf("marshal activity payload: %w", err)
+			return nil, err
 		}
-
-		var metadata interface{}
-		if s := e.Data["metadata"]; s != "" {
-			var m map[string]interface{}
-			if err := json.Unmarshal([]byte(s), &m); err == nil {
-				metadata = string(s)
-			}
-		}
-
 		rb.addRaw(tsOverride,
 			e.Data["threadId"],
 			e.Data["type"],
 			e.Data["stepId"],
 			e.Data["actor"],
 			e.Data["actorService"],
-			string(payloadJSON),
+			payloadJSON,
 			nullableStr(e.Data["timestamp"]),
 			e.Data["hash"],
 			e.Data["prevHash"],
@@ -1105,52 +1252,71 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 			e.Data["contentHash"],
 			nullableStr(e.Data["startedAt"]),
 			nullableStr(e.Data["finishedAt"]),
-			metadata,
+			parseActivityMetadata(e.Data["metadata"]),
 		)
 	}
+	return rb, nil
+}
 
-	withPrefix := ""
-	allArgs := rb.Values
-	if isLivePool && len(notifications) > 0 {
-		sortedNotifs := append([]StreamEvent(nil), notifications...)
-		sort.SliceStable(sortedNotifs, func(i, j int) bool {
-			ti := firstNonEmpty(sortedNotifs[i].Data["threadID"], sortedNotifs[i].Data["threadId"])
-			tj := firstNonEmpty(sortedNotifs[j].Data["threadID"], sortedNotifs[j].Data["threadId"])
-			if ti != tj {
-				return ti < tj
-			}
-			return sortedNotifs[i].Data["notificationID"] < sortedNotifs[j].Data["notificationID"]
-		})
-		var notifPlaceholders []string
-		for _, ne := range sortedNotifs {
-			if ne.Data["notificationID"] == "" && ne.Data["notificationId"] == "" {
-				continue
-			}
-			base := len(allArgs)
-			notifPlaceholders = append(notifPlaceholders, fmt.Sprintf(
-				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d::jsonb,$%d::timestamptz)",
-				base+1, base+2, base+3, base+4, base+5, base+6, base+7,
-				base+8, base+9, base+10, base+11, base+12, base+13, base+14,
-			))
-			allArgs = append(allArgs,
-				firstNonEmpty(ne.Data["notificationID"], ne.Data["notificationId"]),
-				firstNonEmpty(ne.Data["threadID"], ne.Data["threadId"]),
-				firstNonEmpty(ne.Data["stepID"], ne.Data["stepId"]),
-				ne.Data["stepName"],
-				ne.Data["idempotencyKey"],
-				ne.Data["source"],
-				ne.Data["notificationType"],
-				ne.Data["stepStatus"],
-				firstNonEmpty(ne.Data["validationStatus"], ne.Data["status"]),
-				ne.Data["violationType"],
-				ne.Data["severity"],
-				ne.Data["message"],
-				nullableJSON(ne.Data["details"]),
-				nullableStr(ne.Data["timestamp"]),
-			)
+func marshalActivityPayload(data map[string]string) (string, error) {
+	payload := make(map[string]interface{})
+	for k, v := range data {
+		if !activityTopLevelKeys[k] {
+			payload[k] = v
 		}
-		if len(notifPlaceholders) > 0 {
-			withPrefix = `WITH ins_notif AS (
+	}
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("marshal activity payload: %w", err)
+	}
+	return string(payloadJSON), nil
+}
+
+func parseActivityMetadata(raw string) interface{} {
+	if raw == "" {
+		return nil
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &m); err == nil {
+		return raw
+	}
+	return nil
+}
+
+func buildActivityNotificationsCTE(notifications []StreamEvent, allArgs []interface{}) (string, []interface{}) {
+	sortedNotifs := sortEventsByThreadAndKey(notifications, "notificationID")
+	var notifPlaceholders []string
+	for _, ne := range sortedNotifs {
+		if ne.Data["notificationID"] == "" && ne.Data["notificationId"] == "" {
+			continue
+		}
+		base := len(allArgs)
+		notifPlaceholders = append(notifPlaceholders, fmt.Sprintf(
+			"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d::jsonb,$%d::timestamptz)",
+			base+1, base+2, base+3, base+4, base+5, base+6, base+7,
+			base+8, base+9, base+10, base+11, base+12, base+13, base+14,
+		))
+		allArgs = append(allArgs,
+			firstNonEmpty(ne.Data["notificationID"], ne.Data["notificationId"]),
+			firstNonEmpty(ne.Data["threadID"], ne.Data["threadId"]),
+			firstNonEmpty(ne.Data["stepID"], ne.Data["stepId"]),
+			ne.Data["stepName"],
+			ne.Data["idempotencyKey"],
+			ne.Data["source"],
+			ne.Data["notificationType"],
+			ne.Data["stepStatus"],
+			firstNonEmpty(ne.Data["validationStatus"], ne.Data["status"]),
+			ne.Data["violationType"],
+			ne.Data["severity"],
+			ne.Data["message"],
+			nullableJSON(ne.Data["details"]),
+			nullableStr(ne.Data["timestamp"]),
+		)
+	}
+	if len(notifPlaceholders) == 0 {
+		return "", allArgs
+	}
+	withPrefix := `WITH ins_notif AS (
 				INSERT INTO thread_notifications (
 					notification_id, thread_id, step_id, step_name, idempotency_key,
 					source, notification_type, step_status, validation_status,
@@ -1159,17 +1325,17 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 				ON CONFLICT (notification_id) DO NOTHING
 			)
 			`
-		}
-	}
+	return withPrefix, allArgs
+}
 
-	var query string
-	if len(seen) == 0 && withPrefix == "" {
-		query = `INSERT INTO thread_activities (
+func buildActivityLogQuery(rb *rowBuilder, hasHashes bool, withPrefix string) string {
+	if !hasHashes && withPrefix == "" {
+		return `INSERT INTO thread_activities (
 			thread_id, activity_type, step_id, actor, actor_service, payload,
 			recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
 		) VALUES ` + rb.placeholders()
-	} else {
-		query = withPrefix + `INSERT INTO thread_activities (
+	}
+	return withPrefix + `INSERT INTO thread_activities (
 			thread_id, activity_type, step_id, actor, actor_service, payload,
 			recorded_at, hash, prev_hash, status, content_hash, started_at, finished_at, metadata
 		)
@@ -1186,20 +1352,6 @@ func (w *PostgresWriter) WriteActivityLog(ctx context.Context, events []StreamEv
 			   SELECT 1 FROM thread_activities ex
 			   WHERE ex.hash = v.hash
 		   )`
-	}
-
-	if err := w.batchExec(ctx, "write activity log", query, allArgs); err != nil {
-		if isForeignKeyViolation(err) {
-			return ErrThreadNotFound
-		}
-		return err
-	}
-
-	w.logger.Info("wrote activity log events",
-		zap.Int("total", len(events)),
-		zap.Int("unique", rb.len()),
-	)
-	return nil
 }
 
 func activityNotifications(events []StreamEvent) []StreamEvent {

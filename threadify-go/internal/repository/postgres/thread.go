@@ -404,34 +404,44 @@ func (b *threadQueryBuilder) applyThreadFilter(f ThreadFilter) {
 	}
 	b.addOptionalFilter("t.status = $%d", f.Status)
 	b.addOptionalTagsFilter(f.Tags)
-	if len(f.Refs) > 0 {
-		keys := make([]string, 0, len(f.Refs))
-		for k := range f.Refs {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value = $%d)", b.argIdx, b.argIdx+1)
-			b.args = append(b.args, k, f.Refs[k])
-			b.argIdx += 2
-		}
-	}
-	if f.RefValue != nil && strings.TrimSpace(*f.RefValue) != "" {
-		like := "%" + strings.TrimSpace(*f.RefValue) + "%"
-		if f.RefKey != nil && strings.TrimSpace(*f.RefKey) != "" {
-			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value ILIKE $%d)", b.argIdx, b.argIdx+1)
-			b.args = append(b.args, strings.TrimSpace(*f.RefKey), like)
-			b.argIdx += 2
-		} else {
-			b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value ILIKE $%d)", b.argIdx)
-			b.args = append(b.args, like)
-			b.argIdx++
-		}
-	}
+	b.addExactRefsFilter(f.Refs)
+	b.addRefValueSearchFilter(f.RefKey, f.RefValue)
 	b.addOptionalFilter("t.created_at >= $%d", f.StartedAfter)
 	b.addOptionalFilter("t.created_at <= $%d", f.StartedBefore)
 	b.addOptionalFilter("t.completed_at >= $%d", f.CompletedAfter)
 	b.addOptionalFilter("t.completed_at <= $%d", f.CompletedBefore)
+}
+
+func (b *threadQueryBuilder) addExactRefsFilter(refs map[string]string) {
+	if len(refs) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(refs))
+	for k := range refs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value = $%d)", b.argIdx, b.argIdx+1)
+		b.args = append(b.args, k, refs[k])
+		b.argIdx += 2
+	}
+}
+
+func (b *threadQueryBuilder) addRefValueSearchFilter(refKey, refValue *string) {
+	if refValue == nil || strings.TrimSpace(*refValue) == "" {
+		return
+	}
+	like := "%" + strings.TrimSpace(*refValue) + "%"
+	if refKey != nil && strings.TrimSpace(*refKey) != "" {
+		b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_key = $%d AND tr.ref_value ILIKE $%d)", b.argIdx, b.argIdx+1)
+		b.args = append(b.args, strings.TrimSpace(*refKey), like)
+		b.argIdx += 2
+		return
+	}
+	b.where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value ILIKE $%d)", b.argIdx)
+	b.args = append(b.args, like)
+	b.argIdx++
 }
 
 func (r *ThreadRepository) QueryThreadsWithAccess(
@@ -781,82 +791,103 @@ func scanPaginatedThreadRows(rows pgx.Rows, opts ThreadFetchOptions) ([]*domain.
 	var threads []*domain.Thread
 	var totalCount int
 	for rows.Next() {
-		var thread domain.Thread
-		var createdAt, updatedAt time.Time
-		var completedAt *time.Time
-		var rulebookID, rulebookName *string
-		var rulebookVersion *int
-		var ownerID sql.NullString
-		var status, errorMsg, label *string
-		var lastHash string
-		var hashEventCount int
-		var integritySeal []byte
-		var tags []string
-		var rowTotal int
-		var refsRaw, teamsRaw []byte
-
-		if err := rows.Scan(
-			&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
-			&ownerID, &thread.CompanyID,
-			&status, &errorMsg,
-			&lastHash, &hashEventCount, &integritySeal,
-			&createdAt, &updatedAt, &completedAt,
-			&tags,
-			&rowTotal,
-			&refsRaw,
-			&teamsRaw,
-		); err != nil {
-			return nil, 0, fmt.Errorf("scan thread: %w", err)
+		thread, rowTotal, err := scanPaginatedThreadRow(rows, opts)
+		if err != nil {
+			return nil, 0, err
 		}
 		totalCount = rowTotal
-
-		thread.Tags = tags
-		thread.OwnerID = ownerID.String
-		thread.LastHash = lastHash
-		thread.HashEventCount = hashEventCount
-		thread.IntegritySeal = integritySeal
-		if label != nil {
-			thread.Label = *label
-		}
-		if rulebookID != nil {
-			thread.RulebookID = rulebookID
-		}
-		if rulebookName != nil {
-			thread.RulebookName = *rulebookName
-		}
-		if rulebookVersion != nil {
-			thread.RulebookVersion = rulebookVersion
-		}
-		if status != nil {
-			thread.Status = domain.NormalizeThreadStatus(*status)
-		} else {
-			thread.Status = domain.ThreadStatusActive
-		}
-		if errorMsg != nil {
-			thread.Error = *errorMsg
-		}
-		thread.StartedAt = createdAt
-		thread.CompletedAt = completedAt
-		thread.Refs = make(map[string]string)
-		if opts.IncludeRefs {
-			if len(refsRaw) > 0 {
-				_ = json.Unmarshal(refsRaw, &thread.Refs)
-			}
-			thread.RefsLoaded = true
-		}
-		if opts.IncludeTeams {
-			thread.Teams = []teams.TeamRef{}
-			if len(teamsRaw) > 0 {
-				_ = json.Unmarshal(teamsRaw, &thread.Teams)
-			}
-			thread.TeamsLoaded = true
-		}
-		threads = append(threads, &thread)
+		threads = append(threads, thread)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("iterate threads: %w", err)
 	}
 	return threads, totalCount, nil
+}
+
+func scanPaginatedThreadRow(rows pgx.Rows, opts ThreadFetchOptions) (*domain.Thread, int, error) {
+	var thread domain.Thread
+	var createdAt, updatedAt time.Time
+	var completedAt *time.Time
+	var rulebookID, rulebookName *string
+	var rulebookVersion *int
+	var ownerID sql.NullString
+	var status, errorMsg, label *string
+	var lastHash string
+	var hashEventCount int
+	var integritySeal []byte
+	var tags []string
+	var rowTotal int
+	var refsRaw, teamsRaw []byte
+
+	if err := rows.Scan(
+		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
+		&ownerID, &thread.CompanyID,
+		&status, &errorMsg,
+		&lastHash, &hashEventCount, &integritySeal,
+		&createdAt, &updatedAt, &completedAt,
+		&tags,
+		&rowTotal,
+		&refsRaw,
+		&teamsRaw,
+	); err != nil {
+		return nil, 0, fmt.Errorf("scan thread: %w", err)
+	}
+
+	thread.Tags = tags
+	thread.OwnerID = ownerID.String
+	thread.LastHash = lastHash
+	thread.HashEventCount = hashEventCount
+	thread.IntegritySeal = integritySeal
+	thread.StartedAt = createdAt
+	thread.CompletedAt = completedAt
+	applyNullableThreadFields(&thread, label, rulebookID, rulebookName, rulebookVersion, status, errorMsg)
+	populateThreadRefsAndTeams(&thread, refsRaw, teamsRaw, opts)
+	return &thread, rowTotal, nil
+}
+
+func applyNullableThreadFields(
+	thread *domain.Thread,
+	label, rulebookID, rulebookName *string,
+	rulebookVersion *int,
+	status, errorMsg *string,
+) {
+	if label != nil {
+		thread.Label = *label
+	}
+	if rulebookID != nil {
+		thread.RulebookID = rulebookID
+	}
+	if rulebookName != nil {
+		thread.RulebookName = *rulebookName
+	}
+	if rulebookVersion != nil {
+		thread.RulebookVersion = rulebookVersion
+	}
+	if status != nil {
+		thread.Status = domain.NormalizeThreadStatus(*status)
+	} else {
+		thread.Status = domain.ThreadStatusActive
+	}
+	if errorMsg != nil {
+		thread.Error = *errorMsg
+	}
+}
+
+func populateThreadRefsAndTeams(thread *domain.Thread, refsRaw, teamsRaw []byte, opts ThreadFetchOptions) {
+	thread.Refs = make(map[string]string)
+	if opts.IncludeRefs {
+		if len(refsRaw) > 0 {
+			_ = json.Unmarshal(refsRaw, &thread.Refs)
+		}
+		thread.RefsLoaded = true
+	}
+	if opts.IncludeTeams {
+		thread.Teams = []teams.TeamRef{}
+		if len(teamsRaw) > 0 {
+			_ = json.Unmarshal(teamsRaw, &thread.Teams)
+		}
+		thread.TeamsLoaded = true
+	}
 }
 
 func scanThreadRows(rows pgx.Rows) ([]*domain.Thread, error) {

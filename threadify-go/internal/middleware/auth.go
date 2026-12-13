@@ -31,87 +31,103 @@ func AuthMiddleware(authSvc domain.AuthService, mode AuthMode) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if mode.has(AuthAPIKey) {
 			if apiKey := c.GetHeader("X-API-Key"); apiKey != "" {
-				userInfo, err := authSvc.ValidateApiKey(apiKey)
-				if err != nil {
-					abort(c, "invalid API key")
-					return
-				}
-				if err := registry.Default().CheckCompany(userInfo.CompanyID); err != nil {
-					abort(c, err.Error())
-					return
-				}
-				setAPIKeyContext(c, userInfo)
-				c.Next()
+				authenticateAPIKey(c, authSvc, apiKey)
 				return
 			}
 		}
 
 		if mode.has(AuthJWT) {
 			if authHeader := c.GetHeader("Authorization"); authHeader != "" {
-				token, err := sharedauth.ExtractBearerToken(authHeader)
-				if err != nil {
-					abort(c, err.Error())
-					return
-				}
-
-				claims, err := authSvc.VerifyToken(c.Request.Context(), token)
-				if err != nil {
-					abort(c, err.Error())
-					return
-				}
-
-				if !sharedauth.BrowserSessionsEnabled() {
-					if dbRoles, err := authSvc.GetUserRoles(c.Request.Context(), claims.UserID, "user", claims.ExpiresAt); err == nil && len(dbRoles) > 0 {
-						claims.Roles = dbRoles
-					}
-				}
-
-				if claims.OAuthAccess {
-					path := c.FullPath()
-					permission := ""
-					switch {
-					case path == "/mcp" || path == "/mcp/":
-						if hasOAuthScope(claims, "query.execution.read") {
-							permission = "query.execution.read"
-						}
-					case c.Request.Method == http.MethodPost && path == "/graphql":
-						if hasOAuthScope(claims, "query.execution.read") {
-							permission = "query.execution.read"
-						}
-					}
-					if permission == "" {
-						abort(c, "OAuth scope does not permit this route")
-						return
-					}
-					if !sharedauth.OAuthCanUse(c.Request.Context(), claims, permission) {
-						abort(c, "OAuth scope denied")
-						return
-					}
-					if path == "/graphql" && !oauthGraphQLQueriesOnly(c.Request) {
-						abort(c, "OAuth GraphQL access permits queries only")
-						return
-					}
-					c.Set(sharedauth.CtxOAuthAccess, true)
-				}
-
-				if err := registry.Default().CheckCompany(claims.CompanyID); err != nil {
-					abort(c, err.Error())
-					return
-				}
-				sharedauth.SetGinContextFromClaims(c, claims)
-				if !claims.OAuthAccess {
-					c.Set(sharedauth.CtxSessionAuth, true)
-				}
-				// Engine thread operations address both human and service principals by owner ID.
-				c.Set(sharedauth.CtxUserID, claims.UserID)
-				sharedauth.AttachRequestContext(c)
-				c.Next()
+				authenticateBearer(c, authSvc, authHeader)
 				return
 			}
 		}
 
 		abort(c, unauthorizedMessage(mode))
 	}
+}
+
+func authenticateAPIKey(c *gin.Context, authSvc domain.AuthService, apiKey string) {
+	userInfo, err := authSvc.ValidateApiKey(apiKey)
+	if err != nil {
+		abort(c, "invalid API key")
+		return
+	}
+	if err := registry.Default().CheckCompany(userInfo.CompanyID); err != nil {
+		abort(c, err.Error())
+		return
+	}
+	setAPIKeyContext(c, userInfo)
+	c.Next()
+}
+
+func authenticateBearer(c *gin.Context, authSvc domain.AuthService, authHeader string) {
+	token, err := sharedauth.ExtractBearerToken(authHeader)
+	if err != nil {
+		abort(c, err.Error())
+		return
+	}
+
+	claims, err := authSvc.VerifyToken(c.Request.Context(), token)
+	if err != nil {
+		abort(c, err.Error())
+		return
+	}
+
+	hydrateSessionRoles(c, authSvc, claims)
+
+	if claims.OAuthAccess && !authorizeOAuthAccess(c, claims) {
+		return
+	}
+
+	if err := registry.Default().CheckCompany(claims.CompanyID); err != nil {
+		abort(c, err.Error())
+		return
+	}
+	sharedauth.SetGinContextFromClaims(c, claims)
+	if !claims.OAuthAccess {
+		c.Set(sharedauth.CtxSessionAuth, true)
+	}
+	// Engine thread operations address both human and service principals by owner ID.
+	c.Set(sharedauth.CtxUserID, claims.UserID)
+	sharedauth.AttachRequestContext(c)
+	c.Next()
+}
+
+func hydrateSessionRoles(c *gin.Context, authSvc domain.AuthService, claims *sharedauth.TokenClaims) {
+	if sharedauth.BrowserSessionsEnabled() {
+		return
+	}
+	if dbRoles, err := authSvc.GetUserRoles(c.Request.Context(), claims.UserID, "user", claims.ExpiresAt); err == nil && len(dbRoles) > 0 {
+		claims.Roles = dbRoles
+	}
+}
+
+func authorizeOAuthAccess(c *gin.Context, claims *sharedauth.TokenClaims) bool {
+	path := c.FullPath()
+	permission := oauthRoutePermission(c.Request.Method, path, claims)
+	if permission == "" {
+		abort(c, "OAuth scope does not permit this route")
+		return false
+	}
+	if !sharedauth.OAuthCanUse(c.Request.Context(), claims, permission) {
+		abort(c, "OAuth scope denied")
+		return false
+	}
+	if path == "/graphql" && !oauthGraphQLQueriesOnly(c.Request) {
+		abort(c, "OAuth GraphQL access permits queries only")
+		return false
+	}
+	c.Set(sharedauth.CtxOAuthAccess, true)
+	return true
+}
+
+func oauthRoutePermission(method, path string, claims *sharedauth.TokenClaims) string {
+	allowedRoute := path == "/mcp" || path == "/mcp/" || (method == http.MethodPost && path == "/graphql")
+	if allowedRoute && hasOAuthScope(claims, "query.execution.read") {
+		return "query.execution.read"
+	}
+	return ""
 }
 
 func hasOAuthScope(claims *sharedauth.TokenClaims, required string) bool {

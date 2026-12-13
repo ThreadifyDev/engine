@@ -326,15 +326,23 @@ func (s *FusedService) GetConnectionStatus(ctx context.Context, companyID, teamR
 	if err != nil && !errors.Is(err, domain.ErrFusedConnectionNotFound) {
 		return http.StatusInternalServerError, map[string]any{"error": "load_failed", "message": "Failed to load Fused connection"}
 	}
-	if conn != nil && conn.ActiveVersionID != "" && !cachedDiscoveryHasServices(conn.CachedWebhooksJSON) && conn.OAuthAccessTokenCipher != "" {
-		if accessTok, aErr := s.validManagementAccessToken(ctx, conn); aErr == nil {
-			s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, conn.ActiveVersionID)
-			if updated, uErr := s.store.UpsertConnection(ctx, conn); uErr == nil && updated != nil {
-				conn = updated
-			}
-		}
-	}
+	conn = s.maybeBackfillDiscovery(ctx, conn)
 	return http.StatusOK, s.toStatusDTO(ctx, conn, team, canManage, requestOrigin, "")
+}
+
+func (s *FusedService) maybeBackfillDiscovery(ctx context.Context, conn *domain.FusedConnection) *domain.FusedConnection {
+	if conn == nil || conn.ActiveVersionID == "" || cachedDiscoveryHasServices(conn.CachedWebhooksJSON) || conn.OAuthAccessTokenCipher == "" {
+		return conn
+	}
+	accessTok, aErr := s.validManagementAccessToken(ctx, conn)
+	if aErr != nil {
+		return conn
+	}
+	s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, conn.ActiveVersionID)
+	if updated, uErr := s.store.UpsertConnection(ctx, conn); uErr == nil && updated != nil {
+		return updated
+	}
+	return conn
 }
 
 // StartOAuth initiates an OAuth 2.0 S256 PKCE session against the customer's Fused Engine.
@@ -347,32 +355,17 @@ func (s *FusedService) StartOAuth(ctx context.Context, companyID, userID string,
 	if err != nil {
 		return http.StatusBadRequest, map[string]any{"error": "invalid_engine_url", "message": err.Error()}
 	}
-	redirectURI := strings.TrimSpace(req.RedirectURI)
-	if redirectURI == "" {
-		origin := strings.TrimRight(strings.TrimSpace(requestOrigin), "/")
-		if origin == "" {
-			origin = s.publicURL
-		}
-		if origin == "" {
-			return http.StatusBadRequest, map[string]any{"error": "invalid_redirect_uri", "message": "redirectUri is required"}
-		}
-		redirectURI = origin + "/u/connectors/providers/fused"
+	redirectURI, ok := s.resolveOAuthRedirectURI(req.RedirectURI, requestOrigin)
+	if !ok {
+		return http.StatusBadRequest, map[string]any{"error": "invalid_redirect_uri", "message": "redirectUri is required"}
 	}
-
 	scopes := req.Scopes
 	if len(scopes) == 0 {
 		scopes = DefaultFusedOAuthScopes
 	}
-
-	clientID := strings.TrimSpace(req.ClientID)
-	clientSecret := strings.TrimSpace(req.ClientSecret)
-	if clientID == "" {
-		reg, regErr := s.client.RegisterDynamicOAuthClient(ctx, engineURL, redirectURI, "Threadify", scopes)
-		if regErr != nil {
-			return http.StatusBadGateway, map[string]any{"error": "oauth_register_failed", "message": regErr.Error()}
-		}
-		clientID = strings.TrimSpace(reg.ClientID)
-		clientSecret = strings.TrimSpace(reg.ClientSecret)
+	clientID, clientSecret, code, errBody := s.resolveOAuthClientCredentials(ctx, engineURL, redirectURI, scopes, req)
+	if code != 0 {
+		return code, errBody
 	}
 
 	pkce, err := BuildPKCEAuthorizeURL(engineURL, clientID, redirectURI, scopes)
@@ -417,88 +410,49 @@ func (s *FusedService) StartOAuth(ctx context.Context, companyID, userID string,
 	}
 }
 
+func (s *FusedService) resolveOAuthRedirectURI(reqRedirectURI, requestOrigin string) (string, bool) {
+	if redirectURI := strings.TrimSpace(reqRedirectURI); redirectURI != "" {
+		return redirectURI, true
+	}
+	origin := strings.TrimRight(strings.TrimSpace(requestOrigin), "/")
+	if origin == "" {
+		origin = s.publicURL
+	}
+	if origin == "" {
+		return "", false
+	}
+	return origin + "/u/connectors/providers/fused", true
+}
+
+func (s *FusedService) resolveOAuthClientCredentials(ctx context.Context, engineURL, redirectURI string, scopes []string, req FusedStartOAuthRequest) (string, string, int, map[string]any) {
+	clientID := strings.TrimSpace(req.ClientID)
+	clientSecret := strings.TrimSpace(req.ClientSecret)
+	if clientID != "" {
+		return clientID, clientSecret, 0, nil
+	}
+	reg, regErr := s.client.RegisterDynamicOAuthClient(ctx, engineURL, redirectURI, "Threadify", scopes)
+	if regErr != nil {
+		return "", "", http.StatusBadGateway, map[string]any{"error": "oauth_register_failed", "message": regErr.Error()}
+	}
+	return strings.TrimSpace(reg.ClientID), strings.TrimSpace(reg.ClientSecret), 0, nil
+}
+
 // ExchangeOAuth completes the OAuth PKCE code exchange, saves encrypted management tokens, and lists Fused Apps.
 func (s *FusedService) ExchangeOAuth(ctx context.Context, companyID, userID string, req FusedExchangeOAuthRequest, requestOrigin string) (int, any) {
-	if strings.TrimSpace(req.Code) == "" || strings.TrimSpace(req.State) == "" {
-		return http.StatusBadRequest, map[string]any{"error": "invalid_oauth_callback", "message": "Both code and state are required"}
-	}
-	sess, err := s.store.ConsumeOAuthSession(ctx, strings.TrimSpace(req.State), time.Now().UTC())
-	if errors.Is(err, domain.ErrFusedOAuthSessionNotFound) {
-		return http.StatusBadRequest, map[string]any{"error": "oauth_state_expired", "message": "OAuth session expired or already used. Start sign-in again."}
-	}
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "oauth_session_error", "message": "Failed to verify OAuth session"}
-	}
-	if companyID != "" && sess.CompanyID != companyID {
-		return http.StatusForbidden, map[string]any{"error": "access_denied", "message": "OAuth session belongs to a different workspace"}
-	}
-
-	team, code, errBody := s.resolveScopedTeam(ctx, sess.CompanyID, sess.TeamID)
+	sess, team, code, errBody := s.consumeAndVerifyOAuthSession(ctx, companyID, req)
 	if code != 0 {
 		return code, errBody
 	}
-	verifier, err := s.cipher.Decrypt(sess.CodeVerifierCiphertext)
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "decrypt_failed", "message": "Failed to read PKCE verifier"}
+	tok, accessEnc, refreshEnc, code, errBody := s.exchangeAndEncryptOAuthTokens(ctx, sess, req.Code)
+	if code != 0 {
+		return code, errBody
 	}
-	clientSecret, err := s.cipher.Decrypt(sess.ClientSecretCiphertext)
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "decrypt_failed", "message": "Failed to read OAuth client secret"}
-	}
-
-	tok, err := s.client.ExchangeOAuthCode(ctx, sess.EngineURL, sess.ClientID, clientSecret, sess.RedirectURI, req.Code, verifier)
-	if err != nil {
-		return http.StatusBadGateway, map[string]any{"error": "oauth_exchange_failed", "message": err.Error()}
-	}
-
-	accessEnc, err := s.cipher.Encrypt(tok.AccessToken)
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to store OAuth token"}
-	}
-	refreshEnc, err := s.cipher.Encrypt(tok.RefreshToken)
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to store OAuth refresh token"}
-	}
-	var expiresAt *time.Time
-	if tok.ExpiresIn > 0 {
-		exp := time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second)
-		expiresAt = &exp
-	}
-
 	existing, err := s.store.GetConnection(ctx, sess.CompanyID, team.ID)
 	if err != nil && !errors.Is(err, domain.ErrFusedConnectionNotFound) {
 		return http.StatusInternalServerError, map[string]any{"error": "load_failed", "message": "Failed to read existing connection"}
 	}
-	var conn domain.FusedConnection
-	if existing != nil {
-		conn = *existing
-		// If switching to a different Fused Engine origin, clear app-specific tokens from old origin.
-		if !strings.EqualFold(conn.EngineURL, sess.EngineURL) {
-			conn.AppFamilyID = ""
-			conn.AppName = ""
-			conn.ActiveVersionID = ""
-			conn.ActiveVersionLabel = ""
-			conn.ExecutionTokenCiphertext = ""
-			conn.ExecutionTokenPreview = ""
-			conn.CachedOpenAPIJSON = nil
-		}
-	} else {
-		conn = domain.FusedConnection{
-			ID:        uuid.NewString(),
-			CompanyID: sess.CompanyID,
-			TeamID:    team.ID,
-			CreatedBy: fallbackNonEmpty(userID, sess.UserID),
-		}
-	}
-	conn.EngineURL = sess.EngineURL
-	conn.OAuthClientID = sess.ClientID
-	conn.OAuthClientSecretCipher = sess.ClientSecretCiphertext
-	conn.OAuthAccessTokenCipher = accessEnc
-	if refreshEnc != "" {
-		conn.OAuthRefreshTokenCipher = refreshEnc
-	}
-	conn.OAuthTokenExpiresAt = expiresAt
-	conn.UpdatedBy = fallbackNonEmpty(userID, sess.UserID)
+
+	conn := fusedSvcBuildOAuthConnection(existing, sess, team.ID, userID, accessEnc, refreshEnc, tok.ExpiresIn)
 	if conn.ActiveVersionID != "" {
 		s.refreshAppMetadataWithOAuth(ctx, &conn, tok.AccessToken, conn.ActiveVersionID)
 	}
@@ -520,6 +474,90 @@ func (s *FusedService) ExchangeOAuth(ctx context.Context, companyID, userID stri
 	}
 }
 
+func (s *FusedService) consumeAndVerifyOAuthSession(ctx context.Context, companyID string, req FusedExchangeOAuthRequest) (*domain.FusedOAuthSession, *domain.FusedTeamInfo, int, any) {
+	if strings.TrimSpace(req.Code) == "" || strings.TrimSpace(req.State) == "" {
+		return nil, nil, http.StatusBadRequest, map[string]any{"error": "invalid_oauth_callback", "message": "Both code and state are required"}
+	}
+	sess, err := s.store.ConsumeOAuthSession(ctx, strings.TrimSpace(req.State), time.Now().UTC())
+	if errors.Is(err, domain.ErrFusedOAuthSessionNotFound) {
+		return nil, nil, http.StatusBadRequest, map[string]any{"error": "oauth_state_expired", "message": "OAuth session expired or already used. Start sign-in again."}
+	}
+	if err != nil {
+		return nil, nil, http.StatusInternalServerError, map[string]any{"error": "oauth_session_error", "message": "Failed to verify OAuth session"}
+	}
+	if companyID != "" && sess.CompanyID != companyID {
+		return nil, nil, http.StatusForbidden, map[string]any{"error": "access_denied", "message": "OAuth session belongs to a different workspace"}
+	}
+	team, code, errBody := s.resolveScopedTeam(ctx, sess.CompanyID, sess.TeamID)
+	if code != 0 {
+		return nil, nil, code, errBody
+	}
+	return sess, team, 0, nil
+}
+
+func (s *FusedService) exchangeAndEncryptOAuthTokens(ctx context.Context, sess *domain.FusedOAuthSession, authCode string) (*FusedOAuthTokenResponse, string, string, int, any) {
+	verifier, err := s.cipher.Decrypt(sess.CodeVerifierCiphertext)
+	if err != nil {
+		return nil, "", "", http.StatusInternalServerError, map[string]any{"error": "decrypt_failed", "message": "Failed to read PKCE verifier"}
+	}
+	clientSecret, err := s.cipher.Decrypt(sess.ClientSecretCiphertext)
+	if err != nil {
+		return nil, "", "", http.StatusInternalServerError, map[string]any{"error": "decrypt_failed", "message": "Failed to read OAuth client secret"}
+	}
+	tok, err := s.client.ExchangeOAuthCode(ctx, sess.EngineURL, sess.ClientID, clientSecret, sess.RedirectURI, authCode, verifier)
+	if err != nil {
+		return nil, "", "", http.StatusBadGateway, map[string]any{"error": "oauth_exchange_failed", "message": err.Error()}
+	}
+	accessEnc, err := s.cipher.Encrypt(tok.AccessToken)
+	if err != nil {
+		return nil, "", "", http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to store OAuth token"}
+	}
+	refreshEnc, err := s.cipher.Encrypt(tok.RefreshToken)
+	if err != nil {
+		return nil, "", "", http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to store OAuth refresh token"}
+	}
+	return tok, accessEnc, refreshEnc, 0, nil
+}
+
+func fusedSvcBuildOAuthConnection(existing *domain.FusedConnection, sess *domain.FusedOAuthSession, teamID, userID, accessEnc, refreshEnc string, expiresIn int64) domain.FusedConnection {
+	var conn domain.FusedConnection
+	if existing != nil {
+		conn = *existing
+		// If switching to a different Fused Engine origin, clear app-specific tokens from old origin.
+		if !strings.EqualFold(conn.EngineURL, sess.EngineURL) {
+			conn.AppFamilyID = ""
+			conn.AppName = ""
+			conn.ActiveVersionID = ""
+			conn.ActiveVersionLabel = ""
+			conn.ExecutionTokenCiphertext = ""
+			conn.ExecutionTokenPreview = ""
+			conn.CachedOpenAPIJSON = nil
+		}
+	} else {
+		conn = domain.FusedConnection{
+			ID:        uuid.NewString(),
+			CompanyID: sess.CompanyID,
+			TeamID:    teamID,
+			CreatedBy: fallbackNonEmpty(userID, sess.UserID),
+		}
+	}
+	var expiresAt *time.Time
+	if expiresIn > 0 {
+		exp := time.Now().UTC().Add(time.Duration(expiresIn) * time.Second)
+		expiresAt = &exp
+	}
+	conn.EngineURL = sess.EngineURL
+	conn.OAuthClientID = sess.ClientID
+	conn.OAuthClientSecretCipher = sess.ClientSecretCiphertext
+	conn.OAuthAccessTokenCipher = accessEnc
+	if refreshEnc != "" {
+		conn.OAuthRefreshTokenCipher = refreshEnc
+	}
+	conn.OAuthTokenExpiresAt = expiresAt
+	conn.UpdatedBy = fallbackNonEmpty(userID, sess.UserID)
+	return conn
+}
+
 func (s *FusedService) validManagementAccessToken(ctx context.Context, conn *domain.FusedConnection) (string, error) {
 	if conn == nil || conn.OAuthAccessTokenCipher == "" {
 		return "", errors.New("no Fused OAuth session linked for this team")
@@ -530,40 +568,46 @@ func (s *FusedService) validManagementAccessToken(ctx context.Context, conn *dom
 	}
 	// Refresh proactively when within 60s of expiry and a refresh token is stored.
 	if conn.OAuthTokenExpiresAt != nil && time.Now().UTC().Add(60*time.Second).After(*conn.OAuthTokenExpiresAt) {
-		refreshedOK := false
-		if conn.OAuthRefreshTokenCipher != "" {
-			refreshToken, rErr := s.cipher.Decrypt(conn.OAuthRefreshTokenCipher)
-			clientSecret, _ := s.cipher.Decrypt(conn.OAuthClientSecretCipher)
-			if rErr == nil && refreshToken != "" {
-				if refreshed, exErr := s.client.RefreshOAuthToken(ctx, conn.EngineURL, conn.OAuthClientID, clientSecret, refreshToken); exErr == nil {
-					accessToken = refreshed.AccessToken
-					if enc, eErr := s.cipher.Encrypt(refreshed.AccessToken); eErr == nil {
-						conn.OAuthAccessTokenCipher = enc
-					}
-					if refreshed.RefreshToken != "" {
-						if rEnc, eErr := s.cipher.Encrypt(refreshed.RefreshToken); eErr == nil {
-							conn.OAuthRefreshTokenCipher = rEnc
-						}
-					}
-					if refreshed.ExpiresIn > 0 {
-						exp := time.Now().UTC().Add(time.Duration(refreshed.ExpiresIn) * time.Second)
-						conn.OAuthTokenExpiresAt = &exp
-					}
-					_, _ = s.store.UpsertConnection(ctx, conn)
-					refreshedOK = true
-				}
-			}
+		if refreshed, ok := s.tryRefreshManagementToken(ctx, conn); ok {
+			return refreshed, nil
 		}
-		if !refreshedOK {
-			// Dynamic OAuth client/token expired or was revoked; clear stale management OAuth tokens while keeping executionToken intact.
-			conn.OAuthAccessTokenCipher = ""
-			conn.OAuthRefreshTokenCipher = ""
-			conn.OAuthTokenExpiresAt = nil
-			_, _ = s.store.UpsertConnection(ctx, conn)
-			return "", errors.New("Fused OAuth sign-in expired — click Sign in to Fused to continue")
-		}
+		// Dynamic OAuth client/token expired or was revoked; clear stale management OAuth tokens while keeping executionToken intact.
+		conn.OAuthAccessTokenCipher = ""
+		conn.OAuthRefreshTokenCipher = ""
+		conn.OAuthTokenExpiresAt = nil
+		_, _ = s.store.UpsertConnection(ctx, conn)
+		return "", errors.New("Fused OAuth sign-in expired — click Sign in to Fused to continue")
 	}
 	return accessToken, nil
+}
+
+func (s *FusedService) tryRefreshManagementToken(ctx context.Context, conn *domain.FusedConnection) (string, bool) {
+	if conn.OAuthRefreshTokenCipher == "" {
+		return "", false
+	}
+	refreshToken, rErr := s.cipher.Decrypt(conn.OAuthRefreshTokenCipher)
+	clientSecret, _ := s.cipher.Decrypt(conn.OAuthClientSecretCipher)
+	if rErr != nil || refreshToken == "" {
+		return "", false
+	}
+	refreshed, exErr := s.client.RefreshOAuthToken(ctx, conn.EngineURL, conn.OAuthClientID, clientSecret, refreshToken)
+	if exErr != nil {
+		return "", false
+	}
+	if enc, eErr := s.cipher.Encrypt(refreshed.AccessToken); eErr == nil {
+		conn.OAuthAccessTokenCipher = enc
+	}
+	if refreshed.RefreshToken != "" {
+		if rEnc, eErr := s.cipher.Encrypt(refreshed.RefreshToken); eErr == nil {
+			conn.OAuthRefreshTokenCipher = rEnc
+		}
+	}
+	if refreshed.ExpiresIn > 0 {
+		exp := time.Now().UTC().Add(time.Duration(refreshed.ExpiresIn) * time.Second)
+		conn.OAuthTokenExpiresAt = &exp
+	}
+	_, _ = s.store.UpsertConnection(ctx, conn)
+	return refreshed.AccessToken, true
 }
 
 // ListRemoteApps lists Fused SDK/API/Unified App families using the team's OAuth token.
@@ -625,69 +669,19 @@ func (s *FusedService) ListRemoteVersions(ctx context.Context, companyID, teamRe
 // auto-mints an execution token ONLY when needed (reusing the existing family token across version switches!),
 // and caches the version's OpenAPI specification.
 func (s *FusedService) SelectOAuthApp(ctx context.Context, companyID, userID string, req FusedSelectAppRequest, requestOrigin string) (int, any) {
-	team, code, errBody := s.resolveScopedTeam(ctx, companyID, req.Team)
+	team, conn, accessToken, code, errBody := s.loadOAuthConnection(ctx, companyID, req.Team)
 	if code != 0 {
 		return code, errBody
 	}
-	conn, err := s.store.GetConnection(ctx, companyID, team.ID)
-	if errors.Is(err, domain.ErrFusedConnectionNotFound) {
-		return http.StatusBadRequest, map[string]any{"error": "not_connected", "message": "Connect to Fused via OAuth first"}
+	familyID, versionID, grpcURL, code, errBody := s.validateSelectAppRequest(ctx, conn.EngineURL, accessToken, req)
+	if code != 0 {
+		return code, errBody
 	}
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "load_failed", "message": "Failed to load Fused connection"}
-	}
-	accessToken, err := s.validManagementAccessToken(ctx, conn)
-	if err != nil {
-		return http.StatusBadRequest, map[string]any{"error": "oauth_required", "message": err.Error()}
+	if code, errBody := s.ensureFamilyExecutionToken(ctx, conn, accessToken, familyID, team.Slug, req.MintNewToken); code != 0 {
+		return code, errBody
 	}
 
-	familyID := strings.TrimSpace(req.AppFamilyID)
-	versionID := strings.TrimSpace(req.ActiveVersionID)
-	if familyID == "" && req.AppName != "" {
-		resolved, rErr := s.client.ResolveAppFamilyReference(ctx, conn.EngineURL, accessToken, req.AppName, "sdk")
-		if rErr != nil {
-			return http.StatusBadRequest, map[string]any{"error": "app_not_found", "message": rErr.Error()}
-		}
-		familyID = resolved
-	}
-	if familyID == "" || versionID == "" {
-		return http.StatusBadRequest, map[string]any{"error": "invalid_selection", "message": "Both appFamilyId and activeVersionId are required"}
-	}
-	grpcURL, err := NormalizeFusedGRPCURL(req.GRPCURL)
-	if err != nil {
-		return http.StatusBadRequest, map[string]any{"error": "invalid_grpc_url", "message": err.Error()}
-	}
-
-	// Mint a family execution token only if switching families, none is stored yet, or explicitly requested.
-	needMint := req.MintNewToken || conn.ExecutionTokenCiphertext == "" || (conn.AppFamilyID != "" && !strings.EqualFold(conn.AppFamilyID, familyID))
-	if needMint {
-		minted, mErr := s.client.MintAppExecutionToken(ctx, conn.EngineURL, accessToken, familyID, "threadify-"+team.Slug)
-		if mErr != nil {
-			return http.StatusBadGateway, map[string]any{"error": "token_mint_failed", "message": mErr.Error()}
-		}
-		encTok, eErr := s.cipher.Encrypt(minted.Token)
-		if eErr != nil {
-			return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt execution token"}
-		}
-		conn.ExecutionTokenCiphertext = encTok
-		conn.ExecutionTokenPreview = MaskSecretPreview(minted.Token)
-	}
-
-	conn.AppFamilyID = familyID
-	if strings.TrimSpace(req.AppName) != "" {
-		conn.AppName = strings.TrimSpace(req.AppName)
-	}
-	conn.ActiveVersionID = versionID
-	conn.ActiveVersionLabel = strings.TrimSpace(req.ActiveVersionLabel)
-	if req.GRPCURL != "" {
-		conn.GRPCURL = grpcURL
-	}
-	if req.WebhooksEnabled != nil {
-		conn.WebhooksEnabled = *req.WebhooksEnabled
-	} else {
-		conn.WebhooksEnabled = true
-	}
-
+	fusedSvcApplySelectAppFields(conn, familyID, versionID, grpcURL, req)
 	s.refreshAppMetadataWithOAuth(ctx, conn, accessToken, versionID)
 
 	now := time.Now().UTC()
@@ -704,6 +698,81 @@ func (s *FusedService) SelectOAuthApp(ctx context.Context, companyID, userID str
 	return http.StatusOK, s.toStatusDTO(ctx, saved, team, true, requestOrigin, "")
 }
 
+func (s *FusedService) loadOAuthConnection(ctx context.Context, companyID, teamRef string) (*domain.FusedTeamInfo, *domain.FusedConnection, string, int, any) {
+	team, code, errBody := s.resolveScopedTeam(ctx, companyID, teamRef)
+	if code != 0 {
+		return nil, nil, "", code, errBody
+	}
+	conn, err := s.store.GetConnection(ctx, companyID, team.ID)
+	if errors.Is(err, domain.ErrFusedConnectionNotFound) {
+		return nil, nil, "", http.StatusBadRequest, map[string]any{"error": "not_connected", "message": "Connect to Fused via OAuth first"}
+	}
+	if err != nil {
+		return nil, nil, "", http.StatusInternalServerError, map[string]any{"error": "load_failed", "message": "Failed to load Fused connection"}
+	}
+	accessToken, err := s.validManagementAccessToken(ctx, conn)
+	if err != nil {
+		return nil, nil, "", http.StatusBadRequest, map[string]any{"error": "oauth_required", "message": err.Error()}
+	}
+	return team, conn, accessToken, 0, nil
+}
+
+func (s *FusedService) validateSelectAppRequest(ctx context.Context, engineURL, accessToken string, req FusedSelectAppRequest) (string, string, string, int, any) {
+	familyID := strings.TrimSpace(req.AppFamilyID)
+	versionID := strings.TrimSpace(req.ActiveVersionID)
+	if familyID == "" && req.AppName != "" {
+		resolved, rErr := s.client.ResolveAppFamilyReference(ctx, engineURL, accessToken, req.AppName, "sdk")
+		if rErr != nil {
+			return "", "", "", http.StatusBadRequest, map[string]any{"error": "app_not_found", "message": rErr.Error()}
+		}
+		familyID = resolved
+	}
+	if familyID == "" || versionID == "" {
+		return "", "", "", http.StatusBadRequest, map[string]any{"error": "invalid_selection", "message": "Both appFamilyId and activeVersionId are required"}
+	}
+	grpcURL, err := NormalizeFusedGRPCURL(req.GRPCURL)
+	if err != nil {
+		return "", "", "", http.StatusBadRequest, map[string]any{"error": "invalid_grpc_url", "message": err.Error()}
+	}
+	return familyID, versionID, grpcURL, 0, nil
+}
+
+func (s *FusedService) ensureFamilyExecutionToken(ctx context.Context, conn *domain.FusedConnection, accessToken, familyID, teamSlug string, mintNew bool) (int, any) {
+	// Mint a family execution token only if switching families, none is stored yet, or explicitly requested.
+	needMint := mintNew || conn.ExecutionTokenCiphertext == "" || (conn.AppFamilyID != "" && !strings.EqualFold(conn.AppFamilyID, familyID))
+	if !needMint {
+		return 0, nil
+	}
+	minted, mErr := s.client.MintAppExecutionToken(ctx, conn.EngineURL, accessToken, familyID, "threadify-"+teamSlug)
+	if mErr != nil {
+		return http.StatusBadGateway, map[string]any{"error": "token_mint_failed", "message": mErr.Error()}
+	}
+	encTok, eErr := s.cipher.Encrypt(minted.Token)
+	if eErr != nil {
+		return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt execution token"}
+	}
+	conn.ExecutionTokenCiphertext = encTok
+	conn.ExecutionTokenPreview = MaskSecretPreview(minted.Token)
+	return 0, nil
+}
+
+func fusedSvcApplySelectAppFields(conn *domain.FusedConnection, familyID, versionID, grpcURL string, req FusedSelectAppRequest) {
+	conn.AppFamilyID = familyID
+	if strings.TrimSpace(req.AppName) != "" {
+		conn.AppName = strings.TrimSpace(req.AppName)
+	}
+	conn.ActiveVersionID = versionID
+	conn.ActiveVersionLabel = strings.TrimSpace(req.ActiveVersionLabel)
+	if req.GRPCURL != "" {
+		conn.GRPCURL = grpcURL
+	}
+	if req.WebhooksEnabled != nil {
+		conn.WebhooksEnabled = *req.WebhooksEnabled
+	} else {
+		conn.WebhooksEnabled = true
+	}
+}
+
 // SaveDirectConnection saves or updates a Fused Engine connection via App ID & Execution Token.
 // Crucially, omitting `executionToken` when updating an existing connection preserves the stored
 // App-family execution token so switching `activeVersionId` (e.g. 1.1.0 -> 1.2.0) needs zero token rotation!
@@ -717,19 +786,49 @@ func (s *FusedService) SaveDirectConnection(ctx context.Context, companyID, user
 		return http.StatusInternalServerError, map[string]any{"error": "load_failed", "message": "Failed to load existing Fused connection"}
 	}
 
+	engineURL, grpcURL, versionID, code, errBody := fusedSvcParseDirectTargets(req, existing)
+	if code != 0 {
+		return code, errBody
+	}
+	conn := fusedSvcInitDirectConnection(existing, companyID, team.ID, userID)
+	if code, errBody := s.applyDirectExecutionToken(&conn, req.ExecutionToken); code != 0 {
+		return code, errBody
+	}
+
+	versionChanged := conn.ActiveVersionID != versionID
+	fusedSvcApplyDirectFields(&conn, engineURL, grpcURL, versionID, req)
+
+	oneTimeWebhookSecret, code, errBody := s.applyDirectWebhookSecret(&conn, req)
+	if code != 0 {
+		return code, errBody
+	}
+	if code, errBody := s.applyDirectOpenAPI(ctx, &conn, req.OpenAPI, versionChanged, versionID); code != 0 {
+		return code, errBody
+	}
+
+	conn.UpdatedBy = userID
+	saved, err := s.store.UpsertConnection(ctx, &conn)
+	if err != nil {
+		return http.StatusInternalServerError, map[string]any{"error": "save_failed", "message": "Failed to save Fused connection"}
+	}
+	s.notifyChanged()
+	return http.StatusOK, s.toStatusDTO(ctx, saved, team, true, requestOrigin, oneTimeWebhookSecret)
+}
+
+func fusedSvcParseDirectTargets(req FusedDirectConnectRequest, existing *domain.FusedConnection) (string, string, string, int, map[string]any) {
 	rawEngineURL := strings.TrimSpace(req.EngineURL)
 	if rawEngineURL == "" && existing != nil {
 		rawEngineURL = existing.EngineURL
 	}
 	engineURL, err := NormalizeFusedEngineURL(rawEngineURL)
 	if err != nil {
-		return http.StatusBadRequest, map[string]any{"error": "invalid_engine_url", "message": err.Error()}
+		return "", "", "", http.StatusBadRequest, map[string]any{"error": "invalid_engine_url", "message": err.Error()}
 	}
 	var grpcURL string
 	if req.GRPCURL != nil {
 		grpcURL, err = NormalizeFusedGRPCURL(*req.GRPCURL)
 		if err != nil {
-			return http.StatusBadRequest, map[string]any{"error": "invalid_grpc_url", "message": err.Error()}
+			return "", "", "", http.StatusBadRequest, map[string]any{"error": "invalid_grpc_url", "message": err.Error()}
 		}
 	}
 	versionID := strings.TrimSpace(req.ActiveVersionID)
@@ -737,38 +836,44 @@ func (s *FusedService) SaveDirectConnection(ctx context.Context, companyID, user
 		versionID = existing.ActiveVersionID
 	}
 	if _, uErr := uuid.Parse(versionID); uErr != nil {
-		return http.StatusBadRequest, map[string]any{"error": "invalid_version_id", "message": "activeVersionId must be an immutable Fused App Version UUID"}
+		return "", "", "", http.StatusBadRequest, map[string]any{"error": "invalid_version_id", "message": "activeVersionId must be an immutable Fused App Version UUID"}
 	}
+	return engineURL, grpcURL, versionID, 0, nil
+}
 
-	var conn domain.FusedConnection
+func fusedSvcInitDirectConnection(existing *domain.FusedConnection, companyID, teamID, userID string) domain.FusedConnection {
 	if existing != nil {
-		conn = *existing
-	} else {
-		conn = domain.FusedConnection{
-			ID:        uuid.NewString(),
-			CompanyID: companyID,
-			TeamID:    team.ID,
-			CreatedBy: userID,
-		}
+		return *existing
 	}
+	return domain.FusedConnection{
+		ID:        uuid.NewString(),
+		CompanyID: companyID,
+		TeamID:    teamID,
+		CreatedBy: userID,
+	}
+}
 
-	tokPlain := strings.TrimSpace(req.ExecutionToken)
+func (s *FusedService) applyDirectExecutionToken(conn *domain.FusedConnection, rawToken string) (int, any) {
+	tokPlain := strings.TrimSpace(rawToken)
 	if tokPlain == "" && conn.ExecutionTokenCiphertext == "" {
 		return http.StatusBadRequest, map[string]any{"error": "missing_execution_token", "message": "executionToken is required when creating a direct Fused connection"}
 	}
-	if tokPlain != "" {
-		if strings.ContainsAny(tokPlain, " \t\r\n") {
-			return http.StatusBadRequest, map[string]any{"error": "invalid_execution_token", "message": "executionToken must not contain whitespace"}
-		}
-		encTok, eErr := s.cipher.Encrypt(tokPlain)
-		if eErr != nil {
-			return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt execution token"}
-		}
-		conn.ExecutionTokenCiphertext = encTok
-		conn.ExecutionTokenPreview = MaskSecretPreview(tokPlain)
+	if tokPlain == "" {
+		return 0, nil
 	}
+	if strings.ContainsAny(tokPlain, " \t\r\n") {
+		return http.StatusBadRequest, map[string]any{"error": "invalid_execution_token", "message": "executionToken must not contain whitespace"}
+	}
+	encTok, eErr := s.cipher.Encrypt(tokPlain)
+	if eErr != nil {
+		return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt execution token"}
+	}
+	conn.ExecutionTokenCiphertext = encTok
+	conn.ExecutionTokenPreview = MaskSecretPreview(tokPlain)
+	return 0, nil
+}
 
-	versionChanged := conn.ActiveVersionID != versionID
+func fusedSvcApplyDirectFields(conn *domain.FusedConnection, engineURL, grpcURL, versionID string, req FusedDirectConnectRequest) {
 	conn.EngineURL = engineURL
 	if req.GRPCURL != nil {
 		conn.GRPCURL = grpcURL
@@ -780,51 +885,49 @@ func (s *FusedService) SaveDirectConnection(ctx context.Context, companyID, user
 		conn.AppName = strings.TrimSpace(req.AppName)
 	}
 	conn.ActiveVersionID = versionID
-	if strings.TrimSpace(req.ActiveVersionLabel) != "" || versionChanged {
-		if strings.TrimSpace(req.ActiveVersionLabel) != "" {
-			conn.ActiveVersionLabel = strings.TrimSpace(req.ActiveVersionLabel)
-		}
+	if strings.TrimSpace(req.ActiveVersionLabel) != "" {
+		conn.ActiveVersionLabel = strings.TrimSpace(req.ActiveVersionLabel)
 	}
 	if req.WebhooksEnabled != nil {
 		conn.WebhooksEnabled = *req.WebhooksEnabled
 	}
+}
 
-	var oneTimeWebhookSecret string
+func (s *FusedService) applyDirectWebhookSecret(conn *domain.FusedConnection, req FusedDirectConnectRequest) (string, int, map[string]any) {
 	switch {
 	case strings.TrimSpace(req.WebhookSecret) != "":
 		encSec, eErr := s.cipher.Encrypt(strings.TrimSpace(req.WebhookSecret))
 		if eErr != nil {
-			return http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt webhook secret"}
+			return "", http.StatusInternalServerError, map[string]any{"error": "encrypt_failed", "message": "Failed to encrypt webhook secret"}
 		}
 		conn.WebhookSecretCiphertext = encSec
+		return "", 0, nil
 	case req.RegenerateWebhookSecret:
 		if gen, gErr := randomURLSafeToken(24); gErr == nil {
 			if encSec, eErr := s.cipher.Encrypt(gen); eErr == nil {
 				conn.WebhookSecretCiphertext = encSec
-				oneTimeWebhookSecret = gen
+				return gen, 0, nil
 			}
 		}
 	}
+	return "", 0, nil
+}
 
-	if len(req.OpenAPI) > 0 {
+func (s *FusedService) applyDirectOpenAPI(ctx context.Context, conn *domain.FusedConnection, rawOpenAPI json.RawMessage, versionChanged bool, versionID string) (int, any) {
+	if len(rawOpenAPI) > 0 {
 		var check map[string]any
-		if json.Unmarshal(req.OpenAPI, &check) != nil {
+		if json.Unmarshal(rawOpenAPI, &check) != nil {
 			return http.StatusBadRequest, map[string]any{"error": "invalid_openapi", "message": "openapi must be a JSON object"}
 		}
-		conn.CachedOpenAPIJSON = req.OpenAPI
-	} else if versionChanged && conn.OAuthAccessTokenCipher != "" {
-		if accessTok, aErr := s.validManagementAccessToken(ctx, &conn); aErr == nil {
-			s.refreshAppMetadataWithOAuth(ctx, &conn, accessTok, versionID)
+		conn.CachedOpenAPIJSON = rawOpenAPI
+		return 0, nil
+	}
+	if versionChanged && conn.OAuthAccessTokenCipher != "" {
+		if accessTok, aErr := s.validManagementAccessToken(ctx, conn); aErr == nil {
+			s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, versionID)
 		}
 	}
-
-	conn.UpdatedBy = userID
-	saved, err := s.store.UpsertConnection(ctx, &conn)
-	if err != nil {
-		return http.StatusInternalServerError, map[string]any{"error": "save_failed", "message": "Failed to save Fused connection"}
-	}
-	s.notifyChanged()
-	return http.StatusOK, s.toStatusDTO(ctx, saved, team, true, requestOrigin, oneTimeWebhookSecret)
+	return 0, nil
 }
 
 // SwitchActiveVersion switches `activeVersionId` in one click while keeping the existing
@@ -850,19 +953,8 @@ func (s *FusedService) SwitchActiveVersion(ctx context.Context, companyID, userI
 	if strings.TrimSpace(req.ActiveVersionLabel) != "" {
 		conn.ActiveVersionLabel = strings.TrimSpace(req.ActiveVersionLabel)
 	}
+	s.refreshSwitchedVersionMetadata(ctx, conn, req, versionID)
 
-	if len(req.OpenAPI) > 0 {
-		conn.CachedOpenAPIJSON = req.OpenAPI
-	} else if accessTok, aErr := s.validManagementAccessToken(ctx, conn); aErr == nil {
-		prevLabel := conn.ActiveVersionLabel
-		if strings.TrimSpace(req.ActiveVersionLabel) == "" {
-			conn.ActiveVersionLabel = ""
-		}
-		s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, versionID)
-		if conn.ActiveVersionLabel == "" {
-			conn.ActiveVersionLabel = prevLabel
-		}
-	}
 	conn.UpdatedBy = userID
 	saved, err := s.store.UpsertConnection(ctx, conn)
 	if err != nil {
@@ -870,6 +962,25 @@ func (s *FusedService) SwitchActiveVersion(ctx context.Context, companyID, userI
 	}
 	s.notifyChanged()
 	return http.StatusOK, s.toStatusDTO(ctx, saved, team, true, requestOrigin, "")
+}
+
+func (s *FusedService) refreshSwitchedVersionMetadata(ctx context.Context, conn *domain.FusedConnection, req FusedSwitchVersionRequest, versionID string) {
+	if len(req.OpenAPI) > 0 {
+		conn.CachedOpenAPIJSON = req.OpenAPI
+		return
+	}
+	accessTok, aErr := s.validManagementAccessToken(ctx, conn)
+	if aErr != nil {
+		return
+	}
+	prevLabel := conn.ActiveVersionLabel
+	if strings.TrimSpace(req.ActiveVersionLabel) == "" {
+		conn.ActiveVersionLabel = ""
+	}
+	s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, versionID)
+	if conn.ActiveVersionLabel == "" {
+		conn.ActiveVersionLabel = prevLabel
+	}
 }
 
 // TestConnection verifies runtime reachability and execution token validity against Fused Engine.
@@ -991,26 +1102,30 @@ func (s *FusedService) ListWebhookEventSpecs(ctx context.Context, companyID, tea
 	if err != nil {
 		return "", false, nil, err
 	}
-	if conn.ActiveVersionID != "" && !cachedDiscoveryHasServices(conn.CachedWebhooksJSON) && conn.OAuthAccessTokenCipher != "" {
-		if accessTok, aErr := s.validManagementAccessToken(ctx, conn); aErr == nil {
-			s.refreshAppMetadataWithOAuth(ctx, conn, accessTok, conn.ActiveVersionID)
-			_, _ = s.store.UpsertConnection(ctx, conn)
-		}
-	}
-	connected := conn.ActiveVersionID != ""
-	sourceLabel := "fused"
-	if strings.TrimSpace(conn.AppName) != "" {
-		sourceLabel = "fused: " + strings.TrimSpace(conn.AppName)
-		if strings.TrimSpace(conn.ActiveVersionLabel) != "" {
-			sourceLabel += " (v" + strings.TrimSpace(conn.ActiveVersionLabel) + ")"
-		}
-	}
+	conn = s.maybeBackfillDiscovery(ctx, conn)
 
 	specs := webhook.ParseOpenAPIWebhooks(conn.CachedOpenAPIJSON)
 	for i := range specs {
 		specs[i].Source = "fused"
 	}
-	_, discoveredWebhooks := parseCachedDiscovery(conn.CachedWebhooksJSON)
+	specs = fusedSvcAppendDiscoveredEventSpecs(specs, conn.CachedWebhooksJSON)
+	return fusedSvcWebhookSourceLabel(conn), conn.ActiveVersionID != "", specs, nil
+}
+
+func fusedSvcWebhookSourceLabel(conn *domain.FusedConnection) string {
+	appName := strings.TrimSpace(conn.AppName)
+	if appName == "" {
+		return "fused"
+	}
+	label := "fused: " + appName
+	if ver := strings.TrimSpace(conn.ActiveVersionLabel); ver != "" {
+		label += " (v" + ver + ")"
+	}
+	return label
+}
+
+func fusedSvcAppendDiscoveredEventSpecs(specs []webhook.EventSpec, cachedWebhooks json.RawMessage) []webhook.EventSpec {
+	_, discoveredWebhooks := parseCachedDiscovery(cachedWebhooks)
 	for _, wh := range discoveredWebhooks {
 		if wh.ServiceSlug != "" && wh.Event != "" && !strings.Contains(wh.Event, "*") {
 			specs = append(specs, webhook.EventSpec{
@@ -1021,7 +1136,7 @@ func (s *FusedService) ListWebhookEventSpecs(ctx context.Context, companyID, tea
 			})
 		}
 	}
-	return sourceLabel, connected, specs, nil
+	return specs
 }
 
 func mergeOpenAPIWebhooks(existing []FusedDiscoveredWebhook, openapiJSON json.RawMessage) []FusedDiscoveredWebhook {
@@ -1058,14 +1173,11 @@ func (s *FusedService) ResolveRuntimeCredentials(ctx context.Context, companyID,
 	if s == nil || s.store == nil {
 		return nil, errors.New("Fused connector service is unavailable")
 	}
-	if strings.TrimSpace(teamID) == "" {
-		team, err := s.store.ResolveTeam(ctx, companyID, "")
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve team for Fused execution: %w", err)
-		}
-		teamID = team.ID
+	resolvedTeamID, err := s.resolveRuntimeTeamID(ctx, companyID, teamID)
+	if err != nil {
+		return nil, err
 	}
-	conn, err := s.store.GetConnection(ctx, companyID, teamID)
+	conn, err := s.store.GetConnection(ctx, companyID, resolvedTeamID)
 	if errors.Is(err, domain.ErrFusedConnectionNotFound) {
 		return nil, errors.New("Fused connector is not configured for this team (connect Fused in /u/connectors/providers/fused)")
 	}
@@ -1087,6 +1199,17 @@ func (s *FusedService) ResolveRuntimeCredentials(ctx context.Context, companyID,
 		ExecutionToken:  execToken,
 		WebhooksEnabled: conn.WebhooksEnabled,
 	}, nil
+}
+
+func (s *FusedService) resolveRuntimeTeamID(ctx context.Context, companyID, teamID string) (string, error) {
+	if strings.TrimSpace(teamID) != "" {
+		return teamID, nil
+	}
+	team, err := s.store.ResolveTeam(ctx, companyID, "")
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve team for Fused execution: %w", err)
+	}
+	return team.ID, nil
 }
 
 // --- Declarative Inbound Event Mappings ---
@@ -1114,54 +1237,9 @@ func (s *FusedService) SyncEventMappings(ctx context.Context, companyID, userID 
 	seenNames := make(map[string]bool, len(req.Mappings))
 	normalized := make([]domain.FusedEventMapping, 0, len(req.Mappings))
 	for i, in := range req.Mappings {
-		enabled := true
-		if in.Enabled != nil {
-			enabled = *in.Enabled
-		}
-		threadKeyPath := strings.TrimSpace(in.ThreadKeyPath)
-		threadRefKey := strings.TrimSpace(in.ThreadRefKey)
-		if threadKeyPath != "" && threadRefKey == "" {
-			threadRefKey = "threadify.thread_key"
-		}
-		m := domain.FusedEventMapping{
-			ID:              strings.TrimSpace(in.ID),
-			Name:            strings.TrimSpace(in.Name),
-			ServiceSlug:     strings.TrimSpace(in.ServiceSlug),
-			EventName:       strings.TrimSpace(in.EventName),
-			RulebookName:    strings.TrimSpace(in.RulebookName),
-			StepName:        strings.TrimSpace(in.StepName),
-			ThreadRefKey:    threadRefKey,
-			ThreadKeyPath:   threadKeyPath,
-			RefMappings:     in.RefMappings,
-			ContextMappings: in.ContextMappings,
-			Status:          strings.ToLower(strings.TrimSpace(in.Status)),
-			Enabled:         enabled,
-		}
-		if m.Status == "" {
-			m.Status = "success"
-		}
-		if m.Name == "" && m.ServiceSlug != "" && m.EventName != "" && m.RulebookName != "" && m.StepName != "" {
-			m.Name = fmt.Sprintf("%s.%s->%s.%s", m.ServiceSlug, m.EventName, m.RulebookName, m.StepName)
-		}
-		if m.ServiceSlug == "" || m.EventName == "" || m.RulebookName == "" || m.StepName == "" || m.Name == "" {
-			return http.StatusBadRequest, map[string]any{
-				"error":   "invalid_mapping",
-				"message": fmt.Sprintf("mapping[%d] requires service, event, rulebook, and step", i),
-			}
-		}
-		switch m.Status {
-		case "success", "failed", "error", "in_progress":
-		default:
-			return http.StatusBadRequest, map[string]any{
-				"error":   "invalid_mapping_status",
-				"message": fmt.Sprintf("mapping %q status must be success, failed, error, or in_progress", m.Name),
-			}
-		}
-		if seenNames[m.Name] {
-			return http.StatusBadRequest, map[string]any{
-				"error":   "duplicate_mapping_name",
-				"message": fmt.Sprintf("duplicate mapping name %q in sync request", m.Name),
-			}
+		m := fusedSvcNormalizeEventMapping(in)
+		if code, errBody := fusedSvcValidateEventMapping(i, m, seenNames); code != 0 {
+			return code, errBody
 		}
 		seenNames[m.Name] = true
 		normalized = append(normalized, m)
@@ -1176,6 +1254,63 @@ func (s *FusedService) SyncEventMappings(ctx context.Context, companyID, userID 
 		"team":  FusedTeamRefDTO{ID: team.ID, Name: team.Name, Slug: team.Slug, IsDefault: team.IsDefault},
 		"items": items,
 	}
+}
+
+func fusedSvcNormalizeEventMapping(in FusedEventMappingInput) domain.FusedEventMapping {
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	threadKeyPath := strings.TrimSpace(in.ThreadKeyPath)
+	threadRefKey := strings.TrimSpace(in.ThreadRefKey)
+	if threadKeyPath != "" && threadRefKey == "" {
+		threadRefKey = "threadify.thread_key"
+	}
+	m := domain.FusedEventMapping{
+		ID:              strings.TrimSpace(in.ID),
+		Name:            strings.TrimSpace(in.Name),
+		ServiceSlug:     strings.TrimSpace(in.ServiceSlug),
+		EventName:       strings.TrimSpace(in.EventName),
+		RulebookName:    strings.TrimSpace(in.RulebookName),
+		StepName:        strings.TrimSpace(in.StepName),
+		ThreadRefKey:    threadRefKey,
+		ThreadKeyPath:   threadKeyPath,
+		RefMappings:     in.RefMappings,
+		ContextMappings: in.ContextMappings,
+		Status:          strings.ToLower(strings.TrimSpace(in.Status)),
+		Enabled:         enabled,
+	}
+	if m.Status == "" {
+		m.Status = "success"
+	}
+	if m.Name == "" && m.ServiceSlug != "" && m.EventName != "" && m.RulebookName != "" && m.StepName != "" {
+		m.Name = fmt.Sprintf("%s.%s->%s.%s", m.ServiceSlug, m.EventName, m.RulebookName, m.StepName)
+	}
+	return m
+}
+
+func fusedSvcValidateEventMapping(i int, m domain.FusedEventMapping, seenNames map[string]bool) (int, any) {
+	if m.ServiceSlug == "" || m.EventName == "" || m.RulebookName == "" || m.StepName == "" || m.Name == "" {
+		return http.StatusBadRequest, map[string]any{
+			"error":   "invalid_mapping",
+			"message": fmt.Sprintf("mapping[%d] requires service, event, rulebook, and step", i),
+		}
+	}
+	switch m.Status {
+	case "success", "failed", "error", "in_progress":
+	default:
+		return http.StatusBadRequest, map[string]any{
+			"error":   "invalid_mapping_status",
+			"message": fmt.Sprintf("mapping %q status must be success, failed, error, or in_progress", m.Name),
+		}
+	}
+	if seenNames[m.Name] {
+		return http.StatusBadRequest, map[string]any{
+			"error":   "duplicate_mapping_name",
+			"message": fmt.Sprintf("duplicate mapping name %q in sync request", m.Name),
+		}
+	}
+	return 0, nil
 }
 
 func (s *FusedService) DeleteEventMapping(ctx context.Context, companyID, teamRef, mappingID string) (int, any) {
@@ -1204,26 +1339,7 @@ func (s *FusedService) DeleteEventMapping(ctx context.Context, companyID, teamRe
 func (s *FusedService) refreshAppMetadataWithOAuth(ctx context.Context, conn *domain.FusedConnection, accessToken, versionID string) {
 	if openapiRaw, oErr := s.client.FetchAppOpenAPI(ctx, conn.EngineURL, accessToken, versionID); oErr == nil {
 		conn.CachedOpenAPIJSON = openapiRaw
-		var meta map[string]any
-		if json.Unmarshal(openapiRaw, &meta) == nil {
-			if conn.AppName == "" {
-				if n, ok := meta["x-fused-app-name"].(string); ok {
-					conn.AppName = n
-				}
-			}
-			if conn.ActiveVersionLabel == "" {
-				if v, ok := meta["x-fused-app-version"].(string); ok {
-					conn.ActiveVersionLabel = v
-				}
-			}
-			if conn.GRPCURL == "" {
-				if g, ok := meta["x-fused-grpc-url"].(string); ok && strings.TrimSpace(g) != "" {
-					if normalized, nErr := NormalizeFusedGRPCURL(g); nErr == nil {
-						conn.GRPCURL = normalized
-					}
-				}
-			}
-		}
+		fusedSvcApplyOpenAPIMeta(conn, openapiRaw)
 	} else {
 		s.logger.Warn("could not export Fused OpenAPI for app version", zap.Error(oErr))
 	}
@@ -1231,6 +1347,30 @@ func (s *FusedService) refreshAppMetadataWithOAuth(ctx context.Context, conn *do
 	if disc, wErr := s.client.FetchAppDiscovery(ctx, conn.EngineURL, accessToken, versionID); wErr == nil && disc != nil {
 		if rawWH, mErr := json.Marshal(disc); mErr == nil {
 			conn.CachedWebhooksJSON = rawWH
+		}
+	}
+}
+
+func fusedSvcApplyOpenAPIMeta(conn *domain.FusedConnection, openapiRaw json.RawMessage) {
+	var meta map[string]any
+	if json.Unmarshal(openapiRaw, &meta) != nil {
+		return
+	}
+	if conn.AppName == "" {
+		if n, ok := meta["x-fused-app-name"].(string); ok {
+			conn.AppName = n
+		}
+	}
+	if conn.ActiveVersionLabel == "" {
+		if v, ok := meta["x-fused-app-version"].(string); ok {
+			conn.ActiveVersionLabel = v
+		}
+	}
+	if conn.GRPCURL == "" {
+		if g, ok := meta["x-fused-grpc-url"].(string); ok && strings.TrimSpace(g) != "" {
+			if normalized, nErr := NormalizeFusedGRPCURL(g); nErr == nil {
+				conn.GRPCURL = normalized
+			}
 		}
 	}
 }
@@ -1263,34 +1403,38 @@ func parseCachedDiscovery(raw json.RawMessage) ([]FusedAppServiceSummary, []Fuse
 	}
 	var legacy []FusedDiscoveredWebhook
 	if err := json.Unmarshal(raw, &legacy); err == nil && legacy != nil {
-		svcBySlug := map[string]*FusedAppServiceSummary{}
-		var slugs []string
-		for _, wh := range legacy {
-			entry := svcBySlug[wh.ServiceSlug]
-			if entry == nil {
-				entry = &FusedAppServiceSummary{
-					ServiceID:   wh.ServiceID,
-					ServiceSlug: wh.ServiceSlug,
-					ServiceName: wh.ServiceName,
-					Webhooks:    []string{},
-				}
-				svcBySlug[wh.ServiceSlug] = entry
-				slugs = append(slugs, wh.ServiceSlug)
-			}
-			if wh.SelectAll || wh.Event == "*" {
-				entry.WebhookSelectAll = true
-			} else if wh.Event != "" {
-				entry.Webhooks = append(entry.Webhooks, wh.Event)
-				entry.WebhookCount++
-			}
-		}
-		services := make([]FusedAppServiceSummary, 0, len(slugs))
-		for _, slug := range slugs {
-			services = append(services, *svcBySlug[slug])
-		}
-		return services, legacy
+		return fusedSvcServicesFromLegacyWebhooks(legacy), legacy
 	}
 	return []FusedAppServiceSummary{}, []FusedDiscoveredWebhook{}
+}
+
+func fusedSvcServicesFromLegacyWebhooks(legacy []FusedDiscoveredWebhook) []FusedAppServiceSummary {
+	svcBySlug := map[string]*FusedAppServiceSummary{}
+	var slugs []string
+	for _, wh := range legacy {
+		entry := svcBySlug[wh.ServiceSlug]
+		if entry == nil {
+			entry = &FusedAppServiceSummary{
+				ServiceID:   wh.ServiceID,
+				ServiceSlug: wh.ServiceSlug,
+				ServiceName: wh.ServiceName,
+				Webhooks:    []string{},
+			}
+			svcBySlug[wh.ServiceSlug] = entry
+			slugs = append(slugs, wh.ServiceSlug)
+		}
+		if wh.SelectAll || wh.Event == "*" {
+			entry.WebhookSelectAll = true
+		} else if wh.Event != "" {
+			entry.Webhooks = append(entry.Webhooks, wh.Event)
+			entry.WebhookCount++
+		}
+	}
+	services := make([]FusedAppServiceSummary, 0, len(slugs))
+	for _, slug := range slugs {
+		services = append(services, *svcBySlug[slug])
+	}
+	return services
 }
 
 func parseCachedWebhooks(raw json.RawMessage) []FusedDiscoveredWebhook {

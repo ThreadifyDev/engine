@@ -19,16 +19,38 @@ type FusedOperationSummary struct {
 // ParseFusedOpenAPIOperations inspects a Fused `GET /apps/{app_id}/openapi` 3.1 document
 // and returns sorted operation summaries.
 func ParseFusedOpenAPIOperations(raw json.RawMessage) []FusedOperationSummary {
-	if len(raw) == 0 {
+	schemas, mapping, names := fusedOpenAPILoadDocMapping(raw)
+	if len(names) == 0 {
 		return []FusedOperationSummary{}
+	}
+
+	out := make([]FusedOperationSummary, 0, len(names))
+	for _, opName := range names {
+		refStr, _ := mapping[opName].(string)
+		reqSchema := resolveSchemaRef(schemas, refStr)
+		summary, _ := reqSchema["title"].(string)
+		desc, _ := reqSchema["description"].(string)
+		out = append(out, FusedOperationSummary{
+			Name:        opName,
+			Kind:        fusedOpenAPIOperationKind(reqSchema),
+			Summary:     summary,
+			Description: desc,
+			InputFields: fusedOpenAPIExtractInputFields(schemas, reqSchema),
+		})
+	}
+	return out
+}
+
+func fusedOpenAPILoadDocMapping(raw json.RawMessage) (map[string]any, map[string]any, []string) {
+	if len(raw) == 0 {
+		return nil, nil, nil
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return []FusedOperationSummary{}
+		return nil, nil, nil
 	}
 	schemas := nestedMap(doc, "components", "schemas")
 	mapping := nestedMap(doc, "paths", "/v1/apps/{app_id}/executions", "post", "requestBody", "content", "application/json", "schema", "discriminator", "mapping")
-
 	names := make([]string, 0, len(mapping))
 	for opName := range mapping {
 		if strings.TrimSpace(opName) != "" {
@@ -36,44 +58,41 @@ func ParseFusedOpenAPIOperations(raw json.RawMessage) []FusedOperationSummary {
 		}
 	}
 	sort.Strings(names)
+	return schemas, mapping, names
+}
 
-	out := make([]FusedOperationSummary, 0, len(names))
-	for _, opName := range names {
-		refStr, _ := mapping[opName].(string)
-		reqSchema := resolveSchemaRef(schemas, refStr)
-		kind := "physical"
-		if props, ok := reqSchema["properties"].(map[string]any); ok {
-			if _, hasTargets := props["targets"]; hasTargets {
-				kind = "unified"
-			}
+func fusedOpenAPIOperationKind(reqSchema map[string]any) string {
+	if props, ok := reqSchema["properties"].(map[string]any); ok {
+		if _, hasTargets := props["targets"]; hasTargets {
+			return "unified"
 		}
-		summary, _ := reqSchema["title"].(string)
-		desc, _ := reqSchema["description"].(string)
-
-		var fields []string
-		if props, ok := reqSchema["properties"].(map[string]any); ok {
-			if inputSchema, ok := props["input"].(map[string]any); ok {
-				resolvedInput := derefSchema(schemas, inputSchema)
-				if inProps, ok := resolvedInput["properties"].(map[string]any); ok {
-					for k := range inProps {
-						if strings.HasPrefix(k, "_") {
-							continue
-						}
-						fields = append(fields, k)
-					}
-					sort.Strings(fields)
-				}
-			}
-		}
-		out = append(out, FusedOperationSummary{
-			Name:        opName,
-			Kind:        kind,
-			Summary:     summary,
-			Description: desc,
-			InputFields: fields,
-		})
 	}
-	return out
+	return "physical"
+}
+
+func fusedOpenAPIExtractInputFields(schemas, reqSchema map[string]any) []string {
+	props, ok := reqSchema["properties"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	inputSchema, ok := props["input"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	resolvedInput := derefSchema(schemas, inputSchema)
+	inProps, ok := resolvedInput["properties"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var fields []string
+	for k := range inProps {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		fields = append(fields, k)
+	}
+	sort.Strings(fields)
+	return fields
 }
 
 // GenerateFusedOperationsDTS converts a Fused `/apps/{app_id}/openapi` document into a
@@ -89,39 +108,30 @@ func GenerateFusedOperationsDTS(appName, versionLabel string, raw json.RawMessag
 	b.WriteString("declare module \"@threadify/jobs\" {\n")
 	b.WriteString("  interface FusedOperations {\n")
 
-	if len(raw) > 0 {
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) == nil && doc != nil {
-			schemas := nestedMap(doc, "components", "schemas")
-			mapping := nestedMap(doc, "paths", "/v1/apps/{app_id}/executions", "post", "requestBody", "content", "application/json", "schema", "discriminator", "mapping")
-			names := make([]string, 0, len(mapping))
-			for opName := range mapping {
-				if strings.TrimSpace(opName) != "" {
-					names = append(names, opName)
-				}
-			}
-			sort.Strings(names)
-			for _, opName := range names {
-				refStr, _ := mapping[opName].(string)
-				reqSchema := resolveSchemaRef(schemas, refStr)
-				respSchemaName := strings.TrimSuffix(strings.TrimPrefix(refStr, "#/components/schemas/"), "Request") + "Response"
-				respSchema, _ := schemas[respSchemaName].(map[string]any)
+	schemas, mapping, names := fusedOpenAPILoadDocMapping(raw)
+	for _, opName := range names {
+		refStr, _ := mapping[opName].(string)
+		reqSchema := resolveSchemaRef(schemas, refStr)
+		respSchemaName := strings.TrimSuffix(strings.TrimPrefix(refStr, "#/components/schemas/"), "Request") + "Response"
+		respSchema, _ := schemas[respSchemaName].(map[string]any)
 
-				inTS := "Record<string, Json>"
-				if props, ok := reqSchema["properties"].(map[string]any); ok {
-					if inputSchema, ok := props["input"].(map[string]any); ok {
-						inTS = jsonSchemaToTS(schemas, inputSchema, 0)
-					}
-				}
-				outTS := extractResponseOutputTS(schemas, respSchema)
-				b.WriteString(fmt.Sprintf("    %q: {\n      input: %s;\n      output: %s;\n    };\n", opName, inTS, outTS))
-			}
-		}
+		inTS := fusedOpenAPIRequestInputTS(schemas, reqSchema)
+		outTS := extractResponseOutputTS(schemas, respSchema)
+		b.WriteString(fmt.Sprintf("    %q: {\n      input: %s;\n      output: %s;\n    };\n", opName, inTS, outTS))
 	}
 
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	return b.String()
+}
+
+func fusedOpenAPIRequestInputTS(schemas, reqSchema map[string]any) string {
+	if props, ok := reqSchema["properties"].(map[string]any); ok {
+		if inputSchema, ok := props["input"].(map[string]any); ok {
+			return jsonSchemaToTS(schemas, inputSchema, 0)
+		}
+	}
+	return "Record<string, Json>"
 }
 
 func extractResponseOutputTS(schemas map[string]any, respSchema map[string]any) string {
@@ -153,82 +163,118 @@ func jsonSchemaToTS(schemas map[string]any, schema map[string]any, depth int) st
 		return "Json"
 	}
 	resolved := derefSchema(schemas, schema)
-	if enumVals, ok := resolved["enum"].([]any); ok && len(enumVals) > 0 && len(enumVals) <= 16 {
-		parts := make([]string, 0, len(enumVals))
-		for _, v := range enumVals {
-			raw, err := json.Marshal(v)
-			if err == nil {
-				parts = append(parts, string(raw))
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(parts, " | ")
-		}
+	if enumTS, ok := fusedOpenAPIEnumToTS(resolved); ok {
+		return enumTS
 	}
-	for _, key := range []string{"oneOf", "anyOf"} {
-		if branches, ok := resolved[key].([]any); ok && len(branches) > 0 && len(branches) <= 8 {
-			parts := make([]string, 0, len(branches))
-			for _, br := range branches {
-				if bm, ok := br.(map[string]any); ok {
-					parts = append(parts, jsonSchemaToTS(schemas, bm, depth+1))
-				}
-			}
-			if len(parts) > 0 {
-				return strings.Join(parts, " | ")
-			}
-		}
+	if unionTS, ok := fusedOpenAPIUnionToTS(schemas, resolved, depth); ok {
+		return unionTS
 	}
 
-	typStr := schemaTypeString(resolved["type"])
-	switch typStr {
-	case "string":
-		return "string"
-	case "integer", "number":
-		return "number"
-	case "boolean":
-		return "boolean"
-	case "null":
-		return "null"
+	typ := schemaTypeString(resolved["type"])
+	if prim, ok := fusedOpenAPIPrimitiveTS[typ]; ok {
+		return prim
+	}
+	switch typ {
 	case "array":
-		if items, ok := resolved["items"].(map[string]any); ok {
-			elem := jsonSchemaToTS(schemas, items, depth+1)
-			if strings.Contains(elem, "|") {
-				return "(" + elem + ")[]"
-			}
-			return elem + "[]"
-		}
-		return "Json[]"
+		return fusedOpenAPIArrayToTS(schemas, resolved, depth)
 	case "object", "":
-		props, hasProps := resolved["properties"].(map[string]any)
-		if !hasProps || len(props) == 0 {
-			return "Record<string, Json>"
-		}
-		reqSet := map[string]bool{}
-		if reqList, ok := resolved["required"].([]any); ok {
-			for _, r := range reqList {
-				if rs, ok := r.(string); ok {
-					reqSet[rs] = true
-				}
-			}
-		}
-		keys := make([]string, 0, len(props))
-		for k := range props {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		fields := make([]string, 0, len(keys))
-		for _, k := range keys {
-			pm, _ := props[k].(map[string]any)
-			opt := "?"
-			if reqSet[k] {
-				opt = ""
-			}
-			fields = append(fields, fmt.Sprintf("%q%s: %s", k, opt, jsonSchemaToTS(schemas, pm, depth+1)))
-		}
-		return "{ " + strings.Join(fields, "; ") + " }"
+		return fusedOpenAPIObjectToTS(schemas, resolved, depth)
 	default:
 		return "Json"
 	}
+}
+
+var fusedOpenAPIPrimitiveTS = map[string]string{
+	"string":  "string",
+	"integer": "number",
+	"number":  "number",
+	"boolean": "boolean",
+	"null":    "null",
+}
+
+func fusedOpenAPIEnumToTS(resolved map[string]any) (string, bool) {
+	enumVals, ok := resolved["enum"].([]any)
+	if !ok || len(enumVals) == 0 || len(enumVals) > 16 {
+		return "", false
+	}
+	parts := make([]string, 0, len(enumVals))
+	for _, v := range enumVals {
+		if raw, err := json.Marshal(v); err == nil {
+			parts = append(parts, string(raw))
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, " | "), true
+}
+
+func fusedOpenAPIUnionToTS(schemas, resolved map[string]any, depth int) (string, bool) {
+	for _, key := range []string{"oneOf", "anyOf"} {
+		branches, ok := resolved[key].([]any)
+		if !ok || len(branches) == 0 || len(branches) > 8 {
+			continue
+		}
+		parts := make([]string, 0, len(branches))
+		for _, br := range branches {
+			if bm, ok := br.(map[string]any); ok {
+				parts = append(parts, jsonSchemaToTS(schemas, bm, depth+1))
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " | "), true
+		}
+	}
+	return "", false
+}
+
+func fusedOpenAPIArrayToTS(schemas, resolved map[string]any, depth int) string {
+	items, ok := resolved["items"].(map[string]any)
+	if !ok {
+		return "Json[]"
+	}
+	elem := jsonSchemaToTS(schemas, items, depth+1)
+	if strings.Contains(elem, "|") {
+		return "(" + elem + ")[]"
+	}
+	return elem + "[]"
+}
+
+func fusedOpenAPIObjectToTS(schemas, resolved map[string]any, depth int) string {
+	props, hasProps := resolved["properties"].(map[string]any)
+	if !hasProps || len(props) == 0 {
+		return "Record<string, Json>"
+	}
+	reqSet := fusedOpenAPIRequiredSet(resolved)
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fields := make([]string, 0, len(keys))
+	for _, k := range keys {
+		pm, _ := props[k].(map[string]any)
+		opt := "?"
+		if reqSet[k] {
+			opt = ""
+		}
+		fields = append(fields, fmt.Sprintf("%q%s: %s", k, opt, jsonSchemaToTS(schemas, pm, depth+1)))
+	}
+	return "{ " + strings.Join(fields, "; ") + " }"
+}
+
+func fusedOpenAPIRequiredSet(resolved map[string]any) map[string]bool {
+	reqSet := map[string]bool{}
+	reqList, ok := resolved["required"].([]any)
+	if !ok {
+		return reqSet
+	}
+	for _, r := range reqList {
+		if rs, ok := r.(string); ok {
+			reqSet[rs] = true
+		}
+	}
+	return reqSet
 }
 
 func schemaTypeString(raw any) string {

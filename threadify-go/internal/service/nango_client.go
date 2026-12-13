@@ -33,27 +33,44 @@ func normalizeNangoURL(raw string) (string, error) {
 
 // request uses the job runtime's guarded dialer and never follows redirects with credentials.
 func (c *NangoClient) request(ctx context.Context, baseURL, key, method, path string, headers http.Header, body any, timeoutMs int) (job.NangoResponse, error) {
-	u, err := url.Parse(baseURL)
-	if err != nil || u.Hostname() == "" {
-		return job.NangoResponse{}, errors.New("invalid Nango URL")
-	}
-	var payload io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return job.NangoResponse{}, errors.New("invalid Nango request input")
-		}
-		payload = bytes.NewReader(raw)
-	}
 	timeout := 20 * time.Second
 	if timeoutMs > 0 {
 		timeout = time.Duration(min(timeoutMs, 60000)) * time.Millisecond
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	req, host, err := nangoClientBuildRequest(ctx, baseURL, key, method, path, headers, body)
+	if err != nil {
+		return job.NangoResponse{}, err
+	}
+	policy := &job.EgressPolicy{AllowedHosts: []string{host}}
+	client := &http.Client{Transport: policy.Transport(), Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return job.NangoResponse{}, errors.New("Nango request failed or timed out")
+	}
+	defer resp.Body.Close()
+	return nangoClientReadJSONResponse(resp)
+}
+
+func nangoClientBuildRequest(ctx context.Context, baseURL, key, method, path string, headers http.Header, body any) (*http.Request, string, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Hostname() == "" {
+		return nil, "", errors.New("invalid Nango URL")
+	}
+	var payload io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, "", errors.New("invalid Nango request input")
+		}
+		payload = bytes.NewReader(raw)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, payload)
 	if err != nil {
-		return job.NangoResponse{}, errors.New("invalid Nango request")
+		return nil, "", errors.New("invalid Nango request")
 	}
 	req.Header = headers.Clone()
 	if req.Header == nil {
@@ -62,14 +79,10 @@ func (c *NangoClient) request(ctx context.Context, baseURL, key, method, path st
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	policy := &job.EgressPolicy{AllowedHosts: []string{u.Hostname()}}
-	client := &http.Client{Transport: policy.Transport(), Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return job.NangoResponse{}, errors.New("Nango request failed or timed out")
-	}
-	defer resp.Body.Close()
+	return req, u.Hostname(), nil
+}
+
+func nangoClientReadJSONResponse(resp *http.Response) (job.NangoResponse, error) {
 	const maxResponse = 4 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil || len(raw) > maxResponse {

@@ -64,7 +64,26 @@ var profileViewBlockID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,80}$`)
 
 func viewTextLength(s string) int { return len(utf16.Encode([]rune(s))) }
 
+var validProfileViewRanges = map[string]bool{"7d": true, "30d": true, "90d": true}
+var validMetricDisplays = map[string]bool{"card": true, "table": true, "line": true, "bar": true}
+
 func (v *ProfileViewDefinition) Validate() error {
+	if err := validateProfileViewHeader(v); err != nil {
+		return err
+	}
+	if len(v.Blocks) < 1 || len(v.Blocks) > 100 {
+		return errors.New("a view must contain 1–100 blocks")
+	}
+	ids, sources := map[string]bool{}, map[string]bool{}
+	for i := range v.Blocks {
+		if err := validateProfileViewBlock(&v.Blocks[i], ids, sources); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateProfileViewHeader(v *ProfileViewDefinition) error {
 	if v == nil || v.SchemaVersion != 1 {
 		return errors.New("unsupported profile view version")
 	}
@@ -74,45 +93,50 @@ func (v *ProfileViewDefinition) Validate() error {
 	if viewTextLength(v.Description) > 500 {
 		return errors.New("description must contain at most 500 characters")
 	}
-	if v.Range != "7d" && v.Range != "30d" && v.Range != "90d" {
+	if !validProfileViewRanges[v.Range] {
 		return errors.New("range must be 7d, 30d, or 90d")
 	}
 	if v.Columns != 1 && v.Columns != 2 {
 		return errors.New("columns must be 1 or 2")
 	}
-	if len(v.Blocks) < 1 || len(v.Blocks) > 100 {
-		return errors.New("a view must contain 1–100 blocks")
-	}
-	ids, sources := map[string]bool{}, map[string]bool{}
-	for i := range v.Blocks {
-		b := &v.Blocks[i]
-		if !profileViewBlockID.MatchString(b.ID) || ids[b.ID] {
-			return errors.New("block IDs must be unique letters, numbers, dashes, or underscores")
-		}
-		if _, ok := profileViewSources[b.Source]; !ok {
-			return fmt.Errorf("unsupported Overview data source: %s", b.Source)
-		}
-		binding := b.Source
-		if b.Source == "configuredMetric" {
-			if _, err := uuid.Parse(b.MetricID); err != nil {
-				return errors.New("choose a saved metric definition")
-			}
-			if b.Display != "card" && b.Display != "table" && b.Display != "line" && b.Display != "bar" {
-				return errors.New("unsupported metric presentation")
-			}
-			binding = "metric:" + b.MetricID
-		} else if b.MetricID != "" || b.Display != "" {
-			return errors.New("metric bindings require configuredMetric source")
-		}
-		if sources[binding] {
-			return errors.New("each data source can be used only once")
-		}
-		if strings.TrimSpace(b.Title) == "" || viewTextLength(b.Title) > 100 {
-			return errors.New("block title must contain 1–100 characters")
-		}
-		ids[b.ID], sources[binding] = true, true
-	}
 	return nil
+}
+
+func validateProfileViewBlock(b *ProfileViewBlock, ids, sources map[string]bool) error {
+	if !profileViewBlockID.MatchString(b.ID) || ids[b.ID] {
+		return errors.New("block IDs must be unique letters, numbers, dashes, or underscores")
+	}
+	if _, ok := profileViewSources[b.Source]; !ok {
+		return fmt.Errorf("unsupported Overview data source: %s", b.Source)
+	}
+	binding, err := resolveProfileViewBlockBinding(b)
+	if err != nil {
+		return err
+	}
+	if sources[binding] {
+		return errors.New("each data source can be used only once")
+	}
+	if strings.TrimSpace(b.Title) == "" || viewTextLength(b.Title) > 100 {
+		return errors.New("block title must contain 1–100 characters")
+	}
+	ids[b.ID], sources[binding] = true, true
+	return nil
+}
+
+func resolveProfileViewBlockBinding(b *ProfileViewBlock) (string, error) {
+	if b.Source == "configuredMetric" {
+		if _, err := uuid.Parse(b.MetricID); err != nil {
+			return "", errors.New("choose a saved metric definition")
+		}
+		if !validMetricDisplays[b.Display] {
+			return "", errors.New("unsupported metric presentation")
+		}
+		return "metric:" + b.MetricID, nil
+	}
+	if b.MetricID != "" || b.Display != "" {
+		return "", errors.New("metric bindings require configuredMetric source")
+	}
+	return b.Source, nil
 }
 
 // CompileProfileView validates and canonicalizes the definition, then derives the

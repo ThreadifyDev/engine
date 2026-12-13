@@ -12,6 +12,23 @@ import (
 
 const maxXMLBytes = 8 << 20
 
+const (
+	docxWarnMedia   = "Images, diagrams and embedded files were not interpreted. Describe any process information they contain."
+	docxWarnNonBody = "Headers, footers, comments and notes are not included; extraction covers the document body."
+	docxWarnChanges = "Tracked changes are present. Inserted text is included and deleted text is excluded; confirm the current policy."
+	docxWarnTables  = "Table text is included in document order; table layout and cell relationships need review."
+)
+
+var docxElementWarnings = map[string]string{
+	"del":      docxWarnChanges,
+	"ins":      docxWarnChanges,
+	"tbl":      docxWarnTables,
+	"drawing":  docxWarnMedia,
+	"pict":     docxWarnMedia,
+	"object":   docxWarnMedia,
+	"altChunk": docxWarnMedia,
+}
+
 func extractDOCX(doc *Document, data []byte) error {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -20,51 +37,99 @@ func extractDOCX(doc *Document, data []byte) error {
 	if len(archive.File) > MaxArchiveEntries {
 		return ErrTooLarge
 	}
+	body, err := findDOCXBodyFile(doc, archive)
+	if err != nil {
+		return err
+	}
+	content, err := readDOCXBodyXML(body)
+	if err != nil {
+		return err
+	}
+	parser := &docxXMLParser{doc: doc}
+	return parser.parse(content)
+}
+
+func findDOCXBodyFile(doc *Document, archive *zip.Reader) (*zip.File, error) {
 	var body *zip.File
 	var expanded uint64
 	for _, file := range archive.File {
 		if file.UncompressedSize64 > MaxUncompressedBytes || expanded > MaxUncompressedBytes-file.UncompressedSize64 {
-			return ErrTooLarge
+			return nil, ErrTooLarge
 		}
 		expanded += file.UncompressedSize64
 		if file.Name == "word/document.xml" {
 			if body != nil {
-				return ErrInvalid
+				return nil, ErrInvalid
 			}
 			body = file
 		}
-		if strings.HasPrefix(file.Name, "word/media/") || strings.HasPrefix(file.Name, "word/embeddings/") {
-			warn(doc, "Images, diagrams and embedded files were not interpreted. Describe any process information they contain.")
-		}
-		if strings.HasPrefix(file.Name, "word/header") || strings.HasPrefix(file.Name, "word/footer") || file.Name == "word/comments.xml" || file.Name == "word/footnotes.xml" || file.Name == "word/endnotes.xml" {
-			warn(doc, "Headers, footers, comments and notes are not included; extraction covers the document body.")
-		}
-		if strings.Contains(strings.ToLower(file.Name), "vbaproject") {
-			return errors.New("macro-enabled documents are not supported; export to standard DOCX or plain text")
+		if err := inspectDOCXEntry(doc, file.Name); err != nil {
+			return nil, err
 		}
 	}
 	if body == nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
+	return body, nil
+}
+
+func inspectDOCXEntry(doc *Document, name string) error {
+	if strings.HasPrefix(name, "word/media/") || strings.HasPrefix(name, "word/embeddings/") {
+		warn(doc, docxWarnMedia)
+	}
+	if isDOCXNonBodyEntry(name) {
+		warn(doc, docxWarnNonBody)
+	}
+	if strings.Contains(strings.ToLower(name), "vbaproject") {
+		return errors.New("macro-enabled documents are not supported; export to standard DOCX or plain text")
+	}
+	return nil
+}
+
+func isDOCXNonBodyEntry(name string) bool {
+	return strings.HasPrefix(name, "word/header") ||
+		strings.HasPrefix(name, "word/footer") ||
+		name == "word/comments.xml" ||
+		name == "word/footnotes.xml" ||
+		name == "word/endnotes.xml"
+}
+
+func readDOCXBodyXML(body *zip.File) ([]byte, error) {
 	if body.UncompressedSize64 > maxXMLBytes {
-		return ErrTooLarge
+		return nil, ErrTooLarge
 	}
 	stream, err := body.Open()
 	if err != nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
 	defer stream.Close()
 	content, err := io.ReadAll(io.LimitReader(stream, maxXMLBytes+1))
 	if err != nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
 	if len(content) > maxXMLBytes {
-		return ErrTooLarge
+		return nil, ErrTooLarge
 	}
+	return content, nil
+}
+
+type docxXMLParser struct {
+	doc             *Document
+	paragraph       strings.Builder
+	depth           int
+	paragraphNumber int
+	deletedDepth    int
+	textDepth       int
+	bodyDepth       int
+	foundBody       bool
+}
+
+func (p *docxXMLParser) inActiveBody() bool {
+	return p.bodyDepth != 0 && p.deletedDepth == 0
+}
+
+func (p *docxXMLParser) parse(content []byte) error {
 	decoder := xml.NewDecoder(bytes.NewReader(content))
-	var paragraph strings.Builder
-	depth, paragraphNumber, deletedDepth, textDepth, bodyDepth := 0, 0, 0, 0, 0
-	foundBody := false
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
@@ -73,80 +138,107 @@ func extractDOCX(doc *Document, data []byte) error {
 		if err != nil {
 			return ErrInvalid
 		}
-		switch t := token.(type) {
-		case xml.Directive:
-			return errors.New("document XML directives are not supported")
-		case xml.StartElement:
-			depth++
-			if depth > 128 {
-				return ErrTooLarge
-			}
-			if !wordNamespace(t.Name.Space) {
-				continue
-			}
-			switch t.Name.Local {
-			case "body":
-				foundBody, bodyDepth = true, depth
-			case "del":
-				if deletedDepth == 0 {
-					deletedDepth = depth
-				}
-				warn(doc, "Tracked changes are present. Inserted text is included and deleted text is excluded; confirm the current policy.")
-			case "ins":
-				warn(doc, "Tracked changes are present. Inserted text is included and deleted text is excluded; confirm the current policy.")
-			case "p":
-				if bodyDepth != 0 && deletedDepth == 0 {
-					paragraphNumber++
-					if paragraphNumber > MaxSections {
-						return ErrTooLarge
-					}
-				}
-			case "t":
-				if bodyDepth != 0 && deletedDepth == 0 {
-					textDepth = depth
-				}
-			case "tab":
-				if bodyDepth != 0 && deletedDepth == 0 {
-					paragraph.WriteByte('\t')
-				}
-			case "br", "cr":
-				if bodyDepth != 0 && deletedDepth == 0 {
-					paragraph.WriteByte('\n')
-				}
-			case "tbl":
-				warn(doc, "Table text is included in document order; table layout and cell relationships need review.")
-			case "drawing", "pict", "object", "altChunk":
-				warn(doc, "Images, diagrams and embedded files were not interpreted. Describe any process information they contain.")
-			}
-		case xml.CharData:
-			if textDepth != 0 && bodyDepth != 0 && deletedDepth == 0 {
-				if paragraph.Len()+len(t) > MaxTextBytes {
-					return ErrTooLarge
-				}
-				paragraph.Write(t)
-			}
-		case xml.EndElement:
-			if wordNamespace(t.Name.Space) && t.Name.Local == "p" && bodyDepth != 0 && deletedDepth == 0 {
-				if err := addSection(doc, fmt.Sprintf("paragraph %d", paragraphNumber), paragraph.String()); err != nil {
-					return err
-				}
-				paragraph.Reset()
-			}
-			if depth == deletedDepth {
-				deletedDepth = 0
-			}
-			if depth == textDepth {
-				textDepth = 0
-			}
-			if depth == bodyDepth {
-				bodyDepth = 0
-			}
-			depth--
+		if err := p.handleToken(token); err != nil {
+			return err
 		}
 	}
-	if !foundBody || depth != 0 {
+	if !p.foundBody || p.depth != 0 {
 		return ErrInvalid
 	}
+	return nil
+}
+
+func (p *docxXMLParser) handleToken(token xml.Token) error {
+	switch t := token.(type) {
+	case xml.Directive:
+		return errors.New("document XML directives are not supported")
+	case xml.StartElement:
+		return p.handleStart(t)
+	case xml.CharData:
+		return p.handleCharData(t)
+	case xml.EndElement:
+		return p.handleEnd(t)
+	default:
+		return nil
+	}
+}
+
+func (p *docxXMLParser) handleStart(t xml.StartElement) error {
+	p.depth++
+	if p.depth > 128 {
+		return ErrTooLarge
+	}
+	if !wordNamespace(t.Name.Space) {
+		return nil
+	}
+	return p.handleWordStart(t.Name.Local)
+}
+
+func (p *docxXMLParser) handleWordStart(local string) error {
+	if msg, ok := docxElementWarnings[local]; ok {
+		warn(p.doc, msg)
+	}
+	if local == "body" {
+		p.foundBody, p.bodyDepth = true, p.depth
+		return nil
+	}
+	if local == "del" {
+		if p.deletedDepth == 0 {
+			p.deletedDepth = p.depth
+		}
+		return nil
+	}
+	if !p.inActiveBody() {
+		return nil
+	}
+	return p.handleActiveBodyStart(local)
+}
+
+func (p *docxXMLParser) handleActiveBodyStart(local string) error {
+	switch local {
+	case "p":
+		p.paragraphNumber++
+		if p.paragraphNumber > MaxSections {
+			return ErrTooLarge
+		}
+	case "t":
+		p.textDepth = p.depth
+	case "tab":
+		p.paragraph.WriteByte('\t')
+	case "br", "cr":
+		p.paragraph.WriteByte('\n')
+	}
+	return nil
+}
+
+func (p *docxXMLParser) handleCharData(t xml.CharData) error {
+	if p.textDepth == 0 || !p.inActiveBody() {
+		return nil
+	}
+	if p.paragraph.Len()+len(t) > MaxTextBytes {
+		return ErrTooLarge
+	}
+	p.paragraph.Write(t)
+	return nil
+}
+
+func (p *docxXMLParser) handleEnd(t xml.EndElement) error {
+	if wordNamespace(t.Name.Space) && t.Name.Local == "p" && p.inActiveBody() {
+		if err := addSection(p.doc, fmt.Sprintf("paragraph %d", p.paragraphNumber), p.paragraph.String()); err != nil {
+			return err
+		}
+		p.paragraph.Reset()
+	}
+	if p.depth == p.deletedDepth {
+		p.deletedDepth = 0
+	}
+	if p.depth == p.textDepth {
+		p.textDepth = 0
+	}
+	if p.depth == p.bodyDepth {
+		p.bodyDepth = 0
+	}
+	p.depth--
 	return nil
 }
 

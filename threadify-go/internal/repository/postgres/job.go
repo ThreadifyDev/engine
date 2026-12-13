@@ -51,19 +51,47 @@ func scanJobVersion(row pgx.Row, v *domain.JobVersion) error {
 	)
 }
 
+func releaseConnWithRollback(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
+}
+
+func validateJobCreateBatch(errBegin, errWF, errVer, errCommit, errClose error, teamFound, teamDeleted bool) error {
+	if errBegin != nil {
+		return fmt.Errorf("begin job create tx: %w", errBegin)
+	}
+	if errWF != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(errWF, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+			return domain.ErrJobAlreadyExists
+		}
+		return fmt.Errorf("insert job: %w", errWF)
+	}
+	if !teamFound {
+		return teams.ErrNotFound
+	}
+	if teamDeleted {
+		return teams.ErrTeamDeleted
+	}
+	if errVer != nil {
+		return fmt.Errorf("insert job version: %w", errVer)
+	}
+	if errCommit != nil {
+		return errCommit
+	}
+	return errClose
+}
+
 func (r *JobRepository) CreateWithVersion(ctx context.Context, wf *domain.Job, ver *domain.JobVersion) error {
 	conn, err := r.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire job create conn: %w", err)
 	}
-	defer func() {
-		if conn.Conn().PgConn().TxStatus() != 'I' {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = conn.Exec(rbCtx, "ROLLBACK")
-			rbCancel()
-		}
-		conn.Release()
-	}()
+	defer releaseConnWithRollback(conn)
 
 	// Pipeline BEGIN + team resolution & job insert + job_version insert + COMMIT in 1 round-trip.
 	batch := &pgx.Batch{}
@@ -118,30 +146,8 @@ func (r *JobRepository) CreateWithVersion(ctx context.Context, wf *domain.Job, v
 	_, errCommit := br.Exec()
 	errClose := br.Close()
 
-	if errBegin != nil {
-		return fmt.Errorf("begin job create tx: %w", errBegin)
-	}
-	if errWF != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(errWF, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
-			return domain.ErrJobAlreadyExists
-		}
-		return fmt.Errorf("insert job: %w", errWF)
-	}
-	if !teamFound {
-		return teams.ErrNotFound
-	}
-	if teamDeleted {
-		return teams.ErrTeamDeleted
-	}
-	if errVer != nil {
-		return fmt.Errorf("insert job version: %w", errVer)
-	}
-	if errCommit != nil {
-		return errCommit
-	}
-	if errClose != nil {
-		return errClose
+	if err := validateJobCreateBatch(errBegin, errWF, errVer, errCommit, errClose, teamFound, teamDeleted); err != nil {
+		return err
 	}
 	wf.TeamID = teamID
 	wf.TeamName = teamName
@@ -280,27 +286,62 @@ func (r *JobRepository) SetVersionStatus(
 	return &wf, &ver, nil
 }
 
+type nullableJobVersionScan struct {
+	id         *string
+	jobID      *string
+	version    *int
+	status     *string
+	sourceTS   *string
+	compiledJS *string
+	hash       *string
+	origin     *string
+	gitCommit  *string
+	stepsJSON  []byte
+	createdBy  *string
+	pubBy      *string
+	pubAt      *time.Time
+	createdAt  *time.Time
+}
+
+func (s *nullableJobVersionScan) toJobVersion(jobName string) *domain.JobVersion {
+	if s.id == nil || s.version == nil {
+		return nil
+	}
+	ver := &domain.JobVersion{
+		ID:                *s.id,
+		JobName:           jobName,
+		Version:           *s.version,
+		DeclaredStepsJSON: json.RawMessage(s.stepsJSON),
+		GitCommit:         s.gitCommit,
+		PublishedBy:       s.pubBy,
+		PublishedAt:       s.pubAt,
+		JobID:             derefStr(s.jobID),
+		Status:            derefStr(s.status),
+		SourceTS:          derefStr(s.sourceTS),
+		CompiledJS:        derefStr(s.compiledJS),
+		ContentHash:       derefStr(s.hash),
+		Origin:            derefStr(s.origin),
+		CreatedBy:         derefStr(s.createdBy),
+	}
+	if s.createdAt != nil {
+		ver.CreatedAt = *s.createdAt
+	}
+	return ver
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // GetJobAndVersionByName loads a job (with owning team) and its requested version
 // (version > 0 for explicit, version == -1 for latest, version == 0 for live) in 1 SQL JOIN round-trip.
 // If the job exists but the requested version does not, (&wf, nil, ErrJobNotFound) is returned.
 func (r *JobRepository) GetJobAndVersionByName(ctx context.Context, name, companyID string, version int) (*domain.Job, *domain.JobVersion, error) {
-	var (
-		wf         domain.Job
-		vID        *string
-		vWfID      *string
-		vNum       *int
-		vStatus    *string
-		vSource    *string
-		vCompiled  *string
-		vHash      *string
-		vOrigin    *string
-		vGitCommit *string
-		vStepsJSON []byte
-		vCreatedBy *string
-		vPubBy     *string
-		vPubAt     *time.Time
-		vCreatedAt *time.Time
-	)
+	var wf domain.Job
+	var v nullableJobVersionScan
 	err := r.pool.QueryRow(ctx, `
 		SELECT `+jobCols+`,
 		       wv.id::text, wv.job_id::text, wv.version, wv.status, wv.source_ts, wv.compiled_js,
@@ -321,9 +362,9 @@ func (r *JobRepository) GetJobAndVersionByName(ctx context.Context, name, compan
 		&wf.ID, &wf.CompanyID, &wf.TeamID, &wf.TeamName, &wf.TeamSlug,
 		&wf.Name, &wf.Description, &wf.LatestVersion, &wf.LiveVersion,
 		&wf.IsDeleted, &wf.CreatedBy, &wf.CreatedAt, &wf.UpdatedAt,
-		&vID, &vWfID, &vNum, &vStatus, &vSource, &vCompiled,
-		&vHash, &vOrigin, &vGitCommit, &vStepsJSON,
-		&vCreatedBy, &vPubBy, &vPubAt, &vCreatedAt,
+		&v.id, &v.jobID, &v.version, &v.status, &v.sourceTS, &v.compiledJS,
+		&v.hash, &v.origin, &v.gitCommit, &v.stepsJSON,
+		&v.createdBy, &v.pubBy, &v.pubAt, &v.createdAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, domain.ErrJobNotFound
@@ -331,41 +372,9 @@ func (r *JobRepository) GetJobAndVersionByName(ctx context.Context, name, compan
 	if err != nil {
 		return nil, nil, fmt.Errorf("get job and version: %w", err)
 	}
-	if vID == nil || vNum == nil {
+	ver := v.toJobVersion(wf.Name)
+	if ver == nil {
 		return &wf, nil, domain.ErrJobNotFound
-	}
-	ver := &domain.JobVersion{
-		ID:                *vID,
-		JobName:           wf.Name,
-		Version:           *vNum,
-		DeclaredStepsJSON: json.RawMessage(vStepsJSON),
-		GitCommit:         vGitCommit,
-		PublishedBy:       vPubBy,
-		PublishedAt:       vPubAt,
-	}
-	if vWfID != nil {
-		ver.JobID = *vWfID
-	}
-	if vStatus != nil {
-		ver.Status = *vStatus
-	}
-	if vSource != nil {
-		ver.SourceTS = *vSource
-	}
-	if vCompiled != nil {
-		ver.CompiledJS = *vCompiled
-	}
-	if vHash != nil {
-		ver.ContentHash = *vHash
-	}
-	if vOrigin != nil {
-		ver.Origin = *vOrigin
-	}
-	if vCreatedBy != nil {
-		ver.CreatedBy = *vCreatedBy
-	}
-	if vCreatedAt != nil {
-		ver.CreatedAt = *vCreatedAt
 	}
 	return &wf, ver, nil
 }
@@ -395,20 +404,7 @@ func (r *JobRepository) GetDispatchBundleByNameAndCompany(
 ) (*domain.Job, *domain.JobVersion, []string, error) {
 	var (
 		wf          domain.Job
-		vID         *string
-		vWfID       *string
-		vNum        *int
-		vStatus     *string
-		vSource     *string
-		vCompiled   *string
-		vHash       *string
-		vOrigin     *string
-		vGitCommit  *string
-		vStepsJSON  []byte
-		vCreatedBy  *string
-		vPubBy      *string
-		vPubAt      *time.Time
-		vCreatedAt  *time.Time
+		v           nullableJobVersionScan
 		threadTeams []string
 	)
 	err := r.pool.QueryRow(ctx, `
@@ -428,9 +424,9 @@ func (r *JobRepository) GetDispatchBundleByNameAndCompany(
 		&wf.ID, &wf.CompanyID, &wf.TeamID, &wf.TeamName, &wf.TeamSlug,
 		&wf.Name, &wf.Description, &wf.LatestVersion, &wf.LiveVersion,
 		&wf.IsDeleted, &wf.CreatedBy, &wf.CreatedAt, &wf.UpdatedAt,
-		&vID, &vWfID, &vNum, &vStatus, &vSource, &vCompiled,
-		&vHash, &vOrigin, &vGitCommit, &vStepsJSON,
-		&vCreatedBy, &vPubBy, &vPubAt, &vCreatedAt,
+		&v.id, &v.jobID, &v.version, &v.status, &v.sourceTS, &v.compiledJS,
+		&v.hash, &v.origin, &v.gitCommit, &v.stepsJSON,
+		&v.createdBy, &v.pubBy, &v.pubAt, &v.createdAt,
 		&threadTeams,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -439,72 +435,44 @@ func (r *JobRepository) GetDispatchBundleByNameAndCompany(
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("get job dispatch bundle: %w", err)
 	}
-	if vID == nil || vNum == nil {
-		return &wf, nil, threadTeams, nil
-	}
-	ver := &domain.JobVersion{
-		ID:                *vID,
-		JobName:           wf.Name,
-		Version:           *vNum,
-		DeclaredStepsJSON: json.RawMessage(vStepsJSON),
-		GitCommit:         vGitCommit,
-		PublishedBy:       vPubBy,
-		PublishedAt:       vPubAt,
-	}
-	if vWfID != nil {
-		ver.JobID = *vWfID
-	}
-	if vStatus != nil {
-		ver.Status = *vStatus
-	}
-	if vSource != nil {
-		ver.SourceTS = *vSource
-	}
-	if vCompiled != nil {
-		ver.CompiledJS = *vCompiled
-	}
-	if vHash != nil {
-		ver.ContentHash = *vHash
-	}
-	if vOrigin != nil {
-		ver.Origin = *vOrigin
-	}
-	if vCreatedBy != nil {
-		ver.CreatedBy = *vCreatedBy
-	}
-	if vCreatedAt != nil {
-		ver.CreatedAt = *vCreatedAt
-	}
-	return &wf, ver, threadTeams, nil
+	return &wf, v.toJobVersion(wf.Name), threadTeams, nil
 }
 
-func (r *JobRepository) ListJobsByCompany(ctx context.Context, companyID string, opts domain.JobListOptions) ([]*domain.Job, int, error) {
+func buildListJobsWhere(ctx context.Context, companyID string, search string) (string, []any) {
 	args := []any{companyID}
 	where := `w.company_id = $1 AND w.is_deleted = false`
 	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookClause("w", 2); ok {
 		where += " AND " + clause
 		args = append(args, arg)
 	}
-	if q := strings.TrimSpace(opts.Search); q != "" {
+	if q := strings.TrimSpace(search); q != "" {
 		idx := len(args) + 1
 		where += fmt.Sprintf(" AND (w.name ILIKE $%d OR COALESCE(w.description, '') ILIKE $%d)", idx, idx)
 		args = append(args, "%"+q+"%")
 	}
+	return where, args
+}
 
-	query := `
+func appendLimitOffset(query string, args []any, limit, offset int) (string, []any) {
+	if limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", len(args)+1)
+		args = append(args, limit)
+	}
+	if offset > 0 {
+		query += fmt.Sprintf(" OFFSET $%d", len(args)+1)
+		args = append(args, offset)
+	}
+	return query, args
+}
+
+func (r *JobRepository) ListJobsByCompany(ctx context.Context, companyID string, opts domain.JobListOptions) ([]*domain.Job, int, error) {
+	where, args := buildListJobsWhere(ctx, companyID, opts.Search)
+	baseQuery := `
 		SELECT ` + jobCols + `, COUNT(*) OVER() AS total_count
 		FROM jobs w LEFT JOIN teams t ON t.id = w.team_id
 		WHERE ` + where + `
 		ORDER BY w.name ASC`
-	listArgs := append([]any{}, args...)
-	if opts.Limit > 0 {
-		query += fmt.Sprintf(" LIMIT $%d", len(listArgs)+1)
-		listArgs = append(listArgs, opts.Limit)
-	}
-	if opts.Offset > 0 {
-		query += fmt.Sprintf(" OFFSET $%d", len(listArgs)+1)
-		listArgs = append(listArgs, opts.Offset)
-	}
+	query, listArgs := appendLimitOffset(baseQuery, append([]any{}, args...), opts.Limit, opts.Offset)
 
 	rows, err := r.pool.Query(ctx, query, listArgs...)
 	if err != nil {
@@ -512,6 +480,19 @@ func (r *JobRepository) ListJobsByCompany(ctx context.Context, companyID string,
 	}
 	defer rows.Close()
 
+	out, total, err := scanJobListRows(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && opts.Offset > 0 {
+		if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM jobs w WHERE `+where, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count jobs: %w", err)
+		}
+	}
+	return out, total, nil
+}
+
+func scanJobListRows(rows pgx.Rows) ([]*domain.Job, int, error) {
 	var out []*domain.Job
 	var total int
 	for rows.Next() {
@@ -525,15 +506,7 @@ func (r *JobRepository) ListJobsByCompany(ctx context.Context, companyID string,
 		}
 		out = append(out, &wf)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	if len(out) == 0 && opts.Offset > 0 {
-		if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM jobs w WHERE `+where, args...).Scan(&total); err != nil {
-			return nil, 0, fmt.Errorf("count jobs: %w", err)
-		}
-	}
-	return out, total, nil
+	return out, total, rows.Err()
 }
 
 func (r *JobRepository) GetByNamesAndCompany(ctx context.Context, companyID string, names []string) (map[string]*domain.Job, error) {
@@ -1115,15 +1088,17 @@ func (r *JobRepository) DefaultTeamID(ctx context.Context) (string, error) {
 	return id, err
 }
 
-func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter domain.JobRunFilter) ([]domain.JobRun, error) {
-	limit := filter.Limit
+func clampJobRunLimit(limit int) int {
 	if limit <= 0 {
-		limit = 50
+		return 50
 	}
 	if limit > 200 {
-		limit = 200
+		return 200
 	}
+	return limit
+}
 
+func buildListRunsWhere(ctx context.Context, companyID string, filter domain.JobRunFilter) (string, []any, int) {
 	where := `company_id = $1`
 	args := []any{companyID}
 	idx := 2
@@ -1132,21 +1107,71 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 		args = append(args, arg)
 		idx++
 	}
-	if strings.TrimSpace(filter.JobName) != "" {
+	if v := strings.TrimSpace(filter.JobName); v != "" {
 		where += fmt.Sprintf(" AND job_name = $%d", idx)
-		args = append(args, strings.TrimSpace(filter.JobName))
+		args = append(args, v)
 		idx++
 	}
-	if strings.TrimSpace(filter.ThreadID) != "" {
+	if v := strings.TrimSpace(filter.ThreadID); v != "" {
 		where += fmt.Sprintf(" AND (trigger_thread_id = $%d OR target_thread_id = $%d)", idx, idx)
-		args = append(args, strings.TrimSpace(filter.ThreadID))
+		args = append(args, v)
 		idx++
 	}
-	if strings.TrimSpace(filter.Status) != "" {
+	if v := strings.TrimSpace(filter.Status); v != "" {
 		where += fmt.Sprintf(" AND status = $%d", idx)
-		args = append(args, strings.TrimSpace(filter.Status))
+		args = append(args, v)
 		idx++
 	}
+	return where, args, idx
+}
+
+func decodeJobRunSteps(stepsRaw []byte) ([]domain.JobRunStep, error) {
+	if len(stepsRaw) == 0 {
+		return nil, nil
+	}
+	var encSteps []struct {
+		RunID          string          `json:"run_id"`
+		Seq            int             `json:"seq"`
+		StepName       string          `json:"step_name"`
+		IdempotencyKey string          `json:"idempotency_key"`
+		Status         string          `json:"status"`
+		OutputJSON     json.RawMessage `json:"output_json"`
+		ContextJSON    json.RawMessage `json:"context_json"`
+		RefsJSON       json.RawMessage `json:"refs_json"`
+		Error          string          `json:"error"`
+		CreatedAt      time.Time       `json:"created_at"`
+	}
+	if err := json.Unmarshal(stepsRaw, &encSteps); err != nil {
+		return nil, fmt.Errorf("decode job run steps: %w", err)
+	}
+	steps := make([]domain.JobRunStep, 0, len(encSteps))
+	for _, es := range encSteps {
+		steps = append(steps, domain.JobRunStep{
+			RunID:          es.RunID,
+			Seq:            es.Seq,
+			StepName:       es.StepName,
+			IdempotencyKey: es.IdempotencyKey,
+			Status:         es.Status,
+			OutputJSON:     nonNullRawJSON(es.OutputJSON),
+			ContextJSON:    nonNullRawJSON(es.ContextJSON),
+			RefsJSON:       nonNullRawJSON(es.RefsJSON),
+			Error:          es.Error,
+			CreatedAt:      es.CreatedAt,
+		})
+	}
+	return steps, nil
+}
+
+func nonNullRawJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	return raw
+}
+
+func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter domain.JobRunFilter) ([]domain.JobRun, error) {
+	limit := clampJobRunLimit(filter.Limit)
+	where, args, idx := buildListRunsWhere(ctx, companyID, filter)
 	args = append(args, limit)
 
 	rows, err := r.pool.Query(ctx, fmt.Sprintf(`
@@ -1191,19 +1216,6 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 	}
 	defer rows.Close()
 
-	type encodedRunStep struct {
-		RunID          string          `json:"run_id"`
-		Seq            int             `json:"seq"`
-		StepName       string          `json:"step_name"`
-		IdempotencyKey string          `json:"idempotency_key"`
-		Status         string          `json:"status"`
-		OutputJSON     json.RawMessage `json:"output_json"`
-		ContextJSON    json.RawMessage `json:"context_json"`
-		RefsJSON       json.RawMessage `json:"refs_json"`
-		Error          string          `json:"error"`
-		CreatedAt      time.Time       `json:"created_at"`
-	}
-
 	runs := make([]domain.JobRun, 0)
 	for rows.Next() {
 		var run domain.JobRun
@@ -1219,33 +1231,11 @@ func (r *JobRepository) ListRuns(ctx context.Context, companyID string, filter d
 		); err != nil {
 			return nil, err
 		}
-		var encSteps []encodedRunStep
-		if len(stepsRaw) > 0 {
-			if err := json.Unmarshal(stepsRaw, &encSteps); err != nil {
-				return nil, fmt.Errorf("decode job run steps: %w", err)
-			}
+		steps, err := decodeJobRunSteps(stepsRaw)
+		if err != nil {
+			return nil, err
 		}
-		for _, es := range encSteps {
-			runStep := domain.JobRunStep{
-				RunID:          es.RunID,
-				Seq:            es.Seq,
-				StepName:       es.StepName,
-				IdempotencyKey: es.IdempotencyKey,
-				Status:         es.Status,
-				Error:          es.Error,
-				CreatedAt:      es.CreatedAt,
-			}
-			if len(es.OutputJSON) > 0 && string(es.OutputJSON) != "null" {
-				runStep.OutputJSON = es.OutputJSON
-			}
-			if len(es.ContextJSON) > 0 && string(es.ContextJSON) != "null" {
-				runStep.ContextJSON = es.ContextJSON
-			}
-			if len(es.RefsJSON) > 0 && string(es.RefsJSON) != "null" {
-				runStep.RefsJSON = es.RefsJSON
-			}
-			run.Steps = append(run.Steps, runStep)
-		}
+		run.Steps = steps
 		runs = append(runs, run)
 	}
 	return runs, rows.Err()
@@ -1287,6 +1277,34 @@ func upsertRunStep(ctx context.Context, db interface {
 		step.Error, step.CreatedAt,
 	)
 	return err
+}
+
+func parseLedgerStepContext(source string, rawCtx []byte, payloadCtx *string, metaBytes []byte, requireTASource bool) (bool, json.RawMessage, bool) {
+	if source == "ss" && len(rawCtx) > 0 {
+		return true, json.RawMessage(rawCtx), false
+	}
+	if requireTASource && source != "ta" {
+		return false, nil, false
+	}
+	if payloadCtx == nil || *payloadCtx == "" {
+		return false, nil, false
+	}
+	return true, json.RawMessage(*payloadCtx), isWrappedJobMetadata(metaBytes)
+}
+
+func isWrappedJobMetadata(metaBytes []byte) bool {
+	if len(metaBytes) == 0 {
+		return false
+	}
+	var meta struct {
+		Job struct {
+			WrappedResult bool `json:"wrappedResult"`
+		} `json:"_job"`
+	}
+	if json.Unmarshal(metaBytes, &meta) != nil {
+		return false
+	}
+	return meta.Job.WrappedResult
 }
 
 // LoadCheckpointFromLedgerAndSteps combines LoadStepContextFromLedger (`thread_step_states` + `thread_activities`)
@@ -1369,23 +1387,8 @@ func (r *JobRepository) LoadCheckpointFromLedgerAndSteps(
 			ContextJSON: rsCtxJSON,
 		}
 	}
-	if source == "ss" && len(rawCtx) > 0 {
-		return true, json.RawMessage(rawCtx), false, runStep, nil
-	}
-	if source == "ta" && payloadCtx != nil && *payloadCtx != "" {
-		if len(metaBytes) > 0 {
-			var meta struct {
-				Job struct {
-					WrappedResult bool `json:"wrappedResult"`
-				} `json:"_job"`
-			}
-			if json.Unmarshal(metaBytes, &meta) == nil {
-				wrapped = meta.Job.WrappedResult
-			}
-		}
-		return true, json.RawMessage(*payloadCtx), wrapped, runStep, nil
-	}
-	return false, nil, false, runStep, nil
+	found, ledgerCtx, wrapped = parseLedgerStepContext(source, rawCtx, payloadCtx, metaBytes, true)
+	return found, ledgerCtx, wrapped, runStep, nil
 }
 
 // `thread_activities`) by `(thread_id, step_name, idempotency_key)` in a single SQL query.
@@ -1430,24 +1433,8 @@ func (r *JobRepository) LoadStepContextFromLedger(ctx context.Context, threadID,
 	if err != nil {
 		return false, nil, false, err
 	}
-	if source == "ss" && len(rawCtx) > 0 {
-		return true, json.RawMessage(rawCtx), false, nil
-	}
-	if payloadCtx != nil && *payloadCtx != "" {
-		wrapped := false
-		if len(metaBytes) > 0 {
-			var meta struct {
-				Job struct {
-					WrappedResult bool `json:"wrappedResult"`
-				} `json:"_job"`
-			}
-			if json.Unmarshal(metaBytes, &meta) == nil {
-				wrapped = meta.Job.WrappedResult
-			}
-		}
-		return true, json.RawMessage(*payloadCtx), wrapped, nil
-	}
-	return false, nil, false, nil
+	found, ledgerCtx, wrapped := parseLedgerStepContext(source, rawCtx, payloadCtx, metaBytes, false)
+	return found, ledgerCtx, wrapped, nil
 }
 
 // CopyThreadTeams copies team memberships from parentThreadID onto childThreadID in 1 CTE.

@@ -89,42 +89,48 @@ func ApplyNextStepTransition(
 	emitted []NextStepExpectation,
 	setAt string,
 ) []NextStepExpectation {
-	out := make([]NextStepExpectation, 0, len(current)+len(emitted))
-	for _, exp := range current {
-		if landedStep != nil && landedStep.Status == "success" && matchAnyStepPattern(exp.Steps, landedStep.Name) {
-			continue
-		}
-		out = append(out, cloneNextStepExpectation(exp))
-	}
+	out := retainUnsatisfiedNextSteps(current, landedStep, len(emitted))
 	for _, next := range emitted {
-		if len(next.Steps) == 0 {
-			continue
-		}
-		cp := cloneNextStepExpectation(next)
-		if cp.Mode == "" {
-			cp.Mode = NextStepModeGuided
-		}
-		if cp.SetAt == "" && setAt != "" {
-			cp.SetAt = setAt
-		}
-		replaced := false
-		if cp.Rule != "" {
-			for i := range out {
-				if out[i].Rulebook == cp.Rulebook && out[i].Rule == cp.Rule {
-					out[i] = cp
-					replaced = true
-					break
-				}
-			}
-		}
-		if !replaced {
-			out = append(out, cp)
-		}
+		out = upsertNextStepExpectation(out, next, setAt)
 	}
 	if len(out) > MaxActiveNextSteps {
 		out = out[len(out)-MaxActiveNextSteps:]
 	}
 	return out
+}
+
+func retainUnsatisfiedNextSteps(current []NextStepExpectation, landedStep *Step, extraCap int) []NextStepExpectation {
+	out := make([]NextStepExpectation, 0, len(current)+extraCap)
+	landedOK := landedStep != nil && landedStep.Status == "success"
+	for _, exp := range current {
+		if landedOK && matchAnyStepPattern(exp.Steps, landedStep.Name) {
+			continue
+		}
+		out = append(out, cloneNextStepExpectation(exp))
+	}
+	return out
+}
+
+func upsertNextStepExpectation(out []NextStepExpectation, next NextStepExpectation, setAt string) []NextStepExpectation {
+	if len(next.Steps) == 0 {
+		return out
+	}
+	cp := cloneNextStepExpectation(next)
+	if cp.Mode == "" {
+		cp.Mode = NextStepModeGuided
+	}
+	if cp.SetAt == "" && setAt != "" {
+		cp.SetAt = setAt
+	}
+	if cp.Rule != "" {
+		for i := range out {
+			if out[i].Rulebook == cp.Rulebook && out[i].Rule == cp.Rule {
+				out[i] = cp
+				return out
+			}
+		}
+	}
+	return append(out, cp)
 }
 
 // NextStepsEqual reports whether two expectation slices have identical contents.
@@ -133,18 +139,27 @@ func NextStepsEqual(a, b []NextStepExpectation) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Mode != b[i].Mode ||
-			a[i].Reason != b[i].Reason ||
-			a[i].Rule != b[i].Rule ||
-			a[i].Rulebook != b[i].Rulebook ||
-			a[i].SetAt != b[i].SetAt ||
-			len(a[i].Steps) != len(b[i].Steps) {
+		if !nextStepExpectationEqual(a[i], b[i]) {
 			return false
 		}
-		for j := range a[i].Steps {
-			if a[i].Steps[j] != b[i].Steps[j] {
-				return false
-			}
+	}
+	return true
+}
+
+func nextStepExpectationEqual(a, b NextStepExpectation) bool {
+	if a.Mode != b.Mode || a.Reason != b.Reason || a.Rule != b.Rule || a.Rulebook != b.Rulebook || a.SetAt != b.SetAt {
+		return false
+	}
+	return stringSlicesEqual(a.Steps, b.Steps)
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
 		}
 	}
 	return true

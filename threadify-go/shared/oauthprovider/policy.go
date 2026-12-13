@@ -167,30 +167,34 @@ func (p *Policy) ActorWithRoles(userID, credentialHash string, preloadedRoles []
 	return oauthserver.Actor[string]{
 		SubjectID: userID, CredentialID: credentialHash, IsBrowserSession: true,
 		CanGrant: func(ctx context.Context, scope string) (bool, error) {
-			if err := p.ValidateScope(scope); err != nil {
-				return false, err
-			}
-			if len(preloadedRoles) > 0 {
-				return p.loader.CheckPermission(preloadedPerms, scope), nil
-			}
-			var (
-				roles []string
-				err   error
-			)
-			if cache, ok := ctx.Value(requestRoleCacheKey{}).(*requestRoleCache); ok && cache != nil {
-				if !cache.loaded {
-					cache.roles, cache.err = p.roles(ctx, userID)
-					cache.loaded = true
-				}
-				roles, err = cache.roles, cache.err
-			} else {
-				roles, err = p.roles(ctx, userID)
-			}
-			if err != nil || len(roles) == 0 {
-				return false, errors.New("active Threadify membership required")
-			}
-			permissions := p.loader.GetPermissionsForRoles(roles, "app_level")
-			return p.loader.CheckPermission(permissions, scope), nil
+			return p.canGrantScope(ctx, userID, preloadedRoles, preloadedPerms, scope)
 		},
 	}
+}
+
+func (p *Policy) canGrantScope(ctx context.Context, userID string, preloadedRoles, preloadedPerms []string, scope string) (bool, error) {
+	if err := p.ValidateScope(scope); err != nil {
+		return false, err
+	}
+	if len(preloadedRoles) > 0 {
+		return p.loader.CheckPermission(preloadedPerms, scope), nil
+	}
+	roles, err := p.loadRolesCached(ctx, userID)
+	if err != nil || len(roles) == 0 {
+		return false, errors.New("active Threadify membership required")
+	}
+	permissions := p.loader.GetPermissionsForRoles(roles, "app_level")
+	return p.loader.CheckPermission(permissions, scope), nil
+}
+
+func (p *Policy) loadRolesCached(ctx context.Context, userID string) ([]string, error) {
+	cache, ok := ctx.Value(requestRoleCacheKey{}).(*requestRoleCache)
+	if !ok || cache == nil {
+		return p.roles(ctx, userID)
+	}
+	if !cache.loaded {
+		cache.roles, cache.err = p.roles(ctx, userID)
+		cache.loaded = true
+	}
+	return cache.roles, cache.err
 }

@@ -22,11 +22,21 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('threadify:registry:schema',0))`); err != nil {
+	if err := r.ensureRegistrySchemaAndBinding(ctx, tx); err != nil {
+		return err
+	}
+	if err := r.reconcileCompanyAndTeams(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *Runtime) ensureRegistrySchemaAndBinding(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('threadify:registry:schema',0))`); err != nil {
 		return err
 	}
 	// No license key, plan, entitlement revision or quota values are persisted.
-	_, err = tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS threadify_registry_binding (
+	_, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS threadify_registry_binding (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), account_id text NOT NULL, company_id text NOT NULL);
  CREATE TABLE IF NOT EXISTS threadify_registry_projection (singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), epoch text NOT NULL, revision bigint NOT NULL);
  CREATE TABLE IF NOT EXISTS threadify_registry_delegations(nonce text PRIMARY KEY, expires_at timestamptz NOT NULL);
@@ -48,27 +58,32 @@ func (r *Runtime) initializeStore(ctx context.Context) error {
 	if account != r.accountID || company != r.cfg.CompanyID {
 		return errors.New("database is already bound to another Registry account or company")
 	}
+	return nil
+}
+
+func (r *Runtime) reconcileCompanyAndTeams(ctx context.Context, tx pgx.Tx) error {
 	name, placeholder := companyNames(r.snapshot)
-	if _, err = tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, name); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO companies(id,name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING`, r.cfg.CompanyID, name); err != nil {
 		return fmt.Errorf("reconcile Registry company: %w", err)
 	}
-	if err = renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
+	if err := renamePlaceholderCompany(ctx, tx, r.cfg.CompanyID, name, placeholder); err != nil {
 		return fmt.Errorf("reconcile Registry company name: %w", err)
 	}
 	var hasTeams bool
-	if err = tx.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('teams') IS NOT NULL`).Scan(&hasTeams); err != nil {
 		return fmt.Errorf("check teams table: %w", err)
 	}
-	if hasTeams {
-		r.hasTeamsTable.Store(true)
-		if _, err = teams.EnsureDefault(ctx, tx, r.cfg.CompanyID); err != nil {
-			return fmt.Errorf("reconcile Registry default team: %w", err)
-		}
-		if err = teams.SyncDefaultName(ctx, tx, r.cfg.CompanyID, name, "Default", placeholder); err != nil {
-			return fmt.Errorf("reconcile Registry default team name: %w", err)
-		}
+	if !hasTeams {
+		return nil
 	}
-	return tx.Commit(ctx)
+	r.hasTeamsTable.Store(true)
+	if _, err := teams.EnsureDefault(ctx, tx, r.cfg.CompanyID); err != nil {
+		return fmt.Errorf("reconcile Registry default team: %w", err)
+	}
+	if err := teams.SyncDefaultName(ctx, tx, r.cfg.CompanyID, name, "Default", placeholder); err != nil {
+		return fmt.Errorf("reconcile Registry default team name: %w", err)
+	}
+	return nil
 }
 
 // companyNames returns the company name for an account, from the name given at
@@ -186,40 +201,15 @@ func (r *Runtime) flushUsageBatch(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT report_id,metric,bucket_start,bucket_seconds,count FROM threadify_registry_outbox WHERE account_id=$1 AND installation_id=$2 ORDER BY bucket_start,report_id LIMIT 500 FOR UPDATE SKIP LOCKED`, r.accountID, r.cfg.InstallationID)
+	reports, ids, err := r.loadPendingUsageReports(ctx, tx)
 	if err != nil {
-		return err
-	}
-	reports := []Report{}
-	ids := []string{}
-	for rows.Next() {
-		var report Report
-		if err = rows.Scan(&report.ReportID, &report.Metric, &report.BucketStart, &report.BucketSeconds, &report.Count); err != nil {
-			rows.Close()
-			return err
-		}
-		reports = append(reports, report)
-		ids = append(ids, report.ReportID)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
 		return err
 	}
 	if len(reports) == 0 {
 		return errOutboxEmpty
 	}
-	body := map[string]any{"reported_at": time.Now().UTC(), "installation_id": r.cfg.InstallationID, "version": "threadify", "build_hash": "", "reports": reports}
-	var response struct {
-		Status   string `json:"status"`
-		Accepted *int64 `json:"accepted"`
-	}
-	if err = r.request(ctx, "POST", "/api/threadify/usage-reports", body, &response); err != nil {
+	if err := r.deliverUsageReports(ctx, reports); err != nil {
 		return err
-	}
-	// Zero is a valid duplicate retry, but a missing or impossible count is not
-	// an acknowledgement and must never cause durable reports to be deleted.
-	if response.Status != "ok" || response.Accepted == nil || *response.Accepted < 0 || *response.Accepted > int64(len(reports)) {
-		return errors.New("Registry did not acknowledge usage")
 	}
 	if _, err = tx.Exec(ctx, `
 		WITH del_outbox AS (
@@ -230,6 +220,42 @@ func (r *Runtime) flushUsageBatch(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (r *Runtime) loadPendingUsageReports(ctx context.Context, tx pgx.Tx) ([]Report, []string, error) {
+	rows, err := tx.Query(ctx, `SELECT report_id,metric,bucket_start,bucket_seconds,count FROM threadify_registry_outbox WHERE account_id=$1 AND installation_id=$2 ORDER BY bucket_start,report_id LIMIT 500 FOR UPDATE SKIP LOCKED`, r.accountID, r.cfg.InstallationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	reports := []Report{}
+	ids := []string{}
+	for rows.Next() {
+		var report Report
+		if err = rows.Scan(&report.ReportID, &report.Metric, &report.BucketStart, &report.BucketSeconds, &report.Count); err != nil {
+			return nil, nil, err
+		}
+		reports = append(reports, report)
+		ids = append(ids, report.ReportID)
+	}
+	return reports, ids, rows.Err()
+}
+
+func (r *Runtime) deliverUsageReports(ctx context.Context, reports []Report) error {
+	body := map[string]any{"reported_at": time.Now().UTC(), "installation_id": r.cfg.InstallationID, "version": "threadify", "build_hash": "", "reports": reports}
+	var response struct {
+		Status   string `json:"status"`
+		Accepted *int64 `json:"accepted"`
+	}
+	if err := r.request(ctx, "POST", "/api/threadify/usage-reports", body, &response); err != nil {
+		return err
+	}
+	// Zero is a valid duplicate retry, but a missing or impossible count is not
+	// an acknowledgement and must never cause durable reports to be deleted.
+	if response.Status != "ok" || response.Accepted == nil || *response.Accepted < 0 || *response.Accepted > int64(len(reports)) {
+		return errors.New("Registry did not acknowledge usage")
+	}
+	return nil
 }
 
 // GuardProfileCreation must execute in the same transaction as profile insertion.
@@ -253,7 +279,18 @@ func GuardProfileCreation(ctx context.Context, tx pgx.Tx, companyID string, newC
 		_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "threadify:profiles:"+companyID)
 		return err
 	}
+	count, err := lockAndCountCompanyProfiles(ctx, tx, companyID)
+	if err != nil {
+		return err
+	}
+	limit := s.Entitlements.EntityProfileLimit
+	if newCount > limit || count > limit-newCount {
+		return ErrLimit
+	}
+	return nil
+}
 
+func lockAndCountCompanyProfiles(ctx context.Context, tx pgx.Tx, companyID string) (int64, error) {
 	// Pipeline the advisory lock and COUNT(*) in 1 network round-trip while keeping them as
 	// 2 protocol Execute messages so COUNT(*) takes its snapshot AFTER the advisory lock is acquired.
 	batch := &pgx.Batch{}
@@ -265,17 +302,13 @@ func GuardProfileCreation(ctx context.Context, tx pgx.Tx, companyID string, newC
 	cntErr := br.QueryRow().Scan(&count)
 	closeErr := br.Close()
 	if lockErr != nil {
-		return lockErr
+		return 0, lockErr
 	}
 	if cntErr != nil {
-		return cntErr
+		return 0, cntErr
 	}
 	if closeErr != nil {
-		return closeErr
+		return 0, closeErr
 	}
-	limit := s.Entitlements.EntityProfileLimit
-	if newCount > limit || count > limit-newCount {
-		return ErrLimit
-	}
-	return nil
+	return count, nil
 }

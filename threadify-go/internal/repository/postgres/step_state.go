@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 )
@@ -64,48 +65,10 @@ func (r *StepStateRepository) GetStepsBatch(ctx context.Context, threadIDs []str
 
 	stepsMap := make(map[string][]*domain.StepStateInfo)
 	for rows.Next() {
-		step := &domain.StepStateInfo{}
-		var previousStep, actor, actorService, latestContext, startedAt, finishedAt sql.NullString
-
-		err := rows.Scan(
-			&step.LatestStepID,
-			&step.ThreadID,
-			&step.StepName,
-			&step.IdempotencyKey,
-			&step.Status,
-			&step.RetryCount,
-			&step.FirstSeenAt,
-			&step.LastUpdatedAt,
-			&startedAt,
-			&finishedAt,
-			&previousStep,
-			&actor,
-			&actorService,
-			&latestContext,
-		)
+		step, err := scanStepStateRow(rows)
 		if err != nil {
-			return nil, fmt.Errorf("failed to scan step: %w", err)
+			return nil, err
 		}
-
-		if previousStep.Valid {
-			step.PreviousStep = previousStep.String
-		}
-		if actor.Valid {
-			step.Actor = actor.String
-		}
-		if actorService.Valid {
-			step.ActorService = actorService.String
-		}
-		if latestContext.Valid {
-			step.LatestContext = latestContext.String
-		}
-		if startedAt.Valid {
-			step.StartedAt = &startedAt.String
-		}
-		if finishedAt.Valid {
-			step.FinishedAt = &finishedAt.String
-		}
-
 		stepsMap[step.ThreadID] = append(stepsMap[step.ThreadID], step)
 	}
 
@@ -114,6 +77,43 @@ func (r *StepStateRepository) GetStepsBatch(ctx context.Context, threadIDs []str
 	}
 
 	return stepsMap, nil
+}
+
+func scanStepStateRow(rows pgx.Rows) (*domain.StepStateInfo, error) {
+	step := &domain.StepStateInfo{}
+	var previousStep, actor, actorService, latestContext, startedAt, finishedAt sql.NullString
+
+	err := rows.Scan(
+		&step.LatestStepID,
+		&step.ThreadID,
+		&step.StepName,
+		&step.IdempotencyKey,
+		&step.Status,
+		&step.RetryCount,
+		&step.FirstSeenAt,
+		&step.LastUpdatedAt,
+		&startedAt,
+		&finishedAt,
+		&previousStep,
+		&actor,
+		&actorService,
+		&latestContext,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan step: %w", err)
+	}
+
+	step.PreviousStep = previousStep.String
+	step.Actor = actor.String
+	step.ActorService = actorService.String
+	step.LatestContext = latestContext.String
+	if startedAt.Valid {
+		step.StartedAt = &startedAt.String
+	}
+	if finishedAt.Valid {
+		step.FinishedAt = &finishedAt.String
+	}
+	return step, nil
 }
 
 // GetStepsWithPermissionCheck retrieves steps with SQL-level permission filtering
@@ -127,7 +127,35 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 	status *string,
 	actorFilter *string,
 ) ([]*domain.StepStateInfo, error) {
+	query, args := buildStepsWithPermissionQuery(ctx, threadID, companyID, stepName, idempotencyKey, status, actorFilter)
 
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query steps with permission check: %w", err)
+	}
+	defer rows.Close()
+
+	var steps []*domain.StepStateInfo
+	for rows.Next() {
+		step, err := scanStepStateRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows error: %w", err)
+	}
+
+	return steps, nil
+}
+
+func buildStepsWithPermissionQuery(
+	ctx context.Context,
+	threadID, companyID string,
+	stepName, idempotencyKey, status, actorFilter *string,
+) (string, []interface{}) {
 	// Build query with company-level permission filtering
 	// Users can view steps if they have access to the thread (company-wide or cross-company sharing)
 	query := `
@@ -161,91 +189,25 @@ func (r *StepStateRepository) GetStepsWithPermissionCheck(
 		argIdx += len(scopeArgs)
 	}
 
-	// Add optional filters
-	if stepName != nil && *stepName != "" {
-		query += fmt.Sprintf(" AND s.step_name = $%d", argIdx)
-		args = append(args, *stepName)
-		argIdx++
+	filters := []struct {
+		column string
+		val    *string
+	}{
+		{"s.step_name", stepName},
+		{"s.idempotency_key", idempotencyKey},
+		{"s.status", status},
+		{"s.actor", actorFilter},
 	}
-
-	if idempotencyKey != nil && *idempotencyKey != "" {
-		query += fmt.Sprintf(" AND s.idempotency_key = $%d", argIdx)
-		args = append(args, *idempotencyKey)
-		argIdx++
-	}
-
-	if status != nil && *status != "" {
-		query += fmt.Sprintf(" AND s.status = $%d", argIdx)
-		args = append(args, *status)
-		argIdx++
-	}
-
-	if actorFilter != nil && *actorFilter != "" {
-		query += fmt.Sprintf(" AND s.actor = $%d", argIdx)
-		args = append(args, *actorFilter)
-		argIdx++
+	for _, f := range filters {
+		if f.val != nil && *f.val != "" {
+			query += fmt.Sprintf(" AND %s = $%d", f.column, argIdx)
+			args = append(args, *f.val)
+			argIdx++
+		}
 	}
 
 	query += " ORDER BY s.first_seen_at ASC"
-
-	rows, err := r.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query steps with permission check: %w", err)
-	}
-	defer rows.Close()
-
-	var steps []*domain.StepStateInfo
-	for rows.Next() {
-		step := &domain.StepStateInfo{}
-		var previousStep, actor, actorService, latestContext, startedAt, finishedAt sql.NullString
-
-		err := rows.Scan(
-			&step.LatestStepID,
-			&step.ThreadID,
-			&step.StepName,
-			&step.IdempotencyKey,
-			&step.Status,
-			&step.RetryCount,
-			&step.FirstSeenAt,
-			&step.LastUpdatedAt,
-			&startedAt,
-			&finishedAt,
-			&previousStep,
-			&actor,
-			&actorService,
-			&latestContext,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan step: %w", err)
-		}
-
-		if previousStep.Valid {
-			step.PreviousStep = previousStep.String
-		}
-		if actor.Valid {
-			step.Actor = actor.String
-		}
-		if actorService.Valid {
-			step.ActorService = actorService.String
-		}
-		if latestContext.Valid {
-			step.LatestContext = latestContext.String
-		}
-		if startedAt.Valid {
-			step.StartedAt = &startedAt.String
-		}
-		if finishedAt.Valid {
-			step.FinishedAt = &finishedAt.String
-		}
-
-		steps = append(steps, step)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("rows error: %w", err)
-	}
-
-	return steps, nil
+	return query, args
 }
 
 // GetStepHistoryWithPermissionCheck retrieves step history with SQL-level permission filtering
@@ -262,7 +224,36 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 	activityType *string,
 	actorFilter *string,
 ) ([]domain.StepHistory, error) {
-	// Validate pagination parameters
+	query, params := buildStepHistoryQuery(ctx, threadID, companyID, stepIdentifier, limit, offset, startAt, endAt, activityType, actorFilter)
+
+	rows, err := r.pool.Query(ctx, query, params...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query step history with permission check: %w", err)
+	}
+	defer rows.Close()
+
+	var history []domain.StepHistory
+	for rows.Next() {
+		item, err := scanStepHistoryRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		history = append(history, item)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows error: %w", err)
+	}
+
+	return history, nil
+}
+
+func buildStepHistoryQuery(
+	ctx context.Context,
+	threadID, companyID, stepIdentifier string,
+	limit, offset int,
+	startAt, endAt, activityType, actorFilter *string,
+) (string, []interface{}) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -270,7 +261,6 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 		offset = 0
 	}
 
-	// Build WHERE conditions with company-level permission check
 	whereConditions := []string{
 		"ta_activity.thread_id = $1",
 	}
@@ -281,14 +271,12 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 	if strings.Contains(stepIdentifier, ":") {
 		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.step_id = $%d", paramIndex))
 		params = append(params, stepIdentifier)
-		paramIndex++
 	} else {
 		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.step_id LIKE $%d", paramIndex))
 		params = append(params, stepIdentifier+":%")
-		paramIndex++
 	}
+	paramIndex++
 
-	// Add activity type filter
 	if activityType != nil {
 		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.activity_type = $%d", paramIndex))
 		params = append(params, *activityType)
@@ -297,26 +285,22 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 		whereConditions = append(whereConditions, "ta_activity.activity_type = 'step_recorded'")
 	}
 
-	// Add actor filter if provided
-	if actorFilter != nil {
-		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.actor = $%d", paramIndex))
-		params = append(params, *actorFilter)
-		paramIndex++
+	optionalFilters := []struct {
+		clause string
+		val    *string
+	}{
+		{"ta_activity.actor = $%d", actorFilter},
+		{"ta_activity.recorded_at >= $%d", startAt},
+		{"ta_activity.recorded_at <= $%d", endAt},
+	}
+	for _, f := range optionalFilters {
+		if f.val != nil {
+			whereConditions = append(whereConditions, fmt.Sprintf(f.clause, paramIndex))
+			params = append(params, *f.val)
+			paramIndex++
+		}
 	}
 
-	// Add date range filters
-	if startAt != nil {
-		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.recorded_at >= $%d", paramIndex))
-		params = append(params, *startAt)
-		paramIndex++
-	}
-	if endAt != nil {
-		whereConditions = append(whereConditions, fmt.Sprintf("ta_activity.recorded_at <= $%d", paramIndex))
-		params = append(params, *endAt)
-		paramIndex++
-	}
-
-	// Add company permission check
 	whereConditions = append(whereConditions, fmt.Sprintf("t.company_id = $%d", paramIndex))
 	params = append(params, companyID)
 	paramIndex++
@@ -349,121 +333,75 @@ func (r *StepStateRepository) GetStepHistoryWithPermissionCheck(
 	`, strings.Join(whereConditions, " AND "), paramIndex, paramIndex+1)
 
 	params = append(params, limit, offset)
+	return query, params
+}
 
-	rows, err := r.pool.Query(ctx, query, params...)
+func scanStepHistoryRow(rows pgx.Rows) (domain.StepHistory, error) {
+	var (
+		payload         sql.NullString
+		status          sql.NullString
+		recordedAt      time.Time
+		actorVal        sql.NullString
+		actorServiceVal sql.NullString
+		startedAtVal    sql.NullTime
+		finishedAtVal   sql.NullTime
+		metadataVal     sql.NullString
+		companyIdVal    sql.NullString
+		companyNameVal  sql.NullString
+		attemptNumber   int
+	)
+
+	err := rows.Scan(&payload, &status, &recordedAt, &actorVal, &actorServiceVal, &startedAtVal, &finishedAtVal, &metadataVal, &companyIdVal, &companyNameVal, &attemptNumber)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query step history with permission check: %w", err)
-	}
-	defer rows.Close()
-
-	var history []domain.StepHistory
-
-	for rows.Next() {
-		var payload sql.NullString
-		var status sql.NullString
-		var recordedAt time.Time
-		var actorVal sql.NullString
-		var actorServiceVal sql.NullString
-		var startedAtVal sql.NullTime
-		var finishedAtVal sql.NullTime
-		var metadataVal sql.NullString
-		var companyIdVal sql.NullString
-		var companyNameVal sql.NullString
-		var attemptNumber int
-
-		err := rows.Scan(&payload, &status, &recordedAt, &actorVal, &actorServiceVal, &startedAtVal, &finishedAtVal, &metadataVal, &companyIdVal, &companyNameVal, &attemptNumber)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan step history: %w", err)
-		}
-
-		// Parse payload JSON to extract context, duration, and status
-		var contextStr string
-		var duration int
-		var statusFromPayload string
-
-		if payload.Valid {
-			var payloadData map[string]interface{}
-			if err := json.Unmarshal([]byte(payload.String), &payloadData); err == nil {
-				if ctx, exists := payloadData["context"]; exists {
-					if ctxBytes, err := json.Marshal(ctx); err == nil {
-						contextStr = string(ctxBytes)
-					}
-				}
-				if dur, exists := payloadData["duration"]; exists {
-					if durFloat, ok := dur.(float64); ok {
-						duration = int(durFloat)
-					}
-				}
-				if statusVal, exists := payloadData["status"]; exists {
-					if statusStr, ok := statusVal.(string); ok {
-						statusFromPayload = statusStr
-					}
-				}
-			}
-		}
-
-		statusValue := statusFromPayload
-		if statusValue == "" && status.Valid {
-			statusValue = status.String
-		}
-
-		// Extract actor and actor_service
-		actorStr := ""
-		if actorVal.Valid {
-			actorStr = actorVal.String
-		}
-		actorServiceStr := ""
-		if actorServiceVal.Valid {
-			actorServiceStr = actorServiceVal.String
-		}
-
-		// Extract company info
-		companyIdStr := ""
-		if companyIdVal.Valid {
-			companyIdStr = companyIdVal.String
-		}
-		companyNameStr := ""
-		if companyNameVal.Valid {
-			companyNameStr = companyNameVal.String
-		}
-
-		// Format timestamps
-		startedAtStr := ""
-		if startedAtVal.Valid {
-			startedAtStr = startedAtVal.Time.Format(time.RFC3339Nano)
-		}
-		finishedAtStr := ""
-		if finishedAtVal.Valid {
-			finishedAtStr = finishedAtVal.Time.Format(time.RFC3339Nano)
-		}
-
-		// Extract metadata
-		metadataStr := ""
-		if metadataVal.Valid {
-			metadataStr = metadataVal.String
-		}
-
-		stepHistory := domain.StepHistory{
-			Attempt:      attemptNumber,
-			Timestamp:    recordedAt.Format(time.RFC3339Nano),
-			Status:       statusValue,
-			Context:      contextStr,
-			Duration:     duration,
-			StartedAt:    startedAtStr,
-			FinishedAt:   finishedAtStr,
-			Metadata:     metadataStr,
-			Actor:        actorStr,
-			ActorService: actorServiceStr,
-			CompanyId:    companyIdStr,
-			CompanyName:  companyNameStr,
-		}
-
-		history = append(history, stepHistory)
+		return domain.StepHistory{}, fmt.Errorf("failed to scan step history: %w", err)
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("rows error: %w", err)
+	contextStr, duration, statusValue := parseStepHistoryPayload(payload)
+	if statusValue == "" && status.Valid {
+		statusValue = status.String
 	}
 
-	return history, nil
+	return domain.StepHistory{
+		Attempt:      attemptNumber,
+		Timestamp:    recordedAt.Format(time.RFC3339Nano),
+		Status:       statusValue,
+		Context:      contextStr,
+		Duration:     duration,
+		StartedAt:    formatNullTimeRFC3339Nano(startedAtVal),
+		FinishedAt:   formatNullTimeRFC3339Nano(finishedAtVal),
+		Metadata:     metadataVal.String,
+		Actor:        actorVal.String,
+		ActorService: actorServiceVal.String,
+		CompanyId:    companyIdVal.String,
+		CompanyName:  companyNameVal.String,
+	}, nil
+}
+
+func parseStepHistoryPayload(payload sql.NullString) (contextStr string, duration int, status string) {
+	if !payload.Valid {
+		return "", 0, ""
+	}
+	var payloadData map[string]interface{}
+	if err := json.Unmarshal([]byte(payload.String), &payloadData); err != nil {
+		return "", 0, ""
+	}
+	if ctxVal, exists := payloadData["context"]; exists {
+		if ctxBytes, err := json.Marshal(ctxVal); err == nil {
+			contextStr = string(ctxBytes)
+		}
+	}
+	if durFloat, ok := payloadData["duration"].(float64); ok {
+		duration = int(durFloat)
+	}
+	if statusStr, ok := payloadData["status"].(string); ok {
+		status = statusStr
+	}
+	return contextStr, duration, status
+}
+
+func formatNullTimeRFC3339Nano(t sql.NullTime) string {
+	if !t.Valid {
+		return ""
+	}
+	return t.Time.Format(time.RFC3339Nano)
 }

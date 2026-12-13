@@ -223,86 +223,144 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 	defer tx.Rollback(ctx)
 
 	now := time.Now().UTC()
-	var handlerID, existingTeamID string
-	var latestVer int
-	var liveVer *int
+	handlerID, latestVer, liveVer, err := lockOrCreateWebhookHandlerTx(ctx, tx, p, now)
+	if err != nil {
+		return nil, nil, false, err
+	}
 
+	// Idempotent sync: if the latest version already has the exact same content_hash, avoid creating a duplicate version.
+	synced, err := tryIdempotentWebhookSyncTx(ctx, tx, handlerID, latestVer, p, now)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if synced {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, nil, false, err
+		}
+		h, v, gErr := r.GetVersion(ctx, p.CompanyID, p.Name, latestVer, false)
+		return h, v, false, gErr
+	}
+
+	nextVer := latestVer + 1
+	if err := saveNewWebhookVersionTx(ctx, tx, handlerID, nextVer, liveVer, p, now); err != nil {
+		return nil, nil, false, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, false, err
+	}
+	h, v, err := r.GetVersion(ctx, p.CompanyID, p.Name, nextVer, false)
+	return h, v, true, err
+}
+
+func lockOrCreateWebhookHandlerTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	p domain.SaveWebhookVersionParams,
+	now time.Time,
+) (handlerID string, latestVer int, liveVer *int, err error) {
+	var existingTeamID string
 	err = tx.QueryRow(ctx, `
 		SELECT id::text, team_id, latest_version, live_version
 		  FROM webhook_handlers
 		 WHERE company_id = $1 AND name = $2
 		   FOR UPDATE`, p.CompanyID, p.Name).Scan(&handlerID, &existingTeamID, &latestVer, &liveVer)
 	if errors.Is(err, pgx.ErrNoRows) {
-		handlerID = uuid.NewString()
-		if id, parseErr := uuid.Parse(p.CreationID); parseErr == nil {
-			handlerID = id.String()
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO webhook_handlers (
-				id, company_id, team_id, name, description, enabled,
-				latest_version, live_version, created_by, updated_by, created_at, updated_at
-			) VALUES ($1::uuid, $2, $3, $4, $5, true, 0, NULL, $6, $6, $7, $7)`,
-			handlerID, p.CompanyID, p.TeamID, p.Name, p.Description, p.ActorID, now)
-		if err != nil {
-			var pgErr *pgconn.PgError
-			if p.CreateOnly && errors.As(err, &pgErr) && pgErr.Code == "23505" {
-				return nil, nil, false, domain.ErrWebhookHandlerAlreadyExists
-			}
-			return nil, nil, false, err
-		}
-		existingTeamID = p.TeamID
-	} else if err != nil {
-		return nil, nil, false, err
-	} else if p.CreateOnly {
-		return nil, nil, false, domain.ErrWebhookHandlerAlreadyExists
-	} else if p.TeamID != "" && existingTeamID != "" && existingTeamID != p.TeamID {
-		return nil, nil, false, fmt.Errorf("webhook handler %q belongs to another team", p.Name)
+		handlerID, err = insertWebhookHandlerTx(ctx, tx, p, now)
+		return handlerID, 0, nil, err
 	}
+	if err != nil {
+		return "", 0, nil, err
+	}
+	if p.CreateOnly {
+		return "", 0, nil, domain.ErrWebhookHandlerAlreadyExists
+	}
+	if p.TeamID != "" && existingTeamID != "" && existingTeamID != p.TeamID {
+		return "", 0, nil, fmt.Errorf("webhook handler %q belongs to another team", p.Name)
+	}
+	return handlerID, latestVer, liveVer, nil
+}
 
-	// Idempotent sync: if the latest version already has the exact same content_hash, avoid creating a duplicate version.
-	if latestVer > 0 && p.ContentHash != "" {
-		var latestHash, latestStatus string
-		if hErr := tx.QueryRow(ctx, `
-			SELECT content_hash, status
-			  FROM webhook_handler_versions
-			 WHERE handler_id = $1::uuid AND version = $2`, handlerID, latestVer).Scan(&latestHash, &latestStatus); hErr == nil && latestHash == p.ContentHash {
-			if p.Publish && latestStatus != domain.WebhookVersionStatusLive {
-				if _, err := promoteWebhookVersionTx(ctx, tx, handlerID, latestVer, p.ActorID, now); err != nil {
-					return nil, nil, false, err
-				}
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return nil, nil, false, err
-			}
-			h, v, gErr := r.GetVersion(ctx, p.CompanyID, p.Name, latestVer, false)
-			return h, v, false, gErr
+func insertWebhookHandlerTx(ctx context.Context, tx pgx.Tx, p domain.SaveWebhookVersionParams, now time.Time) (string, error) {
+	handlerID := uuid.NewString()
+	if id, parseErr := uuid.Parse(p.CreationID); parseErr == nil {
+		handlerID = id.String()
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO webhook_handlers (
+			id, company_id, team_id, name, description, enabled,
+			latest_version, live_version, created_by, updated_by, created_at, updated_at
+		) VALUES ($1::uuid, $2, $3, $4, $5, true, 0, NULL, $6, $6, $7, $7)`,
+		handlerID, p.CompanyID, p.TeamID, p.Name, p.Description, p.ActorID, now)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if p.CreateOnly && errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return "", domain.ErrWebhookHandlerAlreadyExists
+		}
+		return "", err
+	}
+	return handlerID, nil
+}
+
+func tryIdempotentWebhookSyncTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	handlerID string,
+	latestVer int,
+	p domain.SaveWebhookVersionParams,
+	now time.Time,
+) (bool, error) {
+	if latestVer <= 0 || p.ContentHash == "" {
+		return false, nil
+	}
+	var latestHash, latestStatus string
+	hErr := tx.QueryRow(ctx, `
+		SELECT content_hash, status
+		  FROM webhook_handler_versions
+		 WHERE handler_id = $1::uuid AND version = $2`, handlerID, latestVer).Scan(&latestHash, &latestStatus)
+	if hErr != nil || latestHash != p.ContentHash {
+		return false, nil
+	}
+	if p.Publish && latestStatus != domain.WebhookVersionStatusLive {
+		if _, err := promoteWebhookVersionTx(ctx, tx, handlerID, latestVer, p.ActorID, now); err != nil {
+			return false, err
 		}
 	}
+	return true, nil
+}
 
-	nextVer := latestVer + 1
+func saveNewWebhookVersionTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	handlerID string,
+	nextVer int,
+	liveVer *int,
+	p domain.SaveWebhookVersionParams,
+	now time.Time,
+) error {
 	verStatus := domain.WebhookVersionStatusDraft
 	var pubBy *string
 	var pubAt *time.Time
+	newLive := liveVer
 	if p.Publish {
 		verStatus = domain.WebhookVersionStatusLive
 		actor := p.ActorID
 		pubBy = &actor
 		pubAt = &now
-		_, err = tx.Exec(ctx, `
+		newLive = &nextVer
+		if _, err := tx.Exec(ctx, `
 			UPDATE webhook_handler_versions
 			   SET status = $2
 			 WHERE handler_id = $1::uuid AND status = $3`,
-			handlerID, domain.WebhookVersionStatusReplaced, domain.WebhookVersionStatusLive)
-		if err != nil {
-			return nil, nil, false, err
+			handlerID, domain.WebhookVersionStatusReplaced, domain.WebhookVersionStatusLive); err != nil {
+			return err
 		}
 	}
 
 	eventsJSON, _ := json.Marshal(nonNilStrings(p.Events))
 	stepsJSON, _ := json.Marshal(nonNilStrings(p.DeclaredSteps))
 	var gitCommit *string
-	if strings.TrimSpace(p.GitCommit) != "" {
-		gc := strings.TrimSpace(p.GitCommit)
+	if gc := strings.TrimSpace(p.GitCommit); gc != "" {
 		gitCommit = &gc
 	}
 	origin := strings.TrimSpace(p.Origin)
@@ -310,7 +368,7 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 		origin = "cli"
 	}
 
-	_, err = tx.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO webhook_handler_versions (
 			id, handler_id, version, status, events, declared_steps,
 			source_ts, compiled_js, content_hash, origin, git_commit,
@@ -322,16 +380,11 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 		)`,
 		uuid.NewString(), handlerID, nextVer, verStatus, eventsJSON, stepsJSON,
 		p.SourceTS, p.CompiledJS, p.ContentHash, origin, gitCommit,
-		p.ActorID, pubBy, pubAt, now)
-	if err != nil {
-		return nil, nil, false, err
+		p.ActorID, pubBy, pubAt, now); err != nil {
+		return err
 	}
 
-	newLive := liveVer
-	if p.Publish {
-		newLive = &nextVer
-	}
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		UPDATE webhook_handlers
 		   SET description = $2,
 		       latest_version = $3,
@@ -340,15 +393,7 @@ func (r *WebhookHandlerRepository) SaveVersion(ctx context.Context, p domain.Sav
 		       updated_at = $6
 		 WHERE id = $1::uuid`,
 		handlerID, p.Description, nextVer, newLive, p.ActorID, now)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, false, err
-	}
-	h, v, err := r.GetVersion(ctx, p.CompanyID, p.Name, nextVer, false)
-	return h, v, true, err
+	return err
 }
 
 func promoteWebhookVersionTx(ctx context.Context, tx pgx.Tx, handlerID string, version int, actorID string, now time.Time) (int, error) {
@@ -411,19 +456,8 @@ func (r *WebhookHandlerRepository) TransitionVersionStatus(ctx context.Context, 
 			return nil, nil, err
 		}
 	case domain.WebhookVersionStatusArchived:
-		if liveVer != nil && *liveVer == version {
-			return nil, nil, errors.New("cannot archive the currently live webhook version")
-		}
-		tag, uErr := tx.Exec(ctx, `
-			UPDATE webhook_handler_versions
-			   SET status = $3
-			 WHERE handler_id = $1::uuid AND version = $2`,
-			handlerID, version, domain.WebhookVersionStatusArchived)
-		if uErr != nil {
-			return nil, nil, uErr
-		}
-		if tag.RowsAffected() == 0 {
-			return nil, nil, domain.ErrWebhookVersionNotFound
+		if err := archiveWebhookVersionTx(ctx, tx, handlerID, version, liveVer); err != nil {
+			return nil, nil, err
 		}
 	default:
 		return nil, nil, fmt.Errorf("unsupported target status %q", status)
@@ -433,6 +467,24 @@ func (r *WebhookHandlerRepository) TransitionVersionStatus(ctx context.Context, 
 		return nil, nil, err
 	}
 	return r.GetVersion(ctx, companyID, name, version, false)
+}
+
+func archiveWebhookVersionTx(ctx context.Context, tx pgx.Tx, handlerID string, version int, liveVer *int) error {
+	if liveVer != nil && *liveVer == version {
+		return errors.New("cannot archive the currently live webhook version")
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE webhook_handler_versions
+		   SET status = $3
+		 WHERE handler_id = $1::uuid AND version = $2`,
+		handlerID, version, domain.WebhookVersionStatusArchived)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrWebhookVersionNotFound
+	}
+	return nil
 }
 
 func (r *WebhookHandlerRepository) SetEnabled(ctx context.Context, companyID, teamID, name string, enabled bool, actorID string) (*domain.WebhookHandler, error) {

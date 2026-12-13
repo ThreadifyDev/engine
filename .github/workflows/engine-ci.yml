@@ -163,6 +163,18 @@ jobs:
       - uses: ./.github/actions/setup-private-core
         with:
           deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
+      - name: Check shared module complexity
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: threadify-go/shared
+          skip-cache: true
+      - name: Check engine module complexity
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          working-directory: threadify-go
+          skip-cache: true
       - name: Test engine release versioning
         run: |
           python3 ../.github/scripts/test_engine_version.py

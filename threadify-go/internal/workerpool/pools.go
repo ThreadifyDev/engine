@@ -254,25 +254,21 @@ func (p *Pools) Shutdown(timeout time.Duration) error {
 
 	// Shutdown in order: low priority first
 	// This allows high-priority pools to finish processing
-	var firstErr error
+	ordered := []*Pool{
+		p.WriteBack,
+		p.Activity,
+		p.Archival,
+		p.Notification,
+		p.Validation,
+		p.Job,
+	}
 
-	if err := p.WriteBack.Shutdown(ctx); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	if err := p.Activity.Shutdown(ctx); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	if err := p.Archival.Shutdown(ctx); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	if err := p.Notification.Shutdown(ctx); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	if err := p.Validation.Shutdown(ctx); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	if p.Job != nil {
-		if err := p.Job.Shutdown(ctx); err != nil && firstErr == nil {
+	var firstErr error
+	for _, pool := range ordered {
+		if pool == nil {
+			continue
+		}
+		if err := pool.Shutdown(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

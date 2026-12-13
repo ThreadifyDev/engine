@@ -61,17 +61,24 @@ func NewBrowserService(ctx context.Context, pool *pgxpool.Pool, r BrowserRegistr
 	if origin != "" && !validBrowserURL(origin, true) {
 		return nil, errors.New("server.browser_origin must be an HTTPS origin (HTTP is allowed on loopback)")
 	}
-	s := &BrowserService{pool: pool, registry: r, key: r.BrowserKey(), origin: origin, now: time.Now}
+	if err := initBrowserSchema(ctx, pool); err != nil {
+		return nil, err
+	}
+	return &BrowserService{pool: pool, registry: r, key: r.BrowserKey(), origin: origin, now: time.Now}, nil
+}
+
+func initBrowserSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback(ctx)
 	// Serialize schema initialization when the Engine and Web API start together.
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('threadify:browser:schema',0))`); err != nil {
-		return nil, err
+		return err
 	}
-	_, err = tx.Exec(ctx, `ALTER TABLE users ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'active' CHECK(status IN ('invited','active','suspended','archived'));
+	statements := []string{
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS status varchar(16) NOT NULL DEFAULT 'active' CHECK(status IN ('invited','active','suspended','archived'));
  CREATE TABLE IF NOT EXISTS threadify_user_audit(id bigserial PRIMARY KEY,company_id text NOT NULL,actor_id text NOT NULL,user_id text NOT NULL,action text NOT NULL,created_at timestamptz NOT NULL);
  CREATE TABLE IF NOT EXISTS threadify_engine_settings(company_id text NOT NULL,installation_id text NOT NULL,public_url text NOT NULL,updated_by text NOT NULL,updated_at timestamptz NOT NULL,PRIMARY KEY(installation_id));
  CREATE TABLE IF NOT EXISTS threadify_ai_settings(
@@ -105,20 +112,14 @@ func NewBrowserService(ctx context.Context, pool *pgxpool.Pool, r BrowserRegistr
  CREATE TABLE IF NOT EXISTS threadify_managed_identities(
  company_id text NOT NULL, issuer text NOT NULL, subject text NOT NULL, user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  PRIMARY KEY(issuer,subject), UNIQUE(user_id));
- CREATE TABLE IF NOT EXISTS threadify_browser_rate_limits(bucket text PRIMARY KEY, window_start timestamptz NOT NULL, count int NOT NULL);`)
-	if err != nil {
-		return nil, err
-	}
-	_, err = tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS threadify_browser_capabilities(
+ CREATE TABLE IF NOT EXISTS threadify_browser_rate_limits(bucket text PRIMARY KEY, window_start timestamptz NOT NULL, count int NOT NULL);`,
+		`CREATE TABLE IF NOT EXISTS threadify_browser_capabilities(
  token_hash text PRIMARY KEY, company_id text NOT NULL, installation_id text NOT NULL,
  principal_id text NOT NULL, source_key_id text NOT NULL, origin text NOT NULL,
  actions text[] NOT NULL, thread_ids text[] NOT NULL, thread_keys text[] NOT NULL DEFAULT '{}', expires_at timestamptz NOT NULL);
  ALTER TABLE threadify_browser_capabilities ADD COLUMN IF NOT EXISTS thread_keys text[] NOT NULL DEFAULT '{}';
- CREATE INDEX IF NOT EXISTS threadify_browser_capabilities_expiry ON threadify_browser_capabilities(expires_at);`)
-	if err != nil {
-		return nil, err
-	}
-	_, err = tx.Exec(ctx, `DO $$ BEGIN
+ CREATE INDEX IF NOT EXISTS threadify_browser_capabilities_expiry ON threadify_browser_capabilities(expires_at);`,
+		`DO $$ BEGIN
 		IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='threadify_engine_settings_pkey' AND pg_get_constraintdef(oid) LIKE '%company_id%') THEN
 			ALTER TABLE threadify_engine_settings DROP CONSTRAINT threadify_engine_settings_pkey;
 			ALTER TABLE threadify_engine_settings ADD PRIMARY KEY (installation_id);
@@ -127,14 +128,14 @@ func NewBrowserService(ctx context.Context, pool *pgxpool.Pool, r BrowserRegistr
 			ALTER TABLE threadify_managed_identities DROP CONSTRAINT threadify_managed_identities_pkey;
 			ALTER TABLE threadify_managed_identities ADD PRIMARY KEY (issuer,subject);
 		END IF;
-	END $$;`)
-	if err != nil {
-		return nil, err
+	END $$;`,
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
+	for _, stmt := range statements {
+		if _, err = tx.Exec(ctx, stmt); err != nil {
+			return err
+		}
 	}
-	return s, nil
+	return tx.Commit(ctx)
 }
 func SetBrowserService(s *BrowserService) { currentBrowser.Store(s) }
 func BrowserSessionsEnabled() bool        { return currentBrowser.Load() != nil }
@@ -210,8 +211,22 @@ func validBrowserURL(raw string, originOnly bool) bool {
 	if originOnly && (u.Path != "" || u.RawQuery != "") {
 		return false
 	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())))
+	return isAllowedBrowserSchemeHost(u)
+}
+
+func isAllowedBrowserSchemeHost(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme != "http" {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 // RequestOrigin returns the configured or inferred origin for r.
 func (s *BrowserService) RequestOrigin(r *http.Request) string {

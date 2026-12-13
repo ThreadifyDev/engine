@@ -55,26 +55,13 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	if err := validation.ValidateUpdateProfileRequest(&req); err != nil {
-		var vErr *validation.RequestValidationError
-		if errors.As(err, &vErr) {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":    vErr.FirstMessage(),
-				"problems": vErr.Problems(),
-			})
-			return
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+		writeProfileValidationError(c, err)
 		return
 	}
 
-	if req.Industry != "" || req.CompanySize != "" || req.UseCase != "" || req.CompanyName != "" || req.ThreadRetentionDays != nil {
-		raw, _ := c.Get(sharedauth.CtxRoles)
-		roles, _ := raw.([]string)
-		loader := rbac.DefaultEmbeddedLoader()
-		if loader == nil || !loader.HasPermission(roles, "company.update") {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Insufficient permissions", "required": "company.update"})
-			return
-		}
+	if hasCompanyProfileFields(&req) && !hasCompanyUpdatePermission(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Insufficient permissions", "required": "company.update"})
+		return
 	}
 	user, err := h.userService.UpdateProfile(c.Request.Context(), userCtx.UserID, userCtx.CompanyID, &domain.UpdateProfileCmd{
 		FullName:            &req.FullName,
@@ -86,11 +73,7 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		ThreadRetentionDays: req.ThreadRetentionDays,
 	})
 	if err != nil {
-		if de := serror.GetDomainError(err); de != nil {
-			c.JSON(de.Code, gin.H{"error": de.Message})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
+		writeServiceError(c, err)
 		return
 	}
 
@@ -98,6 +81,37 @@ func (h *UserHandler) UpdateProfile(c *gin.Context) {
 		"message": "Profile updated successfully",
 		"user":    mapUserToDTO(user),
 	})
+}
+
+func writeProfileValidationError(c *gin.Context, err error) {
+	var vErr *validation.RequestValidationError
+	if errors.As(err, &vErr) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":    vErr.FirstMessage(),
+			"problems": vErr.Problems(),
+		})
+		return
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
+}
+
+func hasCompanyProfileFields(req *dto.UpdateProfileRequest) bool {
+	return req.Industry != "" || req.CompanySize != "" || req.UseCase != "" || req.CompanyName != "" || req.ThreadRetentionDays != nil
+}
+
+func hasCompanyUpdatePermission(c *gin.Context) bool {
+	raw, _ := c.Get(sharedauth.CtxRoles)
+	roles, _ := raw.([]string)
+	loader := rbac.DefaultEmbeddedLoader()
+	return loader != nil && loader.HasPermission(roles, "company.update")
+}
+
+func writeServiceError(c *gin.Context, err error) {
+	if de := serror.GetDomainError(err); de != nil {
+		c.JSON(de.Code, gin.H{"error": de.Message})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "An internal error occurred."})
 }
 
 func (h *UserHandler) MarkInstrumentationDone(c *gin.Context) {

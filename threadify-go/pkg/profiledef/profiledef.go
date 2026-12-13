@@ -187,7 +187,10 @@ func Compile(jsCode string, limits Limits) (*Manifest, error) {
 	if err != nil {
 		return nil, formatVMErr(err, limits)
 	}
+	return decodeProfileManifest(raw)
+}
 
+func decodeProfileManifest(raw any) (*Manifest, error) {
 	var manifest Manifest
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &manifest); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidProfile, err)

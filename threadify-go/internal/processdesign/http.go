@@ -319,112 +319,153 @@ func (h *Handler) apply(c *gin.Context) {
 	if !body(c, &req) {
 		return
 	}
-	p, err := h.read(c)
-	if err == nil {
-		err = p.CheckRevision(req.Revision)
-	}
-	if err != nil {
-		fail(c, err)
+	p, compiled, ok := h.validateProcessForApply(c, req.Revision)
+	if !ok {
 		return
 	}
-	if p.Run != nil && p.Run.Status == "running" {
-		fail(c, conflict("Finish or cancel generation before creating resources"))
-		return
-	}
-	v, compiled := Validate(p)
-	if !v.Valid {
-		c.JSON(422, gin.H{"message": "Fix resource validation errors before creating drafts", "validation": v})
-		return
-	}
-	if h.Writer == nil {
-		fail(c, &Error{503, "Resource creation is unavailable"})
+	byID, ok := h.indexArtifactsForApply(c, p.ID, compiled)
+	if !ok {
 		return
 	}
 	company, user, _ := identity(c)
 	ctx := sharedauth.ContextFromGin(c)
-	byID := map[string]CompiledArtifact{}
-	for _, a := range compiled {
-		a.CreationID = uuid.NewSHA1(uuid.MustParse(p.ID), []byte(a.Artifact.Kind+":"+a.Artifact.ID)).String()
-		byID[a.Artifact.ID] = a
-		if !h.permitted(c, a.Artifact.Kind) {
-			fail(c, &Error{403, "You do not have permission to create all of these resource types"})
-			return
-		}
-	}
 	// Check every target before the first save. The service's CreateOnly guard
 	// also rejects races; it never updates an existing resource of the same name.
-	p, err = h.Store.Mutate(c.Request.Context(), company, user, p.ID, func(current *Process) error {
-		if e := current.CheckRevision(req.Revision); e != nil {
-			return e
-		}
-		for _, a := range current.Artifacts {
-			if receiptFor(current, a.ID) != nil {
-				continue
-			}
-			exists, e := h.Writer.Exists(ctx, company, a)
-			if e != nil {
-				return e
-			}
-			if !exists {
-				continue
-			}
-			if recoverer, ok := h.Writer.(ResourceRecoverer); ok {
-				receipt, recoverErr := recoverer.Recover(ctx, company, user, byID[a.ID])
-				if recoverErr != nil {
-					return recoverErr
-				}
-				if receipt != nil {
-					recordReceipt(current, a, *receipt)
-					continue
-				}
-			}
-			return conflict("A " + a.Kind + " named " + a.Name + " already exists. Choose a new name in the understanding.")
-		}
-		return nil
-	})
+	p, err := h.preflightApplyTargets(c.Request.Context(), ctx, company, user, p.ID, req.Revision, byID)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	order, _ := orderPlans(p.Understanding.Artifacts)
 	for _, id := range order {
-		a := byID[id]
-		p, err = h.Store.Mutate(c.Request.Context(), company, user, p.ID, func(current *Process) error {
-			if e := current.CheckRevision(req.Revision); e != nil {
-				return e
-			}
-			if !current.approved() {
-				return conflict("The approved understanding changed")
-			}
-			if current.Run != nil && current.Run.Status == "running" {
-				return conflict("A generation run is active")
-			}
-			if r := receiptFor(current, id); r != nil {
-				if r.SourceHash != hash(a.Artifact.Source) {
-					return conflict("A saved resource's source has changed")
-				}
-				return nil
-			}
-			b, e := encode(current)
-			if e != nil {
-				return e
-			}
-			if len(b) > MaxDesignBytes-65536 {
-				return invalid("Process needs room to store creation receipts")
-			}
-			r, e := h.Writer.Write(ctx, company, user, a)
-			if e != nil {
-				return e
-			}
-			recordReceipt(current, a.Artifact, r)
-			return nil
-		})
+		p, err = h.applySingleArtifact(c.Request.Context(), ctx, company, user, p.ID, req.Revision, id, byID[id])
 		if err != nil {
 			fail(c, err)
 			return
 		}
 	}
 	c.JSON(200, p)
+}
+
+func (h *Handler) validateProcessForApply(c *gin.Context, revision int) (*Process, []CompiledArtifact, bool) {
+	p, err := h.read(c)
+	if err == nil {
+		err = p.CheckRevision(revision)
+	}
+	if err != nil {
+		fail(c, err)
+		return nil, nil, false
+	}
+	if p.Run != nil && p.Run.Status == "running" {
+		fail(c, conflict("Finish or cancel generation before creating resources"))
+		return nil, nil, false
+	}
+	v, compiled := Validate(p)
+	if !v.Valid {
+		c.JSON(422, gin.H{"message": "Fix resource validation errors before creating drafts", "validation": v})
+		return nil, nil, false
+	}
+	if h.Writer == nil {
+		fail(c, &Error{503, "Resource creation is unavailable"})
+		return nil, nil, false
+	}
+	return p, compiled, true
+}
+
+func (h *Handler) indexArtifactsForApply(c *gin.Context, processID string, compiled []CompiledArtifact) (map[string]CompiledArtifact, bool) {
+	byID := map[string]CompiledArtifact{}
+	processUUID := uuid.MustParse(processID)
+	for _, a := range compiled {
+		a.CreationID = uuid.NewSHA1(processUUID, []byte(a.Artifact.Kind+":"+a.Artifact.ID)).String()
+		byID[a.Artifact.ID] = a
+		if !h.permitted(c, a.Artifact.Kind) {
+			fail(c, &Error{403, "You do not have permission to create all of these resource types"})
+			return nil, false
+		}
+	}
+	return byID, true
+}
+
+func (h *Handler) preflightApplyTargets(reqCtx, authCtx context.Context, company, user, processID string, revision int, byID map[string]CompiledArtifact) (*Process, error) {
+	return h.Store.Mutate(reqCtx, company, user, processID, func(current *Process) error {
+		if e := current.CheckRevision(revision); e != nil {
+			return e
+		}
+		for _, a := range current.Artifacts {
+			if err := h.checkOrRecoverTarget(authCtx, company, user, current, a, byID[a.ID]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (h *Handler) checkOrRecoverTarget(authCtx context.Context, company, user string, current *Process, a Artifact, compiled CompiledArtifact) error {
+	if receiptFor(current, a.ID) != nil {
+		return nil
+	}
+	exists, err := h.Writer.Exists(authCtx, company, a)
+	if err != nil || !exists {
+		return err
+	}
+	if recoverer, ok := h.Writer.(ResourceRecoverer); ok {
+		receipt, recoverErr := recoverer.Recover(authCtx, company, user, compiled)
+		if recoverErr != nil {
+			return recoverErr
+		}
+		if receipt != nil {
+			recordReceipt(current, a, *receipt)
+			return nil
+		}
+	}
+	return conflict("A " + a.Kind + " named " + a.Name + " already exists. Choose a new name in the understanding.")
+}
+
+func (h *Handler) applySingleArtifact(reqCtx, authCtx context.Context, company, user, processID string, revision int, id string, a CompiledArtifact) (*Process, error) {
+	return h.Store.Mutate(reqCtx, company, user, processID, func(current *Process) error {
+		if err := validateCurrentApplyState(current, revision); err != nil {
+			return err
+		}
+		if r := receiptFor(current, id); r != nil {
+			if r.SourceHash != hash(a.Artifact.Source) {
+				return conflict("A saved resource's source has changed")
+			}
+			return nil
+		}
+		if err := checkReceiptCapacity(current); err != nil {
+			return err
+		}
+		r, err := h.Writer.Write(authCtx, company, user, a)
+		if err != nil {
+			return err
+		}
+		recordReceipt(current, a.Artifact, r)
+		return nil
+	})
+}
+
+func validateCurrentApplyState(current *Process, revision int) error {
+	if err := current.CheckRevision(revision); err != nil {
+		return err
+	}
+	if !current.approved() {
+		return conflict("The approved understanding changed")
+	}
+	if current.Run != nil && current.Run.Status == "running" {
+		return conflict("A generation run is active")
+	}
+	return nil
+}
+
+func checkReceiptCapacity(current *Process) error {
+	b, err := encode(current)
+	if err != nil {
+		return err
+	}
+	if len(b) > MaxDesignBytes-65536 {
+		return invalid("Process needs room to store creation receipts")
+	}
+	return nil
 }
 func recordReceipt(p *Process, a Artifact, r Receipt) {
 	r.ArtifactID = a.ID

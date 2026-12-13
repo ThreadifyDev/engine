@@ -1735,11 +1735,39 @@ END $$;
 	if _, err = conn.Exec(ctx, schema+shareddb.ProfileViewSchema); err != nil {
 		return err
 	}
+	return migrateSchemaIndexes(ctx, conn)
+}
+
+func migrateSchemaIndexes(ctx context.Context, conn *pgxpool.Conn) error {
+	if err := dropLegacyProfileTypeIndex(ctx, conn); err != nil {
+		return err
+	}
+	// Add replacement uniqueness before removing the old company-scoped
+	// constraints. CONCURRENTLY keeps archival writes available during upgrades.
+	if err := execSchemaStatements(ctx, conn, "create single-company unique index", []string{
+		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_entity_profile_type_team_type ON entity_profile_type (team_id, type) WHERE archived_at IS NULL`,
+		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_slug_key ON entity_profile_type(slug)`,
+		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_ref_key_key ON entity_profile(entity_profile_type_id,ref_key)`,
+	}); err != nil {
+		return err
+	}
+	if err := execSchemaStatements(ctx, conn, "drop company-scoped unique constraint", []string{
+		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_type_key`,
+		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_company_id_type_key`,
+		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS uq_entity_profile_type_company_slug`,
+		`ALTER TABLE entity_profile DROP CONSTRAINT IF EXISTS entity_profile_company_id_entity_profile_type_id_ref_key_key`,
+	}); err != nil {
+		return err
+	}
+	return dropRedundantAccessIndexes(ctx, conn)
+}
+
+func dropLegacyProfileTypeIndex(ctx context.Context, conn *pgxpool.Conn) error {
 	// Replace any legacy non-partial idx_entity_profile_type_team_type with a
 	// partial index so archived profile types never block recreating or moving
 	// active profile types with the same ref keys.
 	var hasNonPartialProfileTypeIdx bool
-	if err = conn.QueryRow(ctx, `
+	if err := conn.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_indexes
 			 WHERE schemaname = current_schema()
@@ -1750,31 +1778,23 @@ END $$;
 		return fmt.Errorf("check entity_profile_type team/type index: %w", err)
 	}
 	if hasNonPartialProfileTypeIdx {
-		if _, err = conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS idx_entity_profile_type_team_type`); err != nil {
+		if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS idx_entity_profile_type_team_type`); err != nil {
 			return fmt.Errorf("drop non-partial entity_profile_type team/type index: %w", err)
 		}
 	}
-	// Add replacement uniqueness before removing the old company-scoped
-	// constraints. CONCURRENTLY keeps archival writes available during upgrades.
-	for _, statement := range []string{
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_entity_profile_type_team_type ON entity_profile_type (team_id, type) WHERE archived_at IS NULL`,
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_slug_key ON entity_profile_type(slug)`,
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_ref_key_key ON entity_profile(entity_profile_type_id,ref_key)`,
-	} {
-		if _, err = conn.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("create single-company unique index: %w", err)
+	return nil
+}
+
+func execSchemaStatements(ctx context.Context, conn *pgxpool.Conn, errPrefix string, statements []string) error {
+	for _, statement := range statements {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", errPrefix, err)
 		}
 	}
-	for _, statement := range []string{
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_type_key`,
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_company_id_type_key`,
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS uq_entity_profile_type_company_slug`,
-		`ALTER TABLE entity_profile DROP CONSTRAINT IF EXISTS entity_profile_company_id_entity_profile_type_id_ref_key_key`,
-	} {
-		if _, err = conn.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("drop company-scoped unique constraint: %w", err)
-		}
-	}
+	return nil
+}
+
+func dropRedundantAccessIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 	// The unique (thread_id, user_id) index covers exact grants and thread-prefix
 	// lookups. Drop the older overlapping indexes online for existing databases.
 	// CONCURRENTLY requires its own statement outside the schema transaction.
@@ -1789,7 +1809,7 @@ END $$;
 		"idx_api_keys_company", "idx_team_invitations_company_email",
 		"idx_entity_profile_type_company", "idx_entity_profile_type_slug",
 	} {
-		if _, err = conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+index); err != nil {
+		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+index); err != nil {
 			return fmt.Errorf("drop redundant access index %s: %w", index, err)
 		}
 	}

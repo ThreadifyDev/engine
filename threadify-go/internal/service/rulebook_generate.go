@@ -254,18 +254,21 @@ func percent(f float64) string {
 	return fmt.Sprintf("%.0f%%", math.Round(p))
 }
 
-// mapCohort groups finished threads by path and scores each path.
-func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live *rulebook.Bundle, liveVersion *int, privateKeys []string) cohort {
-	ctx := context.Background()
-	out := cohort{resp: GeneratePathsResponse{ThreadsMatched: len(items), Thresholds: th, LiveVersion: liveVersion}}
+func rulebookGenCollectThreadRuns(
+	ctx context.Context,
+	items []postgres.BacktestThreadData,
+	live *rulebook.Bundle,
+	privateKeys []string,
+) ([]*threadRun, int, []string) {
 	var runs []*threadRun
+	active := 0
 	rulebooks := map[string]bool{}
 	for _, item := range items {
 		if item.Thread == nil {
 			continue
 		}
 		if !finishedStatus(item.Thread.Status) {
-			out.resp.ThreadsActive++
+			active++
 			continue
 		}
 		if len(item.Steps) == 0 {
@@ -282,26 +285,25 @@ func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live 
 			rulebooks[item.Thread.RulebookName] = true
 		}
 	}
-	out.resp.ThreadsFinished = len(runs)
+	names := make([]string, 0, len(rulebooks))
 	for name := range rulebooks {
-		out.resp.Rulebooks = append(out.resp.Rulebooks, name)
+		names = append(names, name)
 	}
-	sort.Strings(out.resp.Rulebooks)
-	if len(runs) == 0 {
-		out.resp.Steps, out.resp.Paths = []CohortStep{}, []GeneratedPath{}
-		return out
-	}
-	total := float64(len(runs))
+	sort.Strings(names)
+	return runs, active, names
+}
 
-	// The usual end is the most common last step among clean threads.
+func rulebookGenUsualEnd(runs []*threadRun) string {
 	ends := map[string]int{}
 	for _, r := range runs {
 		if r.clean {
 			ends[r.path[len(r.path)-1]]++
 		}
 	}
-	out.resp.UsualEnd = topKey(ends)
+	return topKey(ends)
+}
 
+func rulebookGenGroupByPath(runs []*threadRun) (map[string]int, map[string]*cohortPath, []string) {
 	stepThreads := map[string]int{}
 	byPath := map[string]*cohortPath{}
 	var order []string
@@ -322,44 +324,83 @@ func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live 
 		}
 		p.runs = append(p.runs, r)
 	}
+	return stepThreads, byPath, order
+}
+
+func rulebookGenSortedCohortSteps(stepThreads map[string]int, total float64) []CohortStep {
+	steps := make([]CohortStep, 0, len(stepThreads))
 	for name, n := range stepThreads {
-		out.resp.Steps = append(out.resp.Steps, CohortStep{Name: name, Threads: n, Share: float64(n) / total})
+		steps = append(steps, CohortStep{Name: name, Threads: n, Share: float64(n) / total})
 	}
-	sort.Slice(out.resp.Steps, func(i, j int) bool {
-		a, b := out.resp.Steps[i], out.resp.Steps[j]
+	sort.Slice(steps, func(i, j int) bool {
+		a, b := steps[i], steps[j]
 		if a.Threads != b.Threads {
 			return a.Threads > b.Threads
 		}
 		return a.Name < b.Name
 	})
+	return steps
+}
 
+func rulebookGenScoreAndSortPaths(
+	order []string,
+	byPath map[string]*cohortPath,
+	total float64,
+	usualEnd string,
+	th GenerateThresholds,
+	checkedLive bool,
+) ([]*cohortPath, []GeneratedPath) {
+	paths := make([]*cohortPath, 0, len(order))
 	for _, id := range order {
 		p := byPath[id]
-		scorePath(p, total, out.resp.UsualEnd, th, live != nil)
-		out.paths = append(out.paths, p)
+		scorePath(p, total, usualEnd, th, checkedLive)
+		paths = append(paths, p)
 	}
-	sort.SliceStable(out.paths, func(i, j int) bool {
-		if out.paths[i].Threads != out.paths[j].Threads {
-			return out.paths[i].Threads > out.paths[j].Threads
+	sort.SliceStable(paths, func(i, j int) bool {
+		if paths[i].Threads != paths[j].Threads {
+			return paths[i].Threads > paths[j].Threads
 		}
-		return out.paths[i].ID < out.paths[j].ID
+		return paths[i].ID < paths[j].ID
 	})
-	out.resp.Paths = make([]GeneratedPath, len(out.paths))
-	for i, p := range out.paths {
-		out.resp.Paths[i] = p.GeneratedPath
+	respPaths := make([]GeneratedPath, len(paths))
+	for i, p := range paths {
+		respPaths[i] = p.GeneratedPath
 	}
+	return paths, respPaths
+}
 
-	if len(out.resp.Rulebooks) > 1 {
-		out.resp.Warnings = append(out.resp.Warnings, fmt.Sprintf(
+func rulebookGenCohortWarnings(resp *GeneratePathsResponse, runs []*threadRun) {
+	if len(resp.Rulebooks) > 1 {
+		resp.Warnings = append(resp.Warnings, fmt.Sprintf(
 			"These threads follow %d rulebooks (%s). Filter by one rulebook so the draft covers a single process.",
-			len(out.resp.Rulebooks), strings.Join(out.resp.Rulebooks, ", ")))
+			len(resp.Rulebooks), strings.Join(resp.Rulebooks, ", ")))
 	}
 	if groups := stepGroups(runs); len(groups) > 1 {
-		out.resp.Processes = groups
-		out.resp.Warnings = append(out.resp.Warnings, fmt.Sprintf(
+		resp.Processes = groups
+		resp.Warnings = append(resp.Warnings, fmt.Sprintf(
 			"These threads look like %d separate processes that share no steps. Narrow the selection, for example by rulebook, step or tag, so the draft covers one of them.",
 			len(groups)))
 	}
+}
+
+// mapCohort groups finished threads by path and scores each path.
+func mapCohort(items []postgres.BacktestThreadData, th GenerateThresholds, live *rulebook.Bundle, liveVersion *int, privateKeys []string) cohort {
+	ctx := context.Background()
+	out := cohort{resp: GeneratePathsResponse{ThreadsMatched: len(items), Thresholds: th, LiveVersion: liveVersion}}
+	runs, active, rulebooks := rulebookGenCollectThreadRuns(ctx, items, live, privateKeys)
+	out.resp.ThreadsActive = active
+	out.resp.ThreadsFinished = len(runs)
+	out.resp.Rulebooks = rulebooks
+	if len(runs) == 0 {
+		out.resp.Steps, out.resp.Paths = []CohortStep{}, []GeneratedPath{}
+		return out
+	}
+	total := float64(len(runs))
+	out.resp.UsualEnd = rulebookGenUsualEnd(runs)
+	stepThreads, byPath, order := rulebookGenGroupByPath(runs)
+	out.resp.Steps = rulebookGenSortedCohortSteps(stepThreads, total)
+	out.paths, out.resp.Paths = rulebookGenScoreAndSortPaths(order, byPath, total, out.resp.UsualEnd, th, live != nil)
+	rulebookGenCohortWarnings(&out.resp, runs)
 	return out
 }
 
@@ -373,10 +414,17 @@ func topKey(counts map[string]int) string {
 	return best
 }
 
-func scorePath(p *cohortPath, total float64, usualEnd string, th GenerateThresholds, checkedLive bool) {
-	n := len(p.runs)
-	p.Threads = n
-	p.Share = float64(n) / total
+type rulebookGenPathFlags struct {
+	common     bool
+	rare       bool
+	clean      bool
+	failing    bool
+	heavy      bool
+	breaksLive bool
+	enough     bool
+}
+
+func rulebookGenAccumulatePathRuns(p *cohortPath) (int, int) {
 	retries, breaks := 0, 0
 	for _, r := range p.runs {
 		if r.clean {
@@ -393,6 +441,67 @@ func scorePath(p *cohortPath, total float64, usualEnd string, th GenerateThresho
 			p.Examples = append(p.Examples, r.data.Thread.ID)
 		}
 	}
+	return retries, breaks
+}
+
+func rulebookGenBuildPathReasons(p *cohortPath, n, breaks int, last, usualEnd string, flags rulebookGenPathFlags) []string {
+	var reasons []string
+	if flags.rare {
+		reasons = append(reasons, fmt.Sprintf("Rare: %s (%s of the cohort)", plural(n, "thread", "threads"), percent(p.Share)))
+	} else {
+		reasons = append(reasons, fmt.Sprintf("Taken by %s (%s of the cohort)", plural(n, "thread", "threads"), percent(p.Share)))
+	}
+	switch {
+	case p.Clean == n:
+		reasons = append(reasons, "Every thread completed with no failed step")
+	case flags.failing:
+		reasons = append(reasons, fmt.Sprintf("%d of %d failed, were cancelled or left a step failed", p.Failing, n))
+	default:
+		reasons = append(reasons, fmt.Sprintf("%d of %d completed cleanly", p.Clean, n))
+	}
+	if !p.EndsOnUsualStep {
+		reasons = append(reasons, fmt.Sprintf("Ends on %s; most completed threads end on %s", last, usualEnd))
+	}
+	if flags.heavy {
+		reasons = append(reasons, fmt.Sprintf("Averages %.1f retries per thread", p.AvgRetries))
+	}
+	if flags.breaksLive {
+		reasons = append(reasons, fmt.Sprintf("Breaks the live rulebook on %d of %d threads", breaks, n))
+	}
+	return reasons
+}
+
+func rulebookGenIsRightPath(p *cohortPath, flags rulebookGenPathFlags) bool {
+	return flags.common && flags.clean && p.EndsOnUsualStep && !flags.heavy && !flags.breaksLive && flags.enough
+}
+
+func rulebookGenIsWrongPath(p *cohortPath, failRate float64, flags rulebookGenPathFlags) bool {
+	if flags.rare && (flags.failing || !p.EndsOnUsualStep || flags.heavy || flags.breaksLive) {
+		return true
+	}
+	return flags.enough && failRate >= 0.9
+}
+
+func rulebookGenClassifyPath(p *cohortPath, n int, failRate float64, flags rulebookGenPathFlags, reasons []string) (string, []string) {
+	if rulebookGenIsRightPath(p, flags) {
+		return PathScoreRight, reasons
+	}
+	if rulebookGenIsWrongPath(p, failRate, flags) {
+		return PathScoreWrong, reasons
+	}
+	if !flags.enough && !flags.rare {
+		reasons = append(reasons, fmt.Sprintf("Only %s: too few to judge", plural(n, "thread", "threads")))
+	} else if !flags.common && !flags.rare {
+		reasons = append(reasons, "Neither common nor rare")
+	}
+	return PathScoreUnsure, reasons
+}
+
+func scorePath(p *cohortPath, total float64, usualEnd string, th GenerateThresholds, checkedLive bool) {
+	n := len(p.runs)
+	p.Threads = n
+	p.Share = float64(n) / total
+	retries, breaks := rulebookGenAccumulatePathRuns(p)
 	p.AvgRetries = float64(retries) / float64(n)
 	last := p.Steps[len(p.Steps)-1]
 	p.EndsOnUsualStep = usualEnd == "" || last == usualEnd
@@ -403,58 +512,21 @@ func scorePath(p *cohortPath, total float64, usualEnd string, th GenerateThresho
 
 	cleanRate := float64(p.Clean) / float64(n)
 	failRate := float64(p.Failing) / float64(n)
-	common := p.Share >= th.CommonShare
-	rare := p.Share < th.RareShare
-	clean := cleanRate >= th.CleanRate
-	failing := failRate >= th.FailingRate
-	heavy := p.AvgRetries >= th.HeavyRetries
-	breaksLive := checkedLive && float64(breaks)/float64(n) >= th.FailingRate
-	enough := n >= th.MinPathThreads
-
-	var reasons []string
-	if rare {
-		reasons = append(reasons, fmt.Sprintf("Rare: %s (%s of the cohort)", plural(n, "thread", "threads"), percent(p.Share)))
-	} else {
-		reasons = append(reasons, fmt.Sprintf("Taken by %s (%s of the cohort)", plural(n, "thread", "threads"), percent(p.Share)))
-	}
-	switch {
-	case p.Clean == n:
-		reasons = append(reasons, "Every thread completed with no failed step")
-	case failing:
-		reasons = append(reasons, fmt.Sprintf("%d of %d failed, were cancelled or left a step failed", p.Failing, n))
-	default:
-		reasons = append(reasons, fmt.Sprintf("%d of %d completed cleanly", p.Clean, n))
-	}
-	if !p.EndsOnUsualStep {
-		reasons = append(reasons, fmt.Sprintf("Ends on %s; most completed threads end on %s", last, usualEnd))
-	}
-	if heavy {
-		reasons = append(reasons, fmt.Sprintf("Averages %.1f retries per thread", p.AvgRetries))
-	}
-	if breaksLive {
-		reasons = append(reasons, fmt.Sprintf("Breaks the live rulebook on %d of %d threads", breaks, n))
+	flags := rulebookGenPathFlags{
+		common:     p.Share >= th.CommonShare,
+		rare:       p.Share < th.RareShare,
+		clean:      cleanRate >= th.CleanRate,
+		failing:    failRate >= th.FailingRate,
+		heavy:      p.AvgRetries >= th.HeavyRetries,
+		breaksLive: checkedLive && float64(breaks)/float64(n) >= th.FailingRate,
+		enough:     n >= th.MinPathThreads,
 	}
 
-	switch {
-	case common && clean && p.EndsOnUsualStep && !heavy && !breaksLive && enough:
-		p.Score = PathScoreRight
-	case rare && (failing || !p.EndsOnUsualStep || heavy || breaksLive),
-		enough && failRate >= 0.9:
-		p.Score = PathScoreWrong
-	default:
-		p.Score = PathScoreUnsure
-		if !enough && !rare {
-			reasons = append(reasons, fmt.Sprintf("Only %s: too few to judge", plural(n, "thread", "threads")))
-		} else if !common && !rare {
-			reasons = append(reasons, "Neither common nor rare")
-		}
-	}
-	p.Reasons = reasons
+	reasons := rulebookGenBuildPathReasons(p, n, breaks, last, usualEnd, flags)
+	p.Score, p.Reasons = rulebookGenClassifyPath(p, n, failRate, flags, reasons)
 }
 
-// stepGroups splits steps into groups that never share a thread; more than one
-// group means the cohort mixes processes.
-func stepGroups(runs []*threadRun) [][]string {
+func rulebookGenBuildStepUnionFind(runs []*threadRun) (map[string]string, map[string]int) {
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(s string) string {
@@ -478,37 +550,70 @@ func stepGroups(runs []*threadRun) [][]string {
 			}
 		}
 	}
-	groups := map[string][]string{}
 	for s := range parent {
-		root := find(s)
+		parent[s] = find(s)
+	}
+	return parent, count
+}
+
+func rulebookGenSortStepGroup(g []string, count map[string]int) {
+	sort.Slice(g, func(i, j int) bool {
+		if count[g[i]] != count[g[j]] {
+			return count[g[i]] > count[g[j]]
+		}
+		return g[i] < g[j]
+	})
+}
+
+// stepGroups splits steps into groups that never share a thread; more than one
+// group means the cohort mixes processes.
+func stepGroups(runs []*threadRun) [][]string {
+	parent, count := rulebookGenBuildStepUnionFind(runs)
+	groups := map[string][]string{}
+	for s, root := range parent {
 		groups[root] = append(groups[root], s)
 	}
 	if len(groups) < 2 {
 		return nil
 	}
-	var out [][]string
+	out := make([][]string, 0, len(groups))
 	for _, g := range groups {
-		sort.Slice(g, func(i, j int) bool {
-			if count[g[i]] != count[g[j]] {
-				return count[g[i]] > count[g[j]]
-			}
-			return g[i] < g[j]
-		})
+		rulebookGenSortStepGroup(g, count)
 		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool { return count[out[i][0]] > count[out[j][0]] })
 	return out
 }
 
+func (s *RulebookAPIService) authorizeCohortRulebook(ctx context.Context, companyID, rulebookName string) (int, any) {
+	scope := postgres.TeamScopeFromContext(ctx)
+	if rulebookName == "" || scope.All || s.store == nil {
+		return 0, nil
+	}
+	c, err := s.store.GetByNameAndCompany(ctx, rulebookName, companyID)
+	if err == nil && c != nil && !scope.AllowsRulebookRead(c) {
+		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+	return 0, nil
+}
+
+func (s *RulebookAPIService) resolveLiveBundleForCohort(ctx context.Context, companyID, rulebookName string) (*rulebook.Bundle, *int) {
+	if rulebookName == "" || s.codeRulebooks == nil {
+		return nil, nil
+	}
+	v, b, err := s.codeRulebooks.ResolveBundle(ctx, rulebookName, 0, companyID, nil)
+	if err != nil {
+		return nil, nil
+	}
+	return b, &v
+}
+
 func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, sel postgres.BacktestThreadSelector, th GenerateThresholds, privateKeys []string) (cohort, int, any) {
 	if s.backtest == nil {
 		return cohort{}, 503, map[string]string{"message": "Thread history is not available on this engine"}
 	}
-	scope := postgres.TeamScopeFromContext(ctx)
-	if sel.Rulebook != "" && !scope.All && s.store != nil {
-		if c, cErr := s.store.GetByNameAndCompany(ctx, sel.Rulebook, companyID); cErr == nil && c != nil && !scope.AllowsRulebookRead(c) {
-			return cohort{}, 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
-		}
+	if status, resp := s.authorizeCohortRulebook(ctx, companyID, sel.Rulebook); status != 0 {
+		return cohort{}, status, resp
 	}
 	if sel.Limit <= 0 {
 		sel.Limit = 500
@@ -519,13 +624,7 @@ func (s *RulebookAPIService) loadCohort(ctx context.Context, companyID string, s
 		return cohort{}, 500, map[string]string{"message": "Failed to load threads"}
 	}
 	// Paths that break the live rulebook count against them, when there is one.
-	var live *rulebook.Bundle
-	var liveVersion *int
-	if sel.Rulebook != "" && s.codeRulebooks != nil {
-		if v, b, err := s.codeRulebooks.ResolveBundle(ctx, sel.Rulebook, 0, companyID, nil); err == nil {
-			live, liveVersion = b, &v
-		}
-	}
+	live, liveVersion := s.resolveLiveBundleForCohort(ctx, companyID, sel.Rulebook)
 	c := mapCohort(items, th, live, liveVersion, privateKeys)
 	c.items = items
 	if c.resp.ThreadsFinished < th.MinThreads {
@@ -552,29 +651,26 @@ func (s *RulebookAPIService) GeneratePaths(ctx context.Context, companyID string
 
 // ---------- Drafting ----------
 
-// GenerateDraft writes a rulebook from the right paths and backtests it on the same threads.
-func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string, req GenerateDraftRequest) (int, any) {
+func rulebookGenValidateDraftRequest(req GenerateDraftRequest) (string, int, any) {
 	name := strings.TrimSpace(req.Name)
 	if !generatedNameRe.MatchString(name) {
-		return 400, map[string]string{"message": "Name the rulebook with lowercase letters, numbers, - or _, starting with a letter"}
+		return "", 400, map[string]string{"message": "Name the rulebook with lowercase letters, numbers, - or _, starting with a letter"}
 	}
 	for id, d := range req.Decisions {
 		if d != PathScoreRight && d != PathScoreWrong {
-			return 400, map[string]string{"message": fmt.Sprintf("Decision for path %s must be right or wrong", id)}
+			return "", 400, map[string]string{"message": fmt.Sprintf("Decision for path %s must be right or wrong", id)}
 		}
 	}
-	th := req.Thresholds.withDefaults()
-	c, code, errResp := s.loadCohort(ctx, companyID, req.Selectors, th, req.PrivateKeys)
-	if code != 0 {
-		return code, errResp
-	}
+	return name, 0, nil
+}
 
+func rulebookGenPartitionCohortPaths(paths []*cohortPath, decisions map[string]string) ([]*cohortPath, int, []string) {
 	var right []*cohortPath
 	var undecided []string
 	wrong := 0
-	for _, p := range c.paths {
+	for _, p := range paths {
 		score := p.Score
-		if d, ok := req.Decisions[p.ID]; ok {
+		if d, ok := decisions[p.ID]; ok {
 			score = d
 		}
 		switch score {
@@ -586,6 +682,49 @@ func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string
 			undecided = append(undecided, p.ID)
 		}
 	}
+	return right, wrong, undecided
+}
+
+func (s *RulebookAPIService) attachDraftBacktest(
+	ctx context.Context,
+	companyID, name string,
+	req GenerateDraftRequest,
+	items []postgres.BacktestThreadData,
+	d *GenerateDraftResponse,
+) {
+	var existing *domain.StoredRulebook
+	if ex, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil && ex != nil {
+		d.Exists = true
+		existing = ex
+	}
+	status, bt := s.backtestRulebookWithThreads(ctx, companyID, BacktestRulebookRequest{
+		Compiled:    d.Compiled,
+		Source:      d.Source,
+		PrivateKeys: req.PrivateKeys,
+		Selectors:   req.Selectors,
+	}, items, existing)
+	if status == 200 {
+		if resp, ok := bt.(BacktestRulebookResponse); ok {
+			d.Backtest = &resp
+		}
+		return
+	}
+	s.logger.Warn("generated rulebook backtest failed", zap.Int("status", status))
+}
+
+// GenerateDraft writes a rulebook from the right paths and backtests it on the same threads.
+func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string, req GenerateDraftRequest) (int, any) {
+	name, status, errResp := rulebookGenValidateDraftRequest(req)
+	if status != 0 {
+		return status, errResp
+	}
+	th := req.Thresholds.withDefaults()
+	c, code, errResp := s.loadCohort(ctx, companyID, req.Selectors, th, req.PrivateKeys)
+	if code != 0 {
+		return code, errResp
+	}
+
+	right, wrong, undecided := rulebookGenPartitionCohortPaths(c.paths, req.Decisions)
 	if len(undecided) > 0 {
 		return 409, map[string]any{
 			"message":   fmt.Sprintf("Decide %s first: is each one right or wrong?", plural(len(undecided), "unsure path", "unsure paths")),
@@ -608,24 +747,7 @@ func (s *RulebookAPIService) GenerateDraft(ctx context.Context, companyID string
 		s.logger.Error("generated rulebook doesn't compile", zap.String("name", name), zap.Error(err))
 		return 500, map[string]string{"message": "The generated rulebook didn't compile; please report this"}
 	}
-	var existing *domain.StoredRulebook
-	if ex, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil && ex != nil {
-		d.Exists = true
-		existing = ex
-	}
-	status, bt := s.backtestRulebookWithThreads(ctx, companyID, BacktestRulebookRequest{
-		Compiled:    d.Compiled,
-		Source:      d.Source,
-		PrivateKeys: req.PrivateKeys,
-		Selectors:   req.Selectors,
-	}, c.items, existing)
-	if status == 200 {
-		if resp, ok := bt.(BacktestRulebookResponse); ok {
-			d.Backtest = &resp
-		}
-	} else {
-		s.logger.Warn("generated rulebook backtest failed", zap.Int("status", status))
-	}
+	s.attachDraftBacktest(ctx, companyID, name, req, c.items, &d)
 	return 200, d
 }
 
@@ -641,53 +763,61 @@ type stepFacts struct {
 	succeeded map[string]int
 }
 
-func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, private map[string]bool) GenerateDraftResponse {
-	var runs []*threadRun
-	for _, p := range right {
-		runs = append(runs, p.runs...)
+func rulebookGenEvidence(n int, what string) string {
+	return strings.TrimSpace(fmt.Sprintf("True in all %s %s", plural(n, "right thread", "right threads"), what))
+}
+
+func rulebookGenRecordPriorSteps(f *stepFacts, stepName string, prior []rulebook.Step) {
+	latest := map[string]string{}
+	for _, st := range prior {
+		latest[st.Name] = st.Status
 	}
+	for a, status := range latest {
+		if a == stepName {
+			continue
+		}
+		f.before[a]++
+		if strings.EqualFold(status, "success") || strings.EqualFold(status, "completed") {
+			f.succeeded[a]++
+		}
+	}
+}
+
+func rulebookGenRecordRunFacts(r *threadRun, facts map[string]*stepFacts) {
+	steps := r.data.Steps
+	firstAt := map[string]int{}
+	for i, st := range steps {
+		if _, ok := firstAt[st.Name]; !ok {
+			firstAt[st.Name] = i
+		}
+	}
+	for stepName, idx := range firstAt {
+		f := facts[stepName]
+		if f == nil {
+			f = &stepFacts{name: stepName, before: map[string]int{}, succeeded: map[string]int{}}
+			facts[stepName] = f
+		}
+		f.threads++
+		f.firstIndex += float64(idx)
+		rulebookGenRecordPriorSteps(f, stepName, steps[:idx])
+	}
+	for _, st := range steps {
+		facts[st.Name].occurrences = append(facts[st.Name].occurrences, st)
+	}
+}
+
+func rulebookGenCollectStepFacts(runs []*threadRun) (map[string]*stepFacts, map[string]int, []*threadRun, []string) {
 	facts := map[string]*stepFacts{}
 	firsts := map[string]int{}
 	var completed []*threadRun
 	for _, r := range runs {
-		steps := r.data.Steps
-		firsts[steps[0].Name]++
+		firsts[r.data.Steps[0].Name]++
 		if r.data.Thread.Status == domain.ThreadStatusCompleted {
 			completed = append(completed, r)
 		}
-		firstAt := map[string]int{}
-		for i, st := range steps {
-			if _, ok := firstAt[st.Name]; !ok {
-				firstAt[st.Name] = i
-			}
-		}
-		for stepName, idx := range firstAt {
-			f := facts[stepName]
-			if f == nil {
-				f = &stepFacts{name: stepName, before: map[string]int{}, succeeded: map[string]int{}}
-				facts[stepName] = f
-			}
-			f.threads++
-			f.firstIndex += float64(idx)
-			latest := map[string]string{}
-			for _, st := range steps[:idx] {
-				latest[st.Name] = st.Status
-			}
-			for a, status := range latest {
-				if a == stepName {
-					continue
-				}
-				f.before[a]++
-				if strings.EqualFold(status, "success") || strings.EqualFold(status, "completed") {
-					f.succeeded[a]++
-				}
-			}
-		}
-		for _, st := range steps {
-			facts[st.Name].occurrences = append(facts[st.Name].occurrences, st)
-		}
+		rulebookGenRecordRunFacts(r, facts)
 	}
-	var names []string
+	names := make([]string, 0, len(facts))
 	for n, f := range facts {
 		f.firstIndex /= float64(f.threads)
 		names = append(names, n)
@@ -699,149 +829,181 @@ func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, priv
 		}
 		return a.name < b.name
 	})
+	return facts, firsts, completed, names
+}
+
+func rulebookGenAppendStartRule(g *codeGen, firsts map[string]int, names []string, totalRuns int, rules *[]DraftRule) {
+	starts := sortedKeys(firsts, names)
+	if len(starts) == 0 {
+		return
+	}
+	r := DraftRule{
+		Name:        "Starts with " + orList(starts),
+		Description: "Threads start with " + orList(starts) + ".",
+		Kind:        "start", Trigger: "$thread.*",
+		Evidence: rulebookGenEvidence(totalRuns, ""),
+	}
+	g.rule(r.Name, r.Description, `on: "$thread.*"`, "{ thread, violate }", []string{
+		"const first = thread.steps[0]?.name;",
+		fmt.Sprintf("if (first !== undefined && !%s.includes(first)) {", jsArray(starts)),
+		fmt.Sprintf("  violate(%s + first);", jsString("Threads start with "+orList(starts)+", not ")),
+		"}",
+	})
+	*rules = append(*rules, r)
+}
+
+func rulebookGenAppendOrderRule(g *codeGen, b string, f *stepFacts, preds []string, rules *[]DraftRule) {
+	var lines []string
+	var descs []string
+	for _, a := range preds {
+		if f.succeeded[a] == f.threads {
+			lines = append(lines, fmt.Sprintf("if (!thread.succeeded(%s)) {", jsString(a)),
+				fmt.Sprintf("  return violate(%s);", jsString(a+" must succeed before "+b)), "}")
+			descs = append(descs, a+" has succeeded")
+		} else {
+			lines = append(lines, fmt.Sprintf("if (!thread.has(%s)) {", jsString(a)),
+				fmt.Sprintf("  return violate(%s);", jsString(a+" must happen before "+b)), "}")
+			descs = append(descs, a+" has happened")
+		}
+	}
+	r := DraftRule{
+		Name:        b + " after " + andList(preds),
+		Description: "When " + b + " lands, " + andList(descs) + ".",
+		Kind:        "order", Step: b, Trigger: "on",
+		Evidence: rulebookGenEvidence(f.threads, "with "+b),
+	}
+	g.rule(r.Name, r.Description, "on: "+jsString(b), "{ thread, violate }", lines)
+	*rules = append(*rules, r)
+}
+
+func rulebookGenAppendOccurrenceRules(g *codeGen, b string, occ []rulebook.Step, private map[string]bool, rules *[]DraftRule) {
+	if len(occ) < 5 {
+		return
+	}
+	if actor := singleActor(occ); actor != "" {
+		r := DraftRule{
+			Name:        b + " is run by " + actor,
+			Description: "Only " + actor + " runs " + b + ".",
+			Kind:        "owner", Step: b, Trigger: "on",
+			Evidence: fmt.Sprintf("True in all %s of %s", plural(len(occ), "run", "runs"), b),
+		}
+		g.rule(r.Name, r.Description, "on: "+jsString(b), "{ step, violate }", []string{
+			fmt.Sprintf("if (step.actor !== %s) {", jsString(actor)),
+			fmt.Sprintf("  violate(%s + step.actor);", jsString(b+" must be run by "+actor+", not ")),
+			"}",
+		})
+		*rules = append(*rules, r)
+	}
+	if lines, desc := detailChecks(b, occ, private); len(lines) > 0 {
+		r := DraftRule{
+			Name:        b + " details",
+			Description: desc,
+			Kind:        "details", Step: b, Trigger: "on",
+			Evidence: fmt.Sprintf("True in all %s of %s", plural(len(occ), "run", "runs"), b),
+		}
+		g.rule(r.Name, r.Description, "on: "+jsString(b), "{ step, violate }", lines)
+		*rules = append(*rules, r)
+	}
+}
+
+func rulebookGenAppendStepRules(
+	g *codeGen,
+	b string,
+	f *stepFacts,
+	names []string,
+	facts map[string]*stepFacts,
+	runs []*threadRun,
+	private map[string]bool,
+	rules *[]DraftRule,
+	suggestions *[]DraftSuggestion,
+) {
+	var preds []string
+	for _, a := range names {
+		if a != b && f.before[a] == f.threads {
+			preds = append(preds, a)
+		}
+	}
+	preds = reducePreds(preds, facts)
+	if len(preds) > 0 {
+		rulebookGenAppendOrderRule(g, b, f, preds, rules)
+		tRules, tSuggestions := appendTimingRules(g, b, preds, runs)
+		*rules = append(*rules, tRules...)
+		*suggestions = append(*suggestions, tSuggestions...)
+	}
+	rulebookGenAppendOccurrenceRules(g, b, f.occurrences, private, rules)
+}
+
+func rulebookGenAppendCompletedRules(g *codeGen, completed []*threadRun, names []string, rules *[]DraftRule) {
+	inAll := map[string]int{}
+	lasts := map[string]int{}
+	for _, r := range completed {
+		seen := map[string]bool{}
+		for _, st := range r.data.Steps {
+			if !seen[st.Name] {
+				seen[st.Name] = true
+				inAll[st.Name]++
+			}
+		}
+		lasts[r.data.Steps[len(r.data.Steps)-1].Name]++
+	}
+	var required []string
+	for _, n := range names {
+		if inAll[n] == len(completed) {
+			required = append(required, n)
+		}
+	}
+	if len(required) > 0 {
+		r := DraftRule{
+			Name:        "Completed threads include " + andList(required),
+			Description: "A completed thread has " + andList(required) + ".",
+			Kind:        "required", Trigger: "$thread.completed",
+			Evidence: rulebookGenEvidence(len(completed), "that completed"),
+		}
+		g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
+			fmt.Sprintf("const missing = %s.filter((name) => !thread.has(name));", jsArray(required)),
+			"if (missing.length > 0) {",
+			fmt.Sprintf(`  violate(%s + missing.join(", "));`, jsString("Completed without ")),
+			"}",
+		})
+		*rules = append(*rules, r)
+	}
+	ends := sortedKeys(lasts, names)
+	r := DraftRule{
+		Name:        "Completed threads end on " + orList(ends),
+		Description: "A completed thread's last step is " + orList(ends) + ".",
+		Kind:        "end", Trigger: "$thread.completed",
+		Evidence: rulebookGenEvidence(len(completed), "that completed"),
+	}
+	g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
+		"const last = thread.steps[thread.steps.length - 1]?.name;",
+		fmt.Sprintf("if (last !== undefined && !%s.includes(last)) {", jsArray(ends)),
+		fmt.Sprintf("  violate(%s + last);", jsString("Completed threads end on "+orList(ends)+", not ")),
+		"}",
+	})
+	*rules = append(*rules, r)
+}
+
+func draftRulebook(name string, right []*cohortPath, th GenerateThresholds, private map[string]bool) GenerateDraftResponse {
+	var runs []*threadRun
+	for _, p := range right {
+		runs = append(runs, p.runs...)
+	}
+	facts, firsts, completed, names := rulebookGenCollectStepFacts(runs)
 
 	g := &codeGen{}
 	var rules []DraftRule
 	var suggestions []DraftSuggestion
-	evidence := func(n int, what string) string {
-		return strings.TrimSpace(fmt.Sprintf("True in all %s %s", plural(n, "right thread", "right threads"), what))
-	}
 
-	// Where threads start.
-	starts := sortedKeys(firsts, names)
-	if len(starts) > 0 {
-		r := DraftRule{
-			Name:        "Starts with " + orList(starts),
-			Description: "Threads start with " + orList(starts) + ".",
-			Kind:        "start", Trigger: "$thread.*",
-			Evidence: evidence(len(runs), ""),
-		}
-		g.rule(r.Name, r.Description, `on: "$thread.*"`, "{ thread, violate }", []string{
-			"const first = thread.steps[0]?.name;",
-			fmt.Sprintf("if (first !== undefined && !%s.includes(first)) {", jsArray(starts)),
-			fmt.Sprintf("  violate(%s + first);", jsString("Threads start with "+orList(starts)+", not ")),
-			"}",
-		})
-		rules = append(rules, r)
-	}
-
-	// Per step: what must come first, who runs it, and the details it carries.
+	rulebookGenAppendStartRule(g, firsts, names, len(runs), &rules)
 	for _, b := range names {
 		f := facts[b]
 		if f.threads < th.MinPathThreads {
 			continue
 		}
-		var preds []string
-		for _, a := range names {
-			if a != b && f.before[a] == f.threads {
-				preds = append(preds, a)
-			}
-		}
-		preds = reducePreds(preds, facts)
-		if len(preds) > 0 {
-			var lines []string
-			var descs []string
-			for _, a := range preds {
-				if f.succeeded[a] == f.threads {
-					lines = append(lines, fmt.Sprintf("if (!thread.succeeded(%s)) {", jsString(a)),
-						fmt.Sprintf("  return violate(%s);", jsString(a+" must succeed before "+b)), "}")
-					descs = append(descs, a+" has succeeded")
-				} else {
-					lines = append(lines, fmt.Sprintf("if (!thread.has(%s)) {", jsString(a)),
-						fmt.Sprintf("  return violate(%s);", jsString(a+" must happen before "+b)), "}")
-					descs = append(descs, a+" has happened")
-				}
-			}
-			r := DraftRule{
-				Name:        b + " after " + andList(preds),
-				Description: "When " + b + " lands, " + andList(descs) + ".",
-				Kind:        "order", Step: b, Trigger: "on",
-				Evidence: evidence(f.threads, "with "+b),
-			}
-			g.rule(r.Name, r.Description, "on: "+jsString(b), "{ thread, violate }", lines)
-			rules = append(rules, r)
-			tRules, tSuggestions := appendTimingRules(g, b, preds, runs)
-			rules = append(rules, tRules...)
-			suggestions = append(suggestions, tSuggestions...)
-		}
-
-		if len(f.occurrences) >= 5 {
-			if actor := singleActor(f.occurrences); actor != "" {
-				r := DraftRule{
-					Name:        b + " is run by " + actor,
-					Description: "Only " + actor + " runs " + b + ".",
-					Kind:        "owner", Step: b, Trigger: "on",
-					Evidence: fmt.Sprintf("True in all %s of %s", plural(len(f.occurrences), "run", "runs"), b),
-				}
-				g.rule(r.Name, r.Description, "on: "+jsString(b), "{ step, violate }", []string{
-					fmt.Sprintf("if (step.actor !== %s) {", jsString(actor)),
-					fmt.Sprintf("  violate(%s + step.actor);", jsString(b+" must be run by "+actor+", not ")),
-					"}",
-				})
-				rules = append(rules, r)
-			}
-			if lines, desc := detailChecks(b, f.occurrences, private); len(lines) > 0 {
-				r := DraftRule{
-					Name:        b + " details",
-					Description: desc,
-					Kind:        "details", Step: b, Trigger: "on",
-					Evidence: fmt.Sprintf("True in all %s of %s", plural(len(f.occurrences), "run", "runs"), b),
-				}
-				g.rule(r.Name, r.Description, "on: "+jsString(b), "{ step, violate }", lines)
-				rules = append(rules, r)
-			}
-		}
+		rulebookGenAppendStepRules(g, b, f, names, facts, runs, private, &rules, &suggestions)
 	}
-
-	// How completed threads finish.
 	if len(completed) >= th.MinPathThreads {
-		inAll := map[string]int{}
-		lasts := map[string]int{}
-		for _, r := range completed {
-			seen := map[string]bool{}
-			for _, st := range r.data.Steps {
-				if !seen[st.Name] {
-					seen[st.Name] = true
-					inAll[st.Name]++
-				}
-			}
-			lasts[r.data.Steps[len(r.data.Steps)-1].Name]++
-		}
-		var required []string
-		for _, n := range names {
-			if inAll[n] == len(completed) {
-				required = append(required, n)
-			}
-		}
-		if len(required) > 0 {
-			r := DraftRule{
-				Name:        "Completed threads include " + andList(required),
-				Description: "A completed thread has " + andList(required) + ".",
-				Kind:        "required", Trigger: "$thread.completed",
-				Evidence: evidence(len(completed), "that completed"),
-			}
-			g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
-				fmt.Sprintf("const missing = %s.filter((name) => !thread.has(name));", jsArray(required)),
-				"if (missing.length > 0) {",
-				fmt.Sprintf(`  violate(%s + missing.join(", "));`, jsString("Completed without ")),
-				"}",
-			})
-			rules = append(rules, r)
-		}
-		ends := sortedKeys(lasts, names)
-		r := DraftRule{
-			Name:        "Completed threads end on " + orList(ends),
-			Description: "A completed thread's last step is " + orList(ends) + ".",
-			Kind:        "end", Trigger: "$thread.completed",
-			Evidence: evidence(len(completed), "that completed"),
-		}
-		g.rule(r.Name, r.Description, `on: "$thread.completed"`, "{ thread, violate }", []string{
-			"const last = thread.steps[thread.steps.length - 1]?.name;",
-			fmt.Sprintf("if (last !== undefined && !%s.includes(last)) {", jsArray(ends)),
-			fmt.Sprintf("  violate(%s + last);", jsString("Completed threads end on "+orList(ends)+", not ")),
-			"}",
-		})
-		rules = append(rules, r)
+		rulebookGenAppendCompletedRules(g, completed, names, &rules)
 	}
 
 	header := []string{
@@ -917,8 +1079,7 @@ func present(v any) bool {
 	return true
 }
 
-// detailChecks writes checks for context fields every run of a step carried.
-func detailChecks(stepName string, occ []rulebook.Step, private map[string]bool) ([]string, string) {
+func rulebookGenPresentKeys(occ []rulebook.Step) []string {
 	keyCount := map[string]int{}
 	for _, st := range occ {
 		for k, v := range st.Context {
@@ -934,59 +1095,169 @@ func detailChecks(stepName string, occ []rulebook.Step, private map[string]bool)
 		}
 	}
 	sort.Strings(keys)
+	return keys
+}
+
+func rulebookGenInspectContextKey(occ []rulebook.Step, key string) (bool, bool, map[string]bool) {
+	allPositive, allStrings := true, true
+	distinct := map[string]bool{}
+	for _, st := range occ {
+		switch val := st.Context[key].(type) {
+		case float64:
+			allStrings = false
+			if !(val > 0) {
+				allPositive = false
+			}
+		case int, int64:
+			allStrings = false
+			s := fmt.Sprint(val)
+			if s == "0" || strings.HasPrefix(s, "-") {
+				allPositive = false
+			}
+		case string:
+			allPositive = false
+			if len(val) > 32 {
+				allStrings = false
+			}
+			distinct[val] = true
+		default:
+			allPositive, allStrings = false, false
+		}
+	}
+	return allPositive, allStrings, distinct
+}
+
+func rulebookGenIsSmallEnum(hidden, allStrings bool, distinctCount, occCount int) bool {
+	return !hidden && allStrings && distinctCount <= 5 && occCount >= 10 && distinctCount*2 <= occCount
+}
+
+func rulebookGenKeyCheckLines(stepName, k string, occ []rulebook.Step, private map[string]bool) ([]string, string) {
+	ref := "step.context" + jsProp(k)
+	lines := []string{
+		fmt.Sprintf(`if (%s == null || %s === "") {`, ref, ref),
+		fmt.Sprintf("  return violate(%s);", jsString(stepName+" needs "+k)),
+		"}",
+	}
+	desc := k + " is set"
+	hidden := private[k] || sensitiveKeyRe.MatchString(k)
+	allPositive, allStrings, distinct := rulebookGenInspectContextKey(occ, k)
+	switch {
+	case allPositive:
+		lines = append(lines, fmt.Sprintf("if (!(Number(%s) > 0)) {", ref),
+			fmt.Sprintf("  return violate(%s);", jsString(k+" must be above 0")), "}")
+		desc = k + " is above 0"
+	case rulebookGenIsSmallEnum(hidden, allStrings, len(distinct), len(occ)):
+		values := make([]string, 0, len(distinct))
+		for v := range distinct {
+			values = append(values, v)
+		}
+		sort.Strings(values)
+		lines = append(lines, fmt.Sprintf("if (!%s.includes(%s)) {", jsArray(values), ref),
+			fmt.Sprintf("  return violate(%s);", jsString(k+" must be "+orList(values))), "}")
+		desc = k + " is " + orList(values)
+	}
+	return lines, desc
+}
+
+// detailChecks writes checks for context fields every run of a step carried.
+func detailChecks(stepName string, occ []rulebook.Step, private map[string]bool) ([]string, string) {
+	keys := rulebookGenPresentKeys(occ)
 	var lines, descs []string
 	for _, k := range keys {
-		ref := "step.context" + jsProp(k)
-		lines = append(lines, fmt.Sprintf(`if (%s == null || %s === "") {`, ref, ref),
-			fmt.Sprintf("  return violate(%s);", jsString(stepName+" needs "+k)), "}")
-		desc := k + " is set"
-		hidden := private[k] || sensitiveKeyRe.MatchString(k)
-		allPositive, allStrings := true, true
-		distinct := map[string]bool{}
-		for _, st := range occ {
-			v := st.Context[k]
-			switch val := v.(type) {
-			case float64:
-				allStrings = false
-				if !(val > 0) {
-					allPositive = false
-				}
-			case int, int64:
-				allStrings = false
-				if fmt.Sprint(val) == "0" || strings.HasPrefix(fmt.Sprint(val), "-") {
-					allPositive = false
-				}
-			case string:
-				allPositive = false
-				if len(val) > 32 {
-					allStrings = false
-				}
-				distinct[val] = true
-			default:
-				allPositive, allStrings = false, false
-			}
-		}
-		switch {
-		case allPositive:
-			lines = append(lines, fmt.Sprintf("if (!(Number(%s) > 0)) {", ref),
-				fmt.Sprintf("  return violate(%s);", jsString(k+" must be above 0")), "}")
-			desc = k + " is above 0"
-		case !hidden && allStrings && len(distinct) <= 5 && len(occ) >= 10 && len(distinct)*2 <= len(occ):
-			values := make([]string, 0, len(distinct))
-			for v := range distinct {
-				values = append(values, v)
-			}
-			sort.Strings(values)
-			lines = append(lines, fmt.Sprintf("if (!%s.includes(%s)) {", jsArray(values), ref),
-				fmt.Sprintf("  return violate(%s);", jsString(k+" must be "+orList(values))), "}")
-			desc = k + " is " + orList(values)
-		}
+		kLines, desc := rulebookGenKeyCheckLines(stepName, k, occ, private)
+		lines = append(lines, kLines...)
 		descs = append(descs, desc)
 	}
 	if len(lines) == 0 {
 		return nil, ""
 	}
 	return lines, "When " + stepName + " lands, " + andList(descs) + "."
+}
+
+func rulebookGenFindFollowingStep(steps []rulebook.Step, b string, aAt time.Time) (time.Duration, bool, bool) {
+	for _, later := range steps {
+		if later.Name != b {
+			continue
+		}
+		bAt, err := time.Parse(time.RFC3339Nano, later.At)
+		if err != nil || bAt.Before(aAt) {
+			continue
+		}
+		succeeded := strings.EqualFold(later.Status, "success") || strings.EqualFold(later.Status, "completed")
+		return bAt.Sub(aAt), succeeded, true
+	}
+	return 0, false, false
+}
+
+func rulebookGenMeasureRunTiming(r *threadRun, a, b string, longest *time.Duration, allBSucceeded *bool) (bool, bool) {
+	hasASuccess := false
+	for i, st := range r.data.Steps {
+		if st.Name != a || !strings.EqualFold(st.Status, "success") {
+			continue
+		}
+		aAt, err := time.Parse(time.RFC3339Nano, st.At)
+		if err != nil {
+			return hasASuccess, false
+		}
+		hasASuccess = true
+		gap, bSucceeded, foundB := rulebookGenFindFollowingStep(r.data.Steps[i+1:], b, aAt)
+		if !foundB {
+			return hasASuccess, false
+		}
+		if gap > *longest {
+			*longest = gap
+		}
+		if !bSucceeded {
+			*allBSucceeded = false
+		}
+	}
+	return hasASuccess, true
+}
+
+func rulebookGenMeasurePredTiming(a, b string, runs []*threadRun) (time.Duration, int, bool, bool) {
+	var longest time.Duration
+	aSuccessThreads := 0
+	allFollowed := true
+	allBSucceeded := true
+	for _, r := range runs {
+		hasASuccess, followed := rulebookGenMeasureRunTiming(r, a, b, &longest, &allBSucceeded)
+		if !followed {
+			allFollowed = false
+		}
+		if hasASuccess {
+			aSuccessThreads++
+		}
+	}
+	return longest, aSuccessThreads, allFollowed, allBSucceeded
+}
+
+func rulebookGenEmitTimingRule(
+	g *codeGen,
+	a, b, waitStr string,
+	longest time.Duration,
+	aSuccessThreads int,
+	allBSucceeded bool,
+) DraftRule {
+	checkFn, verb, descVerb := "thread.has", "land", "lands"
+	if allBSucceeded {
+		checkFn, verb, descVerb = "thread.succeeded", "succeed", "succeeds"
+	}
+	ruleName := fmt.Sprintf("%s within %s of %s", b, waitStr, a)
+	desc := fmt.Sprintf("%s %s within %s of %s.", b, descVerb, waitStr, a)
+	trigger := fmt.Sprintf("after: { step: %s, wait: %s }", jsString(a), jsString(waitStr))
+	g.rule(ruleName, desc, trigger, "{ thread, violate }", []string{
+		fmt.Sprintf("if (!%s(%s)) {", checkFn, jsString(b)),
+		fmt.Sprintf("  violate(%s);", jsString(fmt.Sprintf("%s did not %s within %s of %s", b, verb, waitStr, a))),
+		"}",
+	})
+	return DraftRule{
+		Name:        ruleName,
+		Description: desc,
+		Kind:        "timing",
+		Step:        b,
+		Trigger:     "after",
+		Evidence:    fmt.Sprintf("True in all %s with %s (max observed %s)", plural(aSuccessThreads, "right thread", "right threads"), a, roundUp(longest)),
+	}
 }
 
 // appendTimingRules emits real `after: { step, wait }` rules whenever every
@@ -996,49 +1267,7 @@ func appendTimingRules(g *codeGen, b string, preds []string, runs []*threadRun) 
 	var outRules []DraftRule
 	var outSuggestions []DraftSuggestion
 	for _, a := range preds {
-		var longest time.Duration
-		aSuccessThreads := 0
-		allFollowed := true
-		allBSucceeded := true
-		for _, r := range runs {
-			hasASuccess := false
-			for i, st := range r.data.Steps {
-				if st.Name != a || !strings.EqualFold(st.Status, "success") {
-					continue
-				}
-				aAt, err := time.Parse(time.RFC3339Nano, st.At)
-				if err != nil {
-					allFollowed = false
-					break
-				}
-				hasASuccess = true
-				foundB := false
-				for _, later := range r.data.Steps[i+1:] {
-					if later.Name != b {
-						continue
-					}
-					bAt, err := time.Parse(time.RFC3339Nano, later.At)
-					if err != nil || bAt.Before(aAt) {
-						continue
-					}
-					foundB = true
-					if gap := bAt.Sub(aAt); gap > longest {
-						longest = gap
-					}
-					if !strings.EqualFold(later.Status, "success") && !strings.EqualFold(later.Status, "completed") {
-						allBSucceeded = false
-					}
-					break
-				}
-				if !foundB {
-					allFollowed = false
-					break
-				}
-			}
-			if hasASuccess {
-				aSuccessThreads++
-			}
-		}
+		longest, aSuccessThreads, allFollowed, allBSucceeded := rulebookGenMeasurePredTiming(a, b, runs)
 		if aSuccessThreads < 5 || !allFollowed || longest <= 0 {
 			continue
 		}
@@ -1050,30 +1279,7 @@ func appendTimingRules(g *codeGen, b string, preds []string, runs []*threadRun) 
 			})
 			continue
 		}
-		checkFn := "thread.has"
-		verb := "land"
-		descVerb := "lands"
-		if allBSucceeded {
-			checkFn = "thread.succeeded"
-			verb = "succeed"
-			descVerb = "succeeds"
-		}
-		ruleName := fmt.Sprintf("%s within %s of %s", b, waitStr, a)
-		desc := fmt.Sprintf("%s %s within %s of %s.", b, descVerb, waitStr, a)
-		trigger := fmt.Sprintf("after: { step: %s, wait: %s }", jsString(a), jsString(waitStr))
-		g.rule(ruleName, desc, trigger, "{ thread, violate }", []string{
-			fmt.Sprintf("if (!%s(%s)) {", checkFn, jsString(b)),
-			fmt.Sprintf("  violate(%s);", jsString(fmt.Sprintf("%s did not %s within %s of %s", b, verb, waitStr, a))),
-			"}",
-		})
-		outRules = append(outRules, DraftRule{
-			Name:        ruleName,
-			Description: desc,
-			Kind:        "timing",
-			Step:        b,
-			Trigger:     "after",
-			Evidence:    fmt.Sprintf("True in all %s with %s (max observed %s)", plural(aSuccessThreads, "right thread", "right threads"), a, roundUp(longest)),
-		})
+		outRules = append(outRules, rulebookGenEmitTimingRule(g, a, b, waitStr, longest, aSuccessThreads, allBSucceeded))
 	}
 	return outRules, outSuggestions
 }

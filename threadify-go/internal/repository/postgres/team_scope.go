@@ -44,52 +44,80 @@ func WithTeamScope(ctx context.Context, scope TeamScope) context.Context {
 	return context.WithValue(ctx, ctxTeamScopeKey, scope)
 }
 
+func trimTeamArg(teamArg *string) (string, bool) {
+	if teamArg == nil {
+		return "", false
+	}
+	lookup := strings.TrimSpace(*teamArg)
+	return lookup, lookup != ""
+}
+
+func emptyTeamScope() TeamScope {
+	return TeamScope{All: false, TeamIDs: []string{}}
+}
+
+func lookupTeamIDByGet(ctx context.Context, pool *pgxpool.Pool, companyID, lookup string, includeDeleted bool) (string, bool, error) {
+	if pool == nil {
+		return lookup, true, nil
+	}
+	t, err := teams.Get(ctx, pool, companyID, lookup, includeDeleted)
+	if errors.Is(err, teams.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return t.ID, true, nil
+}
+
+func lookupTeamIDByName(ctx context.Context, pool *pgxpool.Pool, companyID, lookup string, includeDeleted bool) (string, bool, error) {
+	if pool == nil {
+		return lookup, true, nil
+	}
+	t, err := teams.Lookup(ctx, pool, companyID, lookup, includeDeleted)
+	if errors.Is(err, teams.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return t.ID, true, nil
+}
+
+func applyAdminTeamResolution(ctx context.Context, id string, found bool, err error) (context.Context, error) {
+	if err != nil {
+		return ctx, err
+	}
+	if !found {
+		return WithTeamScope(ctx, emptyTeamScope()), nil
+	}
+	return WithTeamFilter(ctx, id), nil
+}
+
 // ApplyTeamFilter resolves an optional team filter argument (ID or slug) into
 // the context's TeamScope. Admins may filter to any team (including deleted);
 // non-admins may only match their own active team and otherwise get an empty scope.
 func ApplyTeamFilter(ctx context.Context, pool *pgxpool.Pool, companyID string, teamArg *string) (context.Context, error) {
-	if teamArg == nil {
+	lookup, ok := trimTeamArg(teamArg)
+	if !ok {
 		return ctx, nil
 	}
-	lookup := strings.TrimSpace(*teamArg)
-	if lookup == "" {
-		return ctx, nil
-	}
-	empty := TeamScope{All: false, TeamIDs: []string{}}
 	if sharedauth.CallerSeesAllTeams(ctx) {
-		if pool == nil {
-			return WithTeamFilter(ctx, lookup), nil
-		}
-		t, err := teams.Get(ctx, pool, companyID, lookup, true)
-		if errors.Is(err, teams.ErrNotFound) {
-			return WithTeamScope(ctx, empty), nil
-		}
-		if err != nil {
-			return ctx, err
-		}
-		return WithTeamFilter(ctx, t.ID), nil
+		id, found, err := lookupTeamIDByGet(ctx, pool, companyID, lookup, true)
+		return applyAdminTeamResolution(ctx, id, found, err)
 	}
 	callerTeam := sharedauth.CallerTeamID(ctx)
 	if callerTeam == "" {
-		return WithTeamScope(ctx, empty), nil
+		return WithTeamScope(ctx, emptyTeamScope()), nil
 	}
-	if pool == nil {
-		if lookup == callerTeam {
-			return ctx, nil
-		}
-		return WithTeamScope(ctx, empty), nil
-	}
-	t, err := teams.Get(ctx, pool, companyID, lookup, false)
-	if errors.Is(err, teams.ErrNotFound) {
-		return WithTeamScope(ctx, empty), nil
-	}
+	id, found, err := lookupTeamIDByGet(ctx, pool, companyID, lookup, false)
 	if err != nil {
 		return ctx, err
 	}
-	if t.ID == callerTeam {
-		return ctx, nil
+	if !found || id != callerTeam {
+		return WithTeamScope(ctx, emptyTeamScope()), nil
 	}
-	return WithTeamScope(ctx, empty), nil
+	return ctx, nil
 }
 
 // ApplyThreadTeamFilter resolves an optional thread team filter argument (ID, slug, or name)
@@ -99,55 +127,32 @@ func ApplyTeamFilter(ctx context.Context, pool *pgxpool.Pool, companyID string, 
 //     invited to); filtering by another team intersects their own team with the requested team
 //     so they only see threads where both teams participate.
 func ApplyThreadTeamFilter(ctx context.Context, pool *pgxpool.Pool, companyID string, teamArg *string) (context.Context, error) {
-	if teamArg == nil {
+	lookup, ok := trimTeamArg(teamArg)
+	if !ok {
 		return ctx, nil
 	}
-	lookup := strings.TrimSpace(*teamArg)
-	if lookup == "" {
-		return ctx, nil
-	}
-	empty := TeamScope{All: false, TeamIDs: []string{}}
 	if sharedauth.CallerSeesAllTeams(ctx) {
-		if pool == nil {
-			return WithTeamFilter(ctx, lookup), nil
-		}
-		t, err := teams.Lookup(ctx, pool, companyID, lookup, true)
-		if errors.Is(err, teams.ErrNotFound) {
-			return WithTeamScope(ctx, empty), nil
-		}
-		if err != nil {
-			return ctx, err
-		}
-		return WithTeamFilter(ctx, t.ID), nil
+		id, found, err := lookupTeamIDByName(ctx, pool, companyID, lookup, true)
+		return applyAdminTeamResolution(ctx, id, found, err)
 	}
 	callerTeam := sharedauth.CallerTeamID(ctx)
 	if callerTeam == "" {
-		return WithTeamScope(ctx, empty), nil
+		return WithTeamScope(ctx, emptyTeamScope()), nil
 	}
-	if pool == nil {
-		if lookup == callerTeam {
-			return ctx, nil
-		}
-		return WithTeamScope(ctx, TeamScope{
-			All:             false,
-			TeamIDs:         []string{callerTeam},
-			RequiredTeamIDs: []string{lookup},
-		}), nil
-	}
-	t, err := teams.Lookup(ctx, pool, companyID, lookup, true)
-	if errors.Is(err, teams.ErrNotFound) {
-		return WithTeamScope(ctx, empty), nil
-	}
+	id, found, err := lookupTeamIDByName(ctx, pool, companyID, lookup, true)
 	if err != nil {
 		return ctx, err
 	}
-	if t.ID == callerTeam {
+	if !found {
+		return WithTeamScope(ctx, emptyTeamScope()), nil
+	}
+	if id == callerTeam {
 		return ctx, nil
 	}
 	return WithTeamScope(ctx, TeamScope{
 		All:             false,
 		TeamIDs:         []string{callerTeam},
-		RequiredTeamIDs: []string{t.ID},
+		RequiredTeamIDs: []string{id},
 	}), nil
 }
 
@@ -271,34 +276,28 @@ func (s TeamScope) AllowsRulebookRead(c *domain.StoredRulebook) bool {
 
 // ThreadVisible checks whether threadID is visible to this TeamScope in a single SQL query.
 func (s TeamScope) ThreadVisible(ctx context.Context, pool *pgxpool.Pool, threadID string) (bool, error) {
-	if !s.All && len(s.RequiredTeamIDs) > 0 {
-		if len(s.TeamIDs) == 0 || pool == nil {
-			return false, nil
+	if s.All {
+		if len(s.RequiredTeamIDs) == 0 {
+			return true, nil
 		}
-		var ok bool
-		err := pool.QueryRow(ctx,
-			`SELECT threadify_thread_in_teams($1, $2) AND threadify_thread_in_teams($1, $3)`,
-			threadID, s.TeamIDs, s.RequiredTeamIDs,
-		).Scan(&ok)
-		return err == nil && ok, err
+		return queryThreadInTeams(ctx, pool, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.RequiredTeamIDs)
 	}
-	if !s.All {
-		if len(s.TeamIDs) == 0 || pool == nil {
-			return false, nil
-		}
-		var ok bool
-		err := pool.QueryRow(ctx, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.TeamIDs).Scan(&ok)
-		return err == nil && ok, err
+	if len(s.TeamIDs) == 0 {
+		return false, nil
 	}
 	if len(s.RequiredTeamIDs) > 0 {
-		if pool == nil {
-			return false, nil
-		}
-		var ok bool
-		err := pool.QueryRow(ctx, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.RequiredTeamIDs).Scan(&ok)
-		return err == nil && ok, err
+		return queryThreadInTeams(ctx, pool, `SELECT threadify_thread_in_teams($1, $2) AND threadify_thread_in_teams($1, $3)`, threadID, s.TeamIDs, s.RequiredTeamIDs)
 	}
-	return true, nil
+	return queryThreadInTeams(ctx, pool, `SELECT threadify_thread_in_teams($1, $2)`, threadID, s.TeamIDs)
+}
+
+func queryThreadInTeams(ctx context.Context, pool *pgxpool.Pool, query string, args ...any) (bool, error) {
+	if pool == nil {
+		return false, nil
+	}
+	var ok bool
+	err := pool.QueryRow(ctx, query, args...).Scan(&ok)
+	return err == nil && ok, err
 }
 
 // AllowsTeam reports whether a resource owned by resourceTeamID is visible/writable under this scope.

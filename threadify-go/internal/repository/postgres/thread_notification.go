@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 )
@@ -28,6 +29,21 @@ func (r *ThreadNotificationRepository) GetThreadNotifications(
 	threadID string,
 	options *domain.ThreadNotificationQueryOptions,
 ) ([]*domain.ThreadNotification, error) {
+	query, args := buildThreadNotificationsQuery(threadID, options)
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query thread notifications: %w", err)
+	}
+	defer rows.Close()
+
+	return scanThreadNotificationRows(rows, "notification", "notifications")
+}
+
+func buildThreadNotificationsQuery(
+	threadID string,
+	options *domain.ThreadNotificationQueryOptions,
+) (string, []interface{}) {
 	query := `
 		SELECT 
 			COALESCE(payload->>'notificationId', payload->>'notification_id') as notification_id,
@@ -51,133 +67,127 @@ func (r *ThreadNotificationRepository) GetThreadNotifications(
 	args := []interface{}{threadID}
 	argIndex := 2
 
-	// Add optional filters
 	if options != nil {
-		if options.StepID != "" {
-			query += fmt.Sprintf(" AND step_id = $%d", argIndex)
-			args = append(args, options.StepID)
-			argIndex++
+		filters := []struct {
+			clause string
+			val    string
+		}{
+			{" AND step_id = $%d", options.StepID},
+			{" AND SPLIT_PART(step_id, ':', 1) = $%d", options.StepName},
+			{" AND payload->>'source' = $%d", options.Source},
+			{" AND COALESCE(payload->>'notificationType', payload->>'notification_type') = $%d", options.NotificationType},
 		}
-
-		if options.StepName != "" {
-			query += fmt.Sprintf(" AND SPLIT_PART(step_id, ':', 1) = $%d", argIndex)
-			args = append(args, options.StepName)
-			argIndex++
-		}
-
-		if options.Source != "" {
-			query += fmt.Sprintf(" AND payload->>'source' = $%d", argIndex)
-			args = append(args, options.Source)
-			argIndex++
-		}
-
-		if options.NotificationType != "" {
-			query += fmt.Sprintf(" AND COALESCE(payload->>'notificationType', payload->>'notification_type') = $%d", argIndex)
-			args = append(args, options.NotificationType)
-			argIndex++
-		}
-
-		if len(options.Severity) > 0 {
-			placeholders := make([]string, len(options.Severity))
-			for i, sev := range options.Severity {
-				placeholders[i] = fmt.Sprintf("$%d", argIndex)
-				args = append(args, sev)
+		for _, f := range filters {
+			if f.val != "" {
+				query += fmt.Sprintf(f.clause, argIndex)
+				args = append(args, f.val)
 				argIndex++
 			}
-			query += fmt.Sprintf(" AND payload->>'severity' IN (%s)", strings.Join(placeholders, ","))
 		}
+		query, args, argIndex = appendSeverityInFilter(query, args, argIndex, "payload->>'severity'", options.Severity)
 	}
 
 	// Order by timestamp descending (newest first)
 	query += " ORDER BY recorded_at DESC"
 
-	// Add limit and offset
-	if options != nil {
-		if options.Limit > 0 {
-			query += fmt.Sprintf(" LIMIT $%d", argIndex)
-			args = append(args, options.Limit)
-			argIndex++
-		} else {
-			// Default limit to prevent excessive results
-			query += fmt.Sprintf(" LIMIT $%d", argIndex)
-			args = append(args, 100)
-			argIndex++
-		}
-
-		if options.Offset > 0 {
-			query += fmt.Sprintf(" OFFSET $%d", argIndex)
-			args = append(args, options.Offset)
-		}
-	} else {
-		// Default limit
+	if options == nil {
 		query += " LIMIT 100"
+		return query, args
 	}
+	query, args = appendNotificationPagination(query, args, argIndex, options.Limit, options.Offset)
+	return query, args
+}
 
-	rows, err := r.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query thread notifications: %w", err)
+func appendSeverityInFilter(query string, args []interface{}, argIndex int, expr string, severity []string) (string, []interface{}, int) {
+	if len(severity) == 0 {
+		return query, args, argIndex
 	}
-	defer rows.Close()
+	placeholders := make([]string, len(severity))
+	for i, sev := range severity {
+		placeholders[i] = fmt.Sprintf("$%d", argIndex)
+		args = append(args, sev)
+		argIndex++
+	}
+	query += fmt.Sprintf(" AND %s IN (%s)", expr, strings.Join(placeholders, ","))
+	return query, args, argIndex
+}
 
+func appendNotificationPagination(query string, args []interface{}, argIndex, limit, offset int) (string, []interface{}) {
+	effectiveLimit := limit
+	if effectiveLimit <= 0 {
+		effectiveLimit = 100
+	}
+	query += fmt.Sprintf(" LIMIT $%d", argIndex)
+	args = append(args, effectiveLimit)
+	argIndex++
+
+	if offset > 0 {
+		query += fmt.Sprintf(" OFFSET $%d", argIndex)
+		args = append(args, offset)
+	}
+	return query, args
+}
+
+func scanThreadNotificationRows(rows pgx.Rows, singularLabel, pluralLabel string) ([]*domain.ThreadNotification, error) {
 	var notifications []*domain.ThreadNotification
 	for rows.Next() {
-		var notif domain.ThreadNotification
-		var detailsStr *string
-		var idempotencyKey, stepStatus, validationStatus, violationType, severity *string
-
-		err := rows.Scan(
-			&notif.NotificationID,
-			&notif.ThreadID,
-			&notif.StepID,
-			&notif.StepName,
-			&idempotencyKey,
-			&notif.Source,
-			&notif.NotificationType,
-			&stepStatus,
-			&validationStatus,
-			&violationType,
-			&severity,
-			&notif.Message,
-			&detailsStr,
-			&notif.Timestamp,
-		)
+		notif, err := scanThreadNotificationRow(rows, singularLabel)
 		if err != nil {
-			return nil, fmt.Errorf("failed to scan notification: %w", err)
+			return nil, err
 		}
-
-		// Handle nullable fields
-		if idempotencyKey != nil {
-			notif.IdempotencyKey = *idempotencyKey
-		}
-		if stepStatus != nil {
-			notif.StepStatus = *stepStatus
-		}
-		if validationStatus != nil {
-			notif.ValidationStatus = *validationStatus
-		}
-		if violationType != nil {
-			notif.ViolationType = *violationType
-		}
-		if severity != nil {
-			notif.Severity = *severity
-		}
-
-		// Parse details JSON string if present
-		// Details is stored as a JSON string within the JSONB payload
-		if detailsStr != nil && *detailsStr != "" {
-			if err := json.Unmarshal([]byte(*detailsStr), &notif.Details); err != nil {
-				return nil, fmt.Errorf("failed to parse details JSON: %w", err)
-			}
-		}
-
-		notifications = append(notifications, &notif)
+		notifications = append(notifications, notif)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating notifications: %w", err)
+		return nil, fmt.Errorf("error iterating %s: %w", pluralLabel, err)
+	}
+	return notifications, nil
+}
+
+func scanThreadNotificationRow(rows pgx.Rows, label string) (*domain.ThreadNotification, error) {
+	var notif domain.ThreadNotification
+	var detailsStr *string
+	var idempotencyKey, stepStatus, validationStatus, violationType, severity *string
+
+	err := rows.Scan(
+		&notif.NotificationID,
+		&notif.ThreadID,
+		&notif.StepID,
+		&notif.StepName,
+		&idempotencyKey,
+		&notif.Source,
+		&notif.NotificationType,
+		&stepStatus,
+		&validationStatus,
+		&violationType,
+		&severity,
+		&notif.Message,
+		&detailsStr,
+		&notif.Timestamp,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan %s: %w", label, err)
 	}
 
-	return notifications, nil
+	notif.IdempotencyKey = derefString(idempotencyKey)
+	notif.StepStatus = derefString(stepStatus)
+	notif.ValidationStatus = derefString(validationStatus)
+	notif.ViolationType = derefString(violationType)
+	notif.Severity = derefString(severity)
+
+	if detailsStr != nil && *detailsStr != "" {
+		if err := json.Unmarshal([]byte(*detailsStr), &notif.Details); err != nil {
+			return nil, fmt.Errorf("failed to parse details JSON: %w", err)
+		}
+	}
+
+	return &notif, nil
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // GetNotificationSummary retrieves aggregated counts for a thread (lightweight query)
@@ -236,6 +246,25 @@ func (r *ThreadNotificationRepository) GetGlobalNotifications(
 	limit int,
 	offset int,
 ) ([]*domain.ThreadNotification, error) {
+	query, args := buildGlobalNotificationsQuery(ctx, companyID, rulebookName, refKey, refValue, severity, startedAfter, startedBefore, limit, offset)
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query global notifications: %w", err)
+	}
+	defer rows.Close()
+
+	return scanThreadNotificationRows(rows, "global notification", "global notifications")
+}
+
+func buildGlobalNotificationsQuery(
+	ctx context.Context,
+	companyID string,
+	rulebookName, refKey, refValue *string,
+	severity []string,
+	startedAfter, startedBefore *string,
+	limit, offset int,
+) (string, []interface{}) {
 	query := `
 		SELECT 
 			a.notification_id,
@@ -256,8 +285,7 @@ func (r *ThreadNotificationRepository) GetGlobalNotifications(
 		JOIN threads t ON a.thread_id = t.id
 	`
 
-	// Add joins if we need to filter by refs
-	if (refKey != nil && *refKey != "") || (refValue != nil && *refValue != "") {
+	if derefString(refKey) != "" || derefString(refValue) != "" {
 		query += ` JOIN thread_refs r ON a.thread_id = r.thread_id`
 	}
 
@@ -272,123 +300,25 @@ func (r *ThreadNotificationRepository) GetGlobalNotifications(
 		argIndex += len(scopeArgs)
 	}
 
-	if rulebookName != nil && *rulebookName != "" {
-		query += fmt.Sprintf(" AND t.rulebook_name = $%d", argIndex)
-		args = append(args, *rulebookName)
-		argIndex++
+	optionalFilters := []struct {
+		clause string
+		val    *string
+	}{
+		{" AND t.rulebook_name = $%d", rulebookName},
+		{" AND r.ref_key = $%d", refKey},
+		{" AND r.ref_value = $%d", refValue},
+		{" AND a.timestamp >= $%d", startedAfter},
+		{" AND a.timestamp <= $%d", startedBefore},
 	}
-
-	if refKey != nil && *refKey != "" {
-		query += fmt.Sprintf(" AND r.ref_key = $%d", argIndex)
-		args = append(args, *refKey)
-		argIndex++
-	}
-
-	if refValue != nil && *refValue != "" {
-		query += fmt.Sprintf(" AND r.ref_value = $%d", argIndex)
-		args = append(args, *refValue)
-		argIndex++
-	}
-
-	if len(severity) > 0 {
-		placeholders := make([]string, len(severity))
-		for i, sev := range severity {
-			placeholders[i] = fmt.Sprintf("$%d", argIndex)
-			args = append(args, sev)
+	for _, f := range optionalFilters {
+		if v := derefString(f.val); v != "" {
+			query += fmt.Sprintf(f.clause, argIndex)
+			args = append(args, v)
 			argIndex++
 		}
-		query += fmt.Sprintf(" AND a.severity IN (%s)", strings.Join(placeholders, ","))
 	}
 
-	if startedAfter != nil && *startedAfter != "" {
-		query += fmt.Sprintf(" AND a.timestamp >= $%d", argIndex)
-		args = append(args, *startedAfter)
-		argIndex++
-	}
-
-	if startedBefore != nil && *startedBefore != "" {
-		query += fmt.Sprintf(" AND a.timestamp <= $%d", argIndex)
-		args = append(args, *startedBefore)
-		argIndex++
-	}
-
+	query, args, argIndex = appendSeverityInFilter(query, args, argIndex, "a.severity", severity)
 	query += " ORDER BY a.timestamp DESC"
-
-	if limit > 0 {
-		query += fmt.Sprintf(" LIMIT $%d", argIndex)
-		args = append(args, limit)
-		argIndex++
-	} else {
-		query += fmt.Sprintf(" LIMIT $%d", argIndex)
-		args = append(args, 100)
-		argIndex++
-	}
-
-	if offset > 0 {
-		query += fmt.Sprintf(" OFFSET $%d", argIndex)
-		args = append(args, offset)
-	}
-
-	rows, err := r.pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query global notifications: %w", err)
-	}
-	defer rows.Close()
-
-	var notifications []*domain.ThreadNotification
-	for rows.Next() {
-		var notif domain.ThreadNotification
-		var detailsStr *string
-		var idempotencyKey, stepStatus, validationStatus, violationType, sev *string
-
-		err := rows.Scan(
-			&notif.NotificationID,
-			&notif.ThreadID,
-			&notif.StepID,
-			&notif.StepName,
-			&idempotencyKey,
-			&notif.Source,
-			&notif.NotificationType,
-			&stepStatus,
-			&validationStatus,
-			&violationType,
-			&sev,
-			&notif.Message,
-			&detailsStr,
-			&notif.Timestamp,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan global notification: %w", err)
-		}
-
-		if idempotencyKey != nil {
-			notif.IdempotencyKey = *idempotencyKey
-		}
-		if stepStatus != nil {
-			notif.StepStatus = *stepStatus
-		}
-		if validationStatus != nil {
-			notif.ValidationStatus = *validationStatus
-		}
-		if violationType != nil {
-			notif.ViolationType = *violationType
-		}
-		if sev != nil {
-			notif.Severity = *sev
-		}
-
-		if detailsStr != nil && *detailsStr != "" {
-			if err := json.Unmarshal([]byte(*detailsStr), &notif.Details); err != nil {
-				return nil, fmt.Errorf("failed to parse details JSON: %w", err)
-			}
-		}
-
-		notifications = append(notifications, &notif)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating global notifications: %w", err)
-	}
-
-	return notifications, nil
+	return appendNotificationPagination(query, args, argIndex, limit, offset)
 }

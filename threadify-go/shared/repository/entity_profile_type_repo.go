@@ -62,29 +62,37 @@ func decodeEPTMetrics(raw []byte) ([]domain.EntityTypeMetric, error) {
 	}
 	out := make([]domain.EntityTypeMetric, 0, len(items))
 	for _, m := range items {
-		name := ""
-		if m.TemplateName != nil && *m.TemplateName != "" {
-			name = *m.TemplateName
+		metric, err := decodeEPTMetric(m)
+		if err != nil {
+			return nil, err
 		}
-		if m.CustomName != nil && *m.CustomName != "" {
-			name = *m.CustomName
-		}
-		var customDef *domain.MetricDefinition
-		if len(m.CustomDefinition) > 0 && string(m.CustomDefinition) != "null" {
-			customDef = &domain.MetricDefinition{}
-			if err := json.Unmarshal(m.CustomDefinition, customDef); err != nil {
-				return nil, fmt.Errorf("unmarshal custom_definition: %w", err)
-			}
-		}
-		out = append(out, domain.EntityTypeMetric{
-			ID:               m.ID,
-			TemplateID:       m.TemplateID,
-			Name:             name,
-			Parameters:       m.Parameters,
-			CustomDefinition: customDef,
-		})
+		out = append(out, metric)
 	}
 	return out, nil
+}
+
+func decodeEPTMetric(m encodedEPTMetric) (domain.EntityTypeMetric, error) {
+	name := ""
+	if m.TemplateName != nil && *m.TemplateName != "" {
+		name = *m.TemplateName
+	}
+	if m.CustomName != nil && *m.CustomName != "" {
+		name = *m.CustomName
+	}
+	var customDef *domain.MetricDefinition
+	if len(m.CustomDefinition) > 0 && string(m.CustomDefinition) != "null" {
+		customDef = &domain.MetricDefinition{}
+		if err := json.Unmarshal(m.CustomDefinition, customDef); err != nil {
+			return domain.EntityTypeMetric{}, fmt.Errorf("unmarshal custom_definition: %w", err)
+		}
+	}
+	return domain.EntityTypeMetric{
+		ID:               m.ID,
+		TemplateID:       m.TemplateID,
+		Name:             name,
+		Parameters:       m.Parameters,
+		CustomDefinition: customDef,
+	}, nil
 }
 
 func (r *EntityProfileTypeRepo) GetProfileTypesByCompanyID(ctx context.Context, companyID string) ([]*domain.EntityProfileType, error) {
@@ -287,61 +295,75 @@ func extractParameters(sqlQuery string) []domain.ParameterDef {
 		"team_ids":   {},
 	}
 
-	// 1. Parse explicit parameter definitions from comments
-	defs := make(map[string]domain.ParameterDef)
 	commentMatches := paramCommentRegex.FindAllStringSubmatch(sqlQuery, -1)
+	defs := parseParamCommentDefs(commentMatches, ignoredParams)
+
+	sqlWithoutComments := stripSQLSingleLineComments(sqlQuery)
+	matches := paramRegex.FindAllStringSubmatch(sqlWithoutComments, -1)
+	collectFallbackParamDefs(matches, ignoredParams, defs)
+
+	params := make([]domain.ParameterDef, 0)
+	seen := make(map[string]struct{})
+	params = appendOrderedParamDefs(params, commentMatches, defs, seen)
+	params = appendOrderedParamDefs(params, matches, defs, seen)
+	return params
+}
+
+func parseParamCommentDefs(commentMatches [][]string, ignored map[string]struct{}) map[string]domain.ParameterDef {
+	defs := make(map[string]domain.ParameterDef)
 	for _, match := range commentMatches {
 		if len(match) < 3 {
 			continue
 		}
 		name := match[1]
-		if _, ok := ignoredParams[name]; ok {
+		if _, ok := ignored[name]; ok {
 			continue
 		}
-		typeStr := match[2]
 		desc := ""
 		if len(match) > 3 {
 			desc = match[3]
 		}
-
-		def := domain.ParameterDef{
+		paramType, values := parseParamType(match[2])
+		defs[name] = domain.ParameterDef{
 			Name:        name,
-			Type:        typeStr,
+			Type:        paramType,
 			Description: desc,
+			Values:      values,
 		}
-
-		// Extract enum values
-		if len(typeStr) > 5 && typeStr[:5] == "enum(" && typeStr[len(typeStr)-1] == ')' {
-			inner := typeStr[5 : len(typeStr)-1]
-			var values []string
-			for _, v := range strings.Split(inner, ",") {
-				values = append(values, strings.TrimSpace(v))
-			}
-			def.Type = "enum"
-			def.Values = values
-		}
-
-		defs[name] = def
 	}
+	return defs
+}
 
-	// 2. Fall back to regex-discovered @bindings for params without comments
-	// Strip single-line comments to avoid matching @param inside -- comments
+func parseParamType(typeStr string) (string, []string) {
+	if !strings.HasPrefix(typeStr, "enum(") || !strings.HasSuffix(typeStr, ")") || len(typeStr) <= 5 {
+		return typeStr, nil
+	}
+	inner := typeStr[5 : len(typeStr)-1]
+	parts := strings.Split(inner, ",")
+	values := make([]string, 0, len(parts))
+	for _, v := range parts {
+		values = append(values, strings.TrimSpace(v))
+	}
+	return "enum", values
+}
+
+func stripSQLSingleLineComments(sqlQuery string) string {
 	var lines []string
 	for _, line := range strings.Split(sqlQuery, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "--") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
 			lines = append(lines, line)
 		}
 	}
-	sqlWithoutComments := strings.Join(lines, "\n")
+	return strings.Join(lines, "\n")
+}
 
-	matches := paramRegex.FindAllStringSubmatch(sqlWithoutComments, -1)
+func collectFallbackParamDefs(matches [][]string, ignored map[string]struct{}, defs map[string]domain.ParameterDef) {
 	for _, match := range matches {
 		if len(match) <= 1 {
 			continue
 		}
 		paramName := match[1]
-		if _, ok := ignoredParams[paramName]; ok {
+		if _, ok := ignored[paramName]; ok {
 			continue
 		}
 		if _, ok := defs[paramName]; ok {
@@ -352,20 +374,14 @@ func extractParameters(sqlQuery string) []domain.ParameterDef {
 			Type: "string",
 		}
 	}
+}
 
-	// 3. Build ordered slice (preserve comment order, then fallback order)
-	params := make([]domain.ParameterDef, 0)
-	seen := make(map[string]struct{})
-	for _, match := range commentMatches {
-		name := match[1]
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		if def, ok := defs[name]; ok {
-			params = append(params, def)
-			seen[name] = struct{}{}
-		}
-	}
+func appendOrderedParamDefs(
+	params []domain.ParameterDef,
+	matches [][]string,
+	defs map[string]domain.ParameterDef,
+	seen map[string]struct{},
+) []domain.ParameterDef {
 	for _, match := range matches {
 		if len(match) <= 1 {
 			continue
@@ -379,7 +395,6 @@ func extractParameters(sqlQuery string) []domain.ParameterDef {
 			seen[name] = struct{}{}
 		}
 	}
-
 	return params
 }
 

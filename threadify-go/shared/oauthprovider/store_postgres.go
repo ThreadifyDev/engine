@@ -113,14 +113,7 @@ func scanClient(row pgx.Row) (oauthserver.OAuthClient, *string, error) {
 const clientColumns = `id,client_id,name,client_type,client_secret_hash,redirect_uris,allowed_scopes,created_at,revoked_at`
 
 func (s *PostgresStore) CreateOAuthClient(ctx context.Context, input oauthserver.OAuthClientRegistration[string]) (oauthserver.OAuthClientMutationResult, error) {
-	if strings.TrimSpace(input.Name) == "" || len(input.RedirectURIs) == 0 || len(input.AllowedScopes) == 0 || input.Actor.SubjectID == "" ||
-		(input.ClientType != oauthserver.OAuthClientPublic && input.ClientType != oauthserver.OAuthClientConfidential) {
-		return oauthserver.OAuthClientMutationResult{}, oauthserver.ErrInvalidOAuthClient
-	}
-	if (input.ClientType == oauthserver.OAuthClientConfidential) != (input.ClientSecretHash != "") {
-		return oauthserver.OAuthClientMutationResult{}, oauthserver.ErrInvalidOAuthClient
-	}
-	if len(input.Name) > 120 || !strings.HasPrefix(input.ClientID, Prefixes.ClientID) || !validRedirects(input.RedirectURIs) {
+	if !isValidOAuthClientRegistration(input) {
 		return oauthserver.OAuthClientMutationResult{}, oauthserver.ErrInvalidOAuthClient
 	}
 	id := uuid.New()
@@ -138,6 +131,23 @@ func (s *PostgresStore) CreateOAuthClient(ctx context.Context, input oauthserver
 	}
 	client.HasSecret = secret != nil
 	return oauthserver.OAuthClientMutationResult{Client: client, AuthorizationRevision: rev}, nil
+}
+
+func isValidOAuthClientRegistration(input oauthserver.OAuthClientRegistration[string]) bool {
+	name := strings.TrimSpace(input.Name)
+	if name == "" || len(input.Name) > 120 || input.Actor.SubjectID == "" {
+		return false
+	}
+	if len(input.RedirectURIs) == 0 || len(input.AllowedScopes) == 0 {
+		return false
+	}
+	if input.ClientType != oauthserver.OAuthClientPublic && input.ClientType != oauthserver.OAuthClientConfidential {
+		return false
+	}
+	if (input.ClientType == oauthserver.OAuthClientConfidential) != (input.ClientSecretHash != "") {
+		return false
+	}
+	return strings.HasPrefix(input.ClientID, Prefixes.ClientID) && validRedirects(input.RedirectURIs)
 }
 
 func nullable(value string) *string {
@@ -563,18 +573,31 @@ func (s *PostgresStore) AccessGrant(ctx context.Context, rawToken string) (strin
 func validRedirects(values []string) bool {
 	seen := make(map[string]bool, len(values))
 	for _, raw := range values {
-		parsed, err := url.Parse(raw)
-		if err != nil || raw == "" || strings.TrimSpace(raw) != raw || parsed.Host == "" || parsed.Opaque != "" || parsed.User != nil || parsed.Fragment != "" || seen[raw] {
-			return false
-		}
-		loopback := parsed.Hostname() == "localhost"
-		if ip := net.ParseIP(parsed.Hostname()); ip != nil {
-			loopback = ip.IsLoopback()
-		}
-		if parsed.Scheme != "https" && !(parsed.Scheme == "http" && loopback) {
+		if seen[raw] || !isValidRedirectURI(raw) {
 			return false
 		}
 		seen[raw] = true
 	}
 	return len(seen) > 0
+}
+
+func isValidRedirectURI(raw string) bool {
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.Opaque != "" || parsed.User != nil || parsed.Fragment != "" {
+		return false
+	}
+	if parsed.Scheme == "https" {
+		return true
+	}
+	return parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return host == "localhost"
 }

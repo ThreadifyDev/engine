@@ -116,35 +116,30 @@ func (s *ThreadService) recordAndSealDenial(ctx context.Context, threadID string
 	if !isNew || s.natsArchivalPublisher == nil {
 		return
 	}
-	recordedAt := time.Now().UTC()
-	if denial.LastAt != "" {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, denial.LastAt); parseErr == nil {
-			recordedAt = parsed.UTC()
-		}
-	} else if denial.FirstAt != "" {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, denial.FirstAt); parseErr == nil {
-			recordedAt = parsed.UTC()
-		}
-	}
+	s.sealDenialActivity(ctx, threadID, denial, code)
+}
+
+func (s *ThreadService) sealDenialActivity(ctx context.Context, threadID string, denial rulebook.StepDenial, code string) {
 	var ledgerStore domain.LedgerHashStore
 	if s.repo != nil {
 		ledgerStore, _ = s.repo.(domain.LedgerHashStore)
 	}
-	if err := publishHashedActivity(ctx, ledgerStore, s.natsArchivalPublisher, ledgerActivityInput{
+	err := publishHashedActivity(ctx, ledgerStore, s.natsArchivalPublisher, ledgerActivityInput{
 		ThreadID:     threadID,
 		ActivityType: ActivityTypeStepDenied,
 		StepID:       denial.Step,
 		Status:       "denied",
 		Actor:        denial.Actor,
 		ActorService: ActorServiceRuleEngine,
-		RecordedAt:   recordedAt,
+		RecordedAt:   ledgerActDenialTimestamp(denial),
 		Payload: map[string]string{
 			"step_name": denial.Step,
 			"rule":      denial.Rule,
 			"message":   denial.Message,
 			"code":      code,
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		s.logger.Warn("failed to seal step_denied activity into ledger",
 			zap.String("thread_id", threadID),
 			zap.String("step", denial.Step),
@@ -152,4 +147,17 @@ func (s *ThreadService) recordAndSealDenial(ctx context.Context, threadID string
 			zap.Error(err),
 		)
 	}
+}
+
+func ledgerActDenialTimestamp(denial rulebook.StepDenial) time.Time {
+	raw := denial.LastAt
+	if raw == "" {
+		raw = denial.FirstAt
+	}
+	if raw != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Now().UTC()
 }

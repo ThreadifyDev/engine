@@ -49,44 +49,59 @@ func stripJSComments(src string) string {
 	for i := 0; i < n; {
 		c := src[i]
 		if c == '"' || c == '\'' || c == '`' {
-			quote := c
-			b.WriteByte(c)
-			i++
-			for i < n {
-				ch := src[i]
-				b.WriteByte(ch)
-				i++
-				if ch == '\\' && i < n {
-					b.WriteByte(src[i])
-					i++
-					continue
-				}
-				if ch == quote {
-					break
-				}
-			}
+			i = copyJSStringLiteral(src, i, &b)
 			continue
 		}
-		if c == '/' && i+1 < n && src[i+1] == '/' {
-			i += 2
-			for i < n && src[i] != '\n' {
-				i++
+		if c == '/' && i+1 < n {
+			if src[i+1] == '/' {
+				i = skipJSLineComment(src, i+2)
+				continue
 			}
-			continue
-		}
-		if c == '/' && i+1 < n && src[i+1] == '*' {
-			i += 2
-			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
-				i++
+			if src[i+1] == '*' {
+				i = skipJSBlockComment(src, i+2)
+				b.WriteByte(' ')
+				continue
 			}
-			if i+1 < n {
-				i += 2
-			}
-			b.WriteByte(' ')
-			continue
 		}
 		b.WriteByte(c)
 		i++
 	}
 	return b.String()
+}
+
+func copyJSStringLiteral(src string, start int, b *strings.Builder) int {
+	quote := src[start]
+	b.WriteByte(quote)
+	i := start + 1
+	for i < len(src) {
+		ch := src[i]
+		b.WriteByte(ch)
+		i++
+		if ch == '\\' && i < len(src) {
+			b.WriteByte(src[i])
+			i++
+			continue
+		}
+		if ch == quote {
+			break
+		}
+	}
+	return i
+}
+
+func skipJSLineComment(src string, i int) int {
+	for i < len(src) && src[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func skipJSBlockComment(src string, i int) int {
+	for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
+		i++
+	}
+	if i+1 < len(src) {
+		i += 2
+	}
+	return i
 }

@@ -46,23 +46,12 @@ type runtimeStream struct {
 }
 
 func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, cfg *config.Config, logger *zap.Logger, retainedGuard ...bool) (*Runtime, error) {
-	if js == nil || db == nil || cfg == nil {
-		return nil, errors.New("archiver requires JetStream, PostgreSQL, and configuration")
+	size, interval, stepInterval, err := validateRuntimeParams(js, db, cfg)
+	if err != nil {
+		return nil, err
 	}
 	if logger == nil {
 		logger = zap.NewNop()
-	}
-	size := cfg.Archiver.Streams.BatchSize
-	interval := cfg.Archiver.Streams.BlockTimeout
-	stepInterval := cfg.Archiver.Streams.StepStateFlushInterval
-	if size <= 0 {
-		return nil, errors.New("archiver batch size must be positive")
-	}
-	if interval <= 0 {
-		return nil, errors.New("archiver block timeout must be positive")
-	}
-	if stepInterval <= 0 {
-		stepInterval = 5 * time.Second
 	}
 	general, err := NewNATSConsumer(js, db, metrics, size, interval, "archiver", cfg, logger)
 	if err != nil {
@@ -70,16 +59,46 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 	}
 	// A company can enable retention at any time, and tombstones outlive the
 	// policy, so production writers always enable this guard.
-	if len(retainedGuard) > 0 && retainedGuard[0] {
-		general.retentionGuard = true
-	}
+	general.retentionGuard = len(retainedGuard) > 0 && retainedGuard[0]
 	steps, err := NewStepStateConsumer(js, db, size, stepInterval, "step-state-archivers", logger)
 	if err != nil {
 		return nil, err
 	}
 	steps.SetRetentionEnabled(general.retentionGuard)
-	r := &Runtime{js: js, cfg: cfg, logger: logger, batchSize: size, stop: make(chan struct{}), done: make(chan struct{}), metadataDone: make(chan struct{})}
-	for _, s := range []struct {
+	r := &Runtime{
+		js:           js,
+		cfg:          cfg,
+		logger:       logger,
+		batchSize:    size,
+		stop:         make(chan struct{}),
+		done:         make(chan struct{}),
+		metadataDone: make(chan struct{}),
+		streams:      buildRuntimeStreams(general, steps, interval, stepInterval),
+	}
+	return r, nil
+}
+
+func validateRuntimeParams(js JetStreamPublisher, db DBExecer, cfg *config.Config) (int, time.Duration, time.Duration, error) {
+	if js == nil || db == nil || cfg == nil {
+		return 0, 0, 0, errors.New("archiver requires JetStream, PostgreSQL, and configuration")
+	}
+	size := cfg.Archiver.Streams.BatchSize
+	interval := cfg.Archiver.Streams.BlockTimeout
+	stepInterval := cfg.Archiver.Streams.StepStateFlushInterval
+	if size <= 0 {
+		return 0, 0, 0, errors.New("archiver batch size must be positive")
+	}
+	if interval <= 0 {
+		return 0, 0, 0, errors.New("archiver block timeout must be positive")
+	}
+	if stepInterval <= 0 {
+		stepInterval = 5 * time.Second
+	}
+	return size, interval, stepInterval, nil
+}
+
+func buildRuntimeStreams(general *NATSConsumer, steps *StepStateConsumer, interval, stepInterval time.Duration) []*runtimeStream {
+	defs := []struct {
 		name, subject string
 		process       func(context.Context, []jetstream.Msg) error
 	}{
@@ -88,11 +107,25 @@ func NewRuntime(js JetStreamPublisher, db DBExecer, metrics MetricsInvalidator, 
 		{"thread_access", "access.thread", general.processThreadAccess},
 		{"thread_validations", "validations.thread", general.processThreadValidations},
 		{"thread_notifications", "notifications.thread", general.processThreadNotifications},
-	} {
-		r.streams = append(r.streams, &runtimeStream{name: s.name, subject: s.subject, durable: "archiver-" + s.name, interval: interval, processor: s.process})
 	}
-	r.streams = append(r.streams, &runtimeStream{name: natsrepo.StreamStepState, subject: natsrepo.SubjectStepState, durable: "step-state-archivers", interval: stepInterval, processor: steps.processMessages})
-	return r, nil
+	streams := make([]*runtimeStream, 0, len(defs)+1)
+	for _, s := range defs {
+		streams = append(streams, &runtimeStream{
+			name:      s.name,
+			subject:   s.subject,
+			durable:   "archiver-" + s.name,
+			interval:  interval,
+			processor: s.process,
+		})
+	}
+	streams = append(streams, &runtimeStream{
+		name:      natsrepo.StreamStepState,
+		subject:   natsrepo.SubjectStepState,
+		durable:   "step-state-archivers",
+		interval:  stepInterval,
+		processor: steps.processMessages,
+	})
+	return streams
 }
 
 // Start establishes every durable consumer and iterator before any worker runs.
@@ -231,44 +264,9 @@ func (r *Runtime) runStream(ctx context.Context, s *runtimeStream) {
 	defer s.healthy.Store(false)
 	messages := make(chan jetstream.Msg, r.batchSize)
 	readerDone := make(chan struct{})
-	go func() {
-		defer close(readerDone)
-		defer close(messages)
-		backoff := 100 * time.Millisecond
-		for {
-			msg, err := s.iter.Next()
-			if err != nil {
-				select {
-				case <-r.stop:
-					return
-				default:
-				}
-				s.healthy.Store(false)
-				if errors.Is(err, jetstream.ErrMsgIteratorClosed) {
-					r.logger.Error("archiver iterator closed unexpectedly", zap.String("stream", s.name), zap.Error(err))
-					return
-				}
-				r.logger.Error("archiver pull failed", zap.String("stream", s.name), zap.Error(err))
-				StreamConsumptionErrors.WithLabelValues(s.name).Inc()
-				timer := time.NewTimer(backoff)
-				select {
-				case <-r.stop:
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-				backoff = min(2*backoff, 30*time.Second)
-				continue
-			}
-			backoff = 100 * time.Millisecond
-			select {
-			case messages <- msg:
-			case <-r.stop:
-				return
-			}
-		}
-	}()
+	go r.readRuntimeStream(s, messages, readerDone)
 	defer func() { s.iter.Stop(); <-readerDone }()
+
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	batch := make([]jetstream.Msg, 0, r.batchSize)
@@ -276,75 +274,8 @@ func (r *Runtime) runStream(ctx context.Context, s *runtimeStream) {
 		if len(batch) == 0 {
 			return
 		}
-		writeCtx, closing := r.processingContext(ctx)
-		if closing {
-			reason = "shutdown"
-		}
-		BatchSize.WithLabelValues(s.name).Observe(float64(len(batch)))
-		start := time.Now()
-		var err error
-		if closing {
-			err = r.waitForShutdownMetadata(writeCtx, s)
-		}
-		if err == nil {
-			err = s.processor(writeCtx, batch)
-		}
-		if !closing {
-			var shutdownCtx context.Context
-			shutdownCtx, closing = r.processingContext(ctx)
-			// A normal in-flight batch can discover a missing thread just as
-			// shutdown begins. Retry once after metadata completes instead of
-			// treating the scheduling race as a permanent shutdown failure.
-			if closing && errors.Is(err, ErrThreadNotFound) && s.name != "thread_metadata" {
-				if waitErr := r.waitForShutdownMetadata(shutdownCtx, s); waitErr != nil {
-					err = waitErr
-				} else {
-					err = s.processor(shutdownCtx, batch)
-				}
-			}
-		}
-		BatchProcessingDuration.WithLabelValues(s.name).Observe(time.Since(start).Seconds())
-		s.healthy.Store(err == nil)
-		if err != nil {
-			// Another Engine may own the metadata batch, or it may still be
-			// unread in JetStream. Local metadataDone cannot establish global
-			// ordering. Return dependent messages for durable replay on shutdown.
-			deferred := closing && errors.Is(err, ErrThreadNotFound) && s.name != "thread_metadata"
-			if deferred {
-				r.logger.Info("archiver batch awaiting metadata; retained for replay", zap.String("stream", s.name))
-			} else {
-				r.logger.Error("archiver batch failed", zap.String("stream", s.name), zap.Error(err))
-			}
-			BatchesProcessed.WithLabelValues(s.name, "error").Inc()
-			if closing && !deferred {
-				r.mu.Lock()
-				r.shutdownErr = errors.Join(r.shutdownErr, fmt.Errorf("flush %s: %w", s.name, err))
-				r.mu.Unlock()
-			}
-			for _, msg := range batch {
-				var retryErr error
-				if errors.Is(err, ErrThreadNotFound) || s.name == natsrepo.StreamStepState {
-					retryErr = msg.NakWithDelay(5 * time.Second)
-				} else {
-					retryErr = msg.Nak()
-				}
-				if closing && retryErr != nil {
-					r.mu.Lock()
-					r.shutdownErr = errors.Join(r.shutdownErr, fmt.Errorf("requeue %s: %w", s.name, retryErr))
-					r.mu.Unlock()
-				}
-				RetryAttempts.WithLabelValues(s.name).Inc()
-			}
-		} else {
-			BatchesProcessed.WithLabelValues(s.name, "success").Inc()
-			for _, msg := range batch {
-				if err := msg.Ack(); err != nil {
-					r.logger.Warn("archiver acknowledgement failed", zap.String("stream", s.name), zap.Error(err))
-				}
-			}
-		}
+		r.flushRuntimeBatch(ctx, s, batch, reason)
 		batch = batch[:0]
-		BufferFlushes.WithLabelValues(s.name, reason).Inc()
 	}
 	appendMessage := func(msg jetstream.Msg) {
 		StreamMessagesConsumed.WithLabelValues(s.name).Inc()
@@ -371,4 +302,136 @@ func (r *Runtime) runStream(ctx context.Context, s *runtimeStream) {
 			flush("time")
 		}
 	}
+}
+
+func (r *Runtime) readRuntimeStream(s *runtimeStream, messages chan<- jetstream.Msg, readerDone chan<- struct{}) {
+	defer close(readerDone)
+	defer close(messages)
+	backoff := 100 * time.Millisecond
+	for {
+		msg, err := s.iter.Next()
+		if err != nil {
+			if !r.handleRuntimePullError(s, err, backoff) {
+				return
+			}
+			backoff = min(2*backoff, 30*time.Second)
+			continue
+		}
+		backoff = 100 * time.Millisecond
+		select {
+		case messages <- msg:
+		case <-r.stop:
+			return
+		}
+	}
+}
+
+func (r *Runtime) handleRuntimePullError(s *runtimeStream, err error, backoff time.Duration) bool {
+	select {
+	case <-r.stop:
+		return false
+	default:
+	}
+	s.healthy.Store(false)
+	if errors.Is(err, jetstream.ErrMsgIteratorClosed) {
+		r.logger.Error("archiver iterator closed unexpectedly", zap.String("stream", s.name), zap.Error(err))
+		return false
+	}
+	r.logger.Error("archiver pull failed", zap.String("stream", s.name), zap.Error(err))
+	StreamConsumptionErrors.WithLabelValues(s.name).Inc()
+	timer := time.NewTimer(backoff)
+	select {
+	case <-r.stop:
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (r *Runtime) flushRuntimeBatch(ctx context.Context, s *runtimeStream, batch []jetstream.Msg, reason string) {
+	BatchSize.WithLabelValues(s.name).Observe(float64(len(batch)))
+	start := time.Now()
+	closing, err := r.executeRuntimeBatch(ctx, s, batch)
+	if closing {
+		reason = "shutdown"
+	}
+	BatchProcessingDuration.WithLabelValues(s.name).Observe(time.Since(start).Seconds())
+	s.healthy.Store(err == nil)
+	if err != nil {
+		r.handleRuntimeBatchError(s, batch, closing, err)
+	} else {
+		r.ackRuntimeBatch(s, batch)
+	}
+	BufferFlushes.WithLabelValues(s.name, reason).Inc()
+}
+
+func (r *Runtime) executeRuntimeBatch(ctx context.Context, s *runtimeStream, batch []jetstream.Msg) (bool, error) {
+	writeCtx, closing := r.processingContext(ctx)
+	if closing {
+		if err := r.waitForShutdownMetadata(writeCtx, s); err != nil {
+			return true, err
+		}
+		return true, s.processor(writeCtx, batch)
+	}
+	err := s.processor(writeCtx, batch)
+	shutdownCtx, nowClosing := r.processingContext(ctx)
+	// A normal in-flight batch can discover a missing thread just as
+	// shutdown begins. Retry once after metadata completes instead of
+	// treating the scheduling race as a permanent shutdown failure.
+	if nowClosing && errors.Is(err, ErrThreadNotFound) && s.name != "thread_metadata" {
+		if waitErr := r.waitForShutdownMetadata(shutdownCtx, s); waitErr != nil {
+			return true, waitErr
+		}
+		return true, s.processor(shutdownCtx, batch)
+	}
+	return nowClosing, err
+}
+
+func (r *Runtime) handleRuntimeBatchError(s *runtimeStream, batch []jetstream.Msg, closing bool, err error) {
+	// Another Engine may own the metadata batch, or it may still be
+	// unread in JetStream. Local metadataDone cannot establish global
+	// ordering. Return dependent messages for durable replay on shutdown.
+	deferred := closing && errors.Is(err, ErrThreadNotFound) && s.name != "thread_metadata"
+	if deferred {
+		r.logger.Info("archiver batch awaiting metadata; retained for replay", zap.String("stream", s.name))
+	} else {
+		r.logger.Error("archiver batch failed", zap.String("stream", s.name), zap.Error(err))
+	}
+	BatchesProcessed.WithLabelValues(s.name, "error").Inc()
+	if closing && !deferred {
+		r.appendShutdownErr(fmt.Errorf("flush %s: %w", s.name, err))
+	}
+	r.nackRuntimeBatch(s, batch, closing, err)
+}
+
+func (r *Runtime) nackRuntimeBatch(s *runtimeStream, batch []jetstream.Msg, closing bool, err error) {
+	delayed := errors.Is(err, ErrThreadNotFound) || s.name == natsrepo.StreamStepState
+	for _, msg := range batch {
+		var retryErr error
+		if delayed {
+			retryErr = msg.NakWithDelay(5 * time.Second)
+		} else {
+			retryErr = msg.Nak()
+		}
+		if closing && retryErr != nil {
+			r.appendShutdownErr(fmt.Errorf("requeue %s: %w", s.name, retryErr))
+		}
+		RetryAttempts.WithLabelValues(s.name).Inc()
+	}
+}
+
+func (r *Runtime) ackRuntimeBatch(s *runtimeStream, batch []jetstream.Msg) {
+	BatchesProcessed.WithLabelValues(s.name, "success").Inc()
+	for _, msg := range batch {
+		if err := msg.Ack(); err != nil {
+			r.logger.Warn("archiver acknowledgement failed", zap.String("stream", s.name), zap.Error(err))
+		}
+	}
+}
+
+func (r *Runtime) appendShutdownErr(err error) {
+	r.mu.Lock()
+	r.shutdownErr = errors.Join(r.shutdownErr, err)
+	r.mu.Unlock()
 }

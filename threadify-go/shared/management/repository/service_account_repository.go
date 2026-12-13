@@ -144,6 +144,55 @@ func (r *serviceAccountRepository) FindByCompanyAndTeamID(ctx context.Context, c
 	return accounts, rows.Err()
 }
 
+type saUpdateScopedOutcome struct {
+	curFound        bool
+	curComp         string
+	curTeam         string
+	destFound       bool
+	destDeleted     bool
+	updated         bool
+	companyID       string
+	restricted      bool
+	callerTeam      string
+	invalidName     bool
+	teamMoveDenied  bool
+	requestedTeamID string
+}
+
+func (o saUpdateScopedOutcome) validate() error {
+	if !o.curFound {
+		return serror.ErrServiceAccountNotFound
+	}
+	if o.curComp != o.companyID {
+		return serror.ErrUnauthorized
+	}
+	if o.restricted && (o.callerTeam == "" || o.curTeam == "" || o.curTeam != o.callerTeam) {
+		return serror.ErrForbidden
+	}
+	return o.validateMutation()
+}
+
+func (o saUpdateScopedOutcome) validateMutation() error {
+	if o.invalidName {
+		return serror.ErrServiceAccountNameRequired
+	}
+	if o.teamMoveDenied {
+		return serror.ErrForbidden
+	}
+	if o.requestedTeamID != "" {
+		if !o.destFound {
+			return teams.ErrNotFound
+		}
+		if o.destDeleted {
+			return teams.ErrTeamDeleted
+		}
+	}
+	if !o.updated {
+		return serror.ErrServiceAccountNotFound
+	}
+	return nil
+}
+
 // UpdateScoped validates existence, company ownership, caller team access, and optional target team
 // resolution, then updates and returns the service account in a single SQL CTE round-trip.
 func (r *serviceAccountRepository) UpdateScoped(
@@ -161,13 +210,15 @@ func (r *serviceAccountRepository) UpdateScoped(
 	invalidName := name == ""
 	teamMoveDenied := requestedTeamID != "" && restricted && (callerTeam == "" || requestedTeamID != callerTeam)
 
+	outcome := saUpdateScopedOutcome{
+		companyID:       companyID,
+		restricted:      restricted,
+		callerTeam:      callerTeam,
+		invalidName:     invalidName,
+		teamMoveDenied:  teamMoveDenied,
+		requestedTeamID: requestedTeamID,
+	}
 	var (
-		curFound     bool
-		curComp      string
-		curTeam      string
-		destFound    bool
-		destDeleted  bool
-		updated      bool
 		sa           domain.ServiceAccount
 		createdAtPtr *time.Time
 		updatedAtPtr *time.Time
@@ -229,39 +280,16 @@ func (r *serviceAccountRepository) UpdateScoped(
 		id, companyID, restricted, callerTeam, invalidName, teamMoveDenied,
 		requestedTeamID, name, description, isActive, updatedAt,
 	).Scan(
-		&curFound, &curComp, &curTeam,
-		&destFound, &destDeleted, &updated,
+		&outcome.curFound, &outcome.curComp, &outcome.curTeam,
+		&outcome.destFound, &outcome.destDeleted, &outcome.updated,
 		&sa.ID, &sa.CompanyID, &sa.TeamID, &sa.Name, &sa.Description, &sa.IsActive,
 		&sa.CreatedBy, &sa.LastUsedAt, &createdAtPtr, &updatedAtPtr,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if !curFound {
-		return nil, serror.ErrServiceAccountNotFound
-	}
-	if curComp != companyID {
-		return nil, serror.ErrUnauthorized
-	}
-	if restricted && (callerTeam == "" || curTeam == "" || curTeam != callerTeam) {
-		return nil, serror.ErrForbidden
-	}
-	if invalidName {
-		return nil, serror.ErrServiceAccountNameRequired
-	}
-	if teamMoveDenied {
-		return nil, serror.ErrForbidden
-	}
-	if requestedTeamID != "" {
-		if !destFound {
-			return nil, teams.ErrNotFound
-		}
-		if destDeleted {
-			return nil, teams.ErrTeamDeleted
-		}
-	}
-	if !updated {
-		return nil, serror.ErrServiceAccountNotFound
+	if err := outcome.validate(); err != nil {
+		return nil, err
 	}
 	if createdAtPtr != nil {
 		sa.CreatedAt = *createdAtPtr

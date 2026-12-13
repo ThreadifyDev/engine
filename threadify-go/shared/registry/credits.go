@@ -102,25 +102,9 @@ func (r *Runtime) UpdateAICreditLimit(ctx context.Context, maxMonthlyMillicents 
 }
 
 func (r *Runtime) doAccountBillingRequest(ctx context.Context, method, path string, payload any, extraHeaders map[string]string, out any) error {
-	var bodyReader io.Reader
-	if payload != nil {
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		bodyReader = bytes.NewReader(raw)
-	}
-	endpoint := strings.TrimRight(r.cfg.URL, "/") + path
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+	req, err := r.buildAccountBillingRequest(ctx, method, path, payload, extraHeaders)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("X-API-Key", r.cfg.LicenseKey)
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range extraHeaders {
-		req.Header.Set(k, v)
 	}
 	client := r.client
 	if client == nil {
@@ -131,6 +115,34 @@ func (r *Runtime) doAccountBillingRequest(ctx context.Context, method, path stri
 		return &RegistryAPIError{Status: http.StatusServiceUnavailable, Message: "billing service is temporarily unavailable"}
 	}
 	defer resp.Body.Close()
+	return decodeAccountBillingResponse(resp, out)
+}
+
+func (r *Runtime) buildAccountBillingRequest(ctx context.Context, method, path string, payload any, extraHeaders map[string]string) (*http.Request, error) {
+	var bodyReader io.Reader
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	endpoint := strings.TrimRight(r.cfg.URL, "/") + path
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-API-Key", r.cfg.LicenseKey)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	return req, nil
+}
+
+func decodeAccountBillingResponse(resp *http.Response, out any) error {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return &RegistryAPIError{Status: http.StatusBadGateway, Message: "failed to read billing response"}

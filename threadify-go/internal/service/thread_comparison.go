@@ -130,39 +130,53 @@ type attachedRuleCheck struct {
 	Denials         []rulebook.StepDenial `json:"denials,omitempty"`
 }
 
-// LookupJobSpecs returns static job metadata for requested job names.
-func (s *JobService) LookupJobSpecs(ctx context.Context, companyID string, names []string) map[string]ComparisonJobSpec {
-	out := make(map[string]ComparisonJobSpec, len(names))
-	if s == nil || s.store == nil || len(names) == 0 {
-		return out
-	}
+func threadCompBuildWantedJobSet(names []string) map[string]bool {
 	wanted := make(map[string]bool, len(names))
 	for _, n := range names {
 		if trimmed := strings.TrimSpace(n); trimmed != "" {
 			wanted[trimmed] = true
 		}
 	}
-	if active, err := s.store.ListActiveVersions(ctx, companyID, true); err == nil {
-		for _, rec := range active {
-			if !wanted[rec.Job.Name] {
-				continue
-			}
-			var declared []string
-			_ = json.Unmarshal(rec.Version.DeclaredStepsJSON, &declared)
-			fusedOps := job.ExtractDeclaredFusedOps(rec.Version.CompiledJS)
-			if len(fusedOps) == 0 && rec.Version.SourceTS != "" {
-				fusedOps = job.ExtractDeclaredFusedOps(rec.Version.SourceTS)
-			}
-			out[rec.Job.Name] = ComparisonJobSpec{
-				Name:            rec.Job.Name,
-				Version:         rec.Version.Version,
-				Status:          rec.Version.Status,
-				Description:     rec.Job.Description,
-				DeclaredSteps:   declared,
-				FusedOperations: fusedOps,
-			}
+	return wanted
+}
+
+func threadCompBuildJobSpec(rec domain.LiveJobRecord) ComparisonJobSpec {
+	var declared []string
+	_ = json.Unmarshal(rec.Version.DeclaredStepsJSON, &declared)
+	fusedOps := job.ExtractDeclaredFusedOps(rec.Version.CompiledJS)
+	if len(fusedOps) == 0 && rec.Version.SourceTS != "" {
+		fusedOps = job.ExtractDeclaredFusedOps(rec.Version.SourceTS)
+	}
+	return ComparisonJobSpec{
+		Name:            rec.Job.Name,
+		Version:         rec.Version.Version,
+		Status:          rec.Version.Status,
+		Description:     rec.Job.Description,
+		DeclaredSteps:   declared,
+		FusedOperations: fusedOps,
+	}
+}
+
+func (s *JobService) populateActiveJobSpecs(ctx context.Context, companyID string, wanted map[string]bool, out map[string]ComparisonJobSpec) {
+	active, err := s.store.ListActiveVersions(ctx, companyID, true)
+	if err != nil {
+		return
+	}
+	for _, rec := range active {
+		if wanted[rec.Job.Name] {
+			out[rec.Job.Name] = threadCompBuildJobSpec(rec)
 		}
 	}
+}
+
+// LookupJobSpecs returns static job metadata for requested job names.
+func (s *JobService) LookupJobSpecs(ctx context.Context, companyID string, names []string) map[string]ComparisonJobSpec {
+	out := make(map[string]ComparisonJobSpec, len(names))
+	if s == nil || s.store == nil || len(names) == 0 {
+		return out
+	}
+	wanted := threadCompBuildWantedJobSet(names)
+	s.populateActiveJobSpecs(ctx, companyID, wanted, out)
 	for name := range wanted {
 		if _, ok := out[name]; !ok {
 			out[name] = ComparisonJobSpec{Name: name, Status: "missing"}
@@ -259,6 +273,14 @@ func BuildThreadComparisonFlow(in ThreadComparisonInput) *ThreadComparisonFlow {
 }
 
 func (b *comparisonBuilder) indexInputs() {
+	b.indexActualSteps()
+	b.indexNotifications()
+	b.indexDenials()
+	b.indexActiveNextSteps()
+	b.indexJobRuns()
+}
+
+func (b *comparisonBuilder) indexActualSteps() {
 	for _, st := range b.in.Steps {
 		if st != nil {
 			b.actualSteps = append(b.actualSteps, st)
@@ -273,6 +295,9 @@ func (b *comparisonBuilder) indexInputs() {
 		}
 		b.stepsByName[st.StepName] = append(b.stepsByName[st.StepName], st)
 	}
+}
+
+func (b *comparisonBuilder) indexNotifications() {
 	for _, n := range b.in.Notifications {
 		for _, v := range unpackNotificationViolations(n, b.flow.RulebookName) {
 			if v.StepName != "" && v.StepName != "global" {
@@ -286,10 +311,16 @@ func (b *comparisonBuilder) indexInputs() {
 			}
 		}
 	}
+}
+
+func (b *comparisonBuilder) indexDenials() {
 	for _, d := range b.in.Denials {
 		b.denialsByStep[d.Step] = append(b.denialsByStep[d.Step], d)
 		b.denialsByRule[d.Rule] = append(b.denialsByRule[d.Rule], d)
 	}
+}
+
+func (b *comparisonBuilder) indexActiveNextSteps() {
 	for _, exp := range b.in.NextSteps {
 		for _, pat := range exp.Steps {
 			if _, ok := b.activeNextByPat[pat]; !ok || exp.Mode == rulebook.NextStepModeStrict {
@@ -297,6 +328,9 @@ func (b *comparisonBuilder) indexInputs() {
 			}
 		}
 	}
+}
+
+func (b *comparisonBuilder) indexJobRuns() {
 	for _, run := range b.in.JobRuns {
 		b.runsByJob[run.JobName] = append(b.runsByJob[run.JobName], run)
 		if run.Status == domain.JobRunStatusCompleted {
@@ -316,70 +350,72 @@ func (b *comparisonBuilder) addExpectedPattern(pat string) {
 	b.expectedPatterns = append(b.expectedPatterns, p)
 }
 
-func (b *comparisonBuilder) collectExpectedPatterns() {
-	if b.hasRulebook {
-		for idx, m := range b.in.Bundle.Members {
-			if m.Rulebook == nil {
-				continue
-			}
-			b.flow.Rulebooks = append(b.flow.Rulebooks, ComparisonRulebookInfo{
-				Name:        m.Rulebook.Name,
-				Version:     m.Version,
-				IsRoot:      idx == 0,
-				MaxDuration: m.Rulebook.MaxDuration,
-				StepScope:   m.Rulebook.Steps,
-				RuleCount:   len(m.Rulebook.Rules),
-			})
-			if m.Rulebook.Steps != nil && m.Rulebook.Steps.AllowMode == rulebook.StepAllowList {
-				for _, p := range m.Rulebook.Steps.Allow {
-					b.addExpectedPattern(p)
-				}
-			}
-			for _, r := range m.Rulebook.Rules {
-				for _, p := range r.StepReferences {
-					if p = strings.TrimSpace(p); p != "" && p != "*" && !strings.HasPrefix(p, "$") {
-						b.referencedPatterns[p] = true
-					}
-				}
-				for _, p := range r.On {
-					b.addExpectedPattern(p)
-				}
-				for _, p := range r.Before {
-					b.addExpectedPattern(p)
-				}
-				if r.After != nil {
-					for _, p := range r.After.Steps {
-						b.addExpectedPattern(p)
-					}
-				}
-				for _, nt := range r.NextTargets {
-					for _, p := range nt.Steps {
-						b.addExpectedPattern(p)
-					}
-				}
-				for _, jn := range r.Triggers {
-					if trimmed := strings.TrimSpace(jn); trimmed != "" {
-						b.referencedJobs[trimmed] = true
-					}
-				}
-			}
-		}
+func (b *comparisonBuilder) addExpectedPatterns(pats []string) {
+	for _, p := range pats {
+		b.addExpectedPattern(p)
 	}
-	for _, exp := range b.in.NextSteps {
-		for _, p := range exp.Steps {
-			b.addExpectedPattern(p)
-		}
+}
+
+func (b *comparisonBuilder) addReferencedPattern(pat string) {
+	p := strings.TrimSpace(pat)
+	if p != "" && p != "*" && !strings.HasPrefix(p, "$") {
+		b.referencedPatterns[p] = true
 	}
+}
+
+func (b *comparisonBuilder) addReferencedJob(name string) {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		b.referencedJobs[trimmed] = true
+	}
+}
+
+func (b *comparisonBuilder) collectRulePatterns(r rulebook.Rule) {
+	for _, p := range r.StepReferences {
+		b.addReferencedPattern(p)
+	}
+	b.addExpectedPatterns(r.On)
+	b.addExpectedPatterns(r.Before)
+	if r.After != nil {
+		b.addExpectedPatterns(r.After.Steps)
+	}
+	for _, nt := range r.NextTargets {
+		b.addExpectedPatterns(nt.Steps)
+	}
+	for _, jn := range r.Triggers {
+		b.addReferencedJob(jn)
+	}
+}
+
+func (b *comparisonBuilder) collectRulebookMemberPatterns(idx int, m rulebook.VersionedRulebook) {
+	if m.Rulebook == nil {
+		return
+	}
+	b.flow.Rulebooks = append(b.flow.Rulebooks, ComparisonRulebookInfo{
+		Name:        m.Rulebook.Name,
+		Version:     m.Version,
+		IsRoot:      idx == 0,
+		MaxDuration: m.Rulebook.MaxDuration,
+		StepScope:   m.Rulebook.Steps,
+		RuleCount:   len(m.Rulebook.Rules),
+	})
+	if m.Rulebook.Steps != nil && m.Rulebook.Steps.AllowMode == rulebook.StepAllowList {
+		b.addExpectedPatterns(m.Rulebook.Steps.Allow)
+	}
+	for _, r := range m.Rulebook.Rules {
+		b.collectRulePatterns(r)
+	}
+}
+
+func (b *comparisonBuilder) collectJobDeclaredStepPatterns() {
 	for jn := range b.referencedJobs {
-		for _, ds := range b.in.JobSpecs[jn].DeclaredSteps {
-			b.addExpectedPattern(ds)
-		}
+		b.addExpectedPatterns(b.in.JobSpecs[jn].DeclaredSteps)
 	}
 	for jn := range b.runsByJob {
-		for _, ds := range b.in.JobSpecs[jn].DeclaredSteps {
-			b.addExpectedPattern(ds)
-		}
+		b.addExpectedPatterns(b.in.JobSpecs[jn].DeclaredSteps)
 	}
+}
+
+func (b *comparisonBuilder) indexMatchedPatterns() {
 	patterns := make(map[string]bool, len(b.expectedPatterns)+len(b.referencedPatterns))
 	for _, pat := range b.expectedPatterns {
 		patterns[pat] = true
@@ -394,6 +430,19 @@ func (b *comparisonBuilder) collectExpectedPatterns() {
 			}
 		}
 	}
+}
+
+func (b *comparisonBuilder) collectExpectedPatterns() {
+	if b.hasRulebook {
+		for idx, m := range b.in.Bundle.Members {
+			b.collectRulebookMemberPatterns(idx, m)
+		}
+	}
+	for _, exp := range b.in.NextSteps {
+		b.addExpectedPatterns(exp.Steps)
+	}
+	b.collectJobDeclaredStepPatterns()
+	b.indexMatchedPatterns()
 }
 
 func (b *comparisonBuilder) resolveStepIDs(pattern string) []string {
@@ -461,7 +510,7 @@ func (b *comparisonBuilder) attachRule(nodeID string, check attachedRuleCheck) {
 	b.attachedRules[nodeID] = append(b.attachedRules[nodeID], check)
 }
 
-func (b *comparisonBuilder) buildStepNodesAndSpine() {
+func (b *comparisonBuilder) addThreadStartedNode() {
 	startMeta := map[string]any{}
 	if b.in.Thread != nil && !b.in.Thread.StartedAt.IsZero() {
 		startMeta["startedAt"] = b.in.Thread.StartedAt.UTC().Format(time.RFC3339Nano)
@@ -470,74 +519,115 @@ func (b *comparisonBuilder) buildStepNodesAndSpine() {
 		ID: "event:$thread.started", Kind: "event", Label: "Thread started",
 		Subtitle: "Start", Status: "hit", Expected: true, Actual: true, Metadata: nonEmptyMap(startMeta),
 	})
+}
 
-	matchesExpected := func(name string) bool {
-		for _, pat := range b.expectedPatterns {
-			if rulebook.MatchStepPattern(pat, name) {
-				return true
-			}
+func (b *comparisonBuilder) matchesExpectedStep(name string) bool {
+	for _, pat := range b.expectedPatterns {
+		if rulebook.MatchStepPattern(pat, name) {
+			return true
 		}
-		// A referenced step that did run is known to the rulebook, even
-		// though the lookup does not require it to run on every execution.
-		for pat := range b.referencedPatterns {
-			if rulebook.MatchStepPattern(pat, name) {
-				return true
-			}
-		}
-		return false
 	}
+	// A referenced step that did run is known to the rulebook, even
+	// though the lookup does not require it to run on every execution.
+	for pat := range b.referencedPatterns {
+		if rulebook.MatchStepPattern(pat, name) {
+			return true
+		}
+	}
+	return false
+}
 
-	// Actual steps.
+func threadCompActualStepStatus(hasRulebook, isExpected bool, latestStatus string, violCount int) string {
+	if violCount > 0 || latestStatus == "violated" {
+		return "violated"
+	}
+	switch latestStatus {
+	case "failed", "error":
+		return "failed"
+	case "in_progress", "pending":
+		return "in_progress"
+	}
+	if hasRulebook && !isExpected {
+		return "unexpected"
+	}
+	return "passed"
+}
+
+func (b *comparisonBuilder) applyActiveNextMeta(name string, meta map[string]any) {
+	for pat, exp := range b.activeNextByPat {
+		if rulebook.MatchStepPattern(pat, name) {
+			meta["nextMode"], meta["nextReason"] = string(exp.Mode), exp.Reason
+			return
+		}
+	}
+}
+
+func (b *comparisonBuilder) buildActualStepNode(name string) {
+	instances := b.stepsByName[name]
+	first, latest := instances[0], instances[len(instances)-1]
+	isExpected := !b.hasRulebook || b.matchesExpectedStep(name)
+	viols, denials := b.violsByStep[name], b.denialsByStep[name]
+	status := threadCompActualStepStatus(b.hasRulebook, isExpected, latest.Status, len(viols))
+
+	meta := map[string]any{
+		"stepName":       name,
+		"idempotencyKey": latest.IdempotencyKey,
+		"stepStatus":     latest.Status,
+		"actorService":   latest.ActorService,
+		"retryCount":     latest.RetryCount,
+		"startedAt":      ptrOrTime(first.StartedAt, first.FirstSeenAt),
+		"finishedAt":     ptrString(latest.FinishedAt),
+		"instanceCount":  len(instances),
+		"violationCount": len(viols),
+		"denialCount":    sumDenials(denials),
+	}
+	if len(viols) > 0 {
+		meta["violations"] = viols
+	}
+	if len(denials) > 0 {
+		meta["denials"] = denials
+	}
+	b.applyActiveNextMeta(name, meta)
+	b.upsertNode(ComparisonFlowNode{
+		ID: "step:" + name, Kind: "step", Label: name, Subtitle: latest.ActorService,
+		Status: status, Expected: isExpected, Actual: true, Metadata: meta,
+	})
+}
+
+func (b *comparisonBuilder) buildActualStepNodes() {
 	for _, name := range b.actualOrder {
-		instances := b.stepsByName[name]
-		first, latest := instances[0], instances[len(instances)-1]
-		isExpected := !b.hasRulebook || matchesExpected(name)
-		viols, denials := b.violsByStep[name], b.denialsByStep[name]
-		denialTotal := sumDenials(denials)
-
-		status := "passed"
-		switch {
-		case len(viols) > 0 || latest.Status == "violated":
-			status = "violated"
-		case latest.Status == "failed" || latest.Status == "error":
-			status = "failed"
-		case latest.Status == "in_progress" || latest.Status == "pending":
-			status = "in_progress"
-		case b.hasRulebook && !isExpected:
-			status = "unexpected"
-		}
-
-		meta := map[string]any{
-			"stepName":       name,
-			"idempotencyKey": latest.IdempotencyKey,
-			"stepStatus":     latest.Status,
-			"actorService":   latest.ActorService,
-			"retryCount":     latest.RetryCount,
-			"startedAt":      ptrOrTime(first.StartedAt, first.FirstSeenAt),
-			"finishedAt":     ptrString(latest.FinishedAt),
-			"instanceCount":  len(instances),
-			"violationCount": len(viols),
-			"denialCount":    denialTotal,
-		}
-		if len(viols) > 0 {
-			meta["violations"] = viols
-		}
-		if len(denials) > 0 {
-			meta["denials"] = denials
-		}
-		for pat, exp := range b.activeNextByPat {
-			if rulebook.MatchStepPattern(pat, name) {
-				meta["nextMode"], meta["nextReason"] = string(exp.Mode), exp.Reason
-				break
-			}
-		}
-		b.upsertNode(ComparisonFlowNode{
-			ID: "step:" + name, Kind: "step", Label: name, Subtitle: latest.ActorService,
-			Status: status, Expected: isExpected, Actual: true, Metadata: meta,
-		})
+		b.buildActualStepNode(name)
 	}
+}
 
-	// Expected steps that did not run (unreached, pending_next, or denied).
+func (b *comparisonBuilder) buildUnrunExpectedStepNode(pat string) {
+	denials := b.denialsByStep[pat]
+	denialTotal := sumDenials(denials)
+	exp, pending := b.activeNextByPat[pat]
+
+	status, subtitle := "unreached", "Expected · not run"
+	meta := map[string]any{"stepName": pat, "denialCount": denialTotal}
+	if pending {
+		status = "pending_next"
+		subtitle = "Suggested · guided next"
+		if exp.Mode == rulebook.NextStepModeStrict {
+			subtitle = "Waiting · strict next"
+		}
+		meta["nextMode"], meta["nextReason"] = string(exp.Mode), exp.Reason
+	} else if denialTotal > 0 {
+		status = "denied"
+		subtitle = fmt.Sprintf("Blocked (%d×)", denialTotal)
+	}
+	if len(denials) > 0 {
+		meta["denials"] = denials
+	}
+	b.upsertNode(ComparisonFlowNode{
+		ID: "step:" + pat, Kind: "step", Label: pat, Subtitle: subtitle,
+		Status: status, Expected: true, Actual: false, Metadata: meta,
+	})
+}
+
+func (b *comparisonBuilder) buildUnrunExpectedStepNodes() {
 	for _, pat := range b.expectedPatterns {
 		if pat == "*" {
 			continue
@@ -548,33 +638,11 @@ func (b *comparisonBuilder) buildStepNodesAndSpine() {
 		if _, exists := b.nodes["step:"+pat]; exists {
 			continue
 		}
-		denials := b.denialsByStep[pat]
-		denialTotal := sumDenials(denials)
-		exp, pending := b.activeNextByPat[pat]
-
-		status, subtitle := "unreached", "Expected · not run"
-		meta := map[string]any{"stepName": pat, "denialCount": denialTotal}
-		if pending {
-			status = "pending_next"
-			subtitle = "Suggested · guided next"
-			if exp.Mode == rulebook.NextStepModeStrict {
-				subtitle = "Waiting · strict next"
-			}
-			meta["nextMode"], meta["nextReason"] = string(exp.Mode), exp.Reason
-		} else if denialTotal > 0 {
-			status = "denied"
-			subtitle = fmt.Sprintf("Blocked (%d×)", denialTotal)
-		}
-		if len(denials) > 0 {
-			meta["denials"] = denials
-		}
-		b.upsertNode(ComparisonFlowNode{
-			ID: "step:" + pat, Kind: "step", Label: pat, Subtitle: subtitle,
-			Status: status, Expected: true, Actual: false, Metadata: meta,
-		})
+		b.buildUnrunExpectedStepNode(pat)
 	}
+}
 
-	// Denied steps never declared or recorded.
+func (b *comparisonBuilder) buildDeniedStepNodes() {
 	for name, denials := range b.denialsByStep {
 		if _, exists := b.nodes["step:"+name]; exists {
 			continue
@@ -586,7 +654,9 @@ func (b *comparisonBuilder) buildStepNodesAndSpine() {
 			Metadata: map[string]any{"stepName": name, "denialCount": total, "denials": denials},
 		})
 	}
+}
 
+func (b *comparisonBuilder) buildReferencedStepNodes() {
 	// A lookup may be optional, conditional, or refer to an alternative branch.
 	// Show it as a reference without inventing an expected step or a failure.
 	for pat := range b.referencedPatterns {
@@ -602,8 +672,36 @@ func (b *comparisonBuilder) buildStepNodesAndSpine() {
 			})
 		}
 	}
+}
 
-	// Actual chronological execution spine.
+func threadCompSpineEdgeStatus(nodeStatus string) string {
+	switch nodeStatus {
+	case "violated", "failed":
+		return "violated"
+	case "unexpected":
+		return "unexpected"
+	default:
+		return "actual"
+	}
+}
+
+func (b *comparisonBuilder) addThreadEndedNodeAndEdge(prev string) {
+	if b.in.Thread == nil || b.in.Thread.AcceptsSteps() {
+		return
+	}
+	ev := "$thread." + string(b.in.Thread.Status)
+	meta := map[string]any{}
+	if b.in.Thread.CompletedAt != nil && !b.in.Thread.CompletedAt.IsZero() {
+		meta["finishedAt"] = b.in.Thread.CompletedAt.UTC().Format(time.RFC3339Nano)
+	}
+	b.upsertNode(ComparisonFlowNode{
+		ID: "event:" + ev, Kind: "event", Label: eventLabel(ev), Subtitle: "Ended",
+		Status: "hit", Expected: false, Actual: true, Metadata: nonEmptyMap(meta),
+	})
+	b.upsertEdge(ComparisonFlowEdge{From: prev, To: "event:" + ev, Kind: "actual_sequence", Status: "actual"})
+}
+
+func (b *comparisonBuilder) buildActualExecutionSpine() {
 	if len(b.actualSteps) == 0 {
 		return
 	}
@@ -613,30 +711,266 @@ func (b *comparisonBuilder) buildStepNodesAndSpine() {
 		if curr == prev {
 			continue
 		}
-		eStatus := "actual"
-		if n := b.nodes[curr]; n.Status == "violated" || n.Status == "failed" {
-			eStatus = "violated"
-		} else if n.Status == "unexpected" {
-			eStatus = "unexpected"
-		}
 		b.upsertEdge(ComparisonFlowEdge{
-			From: prev, To: curr, Kind: "actual_sequence", Label: "ran", Status: eStatus,
+			From: prev, To: curr, Kind: "actual_sequence", Label: "ran",
+			Status:   threadCompSpineEdgeStatus(b.nodes[curr].Status),
 			Animated: st.Status == "in_progress" || st.Status == "pending",
 		})
 		prev = curr
 	}
-	if b.in.Thread != nil && !b.in.Thread.AcceptsSteps() {
-		ev := "$thread." + string(b.in.Thread.Status)
-		meta := map[string]any{}
-		if b.in.Thread.CompletedAt != nil && !b.in.Thread.CompletedAt.IsZero() {
-			meta["finishedAt"] = b.in.Thread.CompletedAt.UTC().Format(time.RFC3339Nano)
-		}
-		b.upsertNode(ComparisonFlowNode{
-			ID: "event:" + ev, Kind: "event", Label: eventLabel(ev), Subtitle: "Ended",
-			Status: "hit", Expected: false, Actual: true, Metadata: nonEmptyMap(meta),
-		})
-		b.upsertEdge(ComparisonFlowEdge{From: prev, To: "event:" + ev, Kind: "actual_sequence", Status: "actual"})
+	b.addThreadEndedNodeAndEdge(prev)
+}
+
+func (b *comparisonBuilder) buildStepNodesAndSpine() {
+	b.addThreadStartedNode()
+	b.buildActualStepNodes()
+	b.buildUnrunExpectedStepNodes()
+	b.buildDeniedStepNodes()
+	b.buildReferencedStepNodes()
+	b.buildActualExecutionSpine()
+}
+
+func (b *comparisonBuilder) isLifecycleEventHit(ev string, isTerminal bool, threadStatus string) bool {
+	switch ev {
+	case "$thread.started":
+		return true
+	case "$thread.*":
+		return isTerminal
+	case "$job.*":
+		return b.completedJobs > 0 || b.failedJobs > 0
+	case "$job.completed":
+		return b.completedJobs > 0
+	case "$job.failed":
+		return b.failedJobs > 0
+	default:
+		return isTerminal && ev == "$thread."+threadStatus
 	}
+}
+
+func (b *comparisonBuilder) violationsForRule(rbName, ruleName string) []unpackedViolation {
+	rViols := b.violsByRule[rbName+"\x00"+ruleName]
+	if len(rViols) > 0 {
+		return rViols
+	}
+	for _, v := range b.violsByRule["\x00"+ruleName] {
+		if v.Rulebook == "" || v.Rulebook == rbName {
+			rViols = append(rViols, v)
+		}
+	}
+	return rViols
+}
+
+func (b *comparisonBuilder) isRuleTriggered(r rulebook.Rule, denialCount int, isTerminal bool, threadStatus string) bool {
+	if denialCount > 0 {
+		return true
+	}
+	for _, on := range r.On {
+		if strings.HasPrefix(on, "$") {
+			if b.isLifecycleEventHit(on, isTerminal, threadStatus) {
+				return true
+			}
+		} else if b.anyStepMatches(on) {
+			return true
+		}
+	}
+	for _, bef := range r.Before {
+		if b.anyStepMatches(bef) {
+			return true
+		}
+	}
+	return false
+}
+
+func threadCompRuleCheckStatus(
+	rViols []unpackedViolation,
+	rDenials []rulebook.StepDenial,
+	denialCount int,
+	timer *ComparisonTimer,
+	triggered bool,
+) (string, string) {
+	switch {
+	case len(rViols) > 0:
+		return "violated", rViols[0].Message
+	case denialCount > 0:
+		return "denied", rDenials[0].Message
+	case timer != nil && timer.Status == "pending":
+		return "timer_pending", ""
+	case timer != nil && timer.Status == "cancelled" && !triggered:
+		return "timer_cancelled", timer.Message
+	case triggered:
+		return "passed", ""
+	default:
+		return "unreached", ""
+	}
+}
+
+func threadCompBuildAttachedRuleCheck(
+	rbName string,
+	rbVer int,
+	r rulebook.Rule,
+	rViols []unpackedViolation,
+	rDenials []rulebook.StepDenial,
+	denialCount int,
+	timer *ComparisonTimer,
+	triggered bool,
+) attachedRuleCheck {
+	ruleStatus, message := threadCompRuleCheckStatus(rViols, rDenials, denialCount, timer, triggered)
+	check := attachedRuleCheck{
+		Name:            r.Name,
+		Rulebook:        rbName,
+		RulebookVersion: rbVer,
+		Severity:        r.Severity,
+		Description:     r.Description,
+		Trigger:         formatRuleTrigger(r),
+		Status:          ruleStatus,
+		Message:         message,
+		StepReferences:  append([]string{}, r.StepReferences...),
+		ViolationCount:  len(rViols),
+		DenialCount:     denialCount,
+		Violations:      rViols,
+		Denials:         rDenials,
+	}
+	if r.After != nil {
+		check.TimerWait = r.After.Wait
+	}
+	if timer != nil {
+		check.TimerDeadlineAt = timer.DeadlineAt
+	}
+	return check
+}
+
+func (b *comparisonBuilder) attachRuleCheckToHosts(rbName string, r rulebook.Rule, check attachedRuleCheck, hostNodeIDs []string) {
+	b.ruleSourceNodes[rbName+"\x00"+r.Name] = hostNodeIDs
+	if _, ok := b.ruleSourceNodes["\x00"+r.Name]; !ok {
+		b.ruleSourceNodes["\x00"+r.Name] = hostNodeIDs
+	}
+	for _, hostID := range hostNodeIDs {
+		hostCheck := check
+		if r.After == nil && strings.HasPrefix(hostID, "step:") {
+			hostCheck = check.forStep(strings.TrimPrefix(hostID, "step:"), b.nodes[hostID].Actual)
+		}
+		b.attachRule(hostID, hostCheck)
+	}
+}
+
+func (b *comparisonBuilder) wireRuleStepReferences(r rulebook.Rule, hostNodeIDs []string) {
+	// Static lookups identify references, not mandatory prerequisites. A
+	// failed verdict belongs to the check, not to every step it can read.
+	label := "references"
+	if r.After != nil {
+		label = "checks after " + r.After.Wait
+	}
+	for _, hostID := range hostNodeIDs {
+		for _, ref := range r.StepReferences {
+			for _, refID := range b.resolveStepIDs(ref) {
+				b.upsertEdge(ComparisonFlowEdge{
+					From: hostID, To: refID, Kind: "references_step", Label: label, Status: "reference",
+				})
+			}
+		}
+	}
+}
+
+func threadCompNextEdgeStatus(stNode ComparisonFlowNode) (string, bool) {
+	switch {
+	case stNode.Actual && (stNode.Status == "violated" || stNode.Status == "failed"):
+		return "violated", false
+	case stNode.Actual:
+		return "matched", false
+	case stNode.Status == "pending_next":
+		return "pending", true
+	case stNode.Status == "denied":
+		return "denied", false
+	default:
+		return "unreached", false
+	}
+}
+
+func (b *comparisonBuilder) wireSingleNextTarget(nt rulebook.NextTargetSpec, hostNodeIDs []string) {
+	label := "next · guided"
+	if nt.Mode == rulebook.NextStepModeStrict {
+		label = "next · strict"
+	}
+	for _, srcID := range hostNodeIDs {
+		for _, target := range nt.Steps {
+			for _, stID := range b.resolveStepIDs(target) {
+				eStatus, animated := threadCompNextEdgeStatus(b.nodes[stID])
+				b.upsertEdge(ComparisonFlowEdge{
+					From: srcID, To: stID, Kind: "expects_next", Label: label, Status: eStatus, Animated: animated,
+				})
+			}
+		}
+	}
+}
+
+func (b *comparisonBuilder) wireRuleNextTargets(r rulebook.Rule, hostNodeIDs []string) {
+	for _, nt := range r.NextTargets {
+		b.wireSingleNextTarget(nt, hostNodeIDs)
+	}
+}
+
+func threadCompRunMatchesRule(run domain.JobRun, ruleName, rbName string) bool {
+	trigRule, trigRB := extractRunTriggerRule(run)
+	if trigRule == "" {
+		return true
+	}
+	return trigRule == ruleName && (trigRB == "" || trigRB == rbName)
+}
+
+func threadCompTriggerEdgeStatus(runs []domain.JobRun, ruleName, rbName string) string {
+	jStatus := "unreached"
+	for _, run := range runs {
+		if !threadCompRunMatchesRule(run, ruleName, rbName) {
+			continue
+		}
+		if run.Status == domain.JobRunStatusFailed {
+			jStatus = "violated"
+		} else if jStatus != "violated" {
+			jStatus = "matched"
+		}
+	}
+	return jStatus
+}
+
+func (b *comparisonBuilder) wireRuleJobTriggers(rbName string, r rulebook.Rule, hostNodeIDs []string) {
+	for _, jn := range r.Triggers {
+		jn = strings.TrimSpace(jn)
+		if jn == "" {
+			continue
+		}
+		runs := b.runsByJob[jn]
+		jStatus := threadCompTriggerEdgeStatus(runs, r.Name, rbName)
+		for _, srcID := range hostNodeIDs {
+			b.upsertEdge(ComparisonFlowEdge{
+				From: srcID, To: "job:" + jn, Kind: "triggers_job", Label: "triggers job",
+				Status: jStatus, Animated: jStatus == "matched" && hasRunningRun(runs),
+			})
+		}
+	}
+}
+
+func (b *comparisonBuilder) applyRuleCheck(rbName string, rbVer int, r rulebook.Rule, isTerminal bool, threadStatus string) {
+	rViols := b.violationsForRule(rbName, r.Name)
+	rDenials := b.denialsByRule[r.Name]
+	denialCount := sumDenials(rDenials)
+	triggered := b.isRuleTriggered(r, denialCount, isTerminal, threadStatus)
+
+	var timer *ComparisonTimer
+	if r.After != nil {
+		t := evaluateAfterTimer(b.in.Thread, rbName, r, b.actualSteps, rViols, b.now)
+		timer = &t
+		b.flow.Timers = append(b.flow.Timers, t)
+		if t.Status == "passed" || t.Status == "violated" {
+			triggered = true
+		}
+	}
+
+	check := threadCompBuildAttachedRuleCheck(rbName, rbVer, r, rViols, rDenials, denialCount, timer, triggered)
+	hostNodeIDs := b.resolveRuleHostNodes(r, isTerminal, threadStatus, rDenials)
+	b.attachRuleCheckToHosts(rbName, r, check, hostNodeIDs)
+	b.wireRuleStepReferences(r, hostNodeIDs)
+	b.wireRuleNextTargets(r, hostNodeIDs)
+	b.wireRuleJobTriggers(rbName, r, hostNodeIDs)
 }
 
 func (b *comparisonBuilder) applyRuleExpectationsAndChecks() {
@@ -648,186 +982,12 @@ func (b *comparisonBuilder) applyRuleExpectationsAndChecks() {
 	if b.in.Thread != nil {
 		threadStatus = string(b.in.Thread.Status)
 	}
-
-	eventHit := func(ev string) bool {
-		switch ev {
-		case "$thread.started":
-			return true
-		case "$thread.*":
-			return isTerminal
-		case "$job.*":
-			return b.completedJobs > 0 || b.failedJobs > 0
-		case "$job.completed":
-			return b.completedJobs > 0
-		case "$job.failed":
-			return b.failedJobs > 0
-		default:
-			return isTerminal && ev == "$thread."+threadStatus
-		}
-	}
-
 	for _, m := range b.in.Bundle.Members {
 		if m.Rulebook == nil {
 			continue
 		}
-		rbName, rbVer := m.Rulebook.Name, m.Version
 		for _, r := range m.Rulebook.Rules {
-			rViols := b.violsByRule[rbName+"\x00"+r.Name]
-			if len(rViols) == 0 {
-				for _, v := range b.violsByRule["\x00"+r.Name] {
-					if v.Rulebook == "" || v.Rulebook == rbName {
-						rViols = append(rViols, v)
-					}
-				}
-			}
-			rDenials := b.denialsByRule[r.Name]
-			denialCount := sumDenials(rDenials)
-
-			triggered := denialCount > 0
-			for _, on := range r.On {
-				if strings.HasPrefix(on, "$") {
-					triggered = triggered || eventHit(on)
-				} else if b.anyStepMatches(on) {
-					triggered = true
-				}
-			}
-			for _, bef := range r.Before {
-				if b.anyStepMatches(bef) {
-					triggered = true
-				}
-			}
-
-			var timer *ComparisonTimer
-			if r.After != nil {
-				t := evaluateAfterTimer(b.in.Thread, rbName, r, b.actualSteps, rViols, b.now)
-				timer = &t
-				b.flow.Timers = append(b.flow.Timers, t)
-				if t.Status == "passed" || t.Status == "violated" {
-					triggered = true
-				}
-			}
-
-			ruleStatus := "unreached"
-			message := ""
-			switch {
-			case len(rViols) > 0:
-				ruleStatus, message = "violated", rViols[0].Message
-			case denialCount > 0:
-				ruleStatus, message = "denied", rDenials[0].Message
-			case timer != nil && timer.Status == "pending":
-				ruleStatus = "timer_pending"
-			case timer != nil && timer.Status == "cancelled" && !triggered:
-				ruleStatus, message = "timer_cancelled", timer.Message
-			case triggered:
-				ruleStatus = "passed"
-			}
-
-			check := attachedRuleCheck{
-				Name:            r.Name,
-				Rulebook:        rbName,
-				RulebookVersion: rbVer,
-				Severity:        r.Severity,
-				Description:     r.Description,
-				Trigger:         formatRuleTrigger(r),
-				Status:          ruleStatus,
-				Message:         message,
-				StepReferences:  append([]string{}, r.StepReferences...),
-				ViolationCount:  len(rViols),
-				DenialCount:     denialCount,
-				Violations:      rViols,
-				Denials:         rDenials,
-			}
-			if r.After != nil {
-				check.TimerWait = r.After.Wait
-			}
-			if timer != nil {
-				check.TimerDeadlineAt = timer.DeadlineAt
-			}
-
-			// Determine host node(s) where this rule attaches and where outgoing edges originate.
-			hostNodeIDs := b.resolveRuleHostNodes(r, isTerminal, eventHit, rDenials)
-			b.ruleSourceNodes[rbName+"\x00"+r.Name] = hostNodeIDs
-			if _, ok := b.ruleSourceNodes["\x00"+r.Name]; !ok {
-				b.ruleSourceNodes["\x00"+r.Name] = hostNodeIDs
-			}
-			for _, hostID := range hostNodeIDs {
-				hostCheck := check
-				if r.After == nil && strings.HasPrefix(hostID, "step:") {
-					hostCheck = check.forStep(strings.TrimPrefix(hostID, "step:"), b.nodes[hostID].Actual)
-				}
-				b.attachRule(hostID, hostCheck)
-			}
-
-			// Static lookups identify references, not mandatory prerequisites. A
-			// failed verdict belongs to the check, not to every step it can read.
-			for _, hostID := range hostNodeIDs {
-				for _, ref := range r.StepReferences {
-					for _, refID := range b.resolveStepIDs(ref) {
-						label := "references"
-						if r.After != nil {
-							label = "checks after " + r.After.Wait
-						}
-						b.upsertEdge(ComparisonFlowEdge{
-							From: hostID, To: refID, Kind: "references_step", Label: label, Status: "reference",
-						})
-					}
-				}
-			}
-
-			// Wire static `ctx.next(...)` transitions directly from host step/event to target step.
-			for _, nt := range r.NextTargets {
-				label := "next · guided"
-				if nt.Mode == rulebook.NextStepModeStrict {
-					label = "next · strict"
-				}
-				for _, srcID := range hostNodeIDs {
-					for _, target := range nt.Steps {
-						for _, stID := range b.resolveStepIDs(target) {
-							stNode := b.nodes[stID]
-							eStatus, animated := "unreached", false
-							switch {
-							case stNode.Actual && (stNode.Status == "violated" || stNode.Status == "failed"):
-								eStatus = "violated"
-							case stNode.Actual:
-								eStatus = "matched"
-							case stNode.Status == "pending_next":
-								eStatus, animated = "pending", true
-							case stNode.Status == "denied":
-								eStatus = "denied"
-							}
-							b.upsertEdge(ComparisonFlowEdge{
-								From: srcID, To: stID, Kind: "expects_next", Label: label, Status: eStatus, Animated: animated,
-							})
-						}
-					}
-				}
-			}
-
-			// Wire `ctx.triggerJob(...)` directly from host step/event to job node.
-			for _, jn := range r.Triggers {
-				jn = strings.TrimSpace(jn)
-				if jn == "" {
-					continue
-				}
-				runs := b.runsByJob[jn]
-				jStatus := "unreached"
-				for _, run := range runs {
-					trigRule, trigRB := extractRunTriggerRule(run)
-					if trigRule == "" || (trigRule == r.Name && (trigRB == "" || trigRB == rbName)) {
-						if run.Status == domain.JobRunStatusFailed {
-							jStatus = "violated"
-						} else if jStatus != "violated" {
-							jStatus = "matched"
-						}
-					}
-				}
-				for _, srcID := range hostNodeIDs {
-					b.upsertEdge(ComparisonFlowEdge{
-						From: srcID, To: "job:" + jn, Kind: "triggers_job", Label: "triggers job",
-						Status: jStatus, Animated: jStatus == "matched" && hasRunningRun(runs),
-					})
-				}
-			}
+			b.applyRuleCheck(m.Rulebook.Name, m.Version, r, isTerminal, threadStatus)
 		}
 	}
 }
@@ -860,42 +1020,36 @@ func (check attachedRuleCheck) forStep(name string, actual bool) attachedRuleChe
 	return check
 }
 
-func (b *comparisonBuilder) resolveRuleHostNodes(
-	r rulebook.Rule,
-	isTerminal bool,
-	eventHit func(string) bool,
-	denials []rulebook.StepDenial,
-) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(id string) {
-		if id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
+func (b *comparisonBuilder) upsertRuleEventHostNode(on string, isTerminal bool, threadStatus string) string {
+	evID := "event:" + on
+	hit := b.isLifecycleEventHit(on, isTerminal, threadStatus)
+	evStatus := "unreached"
+	if hit {
+		evStatus = "hit"
+	} else if !isTerminal && strings.HasPrefix(on, "$thread.") {
+		evStatus = "pending"
 	}
-	for _, on := range r.On {
+	b.upsertNode(ComparisonFlowNode{
+		ID: evID, Kind: "event", Label: eventLabel(on), Subtitle: eventSubtitle(on),
+		Status: evStatus, Expected: true, Actual: hit,
+	})
+	return evID
+}
+
+func (b *comparisonBuilder) collectOnHostNodes(onPatterns []string, isTerminal bool, threadStatus string, add func(string)) {
+	for _, on := range onPatterns {
 		if strings.HasPrefix(on, "$") {
-			evID := "event:" + on
-			hit := eventHit(on)
-			evStatus := "unreached"
-			if hit {
-				evStatus = "hit"
-			} else if !isTerminal && strings.HasPrefix(on, "$thread.") {
-				evStatus = "pending"
-			}
-			b.upsertNode(ComparisonFlowNode{
-				ID: evID, Kind: "event", Label: eventLabel(on), Subtitle: eventSubtitle(on),
-				Status: evStatus, Expected: true, Actual: hit,
-			})
-			add(evID)
-		} else {
-			for _, stID := range b.resolveStepIDs(on) {
-				add(stID)
-			}
+			add(b.upsertRuleEventHostNode(on, isTerminal, threadStatus))
+			continue
+		}
+		for _, stID := range b.resolveStepIDs(on) {
+			add(stID)
 		}
 	}
-	for _, bef := range r.Before {
+}
+
+func (b *comparisonBuilder) collectBeforeHostNodes(beforePatterns []string, denials []rulebook.StepDenial, add func(string)) {
+	for _, bef := range beforePatterns {
 		for _, stID := range b.resolveStepIDs(bef) {
 			add(stID)
 		}
@@ -906,17 +1060,40 @@ func (b *comparisonBuilder) resolveRuleHostNodes(
 			}
 		}
 	}
-	if r.After != nil {
-		if len(r.After.Steps) == 0 {
-			add("event:$thread.started")
-		} else {
-			for _, ast := range r.After.Steps {
-				for _, stID := range b.resolveStepIDs(ast) {
-					add(stID)
-				}
-			}
+}
+
+func (b *comparisonBuilder) collectAfterHostNodes(r rulebook.Rule, add func(string)) {
+	if r.After == nil {
+		return
+	}
+	if len(r.After.Steps) == 0 {
+		add("event:$thread.started")
+		return
+	}
+	for _, ast := range r.After.Steps {
+		for _, stID := range b.resolveStepIDs(ast) {
+			add(stID)
 		}
 	}
+}
+
+func (b *comparisonBuilder) resolveRuleHostNodes(
+	r rulebook.Rule,
+	isTerminal bool,
+	threadStatus string,
+	denials []rulebook.StepDenial,
+) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	b.collectOnHostNodes(r.On, isTerminal, threadStatus, add)
+	b.collectBeforeHostNodes(r.Before, denials, add)
+	b.collectAfterHostNodes(r, add)
 	return out
 }
 
@@ -946,7 +1123,7 @@ func (b *comparisonBuilder) wireActiveNextSteps() {
 	}
 }
 
-func (b *comparisonBuilder) buildJobNodesAndEdges() {
+func (b *comparisonBuilder) sortedJobNames() []string {
 	namesSet := map[string]bool{}
 	for name := range b.referencedJobs {
 		namesSet[name] = true
@@ -959,27 +1136,106 @@ func (b *comparisonBuilder) buildJobNodesAndEdges() {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	return names
+}
 
-	for _, jName := range names {
+func threadCompJobNodeStatus(spec ComparisonJobSpec, runs []domain.JobRun) (string, string) {
+	switch {
+	case len(runs) > 0:
+		status := aggregateJobRunStatus(runs)
+		return status, fmt.Sprintf("%d %s · %s", len(runs), pluralize(len(runs), "run", "runs"), status)
+	case spec.Status == "missing":
+		return "missing", "Job missing"
+	case spec.Status == domain.JobVersionStatusDraft:
+		return "unpublished", "Draft only (not live)"
+	default:
+		return "unreached", "Not triggered"
+	}
+}
+
+func (b *comparisonBuilder) lookupRuleSourceNodes(trigRB, trigRule string) []string {
+	if sources := b.ruleSourceNodes[trigRB+"\x00"+trigRule]; len(sources) > 0 {
+		return sources
+	}
+	return b.ruleSourceNodes["\x00"+trigRule]
+}
+
+func (b *comparisonBuilder) wireJobTriggerRunEdges(jID string, runs []domain.JobRun) {
+	for _, run := range runs {
+		trigRule, trigRB := extractRunTriggerRule(run)
+		if trigRule == "" {
+			continue
+		}
+		eStatus := "matched"
+		if run.Status == domain.JobRunStatusFailed {
+			eStatus = "violated"
+		}
+		animated := run.Status == domain.JobRunStatusRunning || run.Status == domain.JobRunStatusQueued
+		for _, srcID := range b.lookupRuleSourceNodes(trigRB, trigRule) {
+			b.upsertEdge(ComparisonFlowEdge{
+				From: srcID, To: jID, Kind: "triggers_job", Label: "triggers job", Status: eStatus, Animated: animated,
+			})
+		}
+	}
+}
+
+func threadCompCollectRecordedJobSteps(runs []domain.JobRun) map[string]string {
+	recorded := map[string]string{}
+	for _, run := range runs {
+		for _, js := range run.Steps {
+			recorded[js.StepName] = js.Status
+		}
+	}
+	return recorded
+}
+
+func (b *comparisonBuilder) wireDeclaredJobStepEdges(jID string, declaredSteps []string, recorded map[string]string) {
+	for _, ds := range declaredSteps {
+		stID := "step:" + ds
+		jsStatus, ran := recorded[ds]
+		eStatus := "unreached"
+		if ran || b.nodes[stID].Actual {
+			eStatus = "matched"
+			if jsStatus == domain.JobStepStatusFailed {
+				eStatus = "violated"
+			}
+		}
+		b.upsertEdge(ComparisonFlowEdge{From: jID, To: stID, Kind: "records_step", Label: "records", Status: eStatus})
+	}
+}
+
+func (b *comparisonBuilder) wireRecordedJobStepEdges(jName, jID string, recorded map[string]string) {
+	for jsName, jsStatus := range recorded {
+		stID := "step:" + jsName
+		if _, exists := b.nodes[stID]; !exists {
+			stNodeStatus := "passed"
+			if jsStatus == domain.JobStepStatusFailed {
+				stNodeStatus = "failed"
+			}
+			b.upsertNode(ComparisonFlowNode{
+				ID: stID, Kind: "step", Label: jsName, Subtitle: "job/" + jName,
+				Status: stNodeStatus, Expected: false, Actual: true,
+				Metadata: map[string]any{"stepName": jsName, "stepStatus": jsStatus, "actorService": "job/" + jName},
+			})
+		}
+		eStatus := "matched"
+		if jsStatus == domain.JobStepStatusFailed {
+			eStatus = "violated"
+		}
+		b.upsertEdge(ComparisonFlowEdge{From: jID, To: stID, Kind: "records_step", Label: "records", Status: eStatus})
+	}
+}
+
+func (b *comparisonBuilder) buildJobNodesAndEdges() {
+	for _, jName := range b.sortedJobNames() {
 		jID := "job:" + jName
 		runs := b.runsByJob[jName]
 		spec := b.in.JobSpecs[jName]
-		expected, actual := b.referencedJobs[jName], len(runs) > 0
-
-		status, subtitle := "unreached", "Not triggered"
-		switch {
-		case actual:
-			status = aggregateJobRunStatus(runs)
-			subtitle = fmt.Sprintf("%d %s · %s", len(runs), pluralize(len(runs), "run", "runs"), status)
-		case spec.Status == "missing":
-			status, subtitle = "missing", "Job missing"
-		case spec.Status == domain.JobVersionStatusDraft:
-			status, subtitle = "unpublished", "Draft only (not live)"
-		}
+		status, subtitle := threadCompJobNodeStatus(spec, runs)
 
 		b.upsertNode(ComparisonFlowNode{
 			ID: jID, Kind: "job", Label: jName, Subtitle: subtitle,
-			Status: status, Expected: expected, Actual: actual,
+			Status: status, Expected: b.referencedJobs[jName], Actual: len(runs) > 0,
 			Metadata: map[string]any{
 				"version":         spec.Version,
 				"jobStatus":       spec.Status,
@@ -990,63 +1246,31 @@ func (b *comparisonBuilder) buildJobNodesAndEdges() {
 			},
 		})
 
-		for _, run := range runs {
-			if trigRule, trigRB := extractRunTriggerRule(run); trigRule != "" {
-				sources := b.ruleSourceNodes[trigRB+"\x00"+trigRule]
-				if len(sources) == 0 {
-					sources = b.ruleSourceNodes["\x00"+trigRule]
-				}
-				eStatus := "matched"
-				if run.Status == domain.JobRunStatusFailed {
-					eStatus = "violated"
-				}
-				for _, srcID := range sources {
-					b.upsertEdge(ComparisonFlowEdge{
-						From: srcID, To: jID, Kind: "triggers_job", Label: "triggers job", Status: eStatus,
-						Animated: run.Status == domain.JobRunStatusRunning || run.Status == domain.JobRunStatusQueued,
-					})
-				}
-			}
-		}
+		b.wireJobTriggerRunEdges(jID, runs)
+		recorded := threadCompCollectRecordedJobSteps(runs)
+		b.wireDeclaredJobStepEdges(jID, spec.DeclaredSteps, recorded)
+		b.wireRecordedJobStepEdges(jName, jID, recorded)
+	}
+}
 
-		recorded := map[string]string{}
-		for _, run := range runs {
-			for _, js := range run.Steps {
-				recorded[js.StepName] = js.Status
-			}
-		}
-		for _, ds := range spec.DeclaredSteps {
-			stID := "step:" + ds
-			jsStatus, ran := recorded[ds]
-			eStatus := "unreached"
-			if ran || b.nodes[stID].Actual {
-				eStatus = "matched"
-				if jsStatus == domain.JobStepStatusFailed {
-					eStatus = "violated"
-				}
-			}
-			b.upsertEdge(ComparisonFlowEdge{From: jID, To: stID, Kind: "records_step", Label: "records", Status: eStatus})
-		}
-		for jsName, jsStatus := range recorded {
-			stID := "step:" + jsName
-			if _, exists := b.nodes[stID]; !exists {
-				stNodeStatus := "passed"
-				if jsStatus == domain.JobStepStatusFailed {
-					stNodeStatus = "failed"
-				}
-				b.upsertNode(ComparisonFlowNode{
-					ID: stID, Kind: "step", Label: jsName, Subtitle: "job/" + jName,
-					Status: stNodeStatus, Expected: false, Actual: true,
-					Metadata: map[string]any{"stepName": jsName, "stepStatus": jsStatus, "actorService": "job/" + jName},
-				})
-			}
-			eStatus := "matched"
-			if jsStatus == domain.JobStepStatusFailed {
-				eStatus = "violated"
-			}
-			b.upsertEdge(ComparisonFlowEdge{From: jID, To: stID, Kind: "records_step", Label: "records", Status: eStatus})
+func (b *comparisonBuilder) collectExpectedIncomingTargets() map[string]bool {
+	hasExpectedIncoming := map[string]bool{}
+	for _, e := range b.edges {
+		if e.Kind == "expects_next" || e.Kind == "records_step" {
+			hasExpectedIncoming[e.To] = true
 		}
 	}
+	return hasExpectedIncoming
+}
+
+func threadCompEntryEdgeStatus(n ComparisonFlowNode) (string, string) {
+	if n.Status == "missing" {
+		return "violated", "expected first"
+	}
+	if n.Actual {
+		return "matched", "expected"
+	}
+	return "unreached", "expected"
 }
 
 // wireExpectedEntrySteps connects `Thread started` to expected step(s) that have
@@ -1056,12 +1280,7 @@ func (b *comparisonBuilder) wireExpectedEntrySteps() {
 	if !b.hasRulebook {
 		return
 	}
-	hasExpectedIncoming := map[string]bool{}
-	for _, e := range b.edges {
-		if e.Kind == "expects_next" || e.Kind == "records_step" {
-			hasExpectedIncoming[e.To] = true
-		}
-	}
+	hasExpectedIncoming := b.collectExpectedIncomingTargets()
 	for id, n := range b.nodes {
 		if n.Kind != "step" || !n.Expected || hasExpectedIncoming[id] {
 			continue
@@ -1070,12 +1289,7 @@ func (b *comparisonBuilder) wireExpectedEntrySteps() {
 		if _, exists := b.edges["event:$thread.started\x00"+id+"\x00actual_sequence"]; exists {
 			continue
 		}
-		eStatus, label := "unreached", "expected"
-		if n.Status == "missing" {
-			eStatus, label = "violated", "expected first"
-		} else if n.Actual {
-			eStatus, label = "matched", "expected"
-		}
+		eStatus, label := threadCompEntryEdgeStatus(n)
 		b.upsertEdge(ComparisonFlowEdge{
 			From: "event:$thread.started", To: id, Kind: "expected_start", Label: label, Status: eStatus,
 		})
@@ -1125,6 +1339,45 @@ func (b *comparisonBuilder) finalize() *ThreadComparisonFlow {
 	return b.flow
 }
 
+func threadCompAfterTimerAnchor(thread *domain.Thread, r rulebook.Rule, actualSteps []*domain.StepStateInfo) (time.Time, string) {
+	if len(r.After.Steps) == 0 {
+		if thread != nil && !thread.StartedAt.IsZero() {
+			return thread.StartedAt.UTC(), "$thread.started"
+		}
+		return time.Time{}, "$thread.started"
+	}
+	var anchor time.Time
+	triggerStep := strings.Join(r.After.Steps, " | ")
+	for _, st := range actualSteps {
+		if r.After.MatchesStep(st.StepName, st.Status) {
+			if ts := stepEndTime(st); ts.After(anchor) {
+				anchor = ts
+				triggerStep = st.StepName
+			}
+		}
+	}
+	return anchor, triggerStep
+}
+
+func threadCompAfterTimerDeadline(anchor time.Time, waitDur time.Duration) (time.Time, string) {
+	if anchor.IsZero() || waitDur <= 0 {
+		return time.Time{}, ""
+	}
+	deadline := anchor.Add(waitDur).UTC()
+	return deadline, deadline.Format(time.RFC3339Nano)
+}
+
+func threadCompTerminalAfterTimerStatus(thread *domain.Thread, wait string, deadline, now time.Time) (string, string) {
+	endedAt := now
+	if thread.CompletedAt != nil && !thread.CompletedAt.IsZero() {
+		endedAt = thread.CompletedAt.UTC()
+	}
+	if endedAt.Before(deadline) {
+		return "cancelled", fmt.Sprintf("Thread %s before %s deadline", thread.Status, wait)
+	}
+	return "passed", "Timer fired with no violation"
+}
+
 func evaluateAfterTimer(
 	thread *domain.Thread,
 	rbName string,
@@ -1134,28 +1387,10 @@ func evaluateAfterTimer(
 	now time.Time,
 ) ComparisonTimer {
 	t := ComparisonTimer{Rule: r.Name, Rulebook: rbName, Wait: r.After.Wait, Status: "unscheduled"}
-	var anchor time.Time
-	if len(r.After.Steps) == 0 {
-		t.TriggerStep = "$thread.started"
-		if thread != nil && !thread.StartedAt.IsZero() {
-			anchor = thread.StartedAt.UTC()
-		}
-	} else {
-		t.TriggerStep = strings.Join(r.After.Steps, " | ")
-		for _, st := range actualSteps {
-			if r.After.MatchesStep(st.StepName, st.Status) {
-				if ts := stepEndTime(st); ts.After(anchor) {
-					anchor = ts
-					t.TriggerStep = st.StepName
-				}
-			}
-		}
-	}
-	var deadline time.Time
-	if !anchor.IsZero() && r.After.WaitDuration() > 0 {
-		deadline = anchor.Add(r.After.WaitDuration()).UTC()
-		t.DeadlineAt = deadline.Format(time.RFC3339Nano)
-	}
+	anchor, triggerStep := threadCompAfterTimerAnchor(thread, r, actualSteps)
+	t.TriggerStep = triggerStep
+	deadline, deadlineStr := threadCompAfterTimerDeadline(anchor, r.After.WaitDuration())
+	t.DeadlineAt = deadlineStr
 	if len(viols) > 0 {
 		t.Status, t.Message = "violated", viols[0].Message
 		return t
@@ -1164,16 +1399,7 @@ func evaluateAfterTimer(
 		return t
 	}
 	if thread != nil && !thread.AcceptsSteps() {
-		endedAt := now
-		if thread.CompletedAt != nil && !thread.CompletedAt.IsZero() {
-			endedAt = thread.CompletedAt.UTC()
-		}
-		if endedAt.Before(deadline) {
-			t.Status = "cancelled"
-			t.Message = fmt.Sprintf("Thread %s before %s deadline", thread.Status, r.After.Wait)
-			return t
-		}
-		t.Status, t.Message = "passed", "Timer fired with no violation"
+		t.Status, t.Message = threadCompTerminalAfterTimerStatus(thread, r.After.Wait, deadline, now)
 		return t
 	}
 	if now.Before(deadline) {
@@ -1184,52 +1410,66 @@ func evaluateAfterTimer(
 	return t
 }
 
-func unpackNotificationViolations(n domain.ThreadNotification, defaultRulebook string) []unpackedViolation {
-	isViol := strings.HasPrefix(n.NotificationType, "rule.violated") ||
+func threadCompIsViolationNotification(n domain.ThreadNotification) bool {
+	return strings.HasPrefix(n.NotificationType, "rule.violated") ||
 		n.ValidationStatus == "violated" ||
 		n.ViolationType == ViolationRuleViolated ||
 		n.ViolationType == ViolationRuleError
-	if !isViol {
+}
+
+func threadCompPickViolationRulebook(det map[string]any, defaultRulebook string) string {
+	if v := comparisonStr(det, "sourceRulebook"); v != "" {
+		return v
+	}
+	if v := comparisonStr(det, "rulebook"); v != "" {
+		return v
+	}
+	return defaultRulebook
+}
+
+func threadCompUnpackViolationItem(item any, n domain.ThreadNotification, ts, defaultRulebook string) (unpackedViolation, bool) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return unpackedViolation{}, false
+	}
+	det, _ := m["details"].(map[string]any)
+	rule := comparisonStr(det, "rule")
+	if rule == "" {
+		rule = comparisonStr(m, "type")
+	}
+	sev, msg := comparisonStr(m, "severity"), comparisonStr(m, "message")
+	if sev == "" {
+		sev = n.Severity
+	}
+	if msg == "" {
+		msg = n.Message
+	}
+	return unpackedViolation{
+		Rule: rule, Rulebook: threadCompPickViolationRulebook(det, defaultRulebook), Severity: sev, Message: msg,
+		StepName: n.StepName, NotificationID: n.NotificationID, Timestamp: ts, Evidence: det["evidence"],
+	}, true
+}
+
+func threadCompUnpackViolationList(rawList []any, n domain.ThreadNotification, ts, defaultRulebook string) []unpackedViolation {
+	out := make([]unpackedViolation, 0, len(rawList))
+	for _, item := range rawList {
+		if v, ok := threadCompUnpackViolationItem(item, n, ts, defaultRulebook); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func unpackNotificationViolations(n domain.ThreadNotification, defaultRulebook string) []unpackedViolation {
+	if !threadCompIsViolationNotification(n) {
 		return nil
 	}
 	ts := ""
 	if !n.Timestamp.IsZero() {
 		ts = n.Timestamp.UTC().Format(time.RFC3339Nano)
 	}
-	pickRB := func(det map[string]any) string {
-		if v := comparisonStr(det, "sourceRulebook"); v != "" {
-			return v
-		}
-		if v := comparisonStr(det, "rulebook"); v != "" {
-			return v
-		}
-		return defaultRulebook
-	}
 	if rawList, ok := n.Details["violations"].([]any); ok && len(rawList) > 0 {
-		out := make([]unpackedViolation, 0, len(rawList))
-		for _, item := range rawList {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			det, _ := m["details"].(map[string]any)
-			rule := comparisonStr(det, "rule")
-			if rule == "" {
-				rule = comparisonStr(m, "type")
-			}
-			sev, msg := comparisonStr(m, "severity"), comparisonStr(m, "message")
-			if sev == "" {
-				sev = n.Severity
-			}
-			if msg == "" {
-				msg = n.Message
-			}
-			out = append(out, unpackedViolation{
-				Rule: rule, Rulebook: pickRB(det), Severity: sev, Message: msg,
-				StepName: n.StepName, NotificationID: n.NotificationID, Timestamp: ts, Evidence: det["evidence"],
-			})
-		}
-		if len(out) > 0 {
+		if out := threadCompUnpackViolationList(rawList, n, ts, defaultRulebook); len(out) > 0 {
 			return out
 		}
 	}
@@ -1238,7 +1478,7 @@ func unpackNotificationViolations(n domain.ThreadNotification, defaultRulebook s
 		rule = n.ViolationType
 	}
 	return []unpackedViolation{{
-		Rule: rule, Rulebook: pickRB(n.Details), Severity: n.Severity, Message: n.Message,
+		Rule: rule, Rulebook: threadCompPickViolationRulebook(n.Details, defaultRulebook), Severity: n.Severity, Message: n.Message,
 		StepName: n.StepName, NotificationID: n.NotificationID, Timestamp: ts, Evidence: n.Details["evidence"],
 	}}
 }

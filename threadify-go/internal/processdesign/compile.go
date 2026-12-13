@@ -38,42 +38,8 @@ func compile(a Artifact) (CompiledArtifact, error) {
 		return CompiledArtifact{}, fmt.Errorf("TypeScript: %s", r.Errors[0].Text)
 	}
 	c := CompiledArtifact{Artifact: a, JavaScript: string(r.Code)}
-	var name string
-	var err error
-	switch a.Kind {
-	case "rulebook":
-		var def *rulebook.Rulebook
-		def, err = rulebook.Compile(c.JavaScript, rulebook.DefaultLimits)
-		if def != nil {
-			name = def.Name
-			for _, imp := range def.Imports {
-				if imp.Version != nil && *imp.Version != 1 {
-					return c, fmt.Errorf("New process rulebooks can only pin imported draft version 1")
-				}
-				c.Imports = append(c.Imports, imp.Name)
-			}
-		}
-	case "job":
-		var def *job.Job
-		def, err = job.Compile(c.JavaScript, job.DefaultLimits)
-		if def != nil {
-			name = def.Name
-		}
-	case "profile":
-		var def *profiledef.Manifest
-		def, err = profiledef.Compile(c.JavaScript, profiledef.DefaultLimits)
-		if def != nil {
-			name = def.Slug
-		}
-	case "webhook":
-		var def *webhook.Handler
-		def, err = webhook.Compile(c.JavaScript, webhook.DefaultLimits)
-		if def != nil {
-			name = def.Name
-		}
-	default:
-		return c, invalid("Unsupported resource type")
-	}
+	name, imports, err := compileKindDefinition(a.Kind, c.JavaScript)
+	c.Imports = imports
 	if err != nil {
 		return c, err
 	}
@@ -81,6 +47,48 @@ func compile(a Artifact) (CompiledArtifact, error) {
 		return c, fmt.Errorf("Source declares %q but the reviewed resource is named %q", name, a.Name)
 	}
 	return c, nil
+}
+
+func compileKindDefinition(kind, js string) (string, []string, error) {
+	switch kind {
+	case "rulebook":
+		return compileRulebookDefinition(js)
+	case "job":
+		def, err := job.Compile(js, job.DefaultLimits)
+		if err != nil {
+			return "", nil, err
+		}
+		return def.Name, nil, nil
+	case "profile":
+		def, err := profiledef.Compile(js, profiledef.DefaultLimits)
+		if err != nil {
+			return "", nil, err
+		}
+		return def.Slug, nil, nil
+	case "webhook":
+		def, err := webhook.Compile(js, webhook.DefaultLimits)
+		if err != nil {
+			return "", nil, err
+		}
+		return def.Name, nil, nil
+	default:
+		return "", nil, invalid("Unsupported resource type")
+	}
+}
+
+func compileRulebookDefinition(js string) (string, []string, error) {
+	def, err := rulebook.Compile(js, rulebook.DefaultLimits)
+	if def == nil {
+		return "", nil, err
+	}
+	var imports []string
+	for _, imp := range def.Imports {
+		if imp.Version != nil && *imp.Version != 1 {
+			return def.Name, imports, fmt.Errorf("New process rulebooks can only pin imported draft version 1")
+		}
+		imports = append(imports, imp.Name)
+	}
+	return def.Name, imports, err
 }
 
 // Cover both documented SDK forms (ctx.triggerJob and destructured triggerJob),

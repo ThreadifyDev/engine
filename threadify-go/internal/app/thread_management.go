@@ -102,52 +102,13 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 		return
 	}
-
-	var req deleteThreadsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	req, ids, pgFilter, ok := h.bindAndValidateDeleteRequest(c)
+	if !ok {
 		return
 	}
-
-	ids := normalizeStringSlice(req.IDs)
-	hasIDs := len(ids) > 0
-	hasFilter := req.Filter != nil
-	if !hasIDs && !hasFilter {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "either ids or filter is required"})
+	ctx, ok := h.applyDeleteTeamFilter(c, companyID, req.Filter)
+	if !ok {
 		return
-	}
-	if hasIDs && hasFilter {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ids and filter are mutually exclusive"})
-		return
-	}
-
-	if req.IncludeRunning {
-		names, _ := c.Get(sharedauth.CtxRoles)
-		assigned, _ := names.([]string)
-		if err := requirePermission(h.rbacLoader, assigned, "thread.delete.running"); err != nil {
-			c.AbortWithStatusJSON(err.Status, err.Fields)
-			return
-		}
-	}
-
-	pgFilter, err := normalizeDeleteFilter(req.Filter)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	ctx := sharedauth.ContextFromGin(c)
-	if req.Filter != nil {
-		var pool *pgxpool.Pool
-		if h.threadRepo != nil {
-			pool = h.threadRepo.GetPool()
-		}
-		ctx, err = postgres.ApplyThreadTeamFilter(ctx, pool, companyID, req.Filter.Team)
-		if err != nil {
-			h.logger.Error("failed to resolve team filter for delete", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to query threads for deletion"})
-			return
-		}
 	}
 	matched, initialRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
 	if err != nil {
@@ -160,31 +121,109 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 	if !req.IncludeRunning {
 		skippedRunning = initialRunning
 	}
-
 	if req.DryRun {
-		remaining := matched
-		if !req.IncludeRunning {
-			remaining = max(0, matched-initialRunning)
-		}
 		c.JSON(http.StatusOK, deleteThreadsResponse{
 			Matched:        matched,
 			Running:        initialRunning,
-			Deleted:        0,
-			DeletedRunning: 0,
 			SkippedRunning: skippedRunning,
-			Remaining:      remaining,
+			Remaining:      remainingDeletable(matched, initialRunning, req.IncludeRunning),
 		})
 		return
 	}
 
+	totalDeleted, totalDeletedRunning, stoppedByBudget, ok := h.runDeleteBatches(c, ctx, companyID, ids, pgFilter, req.IncludeRunning)
+	if !ok {
+		return
+	}
+	remaining, ok := h.countRemainingAfterDelete(c, ctx, companyID, ids, pgFilter, req.IncludeRunning, stoppedByBudget, totalDeleted, totalDeletedRunning)
+	if !ok {
+		return
+	}
+
+	c.JSON(http.StatusOK, deleteThreadsResponse{
+		Matched:        matched,
+		Running:        initialRunning,
+		Deleted:        totalDeleted,
+		DeletedRunning: totalDeletedRunning,
+		SkippedRunning: skippedRunning,
+		Remaining:      remaining,
+	})
+}
+
+func remainingDeletable(matched, running int, includeRunning bool) int {
+	if includeRunning {
+		return matched
+	}
+	return max(0, matched-running)
+}
+
+func (h *threadManagementHandler) bindAndValidateDeleteRequest(c *gin.Context) (*deleteThreadsRequest, []string, *postgres.ThreadFilter, bool) {
+	var req deleteThreadsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return nil, nil, nil, false
+	}
+	ids := normalizeStringSlice(req.IDs)
+	hasIDs, hasFilter := len(ids) > 0, req.Filter != nil
+	if !hasIDs && !hasFilter {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "either ids or filter is required"})
+		return nil, nil, nil, false
+	}
+	if hasIDs && hasFilter {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ids and filter are mutually exclusive"})
+		return nil, nil, nil, false
+	}
+	if req.IncludeRunning && !h.checkDeleteRunningPermission(c) {
+		return nil, nil, nil, false
+	}
+	pgFilter, err := normalizeDeleteFilter(req.Filter)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return nil, nil, nil, false
+	}
+	return &req, ids, pgFilter, true
+}
+
+func (h *threadManagementHandler) checkDeleteRunningPermission(c *gin.Context) bool {
+	names, _ := c.Get(sharedauth.CtxRoles)
+	assigned, _ := names.([]string)
+	if err := requirePermission(h.rbacLoader, assigned, "thread.delete.running"); err != nil {
+		c.AbortWithStatusJSON(err.Status, err.Fields)
+		return false
+	}
+	return true
+}
+
+func (h *threadManagementHandler) applyDeleteTeamFilter(c *gin.Context, companyID string, filter *deleteThreadsFilterRequest) (context.Context, bool) {
+	ctx := sharedauth.ContextFromGin(c)
+	if filter == nil {
+		return ctx, true
+	}
+	var pool *pgxpool.Pool
+	if h.threadRepo != nil {
+		pool = h.threadRepo.GetPool()
+	}
+	filteredCtx, err := postgres.ApplyThreadTeamFilter(ctx, pool, companyID, filter.Team)
+	if err != nil {
+		h.logger.Error("failed to resolve team filter for delete", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to query threads for deletion"})
+		return nil, false
+	}
+	return filteredCtx, true
+}
+
+func (h *threadManagementHandler) runDeleteBatches(
+	c *gin.Context,
+	ctx context.Context,
+	companyID string,
+	ids []string,
+	pgFilter *postgres.ThreadFilter,
+	includeRunning bool,
+) (totalDeleted, totalDeletedRunning int, stoppedByBudget, ok bool) {
 	actorLabel := callerLabel(c)
 	startedAt := time.Now()
-	totalDeleted := 0
-	totalDeletedRunning := 0
-
-	stoppedByBudget := false
 	for {
-		batchDeleted, batchRunning, batchCount, err := h.deleteBatch(ctx, companyID, ids, pgFilter, req.IncludeRunning, actorLabel)
+		batchDeleted, batchRunning, batchCount, err := h.deleteBatch(ctx, companyID, ids, pgFilter, includeRunning, actorLabel)
 		if err != nil {
 			h.logger.Error("bulk thread delete batch failed", zap.Int("deleted_before_error", totalDeleted), zap.Error(err))
 			msg := "failed to delete threads"
@@ -196,45 +235,70 @@ func (h *threadManagementHandler) DeleteThreads(c *gin.Context) {
 				"deleted":        totalDeleted,
 				"deletedRunning": totalDeletedRunning,
 			})
-			return
+			return 0, 0, false, false
 		}
 		totalDeleted += batchDeleted
 		totalDeletedRunning += batchRunning
 		if batchCount < deleteBatchSize {
-			break
+			return totalDeleted, totalDeletedRunning, false, true
 		}
 		if time.Since(startedAt) >= deleteRequestBudget {
-			stoppedByBudget = true
-			break
+			return totalDeleted, totalDeletedRunning, true, true
 		}
 	}
+}
 
-	remaining := 0
-	if stoppedByBudget {
-		remMatched, remRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
-		if err != nil {
-			h.logger.Error("failed to count remaining threads after delete", zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":          fmt.Sprintf("deleted %d threads but failed to count the remaining ones", totalDeleted),
-				"deleted":        totalDeleted,
-				"deletedRunning": totalDeletedRunning,
-			})
-			return
-		}
-		remaining = remMatched
-		if !req.IncludeRunning {
-			remaining = max(0, remMatched-remRunning)
+func (h *threadManagementHandler) countRemainingAfterDelete(
+	c *gin.Context,
+	ctx context.Context,
+	companyID string,
+	ids []string,
+	pgFilter *postgres.ThreadFilter,
+	includeRunning, stoppedByBudget bool,
+	totalDeleted, totalDeletedRunning int,
+) (int, bool) {
+	if !stoppedByBudget {
+		return 0, true
+	}
+	remMatched, remRunning, err := h.threadRepo.CountThreadsForDelete(ctx, companyID, ids, pgFilter)
+	if err != nil {
+		h.logger.Error("failed to count remaining threads after delete", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":          fmt.Sprintf("deleted %d threads but failed to count the remaining ones", totalDeleted),
+			"deleted":        totalDeleted,
+			"deletedRunning": totalDeletedRunning,
+		})
+		return 0, false
+	}
+	return remainingDeletable(remMatched, remRunning, includeRunning), true
+}
+
+func classifyDeleteTargets(targets []postgres.DeleteTarget) (batchIDs, runningIDs []string, wasRunning map[string]bool) {
+	batchIDs = make([]string, 0, len(targets))
+	runningIDs = make([]string, 0)
+	wasRunning = make(map[string]bool)
+	for _, tgt := range targets {
+		batchIDs = append(batchIDs, tgt.ID)
+		if domain.NormalizeThreadStatus(tgt.Status).IsOpen() {
+			runningIDs = append(runningIDs, tgt.ID)
+			wasRunning[tgt.ID] = true
 		}
 	}
+	return batchIDs, runningIDs, wasRunning
+}
 
-	c.JSON(http.StatusOK, deleteThreadsResponse{
-		Matched:        matched,
-		Running:        initialRunning,
-		Deleted:        totalDeleted,
-		DeletedRunning: totalDeletedRunning,
-		SkippedRunning: skippedRunning,
-		Remaining:      remaining,
-	})
+func (h *threadManagementHandler) finishDeleteCleanup(batchIDs []string, notices []*service.RunningDeleteNotice, affectedProfileIDs []string) {
+	postCtx, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelPost()
+	if h.threadService != nil {
+		h.threadService.EvictThreadStatesBatch(postCtx, batchIDs)
+		h.threadService.FinishRunningDelete(notices)
+	}
+	if h.metricsRepo != nil {
+		for _, pid := range affectedProfileIDs {
+			_ = h.metricsRepo.InvalidateEntityMetrics(postCtx, pid)
+		}
+	}
 }
 
 func (h *threadManagementHandler) deleteBatch(
@@ -264,19 +328,9 @@ func (h *threadManagementHandler) deleteBatch(
 		return 0, 0, 0, nil
 	}
 
-	batchIDs := make([]string, 0, len(targets))
-	runningIDs := make([]string, 0)
-	wasRunning := make(map[string]bool)
 	// Running threads: resolve who to tell now, while thread_access rows still exist,
 	// but send nothing and cancel no timers until the delete has committed.
-	for _, tgt := range targets {
-		batchIDs = append(batchIDs, tgt.ID)
-		if domain.NormalizeThreadStatus(tgt.Status).IsOpen() {
-			runningIDs = append(runningIDs, tgt.ID)
-			wasRunning[tgt.ID] = true
-			deletedRunning++
-		}
-	}
+	batchIDs, runningIDs, wasRunning := classifyDeleteTargets(targets)
 	var notices []*service.RunningDeleteNotice
 	if h.threadService != nil && len(runningIDs) > 0 {
 		notices = h.threadService.PrepareRunningDeletesBatch(ctx, runningIDs, actorLabel)
@@ -295,19 +349,65 @@ func (h *threadManagementHandler) deleteBatch(
 		return 0, 0, 0, fmt.Errorf("commit delete tx: %w", err)
 	}
 
-	postCtx, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelPost()
-	if h.threadService != nil {
-		h.threadService.EvictThreadStatesBatch(postCtx, batchIDs)
-		h.threadService.FinishRunningDelete(notices)
-	}
-	if h.metricsRepo != nil {
-		for _, pid := range purgeRes.AffectedProfileIDs {
-			_ = h.metricsRepo.InvalidateEntityMetrics(postCtx, pid)
-		}
-	}
+	h.finishDeleteCleanup(batchIDs, notices, purgeRes.AffectedProfileIDs)
+	return purgeRes.Deleted, len(runningIDs), len(targets), nil
+}
 
-	return purgeRes.Deleted, deletedRunning, len(targets), nil
+func parseEndThreadRequest(c *gin.Context) (domain.ThreadStatus, string, bool) {
+	var req endThreadRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return "", "", false
+	}
+	rawStatus := strings.TrimSpace(req.Status)
+	if rawStatus == "" {
+		return domain.ThreadStatusCancelled, strings.TrimSpace(req.Reason), true
+	}
+	parsed, ok := domain.ParseThreadStatus(rawStatus)
+	if !ok || !parsed.IsValidEndStatus(false) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
+		return "", "", false
+	}
+	return parsed, strings.TrimSpace(req.Reason), true
+}
+
+func (h *threadManagementHandler) verifyEndThreadVisibility(c *gin.Context, ctx context.Context, threadID string) bool {
+	if h.threadService != nil {
+		return true
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	if scope.All {
+		return true
+	}
+	var pool *pgxpool.Pool
+	if h.threadRepo != nil {
+		pool = h.threadRepo.GetPool()
+	}
+	visible, visErr := scope.ThreadVisible(ctx, pool, threadID)
+	if visErr != nil {
+		h.logger.Error("failed to check thread team visibility", zap.String("thread_id", threadID), zap.Error(visErr))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify thread access"})
+		return false
+	}
+	if !visible {
+		c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
+		return false
+	}
+	return true
+}
+
+func (h *threadManagementHandler) writeEndThreadError(c *gin.Context, threadID string, err error) {
+	switch {
+	case errors.Is(err, shderrors.ErrThreadNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
+	case errors.Is(err, service.ErrThreadAlreadyEnded):
+		c.JSON(http.StatusConflict, gin.H{"error": "thread has already ended"})
+	case errors.Is(err, service.ErrInvalidThreadStatus):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
+	default:
+		h.logger.Error("failed to end thread via management API", zap.String("thread_id", threadID), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to end thread"})
+	}
 }
 
 func (h *threadManagementHandler) EndThread(c *gin.Context) {
@@ -321,69 +421,20 @@ func (h *threadManagementHandler) EndThread(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "thread id is required"})
 		return
 	}
-
-	var req endThreadRequest
-	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	status, reason, ok := parseEndThreadRequest(c)
+	if !ok {
 		return
 	}
-	rawStatus := strings.TrimSpace(req.Status)
-	status := domain.ThreadStatusCancelled
-	if rawStatus != "" {
-		parsed, ok := domain.ParseThreadStatus(rawStatus)
-		if !ok || !parsed.IsValidEndStatus(false) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
-			return
-		}
-		status = parsed
-	}
-
 	ctx := sharedauth.ContextFromGin(c)
-	if h.threadService == nil {
-		scope := postgres.TeamScopeFromContext(ctx)
-		if !scope.All {
-			var pool *pgxpool.Pool
-			if h.threadRepo != nil {
-				pool = h.threadRepo.GetPool()
-			}
-			visible, visErr := scope.ThreadVisible(ctx, pool, threadID)
-			if visErr != nil {
-				h.logger.Error("failed to check thread team visibility", zap.String("thread_id", threadID), zap.Error(visErr))
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify thread access"})
-				return
-			}
-			if !visible {
-				c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
-				return
-			}
-		}
-	}
-
-	actorLabel := callerLabel(c)
-	err := h.threadService.EndThreadByManagement(
-		ctx,
-		companyID,
-		threadID,
-		actorLabel,
-		status,
-		strings.TrimSpace(req.Reason),
-		time.Now().UTC(),
-	)
-	if err != nil {
-		switch {
-		case errors.Is(err, shderrors.ErrThreadNotFound):
-			c.JSON(http.StatusNotFound, gin.H{"error": "thread not found"})
-		case errors.Is(err, service.ErrThreadAlreadyEnded):
-			c.JSON(http.StatusConflict, gin.H{"error": "thread has already ended"})
-		case errors.Is(err, service.ErrInvalidThreadStatus):
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid status: must be completed or cancelled"})
-		default:
-			h.logger.Error("failed to end thread via management API", zap.String("thread_id", threadID), zap.Error(err))
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to end thread"})
-		}
+	if !h.verifyEndThreadVisibility(c, ctx, threadID) {
 		return
 	}
 
+	err := h.threadService.EndThreadByManagement(ctx, companyID, threadID, callerLabel(c), status, reason, time.Now().UTC())
+	if err != nil {
+		h.writeEndThreadError(c, threadID, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"threadId": threadID, "status": status.String()})
 }
 
@@ -417,6 +468,40 @@ func normalizeStringSlice(in []string) []string {
 	return out
 }
 
+func normalizeRefsMap(refs map[string]string) map[string]string {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(refs))
+	for k, v := range refs {
+		if tk := strings.TrimSpace(k); tk != "" {
+			out[tk] = v
+		}
+	}
+	return out
+}
+
+func applyDeleteFilterTimestamps(f *deleteThreadsFilterRequest, out *postgres.ThreadFilter) error {
+	fields := []struct {
+		name string
+		src  *string
+		dst  **string
+	}{
+		{"startedAfter", f.StartedAfter, &out.StartedAfter},
+		{"startedBefore", f.StartedBefore, &out.StartedBefore},
+		{"completedAfter", f.CompletedAfter, &out.CompletedAfter},
+		{"completedBefore", f.CompletedBefore, &out.CompletedBefore},
+	}
+	for _, field := range fields {
+		ts, err := normalizeTimestamp(field.src)
+		if err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+		*field.dst = ts
+	}
+	return nil
+}
+
 func normalizeDeleteFilter(f *deleteThreadsFilterRequest) (*postgres.ThreadFilter, error) {
 	if f == nil {
 		return nil, nil
@@ -426,6 +511,7 @@ func normalizeDeleteFilter(f *deleteThreadsFilterRequest) (*postgres.ThreadFilte
 		RulebookName:    trimOptString(f.RulebookName),
 		RulebookVersion: f.RulebookVersion,
 		Tags:            normalizeStringSlice(f.Tags),
+		Refs:            normalizeRefsMap(f.Refs),
 		RefKey:          trimOptString(f.RefKey),
 		RefValue:        trimOptString(f.RefValue),
 	}
@@ -438,28 +524,8 @@ func normalizeDeleteFilter(f *deleteThreadsFilterRequest) (*postgres.ThreadFilte
 		}
 		out.Status = s
 	}
-	if len(f.Refs) > 0 {
-		out.Refs = make(map[string]string, len(f.Refs))
-		for k, v := range f.Refs {
-			tk := strings.TrimSpace(k)
-			if tk == "" {
-				continue
-			}
-			out.Refs[tk] = v
-		}
-	}
-	var err error
-	if out.StartedAfter, err = normalizeTimestamp(f.StartedAfter); err != nil {
-		return nil, fmt.Errorf("startedAfter: %w", err)
-	}
-	if out.StartedBefore, err = normalizeTimestamp(f.StartedBefore); err != nil {
-		return nil, fmt.Errorf("startedBefore: %w", err)
-	}
-	if out.CompletedAfter, err = normalizeTimestamp(f.CompletedAfter); err != nil {
-		return nil, fmt.Errorf("completedAfter: %w", err)
-	}
-	if out.CompletedBefore, err = normalizeTimestamp(f.CompletedBefore); err != nil {
-		return nil, fmt.Errorf("completedBefore: %w", err)
+	if err := applyDeleteFilterTimestamps(f, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -15,50 +15,59 @@ import (
 	"threadify-go/shared/teams"
 )
 
+func partitionCachedMetricTemplates(rc *RequestCache, templateIDs []string, out map[string]postgres.MetricsTemplate) []string {
+	if rc == nil {
+		return templateIDs
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.metricTemplates == nil {
+		rc.metricTemplates = make(map[string]postgres.MetricsTemplate)
+	}
+	var missing []string
+	seenMissing := make(map[string]struct{})
+	for _, id := range templateIDs {
+		if id == "" {
+			continue
+		}
+		if tpl, ok := rc.metricTemplates[id]; ok {
+			out[id] = tpl
+		} else if _, dup := seenMissing[id]; !dup {
+			seenMissing[id] = struct{}{}
+			missing = append(missing, id)
+		}
+	}
+	return missing
+}
+
+func storeCachedMetricTemplates(rc *RequestCache, loaded []postgres.MetricsTemplate) {
+	if rc == nil {
+		return
+	}
+	rc.mu.Lock()
+	for _, tpl := range loaded {
+		rc.metricTemplates[tpl.ID] = tpl
+	}
+	rc.mu.Unlock()
+}
+
 func loadMetricTemplatesCached(ctx context.Context, repo *postgres.MetricsRepository, templateIDs []string) (map[string]postgres.MetricsTemplate, error) {
 	out := make(map[string]postgres.MetricsTemplate, len(templateIDs))
 	if repo == nil || len(templateIDs) == 0 {
 		return out, nil
 	}
 	rc := requestCacheFromContext(ctx)
-	var missing []string
-	if rc != nil {
-		rc.mu.Lock()
-		if rc.metricTemplates == nil {
-			rc.metricTemplates = make(map[string]postgres.MetricsTemplate)
-		}
-		seenMissing := make(map[string]struct{})
-		for _, id := range templateIDs {
-			if id == "" {
-				continue
-			}
-			if tpl, ok := rc.metricTemplates[id]; ok {
-				out[id] = tpl
-			} else if _, dup := seenMissing[id]; !dup {
-				seenMissing[id] = struct{}{}
-				missing = append(missing, id)
-			}
-		}
-		rc.mu.Unlock()
-	} else {
-		missing = templateIDs
+	missing := partitionCachedMetricTemplates(rc, templateIDs, out)
+	if len(missing) == 0 {
+		return out, nil
 	}
-
-	if len(missing) > 0 {
-		loaded, err := repo.GetMetricsTemplatesByIDs(ctx, missing)
-		if err != nil {
-			return nil, err
-		}
-		if rc != nil {
-			rc.mu.Lock()
-			for _, tpl := range loaded {
-				rc.metricTemplates[tpl.ID] = tpl
-			}
-			rc.mu.Unlock()
-		}
-		for _, tpl := range loaded {
-			out[tpl.ID] = tpl
-		}
+	loaded, err := repo.GetMetricsTemplatesByIDs(ctx, missing)
+	if err != nil {
+		return nil, err
+	}
+	storeCachedMetricTemplates(rc, loaded)
+	for _, tpl := range loaded {
+		out[tpl.ID] = tpl
 	}
 	return out, nil
 }
@@ -202,6 +211,143 @@ func NormalizePagination(opts *ThreadQueryOptions) (limit, offset int) {
 	return limit, offset
 }
 
+func (r *queryResolver) batchLoadThreadRefs(ctx context.Context, threads []*domain.Thread) error {
+	missingIDs := make([]string, 0, len(threads))
+	for _, thread := range threads {
+		if !thread.RefsLoaded {
+			missingIDs = append(missingIDs, thread.ID)
+		}
+	}
+	if len(missingIDs) == 0 {
+		return nil
+	}
+	refsStart := perf.Now()
+	refsMap, err := r.refsRepo.GetRefsBatch(ctx, missingIDs)
+	if err != nil {
+		return fmt.Errorf("batch load thread refs: %w", err)
+	}
+	for _, thread := range threads {
+		if thread.RefsLoaded {
+			continue
+		}
+		if refs, ok := refsMap[thread.ID]; ok {
+			thread.Refs = refs
+		}
+		thread.RefsLoaded = true
+	}
+	perf.Log("[PERF] batchLoad.refs: %v (%d threads)\n", perf.Since(refsStart), len(missingIDs))
+	return nil
+}
+
+func (r *queryResolver) batchLoadThreadTeams(ctx context.Context, threads []*domain.Thread) error {
+	missingIDs := make([]string, 0, len(threads))
+	for _, thread := range threads {
+		if !thread.TeamsLoaded {
+			missingIDs = append(missingIDs, thread.ID)
+		}
+	}
+	pool := r.dbPool()
+	if len(missingIDs) == 0 || pool == nil {
+		return nil
+	}
+	teamsStart := perf.Now()
+	teamsMap, err := teams.TeamsForThreads(ctx, pool, missingIDs)
+	if err != nil {
+		return fmt.Errorf("batch load thread teams: %w", err)
+	}
+	for _, thread := range threads {
+		if thread.TeamsLoaded {
+			continue
+		}
+		if refs := teamsMap[thread.ID]; refs != nil {
+			thread.Teams = refs
+		} else {
+			thread.Teams = []teams.TeamRef{}
+		}
+		thread.TeamsLoaded = true
+	}
+	perf.Log("[PERF] batchLoad.teams: %v (%d threads)\n", perf.Since(teamsStart), len(missingIDs))
+	return nil
+}
+
+func markUnloadedViewerCanInvite(threads []*domain.Thread, writeSet map[string]bool) {
+	for _, th := range threads {
+		if !th.ViewerCanInviteLoaded {
+			th.ViewerCanInvite = writeSet[th.ID]
+			th.ViewerCanInviteLoaded = true
+		}
+	}
+}
+
+func queryTeamWritableThreads(ctx context.Context, pool interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, activeIDs []string, callerTeam string) (map[string]bool, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT DISTINCT thread_id
+		  FROM thread_teams
+		 WHERE thread_id = ANY($1::text[])
+		   AND team_id = $2
+		   AND source NOT IN ('joined_observer', 'joined_external')`,
+		activeIDs, callerTeam,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	writeSet := make(map[string]bool, len(activeIDs))
+	for rows.Next() {
+		var tid string
+		if rows.Scan(&tid) == nil {
+			writeSet[tid] = true
+		}
+	}
+	return writeSet, nil
+}
+
+func setViewerCanInvite(threads []*domain.Thread, eval func(*domain.Thread) bool) {
+	for _, th := range threads {
+		th.ViewerCanInvite = eval(th)
+		th.ViewerCanInviteLoaded = true
+	}
+}
+
+func collectUnloadedActiveThreadIDs(threads []*domain.Thread) []string {
+	var activeIDs []string
+	for _, th := range threads {
+		if th.ViewerCanInviteLoaded {
+			continue
+		}
+		if th.ID != "" && th.AcceptsSteps() {
+			activeIDs = append(activeIDs, th.ID)
+		} else {
+			th.ViewerCanInvite = false
+			th.ViewerCanInviteLoaded = true
+		}
+	}
+	return activeIDs
+}
+
+func (r *queryResolver) batchLoadViewerCanInvite(ctx context.Context, threads []*domain.Thread) {
+	pool := r.dbPool()
+	if r.requirePermission(ctx, "thread.write") != nil || !callerIsPerson(ctx, pool) {
+		setViewerCanInvite(threads, func(*domain.Thread) bool { return false })
+		return
+	}
+	if sharedauth.CallerSeesAllTeams(ctx) {
+		setViewerCanInvite(threads, func(th *domain.Thread) bool { return th.ID != "" && th.AcceptsSteps() })
+		return
+	}
+	activeIDs := collectUnloadedActiveThreadIDs(threads)
+	callerTeam := sharedauth.CallerTeamID(ctx)
+	if len(activeIDs) == 0 || pool == nil || callerTeam == "" {
+		markUnloadedViewerCanInvite(threads, nil)
+		return
+	}
+	if writeSet, err := queryTeamWritableThreads(ctx, pool, activeIDs, callerTeam); err == nil {
+		markUnloadedViewerCanInvite(threads, writeSet)
+	}
+}
+
 func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*domain.Thread) error {
 	if len(threads) == 0 {
 		return nil
@@ -214,119 +360,19 @@ func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*doma
 	batchLoadStart := perf.Now()
 
 	if selections.Has("refs") {
-		missingIDs := make([]string, 0, len(threads))
-		for _, thread := range threads {
-			if !thread.RefsLoaded {
-				missingIDs = append(missingIDs, thread.ID)
-			}
-		}
-		if len(missingIDs) > 0 {
-			refsStart := perf.Now()
-			refsMap, err := r.refsRepo.GetRefsBatch(ctx, missingIDs)
-			if err != nil {
-				return fmt.Errorf("batch load thread refs: %w", err)
-			}
-			for _, thread := range threads {
-				if thread.RefsLoaded {
-					continue
-				}
-				if refs, ok := refsMap[thread.ID]; ok {
-					thread.Refs = refs
-				}
-				thread.RefsLoaded = true
-			}
-			perf.Log("[PERF] batchLoad.refs: %v (%d threads)\n", perf.Since(refsStart), len(missingIDs))
+		if err := r.batchLoadThreadRefs(ctx, threads); err != nil {
+			return err
 		}
 	}
 
 	if selections.Has("teams") {
-		missingIDs := make([]string, 0, len(threads))
-		for _, thread := range threads {
-			if !thread.TeamsLoaded {
-				missingIDs = append(missingIDs, thread.ID)
-			}
-		}
-		if len(missingIDs) > 0 {
-			if pool := r.dbPool(); pool != nil {
-				teamsStart := perf.Now()
-				teamsMap, err := teams.TeamsForThreads(ctx, pool, missingIDs)
-				if err != nil {
-					return fmt.Errorf("batch load thread teams: %w", err)
-				}
-				for _, thread := range threads {
-					if thread.TeamsLoaded {
-						continue
-					}
-					if refs := teamsMap[thread.ID]; refs != nil {
-						thread.Teams = refs
-					} else {
-						thread.Teams = []teams.TeamRef{}
-					}
-					thread.TeamsLoaded = true
-				}
-				perf.Log("[PERF] batchLoad.teams: %v (%d threads)\n", perf.Since(teamsStart), len(missingIDs))
-			}
+		if err := r.batchLoadThreadTeams(ctx, threads); err != nil {
+			return err
 		}
 	}
 
 	if selections.Has("viewerCanInvite") {
-		pool := r.dbPool()
-		canWrite := r.requirePermission(ctx, "thread.write") == nil && callerIsPerson(ctx, pool)
-		if !canWrite {
-			for _, th := range threads {
-				th.ViewerCanInvite = false
-				th.ViewerCanInviteLoaded = true
-			}
-		} else if sharedauth.CallerSeesAllTeams(ctx) {
-			for _, th := range threads {
-				th.ViewerCanInvite = th.ID != "" && th.AcceptsSteps()
-				th.ViewerCanInviteLoaded = true
-			}
-		} else {
-			callerTeam := sharedauth.CallerTeamID(ctx)
-			var activeIDs []string
-			for _, th := range threads {
-				if th.ID != "" && th.AcceptsSteps() && !th.ViewerCanInviteLoaded {
-					activeIDs = append(activeIDs, th.ID)
-				} else if !th.ViewerCanInviteLoaded {
-					th.ViewerCanInvite = false
-					th.ViewerCanInviteLoaded = true
-				}
-			}
-			if len(activeIDs) > 0 && pool != nil && callerTeam != "" {
-				writeSet := make(map[string]bool, len(activeIDs))
-				rows, err := pool.Query(ctx, `
-					SELECT DISTINCT thread_id
-					  FROM thread_teams
-					 WHERE thread_id = ANY($1::text[])
-					   AND team_id = $2
-					   AND source NOT IN ('joined_observer', 'joined_external')`,
-					activeIDs, callerTeam,
-				)
-				if err == nil {
-					for rows.Next() {
-						var tid string
-						if rows.Scan(&tid) == nil {
-							writeSet[tid] = true
-						}
-					}
-					rows.Close()
-					for _, th := range threads {
-						if !th.ViewerCanInviteLoaded {
-							th.ViewerCanInvite = writeSet[th.ID]
-							th.ViewerCanInviteLoaded = true
-						}
-					}
-				}
-			} else {
-				for _, th := range threads {
-					if !th.ViewerCanInviteLoaded {
-						th.ViewerCanInvite = false
-						th.ViewerCanInviteLoaded = true
-					}
-				}
-			}
-		}
+		r.batchLoadViewerCanInvite(ctx, threads)
 	}
 
 	perf.Log("[PERF] batchLoad.total: %v\n", perf.Since(batchLoadStart))

@@ -98,43 +98,85 @@ func (r *Runtime) acceptDelegation(req *http.Request) (func(), error) {
 	if _, err := r.Snapshot(); err != nil {
 		return nil, err
 	}
-	header := req.Header.Get(AccountingDelegationHeader)
-	if len(header) > 4096 {
+	proof, err := r.parseDelegationProof(req.Header.Get(AccountingDelegationHeader))
+	if err != nil {
+		return nil, err
+	}
+	if !r.validateDelegationProof(proof, req) {
 		return nil, ErrDelegation
+	}
+	if err := r.consumeDelegationNonce(req, proof); err != nil {
+		return nil, err
+	}
+	return spoolDelegatedBody(req, proof)
+}
+
+func (r *Runtime) parseDelegationProof(header string) (accountingProof, error) {
+	var proof accountingProof
+	if len(header) > 4096 {
+		return proof, ErrDelegation
 	}
 	parts := strings.Split(header, ".")
 	if len(parts) != 2 {
-		return nil, ErrDelegation
+		return proof, ErrDelegation
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, ErrDelegation
+		return proof, ErrDelegation
 	}
 	signature, err := hex.DecodeString(parts[1])
 	if err != nil {
-		return nil, ErrDelegation
+		return proof, ErrDelegation
 	}
 	mac := hmac.New(sha256.New, []byte(r.cfg.LicenseKey))
 	mac.Write([]byte("threadify-accounting-v1\n"))
 	mac.Write(data)
 	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return nil, ErrDelegation
+		return proof, ErrDelegation
 	}
-	var proof accountingProof
-	if err = json.Unmarshal(data, &proof); err != nil {
-		return nil, ErrDelegation
+	if err := json.Unmarshal(data, &proof); err != nil {
+		return proof, ErrDelegation
 	}
+	return proof, nil
+}
+
+func (r *Runtime) validateDelegationProof(proof accountingProof, req *http.Request) bool {
 	now := time.Now().Unix()
-	if proof.Timestamp < now-30 || proof.Timestamp > now+5 || proof.Nonce == "" || proof.BodyBytes < 0 || proof.BodyBytes == int64(^uint64(0)>>1) || proof.ContentType != req.Header.Get("Content-Type") || proof.ContentEncoding != req.Header.Get("Content-Encoding") || proof.InstallationID != r.cfg.InstallationID || proof.Method != req.Method || proof.Target != requestTarget(req) || proof.AuthorizationHash != hashString(req.Header.Get("Authorization")) || proof.APIKeyHash != hashString(req.Header.Get("X-API-Key")) || req.Header.Get("Upgrade") != "" {
-		return nil, ErrDelegation
+	if proof.Timestamp < now-30 || proof.Timestamp > now+5 {
+		return false
 	}
+	if proof.Nonce == "" || proof.BodyBytes < 0 || proof.BodyBytes == int64(^uint64(0)>>1) {
+		return false
+	}
+	if proof.InstallationID != r.cfg.InstallationID || req.Header.Get("Upgrade") != "" {
+		return false
+	}
+	return delegationRequestMatches(proof, req)
+}
+
+func delegationRequestMatches(proof accountingProof, req *http.Request) bool {
+	if proof.Method != req.Method || proof.Target != requestTarget(req) {
+		return false
+	}
+	if proof.ContentType != req.Header.Get("Content-Type") || proof.ContentEncoding != req.Header.Get("Content-Encoding") {
+		return false
+	}
+	return proof.AuthorizationHash == hashString(req.Header.Get("Authorization")) &&
+		proof.APIKeyHash == hashString(req.Header.Get("X-API-Key"))
+}
+
+func (r *Runtime) consumeDelegationNonce(req *http.Request, proof accountingProof) error {
 	tag, err := r.pool.Exec(req.Context(), `INSERT INTO threadify_registry_delegations(nonce,expires_at) VALUES($1,$2) ON CONFLICT DO NOTHING`, proof.Nonce, time.Unix(proof.Timestamp+60, 0))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return nil, ErrDelegation
+		return ErrDelegation
 	}
+	return nil
+}
+
+func spoolDelegatedBody(req *http.Request, proof accountingProof) (func(), error) {
 	if req.Body == nil || req.Body == http.NoBody {
 		if proof.BodyBytes != 0 || proof.BodyHash != hashString("") {
 			return nil, ErrDelegation

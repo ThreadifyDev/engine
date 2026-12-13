@@ -161,58 +161,58 @@ func (r *NotificationRouter) HandleDisconnect(sessionID string) error {
 	}
 
 	ownerID := session.OwnerID
-	consumerName := fmt.Sprintf("owner-%s", ownerID)
-
 	delete(r.sessions, sessionID)
-
-	sessions := r.sessionsByOwner[ownerID]
-	for i, sid := range sessions {
-		if sid == sessionID {
-			r.sessionsByOwner[ownerID] = append(sessions[:i], sessions[i+1:]...)
-			break
-		}
-	}
-
-	if ownerSubs, exists := r.subscriptionIndex[ownerID]; exists {
-		for key, sessionIDs := range ownerSubs {
-			for i, sid := range sessionIDs {
-				if sid == sessionID {
-					r.subscriptionIndex[ownerID][key] = append(sessionIDs[:i], sessionIDs[i+1:]...)
-					break
-				}
-			}
-			if len(r.subscriptionIndex[ownerID][key]) == 0 {
-				delete(r.subscriptionIndex[ownerID], key)
-			}
-		}
-		if len(r.subscriptionIndex[ownerID]) == 0 {
-			delete(r.subscriptionIndex, ownerID)
-		}
-	}
+	r.sessionsByOwner[ownerID] = slices.DeleteFunc(r.sessionsByOwner[ownerID], func(sid string) bool {
+		return sid == sessionID
+	})
+	r.removeSessionSubscriptionsLocked(ownerID, sessionID)
 
 	if len(r.sessionsByOwner[ownerID]) == 0 {
-		delete(r.sessionsByOwner, ownerID)
-
-		if cancel := r.ownerCancels[ownerID]; cancel != nil {
-			cancel()
-		}
-		delete(r.ownerContexts, ownerID)
-		delete(r.ownerCancels, ownerID)
-
-		if err := r.js.DeleteConsumer(r.ctx, r.natsConfig.StreamName, consumerName); err != nil {
-			r.logger.Warn("failed to delete consumer", zap.String("consumer", consumerName), zap.Error(err))
-		}
-
-		delete(r.consumers, ownerID)
-		r.ownerConsumerCount[ownerID]--
-
-		metrics.ConsumerDeleted.WithLabelValues(ownerID).Inc()
-		metrics.ActiveConsumers.WithLabelValues(ownerID).Set(0)
+		r.cleanupOwnerConsumerLocked(ownerID)
 	} else {
 		r.updateConsumerMaxAckPending(ownerID) //nolint:errcheck
 	}
 
 	return nil
+}
+
+func (r *NotificationRouter) removeSessionSubscriptionsLocked(ownerID, sessionID string) {
+	ownerSubs, exists := r.subscriptionIndex[ownerID]
+	if !exists {
+		return
+	}
+	for key, sessionIDs := range ownerSubs {
+		remaining := slices.DeleteFunc(sessionIDs, func(sid string) bool { return sid == sessionID })
+		if len(remaining) == 0 {
+			delete(ownerSubs, key)
+		} else {
+			ownerSubs[key] = remaining
+		}
+	}
+	if len(ownerSubs) == 0 {
+		delete(r.subscriptionIndex, ownerID)
+	}
+}
+
+func (r *NotificationRouter) cleanupOwnerConsumerLocked(ownerID string) {
+	consumerName := fmt.Sprintf("owner-%s", ownerID)
+	delete(r.sessionsByOwner, ownerID)
+
+	if cancel := r.ownerCancels[ownerID]; cancel != nil {
+		cancel()
+	}
+	delete(r.ownerContexts, ownerID)
+	delete(r.ownerCancels, ownerID)
+
+	if err := r.js.DeleteConsumer(r.ctx, r.natsConfig.StreamName, consumerName); err != nil {
+		r.logger.Warn("failed to delete consumer", zap.String("consumer", consumerName), zap.Error(err))
+	}
+
+	delete(r.consumers, ownerID)
+	r.ownerConsumerCount[ownerID]--
+
+	metrics.ConsumerDeleted.WithLabelValues(ownerID).Inc()
+	metrics.ActiveConsumers.WithLabelValues(ownerID).Set(0)
 }
 
 func (r *NotificationRouter) HandleSubscribe(sessionID, stepName, rulebook string, eventTypes []string) error {

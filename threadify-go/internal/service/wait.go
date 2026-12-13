@@ -16,64 +16,99 @@ func (s *ThreadService) HandleWait(ctx context.Context, req domain.WaitRequest, 
 		return waitContextResult(ctx, req)
 	}
 	reply := &domain.WaitResult{Action: waitReplyAction(req), Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID, Decision: "denied"}
-	deny := func(message string) *domain.WaitResult { reply.Message = message; return reply }
-	switch req.Action {
-	case domain.WaitActionCan, domain.WaitActionWaitFor, domain.WaitActionReport:
-	default:
-		return deny("Unknown wait action")
+	if denied := s.validateWaitBasics(req, owner, company, reply); denied != nil {
+		return denied
 	}
-	if owner == "" || company == "" || !s.connectionMgr.IsConnected(owner) {
-		return deny("Not authenticated")
-	}
-	if req.ThreadID == "" || req.StepName == "" {
-		return deny("Thread and step are required")
-	}
-	thread, err := s.getThread(req.ThreadID)
-	if err != nil {
-		if s.isThreadDeleted(ctx, req.ThreadID) {
-			return deny("thread_deleted: Thread deleted")
-		}
-		return deny("Thread unavailable")
-	}
-	access, err := s.accessService.CheckThreadAccess(ctx, req.ThreadID, owner, "thread.write.*", thread)
-	if err != nil || !access {
-		return deny("Thread write access required")
-	}
-	if s.waitRepo == nil {
-		reply.Decision = "unavailable"
-		return deny("Wait service unavailable")
-	}
-	if req.StepID != "" {
-		if _, err := uuid.Parse(req.StepID); err != nil {
-			return deny("Invalid step event ID")
-		}
+	thread, denied := s.authorizeWaitThread(ctx, req, owner, reply)
+	if denied != nil {
+		return denied
 	}
 	switch req.Action {
 	case domain.WaitActionCan:
-		if _, err := uuid.Parse(req.InvocationID); err != nil {
-			return deny("A UUID invocationId is required")
-		}
-		if thread.RulebookName == "" {
-			return deny("can requires a rulebook")
-		}
-		return s.handleCodeCan(ctx, req, owner, thread, reply)
+		return s.handleWaitCan(ctx, req, owner, thread, reply)
 	case domain.WaitActionReport:
-		// The verdict on the event this request just reported, whatever its status.
-		if req.StepID == "" {
-			return deny("Event ID is required")
-		}
-		result, err := s.waitRepo.Result(ctx, req.ThreadID, req.StepID)
-		if err != nil {
-			reply.Decision = "unavailable"
-			return deny(err.Error())
-		}
-		if result.StepName != req.StepName {
-			return deny("Event does not belong to this step")
-		}
-		return result
+		return s.handleWaitReport(ctx, req, reply)
 	default:
 		return s.lookBack(ctx, req, thread, reply)
 	}
+}
+
+func (s *ThreadService) validateWaitBasics(req domain.WaitRequest, owner, company string, reply *domain.WaitResult) *domain.WaitResult {
+	switch req.Action {
+	case domain.WaitActionCan, domain.WaitActionWaitFor, domain.WaitActionReport:
+	default:
+		reply.Message = "Unknown wait action"
+		return reply
+	}
+	if owner == "" || company == "" || !s.connectionMgr.IsConnected(owner) {
+		reply.Message = "Not authenticated"
+		return reply
+	}
+	if req.ThreadID == "" || req.StepName == "" {
+		reply.Message = "Thread and step are required"
+		return reply
+	}
+	return nil
+}
+
+func (s *ThreadService) authorizeWaitThread(ctx context.Context, req domain.WaitRequest, owner string, reply *domain.WaitResult) (*domain.Thread, *domain.WaitResult) {
+	thread, err := s.getThread(req.ThreadID)
+	if err != nil {
+		if s.isThreadDeleted(ctx, req.ThreadID) {
+			reply.Message = "thread_deleted: Thread deleted"
+			return nil, reply
+		}
+		reply.Message = "Thread unavailable"
+		return nil, reply
+	}
+	access, err := s.accessService.CheckThreadAccess(ctx, req.ThreadID, owner, "thread.write.*", thread)
+	if err != nil || !access {
+		reply.Message = "Thread write access required"
+		return nil, reply
+	}
+	if s.waitRepo == nil {
+		reply.Decision = "unavailable"
+		reply.Message = "Wait service unavailable"
+		return nil, reply
+	}
+	if req.StepID != "" {
+		if _, err := uuid.Parse(req.StepID); err != nil {
+			reply.Message = "Invalid step event ID"
+			return nil, reply
+		}
+	}
+	return thread, nil
+}
+
+func (s *ThreadService) handleWaitCan(ctx context.Context, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) *domain.WaitResult {
+	if _, err := uuid.Parse(req.InvocationID); err != nil {
+		reply.Message = "A UUID invocationId is required"
+		return reply
+	}
+	if thread.RulebookName == "" {
+		reply.Message = "can requires a rulebook"
+		return reply
+	}
+	return s.handleCodeCan(ctx, req, owner, thread, reply)
+}
+
+func (s *ThreadService) handleWaitReport(ctx context.Context, req domain.WaitRequest, reply *domain.WaitResult) *domain.WaitResult {
+	// The verdict on the event this request just reported, whatever its status.
+	if req.StepID == "" {
+		reply.Message = "Event ID is required"
+		return reply
+	}
+	result, err := s.waitRepo.Result(ctx, req.ThreadID, req.StepID)
+	if err != nil {
+		reply.Decision = "unavailable"
+		reply.Message = err.Error()
+		return reply
+	}
+	if result.StepName != req.StepName {
+		reply.Message = "Event does not belong to this step"
+		return reply
+	}
+	return result
 }
 
 func waitReplyAction(req domain.WaitRequest) string {
@@ -174,10 +209,7 @@ func (s *ThreadService) AwaitWait(ctx context.Context, req domain.WaitRequest, o
 	// HandleWait once rather than twice before blocking on changes.
 	changes, closeWatch, err := s.waitRepo.Watch(ctx, req.ThreadID)
 	if err != nil {
-		if waitContextDone(ctx) {
-			return waitContextResult(ctx, req)
-		}
-		return &domain.WaitResult{Action: waitReplyAction(req), Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID, Decision: "unavailable", Message: "Validation notification channel unavailable"}
+		return waitUnavailableOrContext(ctx, req, "Validation notification channel unavailable")
 	}
 	defer closeWatch()
 	for {
@@ -188,18 +220,32 @@ func (s *ThreadService) AwaitWait(ctx context.Context, req domain.WaitRequest, o
 		if result.Decision != "pending" {
 			return result
 		}
-		select {
-		case <-ctx.Done():
-			return waitContextResult(ctx, req)
-		case _, ok := <-changes:
-			if !ok {
-				if waitContextDone(ctx) {
-					return waitContextResult(ctx, req)
-				}
-				result.Decision = "unavailable"
-				result.Message = "Validation notification channel closed"
-				return result
-			}
+		if terminal := waitNextChange(ctx, req, changes, result); terminal != nil {
+			return terminal
 		}
+	}
+}
+
+func waitUnavailableOrContext(ctx context.Context, req domain.WaitRequest, message string) *domain.WaitResult {
+	if waitContextDone(ctx) {
+		return waitContextResult(ctx, req)
+	}
+	return &domain.WaitResult{Action: waitReplyAction(req), Status: "success", ThreadID: req.ThreadID, StepName: req.StepName, StepID: req.StepID, InvocationID: req.InvocationID, Decision: "unavailable", Message: message}
+}
+
+func waitNextChange[T any](ctx context.Context, req domain.WaitRequest, changes <-chan T, pending *domain.WaitResult) *domain.WaitResult {
+	select {
+	case <-ctx.Done():
+		return waitContextResult(ctx, req)
+	case _, ok := <-changes:
+		if ok {
+			return nil
+		}
+		if waitContextDone(ctx) {
+			return waitContextResult(ctx, req)
+		}
+		pending.Decision = "unavailable"
+		pending.Message = "Validation notification channel closed"
+		return pending
 	}
 }

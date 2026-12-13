@@ -74,36 +74,36 @@ func (p *EgressPolicy) checkHost(host string) (explicit bool, err error) {
 	matched := false
 	for _, raw := range p.AllowedHosts {
 		entry := normalizeHost(raw)
-		switch {
-		case entry == "":
+		if entry == "" {
 			continue
-		case entry == "*":
+		}
+		if entry == "*" {
 			matched = true
-		case strings.HasPrefix(entry, "*."):
-			if strings.HasSuffix(host, entry[1:]) {
-				return true, nil
-			}
-		case strings.Contains(entry, "/"):
-			if !hostIsIP {
-				continue
-			}
-			prefix, perr := netip.ParsePrefix(entry)
-			if perr != nil {
-				continue
-			}
-			if prefix.Contains(hostIP.Unmap()) {
-				return true, nil
-			}
-		default:
-			if entry == host {
-				return true, nil
-			}
+			continue
+		}
+		if matchExplicitHostEntry(entry, host, hostIP, hostIsIP) {
+			return true, nil
 		}
 	}
 	if matched {
 		return false, nil
 	}
 	return false, fmt.Errorf("%w: host %q is not in the job HTTP allowlist (jobs.http.allowed_hosts)", ErrEgressBlocked, host)
+}
+
+func matchExplicitHostEntry(entry, host string, hostIP netip.Addr, hostIsIP bool) bool {
+	switch {
+	case strings.HasPrefix(entry, "*."):
+		return strings.HasSuffix(host, entry[1:])
+	case strings.Contains(entry, "/"):
+		if !hostIsIP {
+			return false
+		}
+		prefix, err := netip.ParsePrefix(entry)
+		return err == nil && prefix.Contains(hostIP.Unmap())
+	default:
+		return entry == host
+	}
 }
 
 func (p *EgressPolicy) cidrContains(ip netip.Addr) bool {
@@ -122,10 +122,8 @@ func (p *EgressPolicy) cidrContains(ip netip.Addr) bool {
 // checkIP decides whether a resolved address may be dialed.
 func (p *EgressPolicy) checkIP(host string, ip netip.Addr, explicit bool) error {
 	ip = ip.Unmap()
-	for _, m := range metadataAddrs {
-		if ip == m {
-			return fmt.Errorf("%w: %s resolves to a cloud metadata address", ErrEgressBlocked, host)
-		}
+	if isMetadataAddr(ip) {
+		return fmt.Errorf("%w: %s resolves to a cloud metadata address", ErrEgressBlocked, host)
 	}
 	switch {
 	case ip.IsUnspecified() || ip.IsMulticast():
@@ -135,13 +133,26 @@ func (p *EgressPolicy) checkIP(host string, ip netip.Addr, explicit bool) error 
 			return nil
 		}
 		return fmt.Errorf("%w: %s resolves to link-local address %s; list it in jobs.http.allowed_hosts", ErrEgressBlocked, host, ip)
-	case ip.IsLoopback() || ip.IsPrivate() || cgnatPrefix.Contains(ip):
+	case isPrivateNetworkAddr(ip):
 		if explicit || p.AllowPrivateNetworks || p.cidrContains(ip) {
 			return nil
 		}
 		return fmt.Errorf("%w: %s resolves to private address %s; list the host in jobs.http.allowed_hosts or set jobs.http.allow_private_networks", ErrEgressBlocked, host, ip)
 	}
 	return nil
+}
+
+func isMetadataAddr(ip netip.Addr) bool {
+	for _, m := range metadataAddrs {
+		if ip == m {
+			return true
+		}
+	}
+	return false
+}
+
+func isPrivateNetworkAddr(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || cgnatPrefix.Contains(ip)
 }
 
 func (p *EgressPolicy) resolve(ctx context.Context, host string) ([]netip.Addr, error) {

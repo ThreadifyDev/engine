@@ -47,9 +47,9 @@ type Document struct {
 // Extract returns all text within the documented bounds, or an error. It never
 // silently returns a truncated document. PDF parsing runs in an isolated worker.
 func Extract(name string, data []byte) (Document, error) {
-	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
-	if name == "." || name == "/" || len(name) > 255 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return Document{}, ErrInvalid
+	cleanName, err := sanitizeDocumentName(name)
+	if err != nil {
+		return Document{}, err
 	}
 	if len(data) > MaxUploadBytes {
 		return Document{}, ErrTooLarge
@@ -57,27 +57,39 @@ func Extract(name string, data []byte) (Document, error) {
 	if len(data) == 0 {
 		return Document{}, ErrNoText
 	}
-	doc := Document{Name: name, Size: len(data), Sections: []Section{}, Warnings: []string{}, Status: "ready"}
-	var err error
-	switch strings.ToLower(path.Ext(name)) {
-	case ".txt", ".md", ".markdown":
-		doc.MediaType = "text/plain"
-		if strings.ToLower(path.Ext(name)) != ".txt" {
-			doc.MediaType = "text/markdown"
-		}
-		err = extractText(&doc, data)
-	case ".docx":
-		doc.MediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-		err = extractDOCX(&doc, data)
-	case ".pdf":
-		return extractPDFIsolated(name, data)
-	default:
-		return Document{}, ErrUnsupported
+	ext := strings.ToLower(path.Ext(cleanName))
+	if ext == ".pdf" {
+		return extractPDFIsolated(cleanName, data)
 	}
-	if err != nil {
+	doc := Document{Name: cleanName, Size: len(data), Sections: []Section{}, Warnings: []string{}, Status: "ready"}
+	if err := extractDocumentBody(&doc, ext, data); err != nil {
 		return Document{}, err
 	}
 	return finish(doc)
+}
+
+func sanitizeDocumentName(name string) (string, error) {
+	clean := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	if clean == "." || clean == "/" || len(clean) > 255 || strings.IndexFunc(clean, unicode.IsControl) >= 0 {
+		return "", ErrInvalid
+	}
+	return clean, nil
+}
+
+func extractDocumentBody(doc *Document, ext string, data []byte) error {
+	switch ext {
+	case ".txt":
+		doc.MediaType = "text/plain"
+		return extractText(doc, data)
+	case ".md", ".markdown":
+		doc.MediaType = "text/markdown"
+		return extractText(doc, data)
+	case ".docx":
+		doc.MediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		return extractDOCX(doc, data)
+	default:
+		return ErrUnsupported
+	}
 }
 
 func finish(doc Document) (Document, error) {
@@ -132,15 +144,15 @@ func warn(doc *Document, text string) {
 }
 
 func extractText(doc *Document, data []byte) error {
-	if len(data) > MaxTextBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		if len(data) > MaxTextBytes {
-			return ErrTooLarge
-		}
+	if len(data) > MaxTextBytes {
+		return ErrTooLarge
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return errors.New("plain text documents must contain valid UTF-8 text")
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	if strings.IndexFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\f' }) >= 0 {
+	if strings.IndexFunc(text, isDisallowedTextControl) >= 0 {
 		return errors.New("plain text document contains binary control characters")
 	}
 	for i, paragraph := range strings.Split(text, "\n\n") {
@@ -149,4 +161,8 @@ func extractText(doc *Document, data []byte) error {
 		}
 	}
 	return nil
+}
+
+func isDisallowedTextControl(r rune) bool {
+	return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\f'
 }

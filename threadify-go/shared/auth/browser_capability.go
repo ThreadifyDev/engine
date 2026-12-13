@@ -34,11 +34,17 @@ var browserCapabilityActions = []string{
 	"startThread", "recordThreadEvent", "can", "waitFor", "addRefs", "closeThread", "threadEnd",
 }
 
+var alwaysAllowedCapabilityActions = map[string]bool{
+	"closeConnection": true,
+	"heartbeat":       true,
+	"cancelWait":      true,
+}
+
 func (c *BrowserCapability) Allows(action, threadID, threadKey string, created []string) bool {
 	if c == nil {
 		return false
 	}
-	if action == "closeConnection" || action == "heartbeat" || action == "cancelWait" {
+	if alwaysAllowedCapabilityActions[action] {
 		return true
 	}
 	if action == "thread" {
@@ -90,33 +96,11 @@ func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *ht
 	if !s.allowedBrowserOrigin(request, origin) {
 		return "", time.Time{}, ErrInvalidBrowserGrant
 	}
-	if ttlSeconds < 1 || ttlSeconds > 300 || len(actions) == 0 || len(actions) > len(browserCapabilityActions) || len(threadIDs) > 32 || len(threadKeys) > 32 {
-		return "", time.Time{}, ErrInvalidBrowserGrant
+	if err := validateBrowserCapabilityGrant(actions, threadIDs, threadKeys, ttlSeconds); err != nil {
+		return "", time.Time{}, err
 	}
-	for i, action := range actions {
-		if !slices.Contains(browserCapabilityActions, action) || slices.Contains(actions[:i], action) {
-			return "", time.Time{}, ErrInvalidBrowserGrant
-		}
-	}
-	for i, id := range threadIDs {
-		if strings.TrimSpace(id) != id || id == "" || len(id) > 256 || slices.Contains(threadIDs[:i], id) {
-			return "", time.Time{}, ErrInvalidBrowserGrant
-		}
-	}
-	for i, key := range threadKeys {
-		if strings.TrimSpace(key) != key || key == "" || len(key) > 1024 || slices.Contains(threadKeys[:i], key) {
-			return "", time.Time{}, ErrInvalidBrowserGrant
-		}
-	}
-	if slices.Contains(actions, "startThread") && len(threadKeys) == 0 {
-		return "", time.Time{}, ErrInvalidBrowserGrant
-	}
-	if threadIDs == nil {
-		threadIDs = []string{}
-	}
-	if threadKeys == nil {
-		threadKeys = []string{}
-	}
+	threadIDs = nonNilStrings(threadIDs)
+	threadKeys = nonNilStrings(threadKeys)
 	if _, err := s.registry.Snapshot(); err != nil {
 		return "", time.Time{}, ErrBrowserAuth
 	}
@@ -128,10 +112,7 @@ func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *ht
 	now := s.now().UTC()
 	token := browserCapabilityPrefix + randomBrowserToken()
 	expiry := now.Add(time.Duration(ttlSeconds) * time.Second)
-	pruneDue := false
-	if nowUnix := now.Unix(); nowUnix-lastBrowserCapPruneUnix.Load() >= 60 && lastBrowserCapPruneUnix.CompareAndSwap(lastBrowserCapPruneUnix.Load(), nowUnix) {
-		pruneDue = true
-	}
+	pruneDue := claimBrowserCapPrune(now)
 
 	var inserted bool
 	err := s.pool.QueryRow(ctx, `
@@ -176,6 +157,56 @@ func (s *BrowserService) IssueBrowserCapability(ctx context.Context, request *ht
 		return "", time.Time{}, ErrBrowserAuth
 	}
 	return token, expiry, nil
+}
+
+func validateBrowserCapabilityGrant(actions, threadIDs, threadKeys []string, ttlSeconds int) error {
+	if ttlSeconds < 1 || ttlSeconds > 300 {
+		return ErrInvalidBrowserGrant
+	}
+	if !validUniqueActions(actions) || !validUniqueTokens(threadIDs, 32, 256) || !validUniqueTokens(threadKeys, 32, 1024) {
+		return ErrInvalidBrowserGrant
+	}
+	if slices.Contains(actions, "startThread") && len(threadKeys) == 0 {
+		return ErrInvalidBrowserGrant
+	}
+	return nil
+}
+
+func validUniqueActions(actions []string) bool {
+	if len(actions) == 0 || len(actions) > len(browserCapabilityActions) {
+		return false
+	}
+	for i, action := range actions {
+		if !slices.Contains(browserCapabilityActions, action) || slices.Contains(actions[:i], action) {
+			return false
+		}
+	}
+	return true
+}
+
+func validUniqueTokens(values []string, maxCount, maxLen int) bool {
+	if len(values) > maxCount {
+		return false
+	}
+	for i, v := range values {
+		if strings.TrimSpace(v) != v || v == "" || len(v) > maxLen || slices.Contains(values[:i], v) {
+			return false
+		}
+	}
+	return true
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func claimBrowserCapPrune(now time.Time) bool {
+	nowUnix := now.Unix()
+	last := lastBrowserCapPruneUnix.Load()
+	return nowUnix-last >= 60 && lastBrowserCapPruneUnix.CompareAndSwap(last, nowUnix)
 }
 
 func VerifyBrowserCapability(ctx context.Context, token, origin string) (*BrowserCapability, error) {

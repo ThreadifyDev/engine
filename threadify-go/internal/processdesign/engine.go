@@ -62,38 +62,46 @@ func (w *EngineWriter) Recover(ctx context.Context, company, user string, c Comp
 	return &Receipt{ID: c.CreationID, Version: 1}, nil
 }
 func (w *EngineWriter) Write(ctx context.Context, company, user string, c CompiledArtifact) (Receipt, error) {
+	code, result, key, err := w.syncResource(ctx, company, user, c)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return parseSyncReceipt(code, result, c.Artifact.Name, key)
+}
+
+func (w *EngineWriter) syncResource(ctx context.Context, company, user string, c CompiledArtifact) (int, any, string, error) {
 	a := c.Artifact
-	var code int
-	var result any
-	key := ""
 	switch a.Kind {
 	case "rulebook":
 		if w.Rulebooks == nil {
-			return Receipt{}, &Error{503, "Rulebook creation unavailable"}
+			return 0, nil, "", &Error{503, "Rulebook creation unavailable"}
 		}
-		code, result = w.Rulebooks.SyncRulebook(ctx, user, company, user, service.SyncRulebookRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
-		key = "rulebook"
+		code, result := w.Rulebooks.SyncRulebook(ctx, user, company, user, service.SyncRulebookRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
+		return code, result, "rulebook", nil
 	case "job":
 		if w.Jobs == nil {
-			return Receipt{}, &Error{503, "Job creation unavailable"}
+			return 0, nil, "", &Error{503, "Job creation unavailable"}
 		}
-		code, result = w.Jobs.SyncJob(ctx, user, company, user, service.SyncJobRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
-		key = "job"
+		code, result := w.Jobs.SyncJob(ctx, user, company, user, service.SyncJobRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
+		return code, result, "job", nil
 	case "profile":
 		if w.Profiles == nil {
-			return Receipt{}, &Error{503, "Profile creation unavailable"}
+			return 0, nil, "", &Error{503, "Profile creation unavailable"}
 		}
-		code, result = w.Profiles.SyncProfile(ctx, user, company, service.SyncProfileRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "ui", CreateOnly: true, CreationID: c.CreationID})
-		key = "profile"
+		code, result := w.Profiles.SyncProfile(ctx, user, company, service.SyncProfileRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "ui", CreateOnly: true, CreationID: c.CreationID})
+		return code, result, "profile", nil
 	case "webhook":
 		if w.Webhooks == nil {
-			return Receipt{}, &Error{503, "Webhook creation unavailable"}
+			return 0, nil, "", &Error{503, "Webhook creation unavailable"}
 		}
-		code, result = w.Webhooks.SyncWebhook(ctx, company, user, service.SyncWebhookRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
-		key = "handler"
+		code, result := w.Webhooks.SyncWebhook(ctx, company, user, service.SyncWebhookRequest{Source: a.Source, Compiled: c.JavaScript, Origin: "generated", CreateOnly: true, CreationID: c.CreationID})
+		return code, result, "handler", nil
 	default:
-		return Receipt{}, invalid("Unsupported resource type")
+		return 0, nil, "", invalid("Unsupported resource type")
 	}
+}
+
+func parseSyncReceipt(code int, result any, name, key string) (Receipt, error) {
 	b, err := json.Marshal(result)
 	if err != nil {
 		return Receipt{}, err
@@ -103,15 +111,7 @@ func (w *EngineWriter) Write(ctx context.Context, company, user string, c Compil
 		return Receipt{}, err
 	}
 	if code < 200 || code >= 300 {
-		message := "Could not create " + a.Name
-		var details string
-		if json.Unmarshal(object["message"], &details) == nil && details != "" {
-			message = details
-		}
-		if code >= 500 {
-			message = "Could not create " + a.Name + ". Previously created resources are saved; retry to continue."
-		}
-		return Receipt{}, &Error{code, message}
+		return Receipt{}, syncResponseError(code, name, object)
 	}
 	var resource struct {
 		ID string `json:"id"`
@@ -125,4 +125,16 @@ func (w *EngineWriter) Write(ctx context.Context, company, user string, c Compil
 		return Receipt{}, fmt.Errorf("resource creation returned no receipt")
 	}
 	return Receipt{ID: resource.ID, Version: version.Version}, nil
+}
+
+func syncResponseError(code int, name string, object map[string]json.RawMessage) error {
+	if code >= 500 {
+		return &Error{code, "Could not create " + name + ". Previously created resources are saved; retry to continue."}
+	}
+	message := "Could not create " + name
+	var details string
+	if json.Unmarshal(object["message"], &details) == nil && details != "" {
+		message = details
+	}
+	return &Error{code, message}
 }

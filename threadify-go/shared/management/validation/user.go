@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"regexp"
 	"strings"
 	"threadify-go/shared/management/dto"
 )
@@ -12,26 +13,28 @@ func ValidateUpdateProfileRequest(req *dto.UpdateProfileRequest) error {
 		return b.err()
 	}
 
-	req.FullName = strings.TrimSpace(req.FullName)
-	if req.FullName == "" {
-		b.add("full_name", "Full name is required")
-	} else if !validateOptional("full_name", req.FullName, maxFullNameLen, namePattern, b) {
-		// already added error in validateOptional
-	}
+	req.FullName = validateRequiredProfileField("full_name", "Full name is required", req.FullName, maxFullNameLen, namePattern, b)
+	req.JobRole = validateRequiredProfileField("job_role", "Job role is required", req.JobRole, maxJobRoleLen, labelPattern, b)
+	validateOptionalCompanyFields(req, b)
 
-	req.JobRole = strings.TrimSpace(req.JobRole)
-	if req.JobRole == "" {
-		b.add("job_role", "Job role is required")
-	} else if !validateOptional("job_role", req.JobRole, maxJobRoleLen, labelPattern, b) {
-		// already added error
-	}
+	return b.err()
+}
 
+func validateRequiredProfileField(field, requiredMsg, val string, maxLen int, pattern *regexp.Regexp, b *validationBuilder) string {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		b.add(field, requiredMsg)
+		return val
+	}
+	validateOptional(field, val, maxLen, pattern, b)
+	return val
+}
+
+func validateOptionalCompanyFields(req *dto.UpdateProfileRequest, b *validationBuilder) {
 	// Company fields are optional (invited users don't need to provide them)
 	req.Industry = strings.TrimSpace(req.Industry)
 	if req.Industry != "" {
-		if !validateOptional("industry", req.Industry, maxIndustryLen, labelPattern, b) {
-			// already added error
-		}
+		validateOptional("industry", req.Industry, maxIndustryLen, labelPattern, b)
 	}
 
 	req.CompanySize = strings.ToLower(strings.TrimSpace(req.CompanySize))
@@ -43,9 +46,7 @@ func ValidateUpdateProfileRequest(req *dto.UpdateProfileRequest) error {
 
 	req.UseCase = strings.TrimSpace(req.UseCase)
 	if req.UseCase != "" {
-		if !validateOptional("use_case", req.UseCase, maxUseCaseLen, nil, b) {
-			// already added error
-		}
+		validateOptional("use_case", req.UseCase, maxUseCaseLen, nil, b)
 	}
 	// Same limit as the account or team name given at signup.
 	req.CompanyName = strings.TrimSpace(req.CompanyName)
@@ -55,6 +56,4 @@ func ValidateUpdateProfileRequest(req *dto.UpdateProfileRequest) error {
 	if req.ThreadRetentionDays != nil && (*req.ThreadRetentionDays < 0 || *req.ThreadRetentionDays > 36500) {
 		b.add("thread_retention_days", "Retention days must be between 0 and 36500")
 	}
-
-	return b.err()
 }

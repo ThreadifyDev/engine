@@ -297,18 +297,46 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 	if w == nil {
 		return nil, errors.New("job is nil")
 	}
+	in, err := normalizeAndValidateRunInput(in)
+	if err != nil {
+		return newEmptyRunResult(), err
+	}
+
+	started := time.Now()
+	result := newEmptyRunResult()
+
+	vm, err := acquireVM(w.limits)
+	if err != nil {
+		return result, err
+	}
+	defer releaseVM(vm)
+
+	stopInterrupt := context.AfterFunc(ctx, vm.Interrupt)
+	defer stopInterrupt()
+
+	if err := w.startRunVM(ctx, vm, in, deps, result); err != nil {
+		return result, err
+	}
+	return w.awaitJobCompletion(ctx, vm, in.MaxPayloadBytes, started, result)
+}
+
+func newEmptyRunResult() *RunResult {
+	return &RunResult{
+		Steps:         []StepRecord{},
+		HTTPCalls:     []HTTPCallRecord{},
+		FusedCalls:    []FusedCallRecord{},
+		NangoCalls:    []NangoCallRecord{},
+		ExtractedRefs: map[string]string{},
+	}
+}
+
+func normalizeAndValidateRunInput(in RunInput) (RunInput, error) {
 	if in.Input == nil {
 		in.Input = map[string]any{}
 	}
 	if rawInput, err := json.Marshal(in.Input); err == nil {
 		if sizeErr := CheckPayloadSize("job input", rawInput, in.MaxPayloadBytes); sizeErr != nil {
-			return &RunResult{
-				Steps:         []StepRecord{},
-				HTTPCalls:     []HTTPCallRecord{},
-				FusedCalls:    []FusedCallRecord{},
-				NangoCalls:    []NangoCallRecord{},
-				ExtractedRefs: map[string]string{},
-			}, sizeErr
+			return in, sizeErr
 		}
 	}
 	if in.Attempt <= 0 {
@@ -323,93 +351,85 @@ func (w *Job) Run(ctx context.Context, in RunInput, deps RunDeps) (*RunResult, e
 	if in.Thread.Steps == nil {
 		in.Thread.Steps = []Step{}
 	}
+	return in, nil
+}
 
-	started := time.Now()
-	result := &RunResult{
-		Steps:         []StepRecord{},
-		HTTPCalls:     []HTTPCallRecord{},
-		FusedCalls:    []FusedCallRecord{},
-		NangoCalls:    []NangoCallRecord{},
-		ExtractedRefs: map[string]string{},
-	}
-
-	vm, err := acquireVM(w.limits)
-	if err != nil {
-		return result, err
-	}
-	defer releaseVM(vm)
-
-	stopInterrupt := context.AfterFunc(ctx, vm.Interrupt)
-	defer stopInterrupt()
-
+func (w *Job) startRunVM(ctx context.Context, vm *quickjs.VM, in RunInput, deps RunDeps, result *RunResult) error {
 	if err := w.registerHostFuncs(ctx, vm, in, deps, result); err != nil {
-		return result, fmt.Errorf("job %q: register host funcs: %w", w.Name, err)
+		return fmt.Errorf("job %q: register host funcs: %w", w.Name, err)
 	}
-
 	if err := vm.SetEvalTimeout(w.limits.Load); err != nil {
-		return result, err
+		return err
 	}
 	if _, err := vm.EvalBytecode(w.bytecode); err != nil {
-		return result, fmt.Errorf("job %q: load: %w", w.Name, err)
+		return fmt.Errorf("job %q: load: %w", w.Name, err)
 	}
-
 	payload, err := json.Marshal(in)
 	if err != nil {
-		return result, fmt.Errorf("job %q: encode input: %w", w.Name, err)
+		return fmt.Errorf("job %q: encode input: %w", w.Name, err)
 	}
-
 	if err := vm.SetEvalTimeout(w.limits.Run); err != nil {
-		return result, err
+		return err
 	}
 	if _, err := vm.Call("__threadifyJobStart", string(payload)); err != nil {
+		return w.formatRunErr(err)
+	}
+	return nil
+}
+
+type jobRunStatus struct {
+	Done      bool            `json:"done"`
+	Error     string          `json:"error"`
+	Retryable *bool           `json:"retryable"`
+	HasOutput bool            `json:"hasOutput"`
+	Output    json.RawMessage `json:"output"`
+}
+
+func (w *Job) awaitJobCompletion(
+	ctx context.Context,
+	vm *quickjs.VM,
+	maxPayloadBytes int,
+	started time.Time,
+	result *RunResult,
+) (*RunResult, error) {
+	defer func() {
+		result.DurationMs = time.Since(started).Milliseconds()
+	}()
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if _, err := vm.ExecutePendingJobs(); err != nil {
 		return result, w.formatRunErr(err)
 	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			result.DurationMs = time.Since(started).Milliseconds()
-			return result, err
-		}
-		if _, err := vm.ExecutePendingJobs(); err != nil {
-			result.DurationMs = time.Since(started).Milliseconds()
-			return result, w.formatRunErr(err)
-		}
-		rawStatus, err := vm.Call("__threadifyJobStatus")
-		if err != nil {
-			result.DurationMs = time.Since(started).Milliseconds()
-			return result, w.formatRunErr(err)
-		}
-		var st struct {
-			Done      bool            `json:"done"`
-			Error     string          `json:"error"`
-			Retryable *bool           `json:"retryable"`
-			HasOutput bool            `json:"hasOutput"`
-			Output    json.RawMessage `json:"output"`
-		}
-		if err := json.Unmarshal([]byte(fmt.Sprint(rawStatus)), &st); err != nil {
-			result.DurationMs = time.Since(started).Milliseconds()
-			return result, fmt.Errorf("job %q: unreadable status: %w", w.Name, err)
-		}
-		if st.Done {
-			result.DurationMs = time.Since(started).Milliseconds()
-			if st.Error != "" {
-				if st.Retryable != nil && !*st.Retryable {
-					return result, &NonRetryableError{Message: fmt.Sprintf("job %q failed: %s", w.Name, st.Error)}
-				}
-				return result, fmt.Errorf("job %q failed: %s", w.Name, st.Error)
-			}
-			if st.HasOutput {
-				if sizeErr := CheckPayloadSize("job result", st.Output, in.MaxPayloadBytes); sizeErr != nil {
-					return result, sizeErr
-				}
-				result.Output = st.Output
-			}
-			return result, nil
-		}
+	rawStatus, err := vm.Call("__threadifyJobStatus")
+	if err != nil {
+		return result, w.formatRunErr(err)
+	}
+	var st jobRunStatus
+	if err := json.Unmarshal([]byte(fmt.Sprint(rawStatus)), &st); err != nil {
+		return result, fmt.Errorf("job %q: unreadable status: %w", w.Name, err)
+	}
+	if !st.Done {
 		// Prevent infinite busy loop if an external unresolved promise somehow lingers.
-		result.DurationMs = time.Since(started).Milliseconds()
 		return result, fmt.Errorf("job %q did not settle (unresolved pending promise)", w.Name)
 	}
+	return w.finalizeJobStatus(st, maxPayloadBytes, result)
+}
+
+func (w *Job) finalizeJobStatus(st jobRunStatus, maxPayloadBytes int, result *RunResult) (*RunResult, error) {
+	if st.Error != "" {
+		if st.Retryable != nil && !*st.Retryable {
+			return result, &NonRetryableError{Message: fmt.Sprintf("job %q failed: %s", w.Name, st.Error)}
+		}
+		return result, fmt.Errorf("job %q failed: %s", w.Name, st.Error)
+	}
+	if st.HasOutput {
+		if sizeErr := CheckPayloadSize("job result", st.Output, maxPayloadBytes); sizeErr != nil {
+			return result, sizeErr
+		}
+		result.Output = st.Output
+	}
+	return result, nil
 }
 
 func (w *Job) formatRunErr(err error) error {
@@ -425,176 +445,188 @@ func (w *Job) formatRunErr(err error) error {
 }
 
 func (w *Job) registerHostFuncs(ctx context.Context, vm *quickjs.VM, in RunInput, deps RunDeps, result *RunResult) error {
-	if err := vm.RegisterHostFunc("__threadifyWfSecret", func(args []any) (any, error) {
-		if len(args) < 1 || deps.Secret == nil {
-			return `{"found":false}`, nil
-		}
-		name := strings.TrimSpace(fmt.Sprint(args[0]))
-		val, ok := deps.Secret(name)
-		if !ok {
-			return `{"found":false}`, nil
-		}
-		b, _ := json.Marshal(struct {
-			Found bool   `json:"found"`
-			Value string `json:"value"`
-		}{Found: true, Value: val})
-		return string(b), nil
-	}); err != nil {
-		return err
+	bridge := &jobHostBridge{ctx: ctx, in: in, deps: deps, result: result}
+	funcs := []struct {
+		name string
+		fn   func([]any) (any, error)
+	}{
+		{"__threadifyWfSecret", bridge.handleSecret},
+		{"__threadifyWfHttp", bridge.handleHTTP},
+		{"__threadifyWfFused", bridge.handleFused},
+		{"__threadifyWfNango", bridge.handleNango},
+		{"__threadifyWfStepLoad", bridge.handleStepLoad},
+		{"__threadifyWfStepSave", bridge.handleStepSave},
 	}
-
-	if err := vm.RegisterHostFunc("__threadifyWfHttp", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return `{"error":"missing HTTP request payload"}`, nil
+	for _, f := range funcs {
+		if err := vm.RegisterHostFunc(f.name, f.fn); err != nil {
+			return err
 		}
-		var req httpExecRequest
-		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
-			b, _ := json.Marshal(httpExecResponse{Error: err.Error()})
-			return string(b), nil
-		}
-		resp, rec := executeJobHTTP(ctx, in.RunID, in.HTTPConfig, in.DryRun, in.LiveHTTP, in.MockHTTP, req)
-		result.HTTPCalls = append(result.HTTPCalls, rec)
-		b, err := json.Marshal(resp)
-		if err != nil {
-			return `{"error":"failed to encode HTTP response"}`, nil
-		}
-		return string(b), nil
-	}); err != nil {
-		return err
 	}
-
-	if err := vm.RegisterHostFunc("__threadifyWfFused", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return `{"error":"missing Fused request payload"}`, nil
-		}
-		var req fusedExecRequest
-		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
-			b, _ := json.Marshal(fusedExecResponse{Error: err.Error()})
-			return string(b), nil
-		}
-		resp, rec := executeJobFused(ctx, in.RunID, deps.ResolveFused, in.HTTPConfig, in.DryRun, in.LiveFused, in.MockFused, req)
-		result.FusedCalls = append(result.FusedCalls, rec)
-		b, err := json.Marshal(resp)
-		if err != nil {
-			return `{"error":"failed to encode Fused response"}`, nil
-		}
-		return string(b), nil
-	}); err != nil {
-		return err
-	}
-
-	if err := vm.RegisterHostFunc("__threadifyWfNango", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return `{"error":"missing Nango request payload"}`, nil
-		}
-		var req nangoExecRequest
-		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
-			return `{"error":"invalid Nango request"}`, nil
-		}
-		resp, rec := executeJobNango(ctx, in, deps, req)
-		result.NangoCalls = append(result.NangoCalls, rec)
-		b, err := json.Marshal(resp)
-		if err != nil {
-			return `{"error":"failed to encode Nango response"}`, nil
-		}
-		return string(b), nil
-	}); err != nil {
-		return err
-	}
-
-	if err := vm.RegisterHostFunc("__threadifyWfStepLoad", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return `{"hit":false}`, nil
-		}
-		var req struct {
-			Seq  int    `json:"seq"`
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
-			b, _ := json.Marshal(map[string]any{"error": err.Error()})
-			return string(b), nil
-		}
-		if deps.LoadStep == nil {
-			return `{"hit":false}`, nil
-		}
-		idempKey := StepIdempotencyKey(in.RunID, req.Seq, req.Name)
-		hit, resJSON, err := deps.LoadStep(ctx, req.Seq, req.Name, idempKey)
-		if err != nil {
-			b, _ := json.Marshal(map[string]any{"error": err.Error()})
-			return string(b), nil
-		}
-		if !hit {
-			return `{"hit":false}`, nil
-		}
-		if len(resJSON) == 0 {
-			resJSON = json.RawMessage("null")
-		}
-		result.Steps = append(result.Steps, StepRecord{
-			Seq:            req.Seq,
-			StepName:       req.Name,
-			IdempotencyKey: idempKey,
-			Result:         resJSON,
-			Replayed:       true,
-		})
-		b, _ := json.Marshal(struct {
-			Hit    bool            `json:"hit"`
-			Result json.RawMessage `json:"result"`
-		}{Hit: true, Result: resJSON})
-		return string(b), nil
-	}); err != nil {
-		return err
-	}
-
-	if err := vm.RegisterHostFunc("__threadifyWfStepSave", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return `{"error":"missing step save payload"}`, nil
-		}
-		var payload struct {
-			Seq              int               `json:"seq"`
-			Name             string            `json:"name"`
-			Result           json.RawMessage   `json:"result"`
-			Context          map[string]any    `json:"context"`
-			Refs             map[string]string `json:"refs"`
-			PrivateKeys      []string          `json:"privateKeys"`
-			WrappedResult    bool              `json:"wrappedResult"`
-			HasCustomContext bool              `json:"hasCustomContext"`
-		}
-		if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &payload); err != nil {
-			b, _ := json.Marshal(map[string]any{"error": err.Error()})
-			return string(b), nil
-		}
-		if err := CheckPayloadSize(fmt.Sprintf("step %q result", payload.Name), payload.Result, in.MaxPayloadBytes); err != nil {
-			b, _ := json.Marshal(map[string]any{"error": err.Error()})
-			return string(b), nil
-		}
-		rec := StepRecord{
-			Seq:              payload.Seq,
-			StepName:         payload.Name,
-			IdempotencyKey:   StepIdempotencyKey(in.RunID, payload.Seq, payload.Name),
-			Result:           payload.Result,
-			Context:          payload.Context,
-			Refs:             payload.Refs,
-			PrivateKeys:      payload.PrivateKeys,
-			WrappedResult:    payload.WrappedResult,
-			HasCustomContext: payload.HasCustomContext,
-		}
-		if rec.Context == nil {
-			rec.Context = map[string]any{"ok": true}
-		}
-		for k, v := range rec.Refs {
-			result.ExtractedRefs[k] = v
-		}
-		if deps.SaveStep != nil {
-			if err := deps.SaveStep(ctx, rec); err != nil {
-				b, _ := json.Marshal(map[string]any{"error": err.Error()})
-				return string(b), nil
-			}
-		}
-		result.Steps = append(result.Steps, rec)
-		return `{"ok":true}`, nil
-	}); err != nil {
-		return err
-	}
-
 	return nil
+}
+
+type jobHostBridge struct {
+	ctx    context.Context
+	in     RunInput
+	deps   RunDeps
+	result *RunResult
+}
+
+func (b *jobHostBridge) handleSecret(args []any) (any, error) {
+	if len(args) < 1 || b.deps.Secret == nil {
+		return `{"found":false}`, nil
+	}
+	name := strings.TrimSpace(fmt.Sprint(args[0]))
+	val, ok := b.deps.Secret(name)
+	if !ok {
+		return `{"found":false}`, nil
+	}
+	raw, _ := json.Marshal(struct {
+		Found bool   `json:"found"`
+		Value string `json:"value"`
+	}{Found: true, Value: val})
+	return string(raw), nil
+}
+
+func (b *jobHostBridge) handleHTTP(args []any) (any, error) {
+	if len(args) < 1 {
+		return `{"error":"missing HTTP request payload"}`, nil
+	}
+	var req httpExecRequest
+	if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+		raw, _ := json.Marshal(httpExecResponse{Error: err.Error()})
+		return string(raw), nil
+	}
+	resp, rec := executeJobHTTP(b.ctx, b.in.RunID, b.in.HTTPConfig, b.in.DryRun, b.in.LiveHTTP, b.in.MockHTTP, req)
+	b.result.HTTPCalls = append(b.result.HTTPCalls, rec)
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return `{"error":"failed to encode HTTP response"}`, nil
+	}
+	return string(raw), nil
+}
+
+func (b *jobHostBridge) handleFused(args []any) (any, error) {
+	if len(args) < 1 {
+		return `{"error":"missing Fused request payload"}`, nil
+	}
+	var req fusedExecRequest
+	if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+		raw, _ := json.Marshal(fusedExecResponse{Error: err.Error()})
+		return string(raw), nil
+	}
+	resp, rec := executeJobFused(b.ctx, b.in.RunID, b.deps.ResolveFused, b.in.HTTPConfig, b.in.DryRun, b.in.LiveFused, b.in.MockFused, req)
+	b.result.FusedCalls = append(b.result.FusedCalls, rec)
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return `{"error":"failed to encode Fused response"}`, nil
+	}
+	return string(raw), nil
+}
+
+func (b *jobHostBridge) handleNango(args []any) (any, error) {
+	if len(args) < 1 {
+		return `{"error":"missing Nango request payload"}`, nil
+	}
+	var req nangoExecRequest
+	if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+		return `{"error":"invalid Nango request"}`, nil
+	}
+	resp, rec := executeJobNango(b.ctx, b.in, b.deps, req)
+	b.result.NangoCalls = append(b.result.NangoCalls, rec)
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return `{"error":"failed to encode Nango response"}`, nil
+	}
+	return string(raw), nil
+}
+
+func (b *jobHostBridge) handleStepLoad(args []any) (any, error) {
+	if len(args) < 1 {
+		return `{"hit":false}`, nil
+	}
+	var req struct {
+		Seq  int    `json:"seq"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &req); err != nil {
+		return marshalHostError(err), nil
+	}
+	if b.deps.LoadStep == nil {
+		return `{"hit":false}`, nil
+	}
+	idempKey := StepIdempotencyKey(b.in.RunID, req.Seq, req.Name)
+	hit, resJSON, err := b.deps.LoadStep(b.ctx, req.Seq, req.Name, idempKey)
+	if err != nil {
+		return marshalHostError(err), nil
+	}
+	if !hit {
+		return `{"hit":false}`, nil
+	}
+	if len(resJSON) == 0 {
+		resJSON = json.RawMessage("null")
+	}
+	b.result.Steps = append(b.result.Steps, StepRecord{
+		Seq:            req.Seq,
+		StepName:       req.Name,
+		IdempotencyKey: idempKey,
+		Result:         resJSON,
+		Replayed:       true,
+	})
+	raw, _ := json.Marshal(struct {
+		Hit    bool            `json:"hit"`
+		Result json.RawMessage `json:"result"`
+	}{Hit: true, Result: resJSON})
+	return string(raw), nil
+}
+
+func (b *jobHostBridge) handleStepSave(args []any) (any, error) {
+	if len(args) < 1 {
+		return `{"error":"missing step save payload"}`, nil
+	}
+	var payload struct {
+		Seq              int               `json:"seq"`
+		Name             string            `json:"name"`
+		Result           json.RawMessage   `json:"result"`
+		Context          map[string]any    `json:"context"`
+		Refs             map[string]string `json:"refs"`
+		PrivateKeys      []string          `json:"privateKeys"`
+		WrappedResult    bool              `json:"wrappedResult"`
+		HasCustomContext bool              `json:"hasCustomContext"`
+	}
+	if err := json.Unmarshal([]byte(fmt.Sprint(args[0])), &payload); err != nil {
+		return marshalHostError(err), nil
+	}
+	if err := CheckPayloadSize(fmt.Sprintf("step %q result", payload.Name), payload.Result, b.in.MaxPayloadBytes); err != nil {
+		return marshalHostError(err), nil
+	}
+	rec := StepRecord{
+		Seq:              payload.Seq,
+		StepName:         payload.Name,
+		IdempotencyKey:   StepIdempotencyKey(b.in.RunID, payload.Seq, payload.Name),
+		Result:           payload.Result,
+		Context:          payload.Context,
+		Refs:             payload.Refs,
+		PrivateKeys:      payload.PrivateKeys,
+		WrappedResult:    payload.WrappedResult,
+		HasCustomContext: payload.HasCustomContext,
+	}
+	if rec.Context == nil {
+		rec.Context = map[string]any{"ok": true}
+	}
+	for k, v := range rec.Refs {
+		b.result.ExtractedRefs[k] = v
+	}
+	if b.deps.SaveStep != nil {
+		if err := b.deps.SaveStep(b.ctx, rec); err != nil {
+			return marshalHostError(err), nil
+		}
+	}
+	b.result.Steps = append(b.result.Steps, rec)
+	return `{"ok":true}`, nil
+}
+
+func marshalHostError(err error) string {
+	raw, _ := json.Marshal(map[string]any{"error": err.Error()})
+	return string(raw)
 }

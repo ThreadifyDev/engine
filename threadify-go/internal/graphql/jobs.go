@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/vektah/gqlparser/v2/gqlerror"
 
@@ -55,26 +56,28 @@ func (r *queryResolver) jobsSdkTypes(ctx context.Context) (*generated.JobsSdk, e
 	}, nil
 }
 
+func positiveIntOrDefault(val *int, fallback int) int {
+	if val != nil && *val > 0 {
+		return *val
+	}
+	return fallback
+}
+
+func derefString(val *string) string {
+	if val == nil {
+		return ""
+	}
+	return *val
+}
+
 func (r *queryResolver) jobList(ctx context.Context, search, team *string, limit, offset *int) (*generated.JobList, error) {
 	companyID, err := r.jobReader(ctx, true)
 	if err != nil {
 		return nil, err
 	}
-	lim, off := 50, 0
-	if limit != nil && *limit > 0 {
-		lim = *limit
-	}
-	if offset != nil && *offset > 0 {
-		off = *offset
-	}
-	s, t := "", ""
-	if search != nil {
-		s = *search
-	}
-	if team != nil {
-		t = *team
-	}
-	code, body := r.jobs.ListJobs(ctx, companyID, s, t, lim, off)
+	lim := positiveIntOrDefault(limit, 50)
+	off := positiveIntOrDefault(offset, 0)
+	code, body := r.jobs.ListJobs(ctx, companyID, derefString(search), derefString(team), lim, off)
 	if code != 200 {
 		return nil, rulebookError(code, body)
 	}
@@ -154,12 +157,8 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string,
 	if err != nil {
 		return nil, err
 	}
-	cFilter := ""
-	if rulebook != nil {
-		cFilter = *rulebook
-	}
 	incDrafts := includeDrafts != nil && *includeDrafts
-	code, body := r.jobs.FlowGraph(ctx, companyID, cFilter, incDrafts)
+	code, body := r.jobs.FlowGraph(ctx, companyID, derefString(rulebook), incDrafts)
 	if code != 200 {
 		return nil, rulebookError(code, body)
 	}
@@ -167,8 +166,29 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string,
 	if !ok {
 		return nil, gqlerror.Errorf("Failed to build job flow graph")
 	}
-	nodes := make([]*generated.FlowGraphNode, 0, len(res.Nodes))
-	for _, n := range res.Nodes {
+	return toGraphFlowGraph(res), nil
+}
+
+func toGraphFlowGraph(res service.FlowGraphResponse) *generated.JobFlowGraph {
+	return &generated.JobFlowGraph{
+		Rulebook:      nonEmptyPtr(res.RulebookFilter),
+		IncludeDrafts: res.IncludeDrafts,
+		Nodes:         toGraphFlowGraphNodes(res.Nodes),
+		Edges:         toGraphFlowGraphEdges(res.Edges),
+		Warnings:      toGraphFlowGraphWarnings(res.Warnings),
+		Summary: &generated.FlowGraphSummary{
+			Rulebooks: res.Summary.Rulebooks,
+			Rules:     res.Summary.Rules,
+			Jobs:      res.Summary.Jobs,
+			Inputs:    res.Summary.Inputs,
+			Steps:     res.Summary.Steps,
+		},
+	}
+}
+
+func toGraphFlowGraphNodes(in []service.FlowGraphNode) []*generated.FlowGraphNode {
+	nodes := make([]*generated.FlowGraphNode, 0, len(in))
+	for _, n := range in {
 		var ver *int
 		if n.Version != 0 {
 			v := n.Version
@@ -188,8 +208,12 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string,
 			Metadata: meta,
 		})
 	}
-	edges := make([]*generated.FlowGraphEdge, 0, len(res.Edges))
-	for _, e := range res.Edges {
+	return nodes
+}
+
+func toGraphFlowGraphEdges(in []service.FlowGraphEdge) []*generated.FlowGraphEdge {
+	edges := make([]*generated.FlowGraphEdge, 0, len(in))
+	for _, e := range in {
 		edges = append(edges, &generated.FlowGraphEdge{
 			From:     e.From,
 			To:       e.To,
@@ -198,8 +222,12 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string,
 			Rulebook: nonEmptyPtr(e.Rulebook),
 		})
 	}
-	warnings := make([]*generated.FlowGraphWarning, 0, len(res.Warnings))
-	for _, w := range res.Warnings {
+	return edges
+}
+
+func toGraphFlowGraphWarnings(in []service.FlowGraphWarning) []*generated.FlowGraphWarning {
+	warnings := make([]*generated.FlowGraphWarning, 0, len(in))
+	for _, w := range in {
 		wnodes := append([]string{}, w.Nodes...)
 		if wnodes == nil {
 			wnodes = []string{}
@@ -211,20 +239,7 @@ func (r *queryResolver) jobFlowGraphQuery(ctx context.Context, rulebook *string,
 			Nodes:    wnodes,
 		})
 	}
-	return &generated.JobFlowGraph{
-		Rulebook:      nonEmptyPtr(res.RulebookFilter),
-		IncludeDrafts: res.IncludeDrafts,
-		Nodes:         nodes,
-		Edges:         edges,
-		Warnings:      warnings,
-		Summary: &generated.FlowGraphSummary{
-			Rulebooks: res.Summary.Rulebooks,
-			Rules:     res.Summary.Rules,
-			Jobs:      res.Summary.Jobs,
-			Inputs:    res.Summary.Inputs,
-			Steps:     res.Summary.Steps,
-		},
-	}, nil
+	return warnings
 }
 
 func toGraphJobDef(w service.JobDTO) *generated.JobDef {
@@ -287,30 +302,43 @@ func toGraphJobVersion(v service.JobVersionDTO) *generated.JobDefVersion {
 	}
 }
 
+func unmarshalJSONValue(raw []byte) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out any
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func optionalTimeString(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := timeString(*t)
+	return &s
+}
+
+func toGraphJobRunSteps(in []domain.JobRunStep) []*generated.JobRunStepInfo {
+	steps := make([]*generated.JobRunStepInfo, 0, len(in))
+	for _, st := range in {
+		steps = append(steps, &generated.JobRunStepInfo{
+			RunID:          st.RunID,
+			Seq:            st.Seq,
+			StepName:       st.StepName,
+			IdempotencyKey: st.IdempotencyKey,
+			Status:         st.Status,
+			Output:         unmarshalJSONValue(st.OutputJSON),
+			Context:        unmarshalJSONValue(st.ContextJSON),
+			Refs:           unmarshalJSONValue(st.RefsJSON),
+			Error:          nonEmptyPtr(st.Error),
+			CreatedAt:      timeString(st.CreatedAt),
+		})
+	}
+	return steps
+}
+
 func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
-	var payload, output, attemptHistory any
-	if len(run.TriggerPayloadJSON) > 0 {
-		_ = json.Unmarshal(run.TriggerPayloadJSON, &payload)
-	}
-	if len(run.OutputJSON) > 0 {
-		_ = json.Unmarshal(run.OutputJSON, &output)
-	}
-	if len(run.AttemptHistoryJSON) > 0 {
-		_ = json.Unmarshal(run.AttemptHistoryJSON, &attemptHistory)
-	}
-	var startedAt, completedAt, deadlineAt *string
-	if run.StartedAt != nil {
-		s := timeString(*run.StartedAt)
-		startedAt = &s
-	}
-	if run.CompletedAt != nil {
-		s := timeString(*run.CompletedAt)
-		completedAt = &s
-	}
-	if run.DeadlineAt != nil {
-		s := timeString(*run.DeadlineAt)
-		deadlineAt = &s
-	}
 	kind := run.Kind
 	if kind == "" {
 		kind = domain.JobKindHosted
@@ -318,31 +346,6 @@ func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
 	maxAttempts := run.MaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = domain.MaxJobRunAttempts
-	}
-	steps := make([]*generated.JobRunStepInfo, 0, len(run.Steps))
-	for _, st := range run.Steps {
-		var outVal, ctxVal, refsVal any
-		if len(st.OutputJSON) > 0 {
-			_ = json.Unmarshal(st.OutputJSON, &outVal)
-		}
-		if len(st.ContextJSON) > 0 {
-			_ = json.Unmarshal(st.ContextJSON, &ctxVal)
-		}
-		if len(st.RefsJSON) > 0 {
-			_ = json.Unmarshal(st.RefsJSON, &refsVal)
-		}
-		steps = append(steps, &generated.JobRunStepInfo{
-			RunID:          st.RunID,
-			Seq:            st.Seq,
-			StepName:       st.StepName,
-			IdempotencyKey: st.IdempotencyKey,
-			Status:         st.Status,
-			Output:         outVal,
-			Context:        ctxVal,
-			Refs:           refsVal,
-			Error:          nonEmptyPtr(st.Error),
-			CreatedAt:      timeString(st.CreatedAt),
-		})
 	}
 	return &generated.JobRunInfo{
 		ID:              run.ID,
@@ -354,21 +357,21 @@ func toGraphJobRun(run domain.JobRun) *generated.JobRunInfo {
 		TargetThreadID:  run.TargetThreadID,
 		TriggerType:     run.TriggerType,
 		TriggerEventID:  run.TriggerEventID,
-		TriggerPayload:  payload,
+		TriggerPayload:  unmarshalJSONValue(run.TriggerPayloadJSON),
 		CausationDepth:  run.CausationDepth,
 		Status:          run.Status,
 		AttemptCount:    run.AttemptCount,
 		MaxAttempts:     maxAttempts,
 		Error:           nonEmptyPtr(run.Error),
-		Output:          output,
-		DeadlineAt:      deadlineAt,
+		Output:          unmarshalJSONValue(run.OutputJSON),
+		DeadlineAt:      optionalTimeString(run.DeadlineAt),
 		WorkerService:   nonEmptyPtr(run.WorkerService),
 		WorkerVersion:   nonEmptyPtr(run.WorkerVersion),
 		VersionMismatch: run.VersionMismatch,
-		AttemptHistory:  attemptHistory,
-		StartedAt:       startedAt,
-		CompletedAt:     completedAt,
+		AttemptHistory:  unmarshalJSONValue(run.AttemptHistoryJSON),
+		StartedAt:       optionalTimeString(run.StartedAt),
+		CompletedAt:     optionalTimeString(run.CompletedAt),
 		CreatedAt:       timeString(run.CreatedAt),
-		Steps:           steps,
+		Steps:           toGraphJobRunSteps(run.Steps),
 	}
 }

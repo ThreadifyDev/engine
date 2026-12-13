@@ -41,8 +41,7 @@ func (s *BrowserService) managementActor(r *http.Request) (*TokenClaims, error) 
 // UserManagement is mounted only by the Engine; browser cookies and integration keys share local authority.
 func (s *BrowserService) UserManagement(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		trimmedPath := strings.TrimSuffix(r.URL.Path, "/")
-		if (r.URL.Path != "/v1/users" && !strings.HasPrefix(r.URL.Path, "/v1/users/")) || strings.HasSuffix(trimmedPath, "/team") || isReadMethod(r) {
+		if !isUserManagementMutationRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -55,60 +54,98 @@ func (s *BrowserService) UserManagement(next http.Handler) http.Handler {
 		switch {
 		// Reads are the engineUsers GraphQL query.
 		case id == "" && r.Method == http.MethodPost:
-			var body struct {
-				Email     string   `json:"email"`
-				FullName  string   `json:"full_name"`
-				Role      string   `json:"role"`
-				Roles     []string `json:"roles"`
-				TeamID    string   `json:"team_id"`
-				TeamIDAlt string   `json:"teamId"`
-			}
-			if !decodeBrowserBody(w, r, &body) {
-				browserError(w, 400, "invalid_request")
-				return
-			}
-			roles := body.Roles
-			if len(roles) == 0 && body.Role != "" {
-				roles = []string{body.Role}
-			} else if len(roles) > 0 && body.Role != "" && (len(roles) != 1 || roles[0] != body.Role) {
-				browserError(w, 400, "invalid_user")
-				return
-			}
-			teamID := strings.TrimSpace(body.TeamID)
-			teamIDAlt := strings.TrimSpace(body.TeamIDAlt)
-			if teamID != "" && teamIDAlt != "" && teamID != teamIDAlt {
-				browserError(w, 400, "invalid_user")
-				return
-			}
-			if teamID == "" {
-				teamID = teamIDAlt
-			}
-			user, created, e := s.CreateInvitedUserWithRoles(r.Context(), actor, body.Email, body.FullName, roles, teamID)
-			if e != nil {
-				s.userError(w, e)
-				return
-			}
-			status := 200
-			if created {
-				status = 201
-			}
-			browserJSON(w, status, map[string]any{"user": user, "created": created, "login_url": s.requestOrigin(r) + "/login"})
-		case strings.HasPrefix(id, "/") && len(id) > 1 && !strings.Contains(id[1:], "/") && r.Method == http.MethodPatch:
-			var body UserChange
-			if !decodeBrowserBody(w, r, &body) {
-				browserError(w, 400, "invalid_request")
-				return
-			}
-			user, e := s.ChangeUser(r.Context(), actor, id[1:], body)
-			if e != nil {
-				s.userError(w, e)
-				return
-			}
-			browserJSON(w, 200, map[string]any{"user": user})
+			s.handleInviteUser(w, r, actor)
+		case isSingleUserIDPath(id) && r.Method == http.MethodPatch:
+			s.handlePatchUser(w, r, actor, id[1:])
 		default:
 			browserError(w, 405, "method_not_allowed")
 		}
 	})
+}
+
+func isUserManagementMutationRequest(r *http.Request) bool {
+	if isReadMethod(r) {
+		return false
+	}
+	if r.URL.Path != "/v1/users" && !strings.HasPrefix(r.URL.Path, "/v1/users/") {
+		return false
+	}
+	return !strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/team")
+}
+
+func isSingleUserIDPath(id string) bool {
+	return strings.HasPrefix(id, "/") && len(id) > 1 && !strings.Contains(id[1:], "/")
+}
+
+func (s *BrowserService) handleInviteUser(w http.ResponseWriter, r *http.Request, actor *TokenClaims) {
+	var body struct {
+		Email     string   `json:"email"`
+		FullName  string   `json:"full_name"`
+		Role      string   `json:"role"`
+		Roles     []string `json:"roles"`
+		TeamID    string   `json:"team_id"`
+		TeamIDAlt string   `json:"teamId"`
+	}
+	if !decodeBrowserBody(w, r, &body) {
+		browserError(w, 400, "invalid_request")
+		return
+	}
+	roles, ok := resolveInviteRoles(body.Role, body.Roles)
+	if !ok {
+		browserError(w, 400, "invalid_user")
+		return
+	}
+	teamID, ok := resolveInviteTeamID(body.TeamID, body.TeamIDAlt)
+	if !ok {
+		browserError(w, 400, "invalid_user")
+		return
+	}
+	user, created, err := s.CreateInvitedUserWithRoles(r.Context(), actor, body.Email, body.FullName, roles, teamID)
+	if err != nil {
+		s.userError(w, err)
+		return
+	}
+	status := 200
+	if created {
+		status = 201
+	}
+	browserJSON(w, status, map[string]any{"user": user, "created": created, "login_url": s.requestOrigin(r) + "/login"})
+}
+
+func resolveInviteRoles(role string, roles []string) ([]string, bool) {
+	if len(roles) == 0 && role != "" {
+		return []string{role}, true
+	}
+	if len(roles) > 0 && role != "" && (len(roles) != 1 || roles[0] != role) {
+		return nil, false
+	}
+	return roles, true
+}
+
+func resolveInviteTeamID(teamID, teamIDAlt string) (string, bool) {
+	teamID = strings.TrimSpace(teamID)
+	teamIDAlt = strings.TrimSpace(teamIDAlt)
+	if teamID != "" && teamIDAlt != "" && teamID != teamIDAlt {
+		return "", false
+	}
+	if teamID == "" {
+		return teamIDAlt, true
+	}
+	return teamID, true
+}
+
+func (s *BrowserService) handlePatchUser(w http.ResponseWriter, r *http.Request, actor *TokenClaims, userID string) {
+	var body UserChange
+	if !decodeBrowserBody(w, r, &body) {
+		browserError(w, 400, "invalid_request")
+		return
+	}
+	user, err := s.ChangeUser(r.Context(), actor, userID, body)
+	if err != nil {
+		s.userError(w, err)
+		return
+	}
+	browserJSON(w, 200, map[string]any{"user": user})
 }
 func classifyUserError(err error) (int, string) {
 	switch {

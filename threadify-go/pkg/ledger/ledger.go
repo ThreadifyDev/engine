@@ -353,6 +353,29 @@ func (kp *KeyPair) SignSeal(payload SealPayload) (*Seal, error) {
 // VerifySeal verifies both the Ed25519 and ML-DSA-65 signatures on a thread seal.
 // Both signatures must be valid; if either fails, VerifySeal returns an error.
 func VerifySeal(pub *PublicKey, seal *Seal) error {
+	if err := validateSealHeader(pub, seal); err != nil {
+		return err
+	}
+	edPub, mlPub, err := decodeSealPublicKeys(pub)
+	if err != nil {
+		return err
+	}
+	edSig, mlSig, err := decodeSealSignatures(seal)
+	if err != nil {
+		return err
+	}
+
+	msg := canonicalSealBytes(seal.Payload)
+	if !ed25519.Verify(edPub, msg, edSig) {
+		return errors.New("ed25519 seal signature verification failed")
+	}
+	if err := mldsa.Verify(mlPub, msg, mlSig, nil); err != nil {
+		return fmt.Errorf("mldsa65 seal signature verification failed: %w", err)
+	}
+	return nil
+}
+
+func validateSealHeader(pub *PublicKey, seal *Seal) error {
 	if pub == nil {
 		return errors.New("public key not found for seal")
 	}
@@ -368,37 +391,35 @@ func VerifySeal(pub *PublicKey, seal *Seal) error {
 	if seal.KeyID == "" || seal.KeyID != pub.KeyID || seal.Payload.KeyID != pub.KeyID {
 		return errors.New("seal keyId mismatch")
 	}
+	return nil
+}
 
+func decodeSealPublicKeys(pub *PublicKey) (ed25519.PublicKey, *mldsa.PublicKey, error) {
 	edPubBytes, err := base64.RawURLEncoding.DecodeString(pub.Ed25519Pub)
 	if err != nil || len(edPubBytes) != ed25519.PublicKeySize {
-		return errors.New("invalid ed25519 public key")
+		return nil, nil, errors.New("invalid ed25519 public key")
 	}
 	mlPubBytes, err := base64.RawURLEncoding.DecodeString(pub.MLDSA65Pub)
 	if err != nil {
-		return errors.New("invalid mldsa65 public key encoding")
+		return nil, nil, errors.New("invalid mldsa65 public key encoding")
 	}
 	mlPub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), mlPubBytes)
 	if err != nil {
-		return fmt.Errorf("invalid mldsa65 public key: %w", err)
+		return nil, nil, fmt.Errorf("invalid mldsa65 public key: %w", err)
 	}
+	return ed25519.PublicKey(edPubBytes), mlPub, nil
+}
 
+func decodeSealSignatures(seal *Seal) ([]byte, []byte, error) {
 	edSig, err := base64.RawURLEncoding.DecodeString(seal.Ed25519Sig)
 	if err != nil || len(edSig) != ed25519.SignatureSize {
-		return errors.New("invalid ed25519 signature encoding")
+		return nil, nil, errors.New("invalid ed25519 signature encoding")
 	}
 	mlSig, err := base64.RawURLEncoding.DecodeString(seal.MLDSA65Sig)
 	if err != nil {
-		return errors.New("invalid mldsa65 signature encoding")
+		return nil, nil, errors.New("invalid mldsa65 signature encoding")
 	}
-
-	msg := canonicalSealBytes(seal.Payload)
-	if !ed25519.Verify(ed25519.PublicKey(edPubBytes), msg, edSig) {
-		return errors.New("ed25519 seal signature verification failed")
-	}
-	if err := mldsa.Verify(mlPub, msg, mlSig, nil); err != nil {
-		return fmt.Errorf("mldsa65 seal signature verification failed: %w", err)
-	}
-	return nil
+	return edSig, mlSig, nil
 }
 
 // DeriveMasterKey derives a 32-byte AES-256-GCM wrapping key from a passphrase

@@ -47,6 +47,36 @@ func NewLiveStepStateRepository(
 	}
 }
 
+func parseStepTimestamp(raw string) time.Time {
+	if raw != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return parsed.UTC()
+		}
+	}
+	return time.Now().UTC()
+}
+
+func hasCriticalViolation(violations []domain.Violation) bool {
+	for _, v := range violations {
+		if v.Severity == "critical" {
+			return true
+		}
+	}
+	return false
+}
+
+func terminalThreadStepResult(threadStatus, stepName string) *domain.StepStateResult {
+	return &domain.StepStateResult{
+		Status:               "violated",
+		HasCriticalViolation: true,
+		Violations: []domain.Violation{{
+			Type:     "thread_already_terminal",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Thread is already %s; cannot accept new step %q", threadStatus, stepName),
+		}},
+	}
+}
+
 // CommitCodeRulebookStep atomically commits a code-rulebook step in ONE single
 // PostgreSQL round-trip: appends to thread_live_steps, upserts thread_live_step_states,
 // bumps threads.state_version/success_order, publishes the waitFor result (clearing
@@ -58,20 +88,8 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 	waitResult domain.WaitResult,
 	clearBarrier bool,
 ) (*domain.StepStateResult, error) {
-	ts := time.Now().UTC()
-	if params.Timestamp != "" {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, params.Timestamp); parseErr == nil {
-			ts = parsed.UTC()
-		}
-	}
-
-	hasCritical := false
-	for _, v := range params.ExistingViolations {
-		if v.Severity == "critical" {
-			hasCritical = true
-			break
-		}
-	}
+	ts := parseStepTimestamp(params.Timestamp)
+	hasCritical := hasCriticalViolation(params.ExistingViolations)
 	finalStatus := params.Status
 	if hasCritical {
 		finalStatus = "violated"
@@ -197,24 +215,10 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		return nil, err
 	}
 	if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
-		return &domain.StepStateResult{
-			Status:               "violated",
-			HasCriticalViolation: true,
-			Violations: []domain.Violation{{
-				Type:     "thread_already_terminal",
-				Severity: "critical",
-				Message:  fmt.Sprintf("Thread is already %s; cannot accept new step %q", threadStatus, params.StepName),
-			}},
-		}, nil
+		return terminalThreadStepResult(threadStatus, params.StepName), nil
 	}
 
-	if r.mirror != nil {
-		r.mirror.AppendStep(params.ThreadID, stepSeq, ruleStep, newStateVer)
-		r.mirror.RecordSeenKey(params.ThreadID, params.StepName, params.IdempotencyKey)
-	}
-	if r.notifier != nil {
-		r.notifier.NotifyLocal(params.ThreadID)
-	}
+	r.notifyStepCommitted(params, stepSeq, ruleStep, newStateVer)
 
 	return &domain.StepStateResult{
 		SuccessOrder:         newSuccessOrder,
@@ -226,129 +230,160 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 	}, nil
 }
 
+func (r *LiveStepStateRepository) notifyStepCommitted(params domain.ValidateStepParams, stepSeq int64, ruleStep rulebook.Step, newStateVer int64) {
+	if r.mirror != nil {
+		r.mirror.AppendStep(params.ThreadID, stepSeq, ruleStep, newStateVer)
+		r.mirror.RecordSeenKey(params.ThreadID, params.StepName, params.IdempotencyKey)
+	}
+	if r.notifier != nil {
+		r.notifier.NotifyLocal(params.ThreadID)
+	}
+}
+
 func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 	ctx context.Context,
 	params domain.ValidateStepParams,
 ) (*domain.StepStateResult, error) {
-	ts := time.Now().UTC()
-	if params.Timestamp != "" {
-		if parsed, parseErr := time.Parse(time.RFC3339Nano, params.Timestamp); parseErr == nil {
-			ts = parsed.UTC()
-		}
-	}
-
-	// Fast single-round-trip CTE path for open graphs (code rulebooks):
-	// atomically locks the thread row, checks terminal status, upserts live step state,
-	// and updates thread success metadata in 1 PostgreSQL round-trip.
+	ts := parseStepTimestamp(params.Timestamp)
 	if len(params.TransitionsMap) == 0 && len(params.RequiredSteps) == 0 && params.MaxRetries == 0 {
-		hasCritical := false
-		for _, v := range params.ExistingViolations {
-			if v.Severity == "critical" {
-				hasCritical = true
-				break
-			}
-		}
-		finalStatus := params.Status
-		if hasCritical {
-			finalStatus = "violated"
-		}
-		nowMicro := time.Now().UnixMicro()
-		stepKey := params.StepName + ":" + params.IdempotencyKey
+		return r.validateOpenGraphStepState(ctx, params, ts)
+	}
+	return r.validateGraphConstrainedStepState(ctx, params, ts)
+}
 
-		var threadStatus, prevStep string
-		var retryCount int
-		var firstSeen time.Time
-		var newSuccessOrder int64
-		err := r.pool.QueryRow(ctx, `
-			WITH t AS (
-				SELECT id, COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status, success_order, last_step_key
-				FROM threads
-				WHERE id = $1
-				FOR NO KEY UPDATE
-			),
-			ins AS (
-				INSERT INTO thread_live_step_states (
-					thread_id, step_name, idempotency_key, latest_step_id, status,
-					retry_count, first_seen_at, last_updated_at, previous_step, actor
-				)
-				SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
-				FROM t
-				WHERE t.status = `+domain.SQLThreadStatusActive+`
-				ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
-					latest_step_id = EXCLUDED.latest_step_id,
-					status = EXCLUDED.status,
-					retry_count = thread_live_step_states.retry_count + 1,
-					last_updated_at = EXCLUDED.last_updated_at,
-					previous_step = EXCLUDED.previous_step,
-					actor = EXCLUDED.actor
-				RETURNING retry_count, first_seen_at, previous_step
-			),
-			upd AS (
-				UPDATE threads
-				SET success_order = GREATEST(threads.success_order + 1, $8::bigint),
-				    last_validated_success = GREATEST(threads.success_order + 1, $8::bigint),
-				    last_step_key = $9::varchar,
-				    updated_at = NOW()
-				FROM t
-				WHERE threads.id = t.id
-				  AND t.status = `+domain.SQLThreadStatusActive+`
-				  AND $5::varchar = 'success'
-				RETURNING threads.success_order
+// Fast single-round-trip CTE path for open graphs (code rulebooks):
+// atomically locks the thread row, checks terminal status, upserts live step state,
+// and updates thread success metadata in 1 PostgreSQL round-trip.
+func (r *LiveStepStateRepository) validateOpenGraphStepState(
+	ctx context.Context,
+	params domain.ValidateStepParams,
+	ts time.Time,
+) (*domain.StepStateResult, error) {
+	hasCritical := hasCriticalViolation(params.ExistingViolations)
+	finalStatus := params.Status
+	if hasCritical {
+		finalStatus = "violated"
+	}
+	nowMicro := time.Now().UnixMicro()
+	stepKey := params.StepName + ":" + params.IdempotencyKey
+
+	var threadStatus, prevStep string
+	var retryCount int
+	var firstSeen time.Time
+	var newSuccessOrder int64
+	err := r.pool.QueryRow(ctx, `
+		WITH t AS (
+			SELECT id, COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status, success_order, last_step_key
+			FROM threads
+			WHERE id = $1
+			FOR NO KEY UPDATE
+		),
+		ins AS (
+			INSERT INTO thread_live_step_states (
+				thread_id, step_name, idempotency_key, latest_step_id, status,
+				retry_count, first_seen_at, last_updated_at, previous_step, actor
 			)
-			SELECT t.status,
-			       COALESCE((SELECT retry_count FROM ins), 0),
-			       COALESCE((SELECT first_seen_at FROM ins), $6),
-			       COALESCE((SELECT previous_step FROM ins), ''),
-			       COALESCE((SELECT success_order FROM upd), 0)
-			FROM t`,
-			params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
-			finalStatus, ts, params.Actor, nowMicro, stepKey,
-		).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
-			return &domain.StepStateResult{
-				Status:               "violated",
-				HasCriticalViolation: true,
-				Violations: []domain.Violation{{
-					Type:     "thread_already_terminal",
-					Severity: "critical",
-					Message:  fmt.Sprintf("Thread is already %s; cannot accept new step %q", threadStatus, params.StepName),
-				}},
-			}, nil
-		}
-		return &domain.StepStateResult{
-			SuccessOrder:         newSuccessOrder,
-			Status:               finalStatus,
-			RetryCount:           retryCount,
-			HasCriticalViolation: hasCritical,
-			FirstSeenAt:          firstSeen.Format(time.RFC3339Nano),
-			PreviousStep:         prevStep,
-		}, nil
+			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, 0, $6, $6, t.last_step_key, $7::varchar
+			FROM t
+			WHERE t.status = `+domain.SQLThreadStatusActive+`
+			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
+				latest_step_id = EXCLUDED.latest_step_id,
+				status = EXCLUDED.status,
+				retry_count = thread_live_step_states.retry_count + 1,
+				last_updated_at = EXCLUDED.last_updated_at,
+				previous_step = EXCLUDED.previous_step,
+				actor = EXCLUDED.actor
+			RETURNING retry_count, first_seen_at, previous_step
+		),
+		upd AS (
+			UPDATE threads
+			SET success_order = GREATEST(threads.success_order + 1, $8::bigint),
+			    last_validated_success = GREATEST(threads.success_order + 1, $8::bigint),
+			    last_step_key = $9::varchar,
+			    updated_at = NOW()
+			FROM t
+			WHERE threads.id = t.id
+			  AND t.status = `+domain.SQLThreadStatusActive+`
+			  AND $5::varchar = 'success'
+			RETURNING threads.success_order
+		)
+		SELECT t.status,
+		       COALESCE((SELECT retry_count FROM ins), 0),
+		       COALESCE((SELECT first_seen_at FROM ins), $6),
+		       COALESCE((SELECT previous_step FROM ins), ''),
+		       COALESCE((SELECT success_order FROM upd), 0)
+		FROM t`,
+		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
+		finalStatus, ts, params.Actor, nowMicro, stepKey,
+	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
 	}
+	if err != nil {
+		return nil, err
+	}
+	if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
+		return terminalThreadStepResult(threadStatus, params.StepName), nil
+	}
+	return &domain.StepStateResult{
+		SuccessOrder:         newSuccessOrder,
+		Status:               finalStatus,
+		RetryCount:           retryCount,
+		HasCriticalViolation: hasCritical,
+		FirstSeenAt:          firstSeen.Format(time.RFC3339Nano),
+		PreviousStep:         prevStep,
+	}, nil
+}
 
-	// Single-round-trip CTE path for graph-constrained step state validation & persistence.
-	baseHasCritical := false
-	for _, v := range params.ExistingViolations {
-		if v.Severity == "critical" {
-			baseHasCritical = true
-			break
+func disallowedTransitionSources(transitions map[string][]string, stepName string) []string {
+	var disallowed []string
+	for fromStep, allowed := range transitions {
+		if !slices.Contains(allowed, stepName) {
+			disallowed = append(disallowed, fromStep)
 		}
 	}
+	return disallowed
+}
 
-	var disallowedFromSteps []string
-	if len(params.TransitionsMap) > 0 {
-		for fromStep, allowed := range params.TransitionsMap {
-			if !slices.Contains(allowed, params.StepName) {
-				disallowedFromSteps = append(disallowedFromSteps, fromStep)
-			}
-		}
+func buildGraphStepViolations(
+	params domain.ValidateStepParams,
+	prevStepName string,
+	retryExceeded, invalidTransition bool,
+	missingReqs []string,
+) []domain.Violation {
+	var violations []domain.Violation
+	if retryExceeded {
+		violations = append(violations, domain.Violation{
+			Type:     "retry_limit_exceeded",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Step %q exceeded maximum retries (%d)", params.StepName, params.MaxRetries),
+		})
 	}
+	if invalidTransition {
+		violations = append(violations, domain.Violation{
+			Type:     "invalid_transition",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Invalid transition from %q to %q", prevStepName, params.StepName),
+		})
+	}
+	for _, req := range missingReqs {
+		violations = append(violations, domain.Violation{
+			Type:     "missing_prerequisite",
+			Severity: "critical",
+			Message:  fmt.Sprintf("Step %q requires completed step %q", params.StepName, req),
+		})
+	}
+	return violations
+}
 
+// Single-round-trip CTE path for graph-constrained step state validation & persistence.
+func (r *LiveStepStateRepository) validateGraphConstrainedStepState(
+	ctx context.Context,
+	params domain.ValidateStepParams,
+	ts time.Time,
+) (*domain.StepStateResult, error) {
+	baseHasCritical := hasCriticalViolation(params.ExistingViolations)
+	disallowedFromSteps := disallowedTransitionSources(params.TransitionsMap, params.StepName)
 	nowMicro := time.Now().UnixMicro()
 	stepKey := params.StepName + ":" + params.IdempotencyKey
 
@@ -491,46 +526,14 @@ func (r *LiveStepStateRepository) ValidateAndUpdateStepState(
 	if err != nil {
 		return nil, fmt.Errorf("validate and update step state: %w", err)
 	}
-
 	if !domain.NormalizeThreadStatus(threadStatus).AcceptsSteps() {
-		return &domain.StepStateResult{
-			Status:               "violated",
-			HasCriticalViolation: true,
-			Violations: []domain.Violation{{
-				Type:     "thread_already_terminal",
-				Severity: "critical",
-				Message:  fmt.Sprintf("Thread is already %s; cannot accept new step %q", threadStatus, params.StepName),
-			}},
-		}, nil
-	}
-
-	var violations []domain.Violation
-	if retryExceeded {
-		violations = append(violations, domain.Violation{
-			Type:     "retry_limit_exceeded",
-			Severity: "critical",
-			Message:  fmt.Sprintf("Step %q exceeded maximum retries (%d)", params.StepName, params.MaxRetries),
-		})
-	}
-	if invalidTransition {
-		violations = append(violations, domain.Violation{
-			Type:     "invalid_transition",
-			Severity: "critical",
-			Message:  fmt.Sprintf("Invalid transition from %q to %q", prevStepName, params.StepName),
-		})
-	}
-	for _, req := range missingReqs {
-		violations = append(violations, domain.Violation{
-			Type:     "missing_prerequisite",
-			Severity: "critical",
-			Message:  fmt.Sprintf("Step %q requires completed step %q", params.StepName, req),
-		})
+		return terminalThreadStepResult(threadStatus, params.StepName), nil
 	}
 
 	return &domain.StepStateResult{
 		SuccessOrder:         newSuccessOrder,
 		Status:               finalStatus,
-		Violations:           violations,
+		Violations:           buildGraphStepViolations(params, prevStepName, retryExceeded, invalidTransition, missingReqs),
 		RetryCount:           retryCount,
 		HasCriticalViolation: hasCritical,
 		FirstSeenAt:          existingFirstSeen.Format(time.RFC3339Nano),

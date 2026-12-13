@@ -228,75 +228,78 @@ func (p *Process) editable() error {
 // Answer the exact saved question under the same revision check as other edits.
 // A late chat reply must never invalidate an analysis or an approval.
 func (p *Process) editIntake(e Edit) error {
-	if e.Title != nil || e.Description != nil || e.Understanding != nil || e.Artifacts != nil || (e.IntakeQuestion != nil && e.IntakeAnswer != nil) {
+	if isInvalidIntakeEdit(e) {
 		return invalid("Save one intake question or answer at a time")
 	}
-	if p.Understanding != nil || p.Approval != nil || len(p.Artifacts) > 0 || (p.Run != nil && p.Run.Status != "cancelled") {
+	if p.hasMovedPastIntake() {
 		return conflict("This process has moved on. Open its review to continue.")
 	}
-	if q := e.IntakeQuestion; q != nil {
-		if p.IntakeQuestion != nil {
-			return conflict("Answer the saved question before asking another")
-		}
-		if strings.TrimSpace(q.Question) == "" || utf8.RuneCountInString(q.Question) > 600 || len(q.Options) > 8 {
-			return invalid("Provide a short question with up to eight options")
-		}
-		seen := map[string]bool{}
-		for _, option := range q.Options {
-			key := strings.TrimSpace(option)
-			if key == "" || utf8.RuneCountInString(option) > 200 || seen[key] {
-				return invalid("Provide distinct, short options")
-			}
-			seen[key] = true
-		}
-		p.IntakeQuestion = q
+	var err error
+	if e.IntakeQuestion != nil {
+		err = p.setIntakeQuestion(e.IntakeQuestion)
 	} else {
-		if p.IntakeQuestion == nil {
-			return conflict("This question is no longer pending. Reopen the draft.")
-		}
-		answer := strings.TrimSpace(*e.IntakeAnswer)
-		if answer == "" || utf8.RuneCountInString(answer) > 5000 {
-			return invalid("Provide an answer up to 5,000 characters")
-		}
-		description := p.Description + "\n\n**Agent question**\n\n" + p.IntakeQuestion.Question + "\n\n**Your answer**\n\n" + answer
-		if len(description) > 2<<20 {
-			return invalid("Description exceeds 2 MB")
-		}
-		p.Description = description
-		p.IntakeQuestion = nil
+		err = p.answerIntakeQuestion(*e.IntakeAnswer)
+	}
+	if err != nil {
+		return err
 	}
 	p.changed()
 	return nil
 }
 
+func isInvalidIntakeEdit(e Edit) bool {
+	return e.Title != nil || e.Description != nil || e.Understanding != nil || e.Artifacts != nil || (e.IntakeQuestion != nil && e.IntakeAnswer != nil)
+}
+
+func (p *Process) hasMovedPastIntake() bool {
+	return p.Understanding != nil || p.Approval != nil || len(p.Artifacts) > 0 || (p.Run != nil && p.Run.Status != "cancelled")
+}
+
+func (p *Process) setIntakeQuestion(q *IntakeQuestion) error {
+	if p.IntakeQuestion != nil {
+		return conflict("Answer the saved question before asking another")
+	}
+	if strings.TrimSpace(q.Question) == "" || utf8.RuneCountInString(q.Question) > 600 || len(q.Options) > 8 {
+		return invalid("Provide a short question with up to eight options")
+	}
+	seen := map[string]bool{}
+	for _, option := range q.Options {
+		key := strings.TrimSpace(option)
+		if key == "" || utf8.RuneCountInString(option) > 200 || seen[key] {
+			return invalid("Provide distinct, short options")
+		}
+		seen[key] = true
+	}
+	p.IntakeQuestion = q
+	return nil
+}
+
+func (p *Process) answerIntakeQuestion(rawAnswer string) error {
+	if p.IntakeQuestion == nil {
+		return conflict("This question is no longer pending. Reopen the draft.")
+	}
+	answer := strings.TrimSpace(rawAnswer)
+	if answer == "" || utf8.RuneCountInString(answer) > 5000 {
+		return invalid("Provide an answer up to 5,000 characters")
+	}
+	description := p.Description + "\n\n**Agent question**\n\n" + p.IntakeQuestion.Question + "\n\n**Your answer**\n\n" + answer
+	if len(description) > 2<<20 {
+		return invalid("Description exceeds 2 MB")
+	}
+	p.Description = description
+	p.IntakeQuestion = nil
+	return nil
+}
+
 func (p *Process) Edit(e Edit) error {
-	if e.Artifacts != nil && (e.Understanding != nil || e.Description != nil) {
-		return invalid("Edit understanding or resource source separately")
-	}
-	if err := p.CheckRevision(e.Revision); err != nil {
-		return err
-	}
-	if err := p.editable(); err != nil {
+	if err := p.checkEditPreconditions(e); err != nil {
 		return err
 	}
 	if e.IntakeQuestion != nil || e.IntakeAnswer != nil {
 		return p.editIntake(e)
 	}
-	if e.Title != nil && (strings.TrimSpace(*e.Title) == "" || len(*e.Title) > 200) {
-		return invalid("Title must contain 1–200 characters")
-	}
-	if e.Description != nil && len(*e.Description) > 2<<20 {
-		return invalid("Description exceeds 2 MB")
-	}
-	if e.Understanding != nil {
-		if err := validateUnderstanding(e.Understanding); err != nil {
-			return err
-		}
-	}
-	if e.Artifacts != nil {
-		if err := p.validateArtifacts(*e.Artifacts); err != nil {
-			return err
-		}
+	if err := p.validateEditFields(e); err != nil {
+		return err
 	}
 	description := p.Description
 	if e.Description != nil {
@@ -309,6 +312,40 @@ func (p *Process) Edit(e Edit) error {
 			return err
 		}
 	}
+	p.applyEditFields(e, description)
+	p.changed()
+	return nil
+}
+
+func (p *Process) checkEditPreconditions(e Edit) error {
+	if e.Artifacts != nil && (e.Understanding != nil || e.Description != nil) {
+		return invalid("Edit understanding or resource source separately")
+	}
+	if err := p.CheckRevision(e.Revision); err != nil {
+		return err
+	}
+	return p.editable()
+}
+
+func (p *Process) validateEditFields(e Edit) error {
+	if e.Title != nil && (strings.TrimSpace(*e.Title) == "" || len(*e.Title) > 200) {
+		return invalid("Title must contain 1–200 characters")
+	}
+	if e.Description != nil && len(*e.Description) > 2<<20 {
+		return invalid("Description exceeds 2 MB")
+	}
+	if e.Understanding != nil {
+		if err := validateUnderstanding(e.Understanding); err != nil {
+			return err
+		}
+	}
+	if e.Artifacts != nil {
+		return p.validateArtifacts(*e.Artifacts)
+	}
+	return nil
+}
+
+func (p *Process) applyEditFields(e Edit, description string) {
 	if e.Title != nil {
 		p.Title = strings.TrimSpace(*e.Title)
 	}
@@ -326,8 +363,6 @@ func (p *Process) Edit(e Edit) error {
 		p.cancelRun()
 		p.Review = ""
 	}
-	p.changed()
-	return nil
 }
 
 // A reviewed correction becomes source evidence immediately. Document uploads
@@ -429,6 +464,24 @@ func (p *Process) Approve(revision int) error {
 	return nil
 }
 func (p *Process) Start(s Start) error {
+	if err := p.validateStartPreconditions(s); err != nil {
+		return err
+	}
+	if err := initializeRunTasks(s.Tasks); err != nil {
+		return err
+	}
+	p.IntakeQuestion = nil
+	p.Run = &Run{ID: uuid.NewString(), Phase: s.Phase, Status: "running", Tasks: s.Tasks}
+	if s.Phase == "generation" {
+		p.Run.ApprovalHash = p.Approval.Hash
+	} else {
+		p.Approval = nil
+	}
+	p.UpdatedAt = now()
+	return nil
+}
+
+func (p *Process) validateStartPreconditions(s Start) error {
 	if err := p.CheckRevision(s.Revision); err != nil {
 		return err
 	}
@@ -444,12 +497,16 @@ func (p *Process) Start(s Start) error {
 	if s.Phase == "generation" && !p.approved() {
 		return conflict("Confirm the current understanding before generating resources")
 	}
-	if len(s.Tasks) == 0 || len(s.Tasks) > MaxTasks {
+	return nil
+}
+
+func initializeRunTasks(tasks []Task) error {
+	if len(tasks) == 0 || len(tasks) > MaxTasks {
 		return invalid("A run must contain 1–512 tasks")
 	}
 	seen := map[string]bool{}
-	for i := range s.Tasks {
-		t := &s.Tasks[i]
+	for i := range tasks {
+		t := &tasks[i]
 		if !identifier.MatchString(t.ID) || seen[t.ID] || len(t.Role) > 100 || len(t.Label) > 300 || strings.TrimSpace(t.Role) == "" {
 			return invalid("Task identifiers must be unique and bounded")
 		}
@@ -461,14 +518,6 @@ func (p *Process) Start(s Start) error {
 		t.Claim = ""
 		t.LeaseExpiresAt = ""
 	}
-	p.IntakeQuestion = nil
-	p.Run = &Run{ID: uuid.NewString(), Phase: s.Phase, Status: "running", Tasks: s.Tasks}
-	if s.Phase == "generation" {
-		p.Run.ApprovalHash = p.Approval.Hash
-	} else {
-		p.Approval = nil
-	}
-	p.UpdatedAt = now()
 	return nil
 }
 func (p *Process) approved() bool {
@@ -487,56 +536,101 @@ func (p *Process) UpdateTask(runID, taskID string, u TaskUpdate) error {
 	if err := p.active(runID); err != nil {
 		return err
 	}
+	if err := validateTaskUpdate(p.Run.Phase, u); err != nil {
+		return err
+	}
+	t := p.findTask(taskID)
+	if t == nil {
+		return ErrNotFound
+	}
+	updated, err := applyTaskTransition(t, u)
+	if err != nil {
+		return err
+	}
+	if updated {
+		p.UpdatedAt = now()
+	}
+	return nil
+}
+
+func validateTaskUpdate(phase string, u TaskUpdate) error {
 	if len(u.Result) > 1<<20 || len(u.Error) > 2000 {
 		return invalid("Task result exceeds its size limit")
 	}
-	if u.RepairAttempt < 0 || u.RepairAttempt > 2 || (u.RepairAttempt != 0 && (u.Status != "running" || p.Run.Phase != "generation")) {
+	if !validRepairAttempt(phase, u) {
 		return invalid("Invalid draft repair attempt")
 	}
-	if u.Status != "running" && u.Status != "completed" && u.Status != "failed" {
+	if !validTaskStatus(u.Status) {
 		return invalid("Unsupported task status")
 	}
 	if _, err := uuid.Parse(u.Claim); err != nil {
 		return invalid("Task writes require a claim UUID")
 	}
+	return nil
+}
+
+func validRepairAttempt(phase string, u TaskUpdate) bool {
+	if u.RepairAttempt < 0 || u.RepairAttempt > 2 {
+		return false
+	}
+	return u.RepairAttempt == 0 || (u.Status == "running" && phase == "generation")
+}
+
+func validTaskStatus(status string) bool {
+	return status == "running" || status == "completed" || status == "failed"
+}
+
+func (p *Process) findTask(taskID string) *Task {
 	for i := range p.Run.Tasks {
-		t := &p.Run.Tasks[i]
-		if t.ID != taskID {
-			continue
+		if p.Run.Tasks[i].ID == taskID {
+			return &p.Run.Tasks[i]
 		}
-		if t.Status == "completed" {
-			if u.Claim == t.Claim && u.Status == t.Status && sameJSON(u.Result, t.Result) {
-				return nil
-			}
-			return conflict("Completed task results cannot be replaced")
+	}
+	return nil
+}
+
+func applyTaskTransition(t *Task, u TaskUpdate) (bool, error) {
+	if t.Status == "completed" {
+		if u.Claim == t.Claim && u.Status == t.Status && sameJSON(u.Result, t.Result) {
+			return false, nil
 		}
-		if u.Status == "completed" && (len(u.Result) == 0 || !json.Valid(u.Result)) {
-			return invalid("Completed tasks require a JSON result")
-		}
-		lease, _ := time.Parse(time.RFC3339Nano, t.LeaseExpiresAt)
-		if u.Status == "running" {
-			if t.Status == "running" && t.Claim != u.Claim && time.Now().Before(lease) {
-				return conflict("This task is running in another invocation")
-			}
-			// A heartbeat preserves the current repair stage. A new worker starts fresh.
-			if t.Status != "running" || t.Claim != u.Claim || u.RepairAttempt != 0 {
-				t.RepairAttempt = u.RepairAttempt
-			}
-			t.Claim = u.Claim
-			t.LeaseExpiresAt = time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339Nano)
-		} else if t.Status != "running" || t.Claim != u.Claim || !time.Now().Before(lease) {
+		return false, conflict("Completed task results cannot be replaced")
+	}
+	if u.Status == "completed" && (len(u.Result) == 0 || !json.Valid(u.Result)) {
+		return false, invalid("Completed tasks require a JSON result")
+	}
+	lease, _ := time.Parse(time.RFC3339Nano, t.LeaseExpiresAt)
+	if err := updateTaskLease(t, u, lease); err != nil {
+		return false, err
+	}
+	t.Status = u.Status
+	t.Result = u.Result
+	t.Error = u.Error
+	return true, nil
+}
+
+func updateTaskLease(t *Task, u TaskUpdate, lease time.Time) error {
+	if u.Status != "running" {
+		if !ownsActiveLease(t, u.Claim, lease) {
 			return conflict("Task claim expired or belongs to another invocation")
 		}
-		if u.Status != "running" {
-			t.RepairAttempt = 0
-		}
-		t.Status = u.Status
-		t.Result = u.Result
-		t.Error = u.Error
-		p.UpdatedAt = now()
+		t.RepairAttempt = 0
 		return nil
 	}
-	return ErrNotFound
+	if t.Status == "running" && t.Claim != u.Claim && time.Now().Before(lease) {
+		return conflict("This task is running in another invocation")
+	}
+	// A heartbeat preserves the current repair stage. A new worker starts fresh.
+	if t.Status != "running" || t.Claim != u.Claim || u.RepairAttempt != 0 {
+		t.RepairAttempt = u.RepairAttempt
+	}
+	t.Claim = u.Claim
+	t.LeaseExpiresAt = time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339Nano)
+	return nil
+}
+
+func ownsActiveLease(t *Task, claim string, lease time.Time) bool {
+	return t.Status == "running" && t.Claim == claim && time.Now().Before(lease)
 }
 
 func sameJSON(a, b json.RawMessage) bool {
@@ -590,45 +684,90 @@ func validKind(kind string) bool {
 	return kind == "rulebook" || kind == "job" || kind == "profile" || kind == "webhook"
 }
 func validateUnderstanding(u *Understanding) error {
-	if u == nil || !boundedText(u.Summary, 12000) || !boundedText(u.Process, 50000) || !boundedText(u.Contracts, 50000) {
+	if err := validateUnderstandingHeader(u); err != nil {
+		return err
+	}
+	reqs, err := validateRequirements(u.Requirements)
+	if err != nil {
+		return err
+	}
+	if err := validateArtifactPlans(u.Artifacts, reqs); err != nil {
+		return err
+	}
+	_, err = orderPlans(u.Artifacts)
+	return err
+}
+
+func validateUnderstandingHeader(u *Understanding) error {
+	if !hasValidUnderstandingText(u) {
 		return invalid("Understanding requires bounded summary, process description, and shared contracts")
 	}
 	if !boundedStrings(u.Questions, 200) || !boundedStrings(u.Gaps, 200) {
 		return invalid("Understanding questions and gaps must be bounded arrays")
 	}
-	if len(u.Requirements) == 0 || len(u.Requirements) > 1000 || len(u.Artifacts) == 0 || len(u.Artifacts) > MaxArtifacts {
+	if !hasValidUnderstandingCounts(u) {
 		return invalid("Understanding requires 1–1000 requirements and 1–64 resource plans")
 	}
 	b, _ := json.Marshal(u)
 	if len(b) > 1<<20 {
 		return invalid("Understanding exceeds 1 MB")
 	}
+	return nil
+}
+
+func hasValidUnderstandingText(u *Understanding) bool {
+	return u != nil && boundedText(u.Summary, 12000) && boundedText(u.Process, 50000) && boundedText(u.Contracts, 50000)
+}
+
+func hasValidUnderstandingCounts(u *Understanding) bool {
+	return len(u.Requirements) > 0 && len(u.Requirements) <= 1000 && len(u.Artifacts) > 0 && len(u.Artifacts) <= MaxArtifacts
+}
+
+func validateRequirements(requirements []Requirement) (map[string]bool, error) {
 	reqs := map[string]bool{}
-	for _, r := range u.Requirements {
+	for _, r := range requirements {
 		if !identifier.MatchString(r.ID) || reqs[r.ID] || !boundedText(r.Text, 8000) || !boundedStrings(r.Sources, 1000) || len(r.Sources) == 0 {
-			return invalid("Requirements need unique IDs and text")
+			return nil, invalid("Requirements need unique IDs and text")
 		}
 		reqs[r.ID] = true
 	}
+	return reqs, nil
+}
+
+func validateArtifactPlans(plans []ArtifactPlan, reqs map[string]bool) error {
 	ids := map[string]bool{}
 	names := map[string]bool{}
-	for _, a := range u.Artifacts {
-		if !identifier.MatchString(a.ID) || ids[a.ID] || !validKind(a.Kind) || !namePattern.MatchString(a.Name) || names[a.Kind+":"+a.Name] {
-			return invalid("Resource plans need unique IDs, names, and supported types")
-		}
-		if !boundedText(a.Area, 500) || !boundedText(a.Purpose, 4000) || !boundedStrings(a.RequirementIDs, 1000) || len(a.RequirementIDs) == 0 || !boundedStrings(a.DependsOn, 64) {
-			return invalid("Resource plans require a business area, purpose, requirement IDs, and dependency array")
+	for _, a := range plans {
+		if err := validateArtifactPlan(a, ids, names, reqs); err != nil {
+			return err
 		}
 		ids[a.ID] = true
 		names[a.Kind+":"+a.Name] = true
-		for _, r := range a.RequirementIDs {
-			if !reqs[r] {
-				return invalid("Resource plan references an unknown requirement")
-			}
+	}
+	return nil
+}
+
+func validateArtifactPlan(a ArtifactPlan, ids, names, reqs map[string]bool) error {
+	if !validArtifactPlanIdentity(a, ids, names) {
+		return invalid("Resource plans need unique IDs, names, and supported types")
+	}
+	if !validArtifactPlanContent(a) {
+		return invalid("Resource plans require a business area, purpose, requirement IDs, and dependency array")
+	}
+	for _, r := range a.RequirementIDs {
+		if !reqs[r] {
+			return invalid("Resource plan references an unknown requirement")
 		}
 	}
-	_, err := orderPlans(u.Artifacts)
-	return err
+	return nil
+}
+
+func validArtifactPlanIdentity(a ArtifactPlan, ids, names map[string]bool) bool {
+	return identifier.MatchString(a.ID) && !ids[a.ID] && validKind(a.Kind) && namePattern.MatchString(a.Name) && !names[a.Kind+":"+a.Name]
+}
+
+func validArtifactPlanContent(a ArtifactPlan) bool {
+	return boundedText(a.Area, 500) && boundedText(a.Purpose, 4000) && boundedStrings(a.RequirementIDs, 1000) && len(a.RequirementIDs) > 0 && boundedStrings(a.DependsOn, 64)
 }
 
 func boundedText(s string, limit int) bool {
@@ -658,17 +797,24 @@ func (p *Process) validateArtifacts(artifacts []Artifact) error {
 	}
 	seen := map[string]bool{}
 	for _, a := range artifacts {
-		expected, ok := plans[a.ID]
-		if !ok || seen[a.ID] || hash(expected) != hash(a.ArtifactPlan) {
-			return invalid("Resource identity or dependencies differ from the approved understanding")
+		if err := validateArtifactAgainstPlan(a, plans, seen); err != nil {
+			return err
 		}
 		seen[a.ID] = true
-		if utf8.RuneCountInString(a.Summary) > 600 {
-			return invalid("Implementation summaries must be at most 600 characters")
-		}
-		if strings.TrimSpace(a.Source) == "" || len(a.Source) > 200000 {
-			return invalid("Each resource needs source code up to 200 KB")
-		}
+	}
+	return nil
+}
+
+func validateArtifactAgainstPlan(a Artifact, plans map[string]ArtifactPlan, seen map[string]bool) error {
+	expected, ok := plans[a.ID]
+	if !ok || seen[a.ID] || hash(expected) != hash(a.ArtifactPlan) {
+		return invalid("Resource identity or dependencies differ from the approved understanding")
+	}
+	if utf8.RuneCountInString(a.Summary) > 600 {
+		return invalid("Implementation summaries must be at most 600 characters")
+	}
+	if strings.TrimSpace(a.Source) == "" || len(a.Source) > 200000 {
+		return invalid("Each resource needs source code up to 200 KB")
 	}
 	return nil
 }

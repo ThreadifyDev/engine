@@ -100,23 +100,9 @@ func (s *NangoService) Save(ctx context.Context, companyID, actorID string, req 
 	}
 	var saved domain.NangoConnection
 	err = s.store.UpdateConnection(ctx, companyID, team.ID, actorID, func(c *domain.NangoConnection) error {
-		if c.BaseURL != baseURL {
-			c.SecretKeyCiphertext = ""
-			c.WebhookSigningKeyCiphertext = ""
+		if updateErr := nangoSvcApplyConnectionUpdate(c, baseURL, secret, signing, req.WebhooksEnabled); updateErr != nil {
+			return updateErr
 		}
-		if secret != "" {
-			c.SecretKeyCiphertext = secret
-		}
-		if c.SecretKeyCiphertext == "" {
-			return nangoInputError("A Nango environment API key is required for this URL")
-		}
-		if signing != "" {
-			c.WebhookSigningKeyCiphertext = signing
-		}
-		if req.WebhooksEnabled && c.WebhookSigningKeyCiphertext == "" {
-			return nangoInputError("A Nango webhook signing key is required to enable webhooks")
-		}
-		c.BaseURL, c.WebhooksEnabled = baseURL, req.WebhooksEnabled
 		saved = *c
 		return nil
 	})
@@ -128,6 +114,27 @@ func (s *NangoService) Save(ctx context.Context, companyID, actorID string, req 
 		return nangoError(500, "save_failed", "Failed to save Nango connection")
 	}
 	return http.StatusOK, s.status(team, &saved, true, origin)
+}
+
+func nangoSvcApplyConnectionUpdate(c *domain.NangoConnection, baseURL, secret, signing string, webhooksEnabled bool) error {
+	if c.BaseURL != baseURL {
+		c.SecretKeyCiphertext = ""
+		c.WebhookSigningKeyCiphertext = ""
+	}
+	if secret != "" {
+		c.SecretKeyCiphertext = secret
+	}
+	if c.SecretKeyCiphertext == "" {
+		return nangoInputError("A Nango environment API key is required for this URL")
+	}
+	if signing != "" {
+		c.WebhookSigningKeyCiphertext = signing
+	}
+	if webhooksEnabled && c.WebhookSigningKeyCiphertext == "" {
+		return nangoInputError("A Nango webhook signing key is required to enable webhooks")
+	}
+	c.BaseURL, c.WebhooksEnabled = baseURL, webhooksEnabled
+	return nil
 }
 
 func (s *NangoService) Test(ctx context.Context, companyID, teamRef string) (int, any) {

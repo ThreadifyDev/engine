@@ -262,29 +262,51 @@ func (r *pgRelationResolver) queryRelationThreads(
 	return r.scanRelationRows(ctx, rows, useInlineLive)
 }
 
+type encodedRelationActivity struct {
+	Actor      string          `json:"actor"`
+	Service    string          `json:"service"`
+	Payload    json.RawMessage `json:"payload"`
+	RecordedAt *time.Time      `json:"recorded_at"`
+}
+
+type rawRelationRow struct {
+	id           string
+	rulebookName string
+	status       string
+	createdAt    time.Time
+	completedAt  *time.Time
+	tags         []string
+	refsRaw      []byte
+	liveStepsRaw []byte
+	actStepsRaw  []byte
+}
+
 func (r *pgRelationResolver) scanRelationRows(
 	ctx context.Context,
 	rows pgx.Rows,
 	useInlineLive bool,
 ) ([]rulebook.Thread, error) {
-	type encodedRelationActivity struct {
-		Actor      string          `json:"actor"`
-		Service    string          `json:"service"`
-		Payload    json.RawMessage `json:"payload"`
-		RecordedAt *time.Time      `json:"recorded_at"`
+	scanned, err := readRawRelationRows(rows)
+	if err != nil {
+		return nil, err
 	}
-	type rawRelationRow struct {
-		id           string
-		rulebookName string
-		status       string
-		createdAt    time.Time
-		completedAt  *time.Time
-		tags         []string
-		refsRaw      []byte
-		liveStepsRaw []byte
-		actStepsRaw  []byte
+	if len(scanned) == 0 {
+		return []rulebook.Thread{}, nil
 	}
 
+	liveRepo, _ := r.steps.(*LiveRuleStepRepository)
+	out := make([]rulebook.Thread, 0, len(scanned))
+	for _, row := range scanned {
+		thread, err := r.buildRelationThread(ctx, row, liveRepo, useInlineLive)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, thread)
+	}
+	return out, nil
+}
+
+func readRawRelationRows(rows pgx.Rows) ([]rawRelationRow, error) {
 	var scanned []rawRelationRow
 	for rows.Next() {
 		var row rawRelationRow
@@ -299,108 +321,136 @@ func (r *pgRelationResolver) scanRelationRows(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate linked threads: %w", err)
 	}
-	if len(scanned) == 0 {
-		return []rulebook.Thread{}, nil
+	return scanned, nil
+}
+
+func (r *pgRelationResolver) buildRelationThread(
+	ctx context.Context,
+	row rawRelationRow,
+	liveRepo *LiveRuleStepRepository,
+	useInlineLive bool,
+) (rulebook.Thread, error) {
+	status := row.status
+	if !r.asOf.IsZero() && row.completedAt != nil && row.completedAt.UTC().After(r.asOf) {
+		status = string(domain.ThreadStatusActive)
+	}
+	startedAt := ""
+	if !row.createdAt.IsZero() {
+		startedAt = row.createdAt.UTC().Format(time.RFC3339Nano)
+	}
+	refs := make(map[string]string)
+	if len(row.refsRaw) > 0 {
+		_ = json.Unmarshal(row.refsRaw, &refs)
 	}
 
-	liveRepo, _ := r.steps.(*LiveRuleStepRepository)
-	out := make([]rulebook.Thread, 0, len(scanned))
-	for _, row := range scanned {
-		status := row.status
-		if !r.asOf.IsZero() && row.completedAt != nil && row.completedAt.UTC().After(r.asOf) {
-			status = string(domain.ThreadStatusActive)
-		}
-		startedAt := ""
-		if !row.createdAt.IsZero() {
-			startedAt = row.createdAt.UTC().Format(time.RFC3339Nano)
-		}
-		refs := make(map[string]string)
-		if len(row.refsRaw) > 0 {
-			_ = json.Unmarshal(row.refsRaw, &refs)
-		}
+	steps, err := r.resolveRelationSteps(ctx, row, liveRepo, useInlineLive)
+	if err != nil {
+		return rulebook.Thread{}, err
+	}
 
+	return rulebook.Thread{
+		ID:        row.id,
+		Rulebook:  row.rulebookName,
+		Status:    status,
+		StartedAt: startedAt,
+		Refs:      refs,
+		Tags:      row.tags,
+		Steps:     steps,
+	}, nil
+}
+
+func (r *pgRelationResolver) usesCustomStepLister(useInlineLive bool) bool {
+	return r.asOf.IsZero() && r.steps != nil && !useInlineLive
+}
+
+func (r *pgRelationResolver) resolveRelationSteps(
+	ctx context.Context,
+	row rawRelationRow,
+	liveRepo *LiveRuleStepRepository,
+	useInlineLive bool,
+) ([]rulebook.Step, error) {
+	var steps []rulebook.Step
+	switch {
+	case r.usesCustomStepLister(useInlineLive):
+		// Custom RuleStepLister (e.g. unit tests) takes precedence before inline activity fallback.
+		listed, err := r.steps.List(ctx, row.id)
+		if err != nil {
+			return nil, err
+		}
+		if len(listed) > 0 {
+			steps = listed
+		}
+	case useInlineLive:
+		steps = resolveInlineLiveRelationSteps(row, liveRepo)
+	}
+
+	if len(steps) == 0 {
+		steps = decodeRelationActivitySteps(row.actStepsRaw)
+	}
+	if steps == nil {
+		return []rulebook.Step{}, nil
+	}
+	return steps, nil
+}
+
+func resolveInlineLiveRelationSteps(row rawRelationRow, liveRepo *LiveRuleStepRepository) []rulebook.Step {
+	if liveRepo != nil && liveRepo.mirror != nil {
+		if clean, ok := liveRepo.mirror.GetCleanSteps(row.id); ok && len(clean) > 0 {
+			return clean
+		}
+	}
+	if len(row.liveStepsRaw) > 0 && string(row.liveStepsRaw) != "null" {
 		var steps []rulebook.Step
-		if r.asOf.IsZero() && r.steps != nil && !useInlineLive {
-			// Custom RuleStepLister (e.g. unit tests) takes precedence before inline activity fallback.
-			listed, err := r.steps.List(ctx, row.id)
-			if err != nil {
-				return nil, err
-			}
-			if len(listed) > 0 {
-				steps = listed
-			}
-		} else if useInlineLive {
-			if liveRepo != nil && liveRepo.mirror != nil {
-				if clean, ok := liveRepo.mirror.GetCleanSteps(row.id); ok && len(clean) > 0 {
-					steps = clean
-				}
-			}
-			if len(steps) == 0 && len(row.liveStepsRaw) > 0 && string(row.liveStepsRaw) != "null" {
-				_ = json.Unmarshal(row.liveStepsRaw, &steps)
-			}
-		}
-
-		if len(steps) == 0 && len(row.actStepsRaw) > 0 {
-			var rawActs []encodedRelationActivity
-			_ = json.Unmarshal(row.actStepsRaw, &rawActs)
-			retryCounts := make(map[string]int)
-			for _, act := range rawActs {
-				var data map[string]any
-				if len(act.Payload) > 0 {
-					_ = json.Unmarshal(act.Payload, &data)
-				}
-				if data == nil {
-					data = map[string]any{}
-				}
-				stepName := stringField(data, "step_name")
-				if stepName == "" {
-					continue
-				}
-				st := stringField(data, "status")
-				if st == "" {
-					st = "success"
-				}
-				actorVal := act.Actor
-				if actorVal == "" {
-					actorVal = stringField(data, "actor")
-				}
-				serviceVal := act.Service
-				if serviceVal == "" {
-					serviceVal = stringField(data, "actorService")
-				}
-				at := stringField(data, "timestamp")
-				if at == "" && act.RecordedAt != nil {
-					at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
-				}
-				ctxMap := parseActivityContext(data["context"])
-				retries := retryCounts[stepName]
-				if st != "success" {
-					retryCounts[stepName] = retries + 1
-				}
-				steps = append(steps, rulebook.Step{
-					Name:    stepName,
-					Status:  st,
-					Context: ctxMap,
-					Actor:   actorVal,
-					Service: serviceVal,
-					At:      at,
-					Retries: retries,
-				})
-			}
-		}
-		if steps == nil {
-			steps = []rulebook.Step{}
-		}
-
-		out = append(out, rulebook.Thread{
-			ID:        row.id,
-			Rulebook:  row.rulebookName,
-			Status:    status,
-			StartedAt: startedAt,
-			Refs:      refs,
-			Tags:      row.tags,
-			Steps:     steps,
-		})
+		_ = json.Unmarshal(row.liveStepsRaw, &steps)
+		return steps
 	}
-	return out, nil
+	return nil
+}
+
+func decodeRelationActivitySteps(actStepsRaw []byte) []rulebook.Step {
+	if len(actStepsRaw) == 0 {
+		return nil
+	}
+	var rawActs []encodedRelationActivity
+	_ = json.Unmarshal(actStepsRaw, &rawActs)
+	retryCounts := make(map[string]int)
+	var steps []rulebook.Step
+	for _, act := range rawActs {
+		if step, ok := decodeRelationActivityStep(act, retryCounts); ok {
+			steps = append(steps, step)
+		}
+	}
+	return steps
+}
+
+func decodeRelationActivityStep(act encodedRelationActivity, retryCounts map[string]int) (rulebook.Step, bool) {
+	var data map[string]any
+	if len(act.Payload) > 0 {
+		_ = json.Unmarshal(act.Payload, &data)
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	stepName := stringField(data, "step_name")
+	if stepName == "" {
+		return rulebook.Step{}, false
+	}
+	st := firstNonEmpty(stringField(data, "status"), "success")
+	at := stringField(data, "timestamp")
+	if at == "" && act.RecordedAt != nil {
+		at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
+	}
+	retries := retryCounts[stepName]
+	if st != "success" {
+		retryCounts[stepName] = retries + 1
+	}
+	return rulebook.Step{
+		Name:    stepName,
+		Status:  st,
+		Context: parseActivityContext(data["context"]),
+		Actor:   firstNonEmpty(act.Actor, stringField(data, "actor")),
+		Service: firstNonEmpty(act.Service, stringField(data, "actorService")),
+		At:      at,
+		Retries: retries,
+	}, true
 }

@@ -74,11 +74,7 @@ func (l *ThreadJobLedger) ThreadTeamIDs(ctx context.Context, threadID string) ([
 	return l.wfRepo.ThreadTeamIDs(ctx, threadID)
 }
 
-func (l *ThreadJobLedger) CreateLinkedChildThread(ctx context.Context, parent *domain.Thread, jobName, teamID string) (string, error) {
-	if l.threadSvc == nil {
-		return "", errors.New("thread service unavailable")
-	}
-	childID := uuid.NewString()
+func jobChildThreadRefs(parent *domain.Thread) map[string]string {
 	childRefs := make(map[string]string, len(parent.Refs)+1)
 	for k, v := range parent.Refs {
 		if k == "threadify.thread_key" || k == "otel_trace_id" || k == "linkedThread:parent" {
@@ -87,7 +83,14 @@ func (l *ThreadJobLedger) CreateLinkedChildThread(ctx context.Context, parent *d
 		childRefs[k] = v
 	}
 	childRefs["linkedThread:parent"] = parent.ID
+	return childRefs
+}
 
+func (l *ThreadJobLedger) CreateLinkedChildThread(ctx context.Context, parent *domain.Thread, jobName, teamID string) (string, error) {
+	if l.threadSvc == nil {
+		return "", errors.New("thread service unavailable")
+	}
+	childID := uuid.NewString()
 	ownerID := parent.OwnerID
 	if ownerID == "" {
 		ownerID = "job:" + jobName
@@ -98,7 +101,7 @@ func (l *ThreadJobLedger) CreateLinkedChildThread(ctx context.Context, parent *d
 		Label:       fmt.Sprintf("job:%s (%s)", jobName, parent.ID),
 		Role:        "owner",
 		ServiceName: "job/" + jobName,
-		Refs:        childRefs,
+		Refs:        jobChildThreadRefs(parent),
 		StartedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 	}, ownerID, parent.CompanyID)
 	if resp == nil || resp.Status != StepStatusSuccess {
@@ -109,9 +112,7 @@ func (l *ThreadJobLedger) CreateLinkedChildThread(ctx context.Context, parent *d
 		return "", errors.New(msg)
 	}
 	if l.wfRepo != nil {
-		if err := l.wfRepo.CopyThreadTeams(ctx, resp.ThreadID, parent.ID, teamID); err != nil {
-			return resp.ThreadID, nil
-		}
+		_ = l.wfRepo.CopyThreadTeams(ctx, resp.ThreadID, parent.ID, teamID)
 	}
 	return resp.ThreadID, nil
 }
@@ -392,116 +393,208 @@ type TestJobResponse struct {
 
 // --- Management APIs ---
 
-func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID string, req SyncJobRequest) (int, any) {
+type preparedSyncJob struct {
+	compiled  *job.Job
+	source    string
+	origin    string
+	stepsJSON []byte
+	hash      string
+	now       time.Time
+	verStatus string
+	pubAt     *time.Time
+	pubBy     *string
+}
+
+func (s *JobService) prepareSyncJobInput(actorID string, req SyncJobRequest) (*preparedSyncJob, int, any) {
 	if strings.TrimSpace(req.Compiled) == "" {
-		return 400, map[string]string{"message": "compiled JavaScript is required"}
+		return nil, 400, map[string]string{"message": "compiled JavaScript is required"}
 	}
 	compiled, err := job.Compile(req.Compiled, s.limits)
 	if err != nil {
-		return 400, map[string]any{"message": err.Error(), "errors": []string{err.Error()}}
+		return nil, 400, map[string]any{"message": err.Error(), "errors": []string{err.Error()}}
 	}
 	source := req.Source
 	if strings.TrimSpace(source) == "" {
 		source = req.Compiled
 	}
-	origin := normalizeOrigin(req.Origin)
+	stepsJSON, _ := json.Marshal(compiled.DeclaredSteps)
+	now := time.Now().UTC()
+	p := &preparedSyncJob{
+		compiled:  compiled,
+		source:    source,
+		origin:    normalizeOrigin(req.Origin),
+		stepsJSON: stepsJSON,
+		hash:      calculateContentHash(source + "\x00" + req.Compiled),
+		now:       now,
+		verStatus: domain.JobVersionStatusDraft,
+	}
+	if req.Publish {
+		p.verStatus = domain.JobVersionStatusLive
+		p.pubAt = &now
+		p.pubBy = &actorID
+	}
+	return p, 0, nil
+}
 
-	existing, latest, err := s.store.GetJobAndVersionByName(ctx, compiled.Name, companyID, -1)
-	if existing != nil && req.CreateOnly {
-		return 409, map[string]string{"message": "A job with this name already exists"}
+func (s *JobService) lookupExistingJobForSync(ctx context.Context, companyID, name string, createOnly bool) (*domain.Job, *domain.JobVersion, int, any) {
+	existing, latest, err := s.store.GetJobAndVersionByName(ctx, name, companyID, -1)
+	if existing != nil && createOnly {
+		return nil, nil, 409, map[string]string{"message": "A job with this name already exists"}
 	}
 	if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
-		return 500, map[string]string{"message": "Failed to look up job"}
+		return nil, nil, 500, map[string]string{"message": "Failed to look up job"}
 	}
 	if existing != nil && !postgres.TeamScopeFromContext(ctx).AllowsTeam(existing.TeamID) {
-		return 403, map[string]string{"message": "Access denied: job belongs to another team"}
+		return nil, nil, 403, map[string]string{"message": "Access denied: job belongs to another team"}
 	}
+	return existing, latest, 0, nil
+}
 
-	stepsJSON, _ := json.Marshal(compiled.DeclaredSteps)
-	hash := calculateContentHash(source + "\x00" + req.Compiled)
-	now := time.Now().UTC()
+func (s *JobService) checkNewJobPrereqs(ctx context.Context, companyID, jobName, reqTeam string) (string, int, any) {
+	if as, ok := s.appStore(); ok {
+		if regs, regErr := as.ListAppJobRegistrationsByName(ctx, companyID, jobName); regErr == nil && len(regs) > 0 {
+			return "", 409, map[string]string{"message": fmt.Sprintf("An app job named %q is already registered in this workspace", jobName)}
+		}
+	}
+	if s.planSvc != nil {
+		if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
+			return "", 500, map[string]string{"message": "Failed to verify Threadify license"}
+		}
+	}
+	return s.resolveNewJobTeamID(ctx, companyID, reqTeam)
+}
 
-	verStatus := domain.JobVersionStatusDraft
-	var pubAt *time.Time
-	var pubBy *string
+func (s *JobService) syncNewJob(ctx context.Context, companyID, actorID string, req SyncJobRequest, p *preparedSyncJob) (int, any) {
+	teamID, teamStatus, teamErr := s.checkNewJobPrereqs(ctx, companyID, p.compiled.Name, req.Team)
+	if teamStatus != 0 {
+		return teamStatus, teamErr
+	}
+	var liveVer *int
 	if req.Publish {
-		verStatus = domain.JobVersionStatusLive
-		pubAt = &now
-		pubBy = &actorID
+		v := 1
+		liveVer = &v
 	}
+	wfModel := &domain.Job{
+		ID:            createResourceID(req.CreationID),
+		CompanyID:     companyID,
+		TeamID:        teamID,
+		Name:          p.compiled.Name,
+		Description:   p.compiled.Description,
+		LatestVersion: 1,
+		LiveVersion:   liveVer,
+		CreatedBy:     actorID,
+		CreatedAt:     p.now,
+		UpdatedAt:     p.now,
+	}
+	verModel := &domain.JobVersion{
+		ID:                uuid.NewString(),
+		JobID:             wfModel.ID,
+		JobName:           wfModel.Name,
+		Version:           1,
+		Status:            p.verStatus,
+		SourceTS:          p.source,
+		CompiledJS:        req.Compiled,
+		ContentHash:       p.hash,
+		Origin:            p.origin,
+		GitCommit:         req.GitCommit,
+		DeclaredStepsJSON: p.stepsJSON,
+		CreatedBy:         actorID,
+		PublishedBy:       p.pubBy,
+		PublishedAt:       p.pubAt,
+		CreatedAt:         p.now,
+	}
+	if err := s.store.CreateWithVersion(ctx, wfModel, verModel); err != nil {
+		if errors.Is(err, domain.ErrJobAlreadyExists) {
+			return 409, map[string]string{"message": "A job with this name already exists; pull and retry"}
+		}
+		if status, ok := teams.HTTPStatus(err); ok {
+			return status, map[string]string{"message": err.Error()}
+		}
+		s.logger.Error("create job failed", zap.Error(err))
+		return 500, map[string]string{"message": "Failed to create job"}
+	}
+	s.compiledCache.Store(compiledCacheKey(companyID, wfModel.ID, wfModel.Name, verModel.Version), p.compiled)
+	s.rememberTeamSlug(wfModel.TeamID, wfModel.TeamSlug)
+	return 200, SyncJobResponse{
+		Job:     toJobDTO(wfModel),
+		Version: toJobVersionDTO(verModel, wfModel.Name),
+		Created: true,
+	}
+}
 
-	if existing == nil {
-		if as, ok := s.appStore(); ok {
-			if regs, regErr := as.ListAppJobRegistrationsByName(ctx, companyID, compiled.Name); regErr == nil && len(regs) > 0 {
-				return 409, map[string]string{"message": fmt.Sprintf("An app job named %q is already registered in this workspace", compiled.Name)}
-			}
+func (s *JobService) syncUnchangedJob(ctx context.Context, actorID string, existing *domain.Job, latest *domain.JobVersion, req SyncJobRequest, now time.Time) (int, any) {
+	if req.Publish && latest.Status != domain.JobVersionStatusLive {
+		updatedWF, updatedVer, err := s.store.SetVersionStatus(ctx, existing.ID, latest.Version, domain.JobVersionStatusLive, &actorID, &now, true, existing.LiveVersion)
+		if err != nil {
+			return 500, map[string]string{"message": "Failed to publish existing draft job version"}
 		}
-		if s.planSvc != nil {
-			if err := s.planSvc.CheckCompany(ctx, companyID); err != nil {
-				return 500, map[string]string{"message": "Failed to verify Threadify license"}
-			}
-		}
-		teamID, teamStatus, teamErr := s.resolveNewJobTeamID(ctx, companyID, req.Team)
-		if teamStatus != 0 {
-			return teamStatus, teamErr
-		}
-		var liveVer *int
-		if req.Publish {
-			v := 1
-			liveVer = &v
-		}
-		wfModel := &domain.Job{
-			ID:            createResourceID(req.CreationID),
-			CompanyID:     companyID,
-			TeamID:        teamID,
-			Name:          compiled.Name,
-			Description:   compiled.Description,
-			LatestVersion: 1,
-			LiveVersion:   liveVer,
-			CreatedBy:     actorID,
-			CreatedAt:     now,
-			UpdatedAt:     now,
-		}
-		verModel := &domain.JobVersion{
-			ID:                uuid.NewString(),
-			JobID:             wfModel.ID,
-			JobName:           wfModel.Name,
-			Version:           1,
-			Status:            verStatus,
-			SourceTS:          source,
-			CompiledJS:        req.Compiled,
-			ContentHash:       hash,
-			Origin:            origin,
-			GitCommit:         req.GitCommit,
-			DeclaredStepsJSON: stepsJSON,
-			CreatedBy:         actorID,
-			PublishedBy:       pubBy,
-			PublishedAt:       pubAt,
-			CreatedAt:         now,
-		}
-		if err := s.store.CreateWithVersion(ctx, wfModel, verModel); err != nil {
-			if errors.Is(err, domain.ErrJobAlreadyExists) {
-				return 409, map[string]string{"message": "A job with this name already exists; pull and retry"}
-			}
-			if status, ok := teams.HTTPStatus(err); ok {
-				return status, map[string]string{"message": err.Error()}
-			}
-			s.logger.Error("create job failed", zap.Error(err))
-			return 500, map[string]string{"message": "Failed to create job"}
-		}
-		s.compiledCache.Store(compiledCacheKey(companyID, wfModel.ID, wfModel.Name, verModel.Version), compiled)
-		s.rememberTeamSlug(wfModel.TeamID, wfModel.TeamSlug)
 		return 200, SyncJobResponse{
-			Job:     toJobDTO(wfModel),
-			Version: toJobVersionDTO(verModel, wfModel.Name),
-			Created: true,
+			Job:       toJobDTO(updatedWF),
+			Version:   toJobVersionDTO(updatedVer, updatedWF.Name),
+			Unchanged: false,
 		}
 	}
+	return 200, SyncJobResponse{
+		Job:       toJobDTO(existing),
+		Version:   toJobVersionDTO(latest, existing.Name),
+		Unchanged: true,
+	}
+}
 
+func (s *JobService) syncUpdatedJob(ctx context.Context, companyID, actorID string, existing *domain.Job, req SyncJobRequest, p *preparedSyncJob) (int, any) {
+	next := existing.LatestVersion + 1
+	var liveVer *int
+	if req.Publish {
+		liveVer = &next
+	}
+	verModel := &domain.JobVersion{
+		ID:                uuid.NewString(),
+		JobID:             existing.ID,
+		JobName:           existing.Name,
+		Version:           next,
+		Status:            p.verStatus,
+		SourceTS:          p.source,
+		CompiledJS:        req.Compiled,
+		ContentHash:       p.hash,
+		Origin:            p.origin,
+		GitCommit:         req.GitCommit,
+		DeclaredStepsJSON: p.stepsJSON,
+		CreatedBy:         actorID,
+		PublishedBy:       p.pubBy,
+		PublishedAt:       p.pubAt,
+		CreatedAt:         p.now,
+	}
+	updatedWF, updatedVer, err := s.store.UpdateAndCreateVersion(ctx, existing.ID, existing.LatestVersion, p.compiled.Description, next, liveVer, verModel, req.Publish)
+	if err != nil {
+		if strings.Contains(err.Error(), "concurrent update") {
+			return 409, map[string]string{"message": "Job was updated by another process. Please pull and try again."}
+		}
+		return 500, map[string]string{"message": "Failed to update job"}
+	}
+	s.compiledCache.Store(compiledCacheKey(companyID, updatedWF.ID, updatedWF.Name, updatedVer.Version), p.compiled)
+	s.rememberTeamSlug(updatedWF.TeamID, updatedWF.TeamSlug)
+	return 200, SyncJobResponse{
+		Job:     toJobDTO(updatedWF),
+		Version: toJobVersionDTO(updatedVer, updatedWF.Name),
+		Created: false,
+	}
+}
+
+func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID string, req SyncJobRequest) (int, any) {
+	p, errStatus, errBody := s.prepareSyncJobInput(actorID, req)
+	if errStatus != 0 {
+		return errStatus, errBody
+	}
+	existing, latest, errStatus, errBody := s.lookupExistingJobForSync(ctx, companyID, p.compiled.Name, req.CreateOnly)
+	if errStatus != 0 {
+		return errStatus, errBody
+	}
+	if existing == nil {
+		return s.syncNewJob(ctx, companyID, actorID, req, p)
+	}
 	if latest == nil {
 		return 500, map[string]string{"message": "Failed to load latest job version"}
 	}
-
 	if !req.Force && req.BaseVersion != nil && *req.BaseVersion != existing.LatestVersion {
 		return 409, JobConflictResponse{
 			Message:             fmt.Sprintf("Job %q was updated to v%d since your last pull (v%d). Run `threadify job pull %s`, merge, and sync again, or pass --force.", existing.Name, existing.LatestVersion, *req.BaseVersion, existing.Name),
@@ -516,62 +609,51 @@ func (s *JobService) SyncJob(ctx context.Context, ownerID, companyID, actorID st
 			RemoteGitCommit:     latest.GitCommit,
 		}
 	}
+	if latest.ContentHash == p.hash {
+		return s.syncUnchangedJob(ctx, actorID, existing, latest, req, p.now)
+	}
+	return s.syncUpdatedJob(ctx, companyID, actorID, existing, req, p)
+}
 
-	if latest.ContentHash == hash {
-		if req.Publish && latest.Status != domain.JobVersionStatusLive {
-			updatedWF, updatedVer, err := s.store.SetVersionStatus(ctx, existing.ID, latest.Version, domain.JobVersionStatusLive, &actorID, &now, true, existing.LiveVersion)
-			if err != nil {
-				return 500, map[string]string{"message": "Failed to publish existing draft job version"}
-			}
-			return 200, SyncJobResponse{
-				Job:       toJobDTO(updatedWF),
-				Version:   toJobVersionDTO(updatedVer, updatedWF.Name),
-				Unchanged: false,
-			}
-		}
-		return 200, SyncJobResponse{
-			Job:       toJobDTO(existing),
-			Version:   toJobVersionDTO(latest, existing.Name),
-			Unchanged: true,
-		}
+func jobLoadVersionError(err error) (int, any) {
+	if errors.Is(err, domain.ErrJobNotFound) {
+		return 404, map[string]string{"message": "Job version not found"}
 	}
+	return 500, map[string]string{"message": "Failed to load job version"}
+}
 
-	next := existing.LatestVersion + 1
-	var liveVer *int
-	if req.Publish {
-		liveVer = &next
-	}
-	verModel := &domain.JobVersion{
-		ID:                uuid.NewString(),
-		JobID:             existing.ID,
-		JobName:           existing.Name,
-		Version:           next,
-		Status:            verStatus,
-		SourceTS:          source,
-		CompiledJS:        req.Compiled,
-		ContentHash:       hash,
-		Origin:            origin,
-		GitCommit:         req.GitCommit,
-		DeclaredStepsJSON: stepsJSON,
-		CreatedBy:         actorID,
-		PublishedBy:       pubBy,
-		PublishedAt:       pubAt,
-		CreatedAt:         now,
-	}
-	updatedWF, updatedVer, err := s.store.UpdateAndCreateVersion(ctx, existing.ID, existing.LatestVersion, compiled.Description, next, liveVer, verModel, req.Publish)
-	if err != nil {
-		if strings.Contains(err.Error(), "concurrent update") {
-			return 409, map[string]string{"message": "Job was updated by another process. Please pull and try again."}
+func (s *JobService) loadJobAndVersionScoped(ctx context.Context, companyID, name string, targetVer int, requireLive bool) (*domain.Job, *domain.JobVersion, int, any) {
+	wf, ver, err := s.store.GetJobAndVersionByName(ctx, name, companyID, targetVer)
+	if err != nil && wf == nil {
+		if errors.Is(err, domain.ErrJobNotFound) {
+			return nil, nil, 404, map[string]string{"message": fmt.Sprintf("Job %q not found", name)}
 		}
-		return 500, map[string]string{"message": "Failed to update job"}
+		return nil, nil, 500, map[string]string{"message": "Failed to load job"}
 	}
-	s.compiledCache.Store(compiledCacheKey(companyID, updatedWF.ID, updatedWF.Name, updatedVer.Version), compiled)
-	s.rememberTeamSlug(updatedWF.TeamID, updatedWF.TeamSlug)
-	return 200, SyncJobResponse{
-		Job:     toJobDTO(updatedWF),
-		Version: toJobVersionDTO(updatedVer, updatedWF.Name),
-		Created: false,
+	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(wf.TeamID) {
+		return nil, nil, 403, map[string]string{"message": "Access denied: job belongs to another team"}
 	}
+	if requireLive && (wf.LiveVersion == nil || *wf.LiveVersion <= 0) {
+		return nil, nil, 404, map[string]string{"message": fmt.Sprintf("Job %q has no live published version", name)}
+	}
+	if err != nil || ver == nil {
+		status, body := jobLoadVersionError(err)
+		return nil, nil, status, body
+	}
+	return wf, ver, 0, nil
+}
+
+func validateJobStatusTransition(wf *domain.Job, ver *domain.JobVersion, version int, target string) (int, any) {
+	if target == domain.JobVersionStatusArchived && wf.LiveVersion != nil && *wf.LiveVersion == version {
+		return 400, map[string]string{"message": fmt.Sprintf("Version %d is live. Publish another version before archiving it.", version)}
+	}
+	if ver.Status == domain.JobVersionStatusArchived && target == domain.JobVersionStatusLive {
+		return 0, nil
+	}
+	if ver.Status != domain.JobVersionStatusDraft && ver.Status != domain.JobVersionStatusReplaced && ver.Status != domain.JobVersionStatusLive {
+		return 400, map[string]string{"message": fmt.Sprintf("Cannot transition job version from %q to %q", ver.Status, target)}
+	}
+	return 0, nil
 }
 
 func (s *JobService) TransitionStatus(ctx context.Context, companyID, actorID, name string, version int, target string) (int, any) {
@@ -582,29 +664,12 @@ func (s *JobService) TransitionStatus(ctx context.Context, companyID, actorID, n
 		return 400, map[string]string{"message": "status must be live or archived"}
 	}
 
-	wf, ver, err := s.store.GetJobAndVersionByName(ctx, name, companyID, version)
-	if err != nil && wf == nil {
-		if errors.Is(err, domain.ErrJobNotFound) {
-			return 404, map[string]string{"message": fmt.Sprintf("Job %q not found", name)}
-		}
-		return 500, map[string]string{"message": "Failed to load job"}
+	wf, ver, errStatus, errBody := s.loadJobAndVersionScoped(ctx, companyID, name, version, false)
+	if errStatus != 0 {
+		return errStatus, errBody
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(wf.TeamID) {
-		return 403, map[string]string{"message": "Access denied: job belongs to another team"}
-	}
-	if err != nil || ver == nil {
-		if errors.Is(err, domain.ErrJobNotFound) {
-			return 404, map[string]string{"message": "Job version not found"}
-		}
-		return 500, map[string]string{"message": "Failed to load job version"}
-	}
-	if target == domain.JobVersionStatusArchived && wf.LiveVersion != nil && *wf.LiveVersion == version {
-		return 400, map[string]string{"message": fmt.Sprintf("Version %d is live. Publish another version before archiving it.", version)}
-	}
-	if ver.Status == domain.JobVersionStatusArchived && target == domain.JobVersionStatusLive {
-		// allow republishing an archived/replaced version only if valid
-	} else if ver.Status != domain.JobVersionStatusDraft && ver.Status != domain.JobVersionStatusReplaced && ver.Status != domain.JobVersionStatusLive {
-		return 400, map[string]string{"message": fmt.Sprintf("Cannot transition job version from %q to %q", ver.Status, target)}
+	if vStatus, vBody := validateJobStatusTransition(wf, ver, version, target); vStatus != 0 {
+		return vStatus, vBody
 	}
 
 	var pubAt *time.Time
@@ -630,17 +695,41 @@ func (s *JobService) TransitionStatus(ctx context.Context, companyID, actorID, n
 	}
 }
 
+func (s *JobService) applyJobListTeamFilter(ctx context.Context, companyID, team string) (context.Context, error) {
+	if team == "" {
+		return ctx, nil
+	}
+	var pool *pgxpool.Pool
+	if p, ok := s.store.(interface{ Pool() *pgxpool.Pool }); ok {
+		pool = p.Pool()
+	}
+	return postgres.ApplyTeamFilter(ctx, pool, companyID, &team)
+}
+
+func sortAndPaginateJobDTOs(dtos []JobDTO, needsSort bool, limit, offset int) []JobDTO {
+	if needsSort {
+		// Sort combined list deterministically by name.
+		for i := 1; i < len(dtos); i++ {
+			for j := i; j > 0 && dtos[j-1].Name > dtos[j].Name; j-- {
+				dtos[j-1], dtos[j] = dtos[j], dtos[j-1]
+			}
+		}
+	}
+	if offset >= len(dtos) {
+		return []JobDTO{}
+	}
+	end := offset + limit
+	if end > len(dtos) {
+		end = len(dtos)
+	}
+	return dtos[offset:end]
+}
+
 func (s *JobService) ListJobs(ctx context.Context, companyID, search, team string, limit, offset int) (int, any) {
-	if team != "" {
-		var pool *pgxpool.Pool
-		if p, ok := s.store.(interface{ Pool() *pgxpool.Pool }); ok {
-			pool = p.Pool()
-		}
-		var err error
-		ctx, err = postgres.ApplyTeamFilter(ctx, pool, companyID, &team)
-		if err != nil {
-			return 500, map[string]string{"message": "Failed to filter by team"}
-		}
+	var err error
+	ctx, err = s.applyJobListTeamFilter(ctx, companyID, team)
+	if err != nil {
+		return 500, map[string]string{"message": "Failed to filter by team"}
 	}
 	if offset < 0 {
 		offset = 0
@@ -663,56 +752,28 @@ func (s *JobService) ListJobs(ctx context.Context, companyID, search, team strin
 	appDTOs := s.listAppJobDTOs(ctx, companyID, search)
 	dtos = append(dtos, appDTOs...)
 	totalCount := total + len(appDTOs)
-
-	if len(appDTOs) > 0 {
-		// Sort combined list deterministically by name.
-		for i := 1; i < len(dtos); i++ {
-			for j := i; j > 0 && dtos[j-1].Name > dtos[j].Name; j-- {
-				dtos[j-1], dtos[j] = dtos[j], dtos[j-1]
-			}
-		}
-	}
-	if offset >= len(dtos) {
-		dtos = []JobDTO{}
-	} else {
-		end := offset + limit
-		if end > len(dtos) {
-			end = len(dtos)
-		}
-		dtos = dtos[offset:end]
-	}
 	return 200, JobListResponse{
-		Items:      dtos,
+		Items:      sortAndPaginateJobDTOs(dtos, len(appDTOs) > 0, limit, offset),
 		TotalCount: totalCount,
 	}
 }
 
-func (s *JobService) GetJob(ctx context.Context, companyID, name string, version *int, status string) (int, any) {
+func resolveGetJobVersionTarget(version *int, status string) (int, bool) {
 	wantLive := (version == nil || *version <= 0) && strings.EqualFold(status, domain.JobVersionStatusLive)
-	targetVer := -1
 	if version != nil && *version > 0 {
-		targetVer = *version
-	} else if wantLive {
-		targetVer = 0
+		return *version, wantLive
 	}
-	wf, ver, err := s.store.GetJobAndVersionByName(ctx, name, companyID, targetVer)
-	if err != nil && wf == nil {
-		if errors.Is(err, domain.ErrJobNotFound) {
-			return 404, map[string]string{"message": fmt.Sprintf("Job %q not found", name)}
-		}
-		return 500, map[string]string{"message": "Failed to load job"}
+	if wantLive {
+		return 0, wantLive
 	}
-	if !postgres.TeamScopeFromContext(ctx).AllowsTeam(wf.TeamID) {
-		return 403, map[string]string{"message": "Access denied: job belongs to another team"}
-	}
-	if wantLive && (wf.LiveVersion == nil || *wf.LiveVersion <= 0) {
-		return 404, map[string]string{"message": fmt.Sprintf("Job %q has no live published version", name)}
-	}
-	if err != nil || ver == nil {
-		if errors.Is(err, domain.ErrJobNotFound) {
-			return 404, map[string]string{"message": "Job version not found"}
-		}
-		return 500, map[string]string{"message": "Failed to load job version"}
+	return -1, wantLive
+}
+
+func (s *JobService) GetJob(ctx context.Context, companyID, name string, version *int, status string) (int, any) {
+	targetVer, wantLive := resolveGetJobVersionTarget(version, status)
+	wf, ver, errStatus, errBody := s.loadJobAndVersionScoped(ctx, companyID, name, targetVer, wantLive)
+	if errStatus != 0 {
+		return errStatus, errBody
 	}
 	return 200, JobDetailResponse{
 		Job:     toJobDTO(wf),
@@ -731,6 +792,69 @@ func (s *JobService) ListRuns(ctx context.Context, companyID string, filter doma
 	return 200, map[string]any{"runs": runs}
 }
 
+func jobThreadTeamsAllowed(ctx context.Context, teamIDs []string) bool {
+	if len(teamIDs) == 0 {
+		return true
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	for _, tid := range teamIDs {
+		if scope.AllowsTeam(tid) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *JobService) loadTestJobThreadSnapshot(ctx context.Context, companyID string, req TestJobRequest) (job.ThreadSnapshot, int, any) {
+	threadID := strings.TrimSpace(req.ThreadID)
+	if threadID == "" {
+		return job.ThreadSnapshot{
+			ID:        "dry-run-thread",
+			Rulebook:  req.Rulebook,
+			Status:    domain.ThreadStatusActive.String(),
+			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			Refs:      map[string]string{},
+			Tags:      []string{},
+			Steps:     []job.Step{},
+		}, 0, nil
+	}
+	if s.ledger == nil {
+		return job.ThreadSnapshot{}, 503, map[string]string{"message": "Thread store unavailable"}
+	}
+	th, err := s.ledger.GetThread(ctx, threadID)
+	if err != nil || th == nil || th.CompanyID != companyID {
+		return job.ThreadSnapshot{}, 404, map[string]string{"message": fmt.Sprintf("Thread %q not found", req.ThreadID)}
+	}
+	if teamIDs, tErr := s.ledger.ThreadTeamIDs(ctx, th.ID); tErr == nil && !jobThreadTeamsAllowed(ctx, teamIDs) {
+		return job.ThreadSnapshot{}, 403, map[string]string{"message": "Access denied: thread belongs to another team"}
+	}
+	steps, _ := s.ledger.ListThreadSteps(ctx, th.ID)
+	return buildThreadSnapshot(th, steps), 0, nil
+}
+
+func (s *JobService) resolveTestJobTeam(ctx context.Context, companyID, jobName string) (jobTeam, int, any) {
+	// A dry run executes as the synced job's team. A new job runs as
+	// the caller's team (every user belongs to exactly one), or the default
+	// team for admins, whose scope covers every team.
+	scope := postgres.TeamScopeFromContext(ctx)
+	team := jobTeam{ID: "-"} // no team: no secrets, global egress rules only
+	if existing, lErr := s.store.GetByNameAndCompany(ctx, jobName, companyID); lErr == nil && existing != nil {
+		if !scope.AllowsTeam(existing.TeamID) {
+			return jobTeam{}, 403, map[string]string{"message": "Access denied: job belongs to another team"}
+		}
+		return s.teamFor(ctx, existing.TeamID, existing.TeamSlug), 0, nil
+	}
+	if !scope.All && len(scope.TeamIDs) > 0 {
+		return s.teamFor(ctx, scope.TeamIDs[0], ""), 0, nil
+	}
+	if scope.All {
+		if def := s.defaultTeam(ctx); def != "" {
+			return s.teamFor(ctx, def, ""), 0, nil
+		}
+	}
+	return team, 0, nil
+}
+
 // TestJob executes an unsynced compiled job in dry-run mode without
 // mutating any live thread, ledger state, or job_runs table.
 func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobRequest) (int, any) {
@@ -741,41 +865,13 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 	if err != nil {
 		return 400, map[string]any{"message": err.Error()}
 	}
-
-	var snap job.ThreadSnapshot
-	if strings.TrimSpace(req.ThreadID) != "" {
-		if s.ledger == nil {
-			return 503, map[string]string{"message": "Thread store unavailable"}
-		}
-		th, err := s.ledger.GetThread(ctx, strings.TrimSpace(req.ThreadID))
-		if err != nil || th == nil || th.CompanyID != companyID {
-			return 404, map[string]string{"message": fmt.Sprintf("Thread %q not found", req.ThreadID)}
-		}
-		if teamIDs, tErr := s.ledger.ThreadTeamIDs(ctx, th.ID); tErr == nil && len(teamIDs) > 0 {
-			scope := postgres.TeamScopeFromContext(ctx)
-			allowed := false
-			for _, tid := range teamIDs {
-				if scope.AllowsTeam(tid) {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				return 403, map[string]string{"message": "Access denied: thread belongs to another team"}
-			}
-		}
-		steps, _ := s.ledger.ListThreadSteps(ctx, th.ID)
-		snap = buildThreadSnapshot(th, steps)
-	} else {
-		snap = job.ThreadSnapshot{
-			ID:        "dry-run-thread",
-			Rulebook:  req.Rulebook,
-			Status:    domain.ThreadStatusActive.String(),
-			StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
-			Refs:      map[string]string{},
-			Tags:      []string{},
-			Steps:     []job.Step{},
-		}
+	snap, errStatus, errBody := s.loadTestJobThreadSnapshot(ctx, companyID, req)
+	if errStatus != 0 {
+		return errStatus, errBody
+	}
+	team, errStatus, errBody := s.resolveTestJobTeam(ctx, companyID, wf.Name)
+	if errStatus != 0 {
+		return errStatus, errBody
 	}
 
 	inputMap := req.Input
@@ -788,24 +884,6 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 		TriggerType: fallbackStr(req.TriggerType, "manual"),
 		EventID:     "dry-run-" + uuid.NewString(),
 		StepName:    req.StepName,
-	}
-
-	// A dry run executes as the synced job's team. A new job runs as
-	// the caller's team (every user belongs to exactly one), or the default
-	// team for admins, whose scope covers every team.
-	scope := postgres.TeamScopeFromContext(ctx)
-	team := jobTeam{ID: "-"} // no team: no secrets, global egress rules only
-	if existing, lErr := s.store.GetByNameAndCompany(ctx, wf.Name, companyID); lErr == nil && existing != nil {
-		if !scope.AllowsTeam(existing.TeamID) {
-			return 403, map[string]string{"message": "Access denied: job belongs to another team"}
-		}
-		team = s.teamFor(ctx, existing.TeamID, existing.TeamSlug)
-	} else if !scope.All && len(scope.TeamIDs) > 0 {
-		team = s.teamFor(ctx, scope.TeamIDs[0], "")
-	} else if scope.All {
-		if def := s.defaultTeam(ctx); def != "" {
-			team = s.teamFor(ctx, def, "")
-		}
 	}
 
 	res, runErr := wf.Run(ctx, job.RunInput{
@@ -922,16 +1000,7 @@ func (s *JobService) PrepareRuns(ctx context.Context, events []domain.JobTrigger
 	return runs
 }
 
-func (s *JobService) prepareRun(
-	ctx context.Context,
-	ev domain.JobTriggerEvent,
-	teamsByThread map[string][]string,
-	teamsLoaded map[string]bool,
-) *domain.JobRun {
-	wfName := strings.TrimSpace(ev.JobName)
-	if ev.CompanyID == "" || ev.ThreadID == "" || wfName == "" || ev.EventID == "" {
-		return nil
-	}
+func newInitialJobRun(ev domain.JobTriggerEvent, wfName string, now time.Time) *domain.JobRun {
 	inputMap := ev.Input
 	if inputMap == nil {
 		inputMap = map[string]any{}
@@ -949,7 +1018,6 @@ func (s *JobService) prepareRun(
 		EventID:         ev.EventID,
 		StepName:        ev.StepName,
 	})
-	now := time.Now().UTC()
 	run := &domain.JobRun{
 		ID:                 uuid.NewString(),
 		CompanyID:          ev.CompanyID,
@@ -970,119 +1038,98 @@ func (s *JobService) prepareRun(
 		tid := ev.ThreadID
 		run.TargetThreadID = &tid
 	}
+	return run
+}
 
-	getThreadTeams := func() []string {
-		if teamsLoaded[ev.ThreadID] {
-			return teamsByThread[ev.ThreadID]
+func (s *JobService) newThreadTeamsGetter(
+	ctx context.Context,
+	threadID string,
+	teamsByThread map[string][]string,
+	teamsLoaded map[string]bool,
+) func() []string {
+	return func() []string {
+		if teamsLoaded[threadID] {
+			return teamsByThread[threadID]
 		}
 		var ids []string
 		if s.ledger != nil {
-			ids, _ = s.ledger.ThreadTeamIDs(ctx, ev.ThreadID)
+			ids, _ = s.ledger.ThreadTeamIDs(ctx, threadID)
 		}
-		teamsByThread[ev.ThreadID] = ids
-		teamsLoaded[ev.ThreadID] = true
+		teamsByThread[threadID] = ids
+		teamsLoaded[threadID] = true
 		return ids
 	}
+}
 
-	skip := func(wf *domain.Job, version int, reason string) *domain.JobRun {
-		run.Status = domain.JobRunStatusSkipped
-		run.TargetThreadID = nil
-		run.Error = reason
-		if wf != nil {
-			run.JobID = wf.ID
-		}
-		run.JobVersion = version
-		// A skipped run belongs to the team that owns the triggering rule/thread,
-		// so the people who wrote the rule can see why nothing happened.
-		run.TeamID = ev.TeamID
-		if run.TeamID == "" {
-			if threadTeams := getThreadTeams(); len(threadTeams) > 0 {
-				run.TeamID = threadTeams[0]
-			}
-		}
-		if run.TeamID == "" {
-			run.TeamID = s.defaultTeam(ctx)
-		}
-		s.logger.Warn("job trigger skipped",
-			zap.String("thread_id", ev.ThreadID),
-			zap.String("job", wfName),
-			zap.String("rule", ev.Rule),
-			zap.String("reason", reason),
-		)
-		if run.TeamID == "" {
-			return nil
-		}
-		return run
+func (s *JobService) skipPreparedRun(
+	ctx context.Context,
+	run *domain.JobRun,
+	ev domain.JobTriggerEvent,
+	wfName string,
+	wf *domain.Job,
+	version int,
+	reason string,
+	getThreadTeams func() []string,
+) *domain.JobRun {
+	run.Status = domain.JobRunStatusSkipped
+	run.TargetThreadID = nil
+	run.Error = reason
+	if wf != nil {
+		run.JobID = wf.ID
 	}
-
-	if ev.CausationDepth >= domain.MaxJobCausationDepth {
-		return skip(nil, 0, fmt.Sprintf("causation depth limit (%d) reached; possible job feedback loop", domain.MaxJobCausationDepth))
+	run.JobVersion = version
+	// A skipped run belongs to the team that owns the triggering rule/thread,
+	// so the people who wrote the rule can see why nothing happened.
+	run.TeamID = ev.TeamID
+	if run.TeamID == "" {
+		if threadTeams := getThreadTeams(); len(threadTeams) > 0 {
+			run.TeamID = threadTeams[0]
+		}
 	}
-
-	var (
-		wfRecord *domain.Job
-		ver      *domain.JobVersion
+	if run.TeamID == "" {
+		run.TeamID = s.defaultTeam(ctx)
+	}
+	s.logger.Warn("job trigger skipped",
+		zap.String("thread_id", ev.ThreadID),
+		zap.String("job", wfName),
+		zap.String("rule", ev.Rule),
+		zap.String("reason", reason),
 	)
-	if bundler, ok := s.store.(jobDispatchBundleGetter); ok {
-		threadQueryID := ""
-		_, isRepoLedger := s.ledger.(*ThreadJobLedger)
-		if (s.ledger == nil || isRepoLedger) && !teamsLoaded[ev.ThreadID] && ev.TeamID == "" {
-			threadQueryID = ev.ThreadID
-		}
-		var bundledTeams []string
-		wfRecord, ver, bundledTeams, err = bundler.GetDispatchBundleByNameAndCompany(ctx, wfName, ev.CompanyID, threadQueryID)
-		if err != nil {
-			if errors.Is(err, domain.ErrJobNotFound) {
-				if appRun, handled := s.prepareAppRun(ctx, run, ev, wfName, now, getThreadTeams, skip); handled {
-					return appRun
-				}
-				return skip(nil, 0, fmt.Sprintf("job %q does not exist", wfName))
-			}
-			s.logger.Error("failed to look up triggered job", zap.String("job", wfName), zap.Error(err))
-			return nil
-		}
-		if threadQueryID != "" {
-			teamsByThread[ev.ThreadID] = bundledTeams
-			teamsLoaded[ev.ThreadID] = true
-		}
-	} else {
-		wfRecord, err = s.store.GetByNameAndCompany(ctx, wfName, ev.CompanyID)
-		if err != nil {
-			if errors.Is(err, domain.ErrJobNotFound) {
-				if appRun, handled := s.prepareAppRun(ctx, run, ev, wfName, now, getThreadTeams, skip); handled {
-					return appRun
-				}
-				return skip(nil, 0, fmt.Sprintf("job %q does not exist", wfName))
-			}
-			s.logger.Error("failed to look up triggered job", zap.String("job", wfName), zap.Error(err))
-			return nil
-		}
+	if run.TeamID == "" {
+		return nil
 	}
+	return run
+}
 
-	s.rememberTeamSlug(wfRecord.TeamID, wfRecord.TeamSlug)
-
-	if wfRecord.LiveVersion == nil || *wfRecord.LiveVersion <= 0 {
-		return skip(wfRecord, 0, fmt.Sprintf("job %q has no live published version", wfName))
+func (s *JobService) lookupJobForDispatch(
+	ctx context.Context,
+	ev domain.JobTriggerEvent,
+	wfName string,
+	teamsByThread map[string][]string,
+	teamsLoaded map[string]bool,
+) (*domain.Job, *domain.JobVersion, error) {
+	bundler, ok := s.store.(jobDispatchBundleGetter)
+	if !ok {
+		wfRecord, err := s.store.GetByNameAndCompany(ctx, wfName, ev.CompanyID)
+		return wfRecord, nil, err
 	}
-	if wfRecord.TeamID != "" && ev.TeamID != wfRecord.TeamID {
-		if !teamMatches(wfRecord.TeamID, ev.TeamID, getThreadTeams()) {
-			return skip(wfRecord, *wfRecord.LiveVersion, fmt.Sprintf("job %q belongs to a team the triggering thread isn't in", wfName))
-		}
+	threadQueryID := ""
+	_, isRepoLedger := s.ledger.(*ThreadJobLedger)
+	if (s.ledger == nil || isRepoLedger) && !teamsLoaded[ev.ThreadID] && ev.TeamID == "" {
+		threadQueryID = ev.ThreadID
 	}
-	if ver == nil {
-		ver, err = s.store.GetVersion(ctx, wfRecord.ID, *wfRecord.LiveVersion)
-		if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
-			s.logger.Error("failed to load live job version", zap.String("job", wfName), zap.Error(err))
-			return nil
-		}
-	}
-	if ver == nil || ver.Status != domain.JobVersionStatusLive {
-		return skip(wfRecord, *wfRecord.LiveVersion, fmt.Sprintf("job %q live version v%d is unavailable", wfName, *wfRecord.LiveVersion))
-	}
-	compiled, err := s.compileCached(wfRecord.CompanyID, wfRecord.ID, wfRecord.Name, ver.Version, ver.CompiledJS)
+	wfRecord, ver, bundledTeams, err := bundler.GetDispatchBundleByNameAndCompany(ctx, wfName, ev.CompanyID, threadQueryID)
 	if err != nil {
-		return skip(wfRecord, ver.Version, fmt.Sprintf("job %q v%d failed to compile: %v", wfName, ver.Version, err))
+		return nil, nil, err
 	}
+	if threadQueryID != "" {
+		teamsByThread[ev.ThreadID] = bundledTeams
+		teamsLoaded[ev.ThreadID] = true
+	}
+	return wfRecord, ver, nil
+}
+
+func (s *JobService) applyHostedJobRunConfig(ctx context.Context, run *domain.JobRun, wfRecord *domain.Job, ver *domain.JobVersion, compiled *job.Job, now time.Time) {
 	run.TeamID = wfRecord.TeamID
 	if run.TeamID == "" {
 		run.TeamID = s.defaultTeam(ctx)
@@ -1102,7 +1149,84 @@ func (s *JobService) prepareRun(
 	if compiled.RetryBackoff > 0 {
 		run.RetryBackoffMs = int(compiled.RetryBackoff.Milliseconds())
 	}
+}
+
+func (s *JobService) loadLiveHostedJobVersion(ctx context.Context, wfRecord *domain.Job, ver *domain.JobVersion, wfName string) (*domain.JobVersion, bool) {
+	if ver != nil {
+		return ver, true
+	}
+	loaded, err := s.store.GetVersion(ctx, wfRecord.ID, *wfRecord.LiveVersion)
+	if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
+		s.logger.Error("failed to load live job version", zap.String("job", wfName), zap.Error(err))
+		return nil, false
+	}
+	return loaded, true
+}
+
+func (s *JobService) finalizeHostedJobRun(
+	ctx context.Context,
+	run *domain.JobRun,
+	ev domain.JobTriggerEvent,
+	wfRecord *domain.Job,
+	ver *domain.JobVersion,
+	wfName string,
+	now time.Time,
+	getThreadTeams func() []string,
+	skip func(*domain.Job, int, string) *domain.JobRun,
+) *domain.JobRun {
+	s.rememberTeamSlug(wfRecord.TeamID, wfRecord.TeamSlug)
+	if wfRecord.LiveVersion == nil || *wfRecord.LiveVersion <= 0 {
+		return skip(wfRecord, 0, fmt.Sprintf("job %q has no live published version", wfName))
+	}
+	if wfRecord.TeamID != "" && ev.TeamID != wfRecord.TeamID && !teamMatches(wfRecord.TeamID, ev.TeamID, getThreadTeams()) {
+		return skip(wfRecord, *wfRecord.LiveVersion, fmt.Sprintf("job %q belongs to a team the triggering thread isn't in", wfName))
+	}
+	ver, ok := s.loadLiveHostedJobVersion(ctx, wfRecord, ver, wfName)
+	if !ok {
+		return nil
+	}
+	if ver == nil || ver.Status != domain.JobVersionStatusLive {
+		return skip(wfRecord, *wfRecord.LiveVersion, fmt.Sprintf("job %q live version v%d is unavailable", wfName, *wfRecord.LiveVersion))
+	}
+	compiled, err := s.compileCached(wfRecord.CompanyID, wfRecord.ID, wfRecord.Name, ver.Version, ver.CompiledJS)
+	if err != nil {
+		return skip(wfRecord, ver.Version, fmt.Sprintf("job %q v%d failed to compile: %v", wfName, ver.Version, err))
+	}
+	s.applyHostedJobRunConfig(ctx, run, wfRecord, ver, compiled, now)
 	return run
+}
+
+func (s *JobService) prepareRun(
+	ctx context.Context,
+	ev domain.JobTriggerEvent,
+	teamsByThread map[string][]string,
+	teamsLoaded map[string]bool,
+) *domain.JobRun {
+	wfName := strings.TrimSpace(ev.JobName)
+	if ev.CompanyID == "" || ev.ThreadID == "" || wfName == "" || ev.EventID == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	run := newInitialJobRun(ev, wfName, now)
+	getThreadTeams := s.newThreadTeamsGetter(ctx, ev.ThreadID, teamsByThread, teamsLoaded)
+	skip := func(wf *domain.Job, version int, reason string) *domain.JobRun {
+		return s.skipPreparedRun(ctx, run, ev, wfName, wf, version, reason, getThreadTeams)
+	}
+	if ev.CausationDepth >= domain.MaxJobCausationDepth {
+		return skip(nil, 0, fmt.Sprintf("causation depth limit (%d) reached; possible job feedback loop", domain.MaxJobCausationDepth))
+	}
+	wfRecord, ver, err := s.lookupJobForDispatch(ctx, ev, wfName, teamsByThread, teamsLoaded)
+	if err != nil {
+		if errors.Is(err, domain.ErrJobNotFound) {
+			if appRun, handled := s.prepareAppRun(ctx, run, ev, wfName, now, getThreadTeams, skip); handled {
+				return appRun
+			}
+			return skip(nil, 0, fmt.Sprintf("job %q does not exist", wfName))
+		}
+		s.logger.Error("failed to look up triggered job", zap.String("job", wfName), zap.Error(err))
+		return nil
+	}
+	return s.finalizeHostedJobRun(ctx, run, ev, wfRecord, ver, wfName, now, getThreadTeams, skip)
 }
 
 // EnqueueRuns stores prepared runs (idempotent per trigger event) and starts the queued ones.
@@ -1166,44 +1290,50 @@ func (s *JobService) submit(runID string) {
 	go task(context.Background())
 }
 
-// executeClaimed runs a leased run with the job version it was triggered with.
-func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
+func (s *JobService) validateClaimedHostedRun(ctx context.Context, run *domain.JobRun) bool {
 	if run.Kind == domain.JobKindApp {
-		return
+		return false
 	}
 	if run.DeadlineAt != nil && !time.Now().UTC().Before(*run.DeadlineAt) {
 		s.finishRunWithOutput(ctx, run, nil, errors.New("job run timed out"), false)
-		return
+		return false
 	}
 	maxAttempts := effectiveMaxAttempts(run)
 	if run.AttemptCount > maxAttempts {
 		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("job %q exhausted %d attempts", run.JobName, maxAttempts), false)
-		return
+		return false
 	}
 	if run.JobID == "" {
 		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("job %q does not exist", run.JobName), false)
-		return
+		return false
 	}
+	return true
+}
+
+func (s *JobService) loadCompiledForRun(ctx context.Context, run *domain.JobRun) (*job.Job, bool) {
 	// Job versions are immutable once created, so a cache hit on
 	// (CompanyID, JobID, JobVersion) is safe across all replicas
 	// without re-querying job_versions on every run.
-	compiled, ok := s.lookupCompiled(run.CompanyID, run.JobID, run.JobName, run.JobVersion)
-	if !ok {
-		ver, err := s.store.GetVersion(ctx, run.JobID, run.JobVersion)
-		if err != nil || ver == nil {
-			if err == nil {
-				err = fmt.Errorf("job %q v%d not found", run.JobName, run.JobVersion)
-			}
-			s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("load job version: %w", err), !errors.Is(err, domain.ErrJobNotFound))
-			return
-		}
-		var compErr error
-		compiled, compErr = s.compileCached(run.CompanyID, run.JobID, run.JobName, ver.Version, ver.CompiledJS)
-		if compErr != nil {
-			s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("compile job: %w", compErr), false)
-			return
-		}
+	if compiled, ok := s.lookupCompiled(run.CompanyID, run.JobID, run.JobName, run.JobVersion); ok {
+		return compiled, true
 	}
+	ver, err := s.store.GetVersion(ctx, run.JobID, run.JobVersion)
+	if err != nil || ver == nil {
+		if err == nil {
+			err = fmt.Errorf("job %q v%d not found", run.JobName, run.JobVersion)
+		}
+		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("load job version: %w", err), !errors.Is(err, domain.ErrJobNotFound))
+		return nil, false
+	}
+	compiled, compErr := s.compileCached(run.CompanyID, run.JobID, run.JobName, ver.Version, ver.CompiledJS)
+	if compErr != nil {
+		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("compile job: %w", compErr), false)
+		return nil, false
+	}
+	return compiled, true
+}
+
+func decodeJobRunTriggerAndInput(run *domain.JobRun) (job.JobTriggerContext, map[string]any) {
 	var trig job.JobTriggerContext
 	if len(run.TriggerContextJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerContextJSON, &trig)
@@ -1214,6 +1344,19 @@ func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
 	if len(run.TriggerPayloadJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerPayloadJSON, &inputMap)
 	}
+	return trig, inputMap
+}
+
+// executeClaimed runs a leased run with the job version it was triggered with.
+func (s *JobService) executeClaimed(ctx context.Context, run *domain.JobRun) {
+	if !s.validateClaimedHostedRun(ctx, run) {
+		return
+	}
+	compiled, ok := s.loadCompiledForRun(ctx, run)
+	if !ok {
+		return
+	}
+	trig, inputMap := decodeJobRunTriggerAndInput(run)
 	runCtx := ctx
 	var cancel context.CancelFunc
 	if run.DeadlineAt != nil {
@@ -1318,29 +1461,70 @@ func jobRetryDelayForRun(run *domain.JobRun) time.Duration {
 	return d
 }
 
+func (s *JobService) markRunTerminalStatus(writeCtx context.Context, run *domain.JobRun, status, errMsg string, output json.RawMessage, logMsg string) bool {
+	if as, hasAppStore := s.appStore(); hasAppStore {
+		updated, err := as.MarkRunCompletedWithOutput(writeCtx, run.ID, run.LeaseToken, status, errMsg, output)
+		if err != nil {
+			s.logger.Error(logMsg, zap.String("run_id", run.ID), zap.Error(err))
+			return false
+		}
+		return updated
+	}
+	if err := s.store.MarkRunCompleted(writeCtx, run.ID, status, errMsg); err != nil {
+		s.logger.Error(logMsg, zap.String("run_id", run.ID), zap.Error(err))
+		return false
+	}
+	return true
+}
+
+func (s *JobService) persistRunRetry(writeCtx context.Context, run *domain.JobRun, msg string, next time.Time) bool {
+	if as, hasAppStore := s.appStore(); hasAppStore {
+		updated, err := as.ScheduleRunRetryFenced(writeCtx, run.ID, run.LeaseToken, msg, next)
+		if err != nil {
+			s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
+			return false
+		}
+		return updated
+	}
+	if err := s.store.ScheduleRunRetry(writeCtx, run.ID, msg, next); err != nil {
+		s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
+		return false
+	}
+	return true
+}
+
+func (s *JobService) tryScheduleRunRetry(ctx, writeCtx context.Context, run *domain.JobRun, msg string, runErr error, retryable bool) (bool, bool) {
+	if !retryable || run.AttemptCount >= effectiveMaxAttempts(run) || ctx.Err() != nil {
+		return false, false
+	}
+	next := time.Now().UTC().Add(jobRetryDelayForRun(run))
+	if run.DeadlineAt != nil && !next.Before(*run.DeadlineAt) {
+		// Next retry would land after the run deadline; fail immediately.
+		return false, false
+	}
+	if !s.persistRunRetry(writeCtx, run, msg, next) {
+		return true, false
+	}
+	s.logger.Warn("job run attempt failed; retrying",
+		zap.String("job", run.JobName),
+		zap.String("run_id", run.ID),
+		zap.Int("attempt", run.AttemptCount),
+		zap.Time("next_attempt_at", next),
+		zap.Error(runErr),
+	)
+	return true, true
+}
+
 // finishRunWithOutput records an attempt's outcome: completed (with optional JSON output),
 // re-queued with backoff, or failed for good after the last attempt or on NonRetryableError.
 func (s *JobService) finishRunWithOutput(ctx context.Context, run *domain.JobRun, output json.RawMessage, runErr error, retryable bool) bool {
 	// Outcome writes must land even when the job context is cancelled at shutdown.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	as, hasAppStore := s.appStore()
 
 	if runErr == nil {
-		if hasAppStore {
-			updated, err := as.MarkRunCompletedWithOutput(writeCtx, run.ID, run.LeaseToken, domain.JobRunStatusCompleted, "", output)
-			if err != nil {
-				s.logger.Error("failed to mark job run completed", zap.String("run_id", run.ID), zap.Error(err))
-				return false
-			}
-			if !updated {
-				return false
-			}
-		} else {
-			if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusCompleted, ""); err != nil {
-				s.logger.Error("failed to mark job run completed", zap.String("run_id", run.ID), zap.Error(err))
-				return false
-			}
+		if !s.markRunTerminalStatus(writeCtx, run, domain.JobRunStatusCompleted, "", output, "failed to mark job run completed") {
+			return false
 		}
 		run.Status = domain.JobRunStatusCompleted
 		run.Error = ""
@@ -1353,59 +1537,20 @@ func (s *JobService) finishRunWithOutput(ctx context.Context, run *domain.JobRun
 		retryable = false
 	}
 	msg := runErr.Error()
-	maxAttempts := effectiveMaxAttempts(run)
-	if retryable && run.AttemptCount < maxAttempts && ctx.Err() == nil {
-		next := time.Now().UTC().Add(jobRetryDelayForRun(run))
-		if run.DeadlineAt != nil && !next.Before(*run.DeadlineAt) {
-			// Next retry would land after the run deadline; fail immediately.
-			retryable = false
-		} else {
-			if hasAppStore {
-				updated, err := as.ScheduleRunRetryFenced(writeCtx, run.ID, run.LeaseToken, msg, next)
-				if err != nil {
-					s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
-					return false
-				}
-				if !updated {
-					return false
-				}
-			} else if err := s.store.ScheduleRunRetry(writeCtx, run.ID, msg, next); err != nil {
-				s.logger.Error("failed to schedule job retry", zap.String("run_id", run.ID), zap.Error(err))
-				return false
-			}
-			s.logger.Warn("job run attempt failed; retrying",
-				zap.String("job", run.JobName),
-				zap.String("run_id", run.ID),
-				zap.Int("attempt", run.AttemptCount),
-				zap.Time("next_attempt_at", next),
-				zap.Error(runErr),
-			)
-			return true
-		}
+	if handled, ok := s.tryScheduleRunRetry(ctx, writeCtx, run, msg, runErr, retryable); handled {
+		return ok
 	}
 	if retryable && ctx.Err() != nil {
 		// Shutting down: give the attempt back instead of burning it.
-		if hasAppStore {
+		if as, hasAppStore := s.appStore(); hasAppStore {
 			_, _ = as.ReleaseRunWithoutAttempt(writeCtx, run.ID, run.LeaseToken, msg)
 		} else {
 			_ = s.store.ScheduleRunRetry(writeCtx, run.ID, msg, time.Now().UTC())
 		}
 		return true
 	}
-	if hasAppStore {
-		updated, err := as.MarkRunCompletedWithOutput(writeCtx, run.ID, run.LeaseToken, domain.JobRunStatusFailed, msg, nil)
-		if err != nil {
-			s.logger.Error("failed to mark job run failed", zap.String("run_id", run.ID), zap.Error(err))
-			return false
-		}
-		if !updated {
-			return false
-		}
-	} else {
-		if err := s.store.MarkRunCompleted(writeCtx, run.ID, domain.JobRunStatusFailed, msg); err != nil {
-			s.logger.Error("failed to mark job run failed", zap.String("run_id", run.ID), zap.Error(err))
-			return false
-		}
+	if !s.markRunTerminalStatus(writeCtx, run, domain.JobRunStatusFailed, msg, nil, "failed to mark job run failed") {
+		return false
 	}
 	s.logger.Warn("job run failed",
 		zap.String("job", run.JobName),
@@ -1774,46 +1919,46 @@ func (s *JobService) resolveTargetThread(ctx context.Context, jobName string, ru
 	return childID, ownerID, nil
 }
 
-func (s *JobService) loadCheckpoint(ctx context.Context, targetThreadID, runID string, seq int, stepName, idempKey string) (bool, json.RawMessage, error) {
-	var (
-		found     bool
-		ledgerCtx json.RawMessage
-		wrapped   bool
-		runStep   *domain.JobRunStep
-		err       error
-	)
+func (s *JobService) fetchCheckpointSources(ctx context.Context, targetThreadID, runID string, seq int, stepName, idempKey string) (bool, json.RawMessage, bool, *domain.JobRunStep, error) {
 	if tl, ok := s.ledger.(*ThreadJobLedger); ok && tl != nil && tl.wfRepo != nil {
-		found, ledgerCtx, wrapped, runStep, err = tl.wfRepo.LoadCheckpointFromLedgerAndSteps(ctx, targetThreadID, runID, seq, stepName, idempKey)
-		if err != nil {
-			return false, nil, err
+		return tl.wfRepo.LoadCheckpointFromLedgerAndSteps(ctx, targetThreadID, runID, seq, stepName, idempKey)
+	}
+	// 1. Check the Thread Ledger FIRST by deterministic (stepName, idempotencyKey).
+	found, ledgerCtx, wrapped, err := s.ledger.LoadJobStepFromLedger(ctx, targetThreadID, stepName, idempKey)
+	if err != nil {
+		return false, nil, false, nil, err
+	}
+	runStep, _ := s.store.GetRunStep(ctx, runID, seq)
+	return found, ledgerCtx, wrapped, runStep, nil
+}
+
+func extractFoundCheckpointOutput(ledgerCtx json.RawMessage, wrapped bool, runStep *domain.JobRunStep) json.RawMessage {
+	if runStep != nil && runStep.Status == domain.JobStepStatusCompleted && len(runStep.OutputJSON) > 0 {
+		// The worker returns result, which can differ from its ledger context.
+		// Archiver timing must not change a replay from result to context.
+		return runStep.OutputJSON
+	}
+	if wrapped {
+		var box struct {
+			Result json.RawMessage `json:"result"`
 		}
-	} else {
-		// 1. Check the Thread Ledger FIRST by deterministic (stepName, idempotencyKey).
-		found, ledgerCtx, wrapped, err = s.ledger.LoadJobStepFromLedger(ctx, targetThreadID, stepName, idempKey)
-		if err != nil {
-			return false, nil, err
+		if json.Unmarshal(ledgerCtx, &box) == nil && len(box.Result) > 0 {
+			return box.Result
 		}
-		runStep, _ = s.store.GetRunStep(ctx, runID, seq)
+		// void/undefined returned { ok: true }
+		return json.RawMessage("null")
+	}
+	return ledgerCtx
+}
+
+func (s *JobService) loadCheckpoint(ctx context.Context, targetThreadID, runID string, seq int, stepName, idempKey string) (bool, json.RawMessage, error) {
+	found, ledgerCtx, wrapped, runStep, err := s.fetchCheckpointSources(ctx, targetThreadID, runID, seq, stepName, idempKey)
+	if err != nil {
+		return false, nil, err
 	}
 	if found {
-		if runStep != nil && runStep.Status == domain.JobStepStatusCompleted && len(runStep.OutputJSON) > 0 {
-			// The worker returns result, which can differ from its ledger context.
-			// Archiver timing must not change a replay from result to context.
-			return true, runStep.OutputJSON, nil
-		}
-		if wrapped {
-			var box struct {
-				Result json.RawMessage `json:"result"`
-			}
-			if json.Unmarshal(ledgerCtx, &box) == nil && len(box.Result) > 0 {
-				return true, box.Result, nil
-			}
-			// void/undefined returned { ok: true }
-			return true, json.RawMessage("null"), nil
-		}
-		return true, ledgerCtx, nil
+		return true, extractFoundCheckpointOutput(ledgerCtx, wrapped, runStep), nil
 	}
-
 	// 2. Fallback to job_run_steps journal (e.g. before async archiver flushes).
 	if runStep != nil && runStep.Status == domain.JobStepStatusCompleted {
 		if len(runStep.OutputJSON) > 0 {
@@ -1824,23 +1969,19 @@ func (s *JobService) loadCheckpoint(ctx context.Context, targetThreadID, runID s
 	return false, nil, nil
 }
 
-func (s *JobService) saveCheckpointAndRecord(
-	ctx context.Context,
-	jobName string,
-	run *domain.JobRun,
-	ev job.JobTriggerContext,
-	targetThreadID, ownerID string,
-	rec job.StepRecord,
-) error {
-	ctxMap := make(map[string]string, len(rec.Context))
-	for k, v := range rec.Context {
+func encodeJobStepContextMap(rawCtx map[string]any) (map[string]string, error) {
+	ctxMap := make(map[string]string, len(rawCtx))
+	for k, v := range rawCtx {
 		raw, err := json.Marshal(v)
 		if err != nil {
-			return fmt.Errorf("encode step context key %q: %w", k, err)
+			return nil, fmt.Errorf("encode step context key %q: %w", k, err)
 		}
 		ctxMap[k] = string(raw)
 	}
+	return ctxMap, nil
+}
 
+func buildJobStepMetadata(jobName string, run *domain.JobRun, ev job.JobTriggerContext, rec job.StepRecord) map[string]any {
 	wfMeta := map[string]any{
 		"name":           jobName,
 		"version":        run.JobVersion,
@@ -1877,6 +2018,22 @@ func (s *JobService) saveCheckpointAndRecord(
 	if len(rec.PrivateKeys) > 0 {
 		meta["privateKeys"] = rec.PrivateKeys
 	}
+	return meta
+}
+
+func (s *JobService) saveCheckpointAndRecord(
+	ctx context.Context,
+	jobName string,
+	run *domain.JobRun,
+	ev job.JobTriggerContext,
+	targetThreadID, ownerID string,
+	rec job.StepRecord,
+) error {
+	ctxMap, err := encodeJobStepContextMap(rec.Context)
+	if err != nil {
+		return err
+	}
+	meta := buildJobStepMetadata(jobName, run, ev, rec)
 
 	ctxJSON, _ := json.Marshal(rec.Context)
 	var refsJSON json.RawMessage
@@ -1959,44 +2116,51 @@ func sanitizeSecretEnv(name string) string {
 	return b.String()
 }
 
-func (s *JobService) resolveNewJobTeamID(ctx context.Context, companyID, reqTeam string) (string, int, any) {
+func (s *JobService) lookupJobTeamEntity(ctx context.Context, companyID, teamRef string) (*teams.Team, bool, error) {
+	switch store := s.store.(type) {
+	case rulebookPoolProvider:
+		if store.Pool() == nil {
+			return nil, false, nil
+		}
+		team, err := teams.Get(ctx, store.Pool(), companyID, teamRef, true)
+		return team, true, err
+	case rulebookTeamResolver:
+		team, err := store.ResolveTeam(ctx, companyID, teamRef)
+		return team, true, err
+	default:
+		return nil, false, nil
+	}
+}
+
+func (s *JobService) resolveExplicitJobTeamID(ctx context.Context, companyID, teamRef string) (string, int, any) {
 	scope := postgres.TeamScopeFromContext(ctx)
-	if teamRef := strings.TrimSpace(reqTeam); teamRef != "" {
-		var (
-			team *teams.Team
-			err  error
-		)
-		switch store := s.store.(type) {
-		case rulebookPoolProvider:
-			if store.Pool() != nil {
-				team, err = teams.Get(ctx, store.Pool(), companyID, teamRef, true)
-			} else if !scope.AllowsTeam(teamRef) {
-				return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
-			} else {
-				return teamRef, 0, nil
-			}
-		case rulebookTeamResolver:
-			team, err = store.ResolveTeam(ctx, companyID, teamRef)
-		default:
-			if !scope.AllowsTeam(teamRef) {
-				return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
-			}
-			return teamRef, 0, nil
-		}
-		if err != nil {
-			if errors.Is(err, teams.ErrNotFound) || errors.Is(err, teams.ErrTeamDeleted) {
-				if !scope.All {
-					return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
-				}
-				return "", 404, map[string]string{"message": err.Error()}
-			}
-			return "", 500, map[string]string{"message": "Failed to resolve team"}
-		}
-		if !scope.AllowsTeam(team.ID) {
+	team, resolved, err := s.lookupJobTeamEntity(ctx, companyID, teamRef)
+	if !resolved {
+		if !scope.AllowsTeam(teamRef) {
 			return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
 		}
-		return team.ID, 0, nil
+		return teamRef, 0, nil
 	}
+	if err != nil {
+		if errors.Is(err, teams.ErrNotFound) || errors.Is(err, teams.ErrTeamDeleted) {
+			if !scope.All {
+				return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
+			}
+			return "", 404, map[string]string{"message": err.Error()}
+		}
+		return "", 500, map[string]string{"message": "Failed to resolve team"}
+	}
+	if !scope.AllowsTeam(team.ID) {
+		return "", 403, map[string]string{"message": "Access denied: cannot create a job in another team"}
+	}
+	return team.ID, 0, nil
+}
+
+func (s *JobService) resolveNewJobTeamID(ctx context.Context, companyID, reqTeam string) (string, int, any) {
+	if teamRef := strings.TrimSpace(reqTeam); teamRef != "" {
+		return s.resolveExplicitJobTeamID(ctx, companyID, teamRef)
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
 	if !scope.All && len(scope.TeamIDs) == 1 {
 		return scope.TeamIDs[0], 0, nil
 	}

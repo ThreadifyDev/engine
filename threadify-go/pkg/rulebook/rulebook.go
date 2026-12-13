@@ -307,66 +307,86 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 	if b == nil || len(b.Members) == 0 {
 		return nil, errors.New("rulebook: empty bundle")
 	}
-	if in.Trigger == TriggerBefore && in.Step != nil {
-		if scopeCheck := b.CheckStepScope(in.Step.Name); scopeCheck.Action == StepScopeDeny {
-			return scopeDenyResult(scopeCheck), nil
-		}
-		if strictCheck := CheckStrictNextStep(in.Thread.NextSteps, in.Step.Name); strictCheck.Action == StepScopeDeny {
-			res := scopeDenyResult(strictCheck)
-			for _, exp := range in.Thread.NextSteps {
-				if exp.Mode == NextStepModeStrict {
-					res.NextSteps = append(res.NextSteps, cloneNextStepExpectation(exp))
-				}
-			}
-			return res, nil
-		}
+	if denied := precheckBeforeStep(b.CheckStepScope, in); denied != nil {
+		return denied, nil
 	}
 	combined := &Result{Verdicts: make([]Verdict, 0)}
 	for _, m := range b.Members {
-		if m.Rulebook == nil {
-			continue
-		}
-		if in.Trigger == TriggerAfter && in.SourceRulebook != "" && m.Rulebook.Name != in.SourceRulebook {
+		if !shouldEvaluateMember(m, in) {
 			continue
 		}
 		res, err := m.Rulebook.evaluateRules(ctx, in)
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range res.Verdicts {
-			v.SourceRulebook = m.Rulebook.Name
-			v.SourceVersion = m.Version
-			if v.CloseThread != nil {
-				v.CloseThread.Rule = v.Rule
-				v.CloseThread.SourceRulebook = m.Rulebook.Name
-				v.CloseThread.SourceVersion = m.Version
-				if combined.CloseThread == nil {
-					cp := *v.CloseThread
-					combined.CloseThread = &cp
-				}
-			}
-			for j := range v.Triggers {
-				v.Triggers[j].Rule = v.Rule
-				v.Triggers[j].SourceRulebook = m.Rulebook.Name
-				v.Triggers[j].SourceVersion = m.Version
-			}
-			if v.NextStep != nil {
-				v.NextStep.Rule = v.Rule
-				v.NextStep.Rulebook = m.Rulebook.Name
-				combined.NextSteps = append(combined.NextSteps, cloneNextStepExpectation(*v.NextStep))
-			}
-			combined.Verdicts = append(combined.Verdicts, v)
-		}
-		for _, tr := range res.Triggers {
-			tr.SourceRulebook = m.Rulebook.Name
-			tr.SourceVersion = m.Version
-			combined.Triggers = append(combined.Triggers, tr)
-		}
+		mergeMemberResult(combined, m, res)
 	}
 	if in.Trigger == TriggerBefore {
 		combined.Decision = decide(combined.Verdicts)
 	}
 	return combined, nil
+}
+
+func precheckBeforeStep(checkScope func(string) StepScopeCheck, in Input) *Result {
+	if in.Trigger != TriggerBefore || in.Step == nil {
+		return nil
+	}
+	if scopeCheck := checkScope(in.Step.Name); scopeCheck.Action == StepScopeDeny {
+		return scopeDenyResult(scopeCheck)
+	}
+	if strictCheck := CheckStrictNextStep(in.Thread.NextSteps, in.Step.Name); strictCheck.Action == StepScopeDeny {
+		res := scopeDenyResult(strictCheck)
+		for _, exp := range in.Thread.NextSteps {
+			if exp.Mode == NextStepModeStrict {
+				res.NextSteps = append(res.NextSteps, cloneNextStepExpectation(exp))
+			}
+		}
+		return res
+	}
+	return nil
+}
+
+func shouldEvaluateMember(m VersionedRulebook, in Input) bool {
+	if m.Rulebook == nil {
+		return false
+	}
+	return in.Trigger != TriggerAfter || in.SourceRulebook == "" || m.Rulebook.Name == in.SourceRulebook
+}
+
+func mergeMemberResult(combined *Result, m VersionedRulebook, res *Result) {
+	for _, v := range res.Verdicts {
+		combined.Verdicts = append(combined.Verdicts, tagMemberVerdict(combined, m, v))
+	}
+	for _, tr := range res.Triggers {
+		tr.SourceRulebook = m.Rulebook.Name
+		tr.SourceVersion = m.Version
+		combined.Triggers = append(combined.Triggers, tr)
+	}
+}
+
+func tagMemberVerdict(combined *Result, m VersionedRulebook, v Verdict) Verdict {
+	v.SourceRulebook = m.Rulebook.Name
+	v.SourceVersion = m.Version
+	if v.CloseThread != nil {
+		v.CloseThread.Rule = v.Rule
+		v.CloseThread.SourceRulebook = m.Rulebook.Name
+		v.CloseThread.SourceVersion = m.Version
+		if combined.CloseThread == nil {
+			cp := *v.CloseThread
+			combined.CloseThread = &cp
+		}
+	}
+	for j := range v.Triggers {
+		v.Triggers[j].Rule = v.Rule
+		v.Triggers[j].SourceRulebook = m.Rulebook.Name
+		v.Triggers[j].SourceVersion = m.Version
+	}
+	if v.NextStep != nil {
+		v.NextStep.Rule = v.Rule
+		v.NextStep.Rulebook = m.Rulebook.Name
+		combined.NextSteps = append(combined.NextSteps, cloneNextStepExpectation(*v.NextStep))
+	}
+	return v
 }
 
 // ErrInvalidRulebook wraps every problem found while loading rulebook code.
@@ -461,36 +481,15 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 // fresh VM; a rule that throws, runs too long or uses too much memory gets an
 // error verdict and the other rules still run.
 func (rb *Rulebook) Evaluate(ctx context.Context, in Input) (*Result, error) {
-	if in.Trigger == TriggerBefore && in.Step != nil {
-		if scopeCheck := rb.CheckStepScope(in.Step.Name); scopeCheck.Action == StepScopeDeny {
-			return scopeDenyResult(scopeCheck), nil
-		}
-		if strictCheck := CheckStrictNextStep(in.Thread.NextSteps, in.Step.Name); strictCheck.Action == StepScopeDeny {
-			res := scopeDenyResult(strictCheck)
-			for _, exp := range in.Thread.NextSteps {
-				if exp.Mode == NextStepModeStrict {
-					res.NextSteps = append(res.NextSteps, cloneNextStepExpectation(exp))
-				}
-			}
-			return res, nil
-		}
+	if denied := precheckBeforeStep(rb.CheckStepScope, in); denied != nil {
+		return denied, nil
 	}
 	return rb.evaluateRules(ctx, in)
 }
 
 func (rb *Rulebook) evaluateRules(ctx context.Context, in Input) (*Result, error) {
-	switch in.Trigger {
-	case TriggerStep, TriggerBefore:
-		if in.Step == nil {
-			return nil, fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
-		}
-	case TriggerThreadStart, TriggerThreadEnd, TriggerAfter:
-	case TriggerJob:
-		if in.Job == nil {
-			return nil, fmt.Errorf("rulebook: %s evaluation needs a job outcome", in.Trigger)
-		}
-	default:
-		return nil, fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)
+	if err := validateEvalInput(in); err != nil {
+		return nil, err
 	}
 	payload, err := json.Marshal(in)
 	if err != nil {
@@ -502,23 +501,10 @@ func (rb *Rulebook) evaluateRules(ctx context.Context, in Input) (*Result, error
 		return nil, err
 	}
 	defer releaseVM(vm)
-	loadedRelated, err := registerRelationHostFuncs(ctx, vm, in)
+
+	indexes, loadedRelated, err := rb.prepareVM(ctx, vm, in, payload)
 	if err != nil {
-		return nil, fmt.Errorf("rulebook %q: relations: %w", rb.Name, err)
-	}
-	if err := vm.SetEvalTimeout(rb.limits.Load); err != nil {
 		return nil, err
-	}
-	if _, err := vm.EvalBytecode(rb.bytecode); err != nil {
-		return nil, fmt.Errorf("rulebook %q: load: %w", rb.Name, err)
-	}
-	raw, err := vm.Call("__threadifyPrepare", string(payload))
-	if err != nil {
-		return nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
-	}
-	var indexes []int
-	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &indexes); err != nil {
-		return nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
 	}
 
 	result := &Result{Verdicts: make([]Verdict, 0, len(indexes))}
@@ -526,32 +512,74 @@ func (rb *Rulebook) evaluateRules(ctx context.Context, in Input) (*Result, error
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		v := rb.runRule(vm, i)
-		if v.CloseThread != nil {
-			v.CloseThread.Rule = v.Rule
-			v.CloseThread.SourceRulebook = rb.Name
-			if result.CloseThread == nil {
-				cp := *v.CloseThread
-				result.CloseThread = &cp
-			}
-		}
-		for j := range v.Triggers {
-			v.Triggers[j].Rule = v.Rule
-			v.Triggers[j].SourceRulebook = rb.Name
-			result.Triggers = append(result.Triggers, cloneTriggerAction(v.Triggers[j]))
-		}
-		if v.NextStep != nil {
-			v.NextStep.Rule = v.Rule
-			v.NextStep.Rulebook = rb.Name
-			result.NextSteps = append(result.NextSteps, cloneNextStepExpectation(*v.NextStep))
-		}
-		result.Verdicts = append(result.Verdicts, v)
+		recordRuleVerdict(result, rb.Name, rb.runRule(vm, i))
 	}
 	scrubPrivate(result.Verdicts, in, *loadedRelated)
 	if in.Trigger == TriggerBefore {
 		result.Decision = decide(result.Verdicts)
 	}
 	return result, nil
+}
+
+func validateEvalInput(in Input) error {
+	switch in.Trigger {
+	case TriggerStep, TriggerBefore:
+		if in.Step == nil {
+			return fmt.Errorf("rulebook: %s evaluation needs a step", in.Trigger)
+		}
+	case TriggerThreadStart, TriggerThreadEnd, TriggerAfter:
+	case TriggerJob:
+		if in.Job == nil {
+			return fmt.Errorf("rulebook: %s evaluation needs a job outcome", in.Trigger)
+		}
+	default:
+		return fmt.Errorf("rulebook: unknown trigger %q", in.Trigger)
+	}
+	return nil
+}
+
+func (rb *Rulebook) prepareVM(ctx context.Context, vm *quickjs.VM, in Input, payload []byte) ([]int, *[]Thread, error) {
+	loadedRelated, err := registerRelationHostFuncs(ctx, vm, in)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rulebook %q: relations: %w", rb.Name, err)
+	}
+	if err := vm.SetEvalTimeout(rb.limits.Load); err != nil {
+		return nil, nil, err
+	}
+	if _, err := vm.EvalBytecode(rb.bytecode); err != nil {
+		return nil, nil, fmt.Errorf("rulebook %q: load: %w", rb.Name, err)
+	}
+	raw, err := vm.Call("__threadifyPrepare", string(payload))
+	if err != nil {
+		return nil, nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
+	}
+	var indexes []int
+	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &indexes); err != nil {
+		return nil, nil, fmt.Errorf("rulebook %q: prepare: %w", rb.Name, err)
+	}
+	return indexes, loadedRelated, nil
+}
+
+func recordRuleVerdict(result *Result, rulebookName string, v Verdict) {
+	if v.CloseThread != nil {
+		v.CloseThread.Rule = v.Rule
+		v.CloseThread.SourceRulebook = rulebookName
+		if result.CloseThread == nil {
+			cp := *v.CloseThread
+			result.CloseThread = &cp
+		}
+	}
+	for j := range v.Triggers {
+		v.Triggers[j].Rule = v.Rule
+		v.Triggers[j].SourceRulebook = rulebookName
+		result.Triggers = append(result.Triggers, cloneTriggerAction(v.Triggers[j]))
+	}
+	if v.NextStep != nil {
+		v.NextStep.Rule = v.Rule
+		v.NextStep.Rulebook = rulebookName
+		result.NextSteps = append(result.NextSteps, cloneNextStepExpectation(*v.NextStep))
+	}
+	result.Verdicts = append(result.Verdicts, v)
 }
 
 // registerRelationHostFuncs binds lazy, allowlist-scoped parent/child lookup
@@ -562,104 +590,123 @@ func registerRelationHostFuncs(ctx context.Context, vm *quickjs.VM, in Input) (*
 	if in.Relations == nil {
 		return loaded, nil
 	}
-	allowed := map[string]bool{in.Thread.ID: true}
-	parentCache := map[string]string{}
-	childrenCache := map[string]string{}
-	lookups := 0
-
-	parseRefs := func(raw string) map[string]string {
-		if raw == "" {
-			return nil
-		}
-		var out map[string]string
-		_ = json.Unmarshal([]byte(raw), &out)
-		return out
+	state := &relationHostState{
+		ctx:           ctx,
+		relations:     in.Relations,
+		loaded:        loaded,
+		allowed:       map[string]bool{in.Thread.ID: true},
+		parentCache:   map[string]string{},
+		childrenCache: map[string]string{},
 	}
-
-	if err := vm.RegisterHostFunc("__threadifyParent", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return "null", nil
-		}
-		threadID := fmt.Sprint(args[0])
-		if !allowed[threadID] {
-			return nil, errors.New("parent lookup is only allowed on the evaluated thread or its linked relatives")
-		}
-		if cached, ok := parentCache[threadID]; ok {
-			return cached, nil
-		}
-		if lookups >= MaxRelationLookups {
-			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
-		}
-		lookups++
-		refsRaw := ""
-		if len(args) >= 2 && args[1] != nil {
-			refsRaw = fmt.Sprint(args[1])
-		}
-		parent, err := in.Relations.Parent(ctx, threadID, parseRefs(refsRaw))
-		if err != nil {
-			return nil, err
-		}
-		if parent == nil {
-			parentCache[threadID] = "null"
-			return "null", nil
-		}
-		allowed[parent.ID] = true
-		*loaded = append(*loaded, *parent)
-		encoded, err := json.Marshal(parent)
-		if err != nil {
-			return nil, err
-		}
-		parentCache[threadID] = string(encoded)
-		return string(encoded), nil
-	}); err != nil {
+	if err := vm.RegisterHostFunc("__threadifyParent", state.handleParent); err != nil {
 		return nil, err
 	}
-
-	if err := vm.RegisterHostFunc("__threadifyChildren", func(args []any) (any, error) {
-		if len(args) < 1 {
-			return "[]", nil
-		}
-		threadID := fmt.Sprint(args[0])
-		if !allowed[threadID] {
-			return nil, errors.New("children lookup is only allowed on the evaluated thread or its linked relatives")
-		}
-		refsRaw, rulebook := "", ""
-		if len(args) >= 2 && args[1] != nil {
-			refsRaw = fmt.Sprint(args[1])
-		}
-		if len(args) >= 3 && args[2] != nil {
-			rulebook = strings.TrimSpace(fmt.Sprint(args[2]))
-		}
-		cacheKey := threadID + "\x00" + rulebook
-		if cached, ok := childrenCache[cacheKey]; ok {
-			return cached, nil
-		}
-		if lookups >= MaxRelationLookups {
-			return nil, fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
-		}
-		lookups++
-		children, err := in.Relations.Children(ctx, threadID, parseRefs(refsRaw), rulebook)
-		if err != nil {
-			return nil, err
-		}
-		if children == nil {
-			children = []Thread{}
-		}
-		for _, child := range children {
-			allowed[child.ID] = true
-			*loaded = append(*loaded, child)
-		}
-		encoded, err := json.Marshal(children)
-		if err != nil {
-			return nil, err
-		}
-		childrenCache[cacheKey] = string(encoded)
-		return string(encoded), nil
-	}); err != nil {
+	if err := vm.RegisterHostFunc("__threadifyChildren", state.handleChildren); err != nil {
 		return nil, err
 	}
-
 	return loaded, nil
+}
+
+type relationHostState struct {
+	ctx           context.Context
+	relations     RelationResolver
+	loaded        *[]Thread
+	allowed       map[string]bool
+	parentCache   map[string]string
+	childrenCache map[string]string
+	lookups       int
+}
+
+func (s *relationHostState) handleParent(args []any) (any, error) {
+	if len(args) < 1 {
+		return "null", nil
+	}
+	threadID := fmt.Sprint(args[0])
+	if !s.allowed[threadID] {
+		return nil, errors.New("parent lookup is only allowed on the evaluated thread or its linked relatives")
+	}
+	if cached, ok := s.parentCache[threadID]; ok {
+		return cached, nil
+	}
+	if err := s.consumeLookup(); err != nil {
+		return nil, err
+	}
+	parent, err := s.relations.Parent(s.ctx, threadID, parseRelationRefs(optionalHostArg(args, 1)))
+	if err != nil {
+		return nil, err
+	}
+	if parent == nil {
+		s.parentCache[threadID] = "null"
+		return "null", nil
+	}
+	s.allowed[parent.ID] = true
+	*s.loaded = append(*s.loaded, *parent)
+	encoded, err := json.Marshal(parent)
+	if err != nil {
+		return nil, err
+	}
+	s.parentCache[threadID] = string(encoded)
+	return string(encoded), nil
+}
+
+func (s *relationHostState) handleChildren(args []any) (any, error) {
+	if len(args) < 1 {
+		return "[]", nil
+	}
+	threadID := fmt.Sprint(args[0])
+	if !s.allowed[threadID] {
+		return nil, errors.New("children lookup is only allowed on the evaluated thread or its linked relatives")
+	}
+	refsRaw := optionalHostArg(args, 1)
+	rulebook := strings.TrimSpace(optionalHostArg(args, 2))
+	cacheKey := threadID + "\x00" + rulebook
+	if cached, ok := s.childrenCache[cacheKey]; ok {
+		return cached, nil
+	}
+	if err := s.consumeLookup(); err != nil {
+		return nil, err
+	}
+	children, err := s.relations.Children(s.ctx, threadID, parseRelationRefs(refsRaw), rulebook)
+	if err != nil {
+		return nil, err
+	}
+	if children == nil {
+		children = []Thread{}
+	}
+	for _, child := range children {
+		s.allowed[child.ID] = true
+		*s.loaded = append(*s.loaded, child)
+	}
+	encoded, err := json.Marshal(children)
+	if err != nil {
+		return nil, err
+	}
+	s.childrenCache[cacheKey] = string(encoded)
+	return string(encoded), nil
+}
+
+func (s *relationHostState) consumeLookup() error {
+	if s.lookups >= MaxRelationLookups {
+		return fmt.Errorf("exceeded maximum of %d parent/child lookups in one evaluation", MaxRelationLookups)
+	}
+	s.lookups++
+	return nil
+}
+
+func optionalHostArg(args []any, index int) string {
+	if len(args) <= index || args[index] == nil {
+		return ""
+	}
+	return fmt.Sprint(args[index])
+}
+
+func parseRelationRefs(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	var out map[string]string
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
 }
 
 func (rb *Rulebook) runRule(vm *quickjs.VM, index int) Verdict {
@@ -709,32 +756,7 @@ func scrubPrivate(verdicts []Verdict, in Input, related []Thread) {
 	if len(in.PrivateKeys) == 0 {
 		return
 	}
-	private := map[string]bool{}
-	for _, k := range in.PrivateKeys {
-		private[k] = true
-	}
-	var values []string
-	collect := func(s *Step) {
-		if s == nil {
-			return
-		}
-		for k, v := range s.Context {
-			if private[k] && v != nil {
-				if text := fmt.Sprint(v); text != "" {
-					values = append(values, text)
-				}
-			}
-		}
-	}
-	collect(in.Step)
-	for i := range in.Thread.Steps {
-		collect(&in.Thread.Steps[i])
-	}
-	for i := range related {
-		for j := range related[i].Steps {
-			collect(&related[i].Steps[j])
-		}
-	}
+	values := collectPrivateValues(in.PrivateKeys, in, related)
 	if len(values) == 0 {
 		return
 	}
@@ -745,14 +767,51 @@ func scrubPrivate(verdicts []Verdict, in Input, related []Thread) {
 		return s
 	}
 	for i := range verdicts {
-		verdicts[i].Message = hide(verdicts[i].Message)
-		verdicts[i].Evidence = scrubValue(verdicts[i].Evidence, hide)
-		for j := range verdicts[i].Triggers {
-			if verdicts[i].Triggers[j].Input != nil {
-				if scrubbed, ok := scrubValue(verdicts[i].Triggers[j].Input, hide).(map[string]any); ok {
-					verdicts[i].Triggers[j].Input = scrubbed
-				}
-			}
+		scrubVerdict(&verdicts[i], hide)
+	}
+}
+
+func collectPrivateValues(keys []string, in Input, related []Thread) []string {
+	private := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		private[k] = true
+	}
+	var values []string
+	collectStepPrivateValues(private, in.Step, &values)
+	for i := range in.Thread.Steps {
+		collectStepPrivateValues(private, &in.Thread.Steps[i], &values)
+	}
+	for i := range related {
+		for j := range related[i].Steps {
+			collectStepPrivateValues(private, &related[i].Steps[j], &values)
+		}
+	}
+	return values
+}
+
+func collectStepPrivateValues(private map[string]bool, s *Step, out *[]string) {
+	if s == nil {
+		return
+	}
+	for k, v := range s.Context {
+		if !private[k] || v == nil {
+			continue
+		}
+		if text := fmt.Sprint(v); text != "" {
+			*out = append(*out, text)
+		}
+	}
+}
+
+func scrubVerdict(v *Verdict, hide func(string) string) {
+	v.Message = hide(v.Message)
+	v.Evidence = scrubValue(v.Evidence, hide)
+	for j := range v.Triggers {
+		if v.Triggers[j].Input == nil {
+			continue
+		}
+		if scrubbed, ok := scrubValue(v.Triggers[j].Input, hide).(map[string]any); ok {
+			v.Triggers[j].Input = scrubbed
 		}
 	}
 }

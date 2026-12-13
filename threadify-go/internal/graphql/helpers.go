@@ -247,34 +247,60 @@ func toSnakeCase(s string) string {
 	return strings.Trim(b.String(), "_")
 }
 
-func calculateHealthScore(metrics map[string]interface{}) map[string]interface{} {
-	// Extract metric values with safe type assertions
-	getFloatValue := func(key string) float64 {
-		if m, ok := metrics[key].(map[string]interface{}); ok {
-			// PostgreSQL ROUND/AVG/ratios arrive as pgtype.Numeric through
-			// RowToMap. JSON renders them as numbers, but a float64 assertion
-			// alone silently discards the same values during scoring.
-			if val, ok := m["value"].(pgtype.Numeric); ok {
-				converted, err := val.Float64Value()
-				if err == nil && converted.Valid && !math.IsNaN(converted.Float64) && !math.IsInf(converted.Float64, 0) {
-					return converted.Float64
-				}
-			}
-			if val, ok := m["value"].(float64); ok {
-				return val
-			}
-			if val, ok := m["value"].(int64); ok {
-				return float64(val)
-			}
-		}
+func metricFloatValue(metrics map[string]interface{}, key string) float64 {
+	m, ok := metrics[key].(map[string]interface{})
+	if !ok {
 		return 0
 	}
+	// PostgreSQL ROUND/AVG/ratios arrive as pgtype.Numeric through
+	// RowToMap. JSON renders them as numbers, but a float64 assertion
+	// alone silently discards the same values during scoring.
+	switch val := m["value"].(type) {
+	case pgtype.Numeric:
+		converted, err := val.Float64Value()
+		if err == nil && converted.Valid && !math.IsNaN(converted.Float64) && !math.IsInf(converted.Float64, 0) {
+			return converted.Float64
+		}
+	case float64:
+		return val
+	case int64:
+		return float64(val)
+	}
+	return 0
+}
 
-	successRate := getFloatValue("success_rate")
-	failureRate := getFloatValue("overall_failure_rate")
-	errorRate := getFloatValue("error_rate")
-	recoveryRate := getFloatValue("recovery_rate")
-	stepFailureBreadth := getFloatValue("step_failure_breadth")
+func healthStatusBand(score float64) string {
+	switch {
+	case score >= 80:
+		return "Healthy"
+	case score >= 60:
+		return "At Risk"
+	case score >= 40:
+		return "Degraded"
+	default:
+		return "Critical"
+	}
+}
+
+func healthTrend(successRate, failureRate float64) string {
+	switch {
+	case successRate >= 80 && failureRate <= 20:
+		return "Stable"
+	case successRate >= 60 && failureRate <= 40:
+		return "Improving"
+	case failureRate > 50:
+		return "Declining"
+	default:
+		return "Fluctuating"
+	}
+}
+
+func calculateHealthScore(metrics map[string]interface{}) map[string]interface{} {
+	successRate := metricFloatValue(metrics, "success_rate")
+	failureRate := metricFloatValue(metrics, "overall_failure_rate")
+	errorRate := metricFloatValue(metrics, "error_rate")
+	recoveryRate := metricFloatValue(metrics, "recovery_rate")
+	stepFailureBreadth := metricFloatValue(metrics, "step_failure_breadth")
 
 	// Weighted scoring algorithm
 	// Success rate: 40% weight (higher is better)
@@ -282,19 +308,11 @@ func calculateHealthScore(metrics map[string]interface{}) map[string]interface{}
 	// Error rate: 15% weight (lower is better)
 	// Recovery rate: 10% weight (higher is better, null = neutral)
 	// Step failure breadth: 5% weight (lower is better)
+	score := (successRate/100.0)*40.0 +
+		((100.0-failureRate)/100.0)*30.0 +
+		((100.0-errorRate)/100.0)*15.0 +
+		((100.0-stepFailureBreadth)/100.0)*5.0
 
-	score := 0.0
-
-	// Success rate contribution (0-40 points)
-	score += (successRate / 100.0) * 40.0
-
-	// Failure rate contribution (0-30 points, inverted)
-	score += ((100.0 - failureRate) / 100.0) * 30.0
-
-	// Error rate contribution (0-15 points, inverted)
-	score += ((100.0 - errorRate) / 100.0) * 15.0
-
-	// Recovery rate contribution (0-10 points)
 	if recoveryRate > 0 {
 		score += (recoveryRate / 100.0) * 10.0
 	} else {
@@ -302,46 +320,12 @@ func calculateHealthScore(metrics map[string]interface{}) map[string]interface{}
 		score += 5.0
 	}
 
-	// Step failure breadth contribution (0-5 points, inverted)
-	score += ((100.0 - stepFailureBreadth) / 100.0) * 5.0
-
-	// Clamp to 0-100
-	if score < 0 {
-		score = 0
-	}
-	if score > 100 {
-		score = 100
-	}
-
-	// Determine status band
-	var status string
-	var trend string
-
-	if score >= 80 {
-		status = "Healthy"
-	} else if score >= 60 {
-		status = "At Risk"
-	} else if score >= 40 {
-		status = "Degraded"
-	} else {
-		status = "Critical"
-	}
-
-	// Simple trend analysis based on success vs failure
-	if successRate >= 80 && failureRate <= 20 {
-		trend = "Stable"
-	} else if successRate >= 60 && failureRate <= 40 {
-		trend = "Improving"
-	} else if failureRate > 50 {
-		trend = "Declining"
-	} else {
-		trend = "Fluctuating"
-	}
+	score = math.Max(0, math.Min(100, score))
 
 	return map[string]interface{}{
 		"value":       score,
-		"status":      status,
-		"trend":       trend,
+		"status":      healthStatusBand(score),
+		"trend":       healthTrend(successRate, failureRate),
 		"description": "Overall delivery health score based on success rate, failure patterns, and recovery capability.",
 	}
 }

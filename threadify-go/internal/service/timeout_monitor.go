@@ -305,26 +305,10 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		return fmt.Errorf("unmarshal timeout event: %w", err)
 	}
 
-	cancelled, err := tm.isTimeoutCancelled(tm.ctx, model.ID)
+	cancelled, err := tm.checkEventCancelled(model)
 	if err != nil {
-		tm.logger.Error("failed to check cancellation",
-			zap.Error(err),
-			zap.String("timeout_id", model.ID),
-		)
-		// Do not ack — allow retry up to MaxDeliver.
 		return err
 	}
-	if !cancelled && model.ThreadID != "" {
-		cancelled, err = tm.isThreadTimeoutCancelled(tm.ctx, model.ThreadID, model.ScheduledAt)
-		if err != nil {
-			tm.logger.Error("failed to check thread cancellation",
-				zap.Error(err),
-				zap.String("thread_id", model.ThreadID),
-			)
-			return err
-		}
-	}
-
 	if cancelled {
 		tm.logger.Debug("timeout cancelled, skipping",
 			zap.String("timeout_id", model.ID),
@@ -339,26 +323,68 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 	// delivering the message immediately. Keep the consumer authoritative for
 	// the deadline so a future timeout can never become a false violation.
 	if delay := time.Until(model.DeadlineAt); delay > 0 {
-		if err := msg.NakWithDelay(delay); err != nil {
-			return fmt.Errorf("defer timeout until deadline: %w", err)
-		}
-		tm.logger.Debug("deferred early timeout delivery",
-			zap.String("timeout_id", model.ID),
-			zap.String("thread_id", model.ThreadID),
-			zap.Duration("delay", delay),
-			zap.Time("deadline", model.DeadlineAt),
-		)
-		return nil
+		return tm.deferEarlyTimeoutDelivery(msg, model, delay)
 	}
 
 	tm.firedCount.Add(1)
+	thread, event := timeoutMonDecodeModel(model)
 
+	if event.Type == domain.TimeoutTypeRuleAfter {
+		return tm.handleRuleAfterTimeout(msg, event)
+	}
+	if event.Type == domain.TimeoutTypeMaxDuration {
+		handled, err := tm.handleMaxDurationTimeout(msg, event)
+		if handled || err != nil {
+			return err
+		}
+	}
+
+	return tm.publishTimeoutViolation(msg, event, thread)
+}
+
+func (tm *TimeoutMonitor) checkEventCancelled(model timeoutEventModel) (bool, error) {
+	cancelled, err := tm.isTimeoutCancelled(tm.ctx, model.ID)
+	if err != nil {
+		tm.logger.Error("failed to check cancellation",
+			zap.Error(err),
+			zap.String("timeout_id", model.ID),
+		)
+		// Do not ack — allow retry up to MaxDeliver.
+		return false, err
+	}
+	if cancelled || model.ThreadID == "" {
+		return cancelled, nil
+	}
+	cancelled, err = tm.isThreadTimeoutCancelled(tm.ctx, model.ThreadID, model.ScheduledAt)
+	if err != nil {
+		tm.logger.Error("failed to check thread cancellation",
+			zap.Error(err),
+			zap.String("thread_id", model.ThreadID),
+		)
+		return false, err
+	}
+	return cancelled, nil
+}
+
+func (tm *TimeoutMonitor) deferEarlyTimeoutDelivery(msg jetstream.Msg, model timeoutEventModel, delay time.Duration) error {
+	if err := msg.NakWithDelay(delay); err != nil {
+		return fmt.Errorf("defer timeout until deadline: %w", err)
+	}
+	tm.logger.Debug("deferred early timeout delivery",
+		zap.String("timeout_id", model.ID),
+		zap.String("thread_id", model.ThreadID),
+		zap.Duration("delay", delay),
+		zap.Time("deadline", model.DeadlineAt),
+	)
+	return nil
+}
+
+func timeoutMonDecodeModel(model timeoutEventModel) (*domain.Thread, domain.TimeoutEvent) {
 	thread := &domain.Thread{
 		ID:           model.ThreadID,
 		RulebookName: model.RulebookName,
 		OwnerID:      model.OwnerID,
 	}
-
 	event := domain.TimeoutEvent{
 		ID:           model.ID,
 		ThreadID:     model.ThreadID,
@@ -371,59 +397,65 @@ func (tm *TimeoutMonitor) handleTimeoutEvent(msg jetstream.Msg) error {
 		RulebookName: model.RulebookName,
 		Metadata:     model.Metadata,
 	}
+	return thread, event
+}
 
-	if event.Type == domain.TimeoutTypeRuleAfter {
-		handler := tm.getRuleAfterHandler()
-		if handler == nil {
-			tm.logger.Warn("no rule_after handler configured; dropping timer",
-				zap.String("timeout_id", event.ID),
-				zap.String("thread_id", event.ThreadID),
-			)
-			msg.Ack()
-			return nil
-		}
-		evalCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
-		violated, err := handler(evalCtx, event)
-		cancel()
-		if err != nil {
-			tm.logger.Error("failed to evaluate code rulebook after timer",
-				zap.Error(err),
-				zap.String("timeout_id", event.ID),
-				zap.String("thread_id", event.ThreadID),
-			)
-			return err
-		}
-		if violated {
-			tm.violationCount.Add(1)
-		}
+func (tm *TimeoutMonitor) handleRuleAfterTimeout(msg jetstream.Msg, event domain.TimeoutEvent) error {
+	handler := tm.getRuleAfterHandler()
+	if handler == nil {
+		tm.logger.Warn("no rule_after handler configured; dropping timer",
+			zap.String("timeout_id", event.ID),
+			zap.String("thread_id", event.ThreadID),
+		)
 		msg.Ack()
 		return nil
 	}
-
-	if event.Type == domain.TimeoutTypeMaxDuration {
-		if handler := tm.getMaxDurationHandler(); handler != nil {
-			closeCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
-			closed, err := handler(closeCtx, event)
-			cancel()
-			if err != nil {
-				tm.logger.Error("failed to auto-close expired thread",
-					zap.Error(err),
-					zap.String("timeout_id", event.ID),
-					zap.String("thread_id", event.ThreadID),
-				)
-				return err
-			}
-			if !closed {
-				tm.logger.Debug("expired thread already terminal, skipping max_duration violation",
-					zap.String("timeout_id", event.ID),
-					zap.String("thread_id", event.ThreadID),
-				)
-				msg.Ack()
-				return nil
-			}
-		}
+	evalCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
+	violated, err := handler(evalCtx, event)
+	cancel()
+	if err != nil {
+		tm.logger.Error("failed to evaluate code rulebook after timer",
+			zap.Error(err),
+			zap.String("timeout_id", event.ID),
+			zap.String("thread_id", event.ThreadID),
+		)
+		return err
 	}
+	if violated {
+		tm.violationCount.Add(1)
+	}
+	msg.Ack()
+	return nil
+}
 
+func (tm *TimeoutMonitor) handleMaxDurationTimeout(msg jetstream.Msg, event domain.TimeoutEvent) (bool, error) {
+	handler := tm.getMaxDurationHandler()
+	if handler == nil {
+		return false, nil
+	}
+	closeCtx, cancel := context.WithTimeout(tm.ctx, 10*time.Second)
+	closed, err := handler(closeCtx, event)
+	cancel()
+	if err != nil {
+		tm.logger.Error("failed to auto-close expired thread",
+			zap.Error(err),
+			zap.String("timeout_id", event.ID),
+			zap.String("thread_id", event.ThreadID),
+		)
+		return false, err
+	}
+	if !closed {
+		tm.logger.Debug("expired thread already terminal, skipping max_duration violation",
+			zap.String("timeout_id", event.ID),
+			zap.String("thread_id", event.ThreadID),
+		)
+		msg.Ack()
+		return true, nil
+	}
+	return false, nil
+}
+
+func (tm *TimeoutMonitor) publishTimeoutViolation(msg jetstream.Msg, event domain.TimeoutEvent, thread *domain.Thread) error {
 	violation := BuildTimeoutViolationNotification(uuid.New().String(), event, thread)
 
 	publishCtx, cancel := context.WithTimeout(tm.ctx, 5*time.Second)

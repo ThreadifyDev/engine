@@ -195,108 +195,124 @@ func (r *LiveWaitRepository) Latest(ctx context.Context, threadID, stepName stri
 	return &result, nil
 }
 
+func waitCanReply(req domain.WaitRequest, decision, message string) *domain.WaitResult {
+	return &domain.WaitResult{
+		Action:       domain.WaitActionCan,
+		Status:       "success",
+		ThreadID:     req.ThreadID,
+		StepName:     req.StepName,
+		InvocationID: req.InvocationID,
+		Decision:     decision,
+		Message:      message,
+	}
+}
+
 func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
-	reply := func(decision, message string) *domain.WaitResult {
-		return &domain.WaitResult{
-			Action:       domain.WaitActionCan,
-			Status:       "success",
-			ThreadID:     req.ThreadID,
-			StepName:     req.StepName,
-			InvocationID: req.InvocationID,
-			Decision:     decision,
-			Message:      message,
-		}
-	}
-
-	// Cancel: one round trip.
 	if req.Cancel {
-		notifyPayload := ""
-		if r.notifier != nil {
-			notifyPayload = r.notifier.Payload(req.ThreadID)
-		}
-		var (
-			hasGrant      bool
-			egOwner       string
-			egStep        string
-			egDecision    string
-			egBoundStepID string
-			cancelled     bool
-		)
-		err := r.pool.QueryRow(ctx, `
-			WITH t AS (
-				SELECT id
-				FROM threads
-				WHERE id = $1
-				FOR NO KEY UPDATE
-			),
-			eg AS (
-				SELECT g.owner_id, g.step_name, g.decision, COALESCE(g.bound_step_id, '') AS bound_step_id
-				FROM thread_step_grants g, t
-				WHERE g.thread_id = t.id AND g.invocation_id = $2
-				FOR UPDATE OF g
-			),
-			upd AS (
-				UPDATE thread_step_grants
-				SET decision = 'cancelled', updated_at = NOW()
-				FROM eg
-				WHERE thread_step_grants.thread_id = $1
-				  AND thread_step_grants.invocation_id = $2
-				  AND eg.owner_id = $4
-				  AND eg.step_name = $3
-				  AND eg.bound_step_id = ''
-				  AND eg.decision = 'allowed'
-				RETURNING 1 AS ok
-			)
-			SELECT
-				EXISTS(SELECT 1 FROM eg),
-				COALESCE((SELECT owner_id FROM eg), ''),
-				COALESCE((SELECT step_name FROM eg), ''),
-				COALESCE((SELECT decision FROM eg), ''),
-				COALESCE((SELECT bound_step_id FROM eg), ''),
-				EXISTS(SELECT 1 FROM upd),
-				CASE WHEN EXISTS(SELECT 1 FROM upd) AND $6 <> '' THEN pg_notify($5, $6) END
-			FROM t`,
-			req.ThreadID, req.InvocationID, req.StepName, owner, waitChangesChannel, notifyPayload,
-		).Scan(&hasGrant, &egOwner, &egStep, &egDecision, &egBoundStepID, &cancelled, new(interface{}))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return reply("denied", "Unknown invocation"), nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !hasGrant {
-			return reply("denied", "Unknown invocation"), nil
-		}
-		if egOwner != owner || egStep != req.StepName {
-			return reply("denied", "Invocation belongs to another caller or step"), nil
-		}
-		if egBoundStepID != "" {
-			return reply("denied", "Reported invocation must finish validation before it can be closed"), nil
-		}
-		if cancelled {
-			if r.notifier != nil {
-				r.notifier.NotifyLocal(req.ThreadID)
-			}
-			return reply("cancelled", "Invocation closed"), nil
-		}
-		return reply(egDecision, "Invocation closed"), nil
+		return r.cancelGrant(ctx, req, owner)
 	}
+	return r.claimGrant(ctx, req, owner)
+}
 
-	// Claim: one round trip.
+func (r *LiveWaitRepository) cancelGrant(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
+	notifyPayload := ""
+	if r.notifier != nil {
+		notifyPayload = r.notifier.Payload(req.ThreadID)
+	}
 	var (
-		threadExists   bool
-		threadDeleted  bool
-		threadStatus   string
-		existingGrant  bool
-		egOwner        string
-		egStep         string
-		egDecision     string
-		egBoundStepID  string
-		hasUnavailable bool
-		hasPending     bool
-		stepActive     bool
-		inserted       bool
+		hasGrant      bool
+		egOwner       string
+		egStep        string
+		egDecision    string
+		egBoundStepID string
+		cancelled     bool
 	)
+	err := r.pool.QueryRow(ctx, `
+		WITH t AS (
+			SELECT id
+			FROM threads
+			WHERE id = $1
+			FOR NO KEY UPDATE
+		),
+		eg AS (
+			SELECT g.owner_id, g.step_name, g.decision, COALESCE(g.bound_step_id, '') AS bound_step_id
+			FROM thread_step_grants g, t
+			WHERE g.thread_id = t.id AND g.invocation_id = $2
+			FOR UPDATE OF g
+		),
+		upd AS (
+			UPDATE thread_step_grants
+			SET decision = 'cancelled', updated_at = NOW()
+			FROM eg
+			WHERE thread_step_grants.thread_id = $1
+			  AND thread_step_grants.invocation_id = $2
+			  AND eg.owner_id = $4
+			  AND eg.step_name = $3
+			  AND eg.bound_step_id = ''
+			  AND eg.decision = 'allowed'
+			RETURNING 1 AS ok
+		)
+		SELECT
+			EXISTS(SELECT 1 FROM eg),
+			COALESCE((SELECT owner_id FROM eg), ''),
+			COALESCE((SELECT step_name FROM eg), ''),
+			COALESCE((SELECT decision FROM eg), ''),
+			COALESCE((SELECT bound_step_id FROM eg), ''),
+			EXISTS(SELECT 1 FROM upd),
+			CASE WHEN EXISTS(SELECT 1 FROM upd) AND $6 <> '' THEN pg_notify($5, $6) END
+		FROM t`,
+		req.ThreadID, req.InvocationID, req.StepName, owner, waitChangesChannel, notifyPayload,
+	).Scan(&hasGrant, &egOwner, &egStep, &egDecision, &egBoundStepID, &cancelled, new(interface{}))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return waitCanReply(req, "denied", "Unknown invocation"), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cancelled {
+		if r.notifier != nil {
+			r.notifier.NotifyLocal(req.ThreadID)
+		}
+		return waitCanReply(req, "cancelled", "Invocation closed"), nil
+	}
+	return evaluateUncancelledGrant(req, owner, hasGrant, egOwner, egStep, egDecision, egBoundStepID), nil
+}
+
+func evaluateUncancelledGrant(
+	req domain.WaitRequest,
+	owner string,
+	hasGrant bool,
+	egOwner, egStep, egDecision, egBoundStepID string,
+) *domain.WaitResult {
+	if !hasGrant {
+		return waitCanReply(req, "denied", "Unknown invocation")
+	}
+	if egOwner != owner || egStep != req.StepName {
+		return waitCanReply(req, "denied", "Invocation belongs to another caller or step")
+	}
+	if egBoundStepID != "" {
+		return waitCanReply(req, "denied", "Reported invocation must finish validation before it can be closed")
+	}
+	return waitCanReply(req, egDecision, "Invocation closed")
+}
+
+type claimGrantScan struct {
+	threadExists   bool
+	threadDeleted  bool
+	threadStatus   string
+	existingGrant  bool
+	egOwner        string
+	egStep         string
+	egDecision     string
+	egBoundStepID  string
+	hasUnavailable bool
+	hasPending     bool
+	stepActive     bool
+	inserted       bool
+}
+
+func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
+	var s claimGrantScan
 	err := r.pool.QueryRow(ctx, `
 		WITH t AS (
 			SELECT id, status, success_order
@@ -354,49 +370,59 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 		LEFT JOIN t ON true`,
 		req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro(),
 	).Scan(
-		&threadExists, &threadDeleted, &threadStatus, &existingGrant, &egOwner, &egStep, &egDecision, &egBoundStepID,
-		&hasUnavailable, &hasPending, &stepActive, &inserted,
+		&s.threadExists, &s.threadDeleted, &s.threadStatus, &s.existingGrant,
+		&s.egOwner, &s.egStep, &s.egDecision, &s.egBoundStepID,
+		&s.hasUnavailable, &s.hasPending, &s.stepActive, &s.inserted,
 	)
 	if err != nil {
 		return nil, err
 	}
-	if !threadExists {
-		if threadDeleted {
-			return reply("denied", "thread_deleted: Thread deleted"), nil
+	return evaluateClaimGrantScan(req, owner, s), nil
+}
+
+func evaluateClaimGrantScan(req domain.WaitRequest, owner string, s claimGrantScan) *domain.WaitResult {
+	if !s.threadExists {
+		if s.threadDeleted {
+			return waitCanReply(req, "denied", "thread_deleted: Thread deleted")
 		}
-		return reply("unavailable", "Live thread state is unavailable"), nil
+		return waitCanReply(req, "unavailable", "Live thread state is unavailable")
 	}
-	if inserted {
-		return reply("allowed", "Allowed; step reserved for this invocation"), nil
+	if s.inserted {
+		return waitCanReply(req, "allowed", "Allowed; step reserved for this invocation")
 	}
-	if existingGrant {
-		if egOwner != owner || egStep != req.StepName {
-			return reply("denied", "Invocation belongs to another caller or step"), nil
-		}
-		if egDecision != "allowed" {
-			return reply("denied", "Invocation has already been consumed or cancelled"), nil
-		}
-		if egBoundStepID != "" {
-			return reply("denied", "Invocation has already been reported"), nil
-		}
-		if threadStatus != "active" {
-			return reply("denied", "Thread is not active"), nil
-		}
-		return reply("allowed", "Permission already granted to this invocation"), nil
+	if s.existingGrant {
+		return evaluateExistingClaimGrant(req, owner, s)
 	}
-	if threadStatus != "active" {
-		return reply("denied", "Thread is "+threadStatus), nil
+	return evaluateBlockedClaimGrant(req, s)
+}
+
+func evaluateExistingClaimGrant(req domain.WaitRequest, owner string, s claimGrantScan) *domain.WaitResult {
+	if s.egOwner != owner || s.egStep != req.StepName {
+		return waitCanReply(req, "denied", "Invocation belongs to another caller or step")
 	}
-	if hasUnavailable {
-		return reply("unavailable", "A recorded event could not be validated; reconcile it before requesting permission"), nil
+	if s.egDecision != "allowed" {
+		return waitCanReply(req, "denied", "Invocation has already been consumed or cancelled")
 	}
-	if hasPending {
-		return reply("pending", "Waiting for recorded events to finish validation"), nil
+	if s.egBoundStepID != "" {
+		return waitCanReply(req, "denied", "Invocation has already been reported")
 	}
-	if stepActive {
-		return reply("pending", "Another invocation of this step is outstanding"), nil
+	if s.threadStatus != "active" {
+		return waitCanReply(req, "denied", "Thread is not active")
 	}
-	return reply("pending", "Another invocation of this step is outstanding"), nil
+	return waitCanReply(req, "allowed", "Permission already granted to this invocation")
+}
+
+func evaluateBlockedClaimGrant(req domain.WaitRequest, s claimGrantScan) *domain.WaitResult {
+	if s.threadStatus != "active" {
+		return waitCanReply(req, "denied", "Thread is "+s.threadStatus)
+	}
+	if s.hasUnavailable {
+		return waitCanReply(req, "unavailable", "A recorded event could not be validated; reconcile it before requesting permission")
+	}
+	if s.hasPending {
+		return waitCanReply(req, "pending", "Waiting for recorded events to finish validation")
+	}
+	return waitCanReply(req, "pending", "Another invocation of this step is outstanding")
 }
 
 func (r *LiveWaitRepository) isThreadDeleted(ctx context.Context, threadID string) bool {

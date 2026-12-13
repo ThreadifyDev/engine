@@ -687,33 +687,38 @@ func (s *ThreadMirrorStore) ApplyLocalDenial(threadID string, denial rulebook.St
 	}
 	s.mu.Lock()
 	if e, ok := s.entries[threadID]; ok {
-		if e.hasDenials && !e.denialsDirty {
-			n := len(e.denials)
-			if n > 0 &&
-				e.denials[n-1].Step == denial.Step &&
-				e.denials[n-1].Rule == denial.Rule &&
-				e.denials[n-1].Actor == denial.Actor {
-				e.denials[n-1].Count += max(denial.Count, 1)
-				if denial.Message != "" {
-					e.denials[n-1].Message = denial.Message
-				}
-				if denial.LastAt != "" {
-					e.denials[n-1].LastAt = denial.LastAt
-				}
-			} else {
-				if denial.Count <= 0 {
-					denial.Count = 1
-				}
-				e.denials = append(e.denials, denial)
-				if maxRows > 0 && len(e.denials) > maxRows {
-					e.denials = e.denials[len(e.denials)-maxRows:]
-				}
-			}
-		} else {
-			e.denialsDirty = true
-		}
+		applyDenialToEntryLocked(e, denial, maxRows)
 	}
 	s.mu.Unlock()
+}
+
+func canCoalesceDenial(prev, next rulebook.StepDenial) bool {
+	return prev.Step == next.Step && prev.Rule == next.Rule && prev.Actor == next.Actor
+}
+
+func applyDenialToEntryLocked(e *threadMirrorEntry, denial rulebook.StepDenial, maxRows int) {
+	if !e.hasDenials || e.denialsDirty {
+		e.denialsDirty = true
+		return
+	}
+	n := len(e.denials)
+	if n > 0 && canCoalesceDenial(e.denials[n-1], denial) {
+		e.denials[n-1].Count += max(denial.Count, 1)
+		if denial.Message != "" {
+			e.denials[n-1].Message = denial.Message
+		}
+		if denial.LastAt != "" {
+			e.denials[n-1].LastAt = denial.LastAt
+		}
+		return
+	}
+	if denial.Count <= 0 {
+		denial.Count = 1
+	}
+	e.denials = append(e.denials, denial)
+	if maxRows > 0 && len(e.denials) > maxRows {
+		e.denials = e.denials[len(e.denials)-maxRows:]
+	}
 }
 
 // GetCleanOmittedSteps returns a copy of the thread's omittedSteps counter map if clean.

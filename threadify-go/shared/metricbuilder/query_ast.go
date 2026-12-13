@@ -176,7 +176,8 @@ var (
 		"recordedAt": "ss.recorded_at",
 	}
 
-	rootAllowedCols map[string]map[string]string
+	rootAllowedCols   map[string]map[string]string
+	predicateHandlers map[string]func(*astCompiler, *QueryPredicate, int, exprCtx) (string, error)
 )
 
 func init() {
@@ -213,6 +214,25 @@ func init() {
 		"violations": violationsMap,
 		"substeps":   substepsMap,
 	}
+
+	predicateHandlers = map[string]func(*astCompiler, *QueryPredicate, int, exprCtx) (string, error){
+		"and":          (*astCompiler).compileLogicalPredicate,
+		"or":           (*astCompiler).compileLogicalPredicate,
+		"not":          (*astCompiler).compileNotPredicate,
+		"eq":           (*astCompiler).compileComparisonPredicate,
+		"neq":          (*astCompiler).compileComparisonPredicate,
+		"gt":           (*astCompiler).compileComparisonPredicate,
+		"gte":          (*astCompiler).compileComparisonPredicate,
+		"lt":           (*astCompiler).compileComparisonPredicate,
+		"lte":          (*astCompiler).compileComparisonPredicate,
+		"in":           (*astCompiler).compileInPredicate,
+		"isNull":       (*astCompiler).compileNullPredicate,
+		"isNotNull":    (*astCompiler).compileNullPredicate,
+		"contains":     (*astCompiler).compileContainsPredicate,
+		"hasTag":       (*astCompiler).compileHasTagPredicate,
+		"hasStep":      (*astCompiler).compileHasStepPredicate,
+		"hasViolation": (*astCompiler).compileHasViolationPredicate,
+	}
 }
 
 type compiledSelectItem struct {
@@ -241,59 +261,113 @@ func ValidateQueryAST(ast *QueryAST, opts ...CompileOptions) error {
 // CompileQueryAST validates and compiles a QueryAST into a parameterized
 // PostgreSQL SELECT query with mandatory entity, team, and time-window scoping.
 func CompileQueryAST(ast *QueryAST, opts ...CompileOptions) (*CompiledQuery, error) {
+	cols, err := validateQueryASTHeader(ast)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateQueryASTBounds(ast); err != nil {
+		return nil, err
+	}
+
+	c := &astCompiler{
+		ast:          ast,
+		allowedCols:  cols,
+		privateKeys:  collectPrivateKeys(opts),
+		params:       make(map[string]any),
+		selectByName: make(map[string]compiledSelectItem, len(ast.Select)),
+	}
+
+	selectParts, err := c.compileSelectList()
+	if err != nil {
+		return nil, err
+	}
+
+	fromClause, whereParts := c.buildFromAndBaseWhere()
+	if ast.Where != nil {
+		whereSQL, err := c.compilePredicate(ast.Where, 1, exprCtx{allowAgg: false})
+		if err != nil {
+			return nil, fmt.Errorf("where: %w", err)
+		}
+		whereParts = append(whereParts, fmt.Sprintf("(%s)", whereSQL))
+	}
+
+	groupByParts, err := c.compileGroupBy()
+	if err != nil {
+		return nil, err
+	}
+
+	havingSQL, err := c.compileHaving()
+	if err != nil {
+		return nil, err
+	}
+
+	orderByParts, err := c.compileOrderBy()
+	if err != nil {
+		return nil, err
+	}
+
+	sqlOut := assembleQuerySQL(selectParts, fromClause, whereParts, groupByParts, havingSQL, orderByParts, ast.Limit)
+	if err := ValidateSQLTeamScope(sqlOut); err != nil {
+		return nil, fmt.Errorf("internal compiler invariant violated: %w", err)
+	}
+
+	return &CompiledQuery{
+		SQL:    sqlOut,
+		Params: c.params,
+	}, nil
+}
+
+func validateQueryASTHeader(ast *QueryAST) (map[string]string, error) {
 	if ast == nil {
 		return nil, fmt.Errorf("query AST is nil")
 	}
 	if ast.Version != QueryASTVersion {
 		return nil, fmt.Errorf("unsupported query AST version: %d (expected %d)", ast.Version, QueryASTVersion)
 	}
-
 	cols, ok := rootAllowedCols[ast.From]
 	if !ok {
 		return nil, fmt.Errorf("unsupported query root %q (expected threads, steps, violations, or substeps)", ast.From)
 	}
-
 	if ast.StepName != "" && ast.From != "steps" && ast.From != "substeps" {
 		return nil, fmt.Errorf("stepName is only allowed when from is steps or substeps")
 	}
 	if ast.SubstepName != "" && ast.From != "substeps" {
 		return nil, fmt.Errorf("substepName is only allowed when from is substeps")
 	}
+	return cols, nil
+}
 
+func validateQueryASTBounds(ast *QueryAST) error {
 	if len(ast.Select) == 0 {
-		return nil, fmt.Errorf("select must contain at least one field")
+		return fmt.Errorf("select must contain at least one field")
 	}
 	if len(ast.Select) > MaxASTSelectFields {
-		return nil, fmt.Errorf("select has %d fields, exceeding maximum of %d", len(ast.Select), MaxASTSelectFields)
+		return fmt.Errorf("select has %d fields, exceeding maximum of %d", len(ast.Select), MaxASTSelectFields)
 	}
 	if len(ast.GroupBy) > MaxASTGroupByFields {
-		return nil, fmt.Errorf("groupBy has %d fields, exceeding maximum of %d", len(ast.GroupBy), MaxASTGroupByFields)
+		return fmt.Errorf("groupBy has %d fields, exceeding maximum of %d", len(ast.GroupBy), MaxASTGroupByFields)
 	}
 	if len(ast.OrderBy) > MaxASTOrderByFields {
-		return nil, fmt.Errorf("orderBy has %d fields, exceeding maximum of %d", len(ast.OrderBy), MaxASTOrderByFields)
+		return fmt.Errorf("orderBy has %d fields, exceeding maximum of %d", len(ast.OrderBy), MaxASTOrderByFields)
 	}
+	return nil
+}
 
+func collectPrivateKeys(opts []CompileOptions) map[string]bool {
 	privateKeys := make(map[string]bool)
 	for _, opt := range opts {
 		for _, k := range opt.PrivateKeys {
-			norm := strings.ToLower(strings.TrimSpace(k))
-			if norm != "" {
+			if norm := strings.ToLower(strings.TrimSpace(k)); norm != "" {
 				privateKeys[norm] = true
 			}
 		}
 	}
+	return privateKeys
+}
 
-	c := &astCompiler{
-		ast:          ast,
-		allowedCols:  cols,
-		privateKeys:  privateKeys,
-		params:       make(map[string]any),
-		selectByName: make(map[string]compiledSelectItem, len(ast.Select)),
-	}
-
-	// 1. Compile SELECT list.
-	selectParts := make([]string, 0, len(ast.Select))
-	for i, sel := range ast.Select {
+func (c *astCompiler) compileSelectList() ([]string, error) {
+	selectParts := make([]string, 0, len(c.ast.Select))
+	for i, sel := range c.ast.Select {
 		if err := validateAlias(sel.Alias); err != nil {
 			return nil, fmt.Errorf("select[%d]: %w", i, err)
 		}
@@ -314,47 +388,42 @@ func CompileQueryAST(ast *QueryAST, opts ...CompileOptions) (*CompiledQuery, err
 		}
 		selectParts = append(selectParts, fmt.Sprintf("%s AS %s", exprSQL, formatAlias(sel.Alias)))
 	}
+	return selectParts, nil
+}
 
-	// 2. Build FROM / JOIN clause and mandatory WHERE clauses.
+func (c *astCompiler) buildFromAndBaseWhere() (string, []string) {
 	var fromClause string
 	whereParts := []string{
 		astRefScopeClause,
 		astTeamScopeClause,
 		astTimeScopeClause,
 	}
-	switch ast.From {
+	switch c.ast.From {
 	case "threads":
 		fromClause = "threads t"
 	case "steps":
 		fromClause = "thread_step_states s JOIN threads t ON s.thread_id = t.id"
-		if ast.StepName != "" {
-			whereParts = append(whereParts, fmt.Sprintf("s.step_name = %s", c.bindParam(ast.StepName)))
+		if c.ast.StepName != "" {
+			whereParts = append(whereParts, fmt.Sprintf("s.step_name = %s", c.bindParam(c.ast.StepName)))
 		}
 	case "violations":
 		fromClause = "thread_notifications v JOIN threads t ON v.thread_id = t.id"
 		whereParts = append(whereParts, "v.notification_type = 'rule.violated'")
 	case "substeps":
 		fromClause = "step_substeps ss JOIN thread_step_states s ON ss.step_id = s.id JOIN threads t ON ss.thread_id = t.id"
-		if ast.StepName != "" {
-			whereParts = append(whereParts, fmt.Sprintf("s.step_name = %s", c.bindParam(ast.StepName)))
+		if c.ast.StepName != "" {
+			whereParts = append(whereParts, fmt.Sprintf("s.step_name = %s", c.bindParam(c.ast.StepName)))
 		}
-		if ast.SubstepName != "" {
-			whereParts = append(whereParts, fmt.Sprintf("ss.name = %s", c.bindParam(ast.SubstepName)))
+		if c.ast.SubstepName != "" {
+			whereParts = append(whereParts, fmt.Sprintf("ss.name = %s", c.bindParam(c.ast.SubstepName)))
 		}
 	}
+	return fromClause, whereParts
+}
 
-	// 3. Compile optional WHERE predicate (wrapped in parens so OR cannot escape scoping).
-	if ast.Where != nil {
-		whereSQL, err := c.compilePredicate(ast.Where, 1, exprCtx{allowAgg: false})
-		if err != nil {
-			return nil, fmt.Errorf("where: %w", err)
-		}
-		whereParts = append(whereParts, fmt.Sprintf("(%s)", whereSQL))
-	}
-
-	// 4. Compile optional GROUP BY.
+func (c *astCompiler) compileGroupBy() ([]string, error) {
 	var groupByParts []string
-	for i, field := range ast.GroupBy {
+	for i, field := range c.ast.GroupBy {
 		if sel, ok := c.selectByName[field]; ok {
 			if sel.hasAgg {
 				return nil, fmt.Errorf("groupBy[%d]: cannot group by aggregate alias %q", i, field)
@@ -364,46 +433,69 @@ func CompileQueryAST(ast *QueryAST, opts ...CompileOptions) (*CompiledQuery, err
 		}
 		colSQL, ok := c.allowedCols[field]
 		if !ok {
-			return nil, fmt.Errorf("groupBy[%d]: unknown field or alias %q for root %q", i, field, ast.From)
+			return nil, fmt.Errorf("groupBy[%d]: unknown field or alias %q for root %q", i, field, c.ast.From)
 		}
 		groupByParts = append(groupByParts, colSQL)
 	}
+	return groupByParts, nil
+}
 
-	// 5. Compile optional HAVING predicate.
-	var havingSQL string
-	if ast.Having != nil {
-		var err error
-		havingSQL, err = c.compilePredicate(ast.Having, 1, exprCtx{allowAgg: true, allowSelectAlias: true})
-		if err != nil {
-			return nil, fmt.Errorf("having: %w", err)
-		}
+func (c *astCompiler) compileHaving() (string, error) {
+	if c.ast.Having == nil {
+		return "", nil
 	}
+	havingSQL, err := c.compilePredicate(c.ast.Having, 1, exprCtx{allowAgg: true, allowSelectAlias: true})
+	if err != nil {
+		return "", fmt.Errorf("having: %w", err)
+	}
+	return havingSQL, nil
+}
 
-	// 6. Compile optional ORDER BY.
+func (c *astCompiler) compileOrderBy() ([]string, error) {
 	var orderByParts []string
-	for i, ob := range ast.OrderBy {
-		var target string
-		if _, ok := c.selectByName[ob.Field]; ok {
-			target = formatAlias(ob.Field)
-		} else if colSQL, ok := c.allowedCols[ob.Field]; ok {
-			target = colSQL
-		} else {
-			return nil, fmt.Errorf("orderBy[%d]: unknown field or alias %q for root %q", i, ob.Field, ast.From)
+	for i, ob := range c.ast.OrderBy {
+		target, err := c.resolveOrderByTarget(i, ob.Field)
+		if err != nil {
+			return nil, err
 		}
-		dir := strings.ToLower(strings.TrimSpace(ob.Dir))
-		var sqlDir string
-		switch dir {
-		case "", "asc":
-			sqlDir = "ASC"
-		case "desc":
-			sqlDir = "DESC"
-		default:
-			return nil, fmt.Errorf("orderBy[%d]: invalid sort direction %q (expected asc or desc)", i, ob.Dir)
+		sqlDir, err := parseOrderByDir(i, ob.Dir)
+		if err != nil {
+			return nil, err
 		}
 		orderByParts = append(orderByParts, target+" "+sqlDir)
 	}
+	return orderByParts, nil
+}
 
-	// 7. Assemble SQL.
+func (c *astCompiler) resolveOrderByTarget(i int, field string) (string, error) {
+	if _, ok := c.selectByName[field]; ok {
+		return formatAlias(field), nil
+	}
+	if colSQL, ok := c.allowedCols[field]; ok {
+		return colSQL, nil
+	}
+	return "", fmt.Errorf("orderBy[%d]: unknown field or alias %q for root %q", i, field, c.ast.From)
+}
+
+func parseOrderByDir(i int, dir string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(dir)) {
+	case "", "asc":
+		return "ASC", nil
+	case "desc":
+		return "DESC", nil
+	default:
+		return "", fmt.Errorf("orderBy[%d]: invalid sort direction %q (expected asc or desc)", i, dir)
+	}
+}
+
+func assembleQuerySQL(
+	selectParts []string,
+	fromClause string,
+	whereParts, groupByParts []string,
+	havingSQL string,
+	orderByParts []string,
+	limit int,
+) string {
 	var b strings.Builder
 	b.WriteString("SELECT ")
 	b.WriteString(strings.Join(selectParts, ", "))
@@ -424,25 +516,20 @@ func CompileQueryAST(ast *QueryAST, opts ...CompileOptions) (*CompiledQuery, err
 		b.WriteString(" ORDER BY ")
 		b.WriteString(strings.Join(orderByParts, ", "))
 	}
-	if ast.Limit != 0 {
-		limit := ast.Limit
-		if limit < MinASTLimit {
-			limit = MinASTLimit
-		} else if limit > MaxASTLimit {
-			limit = MaxASTLimit
-		}
-		b.WriteString(fmt.Sprintf(" LIMIT %d", limit))
+	if limit != 0 {
+		b.WriteString(fmt.Sprintf(" LIMIT %d", clampASTLimit(limit)))
 	}
+	return b.String()
+}
 
-	sqlOut := b.String()
-	if err := ValidateSQLTeamScope(sqlOut); err != nil {
-		return nil, fmt.Errorf("internal compiler invariant violated: %w", err)
+func clampASTLimit(limit int) int {
+	if limit < MinASTLimit {
+		return MinASTLimit
 	}
-
-	return &CompiledQuery{
-		SQL:    sqlOut,
-		Params: c.params,
-	}, nil
+	if limit > MaxASTLimit {
+		return MaxASTLimit
+	}
+	return limit
 }
 
 type exprCtx struct {
@@ -458,6 +545,15 @@ func (c *astCompiler) bindParam(v any) string {
 	return "@" + name
 }
 
+var comparisonOpSQL = map[string]string{
+	"eq":  "=",
+	"neq": "<>",
+	"gt":  ">",
+	"gte": ">=",
+	"lt":  "<",
+	"lte": "<=",
+}
+
 func (c *astCompiler) compilePredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
 	if p == nil {
 		return "", fmt.Errorf("predicate is nil")
@@ -469,150 +565,144 @@ func (c *astCompiler) compilePredicate(p *QueryPredicate, depth int, ctx exprCtx
 	if c.predCount > MaxASTPredicates {
 		return "", fmt.Errorf("predicate count exceeds maximum of %d", MaxASTPredicates)
 	}
-
-	switch p.Op {
-	case "and", "or":
-		if len(p.Children) == 0 {
-			return "", fmt.Errorf("predicate %q requires at least one child", p.Op)
-		}
-		joiner := " AND "
-		if p.Op == "or" {
-			joiner = " OR "
-		}
-		parts := make([]string, 0, len(p.Children))
-		for i, child := range p.Children {
-			if child == nil {
-				return "", fmt.Errorf("predicate %q child[%d] is nil", p.Op, i)
-			}
-			childSQL, err := c.compilePredicate(child, depth+1, ctx)
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, childSQL)
-		}
-		return "(" + strings.Join(parts, joiner) + ")", nil
-
-	case "not":
-		if len(p.Children) != 1 || p.Children[0] == nil {
-			return "", fmt.Errorf("predicate \"not\" requires exactly one non-nil child")
-		}
-		childSQL, err := c.compilePredicate(p.Children[0], depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		return "(NOT (" + childSQL + "))", nil
-
-	case "eq", "neq", "gt", "gte", "lt", "lte":
-		if p.Expr == nil {
-			return "", fmt.Errorf("predicate %q requires expr", p.Op)
-		}
-		exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		val, err := normalizeScalar(p.Value)
-		if err != nil {
-			return "", fmt.Errorf("predicate %q value: %w", p.Op, err)
-		}
-		opSQL := map[string]string{
-			"eq":  "=",
-			"neq": "<>",
-			"gt":  ">",
-			"gte": ">=",
-			"lt":  "<",
-			"lte": "<=",
-		}[p.Op]
-		param := c.bindParam(val)
-		return fmt.Sprintf("(%s %s %s)", exprSQL, opSQL, param), nil
-
-	case "in":
-		if p.Expr == nil {
-			return "", fmt.Errorf("predicate \"in\" requires expr")
-		}
-		exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		vals, err := normalizeScalarSlice(p.Value)
-		if err != nil {
-			return "", fmt.Errorf("predicate \"in\" value: %w", err)
-		}
-		placeholders := make([]string, 0, len(vals))
-		for _, v := range vals {
-			placeholders = append(placeholders, c.bindParam(v))
-		}
-		return fmt.Sprintf("(%s IN (%s))", exprSQL, strings.Join(placeholders, ", ")), nil
-
-	case "isNull":
-		if p.Expr == nil {
-			return "", fmt.Errorf("predicate \"isNull\" requires expr")
-		}
-		exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("(%s IS NULL)", exprSQL), nil
-
-	case "isNotNull":
-		if p.Expr == nil {
-			return "", fmt.Errorf("predicate \"isNotNull\" requires expr")
-		}
-		exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("(%s IS NOT NULL)", exprSQL), nil
-
-	case "contains":
-		if p.Expr == nil {
-			return "", fmt.Errorf("predicate \"contains\" requires expr")
-		}
-		strVal, ok := p.Value.(string)
-		if !ok {
-			return "", fmt.Errorf("predicate \"contains\" requires a string value")
-		}
-		exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
-		if err != nil {
-			return "", err
-		}
-		pattern := "%" + escapeLikePattern(strVal) + "%"
-		param := c.bindParam(pattern)
-		return fmt.Sprintf(`(%s ILIKE %s ESCAPE '\')`, exprSQL, param), nil
-
-	case "hasTag":
-		if p.Tag == "" {
-			return "", fmt.Errorf("predicate \"hasTag\" requires non-empty tag")
-		}
-		param := c.bindParam(p.Tag)
-		return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_tags _tag WHERE _tag.thread_id = t.id AND _tag.tag = %s)", param), nil
-
-	case "hasStep":
-		if p.Step == "" {
-			return "", fmt.Errorf("predicate \"hasStep\" requires non-empty step")
-		}
-		stepParam := c.bindParam(p.Step)
-		if p.Status != "" {
-			statusParam := c.bindParam(p.Status)
-			return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s AND _st.status = %s)", stepParam, statusParam), nil
-		}
-		return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s)", stepParam), nil
-
-	case "hasViolation":
-		conds := []string{
-			"_vn.thread_id = t.id",
-			"_vn.notification_type = 'rule.violated'",
-		}
-		if p.Severity != "" {
-			conds = append(conds, fmt.Sprintf("_vn.severity = %s", c.bindParam(p.Severity)))
-		}
-		if p.Step != "" {
-			conds = append(conds, fmt.Sprintf("_vn.step_name = %s", c.bindParam(p.Step)))
-		}
-		return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_notifications _vn WHERE %s)", strings.Join(conds, " AND ")), nil
-
-	default:
+	handler, ok := predicateHandlers[p.Op]
+	if !ok {
 		return "", fmt.Errorf("unsupported predicate op %q", p.Op)
 	}
+	return handler(c, p, depth, ctx)
+}
+
+func (c *astCompiler) compileLogicalPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if len(p.Children) == 0 {
+		return "", fmt.Errorf("predicate %q requires at least one child", p.Op)
+	}
+	joiner := " AND "
+	if p.Op == "or" {
+		joiner = " OR "
+	}
+	parts := make([]string, 0, len(p.Children))
+	for i, child := range p.Children {
+		if child == nil {
+			return "", fmt.Errorf("predicate %q child[%d] is nil", p.Op, i)
+		}
+		childSQL, err := c.compilePredicate(child, depth+1, ctx)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, childSQL)
+	}
+	return "(" + strings.Join(parts, joiner) + ")", nil
+}
+
+func (c *astCompiler) compileNotPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if len(p.Children) != 1 || p.Children[0] == nil {
+		return "", fmt.Errorf("predicate \"not\" requires exactly one non-nil child")
+	}
+	childSQL, err := c.compilePredicate(p.Children[0], depth+1, ctx)
+	if err != nil {
+		return "", err
+	}
+	return "(NOT (" + childSQL + "))", nil
+}
+
+func (c *astCompiler) compileComparisonPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if p.Expr == nil {
+		return "", fmt.Errorf("predicate %q requires expr", p.Op)
+	}
+	exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
+	if err != nil {
+		return "", err
+	}
+	val, err := normalizeScalar(p.Value)
+	if err != nil {
+		return "", fmt.Errorf("predicate %q value: %w", p.Op, err)
+	}
+	param := c.bindParam(val)
+	return fmt.Sprintf("(%s %s %s)", exprSQL, comparisonOpSQL[p.Op], param), nil
+}
+
+func (c *astCompiler) compileInPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if p.Expr == nil {
+		return "", fmt.Errorf("predicate \"in\" requires expr")
+	}
+	exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
+	if err != nil {
+		return "", err
+	}
+	vals, err := normalizeScalarSlice(p.Value)
+	if err != nil {
+		return "", fmt.Errorf("predicate \"in\" value: %w", err)
+	}
+	placeholders := make([]string, 0, len(vals))
+	for _, v := range vals {
+		placeholders = append(placeholders, c.bindParam(v))
+	}
+	return fmt.Sprintf("(%s IN (%s))", exprSQL, strings.Join(placeholders, ", ")), nil
+}
+
+func (c *astCompiler) compileNullPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if p.Expr == nil {
+		return "", fmt.Errorf("predicate %q requires expr", p.Op)
+	}
+	exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
+	if err != nil {
+		return "", err
+	}
+	if p.Op == "isNull" {
+		return fmt.Sprintf("(%s IS NULL)", exprSQL), nil
+	}
+	return fmt.Sprintf("(%s IS NOT NULL)", exprSQL), nil
+}
+
+func (c *astCompiler) compileContainsPredicate(p *QueryPredicate, depth int, ctx exprCtx) (string, error) {
+	if p.Expr == nil {
+		return "", fmt.Errorf("predicate \"contains\" requires expr")
+	}
+	strVal, ok := p.Value.(string)
+	if !ok {
+		return "", fmt.Errorf("predicate \"contains\" requires a string value")
+	}
+	exprSQL, _, err := c.compileExpr(p.Expr, depth+1, ctx)
+	if err != nil {
+		return "", err
+	}
+	pattern := "%" + escapeLikePattern(strVal) + "%"
+	param := c.bindParam(pattern)
+	return fmt.Sprintf(`(%s ILIKE %s ESCAPE '\')`, exprSQL, param), nil
+}
+
+func (c *astCompiler) compileHasTagPredicate(p *QueryPredicate, _ int, _ exprCtx) (string, error) {
+	if p.Tag == "" {
+		return "", fmt.Errorf("predicate \"hasTag\" requires non-empty tag")
+	}
+	param := c.bindParam(p.Tag)
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_tags _tag WHERE _tag.thread_id = t.id AND _tag.tag = %s)", param), nil
+}
+
+func (c *astCompiler) compileHasStepPredicate(p *QueryPredicate, _ int, _ exprCtx) (string, error) {
+	if p.Step == "" {
+		return "", fmt.Errorf("predicate \"hasStep\" requires non-empty step")
+	}
+	stepParam := c.bindParam(p.Step)
+	if p.Status != "" {
+		statusParam := c.bindParam(p.Status)
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s AND _st.status = %s)", stepParam, statusParam), nil
+	}
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s)", stepParam), nil
+}
+
+func (c *astCompiler) compileHasViolationPredicate(p *QueryPredicate, _ int, _ exprCtx) (string, error) {
+	conds := []string{
+		"_vn.thread_id = t.id",
+		"_vn.notification_type = 'rule.violated'",
+	}
+	if p.Severity != "" {
+		conds = append(conds, fmt.Sprintf("_vn.severity = %s", c.bindParam(p.Severity)))
+	}
+	if p.Step != "" {
+		conds = append(conds, fmt.Sprintf("_vn.step_name = %s", c.bindParam(p.Step)))
+	}
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_notifications _vn WHERE %s)", strings.Join(conds, " AND ")), nil
 }
 
 func (c *astCompiler) compileExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
@@ -625,99 +715,83 @@ func (c *astCompiler) compileExpr(e *QueryExpr, depth int, ctx exprCtx) (string,
 
 	switch e.Kind {
 	case "col":
-		if e.Name == "" {
-			return "", false, fmt.Errorf("column expression requires name")
-		}
-		if ctx.allowSelectAlias {
-			if sel, ok := c.selectByName[e.Name]; ok {
-				return sel.sql, sel.hasAgg, nil
-			}
-		}
-		colSQL, ok := c.allowedCols[e.Name]
-		if !ok {
-			return "", false, fmt.Errorf("column %q is not allowed for root %q", e.Name, c.ast.From)
-		}
-		return colSQL, false, nil
-
+		return c.compileColExpr(e, ctx)
 	case "context", "payload":
 		return c.compileJSONBExpr(e)
-
 	case "bucket":
-		if !validBucketGranularities[e.Granularity] {
-			return "", false, fmt.Errorf("unsupported bucket granularity %q (expected hour, day, week, or month)", e.Granularity)
-		}
-		if e.Arg == nil {
-			return "", false, fmt.Errorf("bucket expression requires arg")
-		}
-		argSQL, _, err := c.compileExpr(e.Arg, depth+1, exprCtx{allowAgg: false, inAgg: ctx.inAgg})
-		if err != nil {
-			return "", false, fmt.Errorf("bucket arg: %w", err)
-		}
-		return fmt.Sprintf("DATE_TRUNC('%s', %s)", e.Granularity, argSQL), false, nil
-
+		return c.compileBucketExpr(e, depth, ctx)
 	case "agg":
-		if !ctx.allowAgg {
-			return "", false, fmt.Errorf("aggregate expressions are not allowed in this clause")
-		}
-		if ctx.inAgg {
-			return "", false, fmt.Errorf("nested aggregate expressions are not allowed")
-		}
-		sqlStr, err := c.compileAggExpr(e, depth)
-		if err != nil {
-			return "", false, err
-		}
-		return sqlStr, true, nil
-
+		return c.compileAggKindExpr(e, depth, ctx)
 	case "lit":
-		val, err := normalizeScalar(e.Value)
-		if err != nil {
-			return "", false, fmt.Errorf("literal value: %w", err)
-		}
-		return c.bindParam(val), false, nil
-
+		return c.compileLitExpr(e)
 	case "arith":
 		return c.compileArithExpr(e, depth, ctx)
-
 	default:
 		return "", false, fmt.Errorf("unsupported expression kind %q", e.Kind)
 	}
 }
 
+func (c *astCompiler) compileColExpr(e *QueryExpr, ctx exprCtx) (string, bool, error) {
+	if e.Name == "" {
+		return "", false, fmt.Errorf("column expression requires name")
+	}
+	if ctx.allowSelectAlias {
+		if sel, ok := c.selectByName[e.Name]; ok {
+			return sel.sql, sel.hasAgg, nil
+		}
+	}
+	colSQL, ok := c.allowedCols[e.Name]
+	if !ok {
+		return "", false, fmt.Errorf("column %q is not allowed for root %q", e.Name, c.ast.From)
+	}
+	return colSQL, false, nil
+}
+
+func (c *astCompiler) compileBucketExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	if !validBucketGranularities[e.Granularity] {
+		return "", false, fmt.Errorf("unsupported bucket granularity %q (expected hour, day, week, or month)", e.Granularity)
+	}
+	if e.Arg == nil {
+		return "", false, fmt.Errorf("bucket expression requires arg")
+	}
+	argSQL, _, err := c.compileExpr(e.Arg, depth+1, exprCtx{allowAgg: false, inAgg: ctx.inAgg})
+	if err != nil {
+		return "", false, fmt.Errorf("bucket arg: %w", err)
+	}
+	return fmt.Sprintf("DATE_TRUNC('%s', %s)", e.Granularity, argSQL), false, nil
+}
+
+func (c *astCompiler) compileAggKindExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	if !ctx.allowAgg {
+		return "", false, fmt.Errorf("aggregate expressions are not allowed in this clause")
+	}
+	if ctx.inAgg {
+		return "", false, fmt.Errorf("nested aggregate expressions are not allowed")
+	}
+	sqlStr, err := c.compileAggExpr(e, depth)
+	if err != nil {
+		return "", false, err
+	}
+	return sqlStr, true, nil
+}
+
+func (c *astCompiler) compileLitExpr(e *QueryExpr) (string, bool, error) {
+	val, err := normalizeScalar(e.Value)
+	if err != nil {
+		return "", false, fmt.Errorf("literal value: %w", err)
+	}
+	return c.bindParam(val), false, nil
+}
+
 func (c *astCompiler) compileJSONBExpr(e *QueryExpr) (string, bool, error) {
-	var targetCol string
-	switch e.Kind {
-	case "context":
-		if c.ast.From != "steps" && c.ast.From != "substeps" {
-			return "", false, fmt.Errorf("context expression is only allowed for root steps or substeps (got %q)", c.ast.From)
-		}
-		targetCol = "s.latest_context"
-	case "payload":
-		if c.ast.From != "substeps" {
-			return "", false, fmt.Errorf("payload expression is only allowed for root substeps (got %q)", c.ast.From)
-		}
-		targetCol = "ss.payload"
+	targetCol, err := c.resolveJSONBTargetCol(e.Kind)
+	if err != nil {
+		return "", false, err
 	}
-
-	if len(e.Path) == 0 {
-		return "", false, fmt.Errorf("%s expression requires a non-empty path", e.Kind)
+	pathCopy, err := validateJSONBPath(e.Kind, e.Path)
+	if err != nil {
+		return "", false, err
 	}
-	if len(e.Path) > MaxASTJSONPathDepth {
-		return "", false, fmt.Errorf("%s path depth %d exceeds maximum of %d", e.Kind, len(e.Path), MaxASTJSONPathDepth)
-	}
-	pathCopy := make([]string, len(e.Path))
-	for i, seg := range e.Path {
-		if seg == "" {
-			return "", false, fmt.Errorf("%s path segment[%d] cannot be empty", e.Kind, i)
-		}
-		if len(seg) > MaxASTPathSegLen {
-			return "", false, fmt.Errorf("%s path segment[%d] exceeds maximum length of %d", e.Kind, i, MaxASTPathSegLen)
-		}
-		if strings.ContainsRune(seg, '\x00') {
-			return "", false, fmt.Errorf("%s path segment[%d] contains invalid NUL byte", e.Kind, i)
-		}
-		pathCopy[i] = seg
-	}
-
 	if err := c.checkPrivatePath(pathCopy); err != nil {
 		return "", false, err
 	}
@@ -731,15 +805,63 @@ func (c *astCompiler) compileJSONBExpr(e *QueryExpr) (string, bool, error) {
 	}
 
 	param := c.bindParam(pathCopy)
+	sqlExpr, err := formatJSONBCast(e.Kind, targetCol, param, cast)
+	if err != nil {
+		return "", false, err
+	}
+	return sqlExpr, false, nil
+}
+
+func (c *astCompiler) resolveJSONBTargetCol(kind string) (string, error) {
+	switch kind {
+	case "context":
+		if c.ast.From != "steps" && c.ast.From != "substeps" {
+			return "", fmt.Errorf("context expression is only allowed for root steps or substeps (got %q)", c.ast.From)
+		}
+		return "s.latest_context", nil
+	case "payload":
+		if c.ast.From != "substeps" {
+			return "", fmt.Errorf("payload expression is only allowed for root substeps (got %q)", c.ast.From)
+		}
+		return "ss.payload", nil
+	default:
+		return "", fmt.Errorf("unsupported JSONB expression kind %q", kind)
+	}
+}
+
+func validateJSONBPath(kind string, path []string) ([]string, error) {
+	if len(path) == 0 {
+		return nil, fmt.Errorf("%s expression requires a non-empty path", kind)
+	}
+	if len(path) > MaxASTJSONPathDepth {
+		return nil, fmt.Errorf("%s path depth %d exceeds maximum of %d", kind, len(path), MaxASTJSONPathDepth)
+	}
+	pathCopy := make([]string, len(path))
+	for i, seg := range path {
+		if seg == "" {
+			return nil, fmt.Errorf("%s path segment[%d] cannot be empty", kind, i)
+		}
+		if len(seg) > MaxASTPathSegLen {
+			return nil, fmt.Errorf("%s path segment[%d] exceeds maximum length of %d", kind, i, MaxASTPathSegLen)
+		}
+		if strings.ContainsRune(seg, '\x00') {
+			return nil, fmt.Errorf("%s path segment[%d] contains invalid NUL byte", kind, i)
+		}
+		pathCopy[i] = seg
+	}
+	return pathCopy, nil
+}
+
+func formatJSONBCast(kind, targetCol, param, cast string) (string, error) {
 	switch cast {
 	case "text":
-		return fmt.Sprintf("(%s #>> %s)", targetCol, param), false, nil
+		return fmt.Sprintf("(%s #>> %s)", targetCol, param), nil
 	case "number":
-		return fmt.Sprintf(`CASE WHEN (%s #>> %s) ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (%s #>> %s)::numeric END`, targetCol, param, targetCol, param), false, nil
+		return fmt.Sprintf(`CASE WHEN (%s #>> %s) ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (%s #>> %s)::numeric END`, targetCol, param, targetCol, param), nil
 	case "bool":
-		return fmt.Sprintf(`CASE WHEN LOWER(%s #>> %s) IN ('true','false') THEN (%s #>> %s)::boolean END`, targetCol, param, targetCol, param), false, nil
+		return fmt.Sprintf(`CASE WHEN LOWER(%s #>> %s) IN ('true','false') THEN (%s #>> %s)::boolean END`, targetCol, param, targetCol, param), nil
 	default:
-		return "", false, fmt.Errorf("unsupported %s cast %q", e.Kind, cast)
+		return "", fmt.Errorf("unsupported %s cast %q", kind, cast)
 	}
 }
 
@@ -766,158 +888,191 @@ func (c *astCompiler) checkPrivatePath(path []string) error {
 
 func (c *astCompiler) compileAggExpr(e *QueryExpr, depth int) (string, error) {
 	innerCtx := exprCtx{allowAgg: false, inAgg: true}
-
-	compileOptionalFilter := func() (string, error) {
-		if e.Predicate == nil {
-			return "", nil
-		}
-		predSQL, err := c.compilePredicate(e.Predicate, depth+1, innerCtx)
-		if err != nil {
-			return "", fmt.Errorf("agg %q predicate: %w", e.Fn, err)
-		}
-		return fmt.Sprintf(" FILTER (WHERE %s)", predSQL), nil
-	}
-
 	switch e.Fn {
 	case "count":
-		var base string
-		if e.Arg == nil {
-			base = "COUNT(*)"
-		} else {
-			argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
-			if err != nil {
-				return "", fmt.Errorf("agg count arg: %w", err)
-			}
-			base = fmt.Sprintf("COUNT(%s)", argSQL)
-		}
-		filterSQL, err := compileOptionalFilter()
-		if err != nil {
-			return "", err
-		}
-		return base + filterSQL, nil
-
+		return c.compileCountAgg(e, depth, innerCtx)
 	case "countDistinct":
-		if e.Arg == nil {
-			return "", fmt.Errorf("agg \"countDistinct\" requires arg")
-		}
-		argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
-		if err != nil {
-			return "", fmt.Errorf("agg countDistinct arg: %w", err)
-		}
-		filterSQL, err := compileOptionalFilter()
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("COUNT(DISTINCT %s)%s", argSQL, filterSQL), nil
-
+		return c.compileCountDistinctAgg(e, depth, innerCtx)
 	case "sum", "avg", "min", "max":
-		if e.Arg == nil {
-			return "", fmt.Errorf("agg %q requires arg", e.Fn)
-		}
-		argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
-		if err != nil {
-			return "", fmt.Errorf("agg %s arg: %w", e.Fn, err)
-		}
-		filterSQL, err := compileOptionalFilter()
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%s(%s)%s", strings.ToUpper(e.Fn), argSQL, filterSQL), nil
-
+		return c.compileStandardAgg(e, depth, innerCtx)
 	case "rate":
-		if e.Predicate == nil {
-			return "", fmt.Errorf("agg \"rate\" requires predicate")
-		}
-		predSQL, err := c.compilePredicate(e.Predicate, depth+1, innerCtx)
-		if err != nil {
-			return "", fmt.Errorf("agg rate predicate: %w", err)
-		}
-		if e.Arg != nil {
-			argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
-			if err != nil {
-				return "", fmt.Errorf("agg rate arg: %w", err)
-			}
-			return fmt.Sprintf("ROUND((COUNT(DISTINCT %s) FILTER (WHERE %s)::numeric / NULLIF(COUNT(DISTINCT %s), 0)) * 100, 2)", argSQL, predSQL, argSQL), nil
-		}
-		return fmt.Sprintf("ROUND((COUNT(*) FILTER (WHERE %s)::numeric / NULLIF(COUNT(*), 0)) * 100, 2)", predSQL), nil
-
+		return c.compileRateAgg(e, depth, innerCtx)
 	case "percentile":
-		if e.Arg == nil {
-			return "", fmt.Errorf("agg \"percentile\" requires arg")
-		}
-		if math.IsNaN(e.Percentile) || math.IsInf(e.Percentile, 0) || e.Percentile <= 0 || e.Percentile >= 1 {
-			return "", fmt.Errorf("agg \"percentile\" requires percentile strictly in (0, 1), got %v", e.Percentile)
-		}
-		argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
-		if err != nil {
-			return "", fmt.Errorf("agg percentile arg: %w", err)
-		}
-		param := c.bindParam(e.Percentile)
-		filterSQL, err := compileOptionalFilter()
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("PERCENTILE_CONT(%s) WITHIN GROUP (ORDER BY %s)%s", param, argSQL, filterSQL), nil
-
+		return c.compilePercentileAgg(e, depth, innerCtx)
 	default:
 		return "", fmt.Errorf("unsupported aggregate function %q", e.Fn)
 	}
 }
 
+func (c *astCompiler) compileOptionalAggFilter(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	if e.Predicate == nil {
+		return "", nil
+	}
+	predSQL, err := c.compilePredicate(e.Predicate, depth+1, innerCtx)
+	if err != nil {
+		return "", fmt.Errorf("agg %q predicate: %w", e.Fn, err)
+	}
+	return fmt.Sprintf(" FILTER (WHERE %s)", predSQL), nil
+}
+
+func (c *astCompiler) compileCountAgg(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	base := "COUNT(*)"
+	if e.Arg != nil {
+		argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
+		if err != nil {
+			return "", fmt.Errorf("agg count arg: %w", err)
+		}
+		base = fmt.Sprintf("COUNT(%s)", argSQL)
+	}
+	filterSQL, err := c.compileOptionalAggFilter(e, depth, innerCtx)
+	if err != nil {
+		return "", err
+	}
+	return base + filterSQL, nil
+}
+
+func (c *astCompiler) compileCountDistinctAgg(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	if e.Arg == nil {
+		return "", fmt.Errorf("agg \"countDistinct\" requires arg")
+	}
+	argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
+	if err != nil {
+		return "", fmt.Errorf("agg countDistinct arg: %w", err)
+	}
+	filterSQL, err := c.compileOptionalAggFilter(e, depth, innerCtx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("COUNT(DISTINCT %s)%s", argSQL, filterSQL), nil
+}
+
+func (c *astCompiler) compileStandardAgg(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	if e.Arg == nil {
+		return "", fmt.Errorf("agg %q requires arg", e.Fn)
+	}
+	argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
+	if err != nil {
+		return "", fmt.Errorf("agg %s arg: %w", e.Fn, err)
+	}
+	filterSQL, err := c.compileOptionalAggFilter(e, depth, innerCtx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s(%s)%s", strings.ToUpper(e.Fn), argSQL, filterSQL), nil
+}
+
+func (c *astCompiler) compileRateAgg(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	if e.Predicate == nil {
+		return "", fmt.Errorf("agg \"rate\" requires predicate")
+	}
+	predSQL, err := c.compilePredicate(e.Predicate, depth+1, innerCtx)
+	if err != nil {
+		return "", fmt.Errorf("agg rate predicate: %w", err)
+	}
+	if e.Arg != nil {
+		argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
+		if err != nil {
+			return "", fmt.Errorf("agg rate arg: %w", err)
+		}
+		return fmt.Sprintf("ROUND((COUNT(DISTINCT %s) FILTER (WHERE %s)::numeric / NULLIF(COUNT(DISTINCT %s), 0)) * 100, 2)", argSQL, predSQL, argSQL), nil
+	}
+	return fmt.Sprintf("ROUND((COUNT(*) FILTER (WHERE %s)::numeric / NULLIF(COUNT(*), 0)) * 100, 2)", predSQL), nil
+}
+
+func (c *astCompiler) compilePercentileAgg(e *QueryExpr, depth int, innerCtx exprCtx) (string, error) {
+	if e.Arg == nil {
+		return "", fmt.Errorf("agg \"percentile\" requires arg")
+	}
+	if math.IsNaN(e.Percentile) || math.IsInf(e.Percentile, 0) || e.Percentile <= 0 || e.Percentile >= 1 {
+		return "", fmt.Errorf("agg \"percentile\" requires percentile strictly in (0, 1), got %v", e.Percentile)
+	}
+	argSQL, _, err := c.compileExpr(e.Arg, depth+1, innerCtx)
+	if err != nil {
+		return "", fmt.Errorf("agg percentile arg: %w", err)
+	}
+	param := c.bindParam(e.Percentile)
+	filterSQL, err := c.compileOptionalAggFilter(e, depth, innerCtx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("PERCENTILE_CONT(%s) WITHIN GROUP (ORDER BY %s)%s", param, argSQL, filterSQL), nil
+}
+
 func (c *astCompiler) compileArithExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
 	switch e.Op {
 	case "add", "sub", "mul", "div":
-		if e.Left == nil || e.Right == nil {
-			return "", false, fmt.Errorf("arith %q requires both left and right operands", e.Op)
-		}
-		leftSQL, leftAgg, err := c.compileExpr(e.Left, depth+1, ctx)
-		if err != nil {
-			return "", false, fmt.Errorf("arith %s left: %w", e.Op, err)
-		}
-		rightSQL, rightAgg, err := c.compileExpr(e.Right, depth+1, ctx)
-		if err != nil {
-			return "", false, fmt.Errorf("arith %s right: %w", e.Op, err)
-		}
-		hasAgg := leftAgg || rightAgg
-		switch e.Op {
-		case "add":
-			return fmt.Sprintf("((%s) + (%s))", leftSQL, rightSQL), hasAgg, nil
-		case "sub":
-			return fmt.Sprintf("((%s) - (%s))", leftSQL, rightSQL), hasAgg, nil
-		case "mul":
-			return fmt.Sprintf("((%s) * (%s))", leftSQL, rightSQL), hasAgg, nil
-		case "div":
-			return fmt.Sprintf("((%s)::numeric / NULLIF((%s)::numeric, 0))", leftSQL, rightSQL), hasAgg, nil
-		}
-
+		return c.compileBinaryArithExpr(e, depth, ctx)
 	case "round":
-		if e.Right != nil {
-			return "", false, fmt.Errorf("arith \"round\" does not accept right operand")
-		}
-		operand := e.Left
-		if operand == nil {
-			operand = e.Arg
-		} else if e.Arg != nil {
-			return "", false, fmt.Errorf("arith \"round\" must specify either left or arg, not both")
-		}
-		if operand == nil {
-			return "", false, fmt.Errorf("arith \"round\" requires left or arg operand")
-		}
-		opSQL, hasAgg, err := c.compileExpr(operand, depth+1, ctx)
-		if err != nil {
-			return "", false, fmt.Errorf("arith round operand: %w", err)
-		}
-		if e.Precision == nil {
-			return fmt.Sprintf("ROUND((%s)::numeric)", opSQL), hasAgg, nil
-		}
-		prec := *e.Precision
-		if prec < 0 || prec > MaxASTRoundPrec {
-			return "", false, fmt.Errorf("arith \"round\" precision must be between 0 and %d, got %d", MaxASTRoundPrec, prec)
-		}
-		precParam := c.bindParam(int32(prec))
-		return fmt.Sprintf("ROUND((%s)::numeric, %s::integer)", opSQL, precParam), hasAgg, nil
+		return c.compileRoundArithExpr(e, depth, ctx)
+	default:
+		return "", false, fmt.Errorf("unsupported arithmetic op %q", e.Op)
 	}
-	return "", false, fmt.Errorf("unsupported arithmetic op %q", e.Op)
+}
+
+func (c *astCompiler) compileBinaryArithExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	if e.Left == nil || e.Right == nil {
+		return "", false, fmt.Errorf("arith %q requires both left and right operands", e.Op)
+	}
+	leftSQL, leftAgg, err := c.compileExpr(e.Left, depth+1, ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("arith %s left: %w", e.Op, err)
+	}
+	rightSQL, rightAgg, err := c.compileExpr(e.Right, depth+1, ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("arith %s right: %w", e.Op, err)
+	}
+	hasAgg := leftAgg || rightAgg
+	return formatBinaryArithSQL(e.Op, leftSQL, rightSQL), hasAgg, nil
+}
+
+func formatBinaryArithSQL(op, leftSQL, rightSQL string) string {
+	switch op {
+	case "add":
+		return fmt.Sprintf("((%s) + (%s))", leftSQL, rightSQL)
+	case "sub":
+		return fmt.Sprintf("((%s) - (%s))", leftSQL, rightSQL)
+	case "mul":
+		return fmt.Sprintf("((%s) * (%s))", leftSQL, rightSQL)
+	default:
+		return fmt.Sprintf("((%s)::numeric / NULLIF((%s)::numeric, 0))", leftSQL, rightSQL)
+	}
+}
+
+func (c *astCompiler) compileRoundArithExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	operand, err := resolveRoundOperand(e)
+	if err != nil {
+		return "", false, err
+	}
+	opSQL, hasAgg, err := c.compileExpr(operand, depth+1, ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("arith round operand: %w", err)
+	}
+	if e.Precision == nil {
+		return fmt.Sprintf("ROUND((%s)::numeric)", opSQL), hasAgg, nil
+	}
+	prec := *e.Precision
+	if prec < 0 || prec > MaxASTRoundPrec {
+		return "", false, fmt.Errorf("arith \"round\" precision must be between 0 and %d, got %d", MaxASTRoundPrec, prec)
+	}
+	precParam := c.bindParam(int32(prec))
+	return fmt.Sprintf("ROUND((%s)::numeric, %s::integer)", opSQL, precParam), hasAgg, nil
+}
+
+func resolveRoundOperand(e *QueryExpr) (*QueryExpr, error) {
+	if e.Right != nil {
+		return nil, fmt.Errorf("arith \"round\" does not accept right operand")
+	}
+	if e.Left != nil && e.Arg != nil {
+		return nil, fmt.Errorf("arith \"round\" must specify either left or arg, not both")
+	}
+	operand := e.Left
+	if operand == nil {
+		operand = e.Arg
+	}
+	if operand == nil {
+		return nil, fmt.Errorf("arith \"round\" requires left or arg operand")
+	}
+	return operand, nil
 }
 
 func validateAlias(alias string) error {
@@ -953,55 +1108,86 @@ func normalizeScalar(v any) (any, error) {
 		return val, nil
 	case bool:
 		return val, nil
+	case json.Number:
+		return normalizeJSONNumber(val)
+	}
+	if i, ok := normalizeSignedInt(v); ok {
+		return i, nil
+	}
+	if i, ok, err := normalizeUnsignedInt(v); ok {
+		return i, err
+	}
+	if f, ok, err := normalizeFloat(v); ok {
+		return f, err
+	}
+	return nil, fmt.Errorf("unsupported scalar type %T", v)
+}
+
+func normalizeSignedInt(v any) (int64, bool) {
+	switch val := v.(type) {
 	case int:
-		return int64(val), nil
+		return int64(val), true
 	case int8:
-		return int64(val), nil
+		return int64(val), true
 	case int16:
-		return int64(val), nil
+		return int64(val), true
 	case int32:
-		return int64(val), nil
+		return int64(val), true
 	case int64:
-		return val, nil
+		return val, true
+	default:
+		return 0, false
+	}
+}
+
+func normalizeUnsignedInt(v any) (int64, bool, error) {
+	switch val := v.(type) {
 	case uint:
 		if uint64(val) > math.MaxInt64 {
-			return nil, fmt.Errorf("uint value %d overflows int64", val)
+			return 0, true, fmt.Errorf("uint value %d overflows int64", val)
 		}
-		return int64(val), nil
+		return int64(val), true, nil
 	case uint8:
-		return int64(val), nil
+		return int64(val), true, nil
 	case uint16:
-		return int64(val), nil
+		return int64(val), true, nil
 	case uint32:
-		return int64(val), nil
+		return int64(val), true, nil
 	case uint64:
 		if val > math.MaxInt64 {
-			return nil, fmt.Errorf("uint64 value %d overflows int64", val)
+			return 0, true, fmt.Errorf("uint64 value %d overflows int64", val)
 		}
-		return int64(val), nil
-	case float32:
-		f := float64(val)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, fmt.Errorf("non-finite float value")
-		}
-		return f, nil
-	case float64:
-		if math.IsNaN(val) || math.IsInf(val, 0) {
-			return nil, fmt.Errorf("non-finite float value")
-		}
-		return val, nil
-	case json.Number:
-		if i, err := val.Int64(); err == nil {
-			return i, nil
-		}
-		f, err := val.Float64()
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, fmt.Errorf("invalid numeric value %q", val.String())
-		}
-		return f, nil
+		return int64(val), true, nil
 	default:
-		return nil, fmt.Errorf("unsupported scalar type %T", v)
+		return 0, false, nil
 	}
+}
+
+func normalizeFloat(v any) (float64, bool, error) {
+	var f float64
+	switch val := v.(type) {
+	case float32:
+		f = float64(val)
+	case float64:
+		f = val
+	default:
+		return 0, false, nil
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, true, fmt.Errorf("non-finite float value")
+	}
+	return f, true, nil
+}
+
+func normalizeJSONNumber(val json.Number) (any, error) {
+	if i, err := val.Int64(); err == nil {
+		return i, nil
+	}
+	f, err := val.Float64()
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, fmt.Errorf("invalid numeric value %q", val.String())
+	}
+	return f, nil
 }
 
 func normalizeScalarSlice(v any) ([]any, error) {

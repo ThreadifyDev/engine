@@ -405,24 +405,54 @@ func Create(ctx context.Context, pool *pgxpool.Pool, companyID, createdBy, name,
 	return &t, nil
 }
 
+type teamUpdateInput struct {
+	rawName      string
+	slugProvided bool
+	newSlug      string
+	hasDesc      bool
+	descVal      string
+	invalid      bool
+}
+
+func parseTeamUpdateInput(name, slug string, description *string) teamUpdateInput {
+	in := teamUpdateInput{
+		rawName:      strings.TrimSpace(name),
+		slugProvided: strings.TrimSpace(slug) != "",
+		hasDesc:      description != nil,
+	}
+	if in.slugProvided {
+		in.newSlug = Slugify(slug)
+	}
+	if in.hasDesc {
+		in.descVal = strings.TrimSpace(*description)
+	}
+	invalidSlug := in.slugProvided && (in.newSlug == "" || len(in.newSlug) > maxTeamFieldLen)
+	in.invalid = in.rawName == "" || len(in.rawName) > maxTeamFieldLen || invalidSlug
+	return in
+}
+
+func checkTeamUpdateResult(found, deleted, invalidInput, updated bool) error {
+	switch {
+	case !found:
+		return ErrNotFound
+	case deleted:
+		return ErrTeamDeleted
+	case invalidInput:
+		return ErrInvalidName
+	case !updated:
+		return ErrNotFound
+	default:
+		return nil
+	}
+}
+
 // Update renames or updates description/slug on an active team (including Default) in a single SQL CTE.
 func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug string, description *string) (*Team, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, ErrNotFound
 	}
-	rawName := strings.TrimSpace(name)
-	slugProvided := strings.TrimSpace(slug) != ""
-	var newSlug string
-	if slugProvided {
-		newSlug = Slugify(slug)
-	}
-	hasDesc := description != nil
-	var descVal string
-	if hasDesc {
-		descVal = strings.TrimSpace(*description)
-	}
-	invalidInput := rawName == "" || len(rawName) > maxTeamFieldLen || (slugProvided && (newSlug == "" || len(newSlug) > maxTeamFieldLen))
+	in := parseTeamUpdateInput(name, slug, description)
 
 	var (
 		found            bool
@@ -470,7 +500,7 @@ func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug s
 		       COALESCE((SELECT deleted_by FROM upd), ''),
 		       (SELECT created_at FROM upd),
 		       (SELECT updated_at FROM upd)`,
-		companyID, id, rawName, slugProvided, newSlug, hasDesc, descVal, invalidInput,
+		companyID, id, in.rawName, in.slugProvided, in.newSlug, in.hasDesc, in.descVal, in.invalid,
 	).Scan(
 		&found, &deleted, &updated,
 		&t.ID, &t.CompanyID, &t.Name, &t.Slug, &t.Description,
@@ -482,17 +512,8 @@ func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug s
 		}
 		return nil, err
 	}
-	if !found {
-		return nil, ErrNotFound
-	}
-	if deleted {
-		return nil, ErrTeamDeleted
-	}
-	if invalidInput {
-		return nil, ErrInvalidName
-	}
-	if !updated {
-		return nil, ErrNotFound
+	if err := checkTeamUpdateResult(found, deleted, in.invalid, updated); err != nil {
+		return nil, err
 	}
 	if createdAt != nil {
 		t.CreatedAt = *createdAt
@@ -519,7 +540,85 @@ func Delete(ctx context.Context, pool *pgxpool.Pool, companyID, id, moveTo, dele
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Query 1: Resolve target + destination and lock both teams in deterministic ID order FOR UPDATE.
+	targetID, destID, err := lockTeamsForDelete(ctx, tx, companyID, id, moveTo)
+	if err != nil {
+		return err
+	}
+
+	// Query 2: Move all active resources and soft-delete the team in 1 atomic CTE.
+	if _, err := tx.Exec(ctx, `
+		WITH upd_users AS (
+			UPDATE users SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_sa AS (
+			UPDATE service_accounts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_rulebooks AS (
+			UPDATE rulebooks SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
+		),
+		upd_ept AS (
+			UPDATE entity_profile_type SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3 AND archived_at IS NULL
+		)
+		UPDATE teams
+		   SET deleted_at = NOW(), deleted_by = NULLIF($4, ''), updated_at = NOW()
+		 WHERE id = $3 AND company_id = $2`,
+		destID, companyID, targetID, deletedBy,
+	); err != nil {
+		if isUniqueViolation(err) {
+			return ErrProfileTypeConflict
+		}
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+type deleteLockState struct {
+	targetID     string
+	destID       string
+	lockedTarget bool
+	lockedDest   bool
+}
+
+func (s *deleteLockState) applyLockedRow(lid *string, isDef *bool, delAt *time.Time) error {
+	if lid == nil {
+		return nil
+	}
+	if *lid == s.targetID {
+		if isDef != nil && *isDef {
+			return ErrCannotDeleteDefault
+		}
+		if delAt != nil {
+			return ErrNotFound
+		}
+		s.lockedTarget = true
+	}
+	if *lid == s.destID {
+		if delAt != nil {
+			return ErrInvalidMoveTarget
+		}
+		s.lockedDest = true
+	}
+	return nil
+}
+
+func (s *deleteLockState) validate(moveTo string) error {
+	if s.targetID == "" || !s.lockedTarget {
+		return ErrNotFound
+	}
+	if s.destID == "" {
+		if moveTo == "" {
+			return ErrNotFound
+		}
+		return ErrInvalidMoveTarget
+	}
+	if s.destID == s.targetID || !s.lockedDest {
+		return ErrInvalidMoveTarget
+	}
+	return nil
+}
+
+// lockTeamsForDelete resolves target + destination and locks both teams in deterministic ID order FOR UPDATE.
+func lockTeamsForDelete(ctx context.Context, tx pgx.Tx, companyID, id, moveTo string) (string, string, error) {
 	rows, err := tx.Query(ctx, `
 		WITH tgt AS (
 			SELECT id
@@ -555,89 +654,31 @@ func Delete(ctx context.Context, pool *pgxpool.Pool, companyID, id, moveTo, dele
 		companyID, id, moveTo,
 	)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	var (
-		targetID, destID         string
-		lockedTarget, lockedDest bool
-	)
+	defer rows.Close()
+
+	var state deleteLockState
 	for rows.Next() {
 		var (
-			tID, dID string
-			lid      *string
-			isDef    *bool
-			delAt    *time.Time
+			lid   *string
+			isDef *bool
+			delAt *time.Time
 		)
-		if err := rows.Scan(&tID, &dID, &lid, &isDef, &delAt); err != nil {
-			rows.Close()
-			return err
+		if err := rows.Scan(&state.targetID, &state.destID, &lid, &isDef, &delAt); err != nil {
+			return "", "", err
 		}
-		targetID = tID
-		destID = dID
-		if lid == nil {
-			continue
-		}
-		if *lid == targetID {
-			if isDef != nil && *isDef {
-				rows.Close()
-				return ErrCannotDeleteDefault
-			}
-			if delAt != nil {
-				rows.Close()
-				return ErrNotFound
-			}
-			lockedTarget = true
-		}
-		if *lid == destID {
-			if delAt != nil {
-				rows.Close()
-				return ErrInvalidMoveTarget
-			}
-			lockedDest = true
+		if err := state.applyLockedRow(lid, isDef, delAt); err != nil {
+			return "", "", err
 		}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return "", "", err
 	}
-	if targetID == "" || !lockedTarget {
-		return ErrNotFound
+	if err := state.validate(moveTo); err != nil {
+		return "", "", err
 	}
-	if destID == "" {
-		if moveTo == "" {
-			return ErrNotFound
-		}
-		return ErrInvalidMoveTarget
-	}
-	if destID == targetID || !lockedDest {
-		return ErrInvalidMoveTarget
-	}
-
-	// Query 2: Move all active resources and soft-delete the team in 1 atomic CTE.
-	if _, err := tx.Exec(ctx, `
-		WITH upd_users AS (
-			UPDATE users SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
-		),
-		upd_sa AS (
-			UPDATE service_accounts SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
-		),
-		upd_rulebooks AS (
-			UPDATE rulebooks SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3
-		),
-		upd_ept AS (
-			UPDATE entity_profile_type SET team_id = $1, updated_at = NOW() WHERE company_id = $2 AND team_id = $3 AND archived_at IS NULL
-		)
-		UPDATE teams
-		   SET deleted_at = NOW(), deleted_by = NULLIF($4, ''), updated_at = NOW()
-		 WHERE id = $3 AND company_id = $2`,
-		destID, companyID, targetID, deletedBy,
-	); err != nil {
-		if isUniqueViolation(err) {
-			return ErrProfileTypeConflict
-		}
-		return err
-	}
-	return tx.Commit(ctx)
+	return state.targetID, state.destID, nil
 }
 
 // MoveUser reassigns a user to another active team inside a single serialized CTE

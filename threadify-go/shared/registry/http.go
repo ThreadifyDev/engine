@@ -38,39 +38,47 @@ func (r *Runtime) wrap(next http.Handler, acceptDelegated bool) http.Handler {
 			return
 		}
 		if acceptDelegated && req.Header.Get(AccountingDelegationHeader) != "" {
-			cleanup, err := r.acceptDelegation(req)
-			if err != nil {
-				status := StatusCode(err)
-				if errors.Is(err, ErrDelegation) {
-					status = http.StatusUnauthorized
-				}
-				// Invalid or replayed proofs are ordinary metered rejections;
-				// merely adding a header must never bypass request/output quotas.
-				r.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, http.StatusText(status), status) }), false).ServeHTTP(w, req)
-				return
-			}
-			defer cleanup()
-			next.ServeHTTP(w, req)
+			r.serveDelegated(next, w, req)
 			return
 		}
-		// Verified dashboard users skip the request-rate limit only; bandwidth is
-		// still metered below.
-		if !isDashboardSession(req.Context()) {
-			if err := r.Check(req.Context(), InputRequests, 1); err != nil {
-				http.Error(w, http.StatusText(StatusCode(err)), StatusCode(err))
-				return
-			}
-		}
-		writer := &meteredWriter{ResponseWriter: w, r: r, ctx: req.Context()}
-		if req.Body != nil {
-			req.Body = &meteredReader{ReadCloser: req.Body, r: r, ctx: req.Context(), onError: writer.setInputError}
-		}
-		next.ServeHTTP(writer, req)
-		// Empty responses consume a response unit too, while hijacked streams own their framing.
-		if !writer.started && !writer.hijacked {
-			writer.finish()
-		}
+		r.serveMetered(next, w, req)
 	})
+}
+
+func (r *Runtime) serveDelegated(next http.Handler, w http.ResponseWriter, req *http.Request) {
+	cleanup, err := r.acceptDelegation(req)
+	if err != nil {
+		status := StatusCode(err)
+		if errors.Is(err, ErrDelegation) {
+			status = http.StatusUnauthorized
+		}
+		// Invalid or replayed proofs are ordinary metered rejections;
+		// merely adding a header must never bypass request/output quotas.
+		r.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, http.StatusText(status), status) }), false).ServeHTTP(w, req)
+		return
+	}
+	defer cleanup()
+	next.ServeHTTP(w, req)
+}
+
+func (r *Runtime) serveMetered(next http.Handler, w http.ResponseWriter, req *http.Request) {
+	// Verified dashboard users skip the request-rate limit only; bandwidth is
+	// still metered below.
+	if !isDashboardSession(req.Context()) {
+		if err := r.Check(req.Context(), InputRequests, 1); err != nil {
+			http.Error(w, http.StatusText(StatusCode(err)), StatusCode(err))
+			return
+		}
+	}
+	writer := &meteredWriter{ResponseWriter: w, r: r, ctx: req.Context()}
+	if req.Body != nil {
+		req.Body = &meteredReader{ReadCloser: req.Body, r: r, ctx: req.Context(), onError: writer.setInputError}
+	}
+	next.ServeHTTP(writer, req)
+	// Empty responses consume a response unit too, while hijacked streams own their framing.
+	if !writer.started && !writer.hijacked {
+		writer.finish()
+	}
 }
 
 type meteredReader struct {

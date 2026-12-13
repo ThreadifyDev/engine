@@ -102,6 +102,46 @@ func (r *Runtime) stopServer() {
 	r.started = nil
 }
 
+func validateEmbeddedOptions(cfg Options) error {
+	if strings.TrimSpace(cfg.StoreDir) == "" {
+		return fmt.Errorf("embedded NATS requires a persistent store_dir")
+	}
+	if cfg.MaxMemoryBytes <= 0 || cfg.MaxStoreBytes <= 0 {
+		return fmt.Errorf("embedded NATS memory and storage limits must be positive")
+	}
+	return nil
+}
+
+func prepareEmbeddedStore(rawDir string) (string, *os.File, error) {
+	storeDir, err := filepath.Abs(rawDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve embedded NATS storage: %w", err)
+	}
+	if err := os.MkdirAll(storeDir, 0700); err != nil {
+		return "", nil, fmt.Errorf("create embedded NATS storage: %w", err)
+	}
+	// Fail before starting any goroutines if the persistent directory is unusable.
+	probe, err := os.CreateTemp(storeDir, ".threadify-write-check-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("embedded NATS storage is not writable: %w", err)
+	}
+	probe.Close()
+	if err := os.Remove(probe.Name()); err != nil {
+		return "", nil, fmt.Errorf("clean embedded NATS storage probe: %w", err)
+	}
+	// Keep the lock file in place across shutdowns so another process cannot
+	// lock a replacement inode while an existing process still owns this one.
+	lock, err := os.OpenFile(filepath.Join(storeDir, ".threadify.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return "", nil, fmt.Errorf("open embedded NATS storage lock: %w", err)
+	}
+	if err := lockFile(lock); err != nil {
+		lock.Close()
+		return "", nil, fmt.Errorf("lock embedded NATS storage (another Threadify process may be using store_dir): %w", err)
+	}
+	return storeDir, lock, nil
+}
+
 // Start validates storage configuration and launches the embedded broker when cfg.Mode is "embedded".
 func Start(ctx context.Context, cfg Options) (*Runtime, error) {
 	if err := ctx.Err(); err != nil {
@@ -115,38 +155,14 @@ func Start(ctx context.Context, cfg Options) (*Runtime, error) {
 	default:
 		return nil, fmt.Errorf("NATS mode must be embedded or external")
 	}
-	if strings.TrimSpace(cfg.StoreDir) == "" {
-		return nil, fmt.Errorf("embedded NATS requires a persistent store_dir")
+	if err := validateEmbeddedOptions(cfg); err != nil {
+		return nil, err
 	}
-	if cfg.MaxMemoryBytes <= 0 || cfg.MaxStoreBytes <= 0 {
-		return nil, fmt.Errorf("embedded NATS memory and storage limits must be positive")
-	}
-	storeDir, err := filepath.Abs(cfg.StoreDir)
+	storeDir, storeLock, err := prepareEmbeddedStore(cfg.StoreDir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve embedded NATS storage: %w", err)
+		return nil, err
 	}
-	if err := os.MkdirAll(storeDir, 0700); err != nil {
-		return nil, fmt.Errorf("create embedded NATS storage: %w", err)
-	}
-	// Fail before starting any goroutines if the persistent directory is unusable.
-	probe, err := os.CreateTemp(storeDir, ".threadify-write-check-*")
-	if err != nil {
-		return nil, fmt.Errorf("embedded NATS storage is not writable: %w", err)
-	}
-	probe.Close()
-	if err := os.Remove(probe.Name()); err != nil {
-		return nil, fmt.Errorf("clean embedded NATS storage probe: %w", err)
-	}
-	// Keep the lock file in place across shutdowns so another process cannot
-	// lock a replacement inode while an existing process still owns this one.
-	r.storeLock, err = os.OpenFile(filepath.Join(storeDir, ".threadify.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("open embedded NATS storage lock: %w", err)
-	}
-	if err := lockFile(r.storeLock); err != nil {
-		r.storeLock.Close()
-		return nil, fmt.Errorf("lock embedded NATS storage (another Threadify process may be using store_dir): %w", err)
-	}
+	r.storeLock = storeLock
 	r.storeDir = storeDir
 	r.maxMemoryBytes = cfg.MaxMemoryBytes
 	r.maxStoreBytes = cfg.MaxStoreBytes
@@ -157,17 +173,25 @@ func Start(ctx context.Context, cfg Options) (*Runtime, error) {
 	return r, nil
 }
 
+func (r *Runtime) canReconcile(shrink func(context.Context, []nats.Option) error) (bool, error) {
+	// External mode, nil receivers, or nil shrink callbacks have no embedded server to reconcile.
+	if r == nil || r.server == nil || shrink == nil {
+		return false, nil
+	}
+	// Refuse to reload or restart a runtime that has already started closing.
+	if r.closed.Load() {
+		return false, fmt.Errorf("reconcile embedded NATS: runtime is closed")
+	}
+	return true, nil
+}
+
 // ReconcileOvercommittedStore shrinks retained streams when their combined JetStream reservations exceed the configured embedded ceiling.
 // nats-server rejects stream updates (including shrinks) while reserved bytes exceed MaxStore or MaxMemory, so this temporarily raises
 // the embedded ceiling via ReloadOptions, invokes shrink, and restarts the server under the strict configured limits.
 func (r *Runtime) ReconcileOvercommittedStore(ctx context.Context, shrink func(context.Context, []nats.Option) error) error {
-	// External mode, nil receivers, or nil shrink callbacks have no embedded server to reconcile.
-	if r == nil || r.server == nil || shrink == nil {
-		return nil
-	}
-	// Refuse to reload or restart a runtime that has already started closing.
-	if r.closed.Load() {
-		return fmt.Errorf("reconcile embedded NATS: runtime is closed")
+	ok, err := r.canReconcile(shrink)
+	if !ok || err != nil {
+		return err
 	}
 	memReserved, storeReserved, err := r.server.JetStreamReservedResources()
 	if err != nil {

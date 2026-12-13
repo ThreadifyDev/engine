@@ -76,35 +76,9 @@ func (r *SigningKeyRepository) EnsureActiveKey(ctx context.Context) (*ledger.Key
 		return nil, fmt.Errorf("acquire signing key lock: %w", err)
 	}
 
-	var (
-		keyID       string
-		algorithm   string
-		privateSeed []byte
-		encrypted   bool
-		createdAt   time.Time
-	)
-	err = tx.QueryRow(ctx, `
-		SELECT key_id, algorithm, private_seed, encrypted, created_at
-		FROM signing_keys
-		WHERE status = 'active'
-		ORDER BY created_at DESC
-		LIMIT 1`,
-	).Scan(&keyID, &algorithm, &privateSeed, &encrypted, &createdAt)
-
-	var kp *ledger.KeyPair
-	switch {
-	case err == nil:
-		kp, err = r.unwrapKeyPair(keyID, algorithm, privateSeed, encrypted, createdAt)
-		if err != nil {
-			return nil, err
-		}
-	case errors.Is(err, pgx.ErrNoRows):
-		kp, err = r.insertFreshActiveKeyTx(ctx, tx)
-		if err != nil {
-			return nil, err
-		}
-	default:
-		return nil, fmt.Errorf("query active signing key: %w", err)
+	kp, err := r.loadOrCreateActiveKeyTx(ctx, tx)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -115,6 +89,32 @@ func (r *SigningKeyRepository) EnsureActiveKey(ctx context.Context) (*ledger.Key
 	r.active = kp
 	r.pubCache[kp.KeyID] = &pub
 	return kp, nil
+}
+
+func (r *SigningKeyRepository) loadOrCreateActiveKeyTx(ctx context.Context, tx pgx.Tx) (*ledger.KeyPair, error) {
+	var (
+		keyID       string
+		algorithm   string
+		privateSeed []byte
+		encrypted   bool
+		createdAt   time.Time
+	)
+	err := tx.QueryRow(ctx, `
+		SELECT key_id, algorithm, private_seed, encrypted, created_at
+		FROM signing_keys
+		WHERE status = 'active'
+		ORDER BY created_at DESC
+		LIMIT 1`,
+	).Scan(&keyID, &algorithm, &privateSeed, &encrypted, &createdAt)
+
+	switch {
+	case err == nil:
+		return r.unwrapKeyPair(keyID, algorithm, privateSeed, encrypted, createdAt)
+	case errors.Is(err, pgx.ErrNoRows):
+		return r.insertFreshActiveKeyTx(ctx, tx)
+	default:
+		return nil, fmt.Errorf("query active signing key: %w", err)
+	}
 }
 
 // GetPublicKey loads the public half of a signing key by its key ID. It checks
@@ -239,21 +239,40 @@ func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, 
 	if err != nil {
 		return nil, fmt.Errorf("acquire rotate signing key conn: %w", err)
 	}
-	defer func() {
-		if conn.Conn().PgConn().TxStatus() != 'I' {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = conn.Exec(rbCtx, "ROLLBACK")
-			rbCancel()
-		}
-		conn.Release()
-	}()
+	defer releaseSigningKeyConn(conn)
 
-	type retiredRow struct {
-		keyID     string
-		retiredAt time.Time
+	retired, err := execRotateKeyBatch(ctx, conn, kp, pubJSON, storedSeed, encrypted)
+	if err != nil {
+		return nil, err
 	}
-	var retired []retiredRow
 
+	r.markRetiredKeysInCache(retired)
+	r.active = kp
+	r.pubCache[kp.KeyID] = &pub
+	return kp, nil
+}
+
+type retiredSigningKey struct {
+	keyID     string
+	retiredAt time.Time
+}
+
+func releaseSigningKeyConn(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
+}
+
+func execRotateKeyBatch(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	kp *ledger.KeyPair,
+	pubJSON, storedSeed []byte,
+	encrypted bool,
+) ([]retiredSigningKey, error) {
 	batch := &pgx.Batch{}
 	batch.Queue("BEGIN")
 	batch.Queue(signingKeyAdvisoryLockSQL)
@@ -277,43 +296,56 @@ func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, 
 	_, errBegin := br.Exec()
 	_, errLock := br.Exec()
 	rows, errRotate := br.Query()
-	var errScan error
+	var (
+		retired []retiredSigningKey
+		errScan error
+	)
 	if errRotate == nil {
-		for rows.Next() {
-			var rr retiredRow
-			if sErr := rows.Scan(&rr.keyID, &rr.retiredAt); sErr != nil {
-				errScan = sErr
-				break
-			}
-			retired = append(retired, rr)
-		}
-		if errScan == nil {
-			errScan = rows.Err()
-		}
-		rows.Close()
+		retired, errScan = scanRetiredSigningKeys(rows)
 	}
 	_, errCommit := br.Exec()
 	errClose := br.Close()
 
-	if errBegin != nil {
-		return nil, fmt.Errorf("begin rotate signing key tx: %w", errBegin)
+	if err := firstRotateKeyError(errBegin, errLock, errRotate, errScan, errCommit, errClose); err != nil {
+		return nil, err
 	}
-	if errLock != nil {
-		return nil, fmt.Errorf("acquire signing key lock: %w", errLock)
-	}
-	if errRotate != nil {
-		return nil, fmt.Errorf("rotate signing key: %w", errRotate)
-	}
-	if errScan != nil {
-		return nil, fmt.Errorf("scan retired signing key: %w", errScan)
-	}
-	if errCommit != nil {
-		return nil, fmt.Errorf("commit rotate signing key tx: %w", errCommit)
-	}
-	if errClose != nil {
-		return nil, fmt.Errorf("close rotate signing key batch: %w", errClose)
-	}
+	return retired, nil
+}
 
+func scanRetiredSigningKeys(rows pgx.Rows) ([]retiredSigningKey, error) {
+	defer rows.Close()
+	var retired []retiredSigningKey
+	for rows.Next() {
+		var rr retiredSigningKey
+		if err := rows.Scan(&rr.keyID, &rr.retiredAt); err != nil {
+			return nil, err
+		}
+		retired = append(retired, rr)
+	}
+	return retired, rows.Err()
+}
+
+func firstRotateKeyError(errBegin, errLock, errRotate, errScan, errCommit, errClose error) error {
+	stages := []struct {
+		err error
+		msg string
+	}{
+		{errBegin, "begin rotate signing key tx"},
+		{errLock, "acquire signing key lock"},
+		{errRotate, "rotate signing key"},
+		{errScan, "scan retired signing key"},
+		{errCommit, "commit rotate signing key tx"},
+		{errClose, "close rotate signing key batch"},
+	}
+	for _, s := range stages {
+		if s.err != nil {
+			return fmt.Errorf("%s: %w", s.msg, s.err)
+		}
+	}
+	return nil
+}
+
+func (r *SigningKeyRepository) markRetiredKeysInCache(retired []retiredSigningKey) {
 	for _, rr := range retired {
 		if cached, ok := r.pubCache[rr.keyID]; ok && cached != nil {
 			t := rr.retiredAt.UTC()
@@ -321,9 +353,6 @@ func (r *SigningKeyRepository) RotateKey(ctx context.Context) (*ledger.KeyPair, 
 			cached.RetiredAt = &t
 		}
 	}
-	r.active = kp
-	r.pubCache[kp.KeyID] = &pub
-	return kp, nil
 }
 
 func (r *SigningKeyRepository) wrapSeeds(seeds []byte) ([]byte, bool, error) {

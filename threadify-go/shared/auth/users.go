@@ -163,20 +163,13 @@ func (s *BrowserService) ListUsers(ctx context.Context, actor *TokenClaims) ([]E
 
 // CreateInvitedUserWithRoles reserves an email with one or more app_level roles; repeated identical invitations are idempotent.
 func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *TokenClaims, email, name string, roles []string, teamID string) (EngineUser, bool, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	name = strings.TrimSpace(name)
-	teamID = strings.TrimSpace(teamID)
-	address, err := mail.ParseAddress(email)
-	normalizedRoles, rolesErr := normalizeUserRoles(roles)
-	if err != nil || address.Address != email || len(email) > 255 || len(name) > 255 || rolesErr != nil {
-		return EngineUser{}, false, ErrInvalidUser
+	email, name, teamID, normalizedRoles, err := normalizeInviteInput(email, name, roles, teamID)
+	if err != nil {
+		return EngineUser{}, false, err
 	}
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
-		return EngineUser{}, false, ErrUserDenied
-	}
-	permittedRoles := rolesGrantingPermission("member.invite")
-	if len(permittedRoles) == 0 {
-		return EngineUser{}, false, ErrUserDenied
+	permittedRoles, err := s.requireCompanyPermission(actor, "member.invite")
+	if err != nil {
+		return EngineUser{}, false, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -184,6 +177,48 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 	}
 	defer tx.Rollback(ctx)
 
+	targetTeamID, err := s.authorizeAndResolveInviteTeam(ctx, tx, actor, permittedRoles, normalizedRoles, teamID)
+	if err != nil {
+		return EngineUser{}, false, err
+	}
+	existing, found, err := lookupExistingUserByEmail(ctx, tx, actor.CompanyID, email, name, targetTeamID, normalizedRoles)
+	if err != nil {
+		return EngineUser{}, false, err
+	}
+	if found {
+		return existing, false, tx.Commit(ctx)
+	}
+	u := EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: normalizedRoles, TeamID: targetTeamID}
+	if err := s.insertInvitedUser(ctx, tx, actor, u, normalizedRoles); err != nil {
+		return EngineUser{}, false, err
+	}
+	return u, true, tx.Commit(ctx)
+}
+
+func normalizeInviteInput(email, name string, roles []string, teamID string) (string, string, string, []string, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	name = strings.TrimSpace(name)
+	teamID = strings.TrimSpace(teamID)
+	address, err := mail.ParseAddress(email)
+	normalizedRoles, rolesErr := normalizeUserRoles(roles)
+	if err != nil || address.Address != email || len(email) > 255 || len(name) > 255 || rolesErr != nil {
+		return "", "", "", nil, ErrInvalidUser
+	}
+	return email, name, teamID, normalizedRoles, nil
+}
+
+func (s *BrowserService) requireCompanyPermission(actor *TokenClaims, perm string) ([]string, error) {
+	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
+		return nil, ErrUserDenied
+	}
+	permittedRoles := rolesGrantingPermission(perm)
+	if len(permittedRoles) == 0 {
+		return nil, ErrUserDenied
+	}
+	return permittedRoles, nil
+}
+
+func (s *BrowserService) authorizeAndResolveInviteTeam(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permittedRoles, normalizedRoles []string, teamID string) (string, error) {
 	var (
 		authOK        bool
 		teamFound     bool
@@ -191,7 +226,7 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 		teamIsDefault bool
 		teamDeleted   bool
 	)
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH _lock AS (
 			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
 		),
@@ -229,24 +264,28 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, teamID,
 	).Scan(&authOK, &teamFound, &targetTeamID, &teamIsDefault, &teamDeleted)
 	if err != nil {
-		return EngineUser{}, false, err
+		return "", err
 	}
 	if !authOK {
-		return EngineUser{}, false, ErrUserDenied
+		return "", ErrUserDenied
 	}
 	if !teamFound {
-		return EngineUser{}, false, teams.ErrNotFound
+		return "", teams.ErrNotFound
 	}
 	if teamDeleted {
-		return EngineUser{}, false, teams.ErrTeamDeleted
+		return "", teams.ErrTeamDeleted
 	}
 	if slices.Contains(normalizedRoles, "admin") && !teamIsDefault {
-		return EngineUser{}, false, teams.ErrAdminMustBeDefault
+		return "", teams.ErrAdminMustBeDefault
 	}
+	return targetTeamID, nil
+}
+
+func lookupExistingUserByEmail(ctx context.Context, tx pgx.Tx, companyID, email, name, targetTeamID string, normalizedRoles []string) (EngineUser, bool, error) {
 	var u EngineUser
 	var company string
 	var existingRoles []string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT u.id,
 		       u.email,
 		       COALESCE(u.full_name, ''),
@@ -264,21 +303,24 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 		 FOR UPDATE`,
 		email,
 	).Scan(&u.ID, &u.Email, &u.FullName, &u.Status, &company, &u.TeamID, &existingRoles)
-	if err == nil {
-		if company != actor.CompanyID || u.Status != "invited" {
-			return EngineUser{}, false, ErrUserConflict
-		}
-		if !slices.Equal(existingRoles, normalizedRoles) || u.FullName != name || u.TeamID != targetTeamID {
-			return EngineUser{}, false, ErrUserConflict
-		}
-		u.Roles = existingRoles
-		return u, false, tx.Commit(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EngineUser{}, false, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil {
 		return EngineUser{}, false, err
 	}
-	u = EngineUser{ID: newUserID(), Email: email, FullName: name, Status: "invited", Roles: normalizedRoles, TeamID: targetTeamID}
-	_, err = tx.Exec(ctx, `
+	if company != companyID || u.Status != "invited" {
+		return EngineUser{}, false, ErrUserConflict
+	}
+	if !slices.Equal(existingRoles, normalizedRoles) || u.FullName != name || u.TeamID != targetTeamID {
+		return EngineUser{}, false, ErrUserConflict
+	}
+	u.Roles = existingRoles
+	return u, true, nil
+}
+
+func (s *BrowserService) insertInvitedUser(ctx context.Context, tx pgx.Tx, actor *TokenClaims, u EngineUser, normalizedRoles []string) error {
+	_, err := tx.Exec(ctx, `
 		WITH ins_user AS (
 			INSERT INTO users(id,company_id,email,full_name,status,email_verified,onboarding_completed,first_instrumentation_done,team_id)
 			VALUES($1::varchar,$2::varchar,$3::varchar,$4::varchar,'invited',false,true,true,$5::varchar)
@@ -293,52 +335,83 @@ func (s *BrowserService) CreateInvitedUserWithRoles(ctx context.Context, actor *
 		u.ID, actor.CompanyID, u.Email, u.FullName, u.TeamID, normalizedRoles, actor.UserID, s.now().UTC(),
 	)
 	if err != nil {
-		return EngineUser{}, false, ErrUserConflict
+		return ErrUserConflict
 	}
-	return u, true, tx.Commit(ctx)
+	return nil
+}
+
+type parsedUserChange struct {
+	targetRoles   []string
+	hasRoleUpdate bool
+	requiredPerm  string
+}
+
+func (c UserChange) isEmpty() bool {
+	return c.FullName == nil && c.Role == nil && c.Roles == nil && c.Status == nil
+}
+
+func parseUserChange(change UserChange) (parsedUserChange, error) {
+	if change.isEmpty() {
+		return parsedUserChange{}, ErrInvalidUser
+	}
+	if change.FullName != nil && len(strings.TrimSpace(*change.FullName)) > 255 {
+		return parsedUserChange{}, ErrInvalidUser
+	}
+	targetRoles, hasRoleUpdate, err := parseUserChangeRoles(change)
+	if err != nil {
+		return parsedUserChange{}, err
+	}
+	requiredPerm, err := parseUserChangeStatus(change.Status)
+	if err != nil {
+		return parsedUserChange{}, err
+	}
+	return parsedUserChange{targetRoles: targetRoles, hasRoleUpdate: hasRoleUpdate, requiredPerm: requiredPerm}, nil
+}
+
+func parseUserChangeStatus(status *string) (string, error) {
+	if status == nil {
+		return "member.update", nil
+	}
+	switch *status {
+	case "active", "suspended":
+		return "member.update", nil
+	case "archived":
+		return "member.delete", nil
+	default:
+		return "", ErrInvalidUser
+	}
+}
+
+func parseUserChangeRoles(change UserChange) ([]string, bool, error) {
+	if change.Roles != nil {
+		normalized, err := normalizeUserRoles(*change.Roles)
+		if err != nil {
+			return nil, false, ErrInvalidUser
+		}
+		if change.Role != nil && !slices.Equal(normalized, []string{strings.TrimSpace(*change.Role)}) {
+			return nil, false, ErrInvalidUser
+		}
+		return normalized, true, nil
+	}
+	if change.Role != nil {
+		normalized, err := normalizeUserRoles([]string{*change.Role})
+		if err != nil {
+			return nil, false, ErrInvalidUser
+		}
+		return normalized, true, nil
+	}
+	return nil, false, nil
 }
 
 // ChangeUser never activates an invitation or resurrects an archived identity; sign-in owns first activation.
 func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id string, change UserChange) (EngineUser, error) {
-	if change.FullName == nil && change.Role == nil && change.Roles == nil && change.Status == nil {
-		return EngineUser{}, ErrInvalidUser
+	parsed, err := parseUserChange(change)
+	if err != nil {
+		return EngineUser{}, err
 	}
-	if change.FullName != nil && len(strings.TrimSpace(*change.FullName)) > 255 {
-		return EngineUser{}, ErrInvalidUser
-	}
-	var targetRoles []string
-	hasRoleUpdate := false
-	if change.Roles != nil {
-		normalized, err := normalizeUserRoles(*change.Roles)
-		if err != nil {
-			return EngineUser{}, ErrInvalidUser
-		}
-		if change.Role != nil && !slices.Equal(normalized, []string{strings.TrimSpace(*change.Role)}) {
-			return EngineUser{}, ErrInvalidUser
-		}
-		targetRoles = normalized
-		hasRoleUpdate = true
-	} else if change.Role != nil {
-		normalized, err := normalizeUserRoles([]string{*change.Role})
-		if err != nil {
-			return EngineUser{}, ErrInvalidUser
-		}
-		targetRoles = normalized
-		hasRoleUpdate = true
-	}
-	if change.Status != nil && *change.Status != "active" && *change.Status != "suspended" && *change.Status != "archived" {
-		return EngineUser{}, ErrInvalidUser
-	}
-	requiredPerm := "member.update"
-	if change.Status != nil && *change.Status == "archived" {
-		requiredPerm = "member.delete"
-	}
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
-		return EngineUser{}, ErrUserDenied
-	}
-	permittedRoles := rolesGrantingPermission(requiredPerm)
-	if len(permittedRoles) == 0 {
-		return EngineUser{}, ErrUserDenied
+	permittedRoles, err := s.requireCompanyPermission(actor, parsed.requiredPerm)
+	if err != nil {
+		return EngineUser{}, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -346,6 +419,23 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 	}
 	defer tx.Rollback(ctx)
 
+	u, existingRoles, defaultTeamID, err := s.loadTargetUserForChange(ctx, tx, actor, permittedRoles, id)
+	if err != nil {
+		return EngineUser{}, err
+	}
+	if err := applyUserChangeFields(&u, change, parsed, defaultTeamID); err != nil {
+		return EngineUser{}, err
+	}
+	if err := persistUserChangeBatch(ctx, tx, actor, id, &u, existingRoles, parsed); err != nil {
+		return EngineUser{}, err
+	}
+	if err := s.finalizeUserChangeAndAudit(ctx, tx, actor, id, u.Status, change.Status != nil || parsed.hasRoleUpdate); err != nil {
+		return EngineUser{}, err
+	}
+	return u, tx.Commit(ctx)
+}
+
+func (s *BrowserService) loadTargetUserForChange(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permittedRoles []string, id string) (EngineUser, []string, string, error) {
 	var (
 		authOK        bool
 		userFound     bool
@@ -353,7 +443,7 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		existingRoles []string
 		defaultTeamID string
 	)
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH _lock AS (
 			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
 		),
@@ -395,23 +485,24 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		actor.UserID, actor.PrincipalType, permittedRoles, actor.CompanyID, id,
 	).Scan(&authOK, &userFound, &u.ID, &u.Email, &u.FullName, &u.Status, &u.TeamID, &existingRoles, &defaultTeamID)
 	if err != nil {
-		return EngineUser{}, err
+		return EngineUser{}, nil, "", err
 	}
 	if !authOK {
-		return EngineUser{}, ErrUserDenied
+		return EngineUser{}, nil, "", ErrUserDenied
 	}
 	if !userFound {
-		return EngineUser{}, ErrUserMissing
+		return EngineUser{}, nil, "", ErrUserMissing
 	}
+	return u, existingRoles, defaultTeamID, nil
+}
+
+func applyUserChangeFields(u *EngineUser, change UserChange, parsed parsedUserChange, defaultTeamID string) error {
 	if u.Status == "archived" {
-		return EngineUser{}, ErrUserConflict
+		return ErrUserConflict
 	}
 	if change.Status != nil {
-		if *change.Status == "active" && u.Status != "suspended" && u.Status != "active" {
-			return EngineUser{}, ErrUserConflict
-		}
-		if *change.Status == "suspended" && u.Status != "active" && u.Status != "suspended" {
-			return EngineUser{}, ErrUserConflict
+		if !validStatusTransition(u.Status, *change.Status) {
+			return ErrUserConflict
 		}
 		u.Status = *change.Status
 	}
@@ -419,36 +510,48 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 		u.FullName = strings.TrimSpace(*change.FullName)
 	}
 	// Admins must always belong to the Default team.
-	if hasRoleUpdate && slices.Contains(targetRoles, "admin") {
+	if parsed.hasRoleUpdate && slices.Contains(parsed.targetRoles, "admin") {
 		if defaultTeamID == "" {
-			return EngineUser{}, teams.ErrNotFound
+			return teams.ErrNotFound
 		}
 		u.TeamID = defaultTeamID
 	}
+	return nil
+}
 
+func validStatusTransition(current, next string) bool {
+	if next == "active" {
+		return current == "suspended" || current == "active"
+	}
+	if next == "suspended" {
+		return current == "active" || current == "suspended"
+	}
+	return true
+}
+
+func persistUserChangeBatch(ctx context.Context, tx pgx.Tx, actor *TokenClaims, id string, u *EngineUser, existingRoles []string, parsed parsedUserChange) error {
 	batch := &pgx.Batch{}
 	batch.Queue(`UPDATE users SET full_name=$2,status=$3,team_id=$4 WHERE id=$1`, id, u.FullName, u.Status, u.TeamID)
-	if hasRoleUpdate {
+	if parsed.hasRoleUpdate {
 		// Keep one round-trip while ensuring retained roles are deleted before reinsertion.
 		// Independent data-modifying CTEs do not guarantee that execution order.
 		batch.Queue(`DELETE FROM user_roles WHERE principal_id=$1 AND principal_type='user'`, id)
 		batch.Queue(`INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by)
-			SELECT $1,'user',r,$3 FROM UNNEST($2::text[]) AS r`, id, targetRoles, actor.UserID)
-		u.Roles = append([]string{}, targetRoles...)
+			SELECT $1,'user',r,$3 FROM UNNEST($2::text[]) AS r`, id, parsed.targetRoles, actor.UserID)
+		u.Roles = append([]string{}, parsed.targetRoles...)
 	} else if existingRoles == nil {
 		u.Roles = []string{}
 	} else {
 		u.Roles = existingRoles
 	}
-	if err = tx.SendBatch(ctx, batch).Close(); err != nil {
-		return EngineUser{}, err
-	}
+	return tx.SendBatch(ctx, batch).Close()
+}
 
+func (s *BrowserService) finalizeUserChangeAndAudit(ctx context.Context, tx pgx.Tx, actor *TokenClaims, id, status string, invalidateSessions bool) error {
 	now := s.now().UTC()
-	invalidateSessions := change.Status != nil || hasRoleUpdate
-	archiveKeys := u.Status == "archived"
+	archiveKeys := status == "archived"
 	var admins int
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH admin_cnt AS (
 			SELECT count(*)::int AS cnt
 			  FROM users u
@@ -483,15 +586,15 @@ func (s *BrowserService) ChangeUser(ctx context.Context, actor *TokenClaims, id 
 			 WHERE cnt > 0
 		)
 		SELECT cnt FROM admin_cnt`,
-		actor.CompanyID, id, now, invalidateSessions, archiveKeys, actor.UserID, "user.updated:"+u.Status,
+		actor.CompanyID, id, now, invalidateSessions, archiveKeys, actor.UserID, "user.updated:"+status,
 	).Scan(&admins)
 	if err != nil {
-		return EngineUser{}, err
+		return err
 	}
 	if admins == 0 {
-		return EngineUser{}, ErrLastAdmin
+		return ErrLastAdmin
 	}
-	return u, tx.Commit(ctx)
+	return nil
 }
 func (s *BrowserService) auditUser(ctx context.Context, tx pgx.Tx, actor, id, action string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO threadify_user_audit(company_id,actor_id,user_id,action,created_at) VALUES($1,$2,$3,$4,$5)`, s.registry.CompanyID(), actor, id, action, s.now().UTC())

@@ -276,7 +276,32 @@ func (r *MetricsRepository) EvaluateEntityMetricsBatch(
 		return resultsOut, errsOut
 	}
 
-	maxDuration := 92 * 24 * time.Hour
+	valid := filterValidMetricBatchQueries(queries, errsOut)
+	if len(valid) == 0 {
+		return resultsOut, errsOut
+	}
+
+	teamIDs := resolveMetricTeamIDs(ctx)
+	pipelineOK, failedIdx := r.runEntityMetricsBatchPipeline(ctx, entityRefValue, entityRefKeys, teamIDs, valid, resultsOut, errsOut)
+	if !pipelineOK && failedIdx >= 0 {
+		r.runEntityMetricsFallback(ctx, entityRefValue, entityRefKeys, valid, failedIdx, resultsOut, errsOut)
+	}
+	return resultsOut, errsOut
+}
+
+const maxMetricTimeRange = 92 * 24 * time.Hour
+
+func validateMetricTimeRange(startTime, endTime time.Time) error {
+	if startTime.After(endTime) {
+		return fmt.Errorf("startTime cannot be after endTime")
+	}
+	if endTime.Sub(startTime) > maxMetricTimeRange {
+		return fmt.Errorf("time range exceeds the maximum allowed 3 months")
+	}
+	return nil
+}
+
+func filterValidMetricBatchQueries(queries []MetricBatchQuery, errsOut map[string]error) []MetricBatchQuery {
 	valid := make([]MetricBatchQuery, 0, len(queries))
 	for _, q := range queries {
 		if !q.SkipTeamScopeValidation {
@@ -285,114 +310,159 @@ func (r *MetricsRepository) EvaluateEntityMetricsBatch(
 				continue
 			}
 		}
-		if q.StartTime.After(q.EndTime) {
-			errsOut[q.Key] = fmt.Errorf("startTime cannot be after endTime")
-			continue
-		}
-		if q.EndTime.Sub(q.StartTime) > maxDuration {
-			errsOut[q.Key] = fmt.Errorf("time range exceeds the maximum allowed 3 months")
+		if err := validateMetricTimeRange(q.StartTime, q.EndTime); err != nil {
+			errsOut[q.Key] = err
 			continue
 		}
 		valid = append(valid, q)
 	}
-	if len(valid) == 0 {
-		return resultsOut, errsOut
+	return valid
+}
+
+func buildMetricQueryArgs(
+	startTime, endTime time.Time,
+	entityRefValue string,
+	entityRefKeys, teamIDs []string,
+	params map[string]any,
+) pgx.NamedArgs {
+	args := pgx.NamedArgs{
+		"start_time": startTime,
+		"end_time":   endTime,
+		"ref_value":  entityRefValue,
+		"ref_keys":   entityRefKeys,
+		"team_ids":   teamIDs,
 	}
-
-	teamIDs := resolveMetricTeamIDs(ctx)
-	pipelineOK, failedIdx := func() (bool, int) {
-		select {
-		case r.sem <- struct{}{}:
-			defer func() { <-r.sem }()
-		case <-ctx.Done():
-			for _, q := range valid {
-				errsOut[q.Key] = ctx.Err()
-			}
-			return true, -1
+	for k, v := range params {
+		if _, exists := args[k]; !exists {
+			args[k] = normalizeMetricParam(v)
 		}
+	}
+	return args
+}
 
-		timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
+func wrapLimitedMetricQuery(sqlQuery string) (cleanQuery, limitedQuery string) {
+	// Remove ALL semicolons from the template SQL — they are statement terminators
+	// and are invalid inside the subquery wrapper we add for safety.
+	cleanQuery = strings.TrimSpace(strings.ReplaceAll(sqlQuery, ";", ""))
+	limitedQuery = fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
+	return cleanQuery, limitedQuery
+}
 
-		conn, err := r.db.Acquire(timeoutCtx)
-		if err != nil {
-			return false, 0
-		}
-		defer func() {
-			if conn.Conn().PgConn().TxStatus() != 'I' {
-				rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = conn.Exec(rbCtx, "ROLLBACK")
-				rbCancel()
-			}
-			conn.Release()
-		}()
+func releaseMetricConn(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
+}
 
-		batch := &pgx.Batch{}
-		batch.Queue("BEGIN READ ONLY")
-		batch.Queue("SET LOCAL statement_timeout = '20s'")
+func (r *MetricsRepository) acquireMetricSemaphore(ctx context.Context) error {
+	select {
+	case r.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *MetricsRepository) runEntityMetricsBatchPipeline(
+	ctx context.Context,
+	entityRefValue string,
+	entityRefKeys, teamIDs []string,
+	valid []MetricBatchQuery,
+	resultsOut map[string][]map[string]any,
+	errsOut map[string]error,
+) (bool, int) {
+	if err := r.acquireMetricSemaphore(ctx); err != nil {
 		for _, q := range valid {
-			args := pgx.NamedArgs{
-				"start_time": q.StartTime,
-				"end_time":   q.EndTime,
-				"ref_value":  entityRefValue,
-				"ref_keys":   entityRefKeys,
-				"team_ids":   teamIDs,
-			}
-			for k, v := range q.Params {
-				if _, exists := args[k]; !exists {
-					args[k] = normalizeMetricParam(v)
-				}
-			}
-			cleanQuery := strings.TrimSpace(strings.ReplaceAll(q.SQL, ";", ""))
-			limitedQuery := fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
-			batch.Queue(limitedQuery, args)
-		}
-		batch.Queue("COMMIT")
-
-		br := conn.SendBatch(timeoutCtx, batch)
-		defer br.Close()
-
-		if _, err := br.Exec(); err != nil {
-			return false, 0
-		}
-		if _, err := br.Exec(); err != nil {
-			return false, 0
-		}
-		for i, q := range valid {
-			rows, err := br.Query()
-			if err != nil {
-				errsOut[q.Key] = fmt.Errorf("failed to execute metrics query: %w", err)
-				return false, i + 1
-			}
-			collected, collectErr := pgx.CollectRows(rows, pgx.RowToMap)
-			rows.Close()
-			if collectErr != nil {
-				errsOut[q.Key] = fmt.Errorf("error collecting metrics results: %w", collectErr)
-				return false, i + 1
-			}
-			resultsOut[q.Key] = collected
-		}
-		if _, err := br.Exec(); err != nil {
-			return false, 0
+			errsOut[q.Key] = err
 		}
 		return true, -1
-	}()
+	}
+	defer func() { <-r.sem }()
 
-	if !pipelineOK && failedIdx >= 0 {
-		for i := failedIdx; i < len(valid); i++ {
-			q := valid[i]
-			if _, alreadyDone := resultsOut[q.Key]; alreadyDone {
-				continue
-			}
-			rows, err := r.evaluateEntityMetric(ctx, q.SQL, entityRefValue, entityRefKeys, q.StartTime, q.EndTime, q.Params)
-			if err != nil {
-				errsOut[q.Key] = err
-			} else {
-				resultsOut[q.Key] = rows
-			}
+	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	conn, err := r.db.Acquire(timeoutCtx)
+	if err != nil {
+		return false, 0
+	}
+	defer releaseMetricConn(conn)
+
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN READ ONLY")
+	batch.Queue("SET LOCAL statement_timeout = '20s'")
+	for _, q := range valid {
+		args := buildMetricQueryArgs(q.StartTime, q.EndTime, entityRefValue, entityRefKeys, teamIDs, q.Params)
+		_, limitedQuery := wrapLimitedMetricQuery(q.SQL)
+		batch.Queue(limitedQuery, args)
+	}
+	batch.Queue("COMMIT")
+
+	br := conn.SendBatch(timeoutCtx, batch)
+	defer br.Close()
+
+	if _, err := br.Exec(); err != nil {
+		return false, 0
+	}
+	if _, err := br.Exec(); err != nil {
+		return false, 0
+	}
+	if ok, nextIdx := collectMetricBatchResults(br, valid, resultsOut, errsOut); !ok {
+		return false, nextIdx
+	}
+	if _, err := br.Exec(); err != nil {
+		return false, 0
+	}
+	return true, -1
+}
+
+func collectMetricBatchResults(
+	br pgx.BatchResults,
+	valid []MetricBatchQuery,
+	resultsOut map[string][]map[string]any,
+	errsOut map[string]error,
+) (bool, int) {
+	for i, q := range valid {
+		rows, err := br.Query()
+		if err != nil {
+			errsOut[q.Key] = fmt.Errorf("failed to execute metrics query: %w", err)
+			return false, i + 1
+		}
+		collected, collectErr := pgx.CollectRows(rows, pgx.RowToMap)
+		rows.Close()
+		if collectErr != nil {
+			errsOut[q.Key] = fmt.Errorf("error collecting metrics results: %w", collectErr)
+			return false, i + 1
+		}
+		resultsOut[q.Key] = collected
+	}
+	return true, -1
+}
+
+func (r *MetricsRepository) runEntityMetricsFallback(
+	ctx context.Context,
+	entityRefValue string,
+	entityRefKeys []string,
+	valid []MetricBatchQuery,
+	startIdx int,
+	resultsOut map[string][]map[string]any,
+	errsOut map[string]error,
+) {
+	for i := startIdx; i < len(valid); i++ {
+		q := valid[i]
+		if _, alreadyDone := resultsOut[q.Key]; alreadyDone {
+			continue
+		}
+		rows, err := r.evaluateEntityMetric(ctx, q.SQL, entityRefValue, entityRefKeys, q.StartTime, q.EndTime, q.Params)
+		if err != nil {
+			errsOut[q.Key] = err
+		} else {
+			resultsOut[q.Key] = rows
 		}
 	}
-	return resultsOut, errsOut
 }
 
 func (r *MetricsRepository) EvaluateEntityMetric(
@@ -419,58 +489,37 @@ func (r *MetricsRepository) evaluateEntityMetric(
 	endTime time.Time,
 	configuredParams map[string]any,
 ) ([]map[string]interface{}, error) {
-	if startTime.After(endTime) {
-		return nil, fmt.Errorf("startTime cannot be after endTime")
-	}
-
-	maxDuration := 92 * 24 * time.Hour
-	if endTime.Sub(startTime) > maxDuration {
-		return nil, fmt.Errorf("time range exceeds the maximum allowed 3 months")
+	if err := validateMetricTimeRange(startTime, endTime); err != nil {
+		return nil, err
 	}
 
 	// Acquire semaphore slot to limit concurrent DB connections used by metrics.
-	select {
-	case r.sem <- struct{}{}:
-		defer func() { <-r.sem }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if err := r.acquireMetricSemaphore(ctx); err != nil {
+		return nil, err
 	}
+	defer func() { <-r.sem }()
 
-	args := pgx.NamedArgs{
-		"start_time": startTime,
-		"end_time":   endTime,
-		"ref_value":  entityRefValue,
-		"ref_keys":   entityRefKeys,
-		"team_ids":   resolveMetricTeamIDs(ctx),
-	}
-
-	for k, v := range configuredParams {
-		if _, exists := args[k]; !exists {
-			args[k] = normalizeMetricParam(v)
-		}
-	}
+	args := buildMetricQueryArgs(startTime, endTime, entityRefValue, entityRefKeys, resolveMetricTeamIDs(ctx), configuredParams)
+	cleanQuery, limitedQuery := wrapLimitedMetricQuery(sqlQuery)
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-
-	// Remove ALL semicolons from the template SQL — they are statement terminators
-	// and are invalid inside the subquery wrapper we add for safety.
-	cleanQuery := strings.TrimSpace(strings.ReplaceAll(sqlQuery, ";", ""))
-	limitedQuery := fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
 
 	conn, err := r.db.Acquire(timeoutCtx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to acquire connection for metrics query: %w", err)
 	}
-	defer func() {
-		if conn.Conn().PgConn().TxStatus() != 'I' {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = conn.Exec(rbCtx, "ROLLBACK")
-			rbCancel()
-		}
-		conn.Release()
-	}()
+	defer releaseMetricConn(conn)
 
+	return r.execSingleMetricBatch(timeoutCtx, conn, cleanQuery, limitedQuery, args)
+}
+
+func (r *MetricsRepository) execSingleMetricBatch(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	cleanQuery, limitedQuery string,
+	args pgx.NamedArgs,
+) ([]map[string]interface{}, error) {
 	// Pipeline BEGIN READ ONLY + SET LOCAL statement_timeout + SELECT + COMMIT in 1 network round-trip.
 	batch := &pgx.Batch{}
 	batch.Queue("BEGIN READ ONLY")
@@ -478,7 +527,7 @@ func (r *MetricsRepository) evaluateEntityMetric(
 	batch.Queue(limitedQuery, args)
 	batch.Queue("COMMIT")
 
-	br := conn.SendBatch(timeoutCtx, batch)
+	br := conn.SendBatch(ctx, batch)
 	defer br.Close()
 
 	if _, err := br.Exec(); err != nil {

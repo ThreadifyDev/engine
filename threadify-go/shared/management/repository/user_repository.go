@@ -310,6 +310,33 @@ func (r *userRepository) FindByIDWithRoles(ctx context.Context, id string) (*dom
 	return user, roles, nil
 }
 
+type companyProfileUpdateParams struct {
+	detailsProvided bool
+	hasName         bool
+	nameVal         string
+	hasRetention    bool
+	retentionVal    int
+}
+
+func extractCompanyProfileUpdateParams(req *domain.UpdateProfileCmd) companyProfileUpdateParams {
+	p := companyProfileUpdateParams{
+		detailsProvided: hasNonEmptyString(req.Industry) || hasNonEmptyString(req.CompanySize) || hasNonEmptyString(req.UseCase),
+		hasName:         hasNonEmptyString(req.CompanyName),
+		hasRetention:    req.ThreadRetentionDays != nil,
+	}
+	if p.hasName {
+		p.nameVal = *req.CompanyName
+	}
+	if p.hasRetention {
+		p.retentionVal = *req.ThreadRetentionDays
+	}
+	return p
+}
+
+func hasNonEmptyString(s *string) bool {
+	return s != nil && *s != ""
+}
+
 // UpdateProfileAndCompany updates user profile fields, optional company details/name/retention,
 // and default team name sync in a single atomic SQL CTE round-trip.
 func (r *userRepository) UpdateProfileAndCompany(
@@ -317,19 +344,7 @@ func (r *userRepository) UpdateProfileAndCompany(
 	userID, companyID string,
 	req *domain.UpdateProfileCmd,
 ) (*domain.User, error) {
-	companyDetailsProvided := (req.Industry != nil && *req.Industry != "") ||
-		(req.CompanySize != nil && *req.CompanySize != "") ||
-		(req.UseCase != nil && *req.UseCase != "")
-	hasCompanyName := req.CompanyName != nil && *req.CompanyName != ""
-	var companyNameVal string
-	if hasCompanyName {
-		companyNameVal = *req.CompanyName
-	}
-	hasRetention := req.ThreadRetentionDays != nil
-	var retentionVal int
-	if hasRetention {
-		retentionVal = *req.ThreadRetentionDays
-	}
+	params := extractCompanyProfileUpdateParams(req)
 
 	var (
 		userFound    bool
@@ -402,9 +417,9 @@ func (r *userRepository) UpdateProfileAndCompany(
 		       (SELECT updated_at FROM upd_u),
 		       (SELECT last_login_at FROM upd_u)`,
 		userID, companyID, req.FullName, req.JobRole,
-		companyDetailsProvided, req.Industry, req.CompanySize, req.UseCase,
-		hasCompanyName, companyNameVal,
-		hasRetention, retentionVal,
+		params.detailsProvided, req.Industry, req.CompanySize, req.UseCase,
+		params.hasName, params.nameVal,
+		params.hasRetention, params.retentionVal,
 	).Scan(
 		&userFound, &companyFound,
 		&u.ID, &u.CompanyID, &u.Email, &u.AuthUserID, &u.FullName, &u.JobRole,
@@ -424,31 +439,40 @@ func (r *userRepository) UpdateProfileAndCompany(
 		u.UpdatedAt = *updatedAt
 	}
 	if !companyFound {
-		// Match prior behavior where companyRepository.FindByID returned (nil, nil) on missing company
-		// and updating the user row still succeeded.
-		err := r.pool.QueryRow(ctx, `
-			UPDATE users
-			   SET full_name = COALESCE($1, full_name),
-			       job_role = COALESCE($2, job_role),
-			       onboarding_completed = true,
-			       updated_at = NOW()
-			 WHERE id = $3
-			RETURNING id, company_id, email, auth_user_id, full_name, job_role,
-			          email_verified, onboarding_completed, first_instrumentation_done,
-			          created_at, updated_at, last_login_at`,
-			req.FullName, req.JobRole, userID,
-		).Scan(
-			&u.ID, &u.CompanyID, &u.Email, &u.AuthUserID, &u.FullName, &u.JobRole,
-			&u.EmailVerified, &u.OnboardingCompleted, &u.FirstInstrumentationDone,
-			&u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt,
-		)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, serror.ErrUserNotFound
-		}
-		if err != nil {
-			return nil, fmt.Errorf("update profile: %w", err)
-		}
-		return &u, nil
+		return r.updateUserProfileOnly(ctx, userID, req)
+	}
+	return &u, nil
+}
+
+// updateUserProfileOnly matches prior behavior where companyRepository.FindByID returned (nil, nil)
+// on a missing company and updating the user row still succeeded.
+func (r *userRepository) updateUserProfileOnly(
+	ctx context.Context,
+	userID string,
+	req *domain.UpdateProfileCmd,
+) (*domain.User, error) {
+	var u domain.User
+	err := r.pool.QueryRow(ctx, `
+		UPDATE users
+		   SET full_name = COALESCE($1, full_name),
+		       job_role = COALESCE($2, job_role),
+		       onboarding_completed = true,
+		       updated_at = NOW()
+		 WHERE id = $3
+		RETURNING id, company_id, email, auth_user_id, full_name, job_role,
+		          email_verified, onboarding_completed, first_instrumentation_done,
+		          created_at, updated_at, last_login_at`,
+		req.FullName, req.JobRole, userID,
+	).Scan(
+		&u.ID, &u.CompanyID, &u.Email, &u.AuthUserID, &u.FullName, &u.JobRole,
+		&u.EmailVerified, &u.OnboardingCompleted, &u.FirstInstrumentationDone,
+		&u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, serror.ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update profile: %w", err)
 	}
 	return &u, nil
 }

@@ -73,220 +73,252 @@ func (r *LiveAccessRepository) GrantOrUpdateAccess(ctx context.Context, params d
 	if perms == nil {
 		perms = []string{}
 	}
-
-	// Fast Path A: Thread creation + creator access + tags + refs + teams in 1 pipelined round-trip.
 	if params.ThreadData != nil && *params.ThreadData != "" {
-		var payload threadCreatePayload
-		if err := json.Unmarshal([]byte(*params.ThreadData), &payload); err != nil {
-			return nil, fmt.Errorf("failed to parse thread creation payload: %w", err)
-		}
-		if payload.ID == "" {
-			payload.ID = params.ThreadID
-		}
-		if payload.Status == "" {
-			payload.Status = "active"
-		}
-		startedAt := payload.StartedAt
-		if startedAt.IsZero() {
-			startedAt = now
-		}
+		return r.createThreadWithAccess(ctx, params, perms, now)
+	}
+	return r.joinOrUpdateThreadAccess(ctx, params, perms, now)
+}
 
-		createdThread := &domain.Thread{
-			ID:              payload.ID,
-			Label:           payload.Label,
-			RulebookID:      payload.RulebookID,
-			RulebookName:    payload.RulebookName,
-			RulebookVersion: payload.RulebookVersion,
-			OwnerID:         payload.OwnerID,
-			CompanyID:       payload.CompanyID,
-			Status:          domain.ThreadStatus(payload.Status),
-			LastHash:        payload.LastHash,
-			Refs:            payload.Refs,
-			Tags:            payload.Tags,
-			StartedAt:       startedAt.UTC(),
-			Error:           payload.Error,
-		}
+func parseThreadCreatePayload(raw, fallbackID string, now time.Time) (threadCreatePayload, time.Time, *domain.Thread, error) {
+	var payload threadCreatePayload
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return payload, time.Time{}, nil, fmt.Errorf("failed to parse thread creation payload: %w", err)
+	}
+	if payload.ID == "" {
+		payload.ID = fallbackID
+	}
+	if payload.Status == "" {
+		payload.Status = "active"
+	}
+	startedAt := payload.StartedAt
+	if startedAt.IsZero() {
+		startedAt = now
+	}
+	createdThread := &domain.Thread{
+		ID:              payload.ID,
+		Label:           payload.Label,
+		RulebookID:      payload.RulebookID,
+		RulebookName:    payload.RulebookName,
+		RulebookVersion: payload.RulebookVersion,
+		OwnerID:         payload.OwnerID,
+		CompanyID:       payload.CompanyID,
+		Status:          domain.ThreadStatus(payload.Status),
+		LastHash:        payload.LastHash,
+		Refs:            payload.Refs,
+		Tags:            payload.Tags,
+		StartedAt:       startedAt.UTC(),
+		Error:           payload.Error,
+	}
+	return payload, startedAt, createdThread, nil
+}
 
-		var ownerID interface{}
-		if payload.OwnerID != "" {
-			ownerID = payload.OwnerID
-		}
-		var rulebookID interface{}
-		if payload.RulebookID != nil && *payload.RulebookID != "" {
-			rulebookID = *payload.RulebookID
-		}
-		var rulebookNameVal interface{}
-		if payload.RulebookName != "" {
-			rulebookNameVal = payload.RulebookName
-		}
-		var label interface{}
-		if payload.Label != "" {
-			label = payload.Label
-		}
+func nullableNonEmptyString(s string) interface{} {
+	if s == "" {
+		return nil
+	}
+	return s
+}
 
-		tags := make([]string, 0, len(payload.Tags))
-		if len(payload.Tags) > 0 {
-			seen := make(map[string]struct{}, len(payload.Tags))
-			for _, tg := range payload.Tags {
-				if _, dup := seen[tg]; !dup {
-					seen[tg] = struct{}{}
-					tags = append(tags, tg)
-				}
-			}
-			sort.Strings(tags)
-		}
+func nullableNonEmptyStringPtr(s *string) interface{} {
+	if s == nil || *s == "" {
+		return nil
+	}
+	return *s
+}
 
-		refKeys := make([]string, 0, len(payload.Refs))
-		refVals := make([]string, 0, len(payload.Refs))
-		if len(payload.Refs) > 0 {
-			for k := range payload.Refs {
-				refKeys = append(refKeys, k)
-			}
-			sort.Strings(refKeys)
-			for _, k := range refKeys {
-				refVals = append(refVals, payload.Refs[k])
-			}
+func dedupeSortedStrings(items []string) []string {
+	out := make([]string, 0, len(items))
+	if len(items) == 0 {
+		return out
+	}
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if _, dup := seen[item]; !dup {
+			seen[item] = struct{}{}
+			out = append(out, item)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
 
-		roles := []string{params.Role}
-		rolesJSON, err := json.Marshal(roles)
-		if err != nil {
-			return nil, err
-		}
+func sortedRefKeyValues(refs map[string]string) ([]string, []string) {
+	keys := make([]string, 0, len(refs))
+	vals := make([]string, 0, len(refs))
+	for k := range refs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		vals = append(vals, refs[k])
+	}
+	return keys, vals
+}
 
-		batch := &pgx.Batch{}
-		batch.Queue("BEGIN")
-		batch.Queue(`
-			INSERT INTO threads (
-				id, label, rulebook_id, rulebook_name, rulebook_version,
-				owner_id, company_id, status, error, last_hash, created_at, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)`,
-			payload.ID, label, rulebookID, rulebookNameVal, payload.RulebookVersion,
-			ownerID, payload.CompanyID, payload.Status, payload.Error, payload.LastHash, startedAt.UTC(),
-		)
-		batch.Queue(`
-			WITH del_tomb AS (
-				DELETE FROM thread_retention_tombstones
-				WHERE thread_id = $1 AND company_id = $2
-			),
-			ins_tags AS (
-				INSERT INTO thread_tags (thread_id, tag, company_id)
-				SELECT $1, t, $2
-				FROM unnest($3::text[]) AS t
-				ON CONFLICT (thread_id, tag) DO NOTHING
-			),
-			ins_refs AS (
-				INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
-				SELECT $1, r.k, r.v, NOW(), NOW()
-				FROM unnest($4::text[], $5::text[]) AS r(k, v)
-				ON CONFLICT (thread_id, ref_key) DO UPDATE
-				SET ref_value = EXCLUDED.ref_value, updated_at = NOW()
-			),
-			ins_role AS (
-				INSERT INTO thread_role_assignments (thread_id, role, user_id)
-				VALUES ($1, $6, $7)
-				ON CONFLICT (thread_id, role) DO NOTHING
-			),
-			ins_access AS (
-				INSERT INTO thread_access (
-					thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, updated_at, status
-				) VALUES ($1, $7, $8::jsonb, $9, $10::text[], $11, $12, $12, 'active')
-			),
-			p AS (
-				SELECT CASE WHEN $7::text <> '' THEN threadify_principal_team($7::text) END AS team_id
-			),
-			explicit_candidates AS (
-				SELECT p.team_id, 'starter'::text AS source, 1 AS prio
-				  FROM p
-				 WHERE p.team_id IS NOT NULL
-				UNION ALL
-				SELECT c.team_id, 'rulebook'::text AS source, 2 AS prio
-				  FROM rulebooks c
-				 WHERE $13::text <> '' AND c.name = $13::text AND NOT c.is_deleted
-				   AND c.team_id IS NOT NULL
-				   AND ($2::text = '' OR c.company_id = $2::text)
-			),
-			all_candidates AS (
-				SELECT team_id, source, prio FROM explicit_candidates
-				UNION ALL
-				SELECT tm.id AS team_id, 'default'::text AS source, 3 AS prio
-				  FROM teams tm
-				 WHERE NOT EXISTS (SELECT 1 FROM explicit_candidates)
-				   AND tm.is_default = true
-				   AND ($2::text = '' OR tm.company_id = $2::text)
-			)
-			INSERT INTO thread_teams (thread_id, team_id, source)
-			SELECT DISTINCT ON (team_id) $1, team_id, source
-			  FROM all_candidates
-			 ORDER BY team_id, prio
-			ON CONFLICT (thread_id, team_id) DO NOTHING
-			RETURNING team_id, (source NOT IN ('joined_observer', 'joined_external'))`,
-			payload.ID, payload.CompanyID, tags, refKeys, refVals,
-			params.Role, params.UserID, rolesJSON, params.RuntimeRole, perms, params.InvitedBy, now,
-			payload.RulebookName,
-		)
-		batch.Queue("COMMIT")
+func scanSeededTeamRows(br pgx.BatchResults) ([]MirrorThreadTeam, error) {
+	teamRows, err := br.Query()
+	if err != nil {
+		return nil, err
+	}
+	defer teamRows.Close()
 
-		br := r.pool.SendBatch(ctx, batch)
-		_, errBegin := br.Exec()
-		_, errThread := br.Exec()
-		var seededTeams []MirrorThreadTeam
-		var errChildren error
-		teamRows, qErr := br.Query()
-		if qErr != nil {
-			errChildren = qErr
-		} else {
-			for teamRows.Next() {
-				var tm MirrorThreadTeam
-				if scanErr := teamRows.Scan(&tm.TeamID, &tm.Write); scanErr != nil {
-					errChildren = scanErr
-					break
-				}
-				seededTeams = append(seededTeams, tm)
-			}
-			if errChildren == nil {
-				errChildren = teamRows.Err()
-			}
-			teamRows.Close()
+	var seededTeams []MirrorThreadTeam
+	for teamRows.Next() {
+		var tm MirrorThreadTeam
+		if scanErr := teamRows.Scan(&tm.TeamID, &tm.Write); scanErr != nil {
+			return nil, scanErr
 		}
-		_, errCommit := br.Exec()
-		errClose := br.Close()
+		seededTeams = append(seededTeams, tm)
+	}
+	return seededTeams, teamRows.Err()
+}
 
-		if errBegin != nil {
-			return nil, errBegin
+func validateCreateThreadBatch(errBegin, errThread, errChildren, errCommit, errClose error) error {
+	if errBegin != nil {
+		return errBegin
+	}
+	if errThread != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(errThread, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+			return errors.New("THREAD_ALREADY_EXISTS")
 		}
-		if errThread != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(errThread, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
-				return nil, errors.New("THREAD_ALREADY_EXISTS")
-			}
-			return nil, fmt.Errorf("create thread row: %w", errThread)
-		}
-		if errChildren != nil {
-			return nil, fmt.Errorf("populate initial thread state: %w", errChildren)
-		}
-		if errCommit != nil {
-			return nil, errCommit
-		}
-		if errClose != nil {
-			return nil, errClose
-		}
+		return fmt.Errorf("create thread row: %w", errThread)
+	}
+	if errChildren != nil {
+		return fmt.Errorf("populate initial thread state: %w", errChildren)
+	}
+	if errCommit != nil {
+		return errCommit
+	}
+	return errClose
+}
 
-		access := &domain.UserAccess{
-			Roles:       roles,
-			RuntimeRole: params.RuntimeRole,
-			Permissions: perms,
-			GrantedBy:   params.InvitedBy,
-			GrantedAt:   now,
-			Status:      "active",
-		}
-		if r.mirror != nil {
-			r.mirror.SeedCreatedWithAccess(createdThread, params.UserID, access, seededTeams...)
-		}
-		return access, nil
+// Fast Path A: Thread creation + creator access + tags + refs + teams in 1 pipelined round-trip.
+func (r *LiveAccessRepository) createThreadWithAccess(
+	ctx context.Context,
+	params domain.GrantAccessParams,
+	perms []string,
+	now time.Time,
+) (*domain.UserAccess, error) {
+	payload, startedAt, createdThread, err := parseThreadCreatePayload(*params.ThreadData, params.ThreadID, now)
+	if err != nil {
+		return nil, err
 	}
 
-	// Fast Path B: Join / update access on an existing thread in 1 single autocommit CTE.
+	tags := dedupeSortedStrings(payload.Tags)
+	refKeys, refVals := sortedRefKeyValues(payload.Refs)
+	roles := []string{params.Role}
+	rolesJSON, err := json.Marshal(roles)
+	if err != nil {
+		return nil, err
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue("BEGIN")
+	batch.Queue(`
+		INSERT INTO threads (
+			id, label, rulebook_id, rulebook_name, rulebook_version,
+			owner_id, company_id, status, error, last_hash, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)`,
+		payload.ID, nullableNonEmptyString(payload.Label), nullableNonEmptyStringPtr(payload.RulebookID),
+		nullableNonEmptyString(payload.RulebookName), payload.RulebookVersion,
+		nullableNonEmptyString(payload.OwnerID), payload.CompanyID, payload.Status, payload.Error, payload.LastHash, startedAt.UTC(),
+	)
+	batch.Queue(`
+		WITH del_tomb AS (
+			DELETE FROM thread_retention_tombstones
+			WHERE thread_id = $1 AND company_id = $2
+		),
+		ins_tags AS (
+			INSERT INTO thread_tags (thread_id, tag, company_id)
+			SELECT $1, t, $2
+			FROM unnest($3::text[]) AS t
+			ON CONFLICT (thread_id, tag) DO NOTHING
+		),
+		ins_refs AS (
+			INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
+			SELECT $1, r.k, r.v, NOW(), NOW()
+			FROM unnest($4::text[], $5::text[]) AS r(k, v)
+			ON CONFLICT (thread_id, ref_key) DO UPDATE
+			SET ref_value = EXCLUDED.ref_value, updated_at = NOW()
+		),
+		ins_role AS (
+			INSERT INTO thread_role_assignments (thread_id, role, user_id)
+			VALUES ($1, $6, $7)
+			ON CONFLICT (thread_id, role) DO NOTHING
+		),
+		ins_access AS (
+			INSERT INTO thread_access (
+				thread_id, user_id, roles, runtime_role, permissions, granted_by, granted_at, updated_at, status
+			) VALUES ($1, $7, $8::jsonb, $9, $10::text[], $11, $12, $12, 'active')
+		),
+		p AS (
+			SELECT CASE WHEN $7::text <> '' THEN threadify_principal_team($7::text) END AS team_id
+		),
+		explicit_candidates AS (
+			SELECT p.team_id, 'starter'::text AS source, 1 AS prio
+			  FROM p
+			 WHERE p.team_id IS NOT NULL
+			UNION ALL
+			SELECT c.team_id, 'rulebook'::text AS source, 2 AS prio
+			  FROM rulebooks c
+			 WHERE $13::text <> '' AND c.name = $13::text AND NOT c.is_deleted
+			   AND c.team_id IS NOT NULL
+			   AND ($2::text = '' OR c.company_id = $2::text)
+		),
+		all_candidates AS (
+			SELECT team_id, source, prio FROM explicit_candidates
+			UNION ALL
+			SELECT tm.id AS team_id, 'default'::text AS source, 3 AS prio
+			  FROM teams tm
+			 WHERE NOT EXISTS (SELECT 1 FROM explicit_candidates)
+			   AND tm.is_default = true
+			   AND ($2::text = '' OR tm.company_id = $2::text)
+		)
+		INSERT INTO thread_teams (thread_id, team_id, source)
+		SELECT DISTINCT ON (team_id) $1, team_id, source
+		  FROM all_candidates
+		 ORDER BY team_id, prio
+		ON CONFLICT (thread_id, team_id) DO NOTHING
+		RETURNING team_id, (source NOT IN ('joined_observer', 'joined_external'))`,
+		payload.ID, payload.CompanyID, tags, refKeys, refVals,
+		params.Role, params.UserID, rolesJSON, params.RuntimeRole, perms, params.InvitedBy, now,
+		payload.RulebookName,
+	)
+	batch.Queue("COMMIT")
+
+	br := r.pool.SendBatch(ctx, batch)
+	_, errBegin := br.Exec()
+	_, errThread := br.Exec()
+	seededTeams, errChildren := scanSeededTeamRows(br)
+	_, errCommit := br.Exec()
+	errClose := br.Close()
+
+	if err := validateCreateThreadBatch(errBegin, errThread, errChildren, errCommit, errClose); err != nil {
+		return nil, err
+	}
+
+	access := &domain.UserAccess{
+		Roles:       roles,
+		RuntimeRole: params.RuntimeRole,
+		Permissions: perms,
+		GrantedBy:   params.InvitedBy,
+		GrantedAt:   now,
+		Status:      "active",
+	}
+	if r.mirror != nil {
+		r.mirror.SeedCreatedWithAccess(createdThread, params.UserID, access, seededTeams...)
+	}
+	return access, nil
+}
+
+// Fast Path B: Join / update access on an existing thread in 1 single autocommit CTE.
+func (r *LiveAccessRepository) joinOrUpdateThreadAccess(
+	ctx context.Context,
+	params domain.GrantAccessParams,
+	perms []string,
+	now time.Time,
+) (*domain.UserAccess, error) {
 	rolesJSON, err := json.Marshal([]string{params.Role})
 	if err != nil {
 		return nil, err
@@ -467,6 +499,21 @@ func (r *LiveAccessRepository) GetUserAccess(ctx context.Context, threadID, user
 	return nil, fmt.Errorf("user does not have access")
 }
 
+func (r *LiveAccessRepository) lookupCachedActiveAccess(threadID, userID string) (*domain.UserAccess, bool) {
+	if r.mirror == nil {
+		return nil, false
+	}
+	cached, ok := r.mirror.GetCleanAccess(threadID)
+	if !ok {
+		return nil, false
+	}
+	if acc, exists := cached[userID]; exists && acc.Status == "active" {
+		cp := acc
+		return &cp, true
+	}
+	return nil, true
+}
+
 func (r *LiveAccessRepository) GetUserAccessBatch(ctx context.Context, threadIDs []string, userID string) (map[string]*domain.UserAccess, error) {
 	res := make(map[string]*domain.UserAccess, len(threadIDs))
 	if len(threadIDs) == 0 || userID == "" {
@@ -474,25 +521,24 @@ func (r *LiveAccessRepository) GetUserAccessBatch(ctx context.Context, threadIDs
 	}
 	var misses []string
 	for _, tid := range threadIDs {
-		if r.mirror != nil {
-			if cached, ok := r.mirror.GetCleanAccess(tid); ok {
-				if acc, exists := cached[userID]; exists && acc.Status == "active" {
-					cp := acc
-					res[tid] = &cp
-				}
-				continue
-			}
+		acc, hit := r.lookupCachedActiveAccess(tid, userID)
+		if !hit {
+			misses = append(misses, tid)
+			continue
 		}
-		misses = append(misses, tid)
-	}
-	if len(misses) > 0 {
-		fetched, err := r.base.GetUserAccessBatch(ctx, misses, userID)
-		if err != nil {
-			return nil, err
-		}
-		for tid, acc := range fetched {
+		if acc != nil {
 			res[tid] = acc
 		}
+	}
+	if len(misses) == 0 {
+		return res, nil
+	}
+	fetched, err := r.base.GetUserAccessBatch(ctx, misses, userID)
+	if err != nil {
+		return nil, err
+	}
+	for tid, acc := range fetched {
+		res[tid] = acc
 	}
 	return res, nil
 }
@@ -571,6 +617,48 @@ func (r *LiveAccessRepository) GetUsersByPermissions(ctx context.Context, thread
 	return users, nil
 }
 
+func matchUsersWithPermissions(all map[string]domain.UserAccess, candSet map[string]struct{}) []domain.UserPermissionInfo {
+	var matched []domain.UserPermissionInfo
+	for uid, acc := range all {
+		if acc.Status != "active" || !hasAnyPermission(acc.Permissions, candSet) {
+			continue
+		}
+		matched = append(matched, domain.UserPermissionInfo{
+			UserID:      uid,
+			Permissions: acc.Permissions,
+		})
+	}
+	return matched
+}
+
+func hasAnyPermission(perms []string, candSet map[string]struct{}) bool {
+	for _, p := range perms {
+		if _, match := candSet[p]; match {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *LiveAccessRepository) collectCachedUsersByPermissions(
+	threadIDs []string,
+	candSet map[string]struct{},
+	out map[string][]domain.UserPermissionInfo,
+) []string {
+	missing := make([]string, 0, len(threadIDs))
+	for _, tid := range threadIDs {
+		all, ok := r.mirror.GetCleanAccess(tid)
+		if !ok {
+			missing = append(missing, tid)
+			continue
+		}
+		if matched := matchUsersWithPermissions(all, candSet); len(matched) > 0 {
+			out[tid] = append(out[tid], matched...)
+		}
+	}
+	return missing
+}
+
 func (r *LiveAccessRepository) GetUsersByPermissionsBatch(
 	ctx context.Context,
 	threadIDs []string,
@@ -589,27 +677,7 @@ func (r *LiveAccessRepository) GetUsersByPermissionsBatch(
 		candSet[c] = struct{}{}
 	}
 
-	missing := make([]string, 0, len(threadIDs))
-	for _, tid := range threadIDs {
-		if all, ok := r.mirror.GetCleanAccess(tid); ok {
-			for uid, acc := range all {
-				if acc.Status != "active" {
-					continue
-				}
-				for _, p := range acc.Permissions {
-					if _, match := candSet[p]; match {
-						out[tid] = append(out[tid], domain.UserPermissionInfo{
-							UserID:      uid,
-							Permissions: acc.Permissions,
-						})
-						break
-					}
-				}
-			}
-		} else {
-			missing = append(missing, tid)
-		}
-	}
+	missing := r.collectCachedUsersByPermissions(threadIDs, candSet, out)
 	if len(missing) == 0 {
 		return out, nil
 	}

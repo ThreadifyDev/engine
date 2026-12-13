@@ -177,51 +177,55 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	if err != nil {
 		return nil, err
 	}
-
 	defer func() {
 		if retErr != nil {
 			inf.close()
 		}
 	}()
+
 	licensed, err := registry.Start(ctx, cfg.Registry, inf.db.Pool, inf.natsPool.GetClient().JetStream())
 	if err != nil {
 		return nil, err
 	}
 	inf.registry = licensed
 	registry.SetDefault(licensed)
-	if cfg.RuntimeMode == "writer" {
-		metricsRepo := postgres.NewMetricsRepository(inf.db.Pool, logger)
-		if err := startPersistence(ctx, cfg, inf, metricsRepo, logger); err != nil {
-			return nil, err
-		}
-		router := gin.New()
-		router.Use(gin.Recovery())
-		router.GET("/health", healthHandler(inf))
-		router.GET("/metrics", gin.WrapH(promhttp.Handler()))
-		return &App{Handler: router, infra: inf, logger: logger, cfg: cfg}, nil
-	}
 
+	if cfg.RuntimeMode == "writer" {
+		return newWriterApp(ctx, cfg, inf, logger)
+	}
+	return newEngineApp(ctx, cfg, inf, licensed, logger)
+}
+
+func newWriterApp(ctx context.Context, cfg *config.Config, inf *infra, logger *zap.Logger) (*App, error) {
+	metricsRepo := postgres.NewMetricsRepository(inf.db.Pool, logger)
+	if err := startPersistence(ctx, cfg, inf, metricsRepo, logger); err != nil {
+		return nil, err
+	}
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.GET("/health", healthHandler(inf))
+	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
+	return &App{Handler: router, infra: inf, logger: logger, cfg: cfg}, nil
+}
+
+func newEngineApp(ctx context.Context, cfg *config.Config, inf *infra, licensed *registry.Runtime, logger *zap.Logger) (_ *App, retErr error) {
 	rbacLoader, err := loadRBAC()
 	if err != nil {
 		return nil, fmt.Errorf("load rbac: %w", err)
 	}
-
 	repos, err := initRepositories(ctx, cfg, inf, rbacLoader, logger)
 	if err != nil {
 		return nil, err
 	}
-
 	if cfg.RuntimeMode != "engine" && cfg.Archiver.Enabled {
 		if err := startPersistence(ctx, cfg, inf, repos.metrics, logger); err != nil {
 			return nil, err
 		}
 	}
-
 	svcs, err := initServices(ctx, cfg, inf, repos, rbacLoader, logger)
 	if err != nil {
 		return nil, err
 	}
-
 	defer func() {
 		if retErr != nil {
 			svcs.cleanup()
@@ -231,19 +235,26 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	if err != nil {
 		return nil, err
 	}
+	return assembleHTTPApp(ctx, cfg, inf, svcs, repos, hdlrs, licensed, rbacLoader, logger)
+}
 
+func assembleHTTPApp(
+	ctx context.Context,
+	cfg *config.Config,
+	inf *infra,
+	svcs *services,
+	repos *repositories,
+	hdlrs *appHandlers,
+	licensed *registry.Runtime,
+	rbacLoader *rbac.Loader,
+	logger *zap.Logger,
+) (*App, error) {
 	browser, err := sharedauth.NewBrowserService(ctx, inf.db.Pool, licensed)
 	if err != nil {
 		return nil, fmt.Errorf("initialize browser authentication: %w", err)
 	}
 	sharedauth.SetBrowserService(browser)
-	agent := newAgentConnection(cfg, logger)
-	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
-	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
-		logger.Warn("failed to load persisted AI settings; using config defaults", zap.Error(err))
-	} else if eff.Source == "ui" || eff.BaseURL != "" {
-		agent.ApplyGateway(toBundleGateway(eff))
-	}
+	agent, aiDefaults := initAgentWithSettings(ctx, cfg, inf, browser, logger)
 	mgmt := newManagementHandlers(inf, repos, svcs.rbacLoader, logger)
 	// Every read the CLI and the dashboard make is a GraphQL query; these call
 	// the same functions the management writes use.
@@ -276,6 +287,23 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *App, r
 	}, nil
 }
 
+func initAgentWithSettings(
+	ctx context.Context,
+	cfg *config.Config,
+	inf *infra,
+	browser *sharedauth.BrowserService,
+	logger *zap.Logger,
+) (*agentConnection, sharedauth.AIGatewayDefaults) {
+	agent := newAgentConnection(cfg, logger)
+	aiDefaults := buildAIGatewayDefaults(cfg, inf.registry.InstallationID(), agent.mode())
+	if eff, err := browser.ResolveEffectiveAIGateway(ctx, aiDefaults); err != nil {
+		logger.Warn("failed to load persisted AI settings; using config defaults", zap.Error(err))
+	} else if eff.Source == "ui" || eff.BaseURL != "" {
+		agent.ApplyGateway(toBundleGateway(eff))
+	}
+	return agent, aiDefaults
+}
+
 func startPersistence(ctx context.Context, cfg *config.Config, inf *infra, metrics archiver.MetricsInvalidator, logger *zap.Logger) error {
 	runtime, err := archiver.NewRuntime(inf.natsPool.GetClient().JetStream(), inf.db.Pool, metrics, cfg, logger, true)
 	if err != nil {
@@ -305,46 +333,66 @@ func (a *App) BeginShutdown() {
 func (a *App) Close(ctx context.Context) error {
 	a.closeOnce.Do(func() {
 		a.BeginShutdown()
-		if a.agent != nil {
-			a.closeErr = errors.Join(a.closeErr, a.agent.close())
-		}
-		if a.hdlrs != nil && a.hdlrs.wsHandler != nil {
-			a.closeErr = errors.Join(a.closeErr, a.hdlrs.wsHandler.Shutdown(ctx))
-		}
-		if a.hdlrs != nil && a.hdlrs.rpcHandler != nil {
-			a.closeErr = errors.Join(a.closeErr, a.hdlrs.rpcHandler.Shutdown(ctx))
-		}
-		if a.hdlrs != nil && a.hdlrs.notifRouter != nil {
-			_ = a.hdlrs.notifRouter.Stop()
-		}
+		a.closeErr = errors.Join(a.closeErr, a.closeHandlers(ctx))
 		if a.infra.retention != nil {
 			a.closeErr = errors.Join(a.closeErr, a.infra.retention.Stop(ctx))
 		}
 		a.closeErr = errors.Join(a.closeErr, a.svcs.stopAll(ctx))
 		// Producers finish while the broker and persistence consumers are still live.
-		if a.infra.workerPools != nil {
-			pools := a.infra.workerPools
-			for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack, pools.Job} {
-				if pool != nil {
-					a.closeErr = errors.Join(a.closeErr, pool.Shutdown(ctx))
-				}
-			}
-		}
-		if a.infra.persistence != nil {
-			a.closeErr = errors.Join(a.closeErr, a.infra.persistence.Close(ctx))
-		}
-		if a.infra.registry != nil {
-			a.infra.registry.Close()
-		}
-		if a.infra.natsPool != nil {
-			a.closeErr = errors.Join(a.closeErr, a.infra.natsPool.Drain(ctx))
-		}
-		if a.infra.broker != nil {
-			a.closeErr = errors.Join(a.closeErr, a.infra.broker.Close(ctx))
-		}
+		a.closeErr = errors.Join(a.closeErr, a.closeInfraResources(ctx))
 		a.infra.close()
 	})
 	return a.closeErr
+}
+
+func (a *App) closeHandlers(ctx context.Context) error {
+	var err error
+	if a.agent != nil {
+		err = errors.Join(err, a.agent.close())
+	}
+	if a.hdlrs == nil {
+		return err
+	}
+	if a.hdlrs.wsHandler != nil {
+		err = errors.Join(err, a.hdlrs.wsHandler.Shutdown(ctx))
+	}
+	if a.hdlrs.rpcHandler != nil {
+		err = errors.Join(err, a.hdlrs.rpcHandler.Shutdown(ctx))
+	}
+	if a.hdlrs.notifRouter != nil {
+		_ = a.hdlrs.notifRouter.Stop()
+	}
+	return err
+}
+
+func (a *App) closeInfraResources(ctx context.Context) error {
+	var err error
+	if a.infra.workerPools != nil {
+		err = errors.Join(err, shutdownWorkerPools(ctx, a.infra.workerPools))
+	}
+	if a.infra.persistence != nil {
+		err = errors.Join(err, a.infra.persistence.Close(ctx))
+	}
+	if a.infra.registry != nil {
+		a.infra.registry.Close()
+	}
+	if a.infra.natsPool != nil {
+		err = errors.Join(err, a.infra.natsPool.Drain(ctx))
+	}
+	if a.infra.broker != nil {
+		err = errors.Join(err, a.infra.broker.Close(ctx))
+	}
+	return err
+}
+
+func shutdownWorkerPools(ctx context.Context, pools *workerpool.Pools) error {
+	var err error
+	for _, pool := range []*workerpool.Pool{pools.Validation, pools.Activity, pools.Notification, pools.Archival, pools.WriteBack, pools.Job} {
+		if pool != nil {
+			err = errors.Join(err, pool.Shutdown(ctx))
+		}
+	}
+	return err
 }
 
 func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *infra, retErr error) {

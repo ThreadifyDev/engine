@@ -343,25 +343,20 @@ func (s *JobService) RegisterAppJobs(
 	return regs, nil
 }
 
-// RegisterAppJobsNoDrain persists registrations and records session presence
-// without kicking queued runs yet, allowing WebSocket handlers to flush the
-// register_jobs acknowledgement before dispatching the first job_run frame.
-func (s *JobService) RegisterAppJobsNoDrain(
+func (s *JobService) validateAppJobRegisterParams(
 	ctx context.Context,
 	sessionID, companyID, teamID, serviceName string,
 	concurrency int,
-	specs []AppJobSpec,
-	sender AppWorkerSender,
-) ([]domain.AppJobRegistration, error) {
+) (domain.AppJobStore, string, string, int, error) {
 	if s == nil || s.store == nil {
-		return nil, errors.New("jobs service unavailable")
+		return nil, "", "", 0, errors.New("jobs service unavailable")
 	}
 	as, ok := s.appStore()
 	if !ok {
-		return nil, errors.New("app jobs storage is not enabled")
+		return nil, "", "", 0, errors.New("app jobs storage is not enabled")
 	}
 	if companyID == "" || sessionID == "" {
-		return nil, errors.New("authenticated session is required to register jobs")
+		return nil, "", "", 0, errors.New("authenticated session is required to register jobs")
 	}
 	if strings.TrimSpace(serviceName) == "" {
 		serviceName = "unnamed-service"
@@ -370,15 +365,64 @@ func (s *JobService) RegisterAppJobsNoDrain(
 		teamID = s.defaultTeam(ctx)
 	}
 	if teamID == "" {
-		return nil, errors.New("could not resolve team for service account")
+		return nil, "", "", 0, errors.New("could not resolve team for service account")
 	}
+	return as, teamID, serviceName, clampAppJobConcurrency(concurrency), nil
+}
+
+func clampAppJobConcurrency(concurrency int) int {
 	if concurrency <= 0 {
-		concurrency = 10
+		return 10
 	}
 	if concurrency > 100 {
-		concurrency = 100
+		return 100
+	}
+	return concurrency
+}
+
+func (s *JobService) checkHostedJobClash(ctx context.Context, companyID, name string) error {
+	hosted, err := s.store.GetByNameAndCompany(ctx, name, companyID)
+	if err == nil && hosted != nil {
+		return fmt.Errorf("%w: job %q is already defined as a hosted job", domain.ErrAppJobNameConflict, name)
+	}
+	if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
+		return fmt.Errorf("check hosted job clash for %q: %w", name, err)
+	}
+	return nil
+}
+
+func (s *JobService) checkAppJobClashes(
+	ctx context.Context,
+	as domain.AppJobStore,
+	companyID, teamID, serviceName, name, schemaHash string,
+) error {
+	// Clash check 1: hosted job with the same name.
+	if err := s.checkHostedJobClash(ctx, companyID, name); err != nil {
+		return err
 	}
 
+	// Clash check 2: another team or another service with a different schema.
+	existing, err := as.ListAppJobRegistrationsByName(ctx, companyID, name)
+	if err != nil {
+		return fmt.Errorf("check existing app job %q: %w", name, err)
+	}
+	for _, reg := range existing {
+		if reg.TeamID != "" && reg.TeamID != teamID {
+			return fmt.Errorf("%w: job %q is already registered by another team", domain.ErrAppJobNameConflict, name)
+		}
+		if reg.ServiceName != serviceName && reg.SchemaHash != schemaHash {
+			return fmt.Errorf("%w: job %q is already registered by service %q with a different input schema", domain.ErrAppJobNameConflict, name, reg.ServiceName)
+		}
+	}
+	return nil
+}
+
+func (s *JobService) prepareAppJobRegistrations(
+	ctx context.Context,
+	as domain.AppJobStore,
+	companyID, teamID, serviceName string,
+	specs []AppJobSpec,
+) ([]*domain.AppJobRegistration, map[string]AppJobSpec, error) {
 	seen := make(map[string]struct{}, len(specs))
 	prepared := make([]*domain.AppJobRegistration, 0, len(specs))
 	jobMap := make(map[string]AppJobSpec, len(specs))
@@ -386,37 +430,19 @@ func (s *JobService) RegisterAppJobsNoDrain(
 	for _, spec := range specs {
 		name := strings.TrimSpace(spec.Name)
 		if name == "" {
-			return nil, errors.New("app job name is required")
+			return nil, nil, errors.New("app job name is required")
 		}
 		if _, dup := seen[name]; dup {
-			return nil, fmt.Errorf("duplicate app job name %q in register_jobs", name)
+			return nil, nil, fmt.Errorf("duplicate app job name %q in register_jobs", name)
 		}
 		seen[name] = struct{}{}
 
-		// Clash check 1: hosted job with the same name.
-		if hosted, err := s.store.GetByNameAndCompany(ctx, name, companyID); err == nil && hosted != nil {
-			return nil, fmt.Errorf("%w: job %q is already defined as a hosted job", domain.ErrAppJobNameConflict, name)
-		} else if err != nil && !errors.Is(err, domain.ErrJobNotFound) {
-			return nil, fmt.Errorf("check hosted job clash for %q: %w", name, err)
-		}
-
 		canonSchema, schemaHash, err := canonicalSchemaHash(spec.InputSchema)
 		if err != nil {
-			return nil, fmt.Errorf("job %q: %w", name, err)
+			return nil, nil, fmt.Errorf("job %q: %w", name, err)
 		}
-
-		// Clash check 2: another team or another service with a different schema.
-		existing, err := as.ListAppJobRegistrationsByName(ctx, companyID, name)
-		if err != nil {
-			return nil, fmt.Errorf("check existing app job %q: %w", name, err)
-		}
-		for _, reg := range existing {
-			if reg.TeamID != "" && reg.TeamID != teamID {
-				return nil, fmt.Errorf("%w: job %q is already registered by another team", domain.ErrAppJobNameConflict, name)
-			}
-			if reg.ServiceName != serviceName && reg.SchemaHash != schemaHash {
-				return nil, fmt.Errorf("%w: job %q is already registered by service %q with a different input schema", domain.ErrAppJobNameConflict, name, reg.ServiceName)
-			}
+		if err := s.checkAppJobClashes(ctx, as, companyID, teamID, serviceName, name, schemaHash); err != nil {
+			return nil, nil, err
 		}
 
 		spec.Name = name
@@ -435,6 +461,27 @@ func (s *JobService) RegisterAppJobsNoDrain(
 			RetryAttempts:   spec.RetryAttempts,
 			RetryBackoffMs:  spec.RetryBackoffMs,
 		})
+	}
+	return prepared, jobMap, nil
+}
+
+// RegisterAppJobsNoDrain persists registrations and records session presence
+// without kicking queued runs yet, allowing WebSocket handlers to flush the
+// register_jobs acknowledgement before dispatching the first job_run frame.
+func (s *JobService) RegisterAppJobsNoDrain(
+	ctx context.Context,
+	sessionID, companyID, teamID, serviceName string,
+	concurrency int,
+	specs []AppJobSpec,
+	sender AppWorkerSender,
+) ([]domain.AppJobRegistration, error) {
+	as, teamID, serviceName, concurrency, err := s.validateAppJobRegisterParams(ctx, sessionID, companyID, teamID, serviceName, concurrency)
+	if err != nil {
+		return nil, err
+	}
+	prepared, jobMap, err := s.prepareAppJobRegistrations(ctx, as, companyID, teamID, serviceName, specs)
+	if err != nil {
+		return nil, err
 	}
 
 	persisted := make([]domain.AppJobRegistration, 0, len(prepared))
@@ -503,11 +550,14 @@ func (s *JobService) prepareAppRun(
 		return nil, false
 	}
 	reg := regs[0]
-	if reg.TeamID != "" && ev.TeamID != reg.TeamID {
-		if !teamMatches(reg.TeamID, ev.TeamID, getThreadTeams()) {
-			return skip(nil, 0, fmt.Sprintf("job %q belongs to a team the triggering thread isn't in", wfName)), true
-		}
+	if reg.TeamID != "" && ev.TeamID != reg.TeamID && !teamMatches(reg.TeamID, ev.TeamID, getThreadTeams()) {
+		return skip(nil, 0, fmt.Sprintf("job %q belongs to a team the triggering thread isn't in", wfName)), true
 	}
+	s.applyAppJobRegistrationToRun(ctx, run, reg, now)
+	return run, true
+}
+
+func (s *JobService) applyAppJobRegistrationToRun(ctx context.Context, run *domain.JobRun, reg domain.AppJobRegistration, now time.Time) {
 	run.Kind = domain.JobKindApp
 	run.TeamID = reg.TeamID
 	if run.TeamID == "" {
@@ -527,7 +577,6 @@ func (s *JobService) prepareAppRun(
 	if reg.RetryBackoffMs > 0 {
 		run.RetryBackoffMs = reg.RetryBackoffMs
 	}
-	return run, true
 }
 
 // --- Dispatch & sweeping ---
@@ -617,41 +666,46 @@ func (s *JobService) drainAppJob(ctx context.Context, companyID, teamID, jobName
 	return total
 }
 
-func (s *JobService) deliverClaimedAppRun(ctx context.Context, sess *appWorkerSession, run *domain.JobRun) {
+func (s *JobService) validateAppRunDelivery(ctx context.Context, sess *appWorkerSession, run *domain.JobRun) bool {
 	maxAttempts := effectiveMaxAttempts(run)
 	if run.AttemptCount > maxAttempts {
 		s.appRegistry.CancelPending(sess.SessionID)
 		s.finishRunWithOutput(ctx, run, nil, fmt.Errorf("job %q exhausted %d attempts", run.JobName, maxAttempts), false)
-		return
+		return false
 	}
 	if len(run.TriggerPayloadJSON) > 0 {
 		if err := job.CheckPayloadSize("job input", run.TriggerPayloadJSON, s.maxPayloadBytes()); err != nil {
 			s.appRegistry.CancelPending(sess.SessionID)
 			s.finishRunWithOutput(ctx, run, nil, err, false)
-			return
+			return false
 		}
 	}
+	return true
+}
 
-	var snap job.ThreadSnapshot
-	if s.ledger != nil {
-		triggerThread, err := s.ledger.GetThread(ctx, run.TriggerThreadID)
-		if err != nil || triggerThread == nil {
-			s.appRegistry.CancelPending(sess.SessionID)
-			if err == nil {
-				err = errors.New("trigger thread not found")
-			}
-			s.finishRunWithOutput(ctx, run, nil, err, true)
-			return
-		}
-		if _, _, err := s.resolveTargetThread(ctx, run.JobName, run, triggerThread); err != nil {
-			s.appRegistry.CancelPending(sess.SessionID)
-			s.finishRunWithOutput(ctx, run, nil, err, true)
-			return
-		}
-		steps, _ := s.ledger.ListThreadSteps(ctx, triggerThread.ID)
-		snap = buildThreadSnapshot(triggerThread, steps)
+func (s *JobService) loadAppRunThreadSnapshot(ctx context.Context, sess *appWorkerSession, run *domain.JobRun) (job.ThreadSnapshot, bool) {
+	if s.ledger == nil {
+		return job.ThreadSnapshot{}, true
 	}
+	triggerThread, err := s.ledger.GetThread(ctx, run.TriggerThreadID)
+	if err != nil || triggerThread == nil {
+		s.appRegistry.CancelPending(sess.SessionID)
+		if err == nil {
+			err = errors.New("trigger thread not found")
+		}
+		s.finishRunWithOutput(ctx, run, nil, err, true)
+		return job.ThreadSnapshot{}, false
+	}
+	if _, _, err := s.resolveTargetThread(ctx, run.JobName, run, triggerThread); err != nil {
+		s.appRegistry.CancelPending(sess.SessionID)
+		s.finishRunWithOutput(ctx, run, nil, err, true)
+		return job.ThreadSnapshot{}, false
+	}
+	steps, _ := s.ledger.ListThreadSteps(ctx, triggerThread.ID)
+	return buildThreadSnapshot(triggerThread, steps), true
+}
 
+func appJobRunMessage(run *domain.JobRun, snap job.ThreadSnapshot) map[string]any {
 	var trig job.JobTriggerContext
 	if len(run.TriggerContextJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerContextJSON, &trig)
@@ -669,9 +723,7 @@ func (s *JobService) deliverClaimedAppRun(ctx context.Context, sess *appWorkerSe
 		deadlineStr = run.DeadlineAt.UTC().Format(time.RFC3339)
 	}
 
-	s.appRegistry.ConfirmSlot(sess.SessionID, run.ID, run.JobName)
-
-	msg := map[string]any{
+	return map[string]any{
 		"action":              "job_run",
 		"runId":               run.ID,
 		"leaseToken":          run.LeaseToken,
@@ -685,7 +737,20 @@ func (s *JobService) deliverClaimedAppRun(ctx context.Context, sess *appWorkerSe
 		"deadlineAt":          deadlineStr,
 		"heartbeatIntervalMs": appJobHeartbeatIntervalMs,
 	}
+}
 
+func (s *JobService) deliverClaimedAppRun(ctx context.Context, sess *appWorkerSession, run *domain.JobRun) {
+	if !s.validateAppRunDelivery(ctx, sess, run) {
+		return
+	}
+	snap, ok := s.loadAppRunThreadSnapshot(ctx, sess, run)
+	if !ok {
+		return
+	}
+
+	s.appRegistry.ConfirmSlot(sess.SessionID, run.ID, run.JobName)
+
+	msg := appJobRunMessage(run, snap)
 	if err := sess.Sender.SendMessage(msg); err != nil {
 		s.logger.Warn("failed to dispatch app job run to worker; releasing without burning attempt",
 			zap.String("run_id", run.ID),
@@ -752,38 +817,38 @@ func (s *JobService) HandleAppJobStepLoad(ctx context.Context, companyID, teamID
 	return s.loadCheckpoint(ctx, targetThreadID, run.ID, seq, stepName, idempKey)
 }
 
-func (s *JobService) HandleAppJobStepSave(ctx context.Context, companyID, teamID, runID, leaseToken string, in AppJobStepSaveInput) error {
-	run, err := s.verifyWorkerRunAccess(ctx, companyID, teamID, runID, leaseToken)
-	if err != nil {
-		return err
-	}
+func validateAppJobStepSaveInput(in AppJobStepSaveInput, maxPayloadBytes int) (string, error) {
 	stepName := strings.TrimSpace(in.StepName)
 	if stepName == "" || in.Seq <= 0 {
-		return errors.New("valid step seq and stepName are required")
+		return "", errors.New("valid step seq and stepName are required")
 	}
-	if err := job.CheckPayloadSize(fmt.Sprintf("step %q result", stepName), in.Result, s.maxPayloadBytes()); err != nil {
-		return err
+	if err := job.CheckPayloadSize(fmt.Sprintf("step %q result", stepName), in.Result, maxPayloadBytes); err != nil {
+		return "", err
 	}
 	for k := range in.Refs {
 		lower := strings.ToLower(strings.TrimSpace(k))
 		if strings.HasPrefix(lower, "threadify.") || strings.HasPrefix(lower, "linkedthread:") {
-			return fmt.Errorf("cannot set reserved ref %q", k)
+			return "", fmt.Errorf("cannot set reserved ref %q", k)
 		}
 	}
+	return stepName, nil
+}
+
+func (s *JobService) resolveAppJobStepTarget(ctx context.Context, run *domain.JobRun) (string, string, error) {
 	if s.ledger == nil {
-		return errors.New("job ledger unavailable")
+		return "", "", errors.New("job ledger unavailable")
 	}
 	triggerThread, err := s.ledger.GetThread(ctx, run.TriggerThreadID)
 	if err != nil || triggerThread == nil {
 		if err == nil {
 			err = errors.New("trigger thread not found")
 		}
-		return err
+		return "", "", err
 	}
-	targetThreadID, ownerID, err := s.resolveTargetThread(ctx, run.JobName, run, triggerThread)
-	if err != nil {
-		return err
-	}
+	return s.resolveTargetThread(ctx, run.JobName, run, triggerThread)
+}
+
+func appJobStepSavePayload(run *domain.JobRun, stepName string, in AppJobStepSaveInput) (job.JobTriggerContext, job.StepRecord) {
 	var trig job.JobTriggerContext
 	if len(run.TriggerContextJSON) > 0 {
 		_ = json.Unmarshal(run.TriggerContextJSON, &trig)
@@ -806,6 +871,23 @@ func (s *JobService) HandleAppJobStepSave(ctx context.Context, companyID, teamID
 		WrappedResult:    in.WrappedResult,
 		HasCustomContext: in.HasCustomContext,
 	}
+	return trig, rec
+}
+
+func (s *JobService) HandleAppJobStepSave(ctx context.Context, companyID, teamID, runID, leaseToken string, in AppJobStepSaveInput) error {
+	run, err := s.verifyWorkerRunAccess(ctx, companyID, teamID, runID, leaseToken)
+	if err != nil {
+		return err
+	}
+	stepName, err := validateAppJobStepSaveInput(in, s.maxPayloadBytes())
+	if err != nil {
+		return err
+	}
+	targetThreadID, ownerID, err := s.resolveAppJobStepTarget(ctx, run)
+	if err != nil {
+		return err
+	}
+	trig, rec := appJobStepSavePayload(run, stepName, in)
 	return s.saveCheckpointAndRecord(ctx, run.JobName, run, trig, targetThreadID, ownerID, rec)
 }
 
@@ -901,6 +983,43 @@ func (s *JobService) HandleAppWorkerDisconnect(ctx context.Context, sessionID st
 
 // --- Listing app jobs alongside hosted jobs ---
 
+func (s *JobService) newAppJobDTO(companyID string, reg domain.AppJobRegistration) *JobDTO {
+	lastSeen := reg.LastSeenAt.UTC().Format(time.RFC3339)
+	created := reg.FirstSeenAt.UTC().Format(time.RFC3339)
+	item := &JobDTO{
+		ID:            reg.ID,
+		Name:          reg.Name,
+		Kind:          domain.JobKindApp,
+		Description:   reg.Description,
+		TeamID:        reg.TeamID,
+		Services:      []string{reg.ServiceName},
+		OnlineWorkers: s.appRegistry.OnlineWorkers(companyID, reg.Name),
+		WorkerVersion: reg.Version,
+		LastSeenAt:    &lastSeen,
+		InputSchema:   reg.InputSchemaJSON,
+		CreatedBy:     reg.ServiceName,
+		CreatedAt:     created,
+		UpdatedAt:     lastSeen,
+	}
+	if reg.TeamID != "" {
+		item.Team = &JobTeamDTO{ID: reg.TeamID, Name: reg.TeamName, Slug: reg.TeamSlug}
+	}
+	return item
+}
+
+func mergeAppJobRegistrationDTO(dto *JobDTO, reg domain.AppJobRegistration) {
+	dto.Services = append(dto.Services, reg.ServiceName)
+	if dto.Description == "" && reg.Description != "" {
+		dto.Description = reg.Description
+	}
+	if dto.WorkerVersion == "" && reg.Version != "" {
+		dto.WorkerVersion = reg.Version
+	}
+	if len(dto.InputSchema) == 0 && len(reg.InputSchemaJSON) > 0 {
+		dto.InputSchema = reg.InputSchemaJSON
+	}
+}
+
 func (s *JobService) listAppJobDTOs(ctx context.Context, companyID, search string) []JobDTO {
 	as, ok := s.appStore()
 	if !ok {
@@ -913,42 +1032,12 @@ func (s *JobService) listAppJobDTOs(ctx context.Context, companyID, search strin
 	grouped := make(map[string]*JobDTO)
 	order := make([]string, 0)
 	for _, reg := range regs {
-		dto, exists := grouped[reg.Name]
-		if !exists {
-			lastSeen := reg.LastSeenAt.UTC().Format(time.RFC3339)
-			created := reg.FirstSeenAt.UTC().Format(time.RFC3339)
-			item := &JobDTO{
-				ID:            reg.ID,
-				Name:          reg.Name,
-				Kind:          domain.JobKindApp,
-				Description:   reg.Description,
-				TeamID:        reg.TeamID,
-				Services:      []string{reg.ServiceName},
-				OnlineWorkers: s.appRegistry.OnlineWorkers(companyID, reg.Name),
-				WorkerVersion: reg.Version,
-				LastSeenAt:    &lastSeen,
-				InputSchema:   reg.InputSchemaJSON,
-				CreatedBy:     reg.ServiceName,
-				CreatedAt:     created,
-				UpdatedAt:     lastSeen,
-			}
-			if reg.TeamID != "" {
-				item.Team = &JobTeamDTO{ID: reg.TeamID, Name: reg.TeamName, Slug: reg.TeamSlug}
-			}
-			grouped[reg.Name] = item
-			order = append(order, reg.Name)
-		} else {
-			dto.Services = append(dto.Services, reg.ServiceName)
-			if dto.Description == "" && reg.Description != "" {
-				dto.Description = reg.Description
-			}
-			if dto.WorkerVersion == "" && reg.Version != "" {
-				dto.WorkerVersion = reg.Version
-			}
-			if len(dto.InputSchema) == 0 && len(reg.InputSchemaJSON) > 0 {
-				dto.InputSchema = reg.InputSchemaJSON
-			}
+		if dto, exists := grouped[reg.Name]; exists {
+			mergeAppJobRegistrationDTO(dto, reg)
+			continue
 		}
+		grouped[reg.Name] = s.newAppJobDTO(companyID, reg)
+		order = append(order, reg.Name)
 	}
 	out := make([]JobDTO, 0, len(order))
 	for _, name := range order {

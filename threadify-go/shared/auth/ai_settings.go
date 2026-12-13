@@ -343,38 +343,17 @@ func buildAISettingsView(eff EffectiveAIGateway, defaults AIGatewayDefaults, can
 		agentMode = "none"
 	}
 
-	usingFiles := eff.Source != "ui" && (eff.CAFile != "" || eff.CertFile != "" || eff.KeyFile != "")
-	hasCA := strings.TrimSpace(eff.CACertPEM) != "" || eff.CAFile != ""
-	hasClientCert := strings.TrimSpace(eff.ClientCertPEM) != "" || eff.CertFile != ""
-	hasClientKey := strings.TrimSpace(eff.ClientKeyPEM) != "" || eff.KeyFile != ""
-	tlsStatus := AITLSStatus{
-		HasCACert:      hasCA,
-		HasClientCert:  hasClientCert,
-		HasClientKey:   hasClientKey,
-		MTLSConfigured: hasClientCert && hasClientKey,
-		UsingFiles:     usingFiles,
-		CACert:         readCertSummary(eff.CACertPEM, eff.CAFile),
-		ClientCert:     readCertSummary(eff.ClientCertPEM, eff.CertFile),
-	}
-
 	view := AISettings{
-		Enabled:   eff.Enabled,
-		Source:    eff.Source,
-		AgentMode: agentMode,
-		Auth:      eff.Auth,
-		BaseURL:   eff.BaseURL,
-		Model:     eff.Model,
-		HasAPIKey: eff.Auth != "threadify_license" && eff.APIKey != "",
-		TLS:       tlsStatus,
-		ConfigDefault: AIConfigSummary{
-			Configured:     cfgDefault.BaseURL != "",
-			Auth:           cfgDefault.Auth,
-			BaseURL:        cfgDefault.BaseURL,
-			Model:          cfgDefault.Model,
-			HasAPIKey:      cfgDefault.APIKey != "" || cfgDefault.APIKeyEnv != "",
-			MTLSConfigured: cfgDefault.CertFile != "" && cfgDefault.KeyFile != "",
-		},
-		CanManage: canManage,
+		Enabled:       eff.Enabled,
+		Source:        eff.Source,
+		AgentMode:     agentMode,
+		Auth:          eff.Auth,
+		BaseURL:       eff.BaseURL,
+		Model:         eff.Model,
+		HasAPIKey:     eff.Auth != "threadify_license" && eff.APIKey != "",
+		TLS:           buildAITLSStatus(eff),
+		ConfigDefault: buildAIConfigSummary(cfgDefault),
+		CanManage:     canManage,
 	}
 	if eff.Source == "config" && eff.APIKeyEnv != "" {
 		view.APIKeyEnv = eff.APIKeyEnv
@@ -383,6 +362,33 @@ func buildAISettingsView(eff EffectiveAIGateway, defaults AIGatewayDefaults, can
 		view.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	}
 	return view
+}
+
+func buildAITLSStatus(eff EffectiveAIGateway) AITLSStatus {
+	usingFiles := eff.Source != "ui" && (eff.CAFile != "" || eff.CertFile != "" || eff.KeyFile != "")
+	hasCA := strings.TrimSpace(eff.CACertPEM) != "" || eff.CAFile != ""
+	hasClientCert := strings.TrimSpace(eff.ClientCertPEM) != "" || eff.CertFile != ""
+	hasClientKey := strings.TrimSpace(eff.ClientKeyPEM) != "" || eff.KeyFile != ""
+	return AITLSStatus{
+		HasCACert:      hasCA,
+		HasClientCert:  hasClientCert,
+		HasClientKey:   hasClientKey,
+		MTLSConfigured: hasClientCert && hasClientKey,
+		UsingFiles:     usingFiles,
+		CACert:         readCertSummary(eff.CACertPEM, eff.CAFile),
+		ClientCert:     readCertSummary(eff.ClientCertPEM, eff.CertFile),
+	}
+}
+
+func buildAIConfigSummary(cfgDefault EffectiveAIGateway) AIConfigSummary {
+	return AIConfigSummary{
+		Configured:     cfgDefault.BaseURL != "",
+		Auth:           cfgDefault.Auth,
+		BaseURL:        cfgDefault.BaseURL,
+		Model:          cfgDefault.Model,
+		HasAPIKey:      cfgDefault.APIKey != "" || cfgDefault.APIKeyEnv != "",
+		MTLSConfigured: cfgDefault.CertFile != "" && cfgDefault.KeyFile != "",
+	}
 }
 
 func (s *BrowserService) aiSettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults) (AISettings, error) {
@@ -408,142 +414,142 @@ func (s *BrowserService) aiSettings(ctx context.Context, actor *TokenClaims, def
 }
 
 func (s *BrowserService) resolveCandidateGateway(existing *aiSettingsRow, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, error) {
-	base := EffectiveAIGateway{
+	base, err := s.initialCandidateGateway(existing, defaults)
+	if err != nil {
+		return EffectiveAIGateway{}, err
+	}
+	eff, err := mergeCandidateGatewayFields(base, defaults, update)
+	if err != nil {
+		return EffectiveAIGateway{}, err
+	}
+	if err := validateCandidateGateway(&eff); err != nil {
+		return EffectiveAIGateway{}, err
+	}
+	return eff, nil
+}
+
+func (s *BrowserService) initialCandidateGateway(existing *aiSettingsRow, defaults AIGatewayDefaults) (EffectiveAIGateway, error) {
+	if existing != nil {
+		return s.rowToEffective(existing, defaults)
+	}
+	return EffectiveAIGateway{
 		Source:         "ui",
 		Enabled:        true,
 		Auth:           "custom",
 		LicenseKey:     strings.TrimSpace(defaults.LicenseKey),
 		InstallationID: strings.TrimSpace(defaults.InstallationID),
-	}
-	if existing != nil {
-		var err error
-		base, err = s.rowToEffective(existing, defaults)
-		if err != nil {
-			return EffectiveAIGateway{}, err
-		}
-	}
-
-	enabled := base.Enabled
-	if update.Enabled != nil {
-		enabled = *update.Enabled
-	}
-
-	authMode := strings.TrimSpace(update.Auth)
-	if authMode == "" {
-		authMode = base.Auth
-	}
-	if authMode != "custom" && authMode != "threadify_license" {
-		return EffectiveAIGateway{}, &aiValidationError{code: "invalid_auth", message: "Gateway auth must be custom or threadify_license."}
-	}
-
-	baseURL := strings.TrimSpace(update.BaseURL)
-	if baseURL == "" {
-		baseURL = base.BaseURL
-	}
-	model := strings.TrimSpace(update.Model)
-	if model == "" {
-		model = base.Model
-	}
-	// Resolve threadify_license defaults against Registry's consolidated /api/ai/v1 domain.
-	if authMode == "threadify_license" {
-		if baseURL == "" {
-			baseURL = registry.AIGatewayURL(defaults.RegistryURL)
-		}
-		if model == "" {
-			model = "threadify-agent"
-		}
-	}
-
-	apiKey := base.APIKey
-	if update.ClearAPIKey {
-		apiKey = ""
-	} else if update.APIKey != nil {
-		apiKey = strings.TrimSpace(*update.APIKey)
-	}
-
-	caCertPEM := base.CACertPEM
-	if update.ClearCACert {
-		caCertPEM = ""
-	} else if update.CACertPEM != nil {
-		caCertPEM = strings.TrimSpace(*update.CACertPEM)
-	}
-
-	clientCertPEM, clientKeyPEM := base.ClientCertPEM, base.ClientKeyPEM
-	if update.ClearClientTLS {
-		clientCertPEM, clientKeyPEM = "", ""
-	} else {
-		if update.ClientCertPEM != nil {
-			clientCertPEM = strings.TrimSpace(*update.ClientCertPEM)
-		}
-		if update.ClientKeyPEM != nil {
-			clientKeyPEM = strings.TrimSpace(*update.ClientKeyPEM)
-		}
-	}
-
-	if enabled || baseURL != "" {
-		var err error
-		baseURL, err = normalizeAIGatewayURL(baseURL)
-		if err != nil {
-			return EffectiveAIGateway{}, err
-		}
-	}
-	if (enabled && model == "") || strings.ContainsAny(model, " \t\r\n") {
-		return EffectiveAIGateway{}, &aiValidationError{code: "invalid_model", message: "Model ID must be a non-empty identifier without whitespace."}
-	}
-
-	if authMode == "threadify_license" {
-		if apiKey != "" {
-			return EffectiveAIGateway{}, &aiValidationError{code: "invalid_auth", message: "Threadify license auth cannot be combined with a custom API key."}
-		}
-		if baseURL != "" && !validBrowserURL(baseURL, false) {
-			return EffectiveAIGateway{}, &aiValidationError{code: "invalid_base_url", message: "Threadify license auth requires HTTPS (except on loopback)."}
-		}
-		if base.LicenseKey == "" {
-			return EffectiveAIGateway{}, &aiValidationError{code: "license_unavailable", message: "Threadify license auth requires an active Engine license key."}
-		}
-	}
-
-	if caCertPEM != "" || clientCertPEM != "" || clientKeyPEM != "" {
-		if !strings.HasPrefix(baseURL, "https://") {
-			return EffectiveAIGateway{}, &aiValidationError{code: "tls_requires_https", message: "TLS and mTLS certificates require an https:// gateway base URL."}
-		}
-		if caCertPEM != "" {
-			if _, err := parseCertSummary(caCertPEM); err != nil {
-				return EffectiveAIGateway{}, &aiValidationError{code: "invalid_ca_cert", message: "CA certificate is not valid PEM-encoded X.509 certificate data."}
-			}
-		}
-		if (clientCertPEM == "") != (clientKeyPEM == "") {
-			return EffectiveAIGateway{}, &aiValidationError{code: "mtls_pair_required", message: "mTLS requires both a client certificate and its matching private key."}
-		}
-		if clientCertPEM != "" {
-			if _, err := tls.X509KeyPair([]byte(clientCertPEM), []byte(clientKeyPEM)); err != nil {
-				return EffectiveAIGateway{}, &aiValidationError{code: "invalid_client_keypair", message: "Client certificate and private key do not form a valid unencrypted PEM key pair."}
-			}
-		}
-	}
-
-	return EffectiveAIGateway{
-		Source:         "ui",
-		Enabled:        enabled,
-		Auth:           authMode,
-		BaseURL:        baseURL,
-		Model:          model,
-		APIKey:         apiKey,
-		LicenseKey:     base.LicenseKey,
-		InstallationID: base.InstallationID,
-		CACertPEM:      caCertPEM,
-		ClientCertPEM:  clientCertPEM,
-		ClientKeyPEM:   clientKeyPEM,
 	}, nil
 }
 
-func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, AISettings, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
-		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+func mergeCandidateGatewayFields(base EffectiveAIGateway, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, error) {
+	eff := EffectiveAIGateway{
+		Source:         "ui",
+		Enabled:        base.Enabled,
+		Auth:           fallbackTrimmed(update.Auth, base.Auth),
+		BaseURL:        fallbackTrimmed(update.BaseURL, base.BaseURL),
+		Model:          fallbackTrimmed(update.Model, base.Model),
+		APIKey:         applyOptionalStringUpdate(base.APIKey, update.APIKey, update.ClearAPIKey),
+		LicenseKey:     base.LicenseKey,
+		InstallationID: base.InstallationID,
+		CACertPEM:      applyOptionalStringUpdate(base.CACertPEM, update.CACertPEM, update.ClearCACert),
+		ClientCertPEM:  applyOptionalStringUpdate(base.ClientCertPEM, update.ClientCertPEM, update.ClearClientTLS),
+		ClientKeyPEM:   applyOptionalStringUpdate(base.ClientKeyPEM, update.ClientKeyPEM, update.ClearClientTLS),
 	}
-	permittedRoles := rolesGrantingPermission("ai_settings.update")
-	if len(permittedRoles) == 0 {
-		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+	if update.Enabled != nil {
+		eff.Enabled = *update.Enabled
+	}
+	if eff.Auth != "custom" && eff.Auth != "threadify_license" {
+		return EffectiveAIGateway{}, &aiValidationError{code: "invalid_auth", message: "Gateway auth must be custom or threadify_license."}
+	}
+	// Resolve threadify_license defaults against Registry's consolidated /api/ai/v1 domain.
+	if eff.Auth == "threadify_license" {
+		if eff.BaseURL == "" {
+			eff.BaseURL = registry.AIGatewayURL(defaults.RegistryURL)
+		}
+		if eff.Model == "" {
+			eff.Model = "threadify-agent"
+		}
+	}
+	return eff, nil
+}
+
+func fallbackTrimmed(value, fallback string) string {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		return trimmed
+	}
+	return fallback
+}
+
+func applyOptionalStringUpdate(current string, replacement *string, clear bool) string {
+	if clear {
+		return ""
+	}
+	if replacement != nil {
+		return strings.TrimSpace(*replacement)
+	}
+	return current
+}
+
+func validateCandidateGateway(eff *EffectiveAIGateway) error {
+	if eff.Enabled || eff.BaseURL != "" {
+		normalized, err := normalizeAIGatewayURL(eff.BaseURL)
+		if err != nil {
+			return err
+		}
+		eff.BaseURL = normalized
+	}
+	if (eff.Enabled && eff.Model == "") || strings.ContainsAny(eff.Model, " \t\r\n") {
+		return &aiValidationError{code: "invalid_model", message: "Model ID must be a non-empty identifier without whitespace."}
+	}
+	if err := validateLicenseAuthConfig(*eff); err != nil {
+		return err
+	}
+	return validateCandidateTLS(eff.BaseURL, eff.CACertPEM, eff.ClientCertPEM, eff.ClientKeyPEM)
+}
+
+func validateLicenseAuthConfig(eff EffectiveAIGateway) error {
+	if eff.Auth != "threadify_license" {
+		return nil
+	}
+	if eff.APIKey != "" {
+		return &aiValidationError{code: "invalid_auth", message: "Threadify license auth cannot be combined with a custom API key."}
+	}
+	if eff.BaseURL != "" && !validBrowserURL(eff.BaseURL, false) {
+		return &aiValidationError{code: "invalid_base_url", message: "Threadify license auth requires HTTPS (except on loopback)."}
+	}
+	if eff.LicenseKey == "" {
+		return &aiValidationError{code: "license_unavailable", message: "Threadify license auth requires an active Engine license key."}
+	}
+	return nil
+}
+
+func validateCandidateTLS(baseURL, caCertPEM, clientCertPEM, clientKeyPEM string) error {
+	if caCertPEM == "" && clientCertPEM == "" && clientKeyPEM == "" {
+		return nil
+	}
+	if !strings.HasPrefix(baseURL, "https://") {
+		return &aiValidationError{code: "tls_requires_https", message: "TLS and mTLS certificates require an https:// gateway base URL."}
+	}
+	if caCertPEM != "" {
+		if _, err := parseCertSummary(caCertPEM); err != nil {
+			return &aiValidationError{code: "invalid_ca_cert", message: "CA certificate is not valid PEM-encoded X.509 certificate data."}
+		}
+	}
+	if (clientCertPEM == "") != (clientKeyPEM == "") {
+		return &aiValidationError{code: "mtls_pair_required", message: "mTLS requires both a client certificate and its matching private key."}
+	}
+	if clientCertPEM != "" {
+		if _, err := tls.X509KeyPair([]byte(clientCertPEM), []byte(clientKeyPEM)); err != nil {
+			return &aiValidationError{code: "invalid_client_keypair", message: "Client certificate and private key do not form a valid unencrypted PEM key pair."}
+		}
+	}
+	return nil
+}
+
+func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults, update AISettingsUpdate) (EffectiveAIGateway, AISettings, error) {
+	permittedRoles, err := s.requireCompanyPermission(actor, "ai_settings.update")
+	if err != nil {
+		return EffectiveAIGateway{}, AISettings{}, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -551,13 +557,32 @@ func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims,
 	}
 	defer tx.Rollback(ctx)
 
+	existing, err := s.loadAISettingsRowForUpdate(ctx, tx, actor, permittedRoles)
+	if err != nil {
+		return EffectiveAIGateway{}, AISettings{}, err
+	}
+	eff, err := s.resolveCandidateGateway(existing, defaults, update)
+	if err != nil {
+		return EffectiveAIGateway{}, AISettings{}, err
+	}
+	now := s.now().UTC()
+	if err := s.upsertAISettingsRow(ctx, tx, actor, eff, now); err != nil {
+		return EffectiveAIGateway{}, AISettings{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return EffectiveAIGateway{}, AISettings{}, err
+	}
+	return eff, buildAISettingsView(eff, defaults, true, &now), nil
+}
+
+func (s *BrowserService) loadAISettingsRowForUpdate(ctx context.Context, tx pgx.Tx, actor *TokenClaims, permittedRoles []string) (*aiSettingsRow, error) {
 	var (
 		authOK   bool
 		hasRow   bool
 		row      aiSettingsRow
 		updAtPtr *time.Time
 	)
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		WITH _lock AS (
 			SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
 		),
@@ -599,34 +624,29 @@ func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims,
 		&row.APIKeyCiphertext, &row.CACertPEM, &row.ClientCertPEM, &row.ClientKeyCiphertext, &updAtPtr,
 	)
 	if err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
+		return nil, err
 	}
 	if !authOK {
-		return EffectiveAIGateway{}, AISettings{}, ErrUserDenied
+		return nil, ErrUserDenied
 	}
-	var existing *aiSettingsRow
-	if hasRow {
-		if updAtPtr != nil {
-			row.UpdatedAt = *updAtPtr
-		}
-		existing = &row
+	if !hasRow {
+		return nil, nil
 	}
+	if updAtPtr != nil {
+		row.UpdatedAt = *updAtPtr
+	}
+	return &row, nil
+}
 
-	eff, err := s.resolveCandidateGateway(existing, defaults, update)
-	if err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-
+func (s *BrowserService) upsertAISettingsRow(ctx context.Context, tx pgx.Tx, actor *TokenClaims, eff EffectiveAIGateway, now time.Time) error {
 	apiKeyCipher, err := s.encryptOptional(eff.APIKey)
 	if err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
+		return err
 	}
 	clientKeyCipher, err := s.encryptOptional(eff.ClientKeyPEM)
 	if err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
+		return err
 	}
-
-	now := s.now().UTC()
 	_, err = tx.Exec(ctx, `INSERT INTO threadify_ai_settings(
  company_id,installation_id,enabled,auth,base_url,model,api_key_ciphertext,ca_cert_pem,client_cert_pem,client_key_ciphertext,updated_by,updated_at
  ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
@@ -638,13 +658,7 @@ func (s *BrowserService) saveAISettings(ctx context.Context, actor *TokenClaims,
 		actor.CompanyID, s.registry.InstallationID(), eff.Enabled, eff.Auth, eff.BaseURL, eff.Model,
 		apiKeyCipher, eff.CACertPEM, eff.ClientCertPEM, clientKeyCipher, actor.UserID, now,
 	)
-	if err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return EffectiveAIGateway{}, AISettings{}, err
-	}
-	return eff, buildAISettingsView(eff, defaults, true, &now), nil
+	return err
 }
 
 func (s *BrowserService) resetAISettings(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults) (EffectiveAIGateway, AISettings, error) {
@@ -706,39 +720,19 @@ func readOptionalPEM(inline, path, errCode, errMsg string) ([]byte, error) {
 
 func buildGatewayTransport(eff EffectiveAIGateway) (*http.Transport, bool, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
-
-	caPEM, err := readOptionalPEM(eff.CACertPEM, eff.CAFile, "tls_ca_unreadable", "Unable to read configured CA certificate file.")
+	rootCAs, err := loadGatewayRootCAs(eff)
 	if err != nil {
 		return nil, false, err
 	}
-	if len(caPEM) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, false, &aiValidationError{code: "invalid_ca_cert", message: "CA certificate file does not contain valid PEM X.509 certificates."}
-		}
-		tlsCfg.RootCAs = pool
-	}
+	tlsCfg.RootCAs = rootCAs
 
-	if (eff.ClientCertPEM == "" && eff.CertFile == "") != (eff.ClientKeyPEM == "" && eff.KeyFile == "") {
-		return nil, false, &aiValidationError{code: "mtls_pair_required", message: "Both client certificate and key are required for mTLS."}
-	}
-	clientCertPEM, err := readOptionalPEM(eff.ClientCertPEM, eff.CertFile, "tls_client_unreadable", "Unable to read configured client certificate file.")
+	clientCert, err := loadGatewayClientCert(eff)
 	if err != nil {
 		return nil, false, err
 	}
-	clientKeyPEM, err := readOptionalPEM(eff.ClientKeyPEM, eff.KeyFile, "tls_client_unreadable", "Unable to read configured client private key file.")
-	if err != nil {
-		return nil, false, err
-	}
-
-	mtlsUsed := false
-	if len(clientCertPEM) > 0 {
-		pair, err := tls.X509KeyPair(clientCertPEM, clientKeyPEM)
-		if err != nil {
-			return nil, false, &aiValidationError{code: "invalid_client_keypair", message: "Client certificate and private key could not be loaded."}
-		}
-		tlsCfg.Certificates = []tls.Certificate{pair}
-		mtlsUsed = true
+	mtlsUsed := clientCert != nil
+	if mtlsUsed {
+		tlsCfg.Certificates = []tls.Certificate{*clientCert}
 	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -748,14 +742,64 @@ func buildGatewayTransport(eff EffectiveAIGateway) (*http.Transport, bool, error
 	return transport, mtlsUsed, nil
 }
 
+func loadGatewayRootCAs(eff EffectiveAIGateway) (*x509.CertPool, error) {
+	caPEM, err := readOptionalPEM(eff.CACertPEM, eff.CAFile, "tls_ca_unreadable", "Unable to read configured CA certificate file.")
+	if err != nil || len(caPEM) == 0 {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, &aiValidationError{code: "invalid_ca_cert", message: "CA certificate file does not contain valid PEM X.509 certificates."}
+	}
+	return pool, nil
+}
+
+func loadGatewayClientCert(eff EffectiveAIGateway) (*tls.Certificate, error) {
+	if (eff.ClientCertPEM == "" && eff.CertFile == "") != (eff.ClientKeyPEM == "" && eff.KeyFile == "") {
+		return nil, &aiValidationError{code: "mtls_pair_required", message: "Both client certificate and key are required for mTLS."}
+	}
+	clientCertPEM, err := readOptionalPEM(eff.ClientCertPEM, eff.CertFile, "tls_client_unreadable", "Unable to read configured client certificate file.")
+	if err != nil {
+		return nil, err
+	}
+	clientKeyPEM, err := readOptionalPEM(eff.ClientKeyPEM, eff.KeyFile, "tls_client_unreadable", "Unable to read configured client private key file.")
+	if err != nil || len(clientCertPEM) == 0 {
+		return nil, err
+	}
+	pair, err := tls.X509KeyPair(clientCertPEM, clientKeyPEM)
+	if err != nil {
+		return nil, &aiValidationError{code: "invalid_client_keypair", message: "Client certificate and private key could not be loaded."}
+	}
+	return &pair, nil
+}
+
 func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, defaults AIGatewayDefaults, candidate *AISettingsUpdate) (AITestConnectionResult, error) {
-	if actor == nil || actor.CompanyID != s.registry.CompanyID() {
-		return AITestConnectionResult{}, ErrUserDenied
+	permittedRoles, err := s.requireCompanyPermission(actor, "ai_settings.update")
+	if err != nil {
+		return AITestConnectionResult{}, err
 	}
-	permittedRoles := rolesGrantingPermission("ai_settings.update")
-	if len(permittedRoles) == 0 {
-		return AITestConnectionResult{}, ErrUserDenied
+	existing, err := s.loadAISettingsRowForTest(ctx, actor, permittedRoles)
+	if err != nil {
+		return AITestConnectionResult{}, err
 	}
+	eff, err := s.resolveGatewayForTest(existing, defaults, candidate)
+	if err != nil {
+		return AITestConnectionResult{}, err
+	}
+	transport, mtlsUsed, err := buildGatewayTransport(eff)
+	if err != nil {
+		return AITestConnectionResult{}, err
+	}
+	defer transport.CloseIdleConnections()
+
+	authHeader, err := resolveGatewayAuthHeader(eff)
+	if err != nil {
+		return AITestConnectionResult{}, err
+	}
+	return executeGatewayConnectionProbe(ctx, transport, eff, authHeader, mtlsUsed)
+}
+
+func (s *BrowserService) loadAISettingsRowForTest(ctx context.Context, actor *TokenClaims, permittedRoles []string) (*aiSettingsRow, error) {
 	var (
 		authOK   bool
 		hasRow   bool
@@ -798,20 +842,25 @@ func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, 
 		&row.APIKeyCiphertext, &row.CACertPEM, &row.ClientCertPEM, &row.ClientKeyCiphertext, &updAtPtr,
 	)
 	if err != nil {
-		return AITestConnectionResult{}, err
+		return nil, err
 	}
 	if !authOK {
-		return AITestConnectionResult{}, ErrUserDenied
+		return nil, ErrUserDenied
 	}
-	var existing *aiSettingsRow
-	if hasRow {
-		if updAtPtr != nil {
-			row.UpdatedAt = *updAtPtr
-		}
-		existing = &row
+	if !hasRow {
+		return nil, nil
 	}
+	if updAtPtr != nil {
+		row.UpdatedAt = *updAtPtr
+	}
+	return &row, nil
+}
 
-	var eff EffectiveAIGateway
+func (s *BrowserService) resolveGatewayForTest(existing *aiSettingsRow, defaults AIGatewayDefaults, candidate *AISettingsUpdate) (EffectiveAIGateway, error) {
+	var (
+		eff EffectiveAIGateway
+		err error
+	)
 	switch {
 	case candidate != nil && hasCandidateFields(*candidate):
 		eff, err = s.resolveCandidateGateway(existing, defaults, *candidate)
@@ -821,42 +870,39 @@ func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, 
 		eff = defaultGatewayFromConfig(defaults)
 	}
 	if err != nil {
-		return AITestConnectionResult{}, err
+		return EffectiveAIGateway{}, err
 	}
-
 	if eff.BaseURL == "" {
-		return AITestConnectionResult{}, &aiValidationError{code: "not_configured", message: "Configure a gateway base URL before testing the connection."}
+		return EffectiveAIGateway{}, &aiValidationError{code: "not_configured", message: "Configure a gateway base URL before testing the connection."}
 	}
-	if eff.BaseURL, err = normalizeAIGatewayURL(eff.BaseURL); err != nil {
-		return AITestConnectionResult{}, err
-	}
+	eff.BaseURL, err = normalizeAIGatewayURL(eff.BaseURL)
+	return eff, err
+}
 
-	transport, mtlsUsed, err := buildGatewayTransport(eff)
-	if err != nil {
-		return AITestConnectionResult{}, err
-	}
-	defer transport.CloseIdleConnections()
-
-	authHeader := ""
+func resolveGatewayAuthHeader(eff EffectiveAIGateway) (string, error) {
 	if eff.Auth == "threadify_license" {
 		if eff.LicenseKey == "" {
-			return AITestConnectionResult{}, &aiValidationError{code: "license_unavailable", message: "Engine license key is required for Threadify Cloud gateway auth."}
+			return "", &aiValidationError{code: "license_unavailable", message: "Engine license key is required for Threadify Cloud gateway auth."}
 		}
-		authHeader = "Bearer " + eff.LicenseKey
-	} else if eff.APIKey != "" {
-		authHeader = "Bearer " + eff.APIKey
+		return "Bearer " + eff.LicenseKey, nil
 	}
-
-	applyHeaders := func(req *http.Request) {
-		req.Header.Set("Accept", "application/json")
-		if authHeader != "" {
-			req.Header.Set("Authorization", authHeader)
-		}
-		if eff.Auth == "threadify_license" && eff.InstallationID != "" {
-			req.Header.Set("X-Threadify-Installation-ID", eff.InstallationID)
-		}
+	if eff.APIKey != "" {
+		return "Bearer " + eff.APIKey, nil
 	}
+	return "", nil
+}
 
+func applyGatewayProbeHeaders(req *http.Request, eff EffectiveAIGateway, authHeader string) {
+	req.Header.Set("Accept", "application/json")
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
+	if eff.Auth == "threadify_license" && eff.InstallationID != "" {
+		req.Header.Set("X-Threadify-Installation-ID", eff.InstallationID)
+	}
+}
+
+func executeGatewayConnectionProbe(ctx context.Context, transport *http.Transport, eff EffectiveAIGateway, authHeader string, mtlsUsed bool) (AITestConnectionResult, error) {
 	client := &http.Client{
 		Transport:     transport,
 		Timeout:       10 * time.Second,
@@ -867,17 +913,10 @@ func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, 
 	if mtlsUsed {
 		mtlsTag = " over mTLS"
 	}
-	result := func(ok bool, code string, status int, modelFound *bool, msg string) AITestConnectionResult {
+	makeResult := func(ok bool, code string, status int, modelFound *bool, msg string) AITestConnectionResult {
 		return AITestConnectionResult{
-			OK:         ok,
-			Code:       code,
-			StatusCode: status,
-			LatencyMs:  time.Since(start).Milliseconds(),
-			Auth:       eff.Auth,
-			MTLS:       mtlsUsed,
-			Model:      eff.Model,
-			ModelFound: modelFound,
-			Message:    msg,
+			OK: ok, Code: code, StatusCode: status, LatencyMs: time.Since(start).Milliseconds(),
+			Auth: eff.Auth, MTLS: mtlsUsed, Model: eff.Model, ModelFound: modelFound, Message: msg,
 		}
 	}
 
@@ -885,103 +924,143 @@ func (s *BrowserService) testAIGateway(ctx context.Context, actor *TokenClaims, 
 	if err != nil {
 		return AITestConnectionResult{}, &aiValidationError{code: "invalid_base_url", message: "Invalid gateway URL."}
 	}
-	applyHeaders(req)
+	applyGatewayProbeHeaders(req, eff, authHeader)
 
 	resp, err := client.Do(req)
 	if err != nil {
 		code, msg := classifyGatewayError(err, mtlsUsed)
-		return result(false, code, 0, nil, msg), nil
+		return makeResult(false, code, 0, nil, msg), nil
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	resp.Body.Close()
 
+	statusCode := resp.StatusCode
 	// Some minimal OpenAI-compatible gateways only serve /chat/completions and return 404/405 for /models.
-	if (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) && eff.Model != "" {
-		probePayload, _ := json.Marshal(map[string]any{
-			"model":      eff.Model,
-			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
-			"max_tokens": 1,
-		})
-		if probeReq, probeErr := http.NewRequestWithContext(ctx, http.MethodPost, eff.BaseURL+"/chat/completions", bytes.NewReader(probePayload)); probeErr == nil {
-			probeReq.Header.Set("Content-Type", "application/json")
-			applyHeaders(probeReq)
-			if probeResp, probeDoErr := client.Do(probeReq); probeDoErr == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(probeResp.Body, 16<<10))
-				probeResp.Body.Close()
-				if probeResp.StatusCode >= 200 && probeResp.StatusCode < 300 {
-					found := true
-					return result(true, "", probeResp.StatusCode, &found, fmt.Sprintf("Connected to gateway%s via /chat/completions.", mtlsTag)), nil
-				}
-				resp.StatusCode = probeResp.StatusCode
-			}
+	if (statusCode == http.StatusNotFound || statusCode == http.StatusMethodNotAllowed) && eff.Model != "" {
+		if probeStatus, ok := probeGatewayChatCompletions(ctx, client, eff, authHeader); ok {
+			found := true
+			return makeResult(true, "", probeStatus, &found, fmt.Sprintf("Connected to gateway%s via /chat/completions.", mtlsTag)), nil
+		} else if probeStatus != 0 {
+			statusCode = probeStatus
 		}
 	}
 
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return result(false, "auth_failed", resp.StatusCode, nil,
-			fmt.Sprintf("Gateway rejected authentication (HTTP %d). Check your API key, license, or mTLS client certificate policy.", resp.StatusCode)), nil
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return result(false, "redirect_rejected", resp.StatusCode, nil,
-			fmt.Sprintf("Gateway returned an HTTP %d redirect. Redirects are disabled; enter the final gateway URL.", resp.StatusCode)), nil
-	case resp.StatusCode < 200 || resp.StatusCode >= 300:
-		return result(false, "gateway_http_error", resp.StatusCode, nil,
-			fmt.Sprintf("Gateway returned HTTP %d. Verify the API prefix (usually /v1) and model configuration.", resp.StatusCode)), nil
+	if errRes, failed := classifyGatewayHTTPStatus(statusCode, makeResult); failed {
+		return errRes, nil
 	}
+	modelFound := detectListedModel(body, eff.Model)
+	return makeResult(true, "", statusCode, modelFound, formatGatewayConnectMessage(mtlsTag, eff.Model, modelFound)), nil
+}
 
+func probeGatewayChatCompletions(ctx context.Context, client *http.Client, eff EffectiveAIGateway, authHeader string) (int, bool) {
+	probePayload, _ := json.Marshal(map[string]any{
+		"model":      eff.Model,
+		"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		"max_tokens": 1,
+	})
+	probeReq, err := http.NewRequestWithContext(ctx, http.MethodPost, eff.BaseURL+"/chat/completions", bytes.NewReader(probePayload))
+	if err != nil {
+		return 0, false
+	}
+	probeReq.Header.Set("Content-Type", "application/json")
+	applyGatewayProbeHeaders(probeReq, eff, authHeader)
+	probeResp, err := client.Do(probeReq)
+	if err != nil {
+		return 0, false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(probeResp.Body, 16<<10))
+	probeResp.Body.Close()
+	return probeResp.StatusCode, probeResp.StatusCode >= 200 && probeResp.StatusCode < 300
+}
+
+func classifyGatewayHTTPStatus(statusCode int, makeResult func(bool, string, int, *bool, string) AITestConnectionResult) (AITestConnectionResult, bool) {
+	switch {
+	case statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden:
+		return makeResult(false, "auth_failed", statusCode, nil,
+			fmt.Sprintf("Gateway rejected authentication (HTTP %d). Check your API key, license, or mTLS client certificate policy.", statusCode)), true
+	case statusCode >= 300 && statusCode < 400:
+		return makeResult(false, "redirect_rejected", statusCode, nil,
+			fmt.Sprintf("Gateway returned an HTTP %d redirect. Redirects are disabled; enter the final gateway URL.", statusCode)), true
+	case statusCode < 200 || statusCode >= 300:
+		return makeResult(false, "gateway_http_error", statusCode, nil,
+			fmt.Sprintf("Gateway returned HTTP %d. Verify the API prefix (usually /v1) and model configuration.", statusCode)), true
+	default:
+		return AITestConnectionResult{}, false
+	}
+}
+
+func detectListedModel(body []byte, model string) *bool {
 	var modelList struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	var modelFound *bool
-	if json.Unmarshal(body, &modelList) == nil && len(modelList.Data) > 0 && eff.Model != "" {
-		found := false
-		for _, item := range modelList.Data {
-			if item.ID == eff.Model {
-				found = true
-				break
-			}
+	if model == "" || json.Unmarshal(body, &modelList) != nil || len(modelList.Data) == 0 {
+		return nil
+	}
+	found := false
+	for _, item := range modelList.Data {
+		if item.ID == model {
+			found = true
+			break
 		}
-		modelFound = &found
 	}
+	return &found
+}
 
-	msg := fmt.Sprintf("Connected to AI gateway%s.", mtlsTag)
-	if modelFound != nil && *modelFound {
-		msg = fmt.Sprintf("Connected to AI gateway%s; model %q is available.", mtlsTag, eff.Model)
-	} else if modelFound != nil {
-		msg = fmt.Sprintf("Connected to AI gateway%s, but model %q was not listed by /models.", mtlsTag, eff.Model)
+func formatGatewayConnectMessage(mtlsTag, model string, modelFound *bool) string {
+	if modelFound == nil {
+		return fmt.Sprintf("Connected to AI gateway%s.", mtlsTag)
 	}
-	return result(true, "", resp.StatusCode, modelFound, msg), nil
+	if *modelFound {
+		return fmt.Sprintf("Connected to AI gateway%s; model %q is available.", mtlsTag, model)
+	}
+	return fmt.Sprintf("Connected to AI gateway%s, but model %q was not listed by /models.", mtlsTag, model)
 }
 
 func hasCandidateFields(u AISettingsUpdate) bool {
-	return u.Enabled != nil || u.Auth != "" || u.BaseURL != "" || u.Model != "" ||
-		u.APIKey != nil || u.ClearAPIKey || u.CACertPEM != nil || u.ClearCACert ||
-		u.ClientCertPEM != nil || u.ClientKeyPEM != nil || u.ClearClientTLS
+	return hasCandidateCoreFields(u) || hasCandidateTLSFields(u)
+}
+
+func hasCandidateCoreFields(u AISettingsUpdate) bool {
+	return u.Enabled != nil || u.Auth != "" || u.BaseURL != "" || u.Model != "" || u.APIKey != nil || u.ClearAPIKey
+}
+
+func hasCandidateTLSFields(u AISettingsUpdate) bool {
+	return u.CACertPEM != nil || u.ClearCACert || u.ClientCertPEM != nil || u.ClientKeyPEM != nil || u.ClearClientTLS
 }
 
 func classifyGatewayError(err error, mtlsUsed bool) (string, string) {
+	if code, msg, ok := classifyTypedGatewayError(err); ok {
+		return code, msg
+	}
+	return classifyGatewayErrorMessage(strings.ToLower(err.Error()), mtlsUsed)
+}
+
+func classifyTypedGatewayError(err error) (string, string, bool) {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout", "Connection to AI gateway timed out after 10 seconds."
+		return "timeout", "Connection to AI gateway timed out after 10 seconds.", true
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "timeout", "Connection to AI gateway timed out."
+		return "timeout", "Connection to AI gateway timed out.", true
 	}
 	var unknownAuth x509.UnknownAuthorityError
 	if errors.As(err, &unknownAuth) {
-		return "tls_ca_error", "TLS certificate verification failed: server certificate is signed by an unknown CA. Provide the gateway's CA certificate PEM."
+		return "tls_ca_error", "TLS certificate verification failed: server certificate is signed by an unknown CA. Provide the gateway's CA certificate PEM.", true
 	}
 	var hostErr x509.HostnameError
 	if errors.As(err, &hostErr) {
-		return "tls_hostname_error", "TLS hostname verification failed: the server certificate does not match the gateway hostname."
+		return "tls_hostname_error", "TLS hostname verification failed: the server certificate does not match the gateway hostname.", true
 	}
 	var certInvalid x509.CertificateInvalidError
 	if errors.As(err, &certInvalid) {
-		return "tls_cert_invalid", "TLS certificate is expired or invalid."
+		return "tls_cert_invalid", "TLS certificate is expired or invalid.", true
 	}
-	lower := strings.ToLower(err.Error())
+	return "", "", false
+}
+
+func classifyGatewayErrorMessage(lower string, mtlsUsed bool) (string, string) {
 	if strings.Contains(lower, "certificate required") || strings.Contains(lower, "bad certificate") || strings.Contains(lower, "unknown ca") {
 		if mtlsUsed {
 			return "tls_client_cert_error", "mTLS handshake rejected by gateway. Verify the client certificate is signed by a CA trusted by the gateway and has clientAuth usage."
@@ -1028,53 +1107,62 @@ func (s *BrowserService) AISettingsHandler(defaults AIGatewayDefaults, onChange 
 		w.Header().Set("Cache-Control", "no-store")
 
 		if r.URL.Path == "/v1/engine/settings/ai/test" {
-			if r.Method != http.MethodPost {
-				browserError(w, http.StatusMethodNotAllowed, "method_not_allowed")
-				return
-			}
-			var candidate AISettingsUpdate
-			if r.Body != nil && r.ContentLength != 0 && !decodeAIBody(w, r, &candidate) {
-				browserError(w, http.StatusBadRequest, "invalid_request")
-				return
-			}
-			result, err := s.testAIGateway(r.Context(), actor, defaults, &candidate)
-			if err != nil {
-				s.writeAIError(w, err)
-				return
-			}
-			browserJSON(w, http.StatusOK, result)
+			s.handleAISettingsTest(w, r, actor, defaults)
 			return
 		}
-
 		// Reads are the aiSettings GraphQL query.
-		switch r.Method {
-		case http.MethodPut:
-			var body AISettingsUpdate
-			if !decodeAIBody(w, r, &body) {
-				browserError(w, http.StatusBadRequest, "invalid_request")
-				return
-			}
-			eff, view, err := s.saveAISettings(r.Context(), actor, defaults, body)
-			if err != nil {
-				s.writeAIError(w, err)
-				return
-			}
-			if onChange != nil {
-				onChange(eff)
-			}
-			browserJSON(w, http.StatusOK, view)
-		case http.MethodDelete:
-			eff, view, err := s.resetAISettings(r.Context(), actor, defaults)
-			if err != nil {
-				s.userError(w, err)
-				return
-			}
-			if onChange != nil {
-				onChange(eff)
-			}
-			browserJSON(w, http.StatusOK, view)
-		default:
-			browserError(w, http.StatusMethodNotAllowed, "method_not_allowed")
-		}
+		s.handleAISettingsMutation(w, r, actor, defaults, onChange)
 	})
+}
+
+func (s *BrowserService) handleAISettingsTest(w http.ResponseWriter, r *http.Request, actor *TokenClaims, defaults AIGatewayDefaults) {
+	if r.Method != http.MethodPost {
+		browserError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	var candidate AISettingsUpdate
+	if r.Body != nil && r.ContentLength != 0 && !decodeAIBody(w, r, &candidate) {
+		browserError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	result, err := s.testAIGateway(r.Context(), actor, defaults, &candidate)
+	if err != nil {
+		s.writeAIError(w, err)
+		return
+	}
+	browserJSON(w, http.StatusOK, result)
+}
+
+func (s *BrowserService) handleAISettingsMutation(w http.ResponseWriter, r *http.Request, actor *TokenClaims, defaults AIGatewayDefaults, onChange func(EffectiveAIGateway)) {
+	switch r.Method {
+	case http.MethodPut:
+		var body AISettingsUpdate
+		if !decodeAIBody(w, r, &body) {
+			browserError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+		eff, view, err := s.saveAISettings(r.Context(), actor, defaults, body)
+		if err != nil {
+			s.writeAIError(w, err)
+			return
+		}
+		notifyGatewayChange(onChange, eff)
+		browserJSON(w, http.StatusOK, view)
+	case http.MethodDelete:
+		eff, view, err := s.resetAISettings(r.Context(), actor, defaults)
+		if err != nil {
+			s.userError(w, err)
+			return
+		}
+		notifyGatewayChange(onChange, eff)
+		browserJSON(w, http.StatusOK, view)
+	default:
+		browserError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+	}
+}
+
+func notifyGatewayChange(onChange func(EffectiveAIGateway), eff EffectiveAIGateway) {
+	if onChange != nil {
+		onChange(eff)
+	}
 }

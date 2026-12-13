@@ -34,43 +34,64 @@ type HTTPServer struct {
 
 func (h *HTTPServer) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h == nil || h.Service == nil || h.Policy == nil || h.Browser == nil || h.SameOrigin == nil || h.ValidCSRF == nil {
+		if !h.isConfigured() {
 			next.ServeHTTP(w, r)
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if h.AllowRequest != nil && (strings.HasPrefix(r.URL.Path, "/oauth/") || strings.HasPrefix(r.URL.Path, "/v1/oauth/")) && !h.AllowRequest(r) {
+		if h.isRateLimited(r) {
 			w.Header().Set("Retry-After", "60")
 			oauthError(w, http.StatusTooManyRequests, "rate_limited")
 			return
 		}
-		switch {
-		case r.URL.Path == "/oauth/authorize" && r.Method == http.MethodGet:
-			h.authorize(w, r)
-		case r.URL.Path == "/oauth/authorize/consent" && r.Method == http.MethodPost:
-			h.consent(w, r)
-		case r.URL.Path == "/oauth/token" && r.Method == http.MethodPost:
-			h.token(w, r)
-		case r.URL.Path == "/oauth/revoke" && r.Method == http.MethodPost:
-			h.revoke(w, r)
-		case r.URL.Path == "/.well-known/oauth-authorization-server" && r.Method == http.MethodGet:
-			h.metadata(w, r)
-		case (r.URL.Path == "/.well-known/oauth-protected-resource/mcp" || r.URL.Path == "/.well-known/oauth-protected-resource") && r.Method == http.MethodGet:
-			h.resourceMetadata(w, r)
-		case r.URL.Path == "/v1/oauth/clients" && r.Method == http.MethodPost:
-			h.createClient(w, r)
-		case r.URL.Path == "/v1/oauth/clients" && r.Method == http.MethodGet:
-			h.clients(w, r)
-		case strings.HasPrefix(r.URL.Path, "/v1/oauth/clients/") && r.Method == http.MethodDelete:
-			h.revokeClient(w, r)
-		case r.URL.Path == "/oauth/connected-apps" && r.Method == http.MethodGet:
-			h.connectedApps(w, r)
-		case strings.HasPrefix(r.URL.Path, "/oauth/connected-apps/") && r.Method == http.MethodDelete:
-			h.disconnect(w, r)
-		default:
-			next.ServeHTTP(w, r)
+		if handler := h.matchRoute(r); handler != nil {
+			handler(w, r)
+			return
 		}
+		next.ServeHTTP(w, r)
 	})
+}
+
+func (h *HTTPServer) isConfigured() bool {
+	return h != nil && h.Service != nil && h.Policy != nil && h.Browser != nil && h.SameOrigin != nil && h.ValidCSRF != nil
+}
+
+func (h *HTTPServer) isRateLimited(r *http.Request) bool {
+	if h.AllowRequest == nil {
+		return false
+	}
+	if !strings.HasPrefix(r.URL.Path, "/oauth/") && !strings.HasPrefix(r.URL.Path, "/v1/oauth/") {
+		return false
+	}
+	return !h.AllowRequest(r)
+}
+
+func (h *HTTPServer) matchRoute(r *http.Request) http.HandlerFunc {
+	type routeKey struct{ method, path string }
+	exact := map[routeKey]http.HandlerFunc{
+		{http.MethodGet, "/oauth/authorize"}:                             h.authorize,
+		{http.MethodPost, "/oauth/authorize/consent"}:                    h.consent,
+		{http.MethodPost, "/oauth/token"}:                                h.token,
+		{http.MethodPost, "/oauth/revoke"}:                               h.revoke,
+		{http.MethodGet, "/.well-known/oauth-authorization-server"}:      h.metadata,
+		{http.MethodGet, "/.well-known/oauth-protected-resource/mcp"}:    h.resourceMetadata,
+		{http.MethodGet, "/.well-known/oauth-protected-resource"}:        h.resourceMetadata,
+		{http.MethodPost, "/v1/oauth/clients"}:                           h.createClient,
+		{http.MethodGet, "/v1/oauth/clients"}:                            h.clients,
+		{http.MethodGet, "/oauth/connected-apps"}:                        h.connectedApps,
+	}
+	if fn, ok := exact[routeKey{r.Method, r.URL.Path}]; ok {
+		return fn
+	}
+	if r.Method == http.MethodDelete {
+		if strings.HasPrefix(r.URL.Path, "/v1/oauth/clients/") {
+			return h.revokeClient
+		}
+		if strings.HasPrefix(r.URL.Path, "/oauth/connected-apps/") {
+			return h.disconnect
+		}
+	}
+	return nil
 }
 
 func (h *HTTPServer) browserActor(r *http.Request) (oauthserver.Actor[string], bool, error) {
@@ -167,32 +188,7 @@ func (h *HTTPServer) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostForm.Get("decision") != "allow" {
-		if h.Store == nil {
-			oauthError(w, 403, "access_denied")
-			return
-		}
-		client, _, lookupErr := h.Store.GetOAuthClientByPublicID(r.Context(), r.PostForm.Get("client_id"))
-		redirectURI := r.PostForm.Get("redirect_uri")
-		valid := lookupErr == nil && r.PostForm.Get("code_challenge_method") == "S256" && len(r.PostForm.Get("code_challenge")) >= 43
-		matched := false
-		for _, candidate := range client.RedirectURIs {
-			if candidate == redirectURI {
-				matched = true
-				break
-			}
-		}
-		if !valid || !matched {
-			oauthError(w, 400, "invalid_request")
-			return
-		}
-		parsed, _ := url.Parse(redirectURI)
-		query := parsed.Query()
-		query.Set("error", "access_denied")
-		if state := r.PostForm.Get("state"); state != "" {
-			query.Set("state", state)
-		}
-		parsed.RawQuery = query.Encode()
-		http.Redirect(w, r, parsed.String(), http.StatusFound)
+		h.denyConsent(w, r)
 		return
 	}
 	redirect, err := h.Service.Consent(WithRequestRoleCache(r.Context()), actor, oauthserver.ConsentRequest{ClientID: r.PostForm.Get("client_id"), RedirectURI: r.PostForm.Get("redirect_uri"), Scope: strings.Fields(r.PostForm.Get("scope")), State: r.PostForm.Get("state"), CodeChallenge: r.PostForm.Get("code_challenge"), CodeChallengeMethod: r.PostForm.Get("code_challenge_method")})
@@ -201,6 +197,37 @@ func (h *HTTPServer) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, redirect, http.StatusFound)
+}
+
+func (h *HTTPServer) denyConsent(w http.ResponseWriter, r *http.Request) {
+	if h.Store == nil {
+		oauthError(w, 403, "access_denied")
+		return
+	}
+	client, _, lookupErr := h.Store.GetOAuthClientByPublicID(r.Context(), r.PostForm.Get("client_id"))
+	redirectURI := r.PostForm.Get("redirect_uri")
+	validPKCE := lookupErr == nil && r.PostForm.Get("code_challenge_method") == "S256" && len(r.PostForm.Get("code_challenge")) >= 43
+	if !validPKCE || !hasRedirectURI(client.RedirectURIs, redirectURI) {
+		oauthError(w, 400, "invalid_request")
+		return
+	}
+	parsed, _ := url.Parse(redirectURI)
+	query := parsed.Query()
+	query.Set("error", "access_denied")
+	if state := r.PostForm.Get("state"); state != "" {
+		query.Set("state", state)
+	}
+	parsed.RawQuery = query.Encode()
+	http.Redirect(w, r, parsed.String(), http.StatusFound)
+}
+
+func hasRedirectURI(uris []string, target string) bool {
+	for _, candidate := range uris {
+		if candidate == target {
+			return true
+		}
+	}
+	return false
 }
 func clientCredentials(r *http.Request) (string, string) {
 	if id, secret, ok := r.BasicAuth(); ok {

@@ -55,28 +55,48 @@ func (s *RulebookService) UpdateRulebook(ctx context.Context, rulebookID, compan
 	return s.updateCodeRulebook(ctx, rulebookID, companyID, createdBy, source)
 }
 
+func (s *RulebookService) authorizeRulebookRead(ctx context.Context, rb *domain.StoredRulebook, companyID string) (bool, int, interface{}) {
+	isOwner := rb.CompanyID != "" && rb.CompanyID == companyID
+	if !rb.IsPublic && !isOwner {
+		return false, 403, map[string]string{"message": "Access denied. This rulebook is private."}
+	}
+	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(rb) {
+		return false, 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
+	}
+	return isOwner, 0, nil
+}
+
+func (s *RulebookService) loadAuthorizedRulebookVersion(
+	ctx context.Context,
+	rulebookID, companyID string,
+	targetVer int,
+) (*domain.StoredRulebook, *dto.RulebookVersion, bool, int, interface{}) {
+	rulebook, rulebookVersion, err := s.repo.GetRulebookAndVersionByID(ctx, rulebookID, targetVer)
+	if err != nil && rulebook == nil {
+		return nil, nil, false, 404, map[string]string{"message": "Rulebook not found"}
+	}
+	isOwner, status, resp := s.authorizeRulebookRead(ctx, rulebook, companyID)
+	if status != 0 {
+		return nil, nil, false, status, resp
+	}
+	if err != nil || rulebookVersion == nil {
+		return nil, nil, false, 404, map[string]string{"message": "Rulebook version not found"}
+	}
+	versionDTO, err := mapper.ToRulebookVersionDTO(rulebookVersion, rulebook.Name)
+	if err != nil {
+		return nil, nil, false, 500, map[string]string{"message": "Failed to serialize version"}
+	}
+	return rulebook, versionDTO, isOwner, 0, nil
+}
+
 func (s *RulebookService) GetRulebook(ctx context.Context, rulebookID, companyID string, version *int) (int, interface{}) {
 	targetVer := -1
 	if version != nil {
 		targetVer = *version
 	}
-	rulebook, rulebookVersion, err := s.repo.GetRulebookAndVersionByID(ctx, rulebookID, targetVer)
-	if err != nil && rulebook == nil {
-		return 404, map[string]string{"message": "Rulebook not found"}
-	}
-	isOwner := rulebook.CompanyID != "" && rulebook.CompanyID == companyID
-	if !rulebook.IsPublic && !isOwner {
-		return 403, map[string]string{"message": "Access denied. This rulebook is private."}
-	}
-	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(rulebook) {
-		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
-	}
-	if err != nil || rulebookVersion == nil {
-		return 404, map[string]string{"message": "Rulebook version not found"}
-	}
-	versionDTO, err := mapper.ToRulebookVersionDTO(rulebookVersion, rulebook.Name)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to serialize version"}
+	rulebook, versionDTO, isOwner, status, resp := s.loadAuthorizedRulebookVersion(ctx, rulebookID, companyID, targetVer)
+	if status != 0 {
+		return status, resp
 	}
 	return 200, RulebookWithOwnershipResponse{
 		Rulebook:        mapper.ToRulebookDTO(rulebook),
@@ -168,23 +188,9 @@ func (s *RulebookService) GetAllRulebookVersions(ctx context.Context, rulebookID
 }
 
 func (s *RulebookService) GetRulebookVersion(ctx context.Context, rulebookID string, version int, companyID string) (int, interface{}) {
-	rulebook, rulebookVersion, err := s.repo.GetRulebookAndVersionByID(ctx, rulebookID, version)
-	if err != nil && rulebook == nil {
-		return 404, map[string]string{"message": "Rulebook not found"}
-	}
-	isOwner := rulebook.CompanyID != "" && rulebook.CompanyID == companyID
-	if !rulebook.IsPublic && !isOwner {
-		return 403, map[string]string{"message": "Access denied. This rulebook is private."}
-	}
-	if isOwner && !postgres.TeamScopeFromContext(ctx).AllowsRulebookRead(rulebook) {
-		return 403, map[string]string{"message": "Access denied: rulebook belongs to another team"}
-	}
-	if err != nil || rulebookVersion == nil {
-		return 404, map[string]string{"message": "Rulebook version not found"}
-	}
-	versionDTO, err := mapper.ToRulebookVersionDTO(rulebookVersion, rulebook.Name)
-	if err != nil {
-		return 500, map[string]string{"message": "Failed to serialize version"}
+	_, versionDTO, _, status, resp := s.loadAuthorizedRulebookVersion(ctx, rulebookID, companyID, version)
+	if status != 0 {
+		return status, resp
 	}
 	return 200, versionDTO
 }

@@ -64,52 +64,73 @@ func (s *NotificationService) submitThreadValidation(threadID string, job func(c
 	if threadID == "" {
 		return s.validationPool.Submit(job)
 	}
+	q, enqueued := s.enqueueThreadValidationJob(threadID, job)
+	if enqueued {
+		return true
+	}
+
+	submitted := s.validationPool.Submit(func(ctx context.Context) {
+		s.runThreadValidationQueue(ctx, threadID, q)
+	})
+	if !submitted {
+		s.abortThreadValidationQueue(threadID, q)
+	}
+	return submitted
+}
+
+func (s *NotificationService) enqueueThreadValidationJob(threadID string, job func(context.Context)) (*threadValidationQueue, bool) {
 	s.threadValMu.Lock()
+	defer s.threadValMu.Unlock()
 	if s.threadValQueues == nil {
 		s.threadValQueues = make(map[string]*threadValidationQueue)
 	}
 	if q, exists := s.threadValQueues[threadID]; exists && q.running {
 		q.jobs = append(q.jobs, job)
-		s.threadValMu.Unlock()
-		return true
+		return q, true
 	}
 	q := &threadValidationQueue{running: true, jobs: []func(context.Context){job}}
 	s.threadValQueues[threadID] = q
-	s.threadValMu.Unlock()
+	return q, false
+}
 
-	submitted := s.validationPool.Submit(func(ctx context.Context) {
-		for {
-			s.threadValMu.Lock()
-			if len(q.jobs) == 0 {
-				q.running = false
-				if s.threadValQueues[threadID] == q {
-					delete(s.threadValQueues, threadID)
-				}
-				s.threadValMu.Unlock()
-				return
-			}
-			next := q.jobs[0]
-			q.jobs[0] = nil
-			q.jobs = q.jobs[1:]
-			s.threadValMu.Unlock()
-
-			next(ctx)
+func (s *NotificationService) runThreadValidationQueue(ctx context.Context, threadID string, q *threadValidationQueue) {
+	for {
+		next := s.popThreadValidationJob(threadID, q)
+		if next == nil {
+			return
 		}
-	})
-	if !submitted {
-		s.threadValMu.Lock()
+		next(ctx)
+	}
+}
+
+func (s *NotificationService) popThreadValidationJob(threadID string, q *threadValidationQueue) func(context.Context) {
+	s.threadValMu.Lock()
+	defer s.threadValMu.Unlock()
+	if len(q.jobs) == 0 {
 		q.running = false
-		aborts := q.onAborts
-		q.onAborts = nil
 		if s.threadValQueues[threadID] == q {
 			delete(s.threadValQueues, threadID)
 		}
-		s.threadValMu.Unlock()
-		for _, fn := range aborts {
-			fn()
-		}
+		return nil
 	}
-	return submitted
+	next := q.jobs[0]
+	q.jobs[0] = nil
+	q.jobs = q.jobs[1:]
+	return next
+}
+
+func (s *NotificationService) abortThreadValidationQueue(threadID string, q *threadValidationQueue) {
+	s.threadValMu.Lock()
+	q.running = false
+	aborts := q.onAborts
+	q.onAborts = nil
+	if s.threadValQueues[threadID] == q {
+		delete(s.threadValQueues, threadID)
+	}
+	s.threadValMu.Unlock()
+	for _, fn := range aborts {
+		fn()
+	}
 }
 
 // DrainThreadValidations waits for all step validations already queued for
@@ -274,56 +295,7 @@ func (s *NotificationService) PerformAsyncValidation(
 	stepNode domain.GraphNode,
 ) {
 	submitted := s.validationPool.Submit(func(ctx context.Context) {
-		s.logger.Info("starting validation",
-			zap.String("thread", threadID),
-			zap.String("step_uuid", stepID),
-			zap.String("step_name", stepName),
-		)
-
-		// Cancel any pending timeouts waiting for this step to start
-		if s.timeoutMonitor != nil && graph != nil {
-			s.cancelPendingTimeoutsForStep(ctx, threadID, stepName, graph)
-		}
-
-		if graph == nil {
-			s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
-			return
-		}
-
-		notifications := s.performNonBlockingValidations(ctx, thread, req, stepNode, graph, stepID, ownerID)
-
-		s.logger.Debug("generated notifications",
-			zap.Int("count", len(notifications)),
-			zap.String("thread_id", threadID),
-		)
-
-		idempKey := req.IdempotencyKey
-		if idempKey == "" {
-			idempKey = stepID
-			s.logger.Debug("no idempotency key provided, using stepID", zap.String("step_id", stepID))
-		}
-
-		if !s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, graph, thread, req.Status, req) {
-			return
-		}
-
-		// Schedule transition timeouts AFTER validations complete (inside worker pool)
-		// This ensures scheduling happens in the same async context as cancellation
-		if req.Status == StepStatusSuccess && s.timeoutMonitor != nil && graph != nil {
-			// Check if there are critical violations that would prevent timeout scheduling
-			hasCriticalViolation := false
-			for _, notif := range notifications {
-				if notif.Severity == "critical" {
-					hasCriticalViolation = true
-					break
-				}
-			}
-			if !hasCriticalViolation {
-				s.scheduleTransitionTimeouts(ctx, threadID, stepName, req, graph, thread)
-			}
-		}
-
-		s.logger.Debug("completed validation", zap.String("thread_id", threadID))
+		s.executeAsyncValidation(ctx, threadID, stepID, stepName, ownerID, req, thread, graph, stepNode)
 	})
 
 	if !submitted {
@@ -333,6 +305,65 @@ func (s *NotificationService) PerformAsyncValidation(
 			zap.String("step", stepName),
 		)
 	}
+}
+
+func (s *NotificationService) executeAsyncValidation(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID string,
+	req *domain.RecordEventCmd,
+	thread *domain.Thread,
+	graph *domain.RulebookGraph,
+	stepNode domain.GraphNode,
+) {
+	s.logger.Info("starting validation",
+		zap.String("thread", threadID),
+		zap.String("step_uuid", stepID),
+		zap.String("step_name", stepName),
+	)
+
+	// Cancel any pending timeouts waiting for this step to start
+	if s.timeoutMonitor != nil && graph != nil {
+		s.cancelPendingTimeoutsForStep(ctx, threadID, stepName, graph)
+	}
+
+	if graph == nil {
+		s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
+		return
+	}
+
+	notifications := s.performNonBlockingValidations(ctx, thread, req, stepNode, graph, stepID, ownerID)
+
+	s.logger.Debug("generated notifications",
+		zap.Int("count", len(notifications)),
+		zap.String("thread_id", threadID),
+	)
+
+	idempKey := req.IdempotencyKey
+	if idempKey == "" {
+		idempKey = stepID
+		s.logger.Debug("no idempotency key provided, using stepID", zap.String("step_id", stepID))
+	}
+
+	if !s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, graph, thread, req.Status, req) {
+		return
+	}
+
+	// Schedule transition timeouts AFTER validations complete (inside worker pool)
+	// This ensures scheduling happens in the same async context as cancellation
+	if req.Status == StepStatusSuccess && s.timeoutMonitor != nil && !notifSvcHasCriticalNotification(notifications) {
+		s.scheduleTransitionTimeouts(ctx, threadID, stepName, req, graph, thread)
+	}
+
+	s.logger.Debug("completed validation", zap.String("thread_id", threadID))
+}
+
+func notifSvcHasCriticalNotification(notifications []domain.ValidationNotification) bool {
+	for _, notif := range notifications {
+		if notif.Severity == "critical" {
+			return true
+		}
+	}
+	return false
 }
 
 // handleNoRulebookStep handles steps on threads with no rulebook: emits an execution
@@ -352,17 +383,6 @@ func (s *NotificationService) handleNoRulebookStep(
 		rulebookName = thread.RulebookName
 	}
 
-	var message string
-	switch req.Status {
-	case StepStatusSuccess:
-		message = fmt.Sprintf("Step %q completed successfully (no rulebook)", stepName)
-	case StepStatusFailed:
-		message = fmt.Sprintf("Step %q failed (no rulebook)", stepName)
-	case StepStatusError:
-		message = fmt.Sprintf("Step %q encountered an error (no rulebook)", stepName)
-	default:
-		message = fmt.Sprintf("Step %q recorded with status %q (no rulebook)", stepName, req.Status)
-	}
 	idempKey := req.IdempotencyKey
 	if idempKey == "" {
 		idempKey = stepID
@@ -379,7 +399,7 @@ func (s *NotificationService) handleNoRulebookStep(
 		StepStatus:     req.Status,
 		Status:         ValidationStatusNone,
 		Severity:       string(domain.SeverityInfo),
-		Message:        message,
+		Message:        notifSvcNoRulebookMessage(stepName, req.Status),
 		Details: map[string]interface{}{
 			"context":        req.Context,
 			"idempotencyKey": idempKey,
@@ -398,6 +418,19 @@ func (s *NotificationService) handleNoRulebookStep(
 	}
 
 	s.logger.Debug("completed validation (no rulebook)", zap.String("thread_id", threadID))
+}
+
+func notifSvcNoRulebookMessage(stepName, status string) string {
+	switch status {
+	case StepStatusSuccess:
+		return fmt.Sprintf("Step %q completed successfully (no rulebook)", stepName)
+	case StepStatusFailed:
+		return fmt.Sprintf("Step %q failed (no rulebook)", stepName)
+	case StepStatusError:
+		return fmt.Sprintf("Step %q encountered an error (no rulebook)", stepName)
+	default:
+		return fmt.Sprintf("Step %q recorded with status %q (no rulebook)", stepName, status)
+	}
 }
 
 // performNonBlockingValidations executes all validation checks and returns notifications.
@@ -480,9 +513,50 @@ func (s *NotificationService) processValidationNotifications(
 		zap.String("step", stepName),
 	)
 
+	existingViolations, hasCriticalViolation := s.collectCriticalViolations(notifications)
+	isTerminal := slices.Contains(graph.Graph.TerminalSteps, stepName)
+	eventTimestamp := recordEventTimestamp(req)
+
+	params, result, ok := s.validateAndPersistStepState(ctx, threadID, stepID, stepName, ownerID, idempotencyKey, originalStatus, isTerminal, existingViolations, graph, req, eventTimestamp)
+	if !ok {
+		return false
+	}
+
+	allViolations := notifSvcMergeViolations(notifications, result.Violations)
+	status := result.Status
+	if status == "" {
+		status = ValidationStatusPassed
+	}
+	hasCriticalViolation = hasCriticalViolation || result.HasCriticalViolation
+
+	finalStatus, finalMessage, violationType, severity, finalDetails := notifSvcSummarizeOutcome(stepName, allViolations)
+	s.finishWait(ctx, req, stepID, finalStatus, fmt.Sprintf("Rulebook validation %s (reported execution: %s)", finalStatus, originalStatus), result.Violations, true)
+	finalDetails["idempotencyKey"] = idempotencyKey
+
+	executionNotif, validationNotif := notifSvcBuildDualNotifications(threadID, stepID, stepName, ownerID, idempotencyKey, originalStatus, thread.RulebookName, finalStatus, violationType, severity, finalMessage, finalDetails, req.Context, eventTimestamp)
+	s.archiveDualNotifications(ctx, executionNotif, validationNotif)
+
+	// Intentional detached context: this goroutine outlives the request lifecycle.
+	if s.natsPublisher != nil {
+		go s.publishDualNotifications(context.Background(), executionNotif, validationNotif)
+	}
+
+	// NOTE: Timeout scheduling moved to PerformAsyncValidation worker pool
+	// to prevent race conditions with cancellation logic
+
+	if isTerminal && result.Status == StepStatusSuccess && !result.HasCriticalViolation {
+		s.completeTerminalStepThread(ctx, threadID, stepID, stepName, ownerID, originalStatus, thread, eventTimestamp)
+	}
+
+	s.archiveStepValidationOutputs(ctx, threadID, stepID, stepName, ownerID, idempotencyKey, req, params, result, notifications, status, hasCriticalViolation, eventTimestamp)
+	s.cacheManager.ClearThreadCache(threadID)
+
+	return !hasCriticalViolation
+}
+
+func (s *NotificationService) collectCriticalViolations(notifications []domain.ValidationNotification) ([]domain.Violation, bool) {
 	hasCriticalViolation := false
 	var existingViolations []domain.Violation
-
 	for _, notif := range notifications {
 		if notif.Severity == string(domain.SeverityCritical) {
 			s.logger.Info("found critical violation",
@@ -498,15 +572,23 @@ func (s *NotificationService) processValidationNotifications(
 			})
 		}
 	}
+	return existingViolations, hasCriticalViolation
+}
 
-	isTerminal := slices.Contains(graph.Graph.TerminalSteps, stepName)
-
-	eventTimestamp := recordEventTimestamp(req)
+func (s *NotificationService) validateAndPersistStepState(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID, idempotencyKey, originalStatus string,
+	isTerminal bool,
+	existingViolations []domain.Violation,
+	graph *domain.RulebookGraph,
+	req *domain.RecordEventCmd,
+	eventTimestamp time.Time,
+) (domain.ValidateStepParams, *domain.StepStateResult, bool) {
 	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, isTerminal, existingViolations, graph, eventTimestamp)
 	rawContext, err := json.Marshal(req.Context)
 	if err != nil {
 		s.logger.Error("failed to encode reference context", zap.Error(err))
-		return false
+		return params, nil, false
 	}
 	params.RawContext = string(rawContext)
 	params.InvocationID = req.InvocationID
@@ -525,15 +607,13 @@ func (s *NotificationService) processValidationNotifications(
 	if err != nil {
 		s.finishWait(ctx, req, stepID, "unavailable", "Validation storage unavailable", nil, false)
 		s.logger.Error("error validating and updating step state", zap.Error(err))
-		return false
+		return params, nil, false
 	}
-	for _, violation := range result.Violations {
-		if violation.Type == "thread_already_terminal" {
-			// Rejection must not be archived as a new step state or schedule work
-			// on a thread that completed while this validation was queued.
-			s.finishWait(ctx, req, stepID, "violated", violation.Message, result.Violations, true)
-			return false
-		}
+	if msg, rejected := notifSvcFindTerminalRejection(result.Violations); rejected {
+		// Rejection must not be archived as a new step state or schedule work
+		// on a thread that completed while this validation was queued.
+		s.finishWait(ctx, req, stepID, "violated", msg, result.Violations, true)
+		return params, nil, false
 	}
 
 	s.logger.Debug("step state updated",
@@ -541,70 +621,79 @@ func (s *NotificationService) processValidationNotifications(
 		zap.Int("violations", len(result.Violations)),
 		zap.Int("retry_count", result.RetryCount),
 	)
+	return params, result, true
+}
 
-	// Combine rulebook and live-store violations.
-	allViolations := make([]map[string]interface{}, 0, len(notifications)+len(result.Violations))
+func notifSvcFindTerminalRejection(violations []domain.Violation) (string, bool) {
+	for _, violation := range violations {
+		if violation.Type == "thread_already_terminal" {
+			return violation.Message, true
+		}
+	}
+	return "", false
+}
+
+func notifSvcMergeViolations(notifications []domain.ValidationNotification, storeViolations []domain.Violation) []map[string]interface{} {
+	allViolations := make([]map[string]interface{}, 0, len(notifications)+len(storeViolations))
 	for _, notif := range notifications {
 		allViolations = append(allViolations, map[string]interface{}{
 			"type": notif.ViolationType, "severity": notif.Severity,
 			"message": notif.Message, "details": notif.Details,
 		})
 	}
-	for _, v := range result.Violations {
+	for _, v := range storeViolations {
 		allViolations = append(allViolations, map[string]interface{}{
 			"type": v.Type, "severity": v.Severity,
 			"message": v.Message, "details": v.Details,
 		})
 	}
+	return allViolations
+}
 
-	status := result.Status
-	if status == "" {
-		status = ValidationStatusPassed
+func notifSvcSummarizeOutcome(stepName string, allViolations []map[string]interface{}) (finalStatus, finalMessage, violationType, severity string, finalDetails map[string]interface{}) {
+	finalDetails = make(map[string]interface{})
+	if len(allViolations) == 0 {
+		return ValidationStatusPassed, fmt.Sprintf("Step %q completed successfully", stepName), "", "", finalDetails
 	}
-	hasCriticalViolation = hasCriticalViolation || result.HasCriticalViolation
-
-	finalDetails := make(map[string]interface{})
-	var finalStatus, finalMessage, violationType, severity string
-
-	if len(allViolations) > 0 {
-		finalStatus = ValidationStatusViolated
-		severity = highestViolationSeverity(allViolations)
-		if len(allViolations) == 1 {
-			v := allViolations[0]
-			violationType = v["type"].(string)
-			severity = v["severity"].(string)
-			finalMessage = v["message"].(string)
-			if details, ok := v["details"].(map[string]interface{}); ok {
-				for k, val := range details {
-					finalDetails[k] = val
-				}
+	finalStatus = ValidationStatusViolated
+	severity = highestViolationSeverity(allViolations)
+	if len(allViolations) == 1 {
+		v := allViolations[0]
+		violationType = v["type"].(string)
+		severity = v["severity"].(string)
+		finalMessage = v["message"].(string)
+		if details, ok := v["details"].(map[string]interface{}); ok {
+			for k, val := range details {
+				finalDetails[k] = val
 			}
-		} else {
-			finalMessage = fmt.Sprintf("Step %q completed with %s violations", stepName, strconv.Itoa(len(allViolations)))
-			finalDetails["violations"] = allViolations
 		}
-	} else {
-		finalStatus = ValidationStatusPassed
-		finalMessage = fmt.Sprintf("Step %q completed successfully", stepName)
+		return finalStatus, finalMessage, violationType, severity, finalDetails
 	}
+	finalMessage = fmt.Sprintf("Step %q completed with %s violations", stepName, strconv.Itoa(len(allViolations)))
+	finalDetails["violations"] = allViolations
+	return finalStatus, finalMessage, violationType, severity, finalDetails
+}
 
-	combinedViolations := result.Violations
-	s.finishWait(ctx, req, stepID, finalStatus, fmt.Sprintf("Rulebook validation %s (reported execution: %s)", finalStatus, originalStatus), combinedViolations, true)
-	finalDetails["idempotencyKey"] = idempotencyKey
-
+func notifSvcBuildDualNotifications(
+	threadID, stepID, stepName, ownerID, idempotencyKey, originalStatus, rulebookName string,
+	finalStatus, violationType, severity, finalMessage string,
+	finalDetails map[string]interface{},
+	reqContext map[string]string,
+	eventTimestamp time.Time,
+) (domain.ValidationNotification, domain.ValidationNotification) {
 	executionNotif := domain.ValidationNotification{
 		NotificationID: uuid.New().String(),
 		ThreadID:       threadID,
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		RulebookName:   thread.RulebookName,
+		RulebookName:   rulebookName,
 		StepStatus:     originalStatus,
 		Status:         ValidationStatusNone,
 		Severity:       string(domain.SeverityInfo),
 		Message:        fmt.Sprintf("Step %q execution %s", stepName, originalStatus),
 		Details: map[string]interface{}{
-			"context":        req.Context,
+			"context":        reqContext,
 			"idempotencyKey": idempotencyKey,
 		},
 		Timestamp: eventTimestamp,
@@ -616,7 +705,7 @@ func (s *NotificationService) processValidationNotifications(
 		StepID:         stepID,
 		StepName:       stepName,
 		OwnerID:        ownerID,
-		RulebookName:   thread.RulebookName,
+		RulebookName:   rulebookName,
 		StepStatus:     originalStatus,
 		Status:         finalStatus,
 		ViolationType:  violationType,
@@ -625,84 +714,94 @@ func (s *NotificationService) processValidationNotifications(
 		Details:        finalDetails,
 		Timestamp:      eventTimestamp,
 	}
+	return executionNotif, validationNotif
+}
 
-	if s.natsArchivalPublisher != nil {
-		if executionNotif.Severity == "warning" {
-			if err := s.archiveNotification(ctx, executionNotif); err != nil {
-				s.logger.Error("failed to archive execution warning", zap.Error(err))
-			}
+func (s *NotificationService) archiveDualNotifications(ctx context.Context, executionNotif, validationNotif domain.ValidationNotification) {
+	if s.natsArchivalPublisher == nil {
+		return
+	}
+	if executionNotif.Severity == "warning" {
+		if err := s.archiveNotification(ctx, executionNotif); err != nil {
+			s.logger.Error("failed to archive execution warning", zap.Error(err))
 		}
-		if validationNotif.Status == ValidationStatusViolated || validationNotif.Severity == "warning" {
-			if err := s.archiveNotification(ctx, validationNotif); err != nil {
-				s.logger.Error("failed to archive validation result", zap.Error(err))
-			}
+	}
+	if validationNotif.Status == ValidationStatusViolated || validationNotif.Severity == "warning" {
+		if err := s.archiveNotification(ctx, validationNotif); err != nil {
+			s.logger.Error("failed to archive validation result", zap.Error(err))
+		}
+	}
+}
+
+func (s *NotificationService) completeTerminalStepThread(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID, originalStatus string,
+	thread *domain.Thread,
+	eventTimestamp time.Time,
+) {
+	s.logger.Info("thread marked as COMPLETED", zap.String("thread_id", threadID))
+
+	// Cancel thread max duration timeout
+	s.cancelThreadMaxDurationTimeout(ctx, threadID)
+
+	// Update thread status to "completed" synchronously.
+	// This is critical: it must happen before any WebSocket disconnect can call EndThread.
+	if s.threadRepo != nil {
+		if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, domain.ThreadStatusCompleted, eventTimestamp); err != nil {
+			s.logger.Error("failed to update thread status",
+				zap.String("thread_id", threadID), zap.Error(err))
+		} else {
+			s.logger.Info("thread status updated to completed",
+				zap.String("thread_id", threadID))
 		}
 	}
 
-	// Intentional detached context: this goroutine outlives the request lifecycle.
 	if s.natsPublisher != nil {
-		go s.publishDualNotifications(context.Background(), executionNotif, validationNotif)
+		completionNotif := domain.ValidationNotification{
+			NotificationID: uuid.New().String(),
+			ThreadID:       threadID,
+			StepID:         stepID,
+			StepName:       stepName,
+			OwnerID:        ownerID,
+			RulebookName:   thread.RulebookName,
+			StepStatus:     originalStatus,
+			Status:         ValidationStatusPassed,
+			Severity:       "",
+			Message:        fmt.Sprintf("Thread completed successfully at terminal step %q", stepName),
+			Timestamp:      eventTimestamp,
+		}
+		go s.publishToAuthorizedMembers(ctx, completionNotif)
 	}
 
-	// NOTE: Timeout scheduling moved to PerformAsyncValidation worker pool
-	// to prevent race conditions with cancellation logic
+	completedAt := eventTimestamp
+	thread.CompletedAt = &completedAt
 
-	// Handle terminal step completion.
-	// The live step-state transaction returns the step outcome (success), while marking
-	// thread metadata completed separately. Persist completion for a successful terminal step.
-	if isTerminal && result.Status == StepStatusSuccess && !result.HasCriticalViolation {
-		s.logger.Info("thread marked as COMPLETED", zap.String("thread_id", threadID))
-
-		// Cancel thread max duration timeout
-		s.cancelThreadMaxDurationTimeout(ctx, threadID)
-
-		// Update thread status to "completed" synchronously.
-		// This is critical: it must happen before any WebSocket disconnect can call EndThread.
-		if s.threadRepo != nil {
-			if err := s.threadRepo.UpdateThreadStatus(ctx, threadID, domain.ThreadStatusCompleted, eventTimestamp); err != nil {
-				s.logger.Error("failed to update thread status",
-					zap.String("thread_id", threadID), zap.Error(err))
-			} else {
-				s.logger.Info("thread status updated to completed",
-					zap.String("thread_id", threadID))
-			}
-		}
-
-		if s.natsPublisher != nil {
-			completionNotif := domain.ValidationNotification{
-				NotificationID: uuid.New().String(),
-				ThreadID:       threadID,
-				StepID:         stepID,
-				StepName:       stepName,
-				OwnerID:        ownerID,
-				RulebookName:   thread.RulebookName,
-				StepStatus:     originalStatus,
-				Status:         ValidationStatusPassed,
-				Severity:       "",
-				Message:        fmt.Sprintf("Thread completed successfully at terminal step %q", stepName),
-				Timestamp:      eventTimestamp,
-			}
-			go s.publishToAuthorizedMembers(ctx, completionNotif)
-		}
-
-		completedAt := eventTimestamp
-		thread.CompletedAt = &completedAt
-
-		if err := s.activityRepo.ArchiveThreadMetadata(ctx, &domain.Thread{
-			ID:              threadID,
-			OwnerID:         thread.OwnerID,
-			CompanyID:       thread.CompanyID,
-			RulebookID:      thread.RulebookID,
-			RulebookName:    thread.RulebookName,
-			RulebookVersion: thread.RulebookVersion,
-			LastHash:        thread.LastHash,
-			StartedAt:       thread.StartedAt,
-			CompletedAt:     thread.CompletedAt,
-		}, domain.ThreadStatusCompleted); err != nil {
-			s.logger.Error("failed to archive thread metadata", zap.Error(err))
-		}
+	if err := s.activityRepo.ArchiveThreadMetadata(ctx, &domain.Thread{
+		ID:              threadID,
+		OwnerID:         thread.OwnerID,
+		CompanyID:       thread.CompanyID,
+		RulebookID:      thread.RulebookID,
+		RulebookName:    thread.RulebookName,
+		RulebookVersion: thread.RulebookVersion,
+		LastHash:        thread.LastHash,
+		StartedAt:       thread.StartedAt,
+		CompletedAt:     thread.CompletedAt,
+	}, domain.ThreadStatusCompleted); err != nil {
+		s.logger.Error("failed to archive thread metadata", zap.Error(err))
 	}
+}
 
+func (s *NotificationService) archiveStepValidationOutputs(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID, idempotencyKey string,
+	req *domain.RecordEventCmd,
+	params domain.ValidateStepParams,
+	result *domain.StepStateResult,
+	notifications []domain.ValidationNotification,
+	status string,
+	hasCriticalViolation bool,
+	eventTimestamp time.Time,
+) {
 	if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, stepID, stepName, idempotencyKey, notifications, status, hasCriticalViolation); err != nil {
 		s.logger.Error("failed to archive validation results", zap.Error(err))
 	} else {
@@ -730,10 +829,6 @@ func (s *NotificationService) processValidationNotifications(
 		s.logger.Debug("step state archived", zap.String("step", stepName))
 	}
 	_ = contextJSON // used inside buildStepStateSnapshot via req
-
-	s.cacheManager.ClearThreadCache(threadID)
-
-	return !hasCriticalViolation
 }
 
 // getRequiredPermissionsForNotification returns the permission strings needed to receive
@@ -786,45 +881,7 @@ func (s *NotificationService) submitNotificationJob(notification domain.Validati
 
 // publishToAuthorizedMembers publishes a notification to all thread members with appropriate permissions.
 func (s *NotificationService) publishToAuthorizedMembers(ctx context.Context, notification domain.ValidationNotification) {
-	if notification.Source == "" {
-		if notification.Status == ValidationStatusNone {
-			notification.Source = domain.NotificationSourceStep
-		} else {
-			notification.Source = domain.NotificationSourceRule
-		}
-	}
-
-	if notification.NotificationType == "" {
-		if notification.Status == ValidationStatusNone {
-			// Map StepStatus to domain constants
-			switch notification.StepStatus {
-			case "started":
-				notification.NotificationType = domain.NotificationTypeStepStarted
-			case "success":
-				notification.NotificationType = domain.NotificationTypeStepSuccess
-			case "failed":
-				notification.NotificationType = domain.NotificationTypeStepFailed
-			case "error":
-				notification.NotificationType = domain.NotificationTypeStepError
-			case "cancelled":
-				notification.NotificationType = domain.NotificationTypeStepCancelled
-			case "skipped":
-				notification.NotificationType = domain.NotificationTypeStepSkipped
-			default:
-				notification.NotificationType = domain.NotificationType(fmt.Sprintf("step.%s", notification.StepStatus))
-			}
-		} else {
-			// Map Status to domain constants
-			switch notification.Status {
-			case "passed":
-				notification.NotificationType = domain.NotificationTypeRulePassed
-			case "violated":
-				notification.NotificationType = domain.NotificationTypeRuleViolated
-			default:
-				notification.NotificationType = domain.NotificationType(fmt.Sprintf("rule.%s", notification.Status))
-			}
-		}
-	}
+	notifSvcNormalizeSourceAndType(&notification)
 
 	requiredPerms := getRequiredPermissionsForNotification(
 		notification.Status, notification.StepStatus, notification.Severity, notification.ViolationType,
@@ -863,6 +920,54 @@ func (s *NotificationService) publishToAuthorizedMembers(ctx context.Context, no
 		zap.Int("total_users", len(users)),
 		zap.Strings("perms", requiredPerms),
 	)
+}
+
+func notifSvcNormalizeSourceAndType(notification *domain.ValidationNotification) {
+	if notification.Source == "" {
+		if notification.Status == ValidationStatusNone {
+			notification.Source = domain.NotificationSourceStep
+		} else {
+			notification.Source = domain.NotificationSourceRule
+		}
+	}
+	if notification.NotificationType != "" {
+		return
+	}
+	if notification.Status == ValidationStatusNone {
+		notification.NotificationType = notifSvcStepNotificationType(notification.StepStatus)
+	} else {
+		notification.NotificationType = notifSvcRuleNotificationType(notification.Status)
+	}
+}
+
+func notifSvcStepNotificationType(stepStatus string) domain.NotificationType {
+	switch stepStatus {
+	case "started":
+		return domain.NotificationTypeStepStarted
+	case "success":
+		return domain.NotificationTypeStepSuccess
+	case "failed":
+		return domain.NotificationTypeStepFailed
+	case "error":
+		return domain.NotificationTypeStepError
+	case "cancelled":
+		return domain.NotificationTypeStepCancelled
+	case "skipped":
+		return domain.NotificationTypeStepSkipped
+	default:
+		return domain.NotificationType(fmt.Sprintf("step.%s", stepStatus))
+	}
+}
+
+func notifSvcRuleNotificationType(status string) domain.NotificationType {
+	switch status {
+	case "passed":
+		return domain.NotificationTypeRulePassed
+	case "violated":
+		return domain.NotificationTypeRuleViolated
+	default:
+		return domain.NotificationType(fmt.Sprintf("rule.%s", status))
+	}
 }
 
 // recipientsFor returns the members who should receive notification, using the same
@@ -972,26 +1077,12 @@ func (s *NotificationService) publishDualNotifications(
 	}
 
 	executionCount, validationCount := 0, 0
-
 	for _, user := range users {
-		if len(executionPerms) > 0 && s.shouldReceiveNotification(user.Permissions, executionPerms, user.UserID, executionNotif.OwnerID) {
-			n := executionNotif
-			n.OwnerID = user.UserID
-			if err := s.natsPublisher.PublishNotification(ctx, n); err != nil {
-				s.logger.Error("failed to publish execution notif", zap.String("user_id", user.UserID), zap.Error(err))
-			} else {
-				executionCount++
-			}
+		if s.tryPublishUserNotification(ctx, user, executionPerms, executionNotif, "failed to publish execution notif") {
+			executionCount++
 		}
-
-		if len(validationPerms) > 0 && s.shouldReceiveNotification(user.Permissions, validationPerms, user.UserID, validationNotif.OwnerID) {
-			n := validationNotif
-			n.OwnerID = user.UserID
-			if err := s.natsPublisher.PublishNotification(ctx, n); err != nil {
-				s.logger.Error("failed to publish validation notif", zap.String("user_id", user.UserID), zap.Error(err))
-			} else {
-				validationCount++
-			}
+		if s.tryPublishUserNotification(ctx, user, validationPerms, validationNotif, "failed to publish validation notif") {
+			validationCount++
 		}
 	}
 
@@ -1002,40 +1093,58 @@ func (s *NotificationService) publishDualNotifications(
 	)
 }
 
+func (s *NotificationService) tryPublishUserNotification(
+	ctx context.Context,
+	user domain.UserPermissionInfo,
+	requiredPerms []string,
+	notif domain.ValidationNotification,
+	errMsg string,
+) bool {
+	if len(requiredPerms) == 0 || !s.shouldReceiveNotification(user.Permissions, requiredPerms, user.UserID, notif.OwnerID) {
+		return false
+	}
+	n := notif
+	n.OwnerID = user.UserID
+	if err := s.natsPublisher.PublishNotification(ctx, n); err != nil {
+		s.logger.Error(errMsg, zap.String("user_id", user.UserID), zap.Error(err))
+		return false
+	}
+	return true
+}
+
 // shouldReceiveNotification reports whether a user should receive a notification
 // based on their permissions, handling wildcard and .own permission logic.
 func (s *NotificationService) shouldReceiveNotification(
 	userPerms, requiredPerms []string,
 	userID, stepOwnerID string,
 ) bool {
+	isOwner := userID == stepOwnerID
 	for _, userPerm := range userPerms {
-		hasOwn := strings.HasSuffix(userPerm, ".own")
-		isOwner := userID == stepOwnerID
-
 		for _, reqPerm := range requiredPerms {
-			// If user has .own, they MUST be the owner for this perm to match.
-			if hasOwn {
-				if !isOwner {
-					continue
-				}
-				ownBase := strings.TrimSuffix(userPerm, ".own")
-				if ownBase == reqPerm || ownBase == strings.TrimSuffix(reqPerm, ".*") || ownBase == strings.TrimSuffix(reqPerm, ".own") {
-					return true
-				}
-				continue
-			}
-
-			// Global match (exact or wildcard)
-			if userPerm == reqPerm {
+			if notifSvcPermMatches(userPerm, reqPerm, isOwner) {
 				return true
 			}
-			if strings.HasSuffix(userPerm, ".*") {
-				prefix := strings.TrimSuffix(userPerm, ".*")
-				if strings.HasPrefix(reqPerm, prefix) {
-					return true
-				}
-			}
 		}
+	}
+	return false
+}
+
+func notifSvcPermMatches(userPerm, reqPerm string, isOwner bool) bool {
+	// If user has .own, they MUST be the owner for this perm to match.
+	if strings.HasSuffix(userPerm, ".own") {
+		if !isOwner {
+			return false
+		}
+		ownBase := strings.TrimSuffix(userPerm, ".own")
+		return ownBase == reqPerm || ownBase == strings.TrimSuffix(reqPerm, ".*") || ownBase == strings.TrimSuffix(reqPerm, ".own")
+	}
+
+	// Global match (exact or wildcard)
+	if userPerm == reqPerm {
+		return true
+	}
+	if strings.HasSuffix(userPerm, ".*") {
+		return strings.HasPrefix(reqPerm, strings.TrimSuffix(userPerm, ".*"))
 	}
 	return false
 }

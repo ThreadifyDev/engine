@@ -412,89 +412,14 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 	now := time.Now().UTC()
 	names := make([]string, 0, len(mappings))
 	for _, m := range mappings {
-		id := strings.TrimSpace(m.ID)
-		refsJSON, _ := json.Marshal(nonNilStringMap(m.RefMappings))
-		ctxJSON, _ := json.Marshal(nonNilStringMap(m.ContextMappings))
-		status := strings.TrimSpace(m.Status)
-		if status == "" {
-			status = "success"
-		}
 		names = append(names, m.Name)
-
-		updatedExisting := false
-		if id != "" {
-			tag, uErr := tx.Exec(ctx, `
-				UPDATE fused_event_mappings
-				   SET name = $4,
-				       service_slug = $5,
-				       event_name = $6,
-				       rulebook_name = $7,
-				       step_name = $8,
-				       thread_ref_key = $9,
-				       thread_key_path = $10,
-				       ref_mappings = $11::jsonb,
-				       context_mappings = $12::jsonb,
-				       status = $13,
-				       enabled = $14,
-				       updated_by = $15,
-				       updated_at = $16
-				 WHERE company_id = $1 AND team_id = $2 AND id::text = $3`,
-				companyID, teamID, id, m.Name, m.ServiceSlug, m.EventName,
-				m.RulebookName, m.StepName, m.ThreadRefKey, m.ThreadKeyPath,
-				refsJSON, ctxJSON, status, m.Enabled, actorID, now,
-			)
-			if uErr != nil {
-				return nil, uErr
-			}
-			updatedExisting = tag.RowsAffected() > 0
-		}
-		if !updatedExisting {
-			if id == "" {
-				id = uuid.NewString()
-			}
-			_, err = tx.Exec(ctx, `
-				INSERT INTO fused_event_mappings (
-					id, company_id, team_id, name, service_slug, event_name,
-					rulebook_name, step_name,
-					thread_ref_key, thread_key_path, ref_mappings, context_mappings,
-					status, enabled, created_by, updated_by, created_at, updated_at
-				) VALUES (
-					$1::uuid, $2, $3, $4, $5, $6,
-					$7, $8,
-					$9, $10, $11::jsonb, $12::jsonb,
-					$13, $14, $15, $15, $16, $16
-				)
-				ON CONFLICT (company_id, team_id, name) DO UPDATE SET
-					service_slug = EXCLUDED.service_slug,
-					event_name = EXCLUDED.event_name,
-					rulebook_name = EXCLUDED.rulebook_name,
-					step_name = EXCLUDED.step_name,
-					thread_ref_key = EXCLUDED.thread_ref_key,
-					thread_key_path = EXCLUDED.thread_key_path,
-					ref_mappings = EXCLUDED.ref_mappings,
-					context_mappings = EXCLUDED.context_mappings,
-					status = EXCLUDED.status,
-					enabled = EXCLUDED.enabled,
-					updated_by = EXCLUDED.updated_by,
-					updated_at = EXCLUDED.updated_at`,
-				id, companyID, teamID, m.Name, m.ServiceSlug, m.EventName,
-				m.RulebookName, m.StepName,
-				m.ThreadRefKey, m.ThreadKeyPath, refsJSON, ctxJSON,
-				status, m.Enabled, actorID, now,
-			)
-			if err != nil {
-				return nil, err
-			}
+		if err := upsertEventMappingTx(ctx, tx, companyID, teamID, actorID, now, m); err != nil {
+			return nil, err
 		}
 	}
 
 	if replaceAll {
-		if len(names) == 0 {
-			_, err = tx.Exec(ctx, `DELETE FROM fused_event_mappings WHERE company_id = $1 AND team_id = $2`, companyID, teamID)
-		} else {
-			_, err = tx.Exec(ctx, `DELETE FROM fused_event_mappings WHERE company_id = $1 AND team_id = $2 AND NOT (name = ANY($3))`, companyID, teamID, names)
-		}
-		if err != nil {
+		if err := pruneRemovedEventMappingsTx(ctx, tx, companyID, teamID, names); err != nil {
 			return nil, err
 		}
 	}
@@ -503,6 +428,86 @@ func (r *FusedRepository) SyncEventMappings(ctx context.Context, companyID, team
 		return nil, err
 	}
 	return r.ListEventMappings(ctx, companyID, teamID)
+}
+
+func upsertEventMappingTx(ctx context.Context, tx pgx.Tx, companyID, teamID, actorID string, now time.Time, m domain.FusedEventMapping) error {
+	id := strings.TrimSpace(m.ID)
+	refsJSON, _ := json.Marshal(nonNilStringMap(m.RefMappings))
+	ctxJSON, _ := json.Marshal(nonNilStringMap(m.ContextMappings))
+	status := strings.TrimSpace(m.Status)
+	if status == "" {
+		status = "success"
+	}
+
+	if id != "" {
+		tag, err := tx.Exec(ctx, `
+			UPDATE fused_event_mappings
+			   SET name = $4,
+			       service_slug = $5,
+			       event_name = $6,
+			       rulebook_name = $7,
+			       step_name = $8,
+			       thread_ref_key = $9,
+			       thread_key_path = $10,
+			       ref_mappings = $11::jsonb,
+			       context_mappings = $12::jsonb,
+			       status = $13,
+			       enabled = $14,
+			       updated_by = $15,
+			       updated_at = $16
+			 WHERE company_id = $1 AND team_id = $2 AND id::text = $3`,
+			companyID, teamID, id, m.Name, m.ServiceSlug, m.EventName,
+			m.RulebookName, m.StepName, m.ThreadRefKey, m.ThreadKeyPath,
+			refsJSON, ctxJSON, status, m.Enabled, actorID, now,
+		)
+		if err != nil || tag.RowsAffected() > 0 {
+			return err
+		}
+	}
+
+	if id == "" {
+		id = uuid.NewString()
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO fused_event_mappings (
+			id, company_id, team_id, name, service_slug, event_name,
+			rulebook_name, step_name,
+			thread_ref_key, thread_key_path, ref_mappings, context_mappings,
+			status, enabled, created_by, updated_by, created_at, updated_at
+		) VALUES (
+			$1::uuid, $2, $3, $4, $5, $6,
+			$7, $8,
+			$9, $10, $11::jsonb, $12::jsonb,
+			$13, $14, $15, $15, $16, $16
+		)
+		ON CONFLICT (company_id, team_id, name) DO UPDATE SET
+			service_slug = EXCLUDED.service_slug,
+			event_name = EXCLUDED.event_name,
+			rulebook_name = EXCLUDED.rulebook_name,
+			step_name = EXCLUDED.step_name,
+			thread_ref_key = EXCLUDED.thread_ref_key,
+			thread_key_path = EXCLUDED.thread_key_path,
+			ref_mappings = EXCLUDED.ref_mappings,
+			context_mappings = EXCLUDED.context_mappings,
+			status = EXCLUDED.status,
+			enabled = EXCLUDED.enabled,
+			updated_by = EXCLUDED.updated_by,
+			updated_at = EXCLUDED.updated_at`,
+		id, companyID, teamID, m.Name, m.ServiceSlug, m.EventName,
+		m.RulebookName, m.StepName,
+		m.ThreadRefKey, m.ThreadKeyPath, refsJSON, ctxJSON,
+		status, m.Enabled, actorID, now,
+	)
+	return err
+}
+
+func pruneRemovedEventMappingsTx(ctx context.Context, tx pgx.Tx, companyID, teamID string, keepNames []string) error {
+	if len(keepNames) == 0 {
+		_, err := tx.Exec(ctx, `DELETE FROM fused_event_mappings WHERE company_id = $1 AND team_id = $2`, companyID, teamID)
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM fused_event_mappings WHERE company_id = $1 AND team_id = $2 AND NOT (name = ANY($3))`, companyID, teamID, keepNames)
+	return err
 }
 
 func (r *FusedRepository) DeleteEventMapping(ctx context.Context, companyID, teamID, mappingID string) error {

@@ -105,21 +105,27 @@ func callerTeamWithQuerier(ctx context.Context, q teams.Querier, ownerID string)
 		return tid, isDef, nil
 	}
 	if ownerID != "" {
-		var (
-			tid   string
-			isDef bool
-		)
-		if q != nil {
-			tid, isDef, err = teams.PrincipalTeam(ctx, q, ownerID)
-		} else {
-			tid, isDef, err = sharedauth.PrincipalTeam(ctx, ownerID)
-		}
-		if err == nil && tid != "" {
-			return tid, isDef, nil
-		}
-		if err != nil && !errors.Is(err, teams.ErrNotFound) {
-			return "", false, err
-		}
+		return threadKeyLookupPrincipalTeam(ctx, q, ownerID)
+	}
+	return "", true, nil
+}
+
+func threadKeyLookupPrincipalTeam(ctx context.Context, q teams.Querier, ownerID string) (string, bool, error) {
+	var (
+		tid   string
+		isDef bool
+		err   error
+	)
+	if q != nil {
+		tid, isDef, err = teams.PrincipalTeam(ctx, q, ownerID)
+	} else {
+		tid, isDef, err = sharedauth.PrincipalTeam(ctx, ownerID)
+	}
+	if err == nil && tid != "" {
+		return tid, isDef, nil
+	}
+	if err != nil && !errors.Is(err, teams.ErrNotFound) {
+		return "", false, err
 	}
 	return "", true, nil
 }
@@ -149,29 +155,14 @@ func validateThreadKeyRefs(thread *domain.Thread, refs map[string]string) error 
 
 // StartKeyedThread resolves or atomically creates the thread for req.ThreadKey.
 func (s *ThreadKeyService) StartKeyedThread(ctx context.Context, req *domain.StartThreadCmd, owner, company string) *domain.StartThreadResponse {
-	fail := func(err error) *domain.StartThreadResponse {
-		resp := &domain.StartThreadResponse{Action: ActionStartThread, Status: StepStatusError, Message: err.Error()}
-		if errors.Is(err, ErrInviteRequired) {
-			resp.Code = "invite_required"
-		}
-		return resp
-	}
-
-	rawKey := req.ThreadKey
-	if rawKey == "" {
-		rawKey = req.Refs["threadify.thread_key"]
-	}
-	ref := strings.TrimSpace(rawKey)
-	if ref == "" {
-		return fail(errors.New("threadKey must be a non-empty string"))
-	}
-	if len(ref) > 1024 {
-		return fail(errors.New("threadify.thread_key exceeds 1024 bytes"))
+	ref, err := threadKeyNormalizeKey(req)
+	if err != nil {
+		return threadKeyFailStart(err)
 	}
 
 	teamID, isDefault, err := s.callerTeam(ctx, owner)
 	if err != nil {
-		return fail(err)
+		return threadKeyFailStart(err)
 	}
 	ctx = withResolvedCallerTeam(ctx, owner, teamID, isDefault)
 
@@ -180,18 +171,11 @@ func (s *ThreadKeyService) StartKeyedThread(ctx context.Context, req *domain.Sta
 
 	id, thread, err := s.resolveOrCreate(ctx, owner, company, teamID, isDefault, correlationID, scopedKey, ref, req)
 	if err != nil {
-		return fail(err)
+		return threadKeyFailStart(err)
 	}
-	if thread == nil {
-		thread, err = s.validateThread(ctx, id, owner, company, req.RulebookName)
-		if err != nil {
-			return fail(err)
-		}
-	} else if err := checkRulebookBinding(thread, req.RulebookName); err != nil {
-		return fail(err)
-	}
-	if err := writableThread(thread); err != nil {
-		return fail(err)
+	thread, err = s.ensureValidKeyedThread(ctx, id, owner, company, req.RulebookName, thread)
+	if err != nil {
+		return threadKeyFailStart(err)
 	}
 
 	return &domain.StartThreadResponse{
@@ -208,6 +192,57 @@ func (s *ThreadKeyService) StartKeyedThread(ctx context.Context, req *domain.Sta
 	}
 }
 
+func threadKeyFailStart(err error) *domain.StartThreadResponse {
+	resp := &domain.StartThreadResponse{Action: ActionStartThread, Status: StepStatusError, Message: err.Error()}
+	if errors.Is(err, ErrInviteRequired) {
+		resp.Code = "invite_required"
+	}
+	return resp
+}
+
+func threadKeyNormalizeKey(req *domain.StartThreadCmd) (string, error) {
+	rawKey := req.ThreadKey
+	if rawKey == "" {
+		rawKey = req.Refs["threadify.thread_key"]
+	}
+	ref := strings.TrimSpace(rawKey)
+	if ref == "" {
+		return "", errors.New("threadKey must be a non-empty string")
+	}
+	if len(ref) > 1024 {
+		return "", errors.New("threadify.thread_key exceeds 1024 bytes")
+	}
+	return ref, nil
+}
+
+func (s *ThreadKeyService) ensureValidKeyedThread(ctx context.Context, id, owner, company, rulebookName string, thread *domain.Thread) (*domain.Thread, error) {
+	var err error
+	if thread == nil {
+		thread, err = s.validateThread(ctx, id, owner, company, rulebookName)
+		if err != nil {
+			return nil, err
+		}
+	} else if err = checkRulebookBinding(thread, rulebookName); err != nil {
+		return nil, err
+	}
+	if err = writableThread(thread); err != nil {
+		return nil, err
+	}
+	return thread, nil
+}
+
+func (s *ThreadKeyService) lookupExistingCorrelatedThread(ctx context.Context, ownerID, companyID, scopedKey string) (string, *domain.Thread, error) {
+	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
+	if err != nil || existing == "" {
+		return "", nil, err
+	}
+	th, err := s.threads.LookupThreadForIngestion(ctx, existing, ownerID, companyID)
+	if err != nil {
+		return "", nil, err
+	}
+	return existing, th, nil
+}
+
 func (s *ThreadKeyService) resolveOrCreate(
 	ctx context.Context,
 	ownerID, companyID, teamID string,
@@ -215,16 +250,8 @@ func (s *ThreadKeyService) resolveOrCreate(
 	correlationID, scopedKey, threadKey string,
 	req *domain.StartThreadCmd,
 ) (string, *domain.Thread, error) {
-	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
-	if err != nil {
-		return "", nil, err
-	}
-	if existing != "" {
-		th, err := s.threads.LookupThreadForIngestion(ctx, existing, ownerID, companyID)
-		if err != nil {
-			return "", nil, err
-		}
-		return existing, th, nil
+	if existing, th, err := s.lookupExistingCorrelatedThread(ctx, ownerID, companyID, scopedKey); err != nil || existing != "" {
+		return existing, th, err
 	}
 
 	deadline := time.NewTimer(threadKeyCorrelationWait)
@@ -242,24 +269,38 @@ func (s *ThreadKeyService) resolveOrCreate(
 			return s.createUnderLock(ctx, ownerID, companyID, teamID, isDefault, correlationID, scopedKey, threadKey, token, req)
 		}
 
-		select {
-		case <-ctx.Done():
-			return "", nil, ctx.Err()
-		case <-deadline.C:
-			return "", nil, errThreadKeyCorrelationTimeout
-		case <-ticker.C:
-			existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
-			if err != nil {
-				return "", nil, err
-			}
-			if existing != "" {
-				th, lErr := s.threads.LookupThreadForIngestion(ctx, existing, ownerID, companyID)
-				if lErr != nil {
-					return "", nil, lErr
-				}
-				return existing, th, nil
-			}
+		existing, th, done, err := s.awaitCorrelatedThreadTick(ctx, ownerID, companyID, scopedKey, deadline.C, ticker.C)
+		if done {
+			return existing, th, err
 		}
+	}
+}
+
+func (s *ThreadKeyService) awaitCorrelatedThreadTick(
+	ctx context.Context,
+	ownerID, companyID, scopedKey string,
+	deadline <-chan time.Time,
+	tick <-chan time.Time,
+) (string, *domain.Thread, bool, error) {
+	select {
+	case <-ctx.Done():
+		return "", nil, true, ctx.Err()
+	case <-deadline:
+		return "", nil, true, errThreadKeyCorrelationTimeout
+	case <-tick:
+		existing, th, err := s.lookupExistingCorrelatedThread(ctx, ownerID, companyID, scopedKey)
+		if err != nil || existing != "" {
+			return existing, th, true, err
+		}
+		return "", nil, false, nil
+	}
+}
+
+func (s *ThreadKeyService) releaseCreationLock(companyID, scopedKey, correlationID, token string) {
+	releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := s.correlations.ReleaseCreationLock(releaseCtx, companyID, scopedKey, token); err != nil {
+		s.logger.Warn("failed to release thread key creation lock", zap.String("key", correlationID), zap.Error(err))
 	}
 }
 
@@ -270,24 +311,10 @@ func (s *ThreadKeyService) createUnderLock(
 	correlationID, scopedKey, threadKey, token string,
 	req *domain.StartThreadCmd,
 ) (string, *domain.Thread, error) {
-	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if err := s.correlations.ReleaseCreationLock(releaseCtx, companyID, scopedKey, token); err != nil {
-			s.logger.Warn("failed to release thread key creation lock", zap.String("key", correlationID), zap.Error(err))
-		}
-	}()
+	defer s.releaseCreationLock(companyID, scopedKey, correlationID, token)
 
-	existing, err := s.correlations.GetThreadID(ctx, companyID, scopedKey)
-	if err != nil {
-		return "", nil, err
-	}
-	if existing != "" {
-		th, lErr := s.threads.LookupThreadForIngestion(ctx, existing, ownerID, companyID)
-		if lErr != nil {
-			return "", nil, lErr
-		}
-		return existing, th, nil
+	if existing, th, err := s.lookupExistingCorrelatedThread(ctx, ownerID, companyID, scopedKey); err != nil || existing != "" {
+		return existing, th, err
 	}
 
 	candidateThreadID := correlatedThreadID(companyID, teamID, isDefault, correlationID)
@@ -300,17 +327,26 @@ func (s *ThreadKeyService) createUnderLock(
 		return "", nil, lookupErr
 	}
 
+	cmd := threadKeyBuildStartCmd(candidateThreadID, threadKey, req)
+	resp := s.threads.StartThreadForIngestion(ctx, cmd, ownerID, companyID)
+	if resp == nil || resp.Status != StepStatusSuccess || resp.ThreadID == "" {
+		return s.recoverFailedStart(ctx, ownerID, companyID, scopedKey, candidateThreadID, req, resp)
+	}
+
+	winning, err := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, resp.ThreadID)
+	if err != nil {
+		return "", nil, err
+	}
+	createdTh, _ := s.threads.LookupThreadForIngestion(ctx, winning, ownerID, companyID)
+	return winning, createdTh, nil
+}
+
+func threadKeyBuildStartCmd(candidateThreadID, threadKey string, req *domain.StartThreadCmd) *domain.StartThreadCmd {
 	serviceName := req.ServiceName
 	if serviceName == "" {
 		serviceName = req.Refs["serviceName"]
 	}
-	role := req.Role
-	if req.RulebookName != "" && role == "" {
-		role = strings.TrimSuffix(serviceName, "-service")
-		if role == "" || role == "unknown" {
-			role = "participant"
-		}
-	}
+	role := threadKeyResolveRole(req.RulebookName, req.Role, serviceName)
 	refs := make(map[string]string, len(req.Refs)+1)
 	for k, v := range req.Refs {
 		if k != "threadify.thread_key" && k != "otel_trace_id" {
@@ -323,7 +359,7 @@ func (s *ThreadKeyService) createUnderLock(
 	if startedAt == "" {
 		startedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	resp := s.threads.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
+	return &domain.StartThreadCmd{
 		Action:       ActionStartThread,
 		ThreadID:     candidateThreadID,
 		Label:        StartThreadLabel(req),
@@ -333,29 +369,39 @@ func (s *ThreadKeyService) createUnderLock(
 		StartedAt:    startedAt,
 		Refs:         refs,
 		Tags:         req.Tags,
-	}, ownerID, companyID)
-	if resp == nil || resp.Status != StepStatusSuccess || resp.ThreadID == "" {
-		if recTh, recErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.RulebookName); recErr == nil {
-			if winning, bindErr := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, candidateThreadID); bindErr == nil && winning != "" {
-				if winning != candidateThreadID {
-					recTh, _ = s.threads.LookupThreadForIngestion(ctx, winning, ownerID, companyID)
-				}
-				return winning, recTh, nil
-			}
-		}
-		msg := "failed to start Threadify thread"
-		if resp != nil && resp.Message != "" {
-			msg = resp.Message
-		}
-		return "", nil, errors.New(msg)
 	}
+}
 
-	winning, err := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, resp.ThreadID)
-	if err != nil {
-		return "", nil, err
+func threadKeyResolveRole(rulebookName, role, serviceName string) string {
+	if rulebookName == "" || role != "" {
+		return role
 	}
-	createdTh, _ := s.threads.LookupThreadForIngestion(ctx, winning, ownerID, companyID)
-	return winning, createdTh, nil
+	derived := strings.TrimSuffix(serviceName, "-service")
+	if derived == "" || derived == "unknown" {
+		return "participant"
+	}
+	return derived
+}
+
+func (s *ThreadKeyService) recoverFailedStart(
+	ctx context.Context,
+	ownerID, companyID, scopedKey, candidateThreadID string,
+	req *domain.StartThreadCmd,
+	resp *domain.StartThreadResponse,
+) (string, *domain.Thread, error) {
+	if recTh, recErr := s.validateThread(ctx, candidateThreadID, ownerID, companyID, req.RulebookName); recErr == nil {
+		if winning, bindErr := s.correlations.BindOrGetThreadID(ctx, companyID, scopedKey, candidateThreadID); bindErr == nil && winning != "" {
+			if winning != candidateThreadID {
+				recTh, _ = s.threads.LookupThreadForIngestion(ctx, winning, ownerID, companyID)
+			}
+			return winning, recTh, nil
+		}
+	}
+	msg := "failed to start Threadify thread"
+	if resp != nil && resp.Message != "" {
+		msg = resp.Message
+	}
+	return "", nil, errors.New(msg)
 }
 
 func (s *ThreadKeyService) bind(ctx context.Context, companyID, scopedKey, threadID string) (string, error) {
@@ -417,6 +463,28 @@ func (s *ThreadService) hasExistingThreadAccessRow(ctx context.Context, threadID
 // LookupThreadForIngestion resolves a thread and verifies company/team write access,
 // auto-granting participant access to peer principals within the same write team.
 func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner, company string) (*domain.Thread, error) {
+	thread, err := s.fetchThreadForIngestion(ctx, id, company)
+	if err != nil {
+		return nil, err
+	}
+	allowed, err := s.accessService.CheckThreadAccess(ctx, id, owner, "thread.write.*", thread)
+	if err != nil {
+		return nil, err
+	}
+	if allowed {
+		if err := s.verifyIngestionCallerTeam(ctx, id, owner); err != nil {
+			return nil, err
+		}
+		return thread, nil
+	}
+
+	if s.dbPool != nil && s.threadHasWriteTeamFn == nil && s.threadHasTeamFn == nil && owner != "" {
+		return s.autoGrantIngestionFromDB(ctx, thread, id, owner, company)
+	}
+	return s.autoGrantIngestionFallback(ctx, thread, id, owner, company)
+}
+
+func (s *ThreadService) fetchThreadForIngestion(ctx context.Context, id, company string) (*domain.Thread, error) {
 	thread, err := s.repo.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrThreadTerminal) {
@@ -430,61 +498,65 @@ func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner,
 	if thread.CompanyID != company {
 		return nil, shderrors.ErrAccessDenied
 	}
-	allowed, err := s.accessService.CheckThreadAccess(ctx, id, owner, "thread.write.*", thread)
-	if err != nil {
+	return thread, nil
+}
+
+func (s *ThreadService) verifyIngestionCallerTeam(ctx context.Context, id, owner string) error {
+	inTeam, checked, teamErr := s.threadHasCallerTeam(ctx, id, owner)
+	if teamErr != nil {
+		return teamErr
+	}
+	if checked && !inTeam {
+		return ErrInviteRequired
+	}
+	return nil
+}
+
+func (s *ThreadService) grantWritableParticipant(ctx context.Context, thread *domain.Thread, id, owner, company string) (*domain.Thread, error) {
+	if err := writableThread(thread); err != nil {
 		return nil, err
 	}
-	if allowed {
-		inTeam, checked, teamErr := s.threadHasCallerTeam(ctx, id, owner)
-		if teamErr != nil {
-			return nil, teamErr
-		}
-		if checked && !inTeam {
-			return nil, ErrInviteRequired
-		}
-		return thread, nil
+	if err := s.autoGrantTeamParticipant(ctx, id, owner, company); err != nil {
+		return nil, err
 	}
+	return thread, nil
+}
 
-	if s.dbPool != nil && s.threadHasWriteTeamFn == nil && s.threadHasTeamFn == nil && owner != "" {
-		var hasAccessRow bool
-		var resolvedTeam string
-		var inWriteTeam bool
-		qErr := s.dbPool.QueryRow(ctx, `
-			WITH p AS (
-				SELECT threadify_principal_team($2::text) AS team_id
-			)
-			SELECT EXISTS (SELECT 1 FROM thread_access WHERE thread_id = $1 AND user_id = $2),
-			       COALESCE(p.team_id, ''),
-			       CASE
-			           WHEN p.team_id IS NULL THEN false
-			           ELSE EXISTS (
-			               SELECT 1 FROM thread_teams tt
-			                WHERE tt.thread_id = $1
-			                  AND tt.team_id = p.team_id
-			                  AND tt.source NOT IN ('joined_observer', 'joined_external')
-			           )
-			       END
-			  FROM p`,
-			id, owner,
-		).Scan(&hasAccessRow, &resolvedTeam, &inWriteTeam)
-		if qErr != nil {
-			return nil, qErr
-		}
-		if hasAccessRow || resolvedTeam == "" {
-			return nil, shderrors.ErrAccessDenied
-		}
-		if !inWriteTeam {
-			return nil, ErrInviteRequired
-		}
-		if err := writableThread(thread); err != nil {
-			return nil, err
-		}
-		if err := s.autoGrantTeamParticipant(ctx, id, owner, company); err != nil {
-			return nil, err
-		}
-		return thread, nil
+func (s *ThreadService) autoGrantIngestionFromDB(ctx context.Context, thread *domain.Thread, id, owner, company string) (*domain.Thread, error) {
+	var hasAccessRow bool
+	var resolvedTeam string
+	var inWriteTeam bool
+	qErr := s.dbPool.QueryRow(ctx, `
+		WITH p AS (
+			SELECT threadify_principal_team($2::text) AS team_id
+		)
+		SELECT EXISTS (SELECT 1 FROM thread_access WHERE thread_id = $1 AND user_id = $2),
+		       COALESCE(p.team_id, ''),
+		       CASE
+		           WHEN p.team_id IS NULL THEN false
+		           ELSE EXISTS (
+		               SELECT 1 FROM thread_teams tt
+		                WHERE tt.thread_id = $1
+		                  AND tt.team_id = p.team_id
+		                  AND tt.source NOT IN ('joined_observer', 'joined_external')
+		           )
+		       END
+		  FROM p`,
+		id, owner,
+	).Scan(&hasAccessRow, &resolvedTeam, &inWriteTeam)
+	if qErr != nil {
+		return nil, qErr
 	}
+	if hasAccessRow || resolvedTeam == "" {
+		return nil, shderrors.ErrAccessDenied
+	}
+	if !inWriteTeam {
+		return nil, ErrInviteRequired
+	}
+	return s.grantWritableParticipant(ctx, thread, id, owner, company)
+}
 
+func (s *ThreadService) autoGrantIngestionFallback(ctx context.Context, thread *domain.Thread, id, owner, company string) (*domain.Thread, error) {
 	hasAccessRow, accErr := s.hasExistingThreadAccessRow(ctx, id, owner)
 	if accErr != nil {
 		return nil, accErr
@@ -497,19 +569,13 @@ func (s *ThreadService) LookupThreadForIngestion(ctx context.Context, id, owner,
 	if teamErr != nil {
 		return nil, teamErr
 	}
-	if checked && !inWriteTeam {
+	if !checked {
+		return nil, shderrors.ErrAccessDenied
+	}
+	if !inWriteTeam {
 		return nil, ErrInviteRequired
 	}
-	if checked && inWriteTeam {
-		if err := writableThread(thread); err != nil {
-			return nil, err
-		}
-		if err := s.autoGrantTeamParticipant(ctx, id, owner, company); err != nil {
-			return nil, err
-		}
-		return thread, nil
-	}
-	return nil, shderrors.ErrAccessDenied
+	return s.grantWritableParticipant(ctx, thread, id, owner, company)
 }
 
 // autoGrantTeamParticipant grants participant write access to a peer principal

@@ -222,27 +222,15 @@ func (s *ThreadAccessService) BatchCheckThreadAccess(ctx context.Context, thread
 		return result, nil
 	}
 
-	var nonOwned []*domain.Thread
-	for _, thread := range threads {
-		if thread.OwnerID == userID {
-			result[thread.ID] = true
-		} else {
-			nonOwned = append(nonOwned, thread)
-		}
-	}
+	nonOwned := threadAccessPartitionOwned(threads, userID, result)
 	if len(nonOwned) == 0 {
 		return result, nil
 	}
 
-	ids := make([]string, len(nonOwned))
-	for i, th := range nonOwned {
-		ids[i] = th.ID
-	}
+	ids := threadAccessThreadIDs(nonOwned)
 	accessMap, err := s.accessRepo.GetUserAccessBatch(ctx, ids, userID)
 	if err != nil {
-		for _, th := range nonOwned {
-			result[th.ID] = false
-		}
+		threadAccessMarkAll(nonOwned, false, result)
 		return result, nil
 	}
 	for _, th := range nonOwned {
@@ -251,13 +239,43 @@ func (s *ThreadAccessService) BatchCheckThreadAccess(ctx context.Context, thread
 			result[th.ID] = false
 			continue
 		}
-		perms, exists := s.cacheManager.GetRuntimeRolePermissions(acc.RuntimeRole)
-		if !exists {
-			perms, _ = s.resolveAndCachePermissions(acc.RuntimeRole)
-		}
-		result[th.ID] = slices.Contains(perms, requiredPermission)
+		result[th.ID] = s.hasCachedOrResolvedRolePermission(acc.RuntimeRole, requiredPermission)
 	}
 	return result, nil
+}
+
+func (s *ThreadAccessService) hasCachedOrResolvedRolePermission(runtimeRole, requiredPermission string) bool {
+	perms, exists := s.cacheManager.GetRuntimeRolePermissions(runtimeRole)
+	if !exists {
+		perms, _ = s.resolveAndCachePermissions(runtimeRole)
+	}
+	return slices.Contains(perms, requiredPermission)
+}
+
+func threadAccessPartitionOwned(threads []*domain.Thread, userID string, result map[string]bool) []*domain.Thread {
+	var nonOwned []*domain.Thread
+	for _, thread := range threads {
+		if thread.OwnerID == userID {
+			result[thread.ID] = true
+		} else {
+			nonOwned = append(nonOwned, thread)
+		}
+	}
+	return nonOwned
+}
+
+func threadAccessThreadIDs(threads []*domain.Thread) []string {
+	ids := make([]string, len(threads))
+	for i, th := range threads {
+		ids[i] = th.ID
+	}
+	return ids
+}
+
+func threadAccessMarkAll(threads []*domain.Thread, allowed bool, result map[string]bool) {
+	for _, th := range threads {
+		result[th.ID] = allowed
+	}
 }
 
 // ValidateUserRoleForStep reports whether a user holds the required role for a rulebook step.

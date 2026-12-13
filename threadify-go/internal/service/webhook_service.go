@@ -234,36 +234,9 @@ func (s *WebhookService) SyncWebhook(ctx context.Context, companyID, actorID str
 		return http.StatusBadRequest, map[string]any{"error": "invalid_webhook", "message": err.Error()}
 	}
 
-	// If the handler already exists, preserve its owning team unless `--team` explicitly matches it.
-	var teamID string
-	scope := postgres.TeamScopeFromContext(ctx)
-	existing, gErr := s.store.GetByName(ctx, companyID, compiled.Name)
-	if existing != nil && req.CreateOnly {
-		return 409, map[string]any{"message": "A webhook handler with this name already exists"}
-	}
-	if gErr == nil && existing != nil {
-		if !scope.AllowsTeam(existing.TeamID) {
-			return http.StatusForbidden, map[string]any{"error": "access_denied", "message": "Access denied for this webhook handler's team"}
-		}
-		if strings.TrimSpace(req.Team) != "" {
-			teamInfo, code, errBody := s.resolveScopedTeam(ctx, companyID, req.Team)
-			if code != 0 {
-				return code, errBody
-			}
-			if teamInfo.ID != existing.TeamID {
-				return http.StatusConflict, map[string]any{
-					"error":   "team_conflict",
-					"message": fmt.Sprintf("webhook handler %q already belongs to team %q", compiled.Name, existing.TeamSlug),
-				}
-			}
-		}
-		teamID = existing.TeamID
-	} else {
-		teamInfo, code, errBody := s.resolveScopedTeam(ctx, companyID, req.Team)
-		if code != 0 {
-			return code, errBody
-		}
-		teamID = teamInfo.ID
+	teamID, code, errBody := s.resolveSyncTeamID(ctx, companyID, compiled.Name, req)
+	if code != 0 {
+		return code, errBody
 	}
 
 	h, v, created, err := s.store.SaveVersion(ctx, domain.SaveWebhookVersionParams{
@@ -298,6 +271,38 @@ func (s *WebhookService) SyncWebhook(ctx context.Context, companyID, actorID str
 		"version": v,
 		"created": created,
 	}
+}
+
+// resolveSyncTeamID preserves the owning team of an existing handler unless `--team` explicitly matches it.
+func (s *WebhookService) resolveSyncTeamID(ctx context.Context, companyID, compiledName string, req SyncWebhookRequest) (string, int, any) {
+	scope := postgres.TeamScopeFromContext(ctx)
+	existing, gErr := s.store.GetByName(ctx, companyID, compiledName)
+	if existing != nil && req.CreateOnly {
+		return "", 409, map[string]any{"message": "A webhook handler with this name already exists"}
+	}
+	if gErr != nil || existing == nil {
+		teamInfo, code, errBody := s.resolveScopedTeam(ctx, companyID, req.Team)
+		if code != 0 {
+			return "", code, errBody
+		}
+		return teamInfo.ID, 0, nil
+	}
+	if !scope.AllowsTeam(existing.TeamID) {
+		return "", http.StatusForbidden, map[string]any{"error": "access_denied", "message": "Access denied for this webhook handler's team"}
+	}
+	if strings.TrimSpace(req.Team) != "" {
+		teamInfo, code, errBody := s.resolveScopedTeam(ctx, companyID, req.Team)
+		if code != 0 {
+			return "", code, errBody
+		}
+		if teamInfo.ID != existing.TeamID {
+			return "", http.StatusConflict, map[string]any{
+				"error":   "team_conflict",
+				"message": fmt.Sprintf("webhook handler %q already belongs to team %q", compiledName, existing.TeamSlug),
+			}
+		}
+	}
+	return existing.TeamID, 0, nil
 }
 
 func (s *WebhookService) TransitionStatus(ctx context.Context, companyID, actorID, name string, version int, status string) (int, any) {
@@ -557,15 +562,7 @@ func (s *WebhookService) ExecuteLiveForEvent(
 		return nil, err
 	}
 	target := strings.ToLower(strings.TrimSpace(serviceSlug) + "." + strings.TrimSpace(eventName))
-	var matched []domain.LiveWebhookRecord
-	for _, rec := range records {
-		for _, ev := range rec.Version.Events {
-			if strings.ToLower(strings.TrimSpace(ev)) == target {
-				matched = append(matched, rec)
-				break
-			}
-		}
-	}
+	matched := webhookSvcFilterRecordsForEvent(records, target)
 	if len(matched) == 0 {
 		return nil, nil
 	}
@@ -599,6 +596,19 @@ func (s *WebhookService) ExecuteLiveForEvent(
 		})
 	}
 	return outputs, nil
+}
+
+func webhookSvcFilterRecordsForEvent(records []domain.LiveWebhookRecord, target string) []domain.LiveWebhookRecord {
+	var matched []domain.LiveWebhookRecord
+	for _, rec := range records {
+		for _, ev := range rec.Version.Events {
+			if strings.ToLower(strings.TrimSpace(ev)) == target {
+				matched = append(matched, rec)
+				break
+			}
+		}
+	}
+	return matched
 }
 
 func unwrapWebhookBody(raw map[string]any) map[string]any {

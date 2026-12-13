@@ -331,29 +331,65 @@ func (s *CodeRulebookService) Resolve(ctx context.Context, name string, version 
 	return resolvedVersion, bundle.Root.Rulebook, nil
 }
 
-// resolveSingle loads and caches one immutable compiled rulebook version.
-// When version == 0, it resolves the rulebook's live version (never a draft).
-func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, version int, companyID string) (int, *rulebook.Rulebook, error) {
+func (s *CodeRulebookService) lookupCachedSingle(companyID, name string, version int, liveKey string, hasNotifier bool) (int, *rulebook.Rulebook, bool) {
 	if version > 0 {
 		if cached, ok := s.cache.Load(rulebookCacheKey(companyID, name, version)); ok {
-			return version, cached.(*rulebook.Rulebook), nil
+			return version, cached.(*rulebook.Rulebook), true
 		}
+		return 0, nil, false
 	}
-
-	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
-	liveKey := companyID + "\x00" + name
 	if version == 0 && hasNotifier {
 		if raw, ok := s.liveCache.Load(liveKey); ok {
 			if entry := raw.(cachedLiveRulebook); time.Now().Before(entry.expiresAt) {
-				return entry.version, entry.rb, nil
+				return entry.version, entry.rb, true
 			}
 		}
 	}
+	return 0, nil, false
+}
 
+func validateStoredCodeRulebook(name string, version int, wantLive bool, rulebookRec *domain.StoredRulebook, stored *domain.StoredRulebookVersion) error {
+	if wantLive && rulebookRec.LiveVersion == nil &&
+		(stored.Status == domain.RulebookVersionStatusDraft || stored.Status == domain.RulebookVersionStatusArchived) {
+		return fmt.Errorf("%w: %q has no published live version", ErrNoLiveRulebookVersion, name)
+	}
+	if !isCodeRulebookVersion(stored) {
+		return fmt.Errorf("%w: %q v%d is not a code rulebook; republish it as a code rulebook", ErrNotCodeRulebook, name, version)
+	}
+	return nil
+}
+
+func canCacheCodeRulebookVersion(wantLive bool, version int, rulebookRec *domain.StoredRulebook, stored *domain.StoredRulebookVersion) bool {
+	if !wantLive {
+		return true
+	}
+	if rulebookRec.LiveVersion != nil && *rulebookRec.LiveVersion == version {
+		return true
+	}
+	return stored.Status != domain.RulebookVersionStatusDraft && stored.Status != domain.RulebookVersionStatusArchived
+}
+
+func (s *CodeRulebookService) storeLiveRulebookCache(liveKey string, version int, rb *rulebook.Rulebook, wantLive, hasNotifier bool) {
+	if wantLive && hasNotifier {
+		s.liveCache.Store(liveKey, cachedLiveRulebook{
+			version:   version,
+			rb:        rb,
+			expiresAt: time.Now().Add(liveRulebookCacheTTL),
+		})
+	}
+}
+
+func (s *CodeRulebookService) fetchStoredCodeRulebook(
+	ctx context.Context,
+	name string,
+	version int,
+	companyID, liveKey string,
+	hasNotifier bool,
+) (*domain.StoredRulebook, *domain.StoredRulebookVersion, int, error) {
 	wantLive := version == 0
 	rulebookRec, stored, err := s.rulebooks.GetRulebookAndVersionByName(ctx, name, companyID, version)
 	if err != nil && rulebookRec == nil {
-		return 0, nil, fmt.Errorf("rulebook %q: %w", name, err)
+		return nil, nil, 0, fmt.Errorf("rulebook %q: %w", name, err)
 	}
 	if hasNotifier && rulebookRec != nil {
 		s.sharingCache.Store(liveKey, cachedRulebookSharing{
@@ -369,30 +405,35 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 		}
 	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
+		return nil, nil, 0, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
+	}
+	return rulebookRec, stored, version, nil
+}
+
+// resolveSingle loads and caches one immutable compiled rulebook version.
+// When version == 0, it resolves the rulebook's live version (never a draft).
+func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, version int, companyID string) (int, *rulebook.Rulebook, error) {
+	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
+	liveKey := companyID + "\x00" + name
+	if cachedVer, cachedRB, ok := s.lookupCachedSingle(companyID, name, version, liveKey, hasNotifier); ok {
+		return cachedVer, cachedRB, nil
 	}
 
-	if wantLive && rulebookRec.LiveVersion == nil &&
-		(stored.Status == domain.RulebookVersionStatusDraft || stored.Status == domain.RulebookVersionStatusArchived) {
-		return 0, nil, fmt.Errorf("%w: %q has no published live version", ErrNoLiveRulebookVersion, name)
+	wantLive := version == 0
+	rulebookRec, stored, version, err := s.fetchStoredCodeRulebook(ctx, name, version, companyID, liveKey, hasNotifier)
+	if err != nil {
+		return 0, nil, err
 	}
-	if !isCodeRulebookVersion(stored) {
-		return 0, nil, fmt.Errorf("%w: %q v%d is not a code rulebook; republish it as a code rulebook", ErrNotCodeRulebook, name, version)
+	if err := validateStoredCodeRulebook(name, version, wantLive, rulebookRec, stored); err != nil {
+		return 0, nil, err
 	}
 
 	key := rulebookCacheKey(companyID, name, version)
-	canCacheVersion := !wantLive || (rulebookRec.LiveVersion != nil && *rulebookRec.LiveVersion == version) ||
-		(stored.Status != domain.RulebookVersionStatusDraft && stored.Status != domain.RulebookVersionStatusArchived)
-	if canCacheVersion {
+	canCache := canCacheCodeRulebookVersion(wantLive, version, rulebookRec, stored)
+	if canCache {
 		if cached, ok := s.cache.Load(key); ok {
 			rb := cached.(*rulebook.Rulebook)
-			if wantLive && hasNotifier {
-				s.liveCache.Store(liveKey, cachedLiveRulebook{
-					version:   version,
-					rb:        rb,
-					expiresAt: time.Now().Add(liveRulebookCacheTTL),
-				})
-			}
+			s.storeLiveRulebookCache(liveKey, version, rb, wantLive, hasNotifier)
 			return version, rb, nil
 		}
 	}
@@ -401,18 +442,73 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	if err != nil {
 		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
 	}
-	if canCacheVersion {
+	if canCache {
 		actual, _ := s.cache.LoadOrStore(key, compiled)
 		compiled = actual.(*rulebook.Rulebook)
-		if wantLive && hasNotifier {
-			s.liveCache.Store(liveKey, cachedLiveRulebook{
-				version:   version,
-				rb:        compiled,
-				expiresAt: time.Now().Add(liveRulebookCacheTTL),
-			})
-		}
+		s.storeLiveRulebookCache(liveKey, version, compiled, wantLive, hasNotifier)
 	}
 	return version, compiled, nil
+}
+
+func parseResolveBundleOptions(opts []ResolveBundleOption) resolveBundleOptions {
+	var cfg resolveBundleOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return cfg
+}
+
+func (s *CodeRulebookService) lookupCachedBundle(
+	ctx context.Context,
+	companyID, bundleKey string,
+	hasNotifier, checkSharing bool,
+) (int, *rulebook.Bundle, bool, error) {
+	raw, ok := s.bundleCache.Load(bundleKey)
+	if !ok {
+		return 0, nil, false, nil
+	}
+	entry := raw.(cachedRulebookBundle)
+	if !entry.immutable && (!hasNotifier || !time.Now().Before(entry.expiresAt)) {
+		return 0, nil, false, nil
+	}
+	if checkSharing {
+		if err := s.verifyBundleSharing(ctx, companyID, entry.bundle, nil); err != nil {
+			return 0, nil, false, err
+		}
+	}
+	return entry.rootVersion, entry.bundle, true, nil
+}
+
+func (s *CodeRulebookService) resolveBundleRoot(
+	ctx context.Context,
+	name string,
+	version int,
+	companyID string,
+	overrides map[string]*rulebook.Rulebook,
+) (int, *rulebook.Rulebook, error) {
+	if overrides != nil && overrides[name] != nil {
+		return 0, overrides[name], nil
+	}
+	return s.resolveSingle(ctx, name, version, companyID)
+}
+
+func (s *CodeRulebookService) storeCachedBundle(
+	bundleKey string,
+	version, rootVersion int,
+	bundle *rulebook.Bundle,
+	allPinned, hasNotifier bool,
+) {
+	immutable := version > 0 && allPinned
+	if immutable || hasNotifier {
+		s.bundleCache.Store(bundleKey, cachedRulebookBundle{
+			rootVersion: rootVersion,
+			bundle:      bundle,
+			immutable:   immutable,
+			expiresAt:   time.Now().Add(liveRulebookCacheTTL),
+		})
+	}
 }
 
 // ResolveBundle resolves a root rulebook and all of its transitive imports into a
@@ -426,55 +522,29 @@ func (s *CodeRulebookService) ResolveBundle(
 	overrides map[string]*rulebook.Rulebook,
 	opts ...ResolveBundleOption,
 ) (int, *rulebook.Bundle, error) {
-	var cfg resolveBundleOptions
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-
+	cfg := parseResolveBundleOptions(opts)
 	_, hasNotifier := s.rulebooks.(rulebookMutateNotifier)
 	bundleKey := rulebookCacheKey(companyID, name, version)
 	if len(overrides) == 0 {
-		if raw, ok := s.bundleCache.Load(bundleKey); ok {
-			entry := raw.(cachedRulebookBundle)
-			if entry.immutable || (hasNotifier && time.Now().Before(entry.expiresAt)) {
-				if cfg.checkSharing {
-					if err := s.verifyBundleSharing(ctx, companyID, entry.bundle, nil); err != nil {
-						return 0, nil, err
-					}
-				}
-				return entry.rootVersion, entry.bundle, nil
-			}
-		}
-	}
-
-	var rootVersion int
-	var root *rulebook.Rulebook
-	var err error
-	if overrides != nil && overrides[name] != nil {
-		root = overrides[name]
-		rootVersion = 0
-	} else {
-		rootVersion, root, err = s.resolveSingle(ctx, name, version, companyID)
+		rootVer, cached, hit, err := s.lookupCachedBundle(ctx, companyID, bundleKey, hasNotifier, cfg.checkSharing)
 		if err != nil {
 			return 0, nil, err
 		}
+		if hit {
+			return rootVer, cached, nil
+		}
+	}
+
+	rootVersion, root, err := s.resolveBundleRoot(ctx, name, version, companyID, overrides)
+	if err != nil {
+		return 0, nil, err
 	}
 	bundle, allPinned, err := s.buildBundleTracked(ctx, companyID, rulebook.VersionedRulebook{Version: rootVersion, Rulebook: root}, overrides)
 	if err != nil {
 		return 0, nil, err
 	}
 	if len(overrides) == 0 {
-		immutable := version > 0 && allPinned
-		if immutable || hasNotifier {
-			s.bundleCache.Store(bundleKey, cachedRulebookBundle{
-				rootVersion: rootVersion,
-				bundle:      bundle,
-				immutable:   immutable,
-				expiresAt:   time.Now().Add(liveRulebookCacheTTL),
-			})
-		}
+		s.storeCachedBundle(bundleKey, version, rootVersion, bundle, allPinned, hasNotifier)
 	}
 	if cfg.checkSharing {
 		if err := s.verifyBundleSharing(ctx, companyID, bundle, overrides); err != nil {
@@ -522,17 +592,9 @@ func (s *CodeRulebookService) getSharingState(ctx context.Context, companyID, na
 	return st, nil
 }
 
-func (s *CodeRulebookService) verifyBundleSharing(
-	ctx context.Context,
-	companyID string,
-	bundle *rulebook.Bundle,
-	overrides map[string]*rulebook.Rulebook,
-) error {
-	if bundle == nil || len(bundle.Members) == 0 {
-		return nil
-	}
-	states := make(map[string]domain.RulebookSharingState, len(bundle.Members))
-	loadState := func(name string) (domain.RulebookSharingState, error) {
+func (s *CodeRulebookService) newSharingStateLoader(ctx context.Context, companyID string, capHint int) func(string) (domain.RulebookSharingState, error) {
+	states := make(map[string]domain.RulebookSharingState, capHint)
+	return func(name string) (domain.RulebookSharingState, error) {
 		if st, ok := states[name]; ok {
 			return st, nil
 		}
@@ -543,31 +605,70 @@ func (s *CodeRulebookService) verifyBundleSharing(
 		states[name] = st
 		return st, nil
 	}
+}
 
-	for _, member := range bundle.Members {
-		if member.Rulebook == nil || len(member.Rulebook.Imports) == 0 {
-			continue
+func codeRBHasOverride(overrides map[string]*rulebook.Rulebook, name string) bool {
+	return overrides != nil && overrides[name] != nil
+}
+
+func codeRBVerifySingleImport(
+	parentName string,
+	parentState domain.RulebookSharingState,
+	imp rulebook.ImportRef,
+	overrides map[string]*rulebook.Rulebook,
+	loadState func(string) (domain.RulebookSharingState, error),
+) error {
+	if codeRBHasOverride(overrides, imp.Name) {
+		return nil
+	}
+	targetState, err := loadState(imp.Name)
+	if err != nil {
+		return err
+	}
+	if !targetState.AllowsTeamImport(parentState.TeamID) {
+		return &ImportNotSharedError{
+			Message: fmt.Sprintf("%s imports %s, which is no longer shared with team %s.", parentName, imp.Name, parentState.TeamLabel()),
 		}
-		if overrides != nil && overrides[member.Rulebook.Name] != nil {
-			continue
-		}
-		parentState, err := loadState(member.Rulebook.Name)
-		if err != nil {
+	}
+	return nil
+}
+
+func verifyMemberImportSharing(
+	member rulebook.VersionedRulebook,
+	overrides map[string]*rulebook.Rulebook,
+	loadState func(string) (domain.RulebookSharingState, error),
+) error {
+	if member.Rulebook == nil || len(member.Rulebook.Imports) == 0 {
+		return nil
+	}
+	if codeRBHasOverride(overrides, member.Rulebook.Name) {
+		return nil
+	}
+	parentState, err := loadState(member.Rulebook.Name)
+	if err != nil {
+		return err
+	}
+	for _, imp := range member.Rulebook.Imports {
+		if err := codeRBVerifySingleImport(member.Rulebook.Name, parentState, imp, overrides, loadState); err != nil {
 			return err
 		}
-		for _, imp := range member.Rulebook.Imports {
-			if overrides != nil && overrides[imp.Name] != nil {
-				continue
-			}
-			targetState, err := loadState(imp.Name)
-			if err != nil {
-				return err
-			}
-			if !targetState.AllowsTeamImport(parentState.TeamID) {
-				return &ImportNotSharedError{
-					Message: fmt.Sprintf("%s imports %s, which is no longer shared with team %s.", member.Rulebook.Name, imp.Name, parentState.TeamLabel()),
-				}
-			}
+	}
+	return nil
+}
+
+func (s *CodeRulebookService) verifyBundleSharing(
+	ctx context.Context,
+	companyID string,
+	bundle *rulebook.Bundle,
+	overrides map[string]*rulebook.Rulebook,
+) error {
+	if bundle == nil || len(bundle.Members) == 0 {
+		return nil
+	}
+	loadState := s.newSharingStateLoader(ctx, companyID, len(bundle.Members))
+	for _, member := range bundle.Members {
+		if err := verifyMemberImportSharing(member, overrides, loadState); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -585,6 +686,77 @@ func (s *CodeRulebookService) BuildBundleForCandidate(
 	return bundle, err
 }
 
+type codeRulebookBundleBuilder struct {
+	svc        *CodeRulebookService
+	companyID  string
+	overrides  map[string]*rulebook.Rulebook
+	bundle     *rulebook.Bundle
+	allPinned  bool
+	seenMember map[string]bool
+	stack      []string
+	inStack    map[string]bool
+}
+
+func (b *codeRulebookBundleBuilder) resolveImport(ctx context.Context, imp rulebook.ImportRef) (int, *rulebook.Rulebook, error) {
+	if b.overrides != nil && b.overrides[imp.Name] != nil {
+		b.allPinned = false
+		return 0, b.overrides[imp.Name], nil
+	}
+	reqVer := 0
+	if imp.Version != nil {
+		reqVer = *imp.Version
+	} else {
+		b.allPinned = false
+	}
+	depVer, depRB, err := b.svc.resolveSingle(ctx, imp.Name, reqVer, b.companyID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("imported rulebook %q: %w", imp.Name, err)
+	}
+	return depVer, depRB, nil
+}
+
+func (b *codeRulebookBundleBuilder) addMember(depVer int, depRB *rulebook.Rulebook) error {
+	key := fmt.Sprintf("%s@%d", depRB.Name, depVer)
+	if b.seenMember[key] {
+		return nil
+	}
+	if len(b.bundle.Members)-1 >= rulebook.MaxTransitiveImports {
+		return fmt.Errorf("rulebook exceeds maximum of %d transitive imports", rulebook.MaxTransitiveImports)
+	}
+	b.seenMember[key] = true
+	b.bundle.Members = append(b.bundle.Members, rulebook.VersionedRulebook{Version: depVer, Rulebook: depRB})
+	return nil
+}
+
+func (b *codeRulebookBundleBuilder) walk(ctx context.Context, imports []rulebook.ImportRef, depth int) error {
+	if depth > rulebook.MaxImportDepth {
+		return fmt.Errorf("rulebook imports exceed maximum depth of %d", rulebook.MaxImportDepth)
+	}
+	for _, imp := range imports {
+		if b.inStack[imp.Name] {
+			cycle := append(append([]string(nil), b.stack...), imp.Name)
+			return fmt.Errorf("%w: %s", ErrCircularRulebookImport, joinChain(cycle))
+		}
+		depVer, depRB, err := b.resolveImport(ctx, imp)
+		if err != nil {
+			return err
+		}
+		if err := b.addMember(depVer, depRB); err != nil {
+			return err
+		}
+		if len(depRB.Imports) > 0 {
+			b.stack = append(b.stack, depRB.Name)
+			b.inStack[depRB.Name] = true
+			if err := b.walk(ctx, depRB.Imports, depth+1); err != nil {
+				return err
+			}
+			delete(b.inStack, depRB.Name)
+			b.stack = b.stack[:len(b.stack)-1]
+		}
+	}
+	return nil
+}
+
 func (s *CodeRulebookService) buildBundleTracked(
 	ctx context.Context,
 	companyID string,
@@ -598,64 +770,20 @@ func (s *CodeRulebookService) buildBundleTracked(
 	if len(root.Rulebook.Imports) == 0 {
 		return bundle, true, nil
 	}
-	allPinned := true
-	seenMember := map[string]bool{fmt.Sprintf("%s@%d", root.Rulebook.Name, root.Version): true}
-	stack := []string{root.Rulebook.Name}
-	inStack := map[string]bool{root.Rulebook.Name: true}
-
-	var walk func(imports []rulebook.ImportRef, depth int) error
-	walk = func(imports []rulebook.ImportRef, depth int) error {
-		if depth > rulebook.MaxImportDepth {
-			return fmt.Errorf("rulebook imports exceed maximum depth of %d", rulebook.MaxImportDepth)
-		}
-		for _, imp := range imports {
-			if inStack[imp.Name] {
-				cycle := append(append([]string(nil), stack...), imp.Name)
-				return fmt.Errorf("%w: %s", ErrCircularRulebookImport, joinChain(cycle))
-			}
-			var depVer int
-			var depRB *rulebook.Rulebook
-			var err error
-			if overrides != nil && overrides[imp.Name] != nil {
-				depRB = overrides[imp.Name]
-				depVer = 0
-				allPinned = false
-			} else {
-				reqVer := 0
-				if imp.Version != nil {
-					reqVer = *imp.Version
-				} else {
-					allPinned = false
-				}
-				depVer, depRB, err = s.resolveSingle(ctx, imp.Name, reqVer, companyID)
-				if err != nil {
-					return fmt.Errorf("imported rulebook %q: %w", imp.Name, err)
-				}
-			}
-			key := fmt.Sprintf("%s@%d", depRB.Name, depVer)
-			if !seenMember[key] {
-				if len(bundle.Members)-1 >= rulebook.MaxTransitiveImports {
-					return fmt.Errorf("rulebook exceeds maximum of %d transitive imports", rulebook.MaxTransitiveImports)
-				}
-				seenMember[key] = true
-				bundle.Members = append(bundle.Members, rulebook.VersionedRulebook{Version: depVer, Rulebook: depRB})
-			}
-			if len(depRB.Imports) > 0 {
-				stack = append(stack, depRB.Name)
-				inStack[depRB.Name] = true
-				if err := walk(depRB.Imports, depth+1); err != nil {
-					return err
-				}
-				delete(inStack, depRB.Name)
-				stack = stack[:len(stack)-1]
-			}
-		}
-		return nil
+	builder := &codeRulebookBundleBuilder{
+		svc:        s,
+		companyID:  companyID,
+		overrides:  overrides,
+		bundle:     bundle,
+		allPinned:  true,
+		seenMember: map[string]bool{fmt.Sprintf("%s@%d", root.Rulebook.Name, root.Version): true},
+		stack:      []string{root.Rulebook.Name},
+		inStack:    map[string]bool{root.Rulebook.Name: true},
 	}
-	if err := walk(root.Rulebook.Imports, 1); err != nil {
+	if err := builder.walk(ctx, root.Rulebook.Imports, 1); err != nil {
 		return nil, false, err
 	}
-	return bundle, allPinned, nil
+	return builder.bundle, builder.allPinned, nil
 }
 
 func joinChain(names []string) string {
@@ -702,6 +830,42 @@ func ruleThread(thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
 	}
 }
 
+func (s *CodeRulebookService) loadRuleThreadDenials(ctx context.Context, threadID string) []rulebook.StepDenial {
+	denials, err := s.guardrails.ListDenials(ctx, threadID)
+	if err != nil {
+		s.logger.Debug("failed to load thread denials for rule evaluation", zap.String("thread_id", threadID), zap.Error(err))
+		return nil
+	}
+	if len(denials) == 0 {
+		return nil
+	}
+	return denials
+}
+
+func (s *CodeRulebookService) loadRuleThreadOmittedSteps(ctx context.Context, threadID string) map[string]int64 {
+	omitted, err := s.guardrails.GetOmittedSteps(ctx, threadID)
+	if err != nil {
+		s.logger.Debug("failed to load thread omitted steps for rule evaluation", zap.String("thread_id", threadID), zap.Error(err))
+		return nil
+	}
+	if len(omitted) == 0 {
+		return nil
+	}
+	return omitted
+}
+
+func (s *CodeRulebookService) loadRuleThreadNextSteps(ctx context.Context, threadID string) []rulebook.NextStepExpectation {
+	nextSteps, err := s.guardrails.GetNextSteps(ctx, threadID)
+	if err != nil {
+		s.logger.Debug("failed to load thread next steps for rule evaluation", zap.String("thread_id", threadID), zap.Error(err))
+		return nil
+	}
+	if len(nextSteps) == 0 {
+		return nil
+	}
+	return nextSteps
+}
+
 // buildRuleThread enriches ruleThread with the thread's coalesced denials and
 // capped omitted-step counters (zero DB queries when cached in ThreadMirrorStore).
 func (s *CodeRulebookService) buildRuleThread(ctx context.Context, thread *domain.Thread, steps []rulebook.Step) rulebook.Thread {
@@ -709,21 +873,9 @@ func (s *CodeRulebookService) buildRuleThread(ctx context.Context, thread *domai
 	if s == nil || s.guardrails == nil || thread == nil || thread.ID == "" {
 		return rt
 	}
-	if denials, err := s.guardrails.ListDenials(ctx, thread.ID); err == nil && len(denials) > 0 {
-		rt.Denials = denials
-	} else if err != nil {
-		s.logger.Debug("failed to load thread denials for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
-	}
-	if omitted, err := s.guardrails.GetOmittedSteps(ctx, thread.ID); err == nil && len(omitted) > 0 {
-		rt.OmittedSteps = omitted
-	} else if err != nil {
-		s.logger.Debug("failed to load thread omitted steps for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
-	}
-	if nextSteps, err := s.guardrails.GetNextSteps(ctx, thread.ID); err == nil && len(nextSteps) > 0 {
-		rt.NextSteps = nextSteps
-	} else if err != nil {
-		s.logger.Debug("failed to load thread next steps for rule evaluation", zap.String("thread_id", thread.ID), zap.Error(err))
-	}
+	rt.Denials = s.loadRuleThreadDenials(ctx, thread.ID)
+	rt.OmittedSteps = s.loadRuleThreadOmittedSteps(ctx, thread.ID)
+	rt.NextSteps = s.loadRuleThreadNextSteps(ctx, thread.ID)
 	return rt
 }
 

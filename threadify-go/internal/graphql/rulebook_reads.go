@@ -70,74 +70,105 @@ func (r *queryResolver) enrichRulebooks(ctx context.Context, companyID string, i
 		return
 	}
 	r.attachRulebookTeams(ctx, companyID, items...)
+	r.resolveSharedTeamRefs(ctx, companyID, items)
+	r.populateRulebookImportStatuses(ctx, companyID, items)
+}
 
-	// Resolve team names/slugs for sharedWith refs in one batch query.
-	if pool := r.dbPool(); pool != nil {
-		seen := map[string]struct{}{}
-		var teamIDs []string
-		for _, rb := range items {
-			if rb == nil {
+func collectUnresolvedSharedTeamIDs(items []*generated.Rulebook) []string {
+	seen := map[string]struct{}{}
+	var teamIDs []string
+	for _, rb := range items {
+		if rb == nil {
+			continue
+		}
+		for _, tr := range rb.SharedWith {
+			if tr == nil || tr.ID == "" || tr.Name != "" {
 				continue
 			}
-			for _, tr := range rb.SharedWith {
-				if tr != nil && tr.ID != "" && tr.Name == "" {
-					if _, ok := seen[tr.ID]; !ok {
-						seen[tr.ID] = struct{}{}
-						teamIDs = append(teamIDs, tr.ID)
-					}
-				}
-			}
-		}
-		if len(teamIDs) > 0 {
-			if refs, err := teams.GetByIDs(ctx, pool, companyID, teamIDs); err == nil {
-				for _, rb := range items {
-					if rb == nil {
-						continue
-					}
-					for i, tr := range rb.SharedWith {
-						if tr != nil {
-							if full, ok := refs[tr.ID]; ok {
-								rb.SharedWith[i] = toGraphTeamRef(full)
-							}
-						}
-					}
-				}
+			if _, ok := seen[tr.ID]; !ok {
+				seen[tr.ID] = struct{}{}
+				teamIDs = append(teamIDs, tr.ID)
 			}
 		}
 	}
+	return teamIDs
+}
 
-	// Populate deprecatedImports and unsharedImports in one batch query.
+func applyResolvedSharedTeamRefs(items []*generated.Rulebook, refs map[string]teams.TeamRef) {
+	for _, rb := range items {
+		if rb == nil {
+			continue
+		}
+		for i, tr := range rb.SharedWith {
+			if tr == nil {
+				continue
+			}
+			if full, ok := refs[tr.ID]; ok {
+				rb.SharedWith[i] = toGraphTeamRef(full)
+			}
+		}
+	}
+}
+
+func (r *queryResolver) resolveSharedTeamRefs(ctx context.Context, companyID string, items []*generated.Rulebook) {
+	pool := r.dbPool()
+	if pool == nil {
+		return
+	}
+	teamIDs := collectUnresolvedSharedTeamIDs(items)
+	if len(teamIDs) == 0 {
+		return
+	}
+	if refs, err := teams.GetByIDs(ctx, pool, companyID, teamIDs); err == nil {
+		applyResolvedSharedTeamRefs(items, refs)
+	}
+}
+
+func collectRulebookIDs(items []*generated.Rulebook) []string {
 	ids := make([]string, 0, len(items))
 	for _, rb := range items {
 		if rb != nil && rb.ID != "" {
 			ids = append(ids, rb.ID)
 		}
 	}
-	if len(ids) > 0 && r.rulebooks != nil && r.rulebooks.Store() != nil {
-		if statuses, err := r.rulebooks.Store().GetImportStatusesBatch(ctx, companyID, ids); err == nil {
-			for _, rb := range items {
-				if rb == nil {
-					continue
-				}
-				st, ok := statuses[rb.ID]
-				if !ok {
-					continue
-				}
-				for _, d := range st.Deprecated {
-					depCopy := d.Deprecation
-					rb.DeprecatedImports = append(rb.DeprecatedImports, &generated.RulebookImportRef{
-						Name:        d.Name,
-						Version:     d.Version,
-						Deprecation: &depCopy,
-					})
-				}
-				for _, u := range st.Unshared {
-					rb.UnsharedImports = append(rb.UnsharedImports, &generated.RulebookImportRef{
-						Name:    u.Name,
-						Version: u.Version,
-					})
-				}
-			}
+	return ids
+}
+
+func applyRulebookImportStatus(rb *generated.Rulebook, st domain.RulebookImportStatuses) {
+	for _, d := range st.Deprecated {
+		depCopy := d.Deprecation
+		rb.DeprecatedImports = append(rb.DeprecatedImports, &generated.RulebookImportRef{
+			Name:        d.Name,
+			Version:     d.Version,
+			Deprecation: &depCopy,
+		})
+	}
+	for _, u := range st.Unshared {
+		rb.UnsharedImports = append(rb.UnsharedImports, &generated.RulebookImportRef{
+			Name:    u.Name,
+			Version: u.Version,
+		})
+	}
+}
+
+func (r *queryResolver) populateRulebookImportStatuses(ctx context.Context, companyID string, items []*generated.Rulebook) {
+	if r.rulebooks == nil || r.rulebooks.Store() == nil {
+		return
+	}
+	ids := collectRulebookIDs(items)
+	if len(ids) == 0 {
+		return
+	}
+	statuses, err := r.rulebooks.Store().GetImportStatusesBatch(ctx, companyID, ids)
+	if err != nil {
+		return
+	}
+	for _, rb := range items {
+		if rb == nil {
+			continue
+		}
+		if st, ok := statuses[rb.ID]; ok {
+			applyRulebookImportStatus(rb, st)
 		}
 	}
 }
@@ -273,20 +304,101 @@ func (r *queryResolver) rulebookList(ctx context.Context, search *string, team *
 	return out, nil
 }
 
+func emptyRulebookReach() *domain.RulebookReach {
+	return &domain.RulebookReach{
+		FollowingLatest: []domain.RulebookImporter{},
+		Pinned:          []domain.RulebookImporter{},
+	}
+}
+
+func rulebookTeamForbiddenError() *gqlerror.Error {
+	return &gqlerror.Error{
+		Message:    "Access denied. This rulebook belongs to another team.",
+		Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
+	}
+}
+
+func checkRulebookReadAccess(c *domain.StoredRulebook, companyID string, scope postgres.TeamScope) error {
+	if c.CompanyID != companyID && !c.IsPublic {
+		return gqlerror.Errorf("Access denied. This rulebook is private.")
+	}
+	if c.CompanyID == companyID && !scope.AllowsRulebookRead(c) {
+		return rulebookTeamForbiddenError()
+	}
+	return nil
+}
+
+func parseRulebookTargetVersion(version *int, status *string) (int, bool, error) {
+	if version != nil {
+		if *version <= 0 {
+			return 0, false, gqlerror.Errorf("version must be a positive integer")
+		}
+		return *version, false, nil
+	}
+	if status != nil && strings.TrimSpace(*status) != "" {
+		if !strings.EqualFold(strings.TrimSpace(*status), domain.RulebookVersionStatusLive) {
+			return 0, false, gqlerror.Errorf(`status can only be "live"`)
+		}
+		return 0, true, nil
+	}
+	return -1, false, nil
+}
+
+func validateRulebookLiveAndVersion(c *domain.StoredRulebook, v *domain.StoredRulebookVersion, err error, wantLive bool) error {
+	if wantLive && (c.LiveVersion == nil || *c.LiveVersion <= 0) {
+		return gqlerror.Errorf("Rulebook %q has no live published version", c.Name)
+	}
+	if err != nil || v == nil {
+		if err != nil && !notFound(err) {
+			return gqlerror.Errorf("Failed to load rulebook version")
+		}
+		return gqlerror.Errorf("Rulebook version not found")
+	}
+	return nil
+}
+
+func loadRulebookAndVersionByID(ctx context.Context, store service.RulebookStore, companyID string, scope postgres.TeamScope, id string, targetVer int, wantLive bool) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	c, v, err := store.GetRulebookAndVersionByID(ctx, id, targetVer)
+	if c == nil || c.IsDeleted {
+		if err != nil && !notFound(err) {
+			return nil, nil, gqlerror.Errorf("Failed to load rulebook")
+		}
+		return nil, nil, gqlerror.Errorf("Rulebook not found")
+	}
+	if accessErr := checkRulebookReadAccess(c, companyID, scope); accessErr != nil {
+		return nil, nil, accessErr
+	}
+	if verErr := validateRulebookLiveAndVersion(c, v, err, wantLive); verErr != nil {
+		return nil, nil, verErr
+	}
+	return c, v, nil
+}
+
+func loadRulebookAndVersionByName(ctx context.Context, store service.RulebookStore, companyID string, scope postgres.TeamScope, name string, targetVer int, wantLive bool) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	c, v, err := store.GetRulebookAndVersionByName(ctx, name, companyID, targetVer)
+	if c == nil {
+		if err != nil && !notFound(err) {
+			return nil, nil, gqlerror.Errorf("Failed to load rulebook")
+		}
+		return nil, nil, gqlerror.Errorf("Rulebook %q not found", name)
+	}
+	if !scope.AllowsRulebookRead(c) {
+		return nil, nil, rulebookTeamForbiddenError()
+	}
+	if verErr := validateRulebookLiveAndVersion(c, v, err, wantLive); verErr != nil {
+		return nil, nil, verErr
+	}
+	return c, v, nil
+}
+
 func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, version *int, status *string) (*generated.RulebookWithVersion, error) {
 	companyID, err := r.rulebookReader(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if version != nil && *version <= 0 {
-		return nil, gqlerror.Errorf("version must be a positive integer")
-	}
-	wantLive := false
-	if version == nil && status != nil && strings.TrimSpace(*status) != "" {
-		if !strings.EqualFold(strings.TrimSpace(*status), domain.RulebookVersionStatusLive) {
-			return nil, gqlerror.Errorf(`status can only be "live"`)
-		}
-		wantLive = true
+	targetVer, wantLive, err := parseRulebookTargetVersion(version, status)
+	if err != nil {
+		return nil, err
 	}
 
 	store := r.rulebooks.Store()
@@ -296,75 +408,27 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 		c *domain.StoredRulebook
 		v *domain.StoredRulebookVersion
 	)
-	targetVer := -1 // latest
-	if version != nil {
-		targetVer = *version
-	} else if wantLive {
-		targetVer = 0 // live/latest handled below after checking c.LiveVersion
-	}
 	switch {
-	case id != nil && strings.TrimSpace(*id) != "":
-		c, v, err = store.GetRulebookAndVersionByID(ctx, strings.TrimSpace(*id), targetVer)
-		if (err != nil && c == nil) || c == nil || c.IsDeleted {
-			if err != nil && !notFound(err) {
-				return nil, gqlerror.Errorf("Failed to load rulebook")
-			}
-			return nil, gqlerror.Errorf("Rulebook not found")
-		}
-		if c.CompanyID != companyID && !c.IsPublic {
-			return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
-		}
-		if c.CompanyID == companyID && !scope.AllowsRulebookRead(c) {
-			return nil, &gqlerror.Error{
-				Message:    "Access denied. This rulebook belongs to another team.",
-				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
-			}
-		}
-		if wantLive && (c.LiveVersion == nil || *c.LiveVersion <= 0) {
-			return nil, gqlerror.Errorf("Rulebook %q has no live published version", c.Name)
-		}
-	case name != nil && strings.TrimSpace(*name) != "":
-		n := strings.TrimSpace(*name)
-		c, v, err = store.GetRulebookAndVersionByName(ctx, n, companyID, targetVer)
-		if (err != nil && c == nil) || c == nil {
-			if err != nil && !notFound(err) {
-				return nil, gqlerror.Errorf("Failed to load rulebook")
-			}
-			return nil, gqlerror.Errorf("Rulebook %q not found", n)
-		}
-		if !scope.AllowsRulebookRead(c) {
-			return nil, &gqlerror.Error{
-				Message:    "Access denied. This rulebook belongs to another team.",
-				Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
-			}
-		}
-		if wantLive && (c.LiveVersion == nil || *c.LiveVersion <= 0) {
-			return nil, gqlerror.Errorf("Rulebook %q has no live published version", c.Name)
-		}
+	case optionalString(id) != "":
+		c, v, err = loadRulebookAndVersionByID(ctx, store, companyID, scope, optionalString(id), targetVer, wantLive)
+	case optionalString(name) != "":
+		c, v, err = loadRulebookAndVersionByName(ctx, store, companyID, scope, optionalString(name), targetVer, wantLive)
 	default:
 		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
-
-	if err != nil || v == nil {
-		if err != nil && !notFound(err) {
-			return nil, gqlerror.Errorf("Failed to load rulebook version")
-		}
-		return nil, gqlerror.Errorf("Rulebook version not found")
+	if err != nil {
+		return nil, err
 	}
+
 	gv, err := toGraphVersion(c, v)
 	if err != nil {
 		return nil, err
 	}
 	rb := toGraphRulebook(c, companyID, scope)
 	r.enrichRulebooks(ctx, companyID, rb)
-	var reach *domain.RulebookReach
+	reach := emptyRulebookReach()
 	if ExtractFieldSelections(ctx).Has("reach") {
 		reach = r.reachOf(ctx, store, companyID, c.Name)
-	} else {
-		reach = &domain.RulebookReach{
-			FollowingLatest: []domain.RulebookImporter{},
-			Pinned:          []domain.RulebookImporter{},
-		}
 	}
 	return &generated.RulebookWithVersion{
 		Rulebook: rb,
@@ -373,60 +437,63 @@ func (r *queryResolver) rulebookOne(ctx context.Context, id, name *string, versi
 	}, nil
 }
 
+func rulebookLoadError(qErr error, hasID bool, trimmedName string) error {
+	if qErr != nil && !notFound(qErr) {
+		return gqlerror.Errorf("Failed to load rulebook")
+	}
+	if !hasID && trimmedName != "" {
+		return gqlerror.Errorf("Rulebook %q not found", trimmedName)
+	}
+	return gqlerror.Errorf("Rulebook not found")
+}
+
+func toGraphRulebookVersions(c *domain.StoredRulebook, versions []*domain.StoredRulebookVersion) ([]*generated.RulebookVersion, error) {
+	out := make([]*generated.RulebookVersion, 0, len(versions))
+	for _, v := range versions {
+		gv, err := toGraphVersion(c, v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gv)
+	}
+	return out, nil
+}
+
 func (r *queryResolver) rulebookAllVersions(ctx context.Context, id, name *string) (*generated.RulebookWithVersions, error) {
 	companyID, err := r.rulebookReader(ctx)
 	if err != nil {
 		return nil, err
 	}
-	store := r.rulebooks.Store()
-	wantReach := ExtractFieldSelections(ctx).Has("reach")
-
-	hasID := id != nil && strings.TrimSpace(*id) != ""
-	hasName := name != nil && strings.TrimSpace(*name) != ""
-	if !hasID && !hasName {
+	trimmedID := optionalString(id)
+	trimmedName := optionalString(name)
+	if trimmedID == "" && trimmedName == "" {
 		return nil, gqlerror.Errorf("Give the rulebook's id or name")
 	}
+
+	store := r.rulebooks.Store()
+	wantReach := ExtractFieldSelections(ctx).Has("reach")
 	c, versions, reach, qErr := store.GetRulebookWithAllVersions(ctx, companyID, id, name, wantReach)
 	if qErr != nil || c == nil || c.IsDeleted {
-		if qErr != nil && !notFound(qErr) {
-			return nil, gqlerror.Errorf("Failed to load rulebook")
-		}
-		if !hasID && hasName {
-			return nil, gqlerror.Errorf("Rulebook %q not found", strings.TrimSpace(*name))
-		}
-		return nil, gqlerror.Errorf("Rulebook not found")
+		return nil, rulebookLoadError(qErr, trimmedID != "", trimmedName)
 	}
 	scope := postgres.TeamScopeFromContext(ctx)
-	if c.CompanyID != companyID && !c.IsPublic {
-		return nil, gqlerror.Errorf("Access denied. This rulebook is private.")
-	}
-	if c.CompanyID == companyID && !scope.AllowsRulebookRead(c) {
-		return nil, &gqlerror.Error{
-			Message:    "Access denied. This rulebook belongs to another team.",
-			Extensions: map[string]any{"status": 403, "code": "FORBIDDEN"},
-		}
+	if accessErr := checkRulebookReadAccess(c, companyID, scope); accessErr != nil {
+		return nil, accessErr
 	}
 	if reach == nil {
-		reach = &domain.RulebookReach{
-			FollowingLatest: []domain.RulebookImporter{},
-			Pinned:          []domain.RulebookImporter{},
-		}
+		reach = emptyRulebookReach()
+	}
+	graphVersions, err := toGraphRulebookVersions(c, versions)
+	if err != nil {
+		return nil, err
 	}
 	rb := toGraphRulebook(c, companyID, scope)
 	r.enrichRulebooks(ctx, companyID, rb)
-	out := &generated.RulebookWithVersions{
+	return &generated.RulebookWithVersions{
 		Rulebook: rb,
-		Versions: make([]*generated.RulebookVersion, 0, len(versions)),
+		Versions: graphVersions,
 		Reach:    reach,
-	}
-	for _, v := range versions {
-		gv, vErr := toGraphVersion(c, v)
-		if vErr != nil {
-			return nil, vErr
-		}
-		out.Versions = append(out.Versions, gv)
-	}
-	return out, nil
+	}, nil
 }
 
 func (r *queryResolver) rulebookReachOf(ctx context.Context, name string) (*domain.RulebookReach, error) {

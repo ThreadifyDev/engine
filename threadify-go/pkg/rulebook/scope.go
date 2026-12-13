@@ -78,27 +78,35 @@ func MatchStepPattern(pattern, value string) bool {
 	}
 	pi, vi := 0, 0
 	starIdx, matchIdx := -1, 0
-	plen, vlen := len(pattern), len(value)
-	for vi < vlen {
-		if pi < plen && (pattern[pi] == '?' || pattern[pi] == value[vi]) {
+	for vi < len(value) {
+		switch {
+		case matchesPatternChar(pattern, pi, value[vi]):
 			pi++
 			vi++
-		} else if pi < plen && pattern[pi] == '*' {
+		case pi < len(pattern) && pattern[pi] == '*':
 			starIdx = pi
 			matchIdx = vi
 			pi++
-		} else if starIdx != -1 {
+		case starIdx != -1:
 			pi = starIdx + 1
 			matchIdx++
 			vi = matchIdx
-		} else {
+		default:
 			return false
 		}
 	}
-	for pi < plen && pattern[pi] == '*' {
+	return skipPatternStars(pattern, pi) == len(pattern)
+}
+
+func matchesPatternChar(pattern string, pi int, ch byte) bool {
+	return pi < len(pattern) && (pattern[pi] == '?' || pattern[pi] == ch)
+}
+
+func skipPatternStars(pattern string, pi int) int {
+	for pi < len(pattern) && pattern[pi] == '*' {
 		pi++
 	}
-	return pi == plen
+	return pi
 }
 
 func matchAnyStepPattern(patterns []string, stepName string) bool {
@@ -145,36 +153,41 @@ func IncrementOmittedStep(current map[string]int64, stepName string) map[string]
 func declaredStepPatterns(rulebooks []*Rulebook) []string {
 	seen := make(map[string]struct{})
 	var out []string
-	add := func(pat string) {
-		p := strings.TrimSpace(pat)
-		if p == "" || p == "*" || strings.HasPrefix(p, "$") {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
 	for _, rb := range rulebooks {
 		if rb == nil {
 			continue
 		}
 		for _, r := range rb.Rules {
-			for _, p := range r.On {
-				add(p)
-			}
-			for _, p := range r.Before {
-				add(p)
-			}
-			if r.After != nil {
-				for _, p := range r.After.Steps {
-					add(p)
-				}
-			}
+			collectRuleDeclaredPatterns(seen, &out, r)
 		}
 	}
 	return out
+}
+
+func collectRuleDeclaredPatterns(seen map[string]struct{}, out *[]string, r Rule) {
+	for _, p := range r.On {
+		addDeclaredPattern(seen, out, p)
+	}
+	for _, p := range r.Before {
+		addDeclaredPattern(seen, out, p)
+	}
+	if r.After != nil {
+		for _, p := range r.After.Steps {
+			addDeclaredPattern(seen, out, p)
+		}
+	}
+}
+
+func addDeclaredPattern(seen map[string]struct{}, out *[]string, pat string) {
+	p := strings.TrimSpace(pat)
+	if p == "" || p == "*" || strings.HasPrefix(p, "$") {
+		return
+	}
+	if _, ok := seen[p]; ok {
+		return
+	}
+	seen[p] = struct{}{}
+	*out = append(*out, p)
 }
 
 func checkMemberScope(member VersionedRulebook, stepName string, allDeclared []string) StepScopeCheck {
@@ -238,52 +251,68 @@ func (b *Bundle) CheckStepScope(stepName string) StepScopeCheck {
 	if b == nil || len(b.Members) == 0 {
 		return StepScopeCheck{Action: StepScopeAllow}
 	}
-	// First check explicit ignore lists on any member so configured noise is
-	// always dropped cleanly before allow-list checks.
-	for _, m := range b.Members {
-		if m.Rulebook != nil && m.Rulebook.Steps != nil && matchAnyStepPattern(m.Rulebook.Steps.Ignore, stepName) {
-			return StepScopeCheck{
-				Action:         StepScopeIgnore,
-				SourceRulebook: m.Rulebook.Name,
-				SourceVersion:  m.Version,
-			}
-		}
+	if ignored, ok := checkBundleExplicitIgnore(b.Members, stepName); ok {
+		return ignored
 	}
 
-	var (
-		declaredComputed bool
-		allDeclared      []string
-		ignoreResult     *StepScopeCheck
-	)
+	var allDeclared []string
+	if bundleNeedsDeclaredSteps(b.Members) {
+		allDeclared = bundleDeclaredStepPatterns(b.Members)
+	}
+	var ignoreResult *StepScopeCheck
 	for _, m := range b.Members {
-		if m.Rulebook == nil || m.Rulebook.Steps == nil {
-			continue
-		}
-		if m.Rulebook.Steps.AllowMode == StepAllowDeclared && !declaredComputed {
-			rbs := make([]*Rulebook, 0, len(b.Members))
-			for _, mem := range b.Members {
-				if mem.Rulebook != nil {
-					rbs = append(rbs, mem.Rulebook)
-				}
-			}
-			allDeclared = declaredStepPatterns(rbs)
-			declaredComputed = true
-		}
 		res := checkMemberScope(m, stepName, allDeclared)
-		switch res.Action {
-		case StepScopeDeny:
+		if res.Action == StepScopeDeny {
 			return res
-		case StepScopeIgnore:
-			if ignoreResult == nil {
-				cp := res
-				ignoreResult = &cp
-			}
 		}
+		ignoreResult = keepFirstIgnore(ignoreResult, res)
 	}
 	if ignoreResult != nil {
 		return *ignoreResult
 	}
 	return StepScopeCheck{Action: StepScopeAllow}
+}
+
+func bundleNeedsDeclaredSteps(members []VersionedRulebook) bool {
+	for _, m := range members {
+		if m.Rulebook != nil && m.Rulebook.Steps != nil && m.Rulebook.Steps.AllowMode == StepAllowDeclared {
+			return true
+		}
+	}
+	return false
+}
+
+func keepFirstIgnore(existing *StepScopeCheck, candidate StepScopeCheck) *StepScopeCheck {
+	if existing != nil || candidate.Action != StepScopeIgnore {
+		return existing
+	}
+	cp := candidate
+	return &cp
+}
+
+func checkBundleExplicitIgnore(members []VersionedRulebook, stepName string) (StepScopeCheck, bool) {
+	// Check explicit ignore lists on any member so configured noise is
+	// always dropped cleanly before allow-list checks.
+	for _, m := range members {
+		if m.Rulebook != nil && m.Rulebook.Steps != nil && matchAnyStepPattern(m.Rulebook.Steps.Ignore, stepName) {
+			return StepScopeCheck{
+				Action:         StepScopeIgnore,
+				SourceRulebook: m.Rulebook.Name,
+				SourceVersion:  m.Version,
+			}, true
+		}
+	}
+	return StepScopeCheck{}, false
+}
+
+func bundleDeclaredStepPatterns(members []VersionedRulebook) []string {
+	rbs := make([]*Rulebook, 0, len(members))
+	for _, mem := range members {
+		if mem.Rulebook != nil {
+			rbs = append(rbs, mem.Rulebook)
+		}
+	}
+	return declaredStepPatterns(rbs)
 }
 
 func scopeDenyResult(check StepScopeCheck) *Result {

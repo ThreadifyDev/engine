@@ -38,19 +38,25 @@ func ExtractBearerToken(authHeader string) (string, error) {
 	}
 
 	token := parts[1]
+	if err := validateBearerTokenValue(token); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func validateBearerTokenValue(token string) error {
 	if len(token) < minBearerTokenLength || len(token) > maxBearerTokenLength {
-		return "", ErrInvalidToken
+		return ErrInvalidToken
 	}
 	if !utf8.ValidString(token) {
-		return "", ErrInvalidToken
+		return ErrInvalidToken
 	}
 	for _, r := range token {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return "", ErrInvalidToken
+			return ErrInvalidToken
 		}
 	}
-
-	return token, nil
+	return nil
 }
 
 func SetGinContextFromClaims(c *gin.Context, claims *TokenClaims) {

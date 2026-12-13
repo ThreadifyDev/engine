@@ -10,6 +10,43 @@ import (
 	"github.com/threadify/engine/pkg/rulebook"
 )
 
+type draftPreviewInput struct {
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+}
+
+func bindDraftPreviewInput(c *gin.Context) (*draftPreviewInput, bool) {
+	var input draftPreviewInput
+	if c.ShouldBindJSON(&input) != nil {
+		return nil, false
+	}
+	if len(input.Source) > 100_000 || strings.TrimSpace(input.Source) == "" {
+		return nil, false
+	}
+	if input.Kind != "rulebook" && input.Kind != "profile" {
+		return nil, false
+	}
+	return &input, true
+}
+
+func writeCompiledDraftPreview(c *gin.Context, kind, code string) {
+	if kind == "rulebook" {
+		definition, err := rulebook.Compile(code, rulebook.DefaultLimits)
+		if err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"kind": "rulebook", "name": definition.Name, "rules": definition.Rules, "imports": definition.Imports, "maxDuration": definition.MaxDuration})
+		return
+	}
+	definition, err := profiledef.Compile(code, profiledef.DefaultLimits)
+	if err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"kind": "profile", "definition": definition})
+}
+
 // Draft previews use the same bounded compilers as uploaded definitions. They
 // never run checks, resolve imports, query entity data, or persist resources.
 func agentDraftPreview() gin.HandlerFunc {
@@ -17,11 +54,8 @@ func agentDraftPreview() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
-		var input struct {
-			Kind   string `json:"kind"`
-			Source string `json:"source"`
-		}
-		if c.ShouldBindJSON(&input) != nil || len(input.Source) > 100_000 || strings.TrimSpace(input.Source) == "" || (input.Kind != "rulebook" && input.Kind != "profile") {
+		input, ok := bindDraftPreviewInput(c)
+		if !ok {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Provide a rulebook or profile TypeScript draft of up to 100000 bytes."})
 			return
 		}
@@ -37,20 +71,6 @@ func agentDraftPreview() gin.HandlerFunc {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "TypeScript: " + result.Errors[0].Text})
 			return
 		}
-		if input.Kind == "rulebook" {
-			definition, err := rulebook.Compile(string(result.Code), rulebook.DefaultLimits)
-			if err != nil {
-				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{"kind": "rulebook", "name": definition.Name, "rules": definition.Rules, "imports": definition.Imports, "maxDuration": definition.MaxDuration})
-			return
-		}
-		definition, err := profiledef.Compile(string(result.Code), profiledef.DefaultLimits)
-		if err != nil {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"kind": "profile", "definition": definition})
+		writeCompiledDraftPreview(c, input.Kind, string(result.Code))
 	}
 }

@@ -54,30 +54,11 @@ func RunWorker(args []string, input io.Reader, output io.Writer) (bool, error) {
 	}
 	stopWatchdog := make(chan struct{})
 	defer close(stopWatchdog)
-	go func() {
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopWatchdog:
-				return
-			case <-ticker.C:
-				var memory runtime.MemStats
-				runtime.ReadMemStats(&memory)
-				if memory.Sys-memory.HeapReleased > 256<<20 {
-					os.Exit(1)
-				}
-			}
-		}
-	}()
-	decoder := json.NewDecoder(io.LimitReader(input, 2*MaxUploadBytes))
-	decoder.DisallowUnknownFields()
-	var request workerRequest
-	if err := decoder.Decode(&request); err != nil {
-		return true, ErrInvalid
-	}
-	if decoder.Decode(&struct{}{}) != io.EOF || len(request.Data) > MaxUploadBytes {
-		return true, ErrTooLarge
+	go watchWorkerMemory(stopWatchdog)
+
+	request, err := decodeWorkerRequest(input)
+	if err != nil {
+		return true, err
 	}
 	doc, err := extractPDF(request.Name, request.Data)
 	response := workerResponse{Document: doc}
@@ -85,6 +66,36 @@ func RunWorker(args []string, input io.Reader, output io.Writer) (bool, error) {
 		response.Error = err.Error()
 	}
 	return true, json.NewEncoder(output).Encode(response)
+}
+
+func watchWorkerMemory(stop <-chan struct{}) {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			var memory runtime.MemStats
+			runtime.ReadMemStats(&memory)
+			if memory.Sys-memory.HeapReleased > 256<<20 {
+				os.Exit(1)
+			}
+		}
+	}
+}
+
+func decodeWorkerRequest(input io.Reader) (workerRequest, error) {
+	decoder := json.NewDecoder(io.LimitReader(input, 2*MaxUploadBytes))
+	decoder.DisallowUnknownFields()
+	var request workerRequest
+	if err := decoder.Decode(&request); err != nil {
+		return workerRequest{}, ErrInvalid
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF || len(request.Data) > MaxUploadBytes {
+		return workerRequest{}, ErrTooLarge
+	}
+	return request, nil
 }
 
 func extractPDFIsolated(name string, data []byte) (Document, error) {
@@ -107,6 +118,17 @@ func extractPDFIsolated(name string, data []byte) (Document, error) {
 	if err != nil {
 		return Document{}, ErrInvalid
 	}
+	cmd, stdout := newPDFWorkerCommand(ctx, executable, request)
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return Document{}, errors.New("PDF extraction exceeded its time limit; split the document or export it as text")
+		}
+		return Document{}, errors.New("PDF extraction could not complete within its resource limits; export the document as text")
+	}
+	return parsePDFWorkerResponse(stdout.Bytes(), name)
+}
+
+func newPDFWorkerCommand(ctx context.Context, executable string, request []byte) (*exec.Cmd, *cappedBuffer) {
 	cmd := exec.CommandContext(ctx, executable, WorkerArgument)
 	cmd.Env = []string{workerMarker + "=1", "GOMEMLIMIT=128MiB", "GOMAXPROCS=1"}
 	// Windows needs its OS paths to locate system libraries. No Engine config,
@@ -117,35 +139,36 @@ func extractPDFIsolated(name string, data []byte) (Document, error) {
 		}
 	}
 	cmd.Stdin = bytes.NewReader(request)
-	var stdout cappedBuffer
-	stdout.limit = workerMaxBytes
-	cmd.Stdout = &stdout
+	stdout := &cappedBuffer{limit: workerMaxBytes}
+	cmd.Stdout = stdout
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return Document{}, errors.New("PDF extraction exceeded its time limit; split the document or export it as text")
-		}
-		return Document{}, errors.New("PDF extraction could not complete within its resource limits; export the document as text")
-	}
+	return cmd, stdout
+}
+
+func parsePDFWorkerResponse(raw []byte, name string) (Document, error) {
 	var response workerResponse
-	if json.Unmarshal(stdout.Bytes(), &response) != nil {
+	if json.Unmarshal(raw, &response) != nil {
 		return Document{}, errors.New("PDF extraction worker returned an invalid response")
 	}
 	if response.Error != "" {
-		switch response.Error {
-		case ErrTooLarge.Error():
-			return Document{}, ErrTooLarge
-		case ErrNoText.Error():
-			return Document{}, ErrNoText
-		default:
-			return Document{}, ErrInvalid
-		}
+		return Document{}, mapPDFWorkerError(response.Error)
 	}
 	if len(response.Document.Text) > MaxTextBytes || len(response.Document.Sections) > MaxPages || response.Document.Name != name {
 		return Document{}, ErrInvalid
 	}
 	return response.Document, nil
+}
+
+func mapPDFWorkerError(errMsg string) error {
+	switch errMsg {
+	case ErrTooLarge.Error():
+		return ErrTooLarge
+	case ErrNoText.Error():
+		return ErrNoText
+	default:
+		return ErrInvalid
+	}
 }
 
 type cappedBuffer struct {
@@ -203,29 +226,33 @@ func extractPDF(name string, data []byte) (doc Document, err error) {
 	doc = Document{Name: name, MediaType: "application/pdf", Size: len(data), Sections: []Section{}, Warnings: []string{}, Status: "ready"}
 	decodedBytes := int64(0)
 	for i := 1; i <= pages; i++ {
-		page := reader.Page(i)
-		if page.V.IsNull() {
-			warn(&doc, fmt.Sprintf("Page %d could not be read.", i))
-			continue
-		}
-		if err := checkPageStreams(page, &decodedBytes); err != nil {
-			return Document{}, err
-		}
-		text, pageErr := page.GetPlainText(nil)
-		if pageErr != nil {
-			warn(&doc, fmt.Sprintf("Page %d could not be extracted; provide its text separately.", i))
-			continue
-		}
-		if strings.TrimSpace(text) == "" {
-			warn(&doc, fmt.Sprintf("Page %d has no extractable text. Scanned pages and images require OCR or a separate description.", i))
-			continue
-		}
-		if err := addSection(&doc, fmt.Sprintf("page %d", i), text); err != nil {
+		if err := extractPDFPage(&doc, reader, i, &decodedBytes); err != nil {
 			return Document{}, err
 		}
 	}
 	warn(&doc, "PDF extraction includes text only. Images, diagrams and table layout are not interpreted; review the extracted reading order.")
 	return finish(doc)
+}
+
+func extractPDFPage(doc *Document, reader *pdf.Reader, pageNum int, decodedBytes *int64) error {
+	page := reader.Page(pageNum)
+	if page.V.IsNull() {
+		warn(doc, fmt.Sprintf("Page %d could not be read.", pageNum))
+		return nil
+	}
+	if err := checkPageStreams(page, decodedBytes); err != nil {
+		return err
+	}
+	text, pageErr := page.GetPlainText(nil)
+	if pageErr != nil {
+		warn(doc, fmt.Sprintf("Page %d could not be extracted; provide its text separately.", pageNum))
+		return nil
+	}
+	if strings.TrimSpace(text) == "" {
+		warn(doc, fmt.Sprintf("Page %d has no extractable text. Scanned pages and images require OCR or a separate description.", pageNum))
+		return nil
+	}
+	return addSection(doc, fmt.Sprintf("page %d", pageNum), text)
 }
 
 // Bound decompressed streams before text interpretation, including font maps.

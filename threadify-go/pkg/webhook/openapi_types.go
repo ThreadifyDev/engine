@@ -38,11 +38,28 @@ func ParseOpenAPIWebhooks(openapiJSON json.RawMessage) []EventSpec {
 	if len(rawWebhooks) == 0 {
 		return nil
 	}
-	var componentsSchemas map[string]any
-	if comp, ok := doc["components"].(map[string]any); ok {
-		componentsSchemas, _ = comp["schemas"].(map[string]any)
-	}
+	componentsSchemas := extractComponentsSchemas(doc)
+	keys := sortedWebhookKeys(rawWebhooks)
 
+	out := make([]EventSpec, 0, len(keys))
+	for _, key := range keys {
+		if spec, ok := parseWebhookEventSpec(key, rawWebhooks[key], componentsSchemas); ok {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+func extractComponentsSchemas(doc map[string]any) map[string]any {
+	comp, ok := doc["components"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	schemas, _ := comp["schemas"].(map[string]any)
+	return schemas
+}
+
+func sortedWebhookKeys(rawWebhooks map[string]any) []string {
 	keys := make([]string, 0, len(rawWebhooks))
 	for k := range rawWebhooks {
 		if strings.TrimSpace(k) != "" && !strings.Contains(k, "*") {
@@ -50,43 +67,49 @@ func ParseOpenAPIWebhooks(openapiJSON json.RawMessage) []EventSpec {
 		}
 	}
 	sort.Strings(keys)
+	return keys
+}
 
-	out := make([]EventSpec, 0, len(keys))
-	for _, key := range keys {
-		pathItem, ok := rawWebhooks[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		op := pickWebhookOperation(pathItem)
-		if op == nil {
-			continue
-		}
-		serviceName, _ := op["x-fused-service"].(string)
-		eventName, _ := op["x-fused-event"].(string)
-		if serviceName == "" || eventName == "" {
-			if idx := strings.IndexByte(key, '.'); idx > 0 {
-				if serviceName == "" {
-					serviceName = key[:idx]
-				}
-				if eventName == "" {
-					eventName = key[idx+1:]
-				}
-			}
-		}
-		summary, _ := op["summary"].(string)
-		description, _ := op["description"].(string)
-		bodySchema := extractWebhookRequestBodySchema(op)
-		out = append(out, EventSpec{
-			Key:         strings.TrimSpace(key),
-			Service:     strings.TrimSpace(serviceName),
-			Event:       strings.TrimSpace(eventName),
-			Summary:     strings.TrimSpace(summary),
-			Description: strings.TrimSpace(description),
-			Schema:      bodySchema,
-			Components:  componentsSchemas,
-		})
+func parseWebhookEventSpec(key string, raw any, componentsSchemas map[string]any) (EventSpec, bool) {
+	pathItem, ok := raw.(map[string]any)
+	if !ok {
+		return EventSpec{}, false
 	}
-	return out
+	op := pickWebhookOperation(pathItem)
+	if op == nil {
+		return EventSpec{}, false
+	}
+	serviceName, eventName := resolveWebhookServiceAndEvent(key, op)
+	summary, _ := op["summary"].(string)
+	description, _ := op["description"].(string)
+	return EventSpec{
+		Key:         strings.TrimSpace(key),
+		Service:     strings.TrimSpace(serviceName),
+		Event:       strings.TrimSpace(eventName),
+		Summary:     strings.TrimSpace(summary),
+		Description: strings.TrimSpace(description),
+		Schema:      extractWebhookRequestBodySchema(op),
+		Components:  componentsSchemas,
+	}, true
+}
+
+func resolveWebhookServiceAndEvent(key string, op map[string]any) (string, string) {
+	serviceName, _ := op["x-fused-service"].(string)
+	eventName, _ := op["x-fused-event"].(string)
+	if serviceName != "" && eventName != "" {
+		return serviceName, eventName
+	}
+	idx := strings.IndexByte(key, '.')
+	if idx <= 0 {
+		return serviceName, eventName
+	}
+	if serviceName == "" {
+		serviceName = key[:idx]
+	}
+	if eventName == "" {
+		eventName = key[idx+1:]
+	}
+	return serviceName, eventName
 }
 
 func pickWebhookOperation(pathItem map[string]any) map[string]any {
@@ -139,80 +162,148 @@ func renderJSONSchemaToTS(
 	if len(schema) == 0 || depth > maxSchemaRenderDepth {
 		return "Record<string, any>"
 	}
-	if ref, ok := schema["$ref"].(string); ok && ref != "" {
-		const prefix = "#/components/schemas/"
-		if strings.HasPrefix(ref, prefix) && len(components) > 0 {
-			name := strings.TrimPrefix(ref, prefix)
-			if visiting[name] {
-				return "Record<string, any>"
-			}
-			if target, ok := components[name].(map[string]any); ok {
-				visiting[name] = true
-				res := renderJSONSchemaToTS(target, components, visiting, depth+1, indent)
-				delete(visiting, name)
-				return res
-			}
-		}
-		return "Record<string, any>"
+	if res, ok := renderRefSchemaToTS(schema, components, visiting, depth, indent); ok {
+		return res
 	}
-	if rawEnum, ok := schema["enum"].([]any); ok && len(rawEnum) > 0 {
-		parts := make([]string, 0, len(rawEnum))
-		for _, v := range rawEnum {
-			if encoded, err := json.Marshal(v); err == nil {
-				parts = append(parts, string(encoded))
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(parts, " | ")
-		}
+	if res, ok := renderEnumSchemaToTS(schema); ok {
+		return res
 	}
-	for _, kw := range []string{"oneOf", "anyOf"} {
-		if branches, ok := schema[kw].([]any); ok && len(branches) > 0 {
-			parts := make([]string, 0, len(branches))
-			for _, br := range branches {
-				if brMap, ok := br.(map[string]any); ok {
-					parts = append(parts, renderJSONSchemaToTS(brMap, components, visiting, depth+1, indent))
-				}
-			}
-			if len(parts) > 0 {
-				return strings.Join(uniqueOrderedStrings(parts), " | ")
-			}
-		}
+	if res, ok := renderCompositeSchemaToTS(schema, components, visiting, depth, indent); ok {
+		return res
 	}
-	if branches, ok := schema["allOf"].([]any); ok && len(branches) > 0 {
-		parts := make([]string, 0, len(branches))
-		for _, br := range branches {
-			if brMap, ok := br.(map[string]any); ok {
-				parts = append(parts, renderJSONSchemaToTS(brMap, components, visiting, depth+1, indent))
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(uniqueOrderedStrings(parts), " & ")
-		}
+	if res, ok := renderTypeArraySchemaToTS(schema, components, visiting, depth, indent); ok {
+		return res
 	}
-
-	// OpenAPI 3.1 allows `type: ["string", "null"]`
-	if typeArr, ok := schema["type"].([]any); ok && len(typeArr) > 0 {
-		parts := make([]string, 0, len(typeArr))
-		for _, item := range typeArr {
-			if s, ok := item.(string); ok {
-				clone := make(map[string]any, len(schema))
-				for k, v := range schema {
-					clone[k] = v
-				}
-				clone["type"] = s
-				parts = append(parts, renderJSONSchemaToTS(clone, components, visiting, depth+1, indent))
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(uniqueOrderedStrings(parts), " | ")
-		}
-	}
-
-	typeStr, _ := schema["type"].(string)
 	if props, ok := schema["properties"].(map[string]any); ok && len(props) > 0 {
 		return renderObjectSchemaToTS(props, schema["required"], schema["additionalProperties"], components, visiting, depth, indent)
 	}
+	return renderTypedSchemaToTS(schema, components, visiting, depth, indent)
+}
+
+func renderRefSchemaToTS(
+	schema map[string]any,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) (string, bool) {
+	ref, ok := schema["$ref"].(string)
+	if !ok || ref == "" {
+		return "", false
+	}
+	const prefix = "#/components/schemas/"
+	if !strings.HasPrefix(ref, prefix) || len(components) == 0 {
+		return "Record<string, any>", true
+	}
+	name := strings.TrimPrefix(ref, prefix)
+	if visiting[name] {
+		return "Record<string, any>", true
+	}
+	target, ok := components[name].(map[string]any)
+	if !ok {
+		return "Record<string, any>", true
+	}
+	visiting[name] = true
+	res := renderJSONSchemaToTS(target, components, visiting, depth+1, indent)
+	delete(visiting, name)
+	return res, true
+}
+
+func renderEnumSchemaToTS(schema map[string]any) (string, bool) {
+	rawEnum, ok := schema["enum"].([]any)
+	if !ok || len(rawEnum) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(rawEnum))
+	for _, v := range rawEnum {
+		if encoded, err := json.Marshal(v); err == nil {
+			parts = append(parts, string(encoded))
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, " | "), true
+}
+
+func renderCompositeSchemaToTS(
+	schema map[string]any,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) (string, bool) {
+	for _, kw := range []string{"oneOf", "anyOf"} {
+		if res, ok := renderBranchListToTS(schema[kw], " | ", components, visiting, depth, indent); ok {
+			return res, true
+		}
+	}
+	return renderBranchListToTS(schema["allOf"], " & ", components, visiting, depth, indent)
+}
+
+func renderBranchListToTS(
+	raw any,
+	sep string,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) (string, bool) {
+	branches, ok := raw.([]any)
+	if !ok || len(branches) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(branches))
+	for _, br := range branches {
+		if brMap, ok := br.(map[string]any); ok {
+			parts = append(parts, renderJSONSchemaToTS(brMap, components, visiting, depth+1, indent))
+		}
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(uniqueOrderedStrings(parts), sep), true
+}
+
+// OpenAPI 3.1 allows `type: ["string", "null"]`.
+func renderTypeArraySchemaToTS(
+	schema map[string]any,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) (string, bool) {
+	typeArr, ok := schema["type"].([]any)
+	if !ok || len(typeArr) == 0 {
+		return "", false
+	}
+	parts := make([]string, 0, len(typeArr))
+	for _, item := range typeArr {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		clone := make(map[string]any, len(schema))
+		for k, v := range schema {
+			clone[k] = v
+		}
+		clone["type"] = s
+		parts = append(parts, renderJSONSchemaToTS(clone, components, visiting, depth+1, indent))
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(uniqueOrderedStrings(parts), " | "), true
+}
+
+func renderTypedSchemaToTS(
+	schema map[string]any,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) string {
+	typeStr, _ := schema["type"].(string)
 	switch typeStr {
 	case "string":
 		return "string"
@@ -223,14 +314,7 @@ func renderJSONSchemaToTS(
 	case "null":
 		return "null"
 	case "array":
-		if items, ok := schema["items"].(map[string]any); ok {
-			itemTS := renderJSONSchemaToTS(items, components, visiting, depth+1, indent)
-			if strings.Contains(itemTS, " | ") || strings.Contains(itemTS, " & ") {
-				return "(" + itemTS + ")[]"
-			}
-			return itemTS + "[]"
-		}
-		return "any[]"
+		return renderArraySchemaToTS(schema, components, visiting, depth, indent)
 	case "object":
 		if addl, ok := schema["additionalProperties"].(map[string]any); ok {
 			valTS := renderJSONSchemaToTS(addl, components, visiting, depth+1, indent)
@@ -240,6 +324,24 @@ func renderJSONSchemaToTS(
 	default:
 		return "Record<string, any>"
 	}
+}
+
+func renderArraySchemaToTS(
+	schema map[string]any,
+	components map[string]any,
+	visiting map[string]bool,
+	depth int,
+	indent string,
+) string {
+	items, ok := schema["items"].(map[string]any)
+	if !ok {
+		return "any[]"
+	}
+	itemTS := renderJSONSchemaToTS(items, components, visiting, depth+1, indent)
+	if strings.Contains(itemTS, " | ") || strings.Contains(itemTS, " & ") {
+		return "(" + itemTS + ")[]"
+	}
+	return itemTS + "[]"
 }
 
 func renderObjectSchemaToTS(
@@ -300,16 +402,22 @@ func isSimpleTSIdentifier(s string) bool {
 	}
 	for i, r := range s {
 		if i == 0 {
-			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '$') {
+			if !isTSIdentStart(r) {
 				return false
 			}
-		} else {
-			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '$') {
-				return false
-			}
+		} else if !isTSIdentPart(r) {
+			return false
 		}
 	}
 	return true
+}
+
+func isTSIdentStart(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '$'
+}
+
+func isTSIdentPart(r rune) bool {
+	return isTSIdentStart(r) || (r >= '0' && r <= '9')
 }
 
 func uniqueOrderedStrings(in []string) []string {

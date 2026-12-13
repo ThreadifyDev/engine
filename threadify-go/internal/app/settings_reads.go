@@ -114,83 +114,109 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 	if err != nil {
 		return nil, err
 	}
-	// A service account signed in to the dashboard sees its own session.
-	if sessionAuth, _ := ctx.Value(sharedauth.CtxSessionAuth).(bool); sessionAuth {
-		if claims, _ := ctx.Value(sharedauth.CtxClaims).(*sharedauth.TokenClaims); claims != nil && claims.PrincipalType == "service_account" {
-			return s.browser.SessionProfile(ctx, claims), nil
-		}
+	if profile, ok := s.serviceAccountSessionProfile(ctx); ok {
+		return profile, nil
 	}
 	// Fast single-JOIN path when backed by PostgreSQL (merges humanPrincipal + user + company + team: 4 queries -> 1).
 	if s.inf != nil && s.inf.db != nil && s.inf.db.Pool != nil {
-		if who.userID == "" || who.companyID == "" {
-			return nil, sharedauth.NewReadError(http.StatusUnauthorized, "Unauthorized")
-		}
-		callerTeamID := sharedauth.CallerTeamID(ctx)
-		var (
-			userDTO                             mgmtdto.User
-			compName                            string
-			compIndustry, compSize, compUseCase *string
-			compRetention                       int
-			tmID, tmName, tmSlug                *string
-			tmDefault                           *bool
-			lastLoginAt                         *time.Time
-		)
-		qErr := s.inf.db.Pool.QueryRow(ctx, `
-			SELECT u.id, u.email, u.full_name, u.job_role,
-			       u.email_verified, u.onboarding_completed, u.first_instrumentation_done, u.last_login_at,
-			       c.name, c.industry, c.size, c.use_case, c.thread_retention_days,
-			       tm.id, tm.name, tm.slug, tm.is_default
-			  FROM users u
-			  JOIN companies c ON c.id = $2
-			  LEFT JOIN teams tm ON tm.id = $3 AND tm.company_id = $2 AND tm.deleted_at IS NULL
-			 WHERE u.id = $1 AND u.company_id = $2`,
-			who.userID, who.companyID, callerTeamID,
-		).Scan(
-			&userDTO.ID, &userDTO.Email, &userDTO.FullName, &userDTO.JobRole,
-			&userDTO.EmailVerified, &userDTO.OnboardingCompleted, &userDTO.FirstInstrumentationDone, &lastLoginAt,
-			&compName, &compIndustry, &compSize, &compUseCase, &compRetention,
-			&tmID, &tmName, &tmSlug, &tmDefault,
-		)
-		if errors.Is(qErr, pgx.ErrNoRows) {
-			return nil, sharedauth.NewReadError(http.StatusForbidden, "human_profile_required")
-		}
-		if qErr != nil {
-			return nil, sharedauth.NewReadError(http.StatusInternalServerError, "profile_unavailable")
-		}
-		userDTO.LastLoginAt = lastLoginAt
-		if callerTeamID != "" {
-			userDTO.TeamID = callerTeamID
-			if tmID != nil && tmName != nil && tmSlug != nil && tmDefault != nil {
-				t := &teams.Team{ID: *tmID, Name: *tmName, Slug: *tmSlug, IsDefault: *tmDefault}
-				userDTO.Team = t.SummaryMap()
-			}
-		}
-		detailsCompleted := compIndustry != nil || compSize != nil || compUseCase != nil
-		if minimal {
-			return gin.H{
-				"user":    &userDTO,
-				"company": gin.H{"details_completed": detailsCompleted},
-			}, nil
-		}
-		deref := func(p *string) string {
-			if p == nil {
-				return ""
-			}
-			return *p
-		}
-		return gin.H{
-			"user": &userDTO,
-			"company": gin.H{
-				"details_completed":     detailsCompleted,
-				"name":                  compName,
-				"industry":              deref(compIndustry),
-				"company_size":          deref(compSize),
-				"use_case":              deref(compUseCase),
-				"thread_retention_days": compRetention,
-			},
-		}, nil
+		return s.userProfileFromPostgres(ctx, who, minimal)
 	}
+	return s.userProfileFromMgmt(ctx, who, minimal)
+}
 
+func (s *settingsReads) serviceAccountSessionProfile(ctx context.Context) (any, bool) {
+	sessionAuth, _ := ctx.Value(sharedauth.CtxSessionAuth).(bool)
+	if !sessionAuth {
+		return nil, false
+	}
+	claims, _ := ctx.Value(sharedauth.CtxClaims).(*sharedauth.TokenClaims)
+	if claims == nil || claims.PrincipalType != "service_account" {
+		return nil, false
+	}
+	return s.browser.SessionProfile(ctx, claims), true
+}
+
+func (s *settingsReads) userProfileFromPostgres(ctx context.Context, who caller, minimal bool) (any, error) {
+	if who.userID == "" || who.companyID == "" {
+		return nil, sharedauth.NewReadError(http.StatusUnauthorized, "Unauthorized")
+	}
+	callerTeamID := sharedauth.CallerTeamID(ctx)
+	var (
+		userDTO                             mgmtdto.User
+		compName                            string
+		compIndustry, compSize, compUseCase *string
+		compRetention                       int
+		tmID, tmName, tmSlug                *string
+		tmDefault                           *bool
+		lastLoginAt                         *time.Time
+	)
+	qErr := s.inf.db.Pool.QueryRow(ctx, `
+		SELECT u.id, u.email, u.full_name, u.job_role,
+		       u.email_verified, u.onboarding_completed, u.first_instrumentation_done, u.last_login_at,
+		       c.name, c.industry, c.size, c.use_case, c.thread_retention_days,
+		       tm.id, tm.name, tm.slug, tm.is_default
+		  FROM users u
+		  JOIN companies c ON c.id = $2
+		  LEFT JOIN teams tm ON tm.id = $3 AND tm.company_id = $2 AND tm.deleted_at IS NULL
+		 WHERE u.id = $1 AND u.company_id = $2`,
+		who.userID, who.companyID, callerTeamID,
+	).Scan(
+		&userDTO.ID, &userDTO.Email, &userDTO.FullName, &userDTO.JobRole,
+		&userDTO.EmailVerified, &userDTO.OnboardingCompleted, &userDTO.FirstInstrumentationDone, &lastLoginAt,
+		&compName, &compIndustry, &compSize, &compUseCase, &compRetention,
+		&tmID, &tmName, &tmSlug, &tmDefault,
+	)
+	if errors.Is(qErr, pgx.ErrNoRows) {
+		return nil, sharedauth.NewReadError(http.StatusForbidden, "human_profile_required")
+	}
+	if qErr != nil {
+		return nil, sharedauth.NewReadError(http.StatusInternalServerError, "profile_unavailable")
+	}
+	userDTO.LastLoginAt = lastLoginAt
+	attachTeamSummary(&userDTO, callerTeamID, tmID, tmName, tmSlug, tmDefault)
+	return buildUserProfilePayload(&userDTO, compName, compIndustry, compSize, compUseCase, compRetention, minimal), nil
+}
+
+func attachTeamSummary(userDTO *mgmtdto.User, callerTeamID string, tmID, tmName, tmSlug *string, tmDefault *bool) {
+	if callerTeamID == "" {
+		return
+	}
+	userDTO.TeamID = callerTeamID
+	if tmID != nil && tmName != nil && tmSlug != nil && tmDefault != nil {
+		t := &teams.Team{ID: *tmID, Name: *tmName, Slug: *tmSlug, IsDefault: *tmDefault}
+		userDTO.Team = t.SummaryMap()
+	}
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func buildUserProfilePayload(userDTO *mgmtdto.User, compName string, compIndustry, compSize, compUseCase *string, compRetention int, minimal bool) gin.H {
+	detailsCompleted := compIndustry != nil || compSize != nil || compUseCase != nil
+	if minimal {
+		return gin.H{
+			"user":    userDTO,
+			"company": gin.H{"details_completed": detailsCompleted},
+		}
+	}
+	return gin.H{
+		"user": userDTO,
+		"company": gin.H{
+			"details_completed":     detailsCompleted,
+			"name":                  compName,
+			"industry":              derefString(compIndustry),
+			"company_size":          derefString(compSize),
+			"use_case":              derefString(compUseCase),
+			"thread_retention_days": compRetention,
+		},
+	}
+}
+
+func (s *settingsReads) userProfileFromMgmt(ctx context.Context, who caller, minimal bool) (any, error) {
 	if refused := humanPrincipal(ctx, s.inf, who.userID, who.companyID); refused != nil {
 		return nil, refused
 	}
@@ -198,22 +224,32 @@ func (s *settingsReads) UserProfile(ctx context.Context, minimal bool) (any, err
 	if err != nil {
 		return nil, err
 	}
-	if m, ok := profile.(map[string]any); ok {
-		if teamID, _ := ctx.Value(sharedauth.CtxTeamID).(string); teamID != "" {
-			if userMap, ok := m["user"].(map[string]any); ok {
-				userMap["team_id"] = teamID
-				if t, terr := teams.Get(ctx, s.inf.db.Pool, who.companyID, teamID, true); terr == nil {
-					userMap["team"] = map[string]any{
-						"id":         t.ID,
-						"name":       t.Name,
-						"slug":       t.Slug,
-						"is_default": t.IsDefault,
-					}
-				}
-			}
+	s.enrichProfileMapTeam(ctx, profile, who.companyID)
+	return profile, nil
+}
+
+func (s *settingsReads) enrichProfileMapTeam(ctx context.Context, profile any, companyID string) {
+	m, ok := profile.(map[string]any)
+	if !ok {
+		return
+	}
+	teamID, _ := ctx.Value(sharedauth.CtxTeamID).(string)
+	if teamID == "" {
+		return
+	}
+	userMap, ok := m["user"].(map[string]any)
+	if !ok {
+		return
+	}
+	userMap["team_id"] = teamID
+	if t, terr := teams.Get(ctx, s.inf.db.Pool, companyID, teamID, true); terr == nil {
+		userMap["team"] = map[string]any{
+			"id":         t.ID,
+			"name":       t.Name,
+			"slug":       t.Slug,
+			"is_default": t.IsDefault,
 		}
 	}
-	return profile, nil
 }
 
 func (s *settingsReads) ServiceAccounts(ctx context.Context) (any, error) {
@@ -257,6 +293,15 @@ func (s *settingsReads) CodeSamples(ctx context.Context, codeType string) (any, 
 	return gin.H{"code_type": codeType, "samples": value}, nil
 }
 
+func isReservedBillingField(key string) bool {
+	switch key {
+	case "billing_source", "account_id", "entitlements", "credit_account":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *settingsReads) BillingPlan(ctx context.Context) (any, error) {
 	if _, err := callerFrom(ctx); err != nil {
 		return nil, err
@@ -271,10 +316,9 @@ func (s *settingsReads) BillingPlan(ctx context.Context) (any, error) {
 	// current allowances available while an older Registry is being upgraded.
 	if billing, billingErr := rt.ThreadifyBilling(ctx); billingErr == nil {
 		for key, value := range billing {
-			if key == "billing_source" || key == "account_id" || key == "entitlements" || key == "credit_account" {
-				continue
+			if !isReservedBillingField(key) {
+				out[key] = value
 			}
-			out[key] = value
 		}
 	}
 	// Enrich the plan readout with the account's live prepaid AI credit wallet when Registry exposes it.

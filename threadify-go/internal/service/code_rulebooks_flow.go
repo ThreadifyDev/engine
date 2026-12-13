@@ -32,6 +32,136 @@ type codeRulebookStepCommitter interface {
 	) (*domain.StepStateResult, error)
 }
 
+func (s *NotificationService) evaluateCodeRulebookStep(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	stepName, ownerID string,
+	req *domain.RecordEventCmd,
+	canMergeCommit bool,
+) (rulebook.Step, *rulebook.Result, error) {
+	if canMergeCommit {
+		return s.codeRulebooks.EvaluateStepOnly(ctx, rb, thread, req, ownerID)
+	}
+	result, err := s.codeRulebooks.EvaluateStep(ctx, rb, thread, req, ownerID)
+	return rulebook.Step{Name: stepName, Status: req.Status}, result, err
+}
+
+func buildCodeRulebookStepNotifications(
+	rbName, threadID, stepID, stepName, ownerID string,
+	thread *domain.Thread,
+	req *domain.RecordEventCmd,
+	verdicts []rulebook.Verdict,
+	at time.Time,
+) []domain.ValidationNotification {
+	notifications := ruleViolations(rbName, verdicts)
+	for i := range notifications {
+		n := &notifications[i]
+		n.NotificationID = uuid.New().String()
+		n.ThreadID, n.StepID, n.StepName, n.OwnerID = threadID, stepID, stepName, ownerID
+		n.RulebookName = thread.RulebookName
+		n.StepStatus = req.Status
+		n.Status = ValidationStatusViolated
+		n.Timestamp = at
+	}
+	return notifications
+}
+
+func (s *NotificationService) applyPostStepCodeRuleActions(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	threadID, stepID string,
+	ruleStep rulebook.Step,
+	result *rulebook.Result,
+	at time.Time,
+) {
+	if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
+		s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
+	}
+	if result.CloseThread != nil {
+		s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
+		return
+	}
+	s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
+}
+
+func (s *NotificationService) commitAndFinalizeCodeRulebookStep(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	threadID, stepID, stepName, ownerID, idempKey, evalKey string,
+	depth int,
+	ruleStep rulebook.Step,
+	result *rulebook.Result,
+	notifications []domain.ValidationNotification,
+	req *domain.RecordEventCmd,
+	at time.Time,
+	committer codeRulebookStepCommitter,
+	canMergeCommit bool,
+) {
+	if canMergeCommit && s.jobDispatcher != nil {
+		// Outbox: triggered job runs commit with the ruling, then start.
+		runs := s.prepareStepJobRuns(ctx, thread, evalKey, stepID, stepName, depth, result.Triggers, result.CloseThread != nil, at)
+		if s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, runs) {
+			s.jobDispatcher.KickRuns(runs)
+		}
+		s.applyPostStepCodeRuleActions(ctx, rb, thread, threadID, stepID, ruleStep, result, at)
+		return
+	}
+	if canMergeCommit {
+		s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil)
+	} else {
+		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openRulebookGraph(), thread, req.Status, req)
+	}
+	s.applyPostStepCodeRuleActions(ctx, rb, thread, threadID, stepID, ruleStep, result, at)
+	s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
+}
+
+func (s *NotificationService) runCodeRulebookValidation(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID string,
+	req *domain.RecordEventCmd,
+	thread *domain.Thread,
+) {
+	if thread == nil || thread.RulebookName == "" || s.codeRulebooks == nil {
+		s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
+		return
+	}
+	rb, err := s.codeRulebooks.ForThread(ctx, thread)
+	if err != nil {
+		s.logger.Error("rulebook unavailable", zap.String("thread_id", threadID), zap.Error(err))
+		s.finishWait(ctx, req, stepID, "unavailable", "Rulebook unavailable", nil, false)
+		return
+	}
+	committer, canMergeCommit := s.stepStateRepo.(codeRulebookStepCommitter)
+	ruleStep, result, err := s.evaluateCodeRulebookStep(ctx, rb, thread, stepName, ownerID, req, canMergeCommit)
+	if err != nil {
+		s.logger.Error("rulebook evaluation failed", zap.String("thread_id", threadID), zap.Error(err))
+		s.finishWait(ctx, req, stepID, "unavailable", "Rules couldn't be checked", nil, false)
+		return
+	}
+
+	idempKey := req.IdempotencyKey
+	if idempKey == "" {
+		idempKey = stepID
+	}
+	at := recordEventTimestamp(req)
+	notifications := buildCodeRulebookStepNotifications(rb.Name(), threadID, stepID, stepName, ownerID, thread, req, result.Verdicts, at)
+	s.logger.Debug("rulebook checked step",
+		zap.String("thread_id", threadID),
+		zap.String("step", stepName),
+		zap.Int("rules", len(result.Verdicts)),
+		zap.Int("violations", len(notifications)),
+	)
+	depth := s.causationDepthForStep(stepID, req)
+	evalKey := stepID
+	if evalKey == "" {
+		evalKey = stepName + ":" + at.UTC().Format(time.RFC3339Nano)
+	}
+	s.commitAndFinalizeCodeRulebookStep(ctx, rb, thread, threadID, stepID, stepName, ownerID, idempKey, evalKey, depth, ruleStep, result, notifications, req, at, committer, canMergeCommit)
+}
+
 // PerformCodeRulebookValidation checks a recorded step with the thread's code
 // rulebook. When the step-state store supports single-CTE commits (PostgreSQL
 // LiveStepStateRepository), step log append + state update + waitFor completion
@@ -39,100 +169,173 @@ type codeRulebookStepCommitter interface {
 // CommitCodeRulebookStep fall back to the multi-call path.
 func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, stepName, ownerID string, req *domain.RecordEventCmd, thread *domain.Thread) {
 	submitted := s.submitThreadValidation(threadID, func(ctx context.Context) {
-		if thread == nil || thread.RulebookName == "" || s.codeRulebooks == nil {
-			s.handleNoRulebookStep(ctx, threadID, stepID, stepName, ownerID, req, thread)
-			return
-		}
-		rb, err := s.codeRulebooks.ForThread(ctx, thread)
-		if err != nil {
-			s.logger.Error("rulebook unavailable", zap.String("thread_id", threadID), zap.Error(err))
-			s.finishWait(ctx, req, stepID, "unavailable", "Rulebook unavailable", nil, false)
-			return
-		}
-		committer, canMergeCommit := s.stepStateRepo.(codeRulebookStepCommitter)
-		var ruleStep rulebook.Step
-		var result *rulebook.Result
-		if canMergeCommit {
-			ruleStep, result, err = s.codeRulebooks.EvaluateStepOnly(ctx, rb, thread, req, ownerID)
-		} else {
-			result, err = s.codeRulebooks.EvaluateStep(ctx, rb, thread, req, ownerID)
-			ruleStep = rulebook.Step{Name: stepName, Status: req.Status}
-		}
-		if err != nil {
-			s.logger.Error("rulebook evaluation failed", zap.String("thread_id", threadID), zap.Error(err))
-			s.finishWait(ctx, req, stepID, "unavailable", "Rules couldn't be checked", nil, false)
-			return
-		}
-
-		idempKey := req.IdempotencyKey
-		if idempKey == "" {
-			idempKey = stepID
-		}
-		at := recordEventTimestamp(req)
-		notifications := ruleViolations(rb.Name(), result.Verdicts)
-		for i := range notifications {
-			n := &notifications[i]
-			n.NotificationID = uuid.New().String()
-			n.ThreadID, n.StepID, n.StepName, n.OwnerID = threadID, stepID, stepName, ownerID
-			n.RulebookName = thread.RulebookName
-			n.StepStatus = req.Status
-			n.Status = ValidationStatusViolated
-			n.Timestamp = at
-		}
-		s.logger.Debug("rulebook checked step",
-			zap.String("thread_id", threadID),
-			zap.String("step", stepName),
-			zap.Int("rules", len(result.Verdicts)),
-			zap.Int("violations", len(notifications)),
-		)
-		depth := s.causationDepthForStep(stepID, req)
-		evalKey := stepID
-		if evalKey == "" {
-			evalKey = stepName + ":" + at.UTC().Format(time.RFC3339Nano)
-		}
-		if canMergeCommit && s.jobDispatcher != nil {
-			// Outbox: triggered job runs commit with the ruling, then start.
-			runs := s.prepareStepJobRuns(ctx, thread, evalKey, stepID, stepName, depth, result.Triggers, result.CloseThread != nil, at)
-			if s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, runs) {
-				s.jobDispatcher.KickRuns(runs)
-			}
-			if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
-				s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
-			}
-			if result.CloseThread != nil {
-				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
-			} else {
-				s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
-			}
-			return
-		}
-		if canMergeCommit {
-			s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil)
-			if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
-				s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
-			}
-			if result.CloseThread != nil {
-				s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
-			} else {
-				s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
-			}
-			s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
-			return
-		}
-		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openRulebookGraph(), thread, req.Status, req)
-		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, &ruleStep, result.NextSteps, at); nextErr != nil {
-			s.logger.Warn("failed to update thread next steps", zap.String("thread_id", threadID), zap.Error(nextErr))
-		}
-		if result.CloseThread != nil {
-			s.applyRuleCloseThread(ctx, threadID, result.CloseThread, at)
-		} else {
-			s.scheduleStepAfterRules(ctx, rb, thread, stepID, ruleStep, at)
-		}
-		s.dispatchRuleTriggers(ctx, thread, evalKey, string(rulebook.TriggerStep), stepID, stepName, depth, result.Triggers, at)
+		s.runCodeRulebookValidation(ctx, threadID, stepID, stepName, ownerID, req, thread)
 	})
 	if !submitted {
 		s.finishWait(context.Background(), req, stepID, "unavailable", "Validation queue is full; event has not been validated", nil, false)
 		s.logger.Warn("job dropped due to backpressure", zap.String("thread_id", threadID), zap.String("step", stepName))
+	}
+}
+
+type codeRulebookViolationSummary struct {
+	hasCritical        bool
+	existingViolations []domain.Violation
+	finalStatus        string
+	finalMessage       string
+	violationType      string
+	severity           string
+	finalDetails       map[string]interface{}
+}
+
+func summarizeCodeRulebookViolations(stepName string, notifications []domain.ValidationNotification) codeRulebookViolationSummary {
+	summary := codeRulebookViolationSummary{
+		finalDetails: make(map[string]interface{}),
+	}
+	allViolations := make([]map[string]interface{}, 0, len(notifications))
+	for _, notif := range notifications {
+		allViolations = append(allViolations, map[string]interface{}{
+			"type": notif.ViolationType, "severity": notif.Severity,
+			"message": notif.Message, "details": notif.Details,
+		})
+		if notif.Severity == string(domain.SeverityCritical) {
+			summary.hasCritical = true
+			summary.existingViolations = append(summary.existingViolations, domain.Violation{
+				Type:     notif.ViolationType,
+				Severity: notif.Severity,
+				Message:  notif.Message,
+				Details:  notif.Details,
+			})
+		}
+	}
+	if len(allViolations) == 0 {
+		summary.finalStatus = ValidationStatusPassed
+		summary.finalMessage = fmt.Sprintf("Step %q completed successfully", stepName)
+		return summary
+	}
+	summary.finalStatus = ValidationStatusViolated
+	summary.severity = highestViolationSeverity(allViolations)
+	if len(allViolations) == 1 {
+		v := allViolations[0]
+		summary.violationType = v["type"].(string)
+		summary.severity = v["severity"].(string)
+		summary.finalMessage = v["message"].(string)
+		if details, ok := v["details"].(map[string]interface{}); ok {
+			for k, val := range details {
+				summary.finalDetails[k] = val
+			}
+		}
+		return summary
+	}
+	summary.finalMessage = fmt.Sprintf("Step %q completed with %d violations", stepName, len(allViolations))
+	summary.finalDetails["violations"] = allViolations
+	return summary
+}
+
+func buildCodeRulebookCommitNotifications(
+	threadID, stepID, stepName, ownerID, rulebookName, originalStatus, idempotencyKey string,
+	reqContext map[string]string,
+	summary codeRulebookViolationSummary,
+	eventTimestamp time.Time,
+) (domain.ValidationNotification, domain.ValidationNotification) {
+	summary.finalDetails["idempotencyKey"] = idempotencyKey
+	executionNotif := domain.ValidationNotification{
+		NotificationID: uuid.New().String(),
+		ThreadID:       threadID,
+		StepID:         stepID,
+		StepName:       stepName,
+		OwnerID:        ownerID,
+		RulebookName:   rulebookName,
+		StepStatus:     originalStatus,
+		Status:         ValidationStatusNone,
+		Severity:       string(domain.SeverityInfo),
+		Message:        fmt.Sprintf("Step %q execution %s", stepName, originalStatus),
+		Details: map[string]interface{}{
+			"context":        reqContext,
+			"idempotencyKey": idempotencyKey,
+		},
+		Timestamp: eventTimestamp,
+	}
+	validationNotif := domain.ValidationNotification{
+		NotificationID:   uuid.New().String(),
+		ThreadID:         threadID,
+		StepID:           stepID,
+		StepName:         stepName,
+		OwnerID:          ownerID,
+		RulebookName:     rulebookName,
+		Source:           domain.NotificationSourceRule,
+		StepStatus:       originalStatus,
+		Status:           summary.finalStatus,
+		ViolationType:    summary.violationType,
+		Severity:         summary.severity,
+		Message:          summary.finalMessage,
+		Details:          summary.finalDetails,
+		Timestamp:        eventTimestamp,
+		NotificationType: domain.NotificationTypeRulePassed,
+	}
+	if summary.finalStatus == ValidationStatusViolated {
+		validationNotif.NotificationType = domain.NotificationTypeRuleViolated
+	}
+	return executionNotif, validationNotif
+}
+
+func hasTerminalThreadViolation(violations []domain.Violation) (domain.Violation, bool) {
+	for _, violation := range violations {
+		if violation.Type == "thread_already_terminal" {
+			return violation, true
+		}
+	}
+	return domain.Violation{}, false
+}
+
+func (s *NotificationService) archiveCodeRulebookCommit(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID, idempotencyKey string,
+	req *domain.RecordEventCmd,
+	eventTimestamp time.Time,
+	notifications []domain.ValidationNotification,
+	result *domain.StepStateResult,
+	hasCriticalViolation bool,
+	executionNotif, validationNotif domain.ValidationNotification,
+) {
+	if validationNotif.Status == ValidationStatusViolated || validationNotif.Severity == string(domain.SeverityWarning) {
+		if err := s.archiveNotification(ctx, validationNotif); err != nil {
+			s.logger.Error("failed to archive hashed validation result", zap.String("thread_id", threadID), zap.Error(err))
+		}
+	}
+	if s.natsPublisher != nil {
+		go s.publishDualNotifications(context.Background(), executionNotif, validationNotif)
+	}
+	status := result.Status
+	if status == "" {
+		status = ValidationStatusPassed
+	}
+	if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, stepID, stepName, idempotencyKey, notifications, status, hasCriticalViolation || result.HasCriticalViolation); err != nil {
+		s.logger.Error("failed to archive validation results", zap.Error(err))
+	}
+	s.archiveCodeRulebookStepSnapshot(ctx, threadID, stepID, stepName, ownerID, idempotencyKey, req, eventTimestamp, result)
+	s.cacheManager.ClearThreadCache(threadID)
+}
+
+func (s *NotificationService) archiveCodeRulebookStepSnapshot(
+	ctx context.Context,
+	threadID, stepID, stepName, ownerID, idempotencyKey string,
+	req *domain.RecordEventCmd,
+	eventTimestamp time.Time,
+	result *domain.StepStateResult,
+) {
+	firstSeenAt := result.FirstSeenAt
+	if firstSeenAt == "" {
+		firstSeenAt = eventTimestamp.Format(time.RFC3339Nano)
+	}
+	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, extractStepName(result.PreviousStep))
+	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
+		snapshot.SuccessOrder = result.SuccessOrder
+		if rawCtx, marshalErr := json.Marshal(req.Context); marshalErr == nil {
+			snapshot.SuccessContext = string(rawCtx)
+		}
+	}
+	if err := s.activityRepo.ArchiveStepState(ctx, snapshot); err != nil {
+		s.logger.Error("failed to archive step state", zap.Error(err))
 	}
 }
 
@@ -149,51 +352,9 @@ func (s *NotificationService) processCodeRulebookCommit(
 	req *domain.RecordEventCmd,
 	jobRuns []domain.JobRun,
 ) (committed bool) {
-	hasCriticalViolation := false
-	var existingViolations []domain.Violation
-	allViolations := make([]map[string]interface{}, 0, len(notifications))
-	for _, notif := range notifications {
-		allViolations = append(allViolations, map[string]interface{}{
-			"type": notif.ViolationType, "severity": notif.Severity,
-			"message": notif.Message, "details": notif.Details,
-		})
-		if notif.Severity == string(domain.SeverityCritical) {
-			hasCriticalViolation = true
-			existingViolations = append(existingViolations, domain.Violation{
-				Type:     notif.ViolationType,
-				Severity: notif.Severity,
-				Message:  notif.Message,
-				Details:  notif.Details,
-			})
-		}
-	}
-
-	finalDetails := make(map[string]interface{})
-	var finalStatus, finalMessage, violationType, severity string
-	if len(allViolations) > 0 {
-		finalStatus = ValidationStatusViolated
-		severity = highestViolationSeverity(allViolations)
-		if len(allViolations) == 1 {
-			v := allViolations[0]
-			violationType = v["type"].(string)
-			severity = v["severity"].(string)
-			finalMessage = v["message"].(string)
-			if details, ok := v["details"].(map[string]interface{}); ok {
-				for k, val := range details {
-					finalDetails[k] = val
-				}
-			}
-		} else {
-			finalMessage = fmt.Sprintf("Step %q completed with %d violations", stepName, len(allViolations))
-			finalDetails["violations"] = allViolations
-		}
-	} else {
-		finalStatus = ValidationStatusPassed
-		finalMessage = fmt.Sprintf("Step %q completed successfully", stepName)
-	}
-
+	summary := summarizeCodeRulebookViolations(stepName, notifications)
 	eventTimestamp := recordEventTimestamp(req)
-	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, existingViolations, openRulebookGraph(), eventTimestamp)
+	params := buildValidateStepParams(threadID, stepID, stepName, idempotencyKey, originalStatus, ownerID, false, summary.existingViolations, openRulebookGraph(), eventTimestamp)
 	params.InvocationID = req.InvocationID
 	if len(jobRuns) > 0 {
 		raw, err := postgres.JobRunInsertRows(jobRuns)
@@ -209,9 +370,9 @@ func (s *NotificationService) processCodeRulebookCommit(
 		StepName:     stepName,
 		InvocationID: req.InvocationID,
 		StepStatus:   originalStatus,
-		Decision:     finalStatus,
-		Message:      fmt.Sprintf("Rulebook validation %s (reported execution: %s)", finalStatus, originalStatus),
-		Violations:   existingViolations,
+		Decision:     summary.finalStatus,
+		Message:      fmt.Sprintf("Rulebook validation %s (reported execution: %s)", summary.finalStatus, originalStatus),
+		Violations:   summary.existingViolations,
 	}
 
 	result, err := committer.CommitCodeRulebookStep(ctx, params, ruleStep, waitResult, true)
@@ -220,158 +381,169 @@ func (s *NotificationService) processCodeRulebookCommit(
 		s.logger.Error("error committing code rulebook step", zap.Error(err))
 		return false
 	}
-	for _, violation := range result.Violations {
-		if violation.Type == "thread_already_terminal" {
-			s.finishWait(ctx, req, stepID, "violated", violation.Message, result.Violations, true)
-			return false
+	if terminalViolation, ok := hasTerminalThreadViolation(result.Violations); ok {
+		s.finishWait(ctx, req, stepID, "violated", terminalViolation.Message, result.Violations, true)
+		return false
+	}
+
+	executionNotif, validationNotif := buildCodeRulebookCommitNotifications(
+		threadID, stepID, stepName, ownerID, thread.RulebookName, originalStatus, idempotencyKey, req.Context, summary, eventTimestamp,
+	)
+	s.archiveCodeRulebookCommit(ctx, threadID, stepID, stepName, ownerID, idempotencyKey, req, eventTimestamp, notifications, result, summary.hasCritical, executionNotif, validationNotif)
+	return true
+}
+
+func (s *ThreadService) applyCodeCanDeniedVerdicts(
+	ctx context.Context,
+	rbName string,
+	req domain.WaitRequest,
+	owner string,
+	thread *domain.Thread,
+	verdicts []rulebook.Verdict,
+	reply *domain.WaitResult,
+) *domain.WaitResult {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, v := range verdicts {
+		if v.Outcome != rulebook.OutcomeDenied {
+			continue
+		}
+		details := map[string]interface{}{"rule": v.Rule, "rulebook": rbName}
+		if v.SourceRulebook != "" && v.SourceRulebook != rbName {
+			details["sourceRulebook"] = v.SourceRulebook
+			if v.SourceVersion > 0 {
+				details["sourceVersion"] = v.SourceVersion
+			}
+		}
+		reply.Violations = append(reply.Violations, domain.Violation{
+			Type: "rule_denied", Severity: v.Severity, Message: v.Message,
+			Details: details,
+		})
+		s.recordAndSealDenial(ctx, thread.ID, rulebook.StepDenial{
+			Step:    req.StepName,
+			Rule:    v.Rule,
+			Message: v.Message,
+			Actor:   owner,
+			Count:   1,
+			FirstAt: now,
+			LastAt:  now,
+		}, "rule_denied")
+	}
+	reply.Message = reply.Violations[0].Message
+	return reply
+}
+
+func codeCanErrorMessage(verdicts []rulebook.Verdict) string {
+	for _, v := range verdicts {
+		if v.Outcome == rulebook.OutcomeError {
+			return fmt.Sprintf("Rule %q couldn't run: %s", v.Rule, v.Message)
 		}
 	}
-	committed = true
+	return "Rules couldn't be checked"
+}
 
-	finalDetails["idempotencyKey"] = idempotencyKey
-	executionNotif := domain.ValidationNotification{
-		NotificationID: uuid.New().String(),
-		ThreadID:       threadID,
-		StepID:         stepID,
-		StepName:       stepName,
-		OwnerID:        ownerID,
-		RulebookName:   thread.RulebookName,
-		StepStatus:     originalStatus,
-		Status:         ValidationStatusNone,
-		Severity:       string(domain.SeverityInfo),
-		Message:        fmt.Sprintf("Step %q execution %s", stepName, originalStatus),
-		Details: map[string]interface{}{
-			"context":        req.Context,
-			"idempotencyKey": idempotencyKey,
-		},
-		Timestamp: eventTimestamp,
+func (s *ThreadService) evaluateCodeCanBefore(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	req domain.WaitRequest,
+	owner string,
+	thread *domain.Thread,
+	reply *domain.WaitResult,
+) (*domain.WaitResult, bool) {
+	if !thread.AcceptsSteps() {
+		reply.Message = "Thread is not active"
+		return reply, true
 	}
-	validationNotif := domain.ValidationNotification{
-		NotificationID: uuid.New().String(),
-		ThreadID:       threadID,
-		StepID:         stepID,
-		StepName:       stepName,
-		OwnerID:        ownerID,
-		RulebookName:   thread.RulebookName,
-		Source:         domain.NotificationSourceRule,
-		StepStatus:     originalStatus,
-		Status:         finalStatus,
-		ViolationType:  violationType,
-		Severity:       severity,
-		Message:        finalMessage,
-		Details:        finalDetails,
-		Timestamp:      eventTimestamp,
+	result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner, req.Context)
+	if err != nil {
+		reply.Decision = "unavailable"
+		reply.Message = "Rules couldn't be checked"
+		return reply, true
 	}
-	if finalStatus == ValidationStatusViolated {
-		validationNotif.NotificationType = domain.NotificationTypeRuleViolated
-	} else {
-		validationNotif.NotificationType = domain.NotificationTypeRulePassed
+	if len(result.NextSteps) > 0 {
+		reply.NextSteps = result.NextSteps
 	}
-
-	if finalStatus == ValidationStatusViolated || severity == string(domain.SeverityWarning) {
-		if err := s.archiveNotification(ctx, validationNotif); err != nil {
-			s.logger.Error("failed to archive hashed validation result", zap.String("thread_id", threadID), zap.Error(err))
-		}
+	switch result.Decision {
+	case rulebook.DecisionDeny:
+		return s.applyCodeCanDeniedVerdicts(ctx, rb.Name(), req, owner, thread, result.Verdicts, reply), true
+	case rulebook.DecisionError:
+		reply.Decision = "unavailable"
+		reply.Message = codeCanErrorMessage(result.Verdicts)
+		return reply, true
 	}
-
-	if s.natsPublisher != nil {
-		go s.publishDualNotifications(context.Background(), executionNotif, validationNotif)
-	}
-
-	status := result.Status
-	if status == "" {
-		status = ValidationStatusPassed
-	}
-	if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, stepID, stepName, idempotencyKey, notifications, status, hasCriticalViolation || result.HasCriticalViolation); err != nil {
-		s.logger.Error("failed to archive validation results", zap.Error(err))
-	}
-
-	firstSeenAt := result.FirstSeenAt
-	if firstSeenAt == "" {
-		firstSeenAt = eventTimestamp.Format(time.RFC3339Nano)
-	}
-	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, extractStepName(result.PreviousStep))
-	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
-		snapshot.SuccessOrder = result.SuccessOrder
-		if rawCtx, marshalErr := json.Marshal(req.Context); marshalErr == nil {
-			snapshot.SuccessContext = string(rawCtx)
-		}
-	}
-	if err := s.activityRepo.ArchiveStepState(ctx, snapshot); err != nil {
-		s.logger.Error("failed to archive step state", zap.Error(err))
-	}
-	s.cacheManager.ClearThreadCache(threadID)
-	return committed
+	return nil, false
 }
 
 // handleCodeCan answers a `can` request with the thread's `before` rules (judging
 // the step data in req.Context), then reserves the step for the invocation.
 func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) *domain.WaitResult {
-	deny := func(message string) *domain.WaitResult { reply.Message = message; return reply }
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
 	if err != nil {
 		reply.Decision = "unavailable"
-		return deny("Rulebook unavailable")
+		reply.Message = "Rulebook unavailable"
+		return reply
 	}
 	if !req.Cancel {
-		if !thread.AcceptsSteps() {
-			return deny("Thread is not active")
-		}
-		result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner, req.Context)
-		if err != nil {
-			reply.Decision = "unavailable"
-			return deny("Rules couldn't be checked")
-		}
-		if len(result.NextSteps) > 0 {
-			reply.NextSteps = result.NextSteps
-		}
-		switch result.Decision {
-		case rulebook.DecisionDeny:
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			for _, v := range result.Verdicts {
-				if v.Outcome == rulebook.OutcomeDenied {
-					details := map[string]interface{}{"rule": v.Rule, "rulebook": rb.Name()}
-					if v.SourceRulebook != "" && v.SourceRulebook != rb.Name() {
-						details["sourceRulebook"] = v.SourceRulebook
-						if v.SourceVersion > 0 {
-							details["sourceVersion"] = v.SourceVersion
-						}
-					}
-					reply.Violations = append(reply.Violations, domain.Violation{
-						Type: "rule_denied", Severity: v.Severity, Message: v.Message,
-						Details: details,
-					})
-					s.recordAndSealDenial(ctx, thread.ID, rulebook.StepDenial{
-						Step:    req.StepName,
-						Rule:    v.Rule,
-						Message: v.Message,
-						Actor:   owner,
-						Count:   1,
-						FirstAt: now,
-						LastAt:  now,
-					}, "rule_denied")
-				}
-			}
-			return deny(reply.Violations[0].Message)
-		case rulebook.DecisionError:
-			reply.Decision = "unavailable"
-			for _, v := range result.Verdicts {
-				if v.Outcome == rulebook.OutcomeError {
-					return deny(fmt.Sprintf("Rule %q couldn't run: %s", v.Rule, v.Message))
-				}
-			}
-			return deny("Rules couldn't be checked")
+		if earlyReply, stop := s.evaluateCodeCanBefore(ctx, rb, req, owner, thread, reply); stop {
+			return earlyReply
 		}
 	}
 	claimResult, err := s.waitRepo.Claim(ctx, req, owner)
 	if err != nil {
 		reply.Decision = "unavailable"
-		return deny("Live validation state unavailable")
+		reply.Message = "Live validation state unavailable"
+		return reply
 	}
 	if len(reply.NextSteps) > 0 && len(claimResult.NextSteps) == 0 {
 		claimResult.NextSteps = reply.NextSteps
 	}
 	return claimResult
+}
+
+func mergeCodeRulebookNotificationDetails(base map[string]interface{}, extra map[string]interface{}) map[string]interface{} {
+	if extra == nil {
+		return base
+	}
+	details := make(map[string]interface{}, len(base)+len(extra))
+	for k, val := range base {
+		details[k] = val
+	}
+	for k, val := range extra {
+		details[k] = val
+	}
+	return details
+}
+
+func (s *ThreadService) archiveAndPublishGlobalViolations(
+	ctx context.Context,
+	threadID string,
+	base domain.ValidationNotification,
+	violations []domain.ValidationNotification,
+	extraDetails map[string]interface{},
+	hashErrLog, archiveErrLog string,
+) {
+	archived := make([]domain.ValidationNotification, 0, len(violations))
+	hasCritical := false
+	for _, v := range violations {
+		n := base
+		n.NotificationID = uuid.New().String()
+		n.Status = ValidationStatusViolated
+		n.NotificationType = domain.NotificationTypeRuleViolated
+		n.ViolationType, n.Severity, n.Message = v.ViolationType, v.Severity, v.Message
+		n.Details = mergeCodeRulebookNotificationDetails(v.Details, extraDetails)
+		if n.Severity == string(domain.SeverityCritical) {
+			hasCritical = true
+		}
+		archived = append(archived, n)
+		if err := s.notificationService.archiveNotification(ctx, n); err != nil {
+			s.logger.Error(hashErrLog, zap.String("thread_id", threadID), zap.Error(err))
+		}
+		s.notificationService.submitNotificationJob(n)
+	}
+	if s.notificationService.activityRepo != nil && len(archived) > 0 {
+		if err := s.notificationService.activityRepo.ArchiveValidationResults(ctx, threadID, "global", "global", "", archived, ValidationStatusViolated, hasCritical); err != nil {
+			s.logger.Error(archiveErrLog, zap.String("thread_id", threadID), zap.Error(err))
+		}
+	}
 }
 
 // publishThreadEndVerdicts runs thread-event rules (`on: "$thread.*"` etc.) and publishes a
@@ -421,47 +593,10 @@ func (s *ThreadService) publishThreadEndVerdicts(thread *domain.Thread, actorID 
 		s.notificationService.submitNotificationJob(n)
 		return
 	}
-	archived := make([]domain.ValidationNotification, 0, len(violations))
-	hasCritical := false
-	for _, v := range violations {
-		n := base
-		n.NotificationID = uuid.New().String()
-		n.Status = ValidationStatusViolated
-		n.NotificationType = domain.NotificationTypeRuleViolated
-		n.ViolationType, n.Severity, n.Message, n.Details = v.ViolationType, v.Severity, v.Message, v.Details
-		if n.Severity == string(domain.SeverityCritical) {
-			hasCritical = true
-		}
-		archived = append(archived, n)
-		if err := s.notificationService.archiveNotification(ctx, n); err != nil {
-			s.logger.Error("failed to archive hashed thread-end violation", zap.String("thread_id", thread.ID), zap.Error(err))
-		}
-		s.notificationService.submitNotificationJob(n)
-	}
-	if s.notificationService.activityRepo != nil && len(archived) > 0 {
-		if err := s.notificationService.activityRepo.ArchiveValidationResults(ctx, thread.ID, "global", "global", "", archived, ValidationStatusViolated, hasCritical); err != nil {
-			s.logger.Error("failed to archive thread-end validation results", zap.String("thread_id", thread.ID), zap.Error(err))
-		}
-	}
+	s.archiveAndPublishGlobalViolations(ctx, thread.ID, base, violations, nil, "failed to archive hashed thread-end violation", "failed to archive thread-end validation results")
 }
 
-// PublishJobOutcome runs `$job.*` rules on the thread whose rule
-// triggered run, once the run has completed or failed for good. Violations are
-// published and archived like thread-end verdicts; jobs these rules
-// trigger carry the run's causation depth + 1.
-func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun) {
-	if s == nil || s.notificationService == nil || s.codeRulebooks == nil || run.TriggerThreadID == "" {
-		return
-	}
-	thread, err := s.GetThread(run.TriggerThreadID)
-	if err != nil || thread == nil || thread.RulebookName == "" {
-		return
-	}
-	rb, err := s.codeRulebooks.ForThread(ctx, thread)
-	if err != nil {
-		s.logger.Warn("rulebook unavailable for job outcome", zap.String("thread_id", thread.ID), zap.Error(err))
-		return
-	}
+func buildJobOutcomeFromRun(run domain.JobRun) rulebook.JobOutcome {
 	var trig struct {
 		Rulebook string `json:"rulebook"`
 		Rule     string `json:"rule"`
@@ -477,7 +612,7 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 	if len(run.OutputJSON) > 0 {
 		_ = json.Unmarshal(run.OutputJSON, &output)
 	}
-	outcome := rulebook.JobOutcome{
+	return rulebook.JobOutcome{
 		Name:          run.JobName,
 		RunID:         run.ID,
 		Kind:          run.Kind,
@@ -491,7 +626,68 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 		Rulebook:      trig.Rulebook,
 		Input:         input,
 	}
-	result, err := s.codeRulebooks.EvaluateJobEvent(ctx, rb, thread, outcome)
+}
+
+func (s *ThreadService) publishJobOutcomeVerdicts(
+	ctx context.Context,
+	rbName string,
+	thread *domain.Thread,
+	run domain.JobRun,
+	eventName string,
+	verdicts []rulebook.Verdict,
+	at time.Time,
+) {
+	base := domain.ValidationNotification{
+		ThreadID:     thread.ID,
+		StepName:     "global",
+		OwnerID:      "job:" + run.JobName,
+		RulebookName: thread.RulebookName,
+		StepStatus:   string(thread.Status),
+		Timestamp:    at,
+		Source:       domain.NotificationSourceRule,
+	}
+	violations := ruleViolations(rbName, verdicts)
+	if len(violations) == 0 {
+		n := base
+		n.NotificationID = uuid.New().String()
+		n.Status = ValidationStatusPassed
+		n.NotificationType = domain.NotificationTypeRulePassed
+		n.Severity = string(domain.SeverityInfo)
+		n.Message = fmt.Sprintf("Job %s %s: all %s rules passed", run.JobName, run.Status, eventName)
+		n.Details = map[string]interface{}{"rulebook": rbName, "job": run.JobName, "runId": run.ID}
+		s.notificationService.submitNotificationJob(n)
+		return
+	}
+	jobDetails := map[string]interface{}{"job": run.JobName, "runId": run.ID, "event": eventName}
+	s.archiveAndPublishGlobalViolations(ctx, thread.ID, base, violations, jobDetails, "failed to archive hashed job-outcome violation", "failed to archive job outcome results")
+}
+
+func (s *ThreadService) loadJobOutcomeThreadAndRulebook(ctx context.Context, run domain.JobRun) (*domain.Thread, *rulebook.Bundle, bool) {
+	if s == nil || s.notificationService == nil || s.codeRulebooks == nil || run.TriggerThreadID == "" {
+		return nil, nil, false
+	}
+	thread, err := s.GetThread(run.TriggerThreadID)
+	if err != nil || thread == nil || thread.RulebookName == "" {
+		return nil, nil, false
+	}
+	rb, err := s.codeRulebooks.ForThread(ctx, thread)
+	if err != nil {
+		s.logger.Warn("rulebook unavailable for job outcome", zap.String("thread_id", thread.ID), zap.Error(err))
+		return nil, nil, false
+	}
+	return thread, rb, true
+}
+
+// PublishJobOutcome runs `$job.*` rules on the thread whose rule
+// triggered run, once the run has completed or failed for good. Violations are
+// published and archived like thread-end verdicts; jobs these rules
+// trigger carry the run's causation depth + 1.
+func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun) {
+	thread, rb, ok := s.loadJobOutcomeThreadAndRulebook(ctx, run)
+	if !ok {
+		return
+	}
+	result, err := s.codeRulebooks.EvaluateJobEvent(ctx, rb, thread, buildJobOutcomeFromRun(run))
 	if err != nil {
 		s.logger.Error("job outcome rules failed", zap.String("thread_id", thread.ID), zap.String("run_id", run.ID), zap.Error(err))
 		return
@@ -507,56 +703,73 @@ func (s *ThreadService) PublishJobOutcome(ctx context.Context, run domain.JobRun
 	if len(result.Verdicts) == 0 {
 		return
 	}
-	jobDetails := map[string]interface{}{"job": run.JobName, "runId": run.ID, "event": eventName}
-	base := domain.ValidationNotification{
-		ThreadID:     thread.ID,
-		StepName:     "global",
-		OwnerID:      "job:" + run.JobName,
-		RulebookName: thread.RulebookName,
-		StepStatus:   string(thread.Status),
-		Timestamp:    at,
-		Source:       domain.NotificationSourceRule,
-	}
-	violations := ruleViolations(rb.Name(), result.Verdicts)
-	if len(violations) == 0 {
-		n := base
-		n.NotificationID = uuid.New().String()
-		n.Status = ValidationStatusPassed
-		n.NotificationType = domain.NotificationTypeRulePassed
-		n.Severity = string(domain.SeverityInfo)
-		n.Message = fmt.Sprintf("Job %s %s: all %s rules passed", run.JobName, run.Status, eventName)
-		n.Details = map[string]interface{}{"rulebook": rb.Name(), "job": run.JobName, "runId": run.ID}
-		s.notificationService.submitNotificationJob(n)
+	s.publishJobOutcomeVerdicts(ctx, rb.Name(), thread, run, eventName, result.Verdicts, at)
+}
+
+func (s *NotificationService) scheduleRulebookMaxDuration(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, startedAt time.Time) {
+	if rb.Root.Rulebook == nil {
 		return
 	}
-	archived := make([]domain.ValidationNotification, 0, len(violations))
-	hasCritical := false
-	for _, v := range violations {
-		n := base
-		n.NotificationID = uuid.New().String()
-		n.Status = ValidationStatusViolated
-		n.NotificationType = domain.NotificationTypeRuleViolated
-		n.ViolationType, n.Severity, n.Message = v.ViolationType, v.Severity, v.Message
-		details := map[string]interface{}{}
-		for k, val := range v.Details {
-			details[k] = val
-		}
-		for k, val := range jobDetails {
-			details[k] = val
-		}
-		n.Details = details
-		if n.Severity == string(domain.SeverityCritical) {
-			hasCritical = true
-		}
-		archived = append(archived, n)
-		if err := s.notificationService.archiveNotification(ctx, n); err != nil {
-			s.logger.Error("failed to archive hashed job-outcome violation", zap.String("thread_id", thread.ID), zap.Error(err))
-		}
-		s.notificationService.submitNotificationJob(n)
+	maxDur := rb.Root.Rulebook.MaxDurationValue()
+	if maxDur <= 0 {
+		return
 	}
-	if s.notificationService.activityRepo != nil && len(archived) > 0 {
-		if err := s.notificationService.activityRepo.ArchiveValidationResults(ctx, thread.ID, "global", "global", "", archived, ValidationStatusViolated, hasCritical); err != nil {
-			s.logger.Error("failed to archive job outcome results", zap.String("thread_id", thread.ID), zap.Error(err))
+	event := domain.TimeoutEvent{
+		ID:           fmt.Sprintf("%s:max_duration", thread.ID),
+		ThreadID:     thread.ID,
+		Type:         domain.TimeoutTypeMaxDuration,
+		Timeout:      rb.Root.Rulebook.MaxDuration,
+		ScheduledAt:  time.Now().UTC(),
+		DeadlineAt:   startedAt.UTC().Add(maxDur),
+		RulebookName: thread.RulebookName,
+		Metadata: map[string]interface{}{
+			"owner_id":   thread.OwnerID,
+			"company_id": thread.CompanyID,
+			"created_at": startedAt.UTC().Format(time.RFC3339),
+		},
+	}
+	if err := s.timeoutMonitor.ScheduleTimeout(ctx, event); err != nil {
+		s.logger.Error("failed to schedule rulebook maxDuration timeout",
+			zap.String("thread_id", thread.ID),
+			zap.String("max_duration", rb.Root.Rulebook.MaxDuration),
+			zap.Error(err),
+		)
+	}
+}
+
+func (s *NotificationService) scheduleMemberStartAfterRules(ctx context.Context, m rulebook.VersionedRulebook, thread *domain.Thread, startedAt time.Time) {
+	if m.Rulebook == nil {
+		return
+	}
+	for _, rule := range m.Rulebook.Rules {
+		if rule.After == nil || len(rule.After.Steps) > 0 {
+			continue
+		}
+		wait := rule.After.WaitDuration()
+		if wait <= 0 {
+			continue
+		}
+		event := domain.TimeoutEvent{
+			ID:           fmt.Sprintf("rule_after:%s:%s:%s", thread.ID, m.Rulebook.Name, rule.Name),
+			ThreadID:     thread.ID,
+			Type:         domain.TimeoutTypeRuleAfter,
+			Timeout:      rule.After.Wait,
+			ScheduledAt:  time.Now().UTC(),
+			DeadlineAt:   startedAt.UTC().Add(wait),
+			RulebookName: thread.RulebookName,
+			Metadata: map[string]interface{}{
+				"owner_id":        thread.OwnerID,
+				"company_id":      thread.CompanyID,
+				"rule_name":       rule.Name,
+				"source_rulebook": m.Rulebook.Name,
+			},
+		}
+		if err := s.timeoutMonitor.ScheduleTimeout(ctx, event); err != nil {
+			s.logger.Error("failed to schedule thread-start after rule",
+				zap.String("thread_id", thread.ID),
+				zap.String("rule", rule.Name),
+				zap.Error(err),
+			)
 		}
 	}
 }
@@ -576,66 +789,9 @@ func (s *NotificationService) ScheduleThreadStartAfterRules(ctx context.Context,
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
-	if rb.Root.Rulebook != nil {
-		if maxDur := rb.Root.Rulebook.MaxDurationValue(); maxDur > 0 {
-			event := domain.TimeoutEvent{
-				ID:           fmt.Sprintf("%s:max_duration", thread.ID),
-				ThreadID:     thread.ID,
-				Type:         domain.TimeoutTypeMaxDuration,
-				Timeout:      rb.Root.Rulebook.MaxDuration,
-				ScheduledAt:  time.Now().UTC(),
-				DeadlineAt:   startedAt.UTC().Add(maxDur),
-				RulebookName: thread.RulebookName,
-				Metadata: map[string]interface{}{
-					"owner_id":   thread.OwnerID,
-					"company_id": thread.CompanyID,
-					"created_at": startedAt.UTC().Format(time.RFC3339),
-				},
-			}
-			if err := s.timeoutMonitor.ScheduleTimeout(ctx, event); err != nil {
-				s.logger.Error("failed to schedule rulebook maxDuration timeout",
-					zap.String("thread_id", thread.ID),
-					zap.String("max_duration", rb.Root.Rulebook.MaxDuration),
-					zap.Error(err),
-				)
-			}
-		}
-	}
+	s.scheduleRulebookMaxDuration(ctx, rb, thread, startedAt)
 	for _, m := range rb.Members {
-		if m.Rulebook == nil {
-			continue
-		}
-		for _, rule := range m.Rulebook.Rules {
-			if rule.After == nil || len(rule.After.Steps) > 0 {
-				continue
-			}
-			wait := rule.After.WaitDuration()
-			if wait <= 0 {
-				continue
-			}
-			event := domain.TimeoutEvent{
-				ID:           fmt.Sprintf("rule_after:%s:%s:%s", thread.ID, m.Rulebook.Name, rule.Name),
-				ThreadID:     thread.ID,
-				Type:         domain.TimeoutTypeRuleAfter,
-				Timeout:      rule.After.Wait,
-				ScheduledAt:  time.Now().UTC(),
-				DeadlineAt:   startedAt.UTC().Add(wait),
-				RulebookName: thread.RulebookName,
-				Metadata: map[string]interface{}{
-					"owner_id":        thread.OwnerID,
-					"company_id":      thread.CompanyID,
-					"rule_name":       rule.Name,
-					"source_rulebook": m.Rulebook.Name,
-				},
-			}
-			if err := s.timeoutMonitor.ScheduleTimeout(ctx, event); err != nil {
-				s.logger.Error("failed to schedule thread-start after rule",
-					zap.String("thread_id", thread.ID),
-					zap.String("rule", rule.Name),
-					zap.Error(err),
-				)
-			}
-		}
+		s.scheduleMemberStartAfterRules(ctx, m, thread, startedAt)
 	}
 }
 
@@ -705,57 +861,38 @@ func (s *NotificationService) CancelThreadAfterRules(ctx context.Context, thread
 	}
 }
 
-// EvaluateCodeRulebookAfterTimeout runs the scheduled code-rulebook `after` rule
-// when its deadline expires, archiving and publishing any resulting violations.
-func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
+func (s *NotificationService) loadAfterTimeoutRulebook(ctx context.Context, event domain.TimeoutEvent) (*domain.Thread, *rulebook.Bundle, bool, error) {
 	if s.codeRulebooks == nil || s.threadRepo == nil {
-		return false, nil
+		return nil, nil, false, nil
 	}
 	thread, err := s.threadRepo.Get(ctx, event.ThreadID, domain.ThreadReadOptions{WriteBack: true})
 	if err != nil || thread == nil {
-		return false, nil
+		return nil, nil, false, nil
 	}
 	if !thread.AcceptsSteps() || thread.RulebookName == "" {
-		return false, nil
+		return nil, nil, false, nil
 	}
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
 	if err != nil {
-		return false, fmt.Errorf("load rulebook for after timer: %w", err)
+		return nil, nil, false, fmt.Errorf("load rulebook for after timer: %w", err)
 	}
-	ruleName, _ := event.Metadata["rule_name"].(string)
-	sourceRulebook, _ := event.Metadata["source_rulebook"].(string)
-	triggerStepID, _ := event.Metadata["trigger_step_id"].(string)
-	var triggerStep *rulebook.Step
+	return thread, rb, true, nil
+}
+
+func parseAfterTimeoutMetadata(event domain.TimeoutEvent) (ruleName, sourceRulebook, triggerStepID string, triggerStep *rulebook.Step) {
+	ruleName, _ = event.Metadata["rule_name"].(string)
+	sourceRulebook, _ = event.Metadata["source_rulebook"].(string)
+	triggerStepID, _ = event.Metadata["trigger_step_id"].(string)
 	if rawStep, ok := event.Metadata["trigger_step"].(string); ok && rawStep != "" {
 		var parsed rulebook.Step
 		if json.Unmarshal([]byte(rawStep), &parsed) == nil {
 			triggerStep = &parsed
 		}
 	}
+	return ruleName, sourceRulebook, triggerStepID, triggerStep
+}
 
-	result, err := s.codeRulebooks.EvaluateAfter(ctx, rb, thread, sourceRulebook, ruleName, triggerStep, event.DeadlineAt)
-	if err != nil {
-		return false, fmt.Errorf("evaluate after rule %q: %w", ruleName, err)
-	}
-	if len(result.NextSteps) > 0 {
-		if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, thread.ID, nil, result.NextSteps, event.DeadlineAt.UTC()); nextErr != nil {
-			s.logger.Warn("failed to update thread next steps from after rule", zap.String("thread_id", thread.ID), zap.Error(nextErr))
-		}
-	}
-	depth := s.causationDepthForStep(triggerStepID, nil)
-	violations := ruleViolations(rb.Name(), result.Verdicts)
-	if len(violations) == 0 {
-		if result.CloseThread != nil {
-			s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
-		}
-		s.dispatchRuleTriggers(ctx, thread, event.ID, string(rulebook.TriggerAfter), triggerStepID, event.FromStep, depth, result.Triggers, event.DeadlineAt.UTC())
-		return false, nil
-	}
-
-	stepName := event.FromStep
-	if stepName == "" {
-		stepName = "global"
-	}
+func enrichAfterTimeoutViolations(violations []domain.ValidationNotification, thread *domain.Thread, event domain.TimeoutEvent, triggerStepID, stepName string) bool {
 	hasCritical := false
 	for i := range violations {
 		v := &violations[i]
@@ -783,15 +920,24 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 			hasCritical = true
 		}
 	}
+	return hasCritical
+}
 
+func (s *NotificationService) publishAfterTimeoutViolations(
+	ctx context.Context,
+	threadID, triggerStepID, stepName string,
+	event domain.TimeoutEvent,
+	violations []domain.ValidationNotification,
+	hasCritical bool,
+) {
 	if s.activityRepo != nil {
-		if err := s.activityRepo.ArchiveValidationResults(ctx, thread.ID, triggerStepID, stepName, event.ID, violations, ValidationStatusViolated, hasCritical); err != nil {
-			s.logger.Error("failed to archive after-rule violation", zap.String("thread_id", thread.ID), zap.Error(err))
+		if err := s.activityRepo.ArchiveValidationResults(ctx, threadID, triggerStepID, stepName, event.ID, violations, ValidationStatusViolated, hasCritical); err != nil {
+			s.logger.Error("failed to archive after-rule violation", zap.String("thread_id", threadID), zap.Error(err))
 		}
 	}
 	for _, n := range violations {
 		if err := s.archiveNotification(ctx, n); err != nil {
-			s.logger.Error("failed to archive hashed after-rule violation", zap.String("thread_id", thread.ID), zap.Error(err))
+			s.logger.Error("failed to archive hashed after-rule violation", zap.String("thread_id", threadID), zap.Error(err))
 		}
 		if s.notificationPool != nil {
 			s.submitNotificationJob(n)
@@ -799,14 +945,61 @@ func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Conte
 			_ = s.natsPublisher.PublishNotification(ctx, n)
 		}
 	}
-	if result.CloseThread != nil {
-		s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, event.DeadlineAt.UTC())
+}
+
+func (s *NotificationService) applyAfterTimeoutNextSteps(ctx context.Context, threadID string, nextSteps []rulebook.NextStepExpectation, at time.Time) {
+	if len(nextSteps) == 0 {
+		return
 	}
-	s.dispatchRuleTriggers(ctx, thread, event.ID, string(rulebook.TriggerAfter), triggerStepID, event.FromStep, depth, result.Triggers, event.DeadlineAt.UTC())
-	if s.cacheManager != nil {
+	if nextErr := s.codeRulebooks.ApplyNextStepTransition(ctx, threadID, nil, nextSteps, at); nextErr != nil {
+		s.logger.Warn("failed to update thread next steps from after rule", zap.String("thread_id", threadID), zap.Error(nextErr))
+	}
+}
+
+func (s *NotificationService) recordAfterTimeoutViolations(
+	ctx context.Context,
+	thread *domain.Thread,
+	event domain.TimeoutEvent,
+	triggerStepID string,
+	violations []domain.ValidationNotification,
+) {
+	stepName := event.FromStep
+	if stepName == "" {
+		stepName = "global"
+	}
+	hasCritical := enrichAfterTimeoutViolations(violations, thread, event, triggerStepID, stepName)
+	s.publishAfterTimeoutViolations(ctx, thread.ID, triggerStepID, stepName, event, violations, hasCritical)
+}
+
+// EvaluateCodeRulebookAfterTimeout runs the scheduled code-rulebook `after` rule
+// when its deadline expires, archiving and publishing any resulting violations.
+func (s *NotificationService) EvaluateCodeRulebookAfterTimeout(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
+	thread, rb, ok, err := s.loadAfterTimeoutRulebook(ctx, event)
+	if err != nil || !ok {
+		return false, err
+	}
+	ruleName, sourceRulebook, triggerStepID, triggerStep := parseAfterTimeoutMetadata(event)
+
+	result, err := s.codeRulebooks.EvaluateAfter(ctx, rb, thread, sourceRulebook, ruleName, triggerStep, event.DeadlineAt)
+	if err != nil {
+		return false, fmt.Errorf("evaluate after rule %q: %w", ruleName, err)
+	}
+	deadlineUTC := event.DeadlineAt.UTC()
+	s.applyAfterTimeoutNextSteps(ctx, thread.ID, result.NextSteps, deadlineUTC)
+	depth := s.causationDepthForStep(triggerStepID, nil)
+	violations := ruleViolations(rb.Name(), result.Verdicts)
+	hasViolations := len(violations) > 0
+	if hasViolations {
+		s.recordAfterTimeoutViolations(ctx, thread, event, triggerStepID, violations)
+	}
+	if result.CloseThread != nil {
+		s.applyRuleCloseThread(ctx, thread.ID, result.CloseThread, deadlineUTC)
+	}
+	s.dispatchRuleTriggers(ctx, thread, event.ID, string(rulebook.TriggerAfter), triggerStepID, event.FromStep, depth, result.Triggers, deadlineUTC)
+	if hasViolations && s.cacheManager != nil {
 		s.cacheManager.ClearThreadCache(thread.ID)
 	}
-	return true, nil
+	return hasViolations, nil
 }
 
 func (s *NotificationService) applyRuleCloseThread(ctx context.Context, threadID string, action *rulebook.CloseThreadAction, at time.Time) {

@@ -126,50 +126,8 @@ func (s *AuthService) performCleanup() {
 }
 
 func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
-	// Installed Engines use the same live principal checks as browser sessions.
-	// Revoked keys and suspended accounts must not remain authorized through cache.
-	if sharedauth.BrowserSessionsEnabled() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		claims, err := sharedauth.VerifyLocalAPIKey(ctx, apiKey)
-		if err != nil {
-			return nil, err
-		}
-		role := ""
-		if len(claims.Roles) > 0 {
-			role = claims.Roles[0]
-		}
-		return &domain.UserInfo{
-			OwnerID:       claims.UserID,
-			CompanyID:     claims.CompanyID,
-			Role:          role,
-			Roles:         claims.Roles,
-			TeamID:        claims.TeamID,
-			IsDefaultTeam: claims.IsDefaultTeam,
-			Claims:        claims,
-		}, nil
-	}
-
-	if strings.HasPrefix(apiKey, sharedauth.CLICredentialPrefix) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		claims, err := sharedauth.VerifyCLICredential(ctx, apiKey)
-		if err != nil {
-			return nil, err
-		}
-		role := ""
-		if len(claims.Roles) > 0 {
-			role = claims.Roles[0]
-		}
-		return &domain.UserInfo{
-			OwnerID:       claims.UserID,
-			CompanyID:     claims.CompanyID,
-			Role:          role,
-			Roles:         claims.Roles,
-			TeamID:        claims.TeamID,
-			IsDefaultTeam: claims.IsDefaultTeam,
-			Claims:        claims,
-		}, nil
+	if userInfo, handled, err := s.validateDirectAPIKey(apiKey); handled {
+		return userInfo, err
 	}
 	if s.authRepo == nil {
 		return nil, ErrDatabaseNotConfigured
@@ -178,14 +136,9 @@ func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
 	keyHash := hashAPIKey(apiKey)
 
 	// Fast path: serve from cache
-	if cached, ok := s.cache.Load(keyHash); ok {
-		if cachedInfo, ok := cached.(*cachedUserInfo); ok {
-			if time.Now().Before(cachedInfo.expiresAt) {
-				metrics.APIKeyCacheHits.Inc()
-				return cachedInfo.userInfo, nil
-			}
-			s.cache.Delete(keyHash)
-		}
+	if userInfo, ok := s.loadCachedAPIKey(keyHash, true); ok {
+		metrics.APIKeyCacheHits.Inc()
+		return userInfo, nil
 	}
 
 	metrics.APIKeyCacheMisses.Inc()
@@ -195,10 +148,8 @@ func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
 	// one DB lookup runs; the rest wait and share the result.
 	v, err, _ := s.sfApiKey.Do(keyHash, func() (interface{}, error) {
 		// Double-check: another goroutine in this singleflight group may have populated the cache
-		if cached, ok := s.cache.Load(keyHash); ok {
-			if cachedInfo, ok := cached.(*cachedUserInfo); ok && time.Now().Before(cachedInfo.expiresAt) {
-				return cachedInfo.userInfo, nil
-			}
+		if userInfo, ok := s.loadCachedAPIKey(keyHash, false); ok {
+			return userInfo, nil
 		}
 
 		userInfo, err := s.validateApiKeyFromDB(keyHash)
@@ -216,6 +167,65 @@ func (s *AuthService) ValidateApiKey(apiKey string) (*domain.UserInfo, error) {
 		return nil, err
 	}
 	return v.(*domain.UserInfo), nil
+}
+
+func (s *AuthService) validateDirectAPIKey(apiKey string) (*domain.UserInfo, bool, error) {
+	// Installed Engines use the same live principal checks as browser sessions.
+	// Revoked keys and suspended accounts must not remain authorized through cache.
+	if sharedauth.BrowserSessionsEnabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		claims, err := sharedauth.VerifyLocalAPIKey(ctx, apiKey)
+		if err != nil {
+			return nil, true, err
+		}
+		return authSvcUserInfoFromClaims(claims), true, nil
+	}
+
+	if strings.HasPrefix(apiKey, sharedauth.CLICredentialPrefix) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		claims, err := sharedauth.VerifyCLICredential(ctx, apiKey)
+		if err != nil {
+			return nil, true, err
+		}
+		return authSvcUserInfoFromClaims(claims), true, nil
+	}
+	return nil, false, nil
+}
+
+func authSvcUserInfoFromClaims(claims *sharedauth.TokenClaims) *domain.UserInfo {
+	role := ""
+	if len(claims.Roles) > 0 {
+		role = claims.Roles[0]
+	}
+	return &domain.UserInfo{
+		OwnerID:       claims.UserID,
+		CompanyID:     claims.CompanyID,
+		Role:          role,
+		Roles:         claims.Roles,
+		TeamID:        claims.TeamID,
+		IsDefaultTeam: claims.IsDefaultTeam,
+		Claims:        claims,
+	}
+}
+
+func (s *AuthService) loadCachedAPIKey(keyHash string, deleteExpired bool) (*domain.UserInfo, bool) {
+	cached, ok := s.cache.Load(keyHash)
+	if !ok {
+		return nil, false
+	}
+	cachedInfo, ok := cached.(*cachedUserInfo)
+	if !ok {
+		return nil, false
+	}
+	if time.Now().Before(cachedInfo.expiresAt) {
+		return cachedInfo.userInfo, true
+	}
+	if deleteExpired {
+		s.cache.Delete(keyHash)
+	}
+	return nil, false
 }
 
 func (s *AuthService) validateApiKeyFromDB(keyHash string) (*domain.UserInfo, error) {
@@ -276,21 +286,16 @@ func (s *AuthService) GetUserRoles(ctx context.Context, principalID string, prin
 	cacheKey := principalID + ":" + principalType
 
 	// Fast path: serve from cache
-	if cached, ok := s.rolesCache.Load(cacheKey); ok {
-		if cr, ok := cached.(*cachedRoles); ok && time.Now().Before(cr.expiresAt) {
-			return cr.roles, nil
-		}
-		s.rolesCache.Delete(cacheKey)
+	if roles, ok := s.loadCachedRoles(cacheKey, true); ok {
+		return roles, nil
 	}
 
 	// Use singleflight to prevent cache stampede: when a popular user's
 	// cached roles expire, only one DB lookup runs for all concurrent requests.
 	v, err, _ := s.sfRoles.Do(cacheKey, func() (interface{}, error) {
 		// Double-check cache after acquiring the singleflight slot
-		if cached, ok := s.rolesCache.Load(cacheKey); ok {
-			if cr, ok := cached.(*cachedRoles); ok && time.Now().Before(cr.expiresAt) {
-				return cr.roles, nil
-			}
+		if roles, ok := s.loadCachedRoles(cacheKey, false); ok {
+			return roles, nil
 		}
 
 		roles, err := s.authRepo.GetUserRoles(ctx, principalID, principalType)
@@ -298,19 +303,9 @@ func (s *AuthService) GetUserRoles(ctx context.Context, principalID string, prin
 			return nil, err
 		}
 
-		// Cap TTL to min(jwtExpiry, defaultCacheTTL) so roles never outlive the
-		// token that granted access. If jwtExpiry is zero (not provided), fall
-		// back to the default TTL.
-		ttl := s.cacheTTL
-		if !jwtExpiry.IsZero() {
-			if remaining := time.Until(jwtExpiry); remaining > 0 && remaining < ttl {
-				ttl = remaining
-			}
-		}
-
 		s.rolesCache.Store(cacheKey, &cachedRoles{
 			roles:     roles,
-			expiresAt: time.Now().Add(ttl),
+			expiresAt: time.Now().Add(s.rolesCacheTTL(jwtExpiry)),
 		})
 
 		return roles, nil
@@ -319,6 +314,32 @@ func (s *AuthService) GetUserRoles(ctx context.Context, principalID string, prin
 		return nil, err
 	}
 	return v.([]string), nil
+}
+
+func (s *AuthService) loadCachedRoles(cacheKey string, deleteExpired bool) ([]string, bool) {
+	cached, ok := s.rolesCache.Load(cacheKey)
+	if !ok {
+		return nil, false
+	}
+	if cr, ok := cached.(*cachedRoles); ok && time.Now().Before(cr.expiresAt) {
+		return cr.roles, true
+	}
+	if deleteExpired {
+		s.rolesCache.Delete(cacheKey)
+	}
+	return nil, false
+}
+
+// rolesCacheTTL caps TTL to min(jwtExpiry, defaultCacheTTL) so roles never outlive
+// the token that granted access. If jwtExpiry is zero, falls back to the default TTL.
+func (s *AuthService) rolesCacheTTL(jwtExpiry time.Time) time.Duration {
+	ttl := s.cacheTTL
+	if !jwtExpiry.IsZero() {
+		if remaining := time.Until(jwtExpiry); remaining > 0 && remaining < ttl {
+			ttl = remaining
+		}
+	}
+	return ttl
 }
 
 // hashAPIKey returns the hex-encoded SHA-256 hash of an API key.

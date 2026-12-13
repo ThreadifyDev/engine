@@ -157,45 +157,55 @@ func (n *LiveNotifier) runOnce(isReconnect bool) error {
 			_ = conn.Conn().Close(context.Background())
 			return err
 		}
-		if notification == nil || notification.Payload == "" {
-			continue
+		if notification != nil && notification.Payload != "" {
+			n.handleNotificationPayload(notification.Payload)
 		}
-		parts := strings.SplitN(notification.Payload, "|", 3)
-		threadID := parts[0]
-		senderID := ""
-		op := ""
-		if len(parts) >= 2 {
-			senderID = parts[1]
-		}
-		if len(parts) == 3 {
-			op = parts[2]
-		}
-		if threadID == "" {
-			continue
-		}
-		if threadID == "*" {
-			n.mu.Lock()
-			onRec := n.onReconnect
-			n.mu.Unlock()
-			if onRec != nil {
-				onRec()
-			}
-			continue
-		}
-		// Self-originated notifications were already applied locally on commit.
-		if senderID != "" && senderID == n.engineID {
-			continue
-		}
-		n.mu.Lock()
-		cb := n.onRemote
-		evictCb := n.onEvict
-		n.mu.Unlock()
-		if op == "evict" && evictCb != nil {
-			evictCb(threadID)
-		} else if cb != nil {
-			cb(threadID)
-		}
-		n.NotifyLocal(threadID)
+	}
+}
+
+func parseNotificationPayload(payload string) (threadID, senderID, op string) {
+	parts := strings.SplitN(payload, "|", 3)
+	threadID = parts[0]
+	if len(parts) >= 2 {
+		senderID = parts[1]
+	}
+	if len(parts) == 3 {
+		op = parts[2]
+	}
+	return threadID, senderID, op
+}
+
+func (n *LiveNotifier) handleNotificationPayload(payload string) {
+	threadID, senderID, op := parseNotificationPayload(payload)
+	if threadID == "" {
+		return
+	}
+	if threadID == "*" {
+		n.invokeReconnectCallback()
+		return
+	}
+	// Self-originated notifications were already applied locally on commit.
+	if senderID != "" && senderID == n.engineID {
+		return
+	}
+	n.mu.Lock()
+	cb := n.onRemote
+	evictCb := n.onEvict
+	n.mu.Unlock()
+	if op == "evict" && evictCb != nil {
+		evictCb(threadID)
+	} else if cb != nil {
+		cb(threadID)
+	}
+	n.NotifyLocal(threadID)
+}
+
+func (n *LiveNotifier) invokeReconnectCallback() {
+	n.mu.Lock()
+	onRec := n.onReconnect
+	n.mu.Unlock()
+	if onRec != nil {
+		onRec()
 	}
 }
 

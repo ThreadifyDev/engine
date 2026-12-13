@@ -183,27 +183,13 @@ func (r *RulebookRepository) CreateRulebookWithVersion(ctx context.Context, rule
 	version.Status = status
 	version.Origin = origin
 
-	impIDs := make([]string, len(version.Imports))
-	impTargets := make([]string, len(version.Imports))
-	impPinned := make([]*int, len(version.Imports))
-	for i, imp := range version.Imports {
-		impIDs[i] = uuid.New().String()
-		impTargets[i] = imp.TargetName
-		impPinned[i] = imp.PinnedVersion
-	}
+	impIDs, impTargets, impPinned := prepareRulebookImportArrays(version.Imports)
 
 	conn, err := r.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire rulebook create conn: %w", err)
 	}
-	defer func() {
-		if conn.Conn().PgConn().TxStatus() != 'I' {
-			rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = conn.Exec(rbCtx, "ROLLBACK")
-			rbCancel()
-		}
-		conn.Release()
-	}()
+	defer releaseRulebookConn(conn)
 
 	batch := &pgx.Batch{}
 	batch.Queue("BEGIN")
@@ -272,6 +258,41 @@ func (r *RulebookRepository) CreateRulebookWithVersion(ctx context.Context, rule
 	_, errCommit := br.Exec()
 	errClose := br.Close()
 
+	if err := validateCreateRulebookBatchResult(errBegin, errCon, teamFound, teamDeleted, errVer, errCommit, errClose); err != nil {
+		return err
+	}
+	rulebook.Sharing = rulebook.EffectiveSharing()
+	rulebook.TeamID = teamID
+	rulebook.TeamName = teamName
+	rulebook.TeamSlug = teamSlug
+	rulebook.TeamIsDefault = teamIsDefault
+	rulebook.TeamDeleted = false
+	r.notifyMutate()
+	return nil
+}
+
+func prepareRulebookImportArrays(imports []domain.RulebookImport) ([]string, []string, []*int) {
+	impIDs := make([]string, len(imports))
+	impTargets := make([]string, len(imports))
+	impPinned := make([]*int, len(imports))
+	for i, imp := range imports {
+		impIDs[i] = uuid.New().String()
+		impTargets[i] = imp.TargetName
+		impPinned[i] = imp.PinnedVersion
+	}
+	return impIDs, impTargets, impPinned
+}
+
+func releaseRulebookConn(conn *pgxpool.Conn) {
+	if conn.Conn().PgConn().TxStatus() != 'I' {
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_, _ = conn.Exec(rbCtx, "ROLLBACK")
+		rbCancel()
+	}
+	conn.Release()
+}
+
+func validateCreateRulebookBatchResult(errBegin, errCon error, teamFound, teamDeleted bool, errVer, errCommit, errClose error) error {
 	if errBegin != nil {
 		return fmt.Errorf("begin transaction: %w", errBegin)
 	}
@@ -290,17 +311,7 @@ func (r *RulebookRepository) CreateRulebookWithVersion(ctx context.Context, rule
 	if errCommit != nil {
 		return errCommit
 	}
-	if errClose != nil {
-		return errClose
-	}
-	rulebook.Sharing = rulebook.EffectiveSharing()
-	rulebook.TeamID = teamID
-	rulebook.TeamName = teamName
-	rulebook.TeamSlug = teamSlug
-	rulebook.TeamIsDefault = teamIsDefault
-	rulebook.TeamDeleted = false
-	r.notifyMutate()
-	return nil
+	return errClose
 }
 
 // UpdateAndCreateVersion atomically updates the rulebook's latest/live version metadata,
@@ -774,51 +785,20 @@ func (r *RulebookRepository) SoftDeleteVersionScoped(ctx context.Context, rulebo
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var (
-		name        string
-		teamID      string
-		liveVersion *int
-	)
-	err = tx.QueryRow(ctx, `
-		SELECT name, COALESCE(team_id, ''), live_version
-		  FROM rulebooks
-		 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
-		 FOR UPDATE`,
-		rulebookID, companyID,
-	).Scan(&name, &teamID, &liveVersion)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 404, "rulebook_not_found", nil
-		}
-		return 500, "", versionErr(err)
-	}
-	if !scope.AllowsTeam(teamID) {
-		return 403, "forbidden", nil
+	name, liveVersion, statusCode, reason, err := lockRulebookForVersionDeleteTx(ctx, tx, rulebookID, companyID, scope)
+	if statusCode != 200 {
+		return statusCode, reason, err
 	}
 
-	var (
-		verID     string
-		verStatus string
-	)
-	err = tx.QueryRow(ctx, `
-		SELECT id::text, status
-		  FROM rulebook_versions
-		 WHERE rulebook_id = $1::uuid AND version = $2 AND is_deleted = false
-		 FOR UPDATE`,
-		rulebookID, version,
-	).Scan(&verID, &verStatus)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 404, "version_not_found", nil
-		}
-		return 500, "", versionErr(err)
+	verID, verStatus, statusCode, reason, err := lockRulebookVersionForDeleteTx(ctx, tx, rulebookID, version)
+	if statusCode != 200 {
+		return statusCode, reason, err
 	}
 
-	isLive := (liveVersion != nil && *liveVersion == version) || verStatus == domain.RulebookVersionStatusLive
 	verCopy := version
 	importers, err := queryActiveImporters(ctx, tx, companyID, name, domain.ActiveImportersFilter{
 		PinnedVersion:        &verCopy,
-		IncludeFollowingLive: isLive,
+		IncludeFollowingLive: isVersionLive(liveVersion, version, verStatus),
 	})
 	if err != nil {
 		return 500, "", err
@@ -842,27 +822,60 @@ func (r *RulebookRepository) SoftDeleteVersionScoped(ctx context.Context, rulebo
 	return 200, verID, nil
 }
 
+func lockRulebookForVersionDeleteTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	rulebookID, companyID string,
+	scope TeamScope,
+) (name string, liveVersion *int, statusCode int, reason string, err error) {
+	var teamID string
+	err = tx.QueryRow(ctx, `
+		SELECT name, COALESCE(team_id, ''), live_version
+		  FROM rulebooks
+		 WHERE id = $1::uuid AND company_id = $2 AND is_deleted = false
+		 FOR UPDATE`,
+		rulebookID, companyID,
+	).Scan(&name, &teamID, &liveVersion)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil, 404, "rulebook_not_found", nil
+		}
+		return "", nil, 500, "", versionErr(err)
+	}
+	if !scope.AllowsTeam(teamID) {
+		return "", nil, 403, "forbidden", nil
+	}
+	return name, liveVersion, 200, "", nil
+}
+
+func lockRulebookVersionForDeleteTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	rulebookID string,
+	version int,
+) (verID, verStatus string, statusCode int, reason string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT id::text, status
+		  FROM rulebook_versions
+		 WHERE rulebook_id = $1::uuid AND version = $2 AND is_deleted = false
+		 FOR UPDATE`,
+		rulebookID, version,
+	).Scan(&verID, &verStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", 404, "version_not_found", nil
+		}
+		return "", "", 500, "", versionErr(err)
+	}
+	return verID, verStatus, 200, "", nil
+}
+
+func isVersionLive(liveVersion *int, version int, verStatus string) bool {
+	return (liveVersion != nil && *liveVersion == version) || verStatus == domain.RulebookVersionStatusLive
+}
+
 func (r *RulebookRepository) GetAllByCompany(ctx context.Context, companyID string, opts domain.RulebookListOptions) (domain.RulebookListResult, error) {
-	where := `WHERE c.company_id=$1 AND c.is_deleted=false`
-	args := []interface{}{companyID}
-
-	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookReadClause("c", len(args)+1); ok {
-		where += " AND " + clause
-		args = append(args, arg)
-	}
-
-	if opts.Search != "" {
-		where += " AND c.name ILIKE $" + fmt.Sprint(len(args)+1)
-		args = append(args, "%"+opts.Search+"%")
-	}
-
-	query := `SELECT ` + rulebookWithTeamCols + `, COUNT(*) OVER() AS total_count FROM rulebooks c LEFT JOIN teams tm ON tm.id = c.team_id ` + where + ` ORDER BY c.created_at DESC`
-	if opts.Limit > 0 {
-		query += fmt.Sprintf(" LIMIT %d", opts.Limit)
-	}
-	if opts.Offset > 0 {
-		query += fmt.Sprintf(" OFFSET %d", opts.Offset)
-	}
+	query, where, args := buildCompanyRulebooksQuery(ctx, companyID, opts)
 
 	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -873,18 +886,12 @@ func (r *RulebookRepository) GetAllByCompany(ctx context.Context, companyID stri
 	var rulebooks []*domain.StoredRulebook
 	var total int
 	for rows.Next() {
-		var c domain.StoredRulebook
-		if err := rows.Scan(
-			&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
-			&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
-			&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
-			&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
-			&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
-			&total,
-		); err != nil {
-			return domain.RulebookListResult{}, fmt.Errorf("scan rulebook: %w", err)
+		c, rowTotal, err := scanRulebookWithTeamAndTotal(rows)
+		if err != nil {
+			return domain.RulebookListResult{}, err
 		}
-		rulebooks = append(rulebooks, &c)
+		total = rowTotal
+		rulebooks = append(rulebooks, c)
 	}
 	if err := rows.Err(); err != nil {
 		return domain.RulebookListResult{}, fmt.Errorf("iterate rulebooks: %w", err)
@@ -895,6 +902,45 @@ func (r *RulebookRepository) GetAllByCompany(ctx context.Context, companyID stri
 		}
 	}
 	return domain.RulebookListResult{Rulebooks: rulebooks, TotalCount: total}, nil
+}
+
+func buildCompanyRulebooksQuery(ctx context.Context, companyID string, opts domain.RulebookListOptions) (query, where string, args []interface{}) {
+	where = `WHERE c.company_id=$1 AND c.is_deleted=false`
+	args = []interface{}{companyID}
+
+	if clause, arg, ok := TeamScopeFromContext(ctx).RulebookReadClause("c", len(args)+1); ok {
+		where += " AND " + clause
+		args = append(args, arg)
+	}
+	if opts.Search != "" {
+		where += " AND c.name ILIKE $" + fmt.Sprint(len(args)+1)
+		args = append(args, "%"+opts.Search+"%")
+	}
+
+	query = `SELECT ` + rulebookWithTeamCols + `, COUNT(*) OVER() AS total_count FROM rulebooks c LEFT JOIN teams tm ON tm.id = c.team_id ` + where + ` ORDER BY c.created_at DESC`
+	if opts.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT %d", opts.Limit)
+	}
+	if opts.Offset > 0 {
+		query += fmt.Sprintf(" OFFSET %d", opts.Offset)
+	}
+	return query, where, args
+}
+
+func scanRulebookWithTeamAndTotal(rows pgx.Rows) (*domain.StoredRulebook, int, error) {
+	var c domain.StoredRulebook
+	var total int
+	if err := rows.Scan(
+		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
+		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
+		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,
+		&c.IsDeleted, &c.CreatedAt, &c.UpdatedAt,
+		&c.TeamName, &c.TeamSlug, &c.TeamIsDefault, &c.TeamDeleted,
+		&total,
+	); err != nil {
+		return nil, 0, fmt.Errorf("scan rulebook: %w", err)
+	}
+	return &c, total, nil
 }
 
 // SetVersionStatus transitions a version's lifecycle status, marks any previous live version
@@ -1202,15 +1248,8 @@ func (r *RulebookRepository) GetRulebookWithAllVersions(
 		teamIDs = []string{}
 	}
 
-	var targetWhere string
-	var targetArg string
-	if rulebookID != nil && strings.TrimSpace(*rulebookID) != "" {
-		targetWhere = `c.id = $2::uuid AND c.is_deleted = false`
-		targetArg = strings.TrimSpace(*rulebookID)
-	} else if name != nil && strings.TrimSpace(*name) != "" {
-		targetWhere = `c.name = $2 AND c.company_id = $1 AND c.is_deleted = false`
-		targetArg = strings.TrimSpace(*name)
-	} else {
+	targetWhere, targetArg, ok := resolveRulebookLookupTarget(rulebookID, name)
+	if !ok {
 		return nil, nil, nil, shderrors.ErrRulebookNotFound
 	}
 
@@ -1312,6 +1351,30 @@ func (r *RulebookRepository) GetRulebookWithAllVersions(
 		return nil, nil, nil, rulebookErr(err)
 	}
 
+	versions, err := decodeEncodedRulebookVersions(versionsJSON)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	var reach *domain.RulebookReach
+	if includeReach {
+		reach = decodeEncodedRulebookReach(reachRaw, hiddenCount)
+	}
+
+	return &c, versions, reach, nil
+}
+
+func resolveRulebookLookupTarget(rulebookID, name *string) (targetWhere, targetArg string, ok bool) {
+	if rulebookID != nil && strings.TrimSpace(*rulebookID) != "" {
+		return `c.id = $2::uuid AND c.is_deleted = false`, strings.TrimSpace(*rulebookID), true
+	}
+	if name != nil && strings.TrimSpace(*name) != "" {
+		return `c.name = $2 AND c.company_id = $1 AND c.is_deleted = false`, strings.TrimSpace(*name), true
+	}
+	return "", "", false
+}
+
+func decodeEncodedRulebookVersions(versionsJSON []byte) ([]*domain.StoredRulebookVersion, error) {
 	type encodedVer struct {
 		ID                 string          `json:"id"`
 		Version            int             `json:"version"`
@@ -1334,7 +1397,7 @@ func (r *RulebookRepository) GetRulebookWithAllVersions(
 	var rawVers []encodedVer
 	if len(versionsJSON) > 0 {
 		if err := json.Unmarshal(versionsJSON, &rawVers); err != nil {
-			return nil, nil, nil, fmt.Errorf("decode rulebook versions: %w", err)
+			return nil, fmt.Errorf("decode rulebook versions: %w", err)
 		}
 	}
 	versions := make([]*domain.StoredRulebookVersion, 0, len(rawVers))
@@ -1359,50 +1422,49 @@ func (r *RulebookRepository) GetRulebookWithAllVersions(
 			UpdatedAt:          rv.UpdatedAt,
 		})
 	}
+	return versions, nil
+}
 
-	var reach *domain.RulebookReach
-	if includeReach {
-		reach = &domain.RulebookReach{
-			FollowingLatest: []domain.RulebookImporter{},
-			Pinned:          []domain.RulebookImporter{},
-			HiddenImporters: hiddenCount,
+func decodeEncodedRulebookReach(reachRaw []byte, hiddenCount int) *domain.RulebookReach {
+	reach := &domain.RulebookReach{
+		FollowingLatest: []domain.RulebookImporter{},
+		Pinned:          []domain.RulebookImporter{},
+		HiddenImporters: hiddenCount,
+	}
+	type encodedImp struct {
+		Name          string `json:"name"`
+		Version       int    `json:"version"`
+		Status        string `json:"status"`
+		PinnedVersion *int   `json:"pinned_version"`
+		TeamID        string `json:"team_id"`
+		TeamName      string `json:"team_name"`
+		TeamSlug      string `json:"team_slug"`
+		TeamIsDefault bool   `json:"team_is_default"`
+		TeamDeleted   bool   `json:"team_deleted"`
+	}
+	var rawImps []encodedImp
+	if len(reachRaw) > 0 {
+		_ = json.Unmarshal(reachRaw, &rawImps)
+	}
+	for _, ri := range rawImps {
+		imp := domain.RulebookImporter{
+			Name:          ri.Name,
+			Version:       ri.Version,
+			Status:        ri.Status,
+			PinnedVersion: ri.PinnedVersion,
+			TeamID:        ri.TeamID,
+			TeamName:      ri.TeamName,
+			TeamSlug:      ri.TeamSlug,
+			TeamIsDefault: ri.TeamIsDefault,
+			TeamDeleted:   ri.TeamDeleted,
 		}
-		type encodedImp struct {
-			Name          string `json:"name"`
-			Version       int    `json:"version"`
-			Status        string `json:"status"`
-			PinnedVersion *int   `json:"pinned_version"`
-			TeamID        string `json:"team_id"`
-			TeamName      string `json:"team_name"`
-			TeamSlug      string `json:"team_slug"`
-			TeamIsDefault bool   `json:"team_is_default"`
-			TeamDeleted   bool   `json:"team_deleted"`
-		}
-		var rawImps []encodedImp
-		if len(reachRaw) > 0 {
-			_ = json.Unmarshal(reachRaw, &rawImps)
-		}
-		for _, ri := range rawImps {
-			imp := domain.RulebookImporter{
-				Name:          ri.Name,
-				Version:       ri.Version,
-				Status:        ri.Status,
-				PinnedVersion: ri.PinnedVersion,
-				TeamID:        ri.TeamID,
-				TeamName:      ri.TeamName,
-				TeamSlug:      ri.TeamSlug,
-				TeamIsDefault: ri.TeamIsDefault,
-				TeamDeleted:   ri.TeamDeleted,
-			}
-			if ri.PinnedVersion == nil {
-				reach.FollowingLatest = append(reach.FollowingLatest, imp)
-			} else {
-				reach.Pinned = append(reach.Pinned, imp)
-			}
+		if ri.PinnedVersion == nil {
+			reach.FollowingLatest = append(reach.FollowingLatest, imp)
+		} else {
+			reach.Pinned = append(reach.Pinned, imp)
 		}
 	}
-
-	return &c, versions, reach, nil
+	return reach
 }
 
 func (r *RulebookRepository) GetVersionsPage(ctx context.Context, rulebookID string, limit, offset int) ([]*domain.StoredRulebookVersion, int, error) {
@@ -1573,11 +1635,7 @@ func (r *RulebookRepository) UpdateRulebookSharing(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var (
-		c            domain.StoredRulebook
-		oldSharing   string
-		oldSharedIDs []string
-	)
+	var c domain.StoredRulebook
 	err = tx.QueryRow(ctx, `
 		SELECT `+rulebookWithTeamCols+`
 		  FROM rulebooks c
@@ -1595,70 +1653,28 @@ func (r *RulebookRepository) UpdateRulebookSharing(
 	if err != nil {
 		return nil, nil, rulebookErr(err)
 	}
-	oldSharing = c.EffectiveSharing()
-	oldSharedIDs = append([]string(nil), c.SharedTeamIDs...)
-
-	var cleanedTeams []string
-	if sharing == domain.RulebookSharingTeams {
-		seen := make(map[string]struct{}, len(teamIDs))
-		for _, tid := range teamIDs {
-			tid = strings.TrimSpace(tid)
-			if tid == "" || tid == c.TeamID {
-				continue
-			}
-			if _, ok := seen[tid]; ok {
-				continue
-			}
-			seen[tid] = struct{}{}
-			cleanedTeams = append(cleanedTeams, tid)
-		}
+	oldState := domain.RulebookSharingState{
+		TeamID:        c.TeamID,
+		Sharing:       c.EffectiveSharing(),
+		SharedTeamIDs: append([]string(nil), c.SharedTeamIDs...),
 	}
+	cleanedTeams := cleanSharedTeamIDs(sharing, c.TeamID, teamIDs)
 
 	now := time.Now()
-	if _, err := tx.Exec(ctx, `
-		UPDATE rulebooks
-		   SET sharing = $2, updated_at = $3
-		 WHERE id = $1::uuid AND is_deleted = false`,
-		rulebookID, sharing, now,
-	); err != nil {
-		return nil, nil, rulebookErr(err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM rulebook_shares WHERE rulebook_id = $1::uuid`, rulebookID); err != nil {
-		return nil, nil, fmt.Errorf("clear rulebook shares: %w", err)
-	}
-	if sharing == domain.RulebookSharingTeams && len(cleanedTeams) > 0 {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO rulebook_shares (rulebook_id, team_id, shared_by)
-			SELECT $1::uuid, u.team_id, $2
-			  FROM UNNEST($3::text[]) AS u(team_id)
-			ON CONFLICT (rulebook_id, team_id) DO NOTHING`,
-			rulebookID, actorID, cleanedTeams,
-		); err != nil {
-			return nil, nil, fmt.Errorf("insert rulebook shares: %w", err)
-		}
+	if err := replaceRulebookSharesTx(ctx, tx, rulebookID, sharing, actorID, cleanedTeams, now); err != nil {
+		return nil, nil, err
 	}
 
 	allActive, err := queryActiveImporters(ctx, tx, companyID, c.Name, domain.ActiveImportersFilter{})
 	if err != nil {
 		return nil, nil, err
 	}
-
-	oldState := domain.RulebookSharingState{
-		TeamID:        c.TeamID,
-		Sharing:       oldSharing,
-		SharedTeamIDs: oldSharedIDs,
-	}
 	newState := domain.RulebookSharingState{
 		TeamID:        c.TeamID,
 		Sharing:       sharing,
 		SharedTeamIDs: cleanedTeams,
 	}
-	affected := []domain.RulebookImporter{}
-	for _, imp := range allActive {
-		if oldState.AllowsTeamImport(imp.TeamID) && !newState.AllowsTeamImport(imp.TeamID) {
-			affected = append(affected, imp)
-		}
-	}
+	affected := filterAffectedImporters(allActive, oldState, newState)
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, fmt.Errorf("commit update rulebook sharing tx: %w", err)
@@ -1671,6 +1687,71 @@ func (r *RulebookRepository) UpdateRulebookSharing(
 	c.UpdatedAt = now
 	r.notifyMutate()
 	return &c, affected, nil
+}
+
+func cleanSharedTeamIDs(sharing, ownerTeamID string, teamIDs []string) []string {
+	if sharing != domain.RulebookSharingTeams {
+		return nil
+	}
+	var cleaned []string
+	seen := make(map[string]struct{}, len(teamIDs))
+	for _, tid := range teamIDs {
+		tid = strings.TrimSpace(tid)
+		if tid == "" || tid == ownerTeamID {
+			continue
+		}
+		if _, ok := seen[tid]; ok {
+			continue
+		}
+		seen[tid] = struct{}{}
+		cleaned = append(cleaned, tid)
+	}
+	return cleaned
+}
+
+func replaceRulebookSharesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	rulebookID, sharing, actorID string,
+	cleanedTeams []string,
+	now time.Time,
+) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE rulebooks
+		   SET sharing = $2, updated_at = $3
+		 WHERE id = $1::uuid AND is_deleted = false`,
+		rulebookID, sharing, now,
+	); err != nil {
+		return rulebookErr(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM rulebook_shares WHERE rulebook_id = $1::uuid`, rulebookID); err != nil {
+		return fmt.Errorf("clear rulebook shares: %w", err)
+	}
+	if sharing == domain.RulebookSharingTeams && len(cleanedTeams) > 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO rulebook_shares (rulebook_id, team_id, shared_by)
+			SELECT $1::uuid, u.team_id, $2
+			  FROM UNNEST($3::text[]) AS u(team_id)
+			ON CONFLICT (rulebook_id, team_id) DO NOTHING`,
+			rulebookID, actorID, cleanedTeams,
+		); err != nil {
+			return fmt.Errorf("insert rulebook shares: %w", err)
+		}
+	}
+	return nil
+}
+
+func filterAffectedImporters(
+	allActive []domain.RulebookImporter,
+	oldState, newState domain.RulebookSharingState,
+) []domain.RulebookImporter {
+	affected := []domain.RulebookImporter{}
+	for _, imp := range allActive {
+		if oldState.AllowsTeamImport(imp.TeamID) && !newState.AllowsTeamImport(imp.TeamID) {
+			affected = append(affected, imp)
+		}
+	}
+	return affected
 }
 
 // SetRulebookDeprecation sets (or updates) a deprecation notice on a rulebook.
@@ -1837,54 +1918,60 @@ func (r *RulebookRepository) GetImportStatusesBatch(
 	seenDep := map[string]map[string]bool{}
 	seenUnshared := map[string]map[string]bool{}
 	for rows.Next() {
-		var (
-			rootID, targetName string
-			pinnedVer          *int
-			depAt              *time.Time
-			depBy              *string
-			depMsg             *string
-			depDate            *string
-			isUnshared         bool
-		)
-		if err := rows.Scan(&rootID, &targetName, &pinnedVer, &depAt, &depBy, &depMsg, &depDate, &isUnshared); err != nil {
-			return nil, fmt.Errorf("scan rulebook import status: %w", err)
+		if err := scanImportStatusRow(rows, out, seenDep, seenUnshared); err != nil {
+			return nil, err
 		}
-		st := out[rootID]
-		if depAt != nil {
-			if seenDep[rootID] == nil {
-				seenDep[rootID] = map[string]bool{}
-			}
-			if !seenDep[rootID][targetName] {
-				seenDep[rootID][targetName] = true
-				msg := ""
-				if depMsg != nil {
-					msg = *depMsg
-				}
-				st.Deprecated = append(st.Deprecated, domain.DeprecatedImportWarning{
-					Name:    targetName,
-					Version: pinnedVer,
-					Deprecation: domain.RulebookDeprecation{
-						Message:      msg,
-						Date:         depDate,
-						DeprecatedAt: *depAt,
-						DeprecatedBy: depBy,
-					},
-				})
-			}
-		}
-		if isUnshared {
-			if seenUnshared[rootID] == nil {
-				seenUnshared[rootID] = map[string]bool{}
-			}
-			if !seenUnshared[rootID][targetName] {
-				seenUnshared[rootID][targetName] = true
-				st.Unshared = append(st.Unshared, domain.UnsharedImportWarning{
-					Name:    targetName,
-					Version: pinnedVer,
-				})
-			}
-		}
-		out[rootID] = st
 	}
 	return out, rows.Err()
+}
+
+func scanImportStatusRow(
+	rows pgx.Rows,
+	out map[string]domain.RulebookImportStatuses,
+	seenDep, seenUnshared map[string]map[string]bool,
+) error {
+	var (
+		rootID, targetName string
+		pinnedVer          *int
+		depAt              *time.Time
+		depBy              *string
+		depMsg             *string
+		depDate            *string
+		isUnshared         bool
+	)
+	if err := rows.Scan(&rootID, &targetName, &pinnedVer, &depAt, &depBy, &depMsg, &depDate, &isUnshared); err != nil {
+		return fmt.Errorf("scan rulebook import status: %w", err)
+	}
+	st := out[rootID]
+	if depAt != nil && markImportSeen(seenDep, rootID, targetName) {
+		st.Deprecated = append(st.Deprecated, domain.DeprecatedImportWarning{
+			Name:    targetName,
+			Version: pinnedVer,
+			Deprecation: domain.RulebookDeprecation{
+				Message:      derefString(depMsg),
+				Date:         depDate,
+				DeprecatedAt: *depAt,
+				DeprecatedBy: depBy,
+			},
+		})
+	}
+	if isUnshared && markImportSeen(seenUnshared, rootID, targetName) {
+		st.Unshared = append(st.Unshared, domain.UnsharedImportWarning{
+			Name:    targetName,
+			Version: pinnedVer,
+		})
+	}
+	out[rootID] = st
+	return nil
+}
+
+func markImportSeen(seen map[string]map[string]bool, rootID, targetName string) bool {
+	if seen[rootID] == nil {
+		seen[rootID] = map[string]bool{}
+	}
+	if seen[rootID][targetName] {
+		return false
+	}
+	seen[rootID][targetName] = true
+	return true
 }

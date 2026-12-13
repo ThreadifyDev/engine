@@ -207,6 +207,14 @@ func (c *StepStateConsumer) processMessages(ctx context.Context, msgs []jetstrea
 	return c.writeBatch(ctx, events)
 }
 
+type stepSuccessKey struct{ thread, step string }
+
+type stepSuccessEntry struct {
+	stepID  string
+	order   int64
+	context string
+}
+
 func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -214,32 +222,56 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 
 	// Validate and deduplicate newest successful attempts before mutable state deduplication
 	// can discard a success followed by a failed retry in the same message batch.
-	type successKey struct{ thread, step string }
-	type successEntry struct {
-		stepID  string
-		order   int64
-		context string
+	newestSuccesses, err := collectNewestStepSuccesses(events)
+	if err != nil {
+		return err
 	}
-	newestSuccesses := make(map[successKey]successEntry)
+
+	events = dedupeAndSortStepStates(events)
+	fastPath := !c.retentionEnabled && len(newestSuccesses) == 0
+	placeholderRows, args := buildStepStateRowsAndArgs(events, fastPath, len(newestSuccesses)*5)
+
+	// Fast path when neither retention tombstones nor successful contexts apply (14 args per row).
+	if fastPath {
+		return c.execFastStepStates(ctx, placeholderRows, args)
+	}
+
+	// Combined single-CTE path: inline tombstone filter + thread_successful_contexts + thread_step_states in 1 query.
+	return c.execCombinedStepStates(ctx, placeholderRows, args, newestSuccesses)
+}
+
+func collectNewestStepSuccesses(events []stepStateEvent) (map[stepSuccessKey]stepSuccessEntry, error) {
+	newestSuccesses := make(map[stepSuccessKey]stepSuccessEntry)
 	for _, e := range events {
 		if e.SuccessOrder == "" {
 			continue
 		}
-		order, err := strconv.ParseInt(e.SuccessOrder, 10, 64)
-		if err != nil || order <= 0 || e.Status != "success" {
-			return fmt.Errorf("invalid successful context order/status")
+		order, err := parseValidatedSuccessOrder(e.SuccessOrder, e.Status, e.SuccessContext)
+		if err != nil {
+			return nil, err
 		}
-		var parsedCtx map[string]string
-		if err := json.Unmarshal([]byte(e.SuccessContext), &parsedCtx); err != nil {
-			return fmt.Errorf("invalid successful context: %w", err)
-		}
-		k := successKey{e.ThreadID, e.StepName}
+		k := stepSuccessKey{e.ThreadID, e.StepName}
 		prior, ok := newestSuccesses[k]
 		if !ok || order > prior.order || (order == prior.order && e.StepID > prior.stepID) {
-			newestSuccesses[k] = successEntry{stepID: e.StepID, order: order, context: e.SuccessContext}
+			newestSuccesses[k] = stepSuccessEntry{stepID: e.StepID, order: order, context: e.SuccessContext}
 		}
 	}
+	return newestSuccesses, nil
+}
 
+func parseValidatedSuccessOrder(orderStr, status, contextJSON string) (int64, error) {
+	order, err := strconv.ParseInt(orderStr, 10, 64)
+	if err != nil || order <= 0 || status != "success" {
+		return 0, fmt.Errorf("invalid successful context order/status")
+	}
+	var parsedCtx map[string]string
+	if err := json.Unmarshal([]byte(contextJSON), &parsedCtx); err != nil {
+		return 0, fmt.Errorf("invalid successful context: %w", err)
+	}
+	return order, nil
+}
+
+func dedupeAndSortStepStates(events []stepStateEvent) []stepStateEvent {
 	type key struct{ thread, step, idempotency string }
 	seen := map[key]int{}
 	deduped := make([]stepStateEvent, 0, len(events))
@@ -252,20 +284,22 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 			deduped = append(deduped, e)
 		}
 	}
-	events = deduped
-	sort.Slice(events, func(i, j int) bool {
-		if events[i].ThreadID != events[j].ThreadID {
-			return events[i].ThreadID < events[j].ThreadID
+	sort.Slice(deduped, func(i, j int) bool {
+		if deduped[i].ThreadID != deduped[j].ThreadID {
+			return deduped[i].ThreadID < deduped[j].ThreadID
 		}
-		if events[i].StepName != events[j].StepName {
-			return events[i].StepName < events[j].StepName
+		if deduped[i].StepName != deduped[j].StepName {
+			return deduped[i].StepName < deduped[j].StepName
 		}
-		return events[i].IdempotencyKey < events[j].IdempotencyKey
+		return deduped[i].IdempotencyKey < deduped[j].IdempotencyKey
 	})
+	return deduped
+}
 
+func buildStepStateRowsAndArgs(events []stepStateEvent, fastPath bool, extraArgsCap int) ([]string, []interface{}) {
 	const numCols = 14
 	placeholderRows := make([]string, 0, len(events))
-	args := make([]interface{}, 0, len(events)*numCols+len(newestSuccesses)*5)
+	args := make([]interface{}, 0, len(events)*numCols+extraArgsCap)
 
 	for i, e := range events {
 		base := i * numCols
@@ -273,7 +307,7 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 		for j := range cols {
 			cols[j] = fmt.Sprintf("$%d", base+j+1)
 		}
-		if !c.retentionEnabled && len(newestSuccesses) == 0 {
+		if fastPath {
 			placeholderRows = append(placeholderRows, "("+strings.Join(cols, ", ")+", NOW())")
 		} else {
 			cols[5] = fmt.Sprintf("$%d::integer", base+6)
@@ -297,10 +331,11 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 			nullIfEmpty(e.LatestContext),
 		)
 	}
+	return placeholderRows, args
+}
 
-	// Fast path when neither retention tombstones nor successful contexts apply (14 args per row).
-	if !c.retentionEnabled && len(newestSuccesses) == 0 {
-		query := `INSERT INTO thread_step_states (
+func (c *StepStateConsumer) execFastStepStates(ctx context.Context, placeholderRows []string, args []interface{}) error {
+	query := `INSERT INTO thread_step_states (
 			id, thread_id, step_name, idempotency_key, status,
 			retry_count, first_seen_at, last_updated_at, started_at, finished_at,
 			previous_step, actor, actor_service, latest_context, created_at
@@ -316,52 +351,28 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 			actor_service   = EXCLUDED.actor_service,
 			latest_context  = EXCLUDED.latest_context`
 
-		if _, err := c.db.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("insert step states: %w", err)
-		}
-		return nil
+	if _, err := c.db.Exec(ctx, query, args...); err != nil {
+		return fmt.Errorf("insert step states: %w", err)
 	}
+	return nil
+}
 
-	// Combined single-CTE path: inline tombstone filter + thread_successful_contexts + thread_step_states in 1 query.
-	var ctes []string
+func (c *StepStateConsumer) execCombinedStepStates(
+	ctx context.Context,
+	placeholderRows []string,
+	args []interface{},
+	newestSuccesses map[stepSuccessKey]stepSuccessEntry,
+) error {
 	tombstoneWhere := ""
 	if c.retentionEnabled {
 		tombstoneWhere = ` WHERE NOT EXISTS (SELECT 1 FROM thread_retention_tombstones trt WHERE trt.thread_id = v.thread_id)`
 	}
 
-	if len(newestSuccesses) > 0 {
-		sKeys := make([]successKey, 0, len(newestSuccesses))
-		for k := range newestSuccesses {
-			sKeys = append(sKeys, k)
-		}
-		sort.Slice(sKeys, func(i, j int) bool {
-			if sKeys[i].thread != sKeys[j].thread {
-				return sKeys[i].thread < sKeys[j].thread
-			}
-			return sKeys[i].step < sKeys[j].step
-		})
-		sPlaceholders := make([]string, 0, len(sKeys))
-		for _, k := range sKeys {
-			se := newestSuccesses[k]
-			base := len(args)
-			sPlaceholders = append(sPlaceholders, fmt.Sprintf("($%d, $%d, $%d, $%d::bigint, $%d::jsonb)", base+1, base+2, base+3, base+4, base+5))
-			args = append(args, k.thread, k.step, se.stepID, se.order, se.context)
-		}
-		ctes = append(ctes, `ins_success AS (
-			INSERT INTO thread_successful_contexts (thread_id, step_name, step_id, validation_order, context)
-			SELECT v.thread_id, v.step_name, v.step_id, v.validation_order, v.context
-			FROM (VALUES `+strings.Join(sPlaceholders, ", ")+`) AS v(thread_id, step_name, step_id, validation_order, context)`+tombstoneWhere+`
-			ON CONFLICT (thread_id, step_name) DO UPDATE SET
-				step_id          = EXCLUDED.step_id,
-				validation_order = EXCLUDED.validation_order,
-				context          = EXCLUDED.context
-			WHERE (EXCLUDED.validation_order, EXCLUDED.step_id) > (thread_successful_contexts.validation_order, thread_successful_contexts.step_id)
-		)`)
-	}
-
 	withPrefix := ""
-	if len(ctes) > 0 {
-		withPrefix = "WITH " + strings.Join(ctes, ",\n") + "\n"
+	if len(newestSuccesses) > 0 {
+		var cte string
+		cte, args = buildSuccessContextsCTE(newestSuccesses, tombstoneWhere, args)
+		withPrefix = "WITH " + cte + "\n"
 	}
 
 	query := withPrefix + `INSERT INTO thread_step_states (
@@ -394,6 +405,41 @@ func (c *StepStateConsumer) writeBatch(ctx context.Context, events []stepStateEv
 		return fmt.Errorf("insert step states: %w", err)
 	}
 	return nil
+}
+
+func buildSuccessContextsCTE(
+	newestSuccesses map[stepSuccessKey]stepSuccessEntry,
+	tombstoneWhere string,
+	args []interface{},
+) (string, []interface{}) {
+	sKeys := make([]stepSuccessKey, 0, len(newestSuccesses))
+	for k := range newestSuccesses {
+		sKeys = append(sKeys, k)
+	}
+	sort.Slice(sKeys, func(i, j int) bool {
+		if sKeys[i].thread != sKeys[j].thread {
+			return sKeys[i].thread < sKeys[j].thread
+		}
+		return sKeys[i].step < sKeys[j].step
+	})
+	sPlaceholders := make([]string, 0, len(sKeys))
+	for _, k := range sKeys {
+		se := newestSuccesses[k]
+		base := len(args)
+		sPlaceholders = append(sPlaceholders, fmt.Sprintf("($%d, $%d, $%d, $%d::bigint, $%d::jsonb)", base+1, base+2, base+3, base+4, base+5))
+		args = append(args, k.thread, k.step, se.stepID, se.order, se.context)
+	}
+	cte := `ins_success AS (
+			INSERT INTO thread_successful_contexts (thread_id, step_name, step_id, validation_order, context)
+			SELECT v.thread_id, v.step_name, v.step_id, v.validation_order, v.context
+			FROM (VALUES ` + strings.Join(sPlaceholders, ", ") + `) AS v(thread_id, step_name, step_id, validation_order, context)` + tombstoneWhere + `
+			ON CONFLICT (thread_id, step_name) DO UPDATE SET
+				step_id          = EXCLUDED.step_id,
+				validation_order = EXCLUDED.validation_order,
+				context          = EXCLUDED.context
+			WHERE (EXCLUDED.validation_order, EXCLUDED.step_id) > (thread_successful_contexts.validation_order, thread_successful_contexts.step_id)
+		)`
+	return cte, args
 }
 
 func nullIfEmpty(s string) interface{} {

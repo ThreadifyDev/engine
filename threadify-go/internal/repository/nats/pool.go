@@ -98,6 +98,11 @@ func (p *Pool) Drain(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 	}
+	errs := p.initiateClientDrains(ctx)
+	return p.waitForClientsClosed(ctx, errs)
+}
+
+func (p *Pool) initiateClientDrains(ctx context.Context) []error {
 	var errs []error
 	for _, client := range p.clients {
 		if client == nil || client.conn.IsClosed() {
@@ -110,17 +115,23 @@ func (p *Pool) Drain(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("drain NATS client: %w", err))
 		}
 	}
+	return errs
+}
+
+func (p *Pool) allClientsClosed() bool {
+	for _, client := range p.clients {
+		if client != nil && !client.conn.IsClosed() {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Pool) waitForClientsClosed(ctx context.Context, errs []error) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		closed := true
-		for _, client := range p.clients {
-			if client != nil && !client.conn.IsClosed() {
-				closed = false
-				break
-			}
-		}
-		if closed {
+		if p.allClientsClosed() {
 			return errors.Join(errs...)
 		}
 		select {

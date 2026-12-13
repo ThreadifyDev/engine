@@ -35,50 +35,74 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	}
 	// Resolve Registry URL before AI defaults so auth=threadify_license inherits Registry's domain.
 	cfg.Registry.URL = expandEnv(cfg.Registry.URL)
-	// Honor platform-injected $PORT (for example Vercel Containers) unless SERVER_PORT is explicitly set.
-	if strings.TrimSpace(os.Getenv("SERVER_PORT")) == "" {
-		if rawPort := strings.TrimSpace(os.Getenv("PORT")); rawPort != "" {
-			if port, err := strconv.Atoi(rawPort); err == nil && port > 0 && port <= 65535 {
-				cfg.Server.Port = port
-			}
-		}
-	}
+	applyPlatformPort(&cfg)
 	applyAIEnvironment(&cfg)
+
 	publicURL, err := sharedconfig.NormalizePublicURL(expandEnv(cfg.Server.PublicURL))
 	if err != nil {
 		return nil, fmt.Errorf("server.public_url: %w", err)
 	}
 	cfg.Server.PublicURL = publicURL
+	expandCoreEnvFields(&cfg)
+	if err := applyLicenseSettings(&cfg); err != nil {
+		return nil, err
+	}
+	if err := resolveEmbeddedStoreDir(&cfg); err != nil {
+		return nil, err
+	}
+	if err := ValidateRuntime(&cfg); err != nil {
+		return nil, err
+	}
+
+	finalizeRuntimeFields(&cfg)
+	return &cfg, nil
+}
+
+// applyPlatformPort honors platform-injected $PORT (for example Vercel Containers) unless SERVER_PORT is explicitly set.
+func applyPlatformPort(cfg *Config) {
+	if strings.TrimSpace(os.Getenv("SERVER_PORT")) != "" {
+		return
+	}
+	rawPort := strings.TrimSpace(os.Getenv("PORT"))
+	if rawPort == "" {
+		return
+	}
+	if port, err := strconv.Atoi(rawPort); err == nil && port > 0 && port <= 65535 {
+		cfg.Server.Port = port
+	}
+}
+
+func expandCoreEnvFields(cfg *Config) {
 	cfg.Registry.BrowserOrigin = expandEnv(cfg.Registry.BrowserOrigin)
 	cfg.Registry.LicenseKey = expandEnv(cfg.Registry.LicenseKey)
 	cfg.Registry.InstallationID = expandEnv(cfg.Registry.InstallationID)
 	cfg.Registry.CompanyID = expandEnv(cfg.Registry.CompanyID)
 	cfg.LicenseKey = expandEnv(cfg.LicenseKey)
 	cfg.Server.BrowserOrigin = expandEnv(cfg.Server.BrowserOrigin)
-	if err := applyLicenseSettings(&cfg); err != nil {
-		return nil, err
-	}
 	cfg.NATS.URL = expandEnv(cfg.NATS.URL)
 	cfg.NATS.StoreDir = expandEnv(cfg.NATS.StoreDir)
-	// Persistent embedded storage follows the installed binary, never the shell's
-	// working directory. Absolute paths still support mounted data volumes.
-	if cfg.NATS.Mode == "embedded" && cfg.NATS.StoreDir != "" && !filepath.IsAbs(cfg.NATS.StoreDir) {
-		executable, err := os.Executable()
-		if err != nil {
-			return nil, fmt.Errorf("locate binary for embedded storage: %w", err)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err != nil {
-			return nil, fmt.Errorf("resolve installed binary: %w", err)
-		}
-		cfg.NATS.StoreDir = filepath.Join(filepath.Dir(executable), cfg.NATS.StoreDir)
-	}
 	cfg.JWT.Secret = expandEnv(cfg.JWT.Secret)
+}
 
-	if err := ValidateRuntime(&cfg); err != nil {
-		return nil, err
+// resolveEmbeddedStoreDir anchors relative embedded NATS storage next to the installed binary,
+// never the shell's working directory. Absolute paths still support mounted data volumes.
+func resolveEmbeddedStoreDir(cfg *Config) error {
+	if cfg.NATS.Mode != "embedded" || cfg.NATS.StoreDir == "" || filepath.IsAbs(cfg.NATS.StoreDir) {
+		return nil
 	}
+	executable, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate binary for embedded storage: %w", err)
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return fmt.Errorf("resolve installed binary: %w", err)
+	}
+	cfg.NATS.StoreDir = filepath.Join(filepath.Dir(executable), cfg.NATS.StoreDir)
+	return nil
+}
 
+func finalizeRuntimeFields(cfg *Config) {
 	// Expand environment variables for PostgreSQL URL
 	cfg.Postgres.URL = expandEnv(cfg.Postgres.URL)
 
@@ -100,8 +124,6 @@ func LoadFromViper(v *viper.Viper) (*Config, error) {
 	if cfg.Archiver.MetricsPort == 0 {
 		cfg.Archiver.MetricsPort = defaultMetricsPort
 	}
-
-	return &cfg, nil
 }
 
 // expandEnv expands environment variables in the format "$VAR:default"
@@ -180,6 +202,19 @@ func setRuntimeDefaults(v *viper.Viper) {
 }
 
 func ValidateRuntime(cfg *Config) error {
+	if err := validateCoreRuntime(cfg); err != nil {
+		return err
+	}
+	if err := validateNATSMode(cfg); err != nil {
+		return err
+	}
+	if err := validateNATSLimits(cfg); err != nil {
+		return err
+	}
+	return validateArchiverRuntime(cfg)
+}
+
+func validateCoreRuntime(cfg *Config) error {
 	switch cfg.Rules.Engine {
 	case "", RulesEngineCode:
 	default:
@@ -193,6 +228,10 @@ func ValidateRuntime(cfg *Config) error {
 	default:
 		return fmt.Errorf("runtime_mode must be combined, engine, or writer")
 	}
+	return nil
+}
+
+func validateNATSMode(cfg *Config) error {
 	switch cfg.NATS.Mode {
 	case "embedded":
 		if strings.TrimSpace(cfg.NATS.StoreDir) == "" {
@@ -204,13 +243,18 @@ func ValidateRuntime(cfg *Config) error {
 		if cfg.RuntimeMode == "engine" || cfg.RuntimeMode == "writer" {
 			return fmt.Errorf("split engine/writer modes require nats.mode=external; independent embedded brokers do not share messages")
 		}
+		return nil
 	case "external":
 		if cfg.NATS.URL == "" {
 			return fmt.Errorf("nats.url is required in external mode")
 		}
+		return nil
 	default:
 		return fmt.Errorf("nats.mode must be embedded or external")
 	}
+}
+
+func validateNATSLimits(cfg *Config) error {
 	if cfg.NATS.ArchivalMaxBytes <= 0 || cfg.NATS.ArchivalMaxAgeHours < 0 {
 		return fmt.Errorf("archival_max_bytes must be positive and archival_max_age_hours cannot be negative")
 	}
@@ -220,6 +264,10 @@ func ValidateRuntime(cfg *Config) error {
 	if cfg.NATS.PoolSize <= 0 {
 		return fmt.Errorf("nats.pool_size must be positive")
 	}
+	return nil
+}
+
+func validateArchiverRuntime(cfg *Config) error {
 	if cfg.Archiver.Enabled && (cfg.Archiver.Streams.BatchSize <= 0 || cfg.Archiver.Streams.BlockTimeoutMs <= 0 || cfg.Archiver.Streams.StepStateFlushIntervalMs <= 0) {
 		return fmt.Errorf("archiver batch size and flush intervals must be positive")
 	}
@@ -243,42 +291,58 @@ func applyLicenseSettings(cfg *Config) error {
 	return nil
 }
 
+var aiGatewayEnvNames = []string{
+	"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL",
+	"THREADIFY_AI_GATEWAY_AUTH", "THREADIFY_AI_GATEWAY_API_KEY_ENV",
+	"THREADIFY_AI_GATEWAY_CA_FILE", "THREADIFY_AI_GATEWAY_CERT_FILE", "THREADIFY_AI_GATEWAY_KEY_FILE",
+}
+
+func hasAnyAIEnv(hasEnvEnabled bool) bool {
+	if hasEnvEnabled {
+		return true
+	}
+	for _, name := range aiGatewayEnvNames {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // applyAIEnvironment expands $VAR:default placeholders in ai.* settings and
 // fills unset gateway fields from THREADIFY_AI_GATEWAY_* environment variables.
 // When auth=threadify_license omits base_url or model, defaults resolve against
 // Registry's consolidated /api/ai/v1 endpoint.
 func applyAIEnvironment(cfg *Config) {
 	envEnabled, hasEnvEnabled := os.LookupEnv("THREADIFY_AI_ENABLED")
-	envFields := []string{
-		"THREADIFY_AI_GATEWAY_URL", "THREADIFY_AI_GATEWAY_MODEL",
-		"THREADIFY_AI_GATEWAY_AUTH", "THREADIFY_AI_GATEWAY_API_KEY_ENV",
-		"THREADIFY_AI_GATEWAY_CA_FILE", "THREADIFY_AI_GATEWAY_CERT_FILE", "THREADIFY_AI_GATEWAY_KEY_FILE",
-	}
 	if cfg.AI == nil {
-		anyEnv := hasEnvEnabled
-		for _, name := range envFields {
-			if strings.TrimSpace(os.Getenv(name)) != "" {
-				anyEnv = true
-				break
-			}
-		}
-		if !anyEnv {
+		if !hasAnyAIEnv(hasEnvEnabled) {
 			return
 		}
 		cfg.AI = &AIConfig{}
 	}
 	cfg.AI.Agent.URL = strings.TrimSpace(expandEnv(cfg.AI.Agent.URL))
+	expandAIGatewayFields(cfg.AI)
+	if cfg.AI.Enabled == nil && hasEnvEnabled {
+		v := strings.EqualFold(strings.TrimSpace(envEnabled), "true") || strings.TrimSpace(envEnabled) == "1"
+		cfg.AI.Enabled = &v
+	}
+	applyAIGatewayDefaults(cfg)
+}
+
+func expandAIGatewayFields(ai *AIConfig) {
+	gw := &ai.Gateway
 	bindings := []struct {
 		dst *string
 		env string
 	}{
-		{&cfg.AI.Gateway.BaseURL, "THREADIFY_AI_GATEWAY_URL"},
-		{&cfg.AI.Gateway.Model, "THREADIFY_AI_GATEWAY_MODEL"},
-		{&cfg.AI.Gateway.Auth, "THREADIFY_AI_GATEWAY_AUTH"},
-		{&cfg.AI.Gateway.APIKeyEnv, "THREADIFY_AI_GATEWAY_API_KEY_ENV"},
-		{&cfg.AI.Gateway.TLS.CAFile, "THREADIFY_AI_GATEWAY_CA_FILE"},
-		{&cfg.AI.Gateway.TLS.CertFile, "THREADIFY_AI_GATEWAY_CERT_FILE"},
-		{&cfg.AI.Gateway.TLS.KeyFile, "THREADIFY_AI_GATEWAY_KEY_FILE"},
+		{&gw.BaseURL, "THREADIFY_AI_GATEWAY_URL"},
+		{&gw.Model, "THREADIFY_AI_GATEWAY_MODEL"},
+		{&gw.Auth, "THREADIFY_AI_GATEWAY_AUTH"},
+		{&gw.APIKeyEnv, "THREADIFY_AI_GATEWAY_API_KEY_ENV"},
+		{&gw.TLS.CAFile, "THREADIFY_AI_GATEWAY_CA_FILE"},
+		{&gw.TLS.CertFile, "THREADIFY_AI_GATEWAY_CERT_FILE"},
+		{&gw.TLS.KeyFile, "THREADIFY_AI_GATEWAY_KEY_FILE"},
 	}
 	for _, b := range bindings {
 		*b.dst = strings.TrimSpace(expandEnv(*b.dst))
@@ -286,10 +350,9 @@ func applyAIEnvironment(cfg *Config) {
 			*b.dst = strings.TrimSpace(os.Getenv(b.env))
 		}
 	}
-	if cfg.AI.Enabled == nil && hasEnvEnabled {
-		v := strings.EqualFold(strings.TrimSpace(envEnabled), "true") || strings.TrimSpace(envEnabled) == "1"
-		cfg.AI.Enabled = &v
-	}
+}
+
+func applyAIGatewayDefaults(cfg *Config) {
 	if cfg.AI.Gateway.Auth == "threadify_license" {
 		if cfg.AI.Gateway.BaseURL == "" {
 			cfg.AI.Gateway.BaseURL = registry.AIGatewayURL(cfg.Registry.URL)

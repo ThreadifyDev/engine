@@ -66,84 +66,10 @@ func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string
 	var activities []map[string]interface{}
 
 	for rows.Next() {
-		var id, activityType, threadIDVal string
-		var stepID, userID, actor, actorService, role, permissions, grantedBy, grantedAt, method sql.NullString
-		var payload sql.NullString
-		var recordedAt sql.NullTime
-
-		err := rows.Scan(
-			&id,
-			&activityType,
-			&threadIDVal,
-			&stepID,
-			&userID,
-			&actor,
-			&actorService,
-			&role,
-			&permissions,
-			&grantedBy,
-			&grantedAt,
-			&method,
-			&payload,
-			&recordedAt,
-		)
-
-		if err != nil {
+		activity, ok := scanActivityLogRow(rows)
+		if !ok {
 			continue // Skip invalid entries
 		}
-
-		// Build activity map
-		activity := map[string]interface{}{
-			"id":        id,
-			"type":      activityType,
-			"thread_id": threadIDVal,
-		}
-
-		// Add optional fields
-		if stepID.Valid {
-			activity["step_id"] = stepID.String
-		}
-		if userID.Valid {
-			activity["user_id"] = userID.String
-		}
-		if actor.Valid {
-			activity["actor"] = actor.String
-		}
-		if actorService.Valid {
-			activity["actor_service"] = actorService.String
-		}
-		if role.Valid {
-			activity["role"] = role.String
-		}
-		if permissions.Valid {
-			activity["permissions"] = permissions.String
-		}
-		if grantedBy.Valid {
-			activity["granted_by"] = grantedBy.String
-		}
-		if grantedAt.Valid {
-			activity["granted_at"] = grantedAt.String
-		}
-		if method.Valid {
-			activity["method"] = method.String
-		}
-		if recordedAt.Valid {
-			activity["timestamp"] = recordedAt.Time.Format("2006-01-02T15:04:05Z07:00")
-		}
-
-		// Parse payload if present
-		if payload.Valid && payload.String != "" {
-			var payloadData map[string]interface{}
-			if err := json.Unmarshal([]byte(payload.String), &payloadData); err == nil {
-				// Merge payload fields into activity
-				for k, v := range payloadData {
-					if _, exists := activity[k]; !exists {
-						activity[k] = v
-					}
-				}
-			}
-		}
-
 		activities = append(activities, activity)
 	}
 
@@ -152,6 +78,66 @@ func (r *ActivityRepository) GetActivityLog(ctx context.Context, threadID string
 	}
 
 	return activities, nil
+}
+
+func scanActivityLogRow(rows pgx.Rows) (map[string]interface{}, bool) {
+	var id, activityType, threadIDVal string
+	var stepID, userID, actor, actorService, role, permissions, grantedBy, grantedAt, method sql.NullString
+	var payload sql.NullString
+	var recordedAt sql.NullTime
+
+	err := rows.Scan(
+		&id, &activityType, &threadIDVal,
+		&stepID, &userID, &actor, &actorService, &role, &permissions, &grantedBy, &grantedAt, &method,
+		&payload, &recordedAt,
+	)
+	if err != nil {
+		return nil, false
+	}
+
+	activity := map[string]interface{}{
+		"id":        id,
+		"type":      activityType,
+		"thread_id": threadIDVal,
+	}
+	for _, field := range []struct {
+		key string
+		val sql.NullString
+	}{
+		{"step_id", stepID},
+		{"user_id", userID},
+		{"actor", actor},
+		{"actor_service", actorService},
+		{"role", role},
+		{"permissions", permissions},
+		{"granted_by", grantedBy},
+		{"granted_at", grantedAt},
+		{"method", method},
+	} {
+		if field.val.Valid {
+			activity[field.key] = field.val.String
+		}
+	}
+	if recordedAt.Valid {
+		activity["timestamp"] = recordedAt.Time.Format("2006-01-02T15:04:05Z07:00")
+	}
+	mergeActivityPayload(activity, payload)
+	return activity, true
+}
+
+func mergeActivityPayload(activity map[string]interface{}, payload sql.NullString) {
+	if !payload.Valid || payload.String == "" {
+		return
+	}
+	var payloadData map[string]interface{}
+	if err := json.Unmarshal([]byte(payload.String), &payloadData); err != nil {
+		return
+	}
+	for k, v := range payloadData {
+		if _, exists := activity[k]; !exists {
+			activity[k] = v
+		}
+	}
 }
 
 // activityRow holds the fields of a single chained ledger activity
@@ -182,6 +168,30 @@ type activityRow struct {
 // other, meaning recorded_at order can differ from hash-chain order. Instead we load
 // all rows into a map keyed by prev_hash and walk the chain from the genesis event —
 // exactly mirroring how the chain was originally built.
+type activityChainSnapshot struct {
+	threadLastHash   string
+	threadEventCount int
+	threadStatus     string
+	sealRaw          []byte
+	byPrevHash       map[string]*activityRow
+	totalRows        int
+	foundThread      bool
+}
+
+func failHashChain(status *domain.HashChainStatus, msg string, brokenAt *time.Time, totalEvents *int) *domain.HashChainStatus {
+	status.Verified = false
+	status.SignatureVerified = false
+	status.Error = &msg
+	if brokenAt != nil {
+		t := *brokenAt
+		status.BrokenAt = &t
+	}
+	if totalEvents != nil {
+		status.TotalEvents = *totalEvents
+	}
+	return status
+}
+
 func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID string) (*domain.HashChainStatus, error) {
 	status := &domain.HashChainStatus{
 		Verified:          true,
@@ -190,16 +200,39 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		SignatureVerified: false,
 	}
 
+	snap, earlyFail, err := r.loadActivityChainSnapshot(ctx, threadID, status)
+	if err != nil {
+		return nil, err
+	}
+	if earlyFail {
+		return status, nil
+	}
+	if !snap.foundThread {
+		return failHashChain(status, "Thread record not found for activity chain", nil, nil), nil
+	}
+	if snap.totalRows == 0 {
+		return verifyEmptyActivityChain(snap, status), nil
+	}
+
+	prevHash, eventCount, ok := walkActivityChain(snap.byPrevHash, snap.totalRows, status)
+	if !ok {
+		return status, nil
+	}
+	status.TotalEvents = snap.totalRows
+	if errMsg := verifyChainEndpoints(snap, prevHash, eventCount); errMsg != "" {
+		return failHashChain(status, errMsg, nil, nil), nil
+	}
+	if err := r.verifyThreadIntegritySeal(ctx, threadID, snap, prevHash, eventCount, status); err != nil {
+		return nil, err
+	}
+	return status, nil
+}
+
+func (r *ActivityRepository) loadActivityChainSnapshot(ctx context.Context, threadID string, status *domain.HashChainStatus) (*activityChainSnapshot, bool, error) {
 	// Load thread tip, count, status, hybrid PQ seal, and every chained activity row
 	// (step_recorded, validation_result, step_denied) in a single LEFT JOIN query so
 	// total-deletion tampering (DELETE FROM thread_activities) is always caught without
 	// a second round-trip.
-	var (
-		threadLastHash   string
-		threadEventCount int
-		threadStatus     string
-		sealRaw          []byte
-	)
 	query := `
 		SELECT
 			COALESCE(t.last_hash, ''),
@@ -230,84 +263,58 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 
 	rows, err := r.pool.Query(ctx, query, threadID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query activity chain: %w", err)
+		return nil, false, fmt.Errorf("failed to query activity chain: %w", err)
 	}
 	defer rows.Close()
 
-	// Build a map keyed by prevHash so we can walk forward from "".
-	byPrevHash := make(map[string]*activityRow)
-	totalRows := 0
-	foundThread := false
+	snap := &activityChainSnapshot{
+		byPrevHash: make(map[string]*activityRow),
+	}
 
 	for rows.Next() {
 		var hasActivity bool
-		var activityType, stepID, storedHash, storedPrevHash, tid, stepUUID, stepName, stepStatus, actor, actorService, contentHash, contextJSON, payloadJSON string
-		var recordedAt time.Time
-
+		row := &activityRow{}
 		if err := rows.Scan(
-			&threadLastHash, &threadEventCount, &threadStatus, &sealRaw,
+			&snap.threadLastHash, &snap.threadEventCount, &snap.threadStatus, &snap.sealRaw,
 			&hasActivity,
-			&activityType, &stepID, &storedHash, &storedPrevHash, &tid, &stepUUID, &stepName, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &payloadJSON, &recordedAt,
+			&row.activityType, &row.stepID, &row.hash, &row.prevHash, &row.threadID,
+			&row.stepUUID, &row.stepName, &row.status, &row.actor, &row.actorService,
+			&row.contentHash, &row.contextJSON, &row.payloadJSON, &row.recordedAt,
 		); err != nil {
-			return nil, fmt.Errorf("failed to scan row: %w", err)
+			return nil, false, fmt.Errorf("failed to scan row: %w", err)
 		}
-		foundThread = true
+		snap.foundThread = true
 		if !hasActivity {
 			continue
 		}
-		totalRows++
+		snap.totalRows++
 
-		if !ledger.IsValidStepHashFormat(storedHash) {
-			t := recordedAt
-			errMsg := "Invalid or unsupported activity hash format"
-			status.Verified = false
-			status.BrokenAt = &t
-			status.Error = &errMsg
-			status.TotalEvents = totalRows
-			return status, nil
+		if !ledger.IsValidStepHashFormat(row.hash) {
+			total := snap.totalRows
+			failHashChain(status, "Invalid or unsupported activity hash format", &row.recordedAt, &total)
+			return snap, true, nil
 		}
-
-		row := &activityRow{
-			activityType: activityType,
-			stepID:       stepID,
-			hash:         storedHash,
-			prevHash:     storedPrevHash,
-			threadID:     tid,
-			stepUUID:     stepUUID,
-			stepName:     stepName,
-			status:       stepStatus,
-			actor:        actor,
-			actorService: actorService,
-			contentHash:  contentHash,
-			contextJSON:  contextJSON,
-			payloadJSON:  payloadJSON,
-			recordedAt:   recordedAt,
-		}
-		if _, exists := byPrevHash[storedPrevHash]; !exists {
-			byPrevHash[storedPrevHash] = row
+		if _, exists := snap.byPrevHash[row.prevHash]; !exists {
+			snap.byPrevHash[row.prevHash] = row
 		}
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("rows error: %w", err)
+		return nil, false, fmt.Errorf("rows error: %w", err)
 	}
-	if !foundThread {
-		status.Verified = false
-		errMsg := "Thread record not found for activity chain"
-		status.Error = &errMsg
-		return status, nil
-	}
+	return snap, false, nil
+}
 
-	if totalRows == 0 {
-		status.TotalEvents = 0
-		if threadEventCount > 0 || threadLastHash != "" || len(sealRaw) > 0 {
-			status.Verified = false
-			errMsg := fmt.Sprintf("Activity records missing: thread recorded %d events, activity log has 0", threadEventCount)
-			status.Error = &errMsg
-		}
-		return status, nil
+func verifyEmptyActivityChain(snap *activityChainSnapshot, status *domain.HashChainStatus) *domain.HashChainStatus {
+	status.TotalEvents = 0
+	if snap.threadEventCount > 0 || snap.threadLastHash != "" || len(snap.sealRaw) > 0 {
+		msg := fmt.Sprintf("Activity records missing: thread recorded %d events, activity log has 0", snap.threadEventCount)
+		return failHashChain(status, msg, nil, nil)
 	}
+	return status
+}
 
+func walkActivityChain(byPrevHash map[string]*activityRow, totalRows int, status *domain.HashChainStatus) (string, int, bool) {
 	// Walk the chain starting from the genesis event (prevHash == "").
 	prevHash := ""
 	eventCount := 0
@@ -322,55 +329,45 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 		eventCount++
 
 		if errMsg := verifyActivityRow(prevHash, row); errMsg != "" {
-			t := row.recordedAt
-			status.Verified = false
-			status.BrokenAt = &t
-			status.Error = &errMsg
-			status.TotalEvents = eventCount
-			return status, nil
+			failHashChain(status, errMsg, &row.recordedAt, &eventCount)
+			return "", eventCount, false
 		}
-
 		prevHash = row.hash
 	}
+	return prevHash, eventCount, true
+}
 
-	status.TotalEvents = totalRows
-
+func verifyChainEndpoints(snap *activityChainSnapshot, prevHash string, eventCount int) string {
 	// If we traversed fewer events than exist in the DB the chain has gaps or forks.
-	if eventCount != totalRows {
-		status.Verified = false
-		errMsg := fmt.Sprintf("Chain incomplete: traversed %d of %d events (disconnected or duplicate prev_hash)", eventCount, totalRows)
-		status.Error = &errMsg
-		return status, nil
+	if eventCount != snap.totalRows {
+		return fmt.Sprintf("Chain incomplete: traversed %d of %d events (disconnected or duplicate prev_hash)", eventCount, snap.totalRows)
 	}
+	if snap.threadLastHash != prevHash {
+		return "Chain tip mismatch with thread last_hash (possible tail truncation)"
+	}
+	if snap.threadEventCount != eventCount {
+		return fmt.Sprintf("Event count mismatch: thread recorded %d events, activity log has %d", snap.threadEventCount, eventCount)
+	}
+	return ""
+}
 
-	if threadLastHash != prevHash {
-		status.Verified = false
-		errMsg := "Chain tip mismatch with thread last_hash (possible tail truncation)"
-		status.Error = &errMsg
-		return status, nil
-	}
-	if threadEventCount != eventCount {
-		status.Verified = false
-		errMsg := fmt.Sprintf("Event count mismatch: thread recorded %d events, activity log has %d", threadEventCount, eventCount)
-		status.Error = &errMsg
-		return status, nil
-	}
-
-	if len(sealRaw) == 0 {
-		status.Verified = false
-		status.SignatureVerified = false
-		errMsg := "Thread integrity seal is missing"
-		status.Error = &errMsg
-		return status, nil
+func (r *ActivityRepository) verifyThreadIntegritySeal(
+	ctx context.Context,
+	threadID string,
+	snap *activityChainSnapshot,
+	prevHash string,
+	eventCount int,
+	status *domain.HashChainStatus,
+) error {
+	if len(snap.sealRaw) == 0 {
+		failHashChain(status, "Thread integrity seal is missing", nil, nil)
+		return nil
 	}
 
 	var seal ledger.Seal
-	if err := json.Unmarshal(sealRaw, &seal); err != nil {
-		status.Verified = false
-		status.SignatureVerified = false
-		errMsg := fmt.Sprintf("Invalid thread integrity seal: %v", err)
-		status.Error = &errMsg
-		return status, nil
+	if err := json.Unmarshal(snap.sealRaw, &seal); err != nil {
+		failHashChain(status, fmt.Sprintf("Invalid thread integrity seal: %v", err), nil, nil)
+		return nil
 	}
 	status.KeyID = seal.KeyID
 	status.Seal = seal
@@ -380,39 +377,34 @@ func (r *ActivityRepository) VerifyActivityChain(ctx context.Context, threadID s
 	}
 
 	if r.signingKeys == nil {
-		status.Verified = false
-		status.SignatureVerified = false
-		errMsg := "Signing key repository is not configured"
-		status.Error = &errMsg
-		return status, nil
+		failHashChain(status, "Signing key repository is not configured", nil, nil)
+		return nil
 	}
 
 	pub, err := r.signingKeys.GetPublicKey(ctx, seal.KeyID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load signing public key %q: %w", seal.KeyID, err)
+		return fmt.Errorf("failed to load signing public key %q: %w", seal.KeyID, err)
 	}
 	if err := ledger.VerifySeal(pub, &seal); err != nil {
-		status.Verified = false
-		status.SignatureVerified = false
-		errMsg := fmt.Sprintf("Thread integrity seal verification failed: %v", err)
-		status.Error = &errMsg
-		return status, nil
+		failHashChain(status, fmt.Sprintf("Thread integrity seal verification failed: %v", err), nil, nil)
+		return nil
 	}
 
-	if seal.Payload.ThreadID != threadID ||
-		seal.Payload.LastHash != prevHash ||
-		seal.Payload.EventCount != eventCount ||
-		seal.Payload.Status != threadStatus {
-		status.Verified = false
-		status.SignatureVerified = false
-		errMsg := "Thread integrity seal payload does not match verified chain state"
-		status.Error = &errMsg
-		return status, nil
+	if !sealPayloadMatchesChain(seal, threadID, snap, prevHash, eventCount) {
+		failHashChain(status, "Thread integrity seal payload does not match verified chain state", nil, nil)
+		return nil
 	}
 
 	status.Verified = true
 	status.SignatureVerified = true
-	return status, nil
+	return nil
+}
+
+func sealPayloadMatchesChain(seal ledger.Seal, threadID string, snap *activityChainSnapshot, prevHash string, eventCount int) bool {
+	return seal.Payload.ThreadID == threadID &&
+		seal.Payload.LastHash == prevHash &&
+		seal.Payload.EventCount == eventCount &&
+		seal.Payload.Status == snap.threadStatus
 }
 
 // InspectStepHash fetches a step's hash, prevHash, and SHA3-256 verification status in one SQL query.
@@ -467,6 +459,26 @@ func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, thread
 	if len(steps) == 0 {
 		return nil
 	}
+	stepNames, idempKeys, byKey := indexStepsByKey(steps)
+	if len(byKey) == 0 {
+		return nil
+	}
+
+	rows, err := r.queryBatchStepHashes(ctx, threadID, stepNames, idempKeys, verify)
+	if err != nil {
+		return fmt.Errorf("batch query step hashes: %w", err)
+	}
+	defer rows.Close()
+
+	matchedKeys, err := scanBatchStepHashRows(rows, threadID, byKey, verify)
+	if err != nil {
+		return err
+	}
+	markUnmatchedStepHashes(byKey, matchedKeys, verify)
+	return nil
+}
+
+func indexStepsByKey(steps []*domain.StepStateInfo) ([]string, []string, map[string][]*domain.StepStateInfo) {
 	stepNames := make([]string, 0, len(steps))
 	idempKeys := make([]string, 0, len(steps))
 	byKey := make(map[string][]*domain.StepStateInfo, len(steps))
@@ -481,14 +493,12 @@ func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, thread
 		}
 		byKey[k] = append(byKey[k], st)
 	}
-	if len(byKey) == 0 {
-		return nil
-	}
+	return stepNames, idempKeys, byKey
+}
 
-	var rows pgx.Rows
-	var err error
+func (r *ActivityRepository) queryBatchStepHashes(ctx context.Context, threadID string, stepNames, idempKeys []string, verify bool) (pgx.Rows, error) {
 	if verify {
-		rows, err = r.pool.Query(ctx, `
+		return r.pool.Query(ctx, `
 			SELECT DISTINCT ON (ta.payload->>'step_name', ta.payload->>'idempotency_key')
 				COALESCE(ta.payload->>'step_name', '') AS key_step_name,
 				COALESCE(ta.payload->>'idempotency_key', '') AS key_idemp,
@@ -509,64 +519,78 @@ func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, thread
 				AND ta.payload->>'idempotency_key' = k.idemp_key
 			ORDER BY ta.payload->>'step_name', ta.payload->>'idempotency_key', ta.recorded_at DESC
 		`, threadID, stepNames, idempKeys)
-	} else {
-		rows, err = r.pool.Query(ctx, `
-			SELECT DISTINCT ON (ta.payload->>'step_name', ta.payload->>'idempotency_key')
-				COALESCE(ta.payload->>'step_name', '') AS key_step_name,
-				COALESCE(ta.payload->>'idempotency_key', '') AS key_idemp,
-				COALESCE(ta.hash, '') AS hash,
-				COALESCE(ta.prev_hash, '') AS prev_hash
-			FROM UNNEST($2::text[], $3::text[]) AS k(step_name, idemp_key)
-			JOIN thread_activities ta
-				ON ta.thread_id = $1
-				AND ta.activity_type = 'step_recorded'
-				AND ta.payload->>'step_name' = k.step_name
-				AND ta.payload->>'idempotency_key' = k.idemp_key
-			ORDER BY ta.payload->>'step_name', ta.payload->>'idempotency_key', ta.recorded_at DESC
-		`, threadID, stepNames, idempKeys)
 	}
-	if err != nil {
-		return fmt.Errorf("batch query step hashes: %w", err)
-	}
-	defer rows.Close()
+	return r.pool.Query(ctx, `
+		SELECT DISTINCT ON (ta.payload->>'step_name', ta.payload->>'idempotency_key')
+			COALESCE(ta.payload->>'step_name', '') AS key_step_name,
+			COALESCE(ta.payload->>'idempotency_key', '') AS key_idemp,
+			COALESCE(ta.hash, '') AS hash,
+			COALESCE(ta.prev_hash, '') AS prev_hash
+		FROM UNNEST($2::text[], $3::text[]) AS k(step_name, idemp_key)
+		JOIN thread_activities ta
+			ON ta.thread_id = $1
+			AND ta.activity_type = 'step_recorded'
+			AND ta.payload->>'step_name' = k.step_name
+			AND ta.payload->>'idempotency_key' = k.idemp_key
+		ORDER BY ta.payload->>'step_name', ta.payload->>'idempotency_key', ta.recorded_at DESC
+	`, threadID, stepNames, idempKeys)
+}
 
+func scanBatchStepHashRows(rows pgx.Rows, threadID string, byKey map[string][]*domain.StepStateInfo, verify bool) (map[string]struct{}, error) {
 	matchedKeys := make(map[string]struct{}, len(byKey))
 	for rows.Next() {
-		var keyStep, keyIdemp, hash, prevHash string
+		var key string
+		var err error
 		if verify {
-			var stepUUID, stepStatus, actor, actorService, contentHash, contextJSON string
-			var recordedAt time.Time
-			if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash, &stepUUID, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt); err != nil {
-				return fmt.Errorf("scan batch step verification: %w", err)
-			}
-			vOK, vErr := evaluateStepRowVerification(threadID, hash, prevHash, stepUUID, keyStep, stepStatus, actor, actorService, contentHash, contextJSON, recordedAt)
-			k := keyStep + "\x00" + keyIdemp
-			matchedKeys[k] = struct{}{}
-			for _, st := range byKey[k] {
-				st.StepHashLoaded = true
-				st.CachedHash = hash
-				st.CachedPrevHash = prevHash
-				st.StepVerifiedLoaded = true
-				st.CachedVerified = vOK
-				st.CachedVerifyErrMsg = vErr
-			}
+			key, err = scanVerifiedStepHashRow(rows, threadID, byKey)
 		} else {
-			if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash); err != nil {
-				return fmt.Errorf("scan batch step hashes: %w", err)
-			}
-			k := keyStep + "\x00" + keyIdemp
-			matchedKeys[k] = struct{}{}
-			for _, st := range byKey[k] {
-				st.StepHashLoaded = true
-				st.CachedHash = hash
-				st.CachedPrevHash = prevHash
-			}
+			key, err = scanPlainStepHashRow(rows, byKey)
 		}
+		if err != nil {
+			return nil, err
+		}
+		matchedKeys[key] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate batch step hashes: %w", err)
+		return nil, fmt.Errorf("iterate batch step hashes: %w", err)
 	}
+	return matchedKeys, nil
+}
 
+func scanVerifiedStepHashRow(rows pgx.Rows, threadID string, byKey map[string][]*domain.StepStateInfo) (string, error) {
+	var keyStep, keyIdemp, hash, prevHash, stepUUID, stepStatus, actor, actorService, contentHash, contextJSON string
+	var recordedAt time.Time
+	if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash, &stepUUID, &stepStatus, &actor, &actorService, &contentHash, &contextJSON, &recordedAt); err != nil {
+		return "", fmt.Errorf("scan batch step verification: %w", err)
+	}
+	vOK, vErr := evaluateStepRowVerification(threadID, hash, prevHash, stepUUID, keyStep, stepStatus, actor, actorService, contentHash, contextJSON, recordedAt)
+	k := keyStep + "\x00" + keyIdemp
+	for _, st := range byKey[k] {
+		st.StepHashLoaded = true
+		st.CachedHash = hash
+		st.CachedPrevHash = prevHash
+		st.StepVerifiedLoaded = true
+		st.CachedVerified = vOK
+		st.CachedVerifyErrMsg = vErr
+	}
+	return k, nil
+}
+
+func scanPlainStepHashRow(rows pgx.Rows, byKey map[string][]*domain.StepStateInfo) (string, error) {
+	var keyStep, keyIdemp, hash, prevHash string
+	if err := rows.Scan(&keyStep, &keyIdemp, &hash, &prevHash); err != nil {
+		return "", fmt.Errorf("scan batch step hashes: %w", err)
+	}
+	k := keyStep + "\x00" + keyIdemp
+	for _, st := range byKey[k] {
+		st.StepHashLoaded = true
+		st.CachedHash = hash
+		st.CachedPrevHash = prevHash
+	}
+	return k, nil
+}
+
+func markUnmatchedStepHashes(byKey map[string][]*domain.StepStateInfo, matchedKeys map[string]struct{}, verify bool) {
 	for k, list := range byKey {
 		if _, found := matchedKeys[k]; found {
 			continue
@@ -582,7 +606,6 @@ func (r *ActivityRepository) BatchPopulateStepHashes(ctx context.Context, thread
 			}
 		}
 	}
-	return nil
 }
 
 func verifyActivityRow(prevHash string, row *activityRow) string {

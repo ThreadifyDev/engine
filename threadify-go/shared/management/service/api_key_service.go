@@ -45,11 +45,8 @@ func (s *APIKeyService) CreateAPIKey(
 	companyID string,
 	req *domain.CreateAPIKeyCmd,
 ) (*domain.APIKeyCredentials, error) {
-	if req.Name == "" {
-		return nil, ErrApiKeyNameRequired
-	}
-	if req.ExpiresAt != nil && (req.ExpiresIn != nil || !req.ExpiresAt.After(time.Now())) {
-		return nil, ErrInvalidApiKeyExpiry
+	if err := validateCreateAPIKeyRequest(req); err != nil {
+		return nil, err
 	}
 
 	key, err := utils.GenerateAPIKey()
@@ -61,64 +58,78 @@ func (s *APIKeyService) CreateAPIKey(
 		return nil, err
 	}
 
-	var expiresAt *time.Time
-	if req.ExpiresIn != nil && *req.ExpiresIn > 0 {
-		expiry := time.Now().AddDate(0, 0, *req.ExpiresIn)
-		expiresAt = &expiry
-	} else if req.ExpiresAt != nil {
-		expiry := req.ExpiresAt.UTC()
-		expiresAt = &expiry
-	}
-
+	expiresAt := computeAPIKeyExpiry(req)
 	keyHash := utils.HashAPIKey(key)
 	keyPrefix := utils.GetKeyPrefix(key)
 
 	if req.ServiceAccountID != nil {
-		apiKey := &domain.APIKey{
-			ID:               utils.GenerateID(),
-			KeyHash:          keyHash,
-			KeyPrefix:        keyPrefix,
-			Name:             req.Name,
-			ServiceAccountID: req.ServiceAccountID,
-			CompanyID:        companyID,
-			ExpiresAt:        expiresAt,
-			CreatedAt:        time.Now(),
-		}
-		callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
-		if err := s.apiKeyRepo.CreateForExistingServiceAccount(ctx, apiKey, restricted, callerTeam); err != nil {
-			s.logger.Error("create api key: failed for existing service account",
-				zap.String("company_id", companyID),
-				zap.String("service_account_id", *req.ServiceAccountID),
-				zap.Error(err),
-			)
-			return nil, err
-		}
-		s.logger.Info("create api key: key created",
-			zap.String("key_id", apiKey.ID),
-			zap.String("key_prefix", keyPrefix),
-			zap.String("company_id", companyID),
-			zap.String("name", req.Name),
-		)
-		return &domain.APIKeyCredentials{
-			Key:       key,
-			KeyPrefix: keyPrefix,
-			APIKey:    apiKey,
-		}, nil
+		return s.createKeyForExistingServiceAccount(ctx, companyID, req, key, keyHash, keyPrefix, expiresAt)
 	}
+	return s.createKeyWithNewServiceAccount(ctx, userID, companyID, req, key, keyHash, keyPrefix, expiresAt)
+}
 
-	role := defaultServiceAccountRole
-	if req.CreateServiceAccount && req.ServiceAccountRole != nil {
-		role = *req.ServiceAccountRole
+func validateCreateAPIKeyRequest(req *domain.CreateAPIKeyCmd) error {
+	if req.Name == "" {
+		return ErrApiKeyNameRequired
 	}
-	if req.CreateServiceAccount {
-		apiLevelRoles := s.rbacLoader.GetRolesByLevel("api_level")
-		if _, exists := apiLevelRoles[role]; !exists {
-			s.logger.Warn("resolve service account: invalid role",
-				zap.String("role", role),
-				zap.String("company_id", companyID),
-			)
-			return nil, ErrInvalidServiceAccountRole
-		}
+	if req.ExpiresAt != nil && (req.ExpiresIn != nil || !req.ExpiresAt.After(time.Now())) {
+		return ErrInvalidApiKeyExpiry
+	}
+	return nil
+}
+
+func computeAPIKeyExpiry(req *domain.CreateAPIKeyCmd) *time.Time {
+	if req.ExpiresIn != nil && *req.ExpiresIn > 0 {
+		expiry := time.Now().AddDate(0, 0, *req.ExpiresIn)
+		return &expiry
+	}
+	if req.ExpiresAt != nil {
+		expiry := req.ExpiresAt.UTC()
+		return &expiry
+	}
+	return nil
+}
+
+func (s *APIKeyService) createKeyForExistingServiceAccount(
+	ctx context.Context,
+	companyID string,
+	req *domain.CreateAPIKeyCmd,
+	key, keyHash, keyPrefix string,
+	expiresAt *time.Time,
+) (*domain.APIKeyCredentials, error) {
+	apiKey := &domain.APIKey{
+		ID:               utils.GenerateID(),
+		KeyHash:          keyHash,
+		KeyPrefix:        keyPrefix,
+		Name:             req.Name,
+		ServiceAccountID: req.ServiceAccountID,
+		CompanyID:        companyID,
+		ExpiresAt:        expiresAt,
+		CreatedAt:        time.Now(),
+	}
+	callerTeam, restricted := sharedauth.CallerTeamScope(ctx)
+	if err := s.apiKeyRepo.CreateForExistingServiceAccount(ctx, apiKey, restricted, callerTeam); err != nil {
+		s.logger.Error("create api key: failed for existing service account",
+			zap.String("company_id", companyID),
+			zap.String("service_account_id", *req.ServiceAccountID),
+			zap.Error(err),
+		)
+		return nil, err
+	}
+	s.logAPIKeyCreated(apiKey.ID, keyPrefix, companyID, req.Name)
+	return &domain.APIKeyCredentials{Key: key, KeyPrefix: keyPrefix, APIKey: apiKey}, nil
+}
+
+func (s *APIKeyService) createKeyWithNewServiceAccount(
+	ctx context.Context,
+	userID, companyID string,
+	req *domain.CreateAPIKeyCmd,
+	key, keyHash, keyPrefix string,
+	expiresAt *time.Time,
+) (*domain.APIKeyCredentials, error) {
+	role, err := s.resolveNewServiceAccountRole(companyID, req)
+	if err != nil {
+		return nil, err
 	}
 	saName := req.Name
 	if !req.CreateServiceAccount {
@@ -157,17 +168,36 @@ func (s *APIKeyService) CreateAPIKey(
 		)
 		return nil, err
 	}
+	s.logAPIKeyCreated(apiKey.ID, keyPrefix, companyID, req.Name)
+	return &domain.APIKeyCredentials{Key: key, KeyPrefix: keyPrefix, APIKey: apiKey}, nil
+}
+
+func (s *APIKeyService) resolveNewServiceAccountRole(companyID string, req *domain.CreateAPIKeyCmd) (string, error) {
+	role := defaultServiceAccountRole
+	if !req.CreateServiceAccount {
+		return role, nil
+	}
+	if req.ServiceAccountRole != nil {
+		role = *req.ServiceAccountRole
+	}
+	apiLevelRoles := s.rbacLoader.GetRolesByLevel("api_level")
+	if _, exists := apiLevelRoles[role]; !exists {
+		s.logger.Warn("resolve service account: invalid role",
+			zap.String("role", role),
+			zap.String("company_id", companyID),
+		)
+		return "", ErrInvalidServiceAccountRole
+	}
+	return role, nil
+}
+
+func (s *APIKeyService) logAPIKeyCreated(keyID, keyPrefix, companyID, name string) {
 	s.logger.Info("create api key: key created",
-		zap.String("key_id", apiKey.ID),
+		zap.String("key_id", keyID),
 		zap.String("key_prefix", keyPrefix),
 		zap.String("company_id", companyID),
-		zap.String("name", req.Name),
+		zap.String("name", name),
 	)
-	return &domain.APIKeyCredentials{
-		Key:       key,
-		KeyPrefix: keyPrefix,
-		APIKey:    apiKey,
-	}, nil
 }
 
 func (s *APIKeyService) ListAPIKeys(ctx context.Context, companyID string) ([]*domain.APIKey, error) {
@@ -229,22 +259,33 @@ func (s *APIKeyService) ValidateAPIKey(ctx context.Context, key string) (*domain
 		s.logger.Error("validate api key: failed to fetch key", zap.Error(err))
 		return nil, err
 	}
+	if err := s.checkAPIKeyActive(apiKey, userActive); err != nil {
+		return nil, err
+	}
+	return apiKey, nil
+}
+
+func (s *APIKeyService) checkAPIKeyActive(apiKey *domain.APIKey, userActive bool) error {
 	if apiKey == nil {
-		return nil, ErrInvalidApiKey
+		return ErrInvalidApiKey
 	}
 	if apiKey.RevokedAt != nil {
 		s.logger.Warn("validate api key: key revoked", zap.String("key_id", apiKey.ID))
-		return nil, ErrApiKeyRevoked
+		return ErrApiKeyRevoked
 	}
 	if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(time.Now()) {
 		s.logger.Warn("validate api key: key expired",
 			zap.String("key_id", apiKey.ID),
 			zap.Time("expires_at", *apiKey.ExpiresAt),
 		)
-		return nil, ErrApiKeyExpiredAPI
+		return ErrApiKeyExpiredAPI
 	}
-	if apiKey.UserID != nil && apiKey.ServiceAccountID == nil && sharedauth.HasActiveBrowserService() && !userActive {
-		return nil, ErrInvalidApiKey
+	if isInactivePersonalAPIKey(apiKey, userActive) {
+		return ErrInvalidApiKey
 	}
-	return apiKey, nil
+	return nil
+}
+
+func isInactivePersonalAPIKey(apiKey *domain.APIKey, userActive bool) bool {
+	return apiKey.UserID != nil && apiKey.ServiceAccountID == nil && sharedauth.HasActiveBrowserService() && !userActive
 }

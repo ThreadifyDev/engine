@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -124,6 +123,75 @@ func (r *LiveThreadRepository) CheckCachedThreadTeam(threadID, teamID string, re
 	return r.mirror.CheckThreadTeam(threadID, teamID, requireWrite)
 }
 
+type liveThreadRowScan struct {
+	thread          domain.Thread
+	createdAt       time.Time
+	updatedAt       time.Time
+	completedAt     *time.Time
+	rulebookID      *string
+	rulebookName    *string
+	rulebookVersion *int
+	ownerID         sql.NullString
+	status          *string
+	errorMsg        *string
+	label           *string
+	lastHash        string
+	hashEventCount  int
+	integritySeal   []byte
+	stateVer        int64
+	tags            []string
+	refsRaw         []byte
+	teamsRaw        []byte
+}
+
+func (s *liveThreadRowScan) scanTargets(extra ...any) []any {
+	targets := []any{
+		&s.thread.ID, &s.label, &s.rulebookID, &s.rulebookName, &s.rulebookVersion,
+		&s.ownerID, &s.thread.CompanyID, &s.status, &s.errorMsg, &s.lastHash, &s.hashEventCount,
+		&s.integritySeal, &s.stateVer, &s.createdAt, &s.updatedAt, &s.completedAt,
+		&s.tags, &s.refsRaw, &s.teamsRaw,
+	}
+	return append(targets, extra...)
+}
+
+func (s *liveThreadRowScan) finalizeAndCache(mirror *ThreadMirrorStore, startEpoch uint64) *domain.Thread {
+	t := &s.thread
+	t.Tags = s.tags
+	t.OwnerID = s.ownerID.String
+	t.LastHash = s.lastHash
+	t.HashEventCount = s.hashEventCount
+	t.IntegritySeal = s.integritySeal
+	t.RulebookID = s.rulebookID
+	t.RulebookVersion = s.rulebookVersion
+	t.StartedAt = s.createdAt
+	t.CompletedAt = s.completedAt
+	if s.label != nil {
+		t.Label = *s.label
+	}
+	if s.rulebookName != nil {
+		t.RulebookName = *s.rulebookName
+	}
+	if s.status != nil {
+		t.Status = domain.NormalizeThreadStatus(*s.status)
+	} else {
+		t.Status = domain.ThreadStatusActive
+	}
+	if s.errorMsg != nil {
+		t.Error = *s.errorMsg
+	}
+	t.Refs = make(map[string]string)
+	if len(s.refsRaw) > 0 {
+		_ = json.Unmarshal(s.refsRaw, &t.Refs)
+	}
+	var mirrorTeams []MirrorThreadTeam
+	if len(s.teamsRaw) > 0 {
+		_ = json.Unmarshal(s.teamsRaw, &mirrorTeams)
+	}
+	mirror.StoreMeta(t, s.stateVer, s.hashEventCount, startEpoch)
+	mirror.StoreTeams(t.ID, mirrorTeams, startEpoch)
+	return t
+}
+
 // Get returns the thread from the clean local mirror (0 DB reads) or loads
 // thread + tags + refs + teams + state_version in a single round-trip on miss/dirty.
 func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...domain.ThreadReadOptions) (*domain.Thread, error) {
@@ -132,7 +200,8 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 	}
 	startEpoch := r.mirror.Epoch()
 
-	row := r.pool.QueryRow(ctx, `
+	var sc liveThreadRowScan
+	err := r.pool.QueryRow(ctx, `
 		SELECT
 			t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			t.owner_id, t.company_id, t.status, t.error, COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal, t.state_version,
@@ -143,98 +212,50 @@ func (r *LiveThreadRepository) Get(ctx context.Context, threadID string, _ ...do
 		FROM threads t
 		WHERE t.id = $1`,
 		threadID,
-	)
-
-	var thread domain.Thread
-	var createdAt, updatedAt time.Time
-	var completedAt *time.Time
-	var rulebookID, rulebookName *string
-	var rulebookVersion *int
-	var ownerID sql.NullString
-	var status, errorMsg, label *string
-	var lastHash string
-	var hashEventCount int
-	var integritySeal []byte
-	var stateVer int64
-	var tags []string
-	var refsRaw, teamsRaw []byte
-
-	if err := row.Scan(
-		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
-		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &hashEventCount, &integritySeal, &stateVer,
-		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &teamsRaw,
-	); err != nil {
+	).Scan(sc.scanTargets()...)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, apperrors.NewNotFoundError(apperrors.MsgThreadNotFound, shderrors.ErrThreadNotFound)
 		}
 		return nil, fmt.Errorf("get thread: %w", err)
 	}
+	return sc.finalizeAndCache(r.mirror, startEpoch), nil
+}
 
-	thread.Tags = tags
-	thread.OwnerID = ownerID.String
-	thread.LastHash = lastHash
-	thread.HashEventCount = hashEventCount
-	thread.IntegritySeal = integritySeal
-	if label != nil {
-		thread.Label = *label
+func (r *LiveThreadRepository) verifyCachedThreadScope(
+	ctx context.Context,
+	threadID, companyID string,
+	scope TeamScope,
+	cached *domain.Thread,
+) (*domain.Thread, error) {
+	if cached.CompanyID != companyID {
+		return nil, fmt.Errorf("%w: thread belongs to a different company", shderrors.ErrAccessDenied)
 	}
-	if rulebookID != nil {
-		thread.RulebookID = rulebookID
+	if scope.All {
+		return cached, nil
 	}
-	if rulebookName != nil {
-		thread.RulebookName = *rulebookName
+	if len(scope.TeamIDs) == 1 && scope.TeamIDs[0] != "" {
+		if inTeam, hit := r.mirror.CheckThreadTeam(threadID, scope.TeamIDs[0], false); hit {
+			if !inTeam {
+				return nil, shderrors.ErrAccessDenied
+			}
+			return cached, nil
+		}
 	}
-	if rulebookVersion != nil {
-		thread.RulebookVersion = rulebookVersion
+	visible, err := scope.ThreadVisible(ctx, r.pool, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("check thread team visibility: %w", err)
 	}
-	if status != nil {
-		thread.Status = domain.NormalizeThreadStatus(*status)
-	} else {
-		thread.Status = domain.ThreadStatusActive
+	if !visible {
+		return nil, shderrors.ErrAccessDenied
 	}
-	if errorMsg != nil {
-		thread.Error = *errorMsg
-	}
-	thread.StartedAt = createdAt
-	thread.CompletedAt = completedAt
-	thread.Refs = make(map[string]string)
-	if len(refsRaw) > 0 {
-		_ = json.Unmarshal(refsRaw, &thread.Refs)
-	}
-	var mirrorTeams []MirrorThreadTeam
-	if len(teamsRaw) > 0 {
-		_ = json.Unmarshal(teamsRaw, &mirrorTeams)
-	}
-	r.mirror.StoreMeta(&thread, stateVer, hashEventCount, startEpoch)
-	r.mirror.StoreTeams(thread.ID, mirrorTeams, startEpoch)
-	return &thread, nil
+	return cached, nil
 }
 
 func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context, threadID, companyID string) (*domain.Thread, error) {
 	scope := TeamScopeFromContext(ctx)
 	if cached, _, ok := r.mirror.GetCleanMeta(threadID); ok {
-		if cached.CompanyID != companyID {
-			return nil, fmt.Errorf("%w: thread belongs to a different company", shderrors.ErrAccessDenied)
-		}
-		if scope.All {
-			return cached, nil
-		}
-		if len(scope.TeamIDs) == 1 && scope.TeamIDs[0] != "" {
-			if inTeam, hit := r.mirror.CheckThreadTeam(threadID, scope.TeamIDs[0], false); hit {
-				if !inTeam {
-					return nil, shderrors.ErrAccessDenied
-				}
-				return cached, nil
-			}
-		}
-		visible, err := scope.ThreadVisible(ctx, r.pool, threadID)
-		if err != nil {
-			return nil, fmt.Errorf("check thread team visibility: %w", err)
-		}
-		if !visible {
-			return nil, shderrors.ErrAccessDenied
-		}
-		return cached, nil
+		return r.verifyCachedThreadScope(ctx, threadID, companyID, scope, cached)
 	}
 
 	startEpoch := r.mirror.Epoch()
@@ -245,7 +266,9 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 		args = append(args, scopeArgs...)
 	}
 
-	row := r.pool.QueryRow(ctx, `
+	var sc liveThreadRowScan
+	var visible bool
+	err := r.pool.QueryRow(ctx, `
 		SELECT
 			t.id, t.label, t.rulebook_id, t.rulebook_name, t.rulebook_version,
 			t.owner_id, t.company_id, t.status, t.error, COALESCE(t.last_hash, ''), t.hash_event_count, t.integrity_seal, t.state_version,
@@ -257,79 +280,22 @@ func (r *LiveThreadRepository) GetThreadWithPermissionCheck(ctx context.Context,
 		FROM threads t
 		WHERE t.id = $1`,
 		args...,
-	)
-
-	var thread domain.Thread
-	var createdAt, updatedAt time.Time
-	var completedAt *time.Time
-	var rulebookID, rulebookName *string
-	var rulebookVersion *int
-	var ownerID sql.NullString
-	var status, errorMsg, label *string
-	var lastHash string
-	var hashEventCount int
-	var integritySeal []byte
-	var stateVer int64
-	var tags []string
-	var refsRaw, teamsRaw []byte
-	var visible bool
-
-	if err := row.Scan(
-		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
-		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &hashEventCount, &integritySeal, &stateVer,
-		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &teamsRaw, &visible,
-	); err != nil {
+	).Scan(sc.scanTargets(&visible)...)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, apperrors.NewNotFoundError(apperrors.MsgThreadNotFound, shderrors.ErrThreadNotFound)
 		}
 		return nil, fmt.Errorf("get thread: %w", err)
 	}
 
-	thread.Tags = tags
-	thread.OwnerID = ownerID.String
-	thread.LastHash = lastHash
-	thread.HashEventCount = hashEventCount
-	thread.IntegritySeal = integritySeal
-	if label != nil {
-		thread.Label = *label
-	}
-	if rulebookID != nil {
-		thread.RulebookID = rulebookID
-	}
-	if rulebookName != nil {
-		thread.RulebookName = *rulebookName
-	}
-	if rulebookVersion != nil {
-		thread.RulebookVersion = rulebookVersion
-	}
-	if status != nil {
-		thread.Status = domain.NormalizeThreadStatus(*status)
-	} else {
-		thread.Status = domain.ThreadStatusActive
-	}
-	if errorMsg != nil {
-		thread.Error = *errorMsg
-	}
-	thread.StartedAt = createdAt
-	thread.CompletedAt = completedAt
-	thread.Refs = make(map[string]string)
-	if len(refsRaw) > 0 {
-		_ = json.Unmarshal(refsRaw, &thread.Refs)
-	}
-	var mirrorTeams []MirrorThreadTeam
-	if len(teamsRaw) > 0 {
-		_ = json.Unmarshal(teamsRaw, &mirrorTeams)
-	}
-	r.mirror.StoreMeta(&thread, stateVer, hashEventCount, startEpoch)
-	r.mirror.StoreTeams(thread.ID, mirrorTeams, startEpoch)
-
+	thread := sc.finalizeAndCache(r.mirror, startEpoch)
 	if thread.CompanyID != companyID {
 		return nil, fmt.Errorf("%w: thread belongs to a different company", shderrors.ErrAccessDenied)
 	}
 	if !visible {
 		return nil, shderrors.ErrAccessDenied
 	}
-	return &thread, nil
+	return thread, nil
 }
 
 // GetStepStatus checks local mirror idempotency memory first (0 DB reads when clean),
@@ -391,6 +357,32 @@ func (r *LiveThreadRepository) UpdateThreadStatus(ctx context.Context, threadID 
 	return r.UpdateTerminalStatusAndWaits(ctx, threadID, status, "Thread "+status.String(), timestamp)
 }
 
+type threadHashState struct {
+	lastHash string
+	status   string
+	count    int
+}
+
+func (r *LiveThreadRepository) loadHashHint(ctx context.Context, threadID string) (threadHashState, bool, error) {
+	if h, st, cnt, ok := r.mirror.GetHashHint(threadID); ok {
+		return threadHashState{lastHash: h, status: st, count: cnt}, true, nil
+	}
+	var state threadHashState
+	err := r.pool.QueryRow(ctx, `
+		SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, `+domain.SQLThreadStatusActive+`)
+		FROM threads
+		WHERE id = $1`,
+		threadID,
+	).Scan(&state.lastHash, &state.count, &state.status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return threadHashState{}, false, nil
+	}
+	if err != nil {
+		return threadHashState{}, false, err
+	}
+	return state, true, nil
+}
+
 // UpdateTerminalStatusAndWaits pre-signs the PQ integrity seal outside any DB lock
 // and commits the terminal status update + wait/grant cancellation + pg_notify in 1 optimistic CAS CTE.
 func (r *LiveThreadRepository) UpdateTerminalStatusAndWaits(ctx context.Context, threadID string, status domain.ThreadStatus, waitMessage string, timestamp time.Time) error {
@@ -402,128 +394,121 @@ func (r *LiveThreadRepository) UpdateTerminalStatusAndWaits(ctx context.Context,
 		notifyPayload = r.notifier.Payload(threadID)
 	}
 
-	hintHash, hintStatusRaw, hintCount, hasHint := r.mirror.GetHashHint(threadID)
-	hintStatus := domain.NormalizeThreadStatus(hintStatusRaw)
-	if hasHint && hintStatus.IsTerminal() {
-		return nil
+	hint, found, err := r.loadHashHint(ctx, threadID)
+	if err != nil {
+		return fmt.Errorf("query thread for status update: %w", err)
 	}
-	if !hasHint {
-		err := r.pool.QueryRow(ctx, `
-			SELECT COALESCE(status, `+domain.SQLThreadStatusActive+`), COALESCE(last_hash, ''), hash_event_count
-			FROM threads
-			WHERE id = $1`,
-			threadID,
-		).Scan(&hintStatusRaw, &hintHash, &hintCount)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("query thread for status update: %w", err)
-		}
-		hintStatus = domain.NormalizeThreadStatus(hintStatusRaw)
-		if hintStatus.IsTerminal() {
-			return nil
-		}
+	if !found || domain.NormalizeThreadStatus(hint.status).IsTerminal() {
+		return nil
 	}
 
 	const maxAttempts = 6
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		var sealJSON []byte
-		var err error
-		if hintHash != "" && r.signingKeys != nil {
-			sealJSON, err = r.buildSealJSON(ctx, threadID, hintHash, hintCount, status)
-			if err != nil {
-				return fmt.Errorf("seal terminal thread state: %w", err)
-			}
-		}
-
-		var (
-			curStatusRaw string
-			curHash      string
-			curCount     int
-			updated      bool
-			newVer       int64
-		)
-		err = r.pool.QueryRow(ctx, `
-			WITH cur AS (
-				SELECT COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status,
-				       COALESCE(last_hash, '') AS last_hash,
-				       hash_event_count
-				FROM threads
-				WHERE id = $1
-				FOR NO KEY UPDATE
-			),
-			upd AS (
-				UPDATE threads
-				SET status = $2::varchar,
-				    integrity_seal = COALESCE($6::jsonb, integrity_seal),
-				    state_version = state_version + 1,
-				    completed_at = CASE WHEN $2::varchar = `+domain.SQLThreadStatusCompleted+` THEN COALESCE(completed_at, $3) ELSE completed_at END,
-				    closed_at = CASE WHEN $2::varchar IN (`+domain.SQLThreadStatusClosedAtList+`) THEN COALESCE(closed_at, $3) ELSE closed_at END,
-				    updated_at = $3
-				FROM cur
-				WHERE threads.id = $1
-				  AND cur.status NOT IN (`+domain.SQLThreadStatusTerminalList+`)
-				  AND cur.last_hash = $7
-				  AND cur.hash_event_count = $8
-				RETURNING threads.state_version
-			),
-			val AS (
-				UPDATE thread_step_validations
-				SET decision = $2::varchar,
-				    payload = jsonb_build_object(
-				        'action', 'waitFor',
-				        'status', 'success',
-				        'threadId', thread_id,
-				        'stepName', step_name,
-				        'stepId', step_id,
-				        'invocationId', COALESCE(invocation_id, ''),
-				        'decision', $2::text,
-				        'message', $9::text
-				    ),
-				    pending_state = NULL,
-				    updated_at = NOW()
-				WHERE EXISTS (SELECT 1 FROM upd)
-				  AND thread_id = $1
-				  AND pending_state IS NOT NULL
-			),
-			gr AS (
-				UPDATE thread_step_grants
-				SET decision = 'cancelled', updated_at = NOW()
-				WHERE EXISTS (SELECT 1 FROM upd)
-				  AND thread_id = $1
-				  AND decision = 'allowed'
-			)
-			SELECT cur.status,
-			       cur.last_hash,
-			       cur.hash_event_count,
-			       EXISTS(SELECT 1 FROM upd),
-			       COALESCE((SELECT state_version FROM upd), 0),
-			       CASE WHEN EXISTS(SELECT 1 FROM upd) AND $5 <> '' THEN pg_notify($4, $5) END
-			FROM cur`,
-			threadID, status.String(), timestamp.UTC(), waitChangesChannel, notifyPayload, sealJSON,
-			hintHash, hintCount, waitMessage,
-		).Scan(&curStatusRaw, &curHash, &curCount, &updated, &newVer, new(interface{}))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+		done, fresh, err := r.tryUpdateTerminalStatusCAS(ctx, threadID, status, waitMessage, timestamp, notifyPayload, hint)
 		if err != nil {
-			return fmt.Errorf("update thread status: %w", err)
+			return err
 		}
-		if updated {
-			r.mirror.UpdateStatus(threadID, status, timestamp.UTC(), sealJSON, newVer)
-			if r.notifier != nil {
-				r.notifier.NotifyLocal(threadID)
-			}
+		if done || domain.NormalizeThreadStatus(fresh.status).IsTerminal() {
 			return nil
 		}
-		curStatus := domain.NormalizeThreadStatus(curStatusRaw)
-		if curStatus.IsTerminal() {
-			return nil
-		}
-		hintStatus, hintHash, hintCount = curStatus, curHash, curCount
+		hint = fresh
 	}
 	return fmt.Errorf("failed to update thread status after %d CAS attempts", maxAttempts)
+}
+
+func (r *LiveThreadRepository) tryUpdateTerminalStatusCAS(
+	ctx context.Context,
+	threadID string,
+	status domain.ThreadStatus,
+	waitMessage string,
+	timestamp time.Time,
+	notifyPayload string,
+	hint threadHashState,
+) (bool, threadHashState, error) {
+	sealJSON, err := r.buildSealJSON(ctx, threadID, hint.lastHash, hint.count, status)
+	if err != nil {
+		return false, threadHashState{}, fmt.Errorf("seal terminal thread state: %w", err)
+	}
+
+	var (
+		fresh   threadHashState
+		updated bool
+		newVer  int64
+	)
+	err = r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status,
+			       COALESCE(last_hash, '') AS last_hash,
+			       hash_event_count
+			FROM threads
+			WHERE id = $1
+			FOR NO KEY UPDATE
+		),
+		upd AS (
+			UPDATE threads
+			SET status = $2::varchar,
+			    integrity_seal = COALESCE($6::jsonb, integrity_seal),
+			    state_version = state_version + 1,
+			    completed_at = CASE WHEN $2::varchar = `+domain.SQLThreadStatusCompleted+` THEN COALESCE(completed_at, $3) ELSE completed_at END,
+			    closed_at = CASE WHEN $2::varchar IN (`+domain.SQLThreadStatusClosedAtList+`) THEN COALESCE(closed_at, $3) ELSE closed_at END,
+			    updated_at = $3
+			FROM cur
+			WHERE threads.id = $1
+			  AND cur.status NOT IN (`+domain.SQLThreadStatusTerminalList+`)
+			  AND cur.last_hash = $7
+			  AND cur.hash_event_count = $8
+			RETURNING threads.state_version
+		),
+		val AS (
+			UPDATE thread_step_validations
+			SET decision = $2::varchar,
+			    payload = jsonb_build_object(
+			        'action', 'waitFor',
+			        'status', 'success',
+			        'threadId', thread_id,
+			        'stepName', step_name,
+			        'stepId', step_id,
+			        'invocationId', COALESCE(invocation_id, ''),
+			        'decision', $2::text,
+			        'message', $9::text
+			    ),
+			    pending_state = NULL,
+			    updated_at = NOW()
+			WHERE EXISTS (SELECT 1 FROM upd)
+			  AND thread_id = $1
+			  AND pending_state IS NOT NULL
+		),
+		gr AS (
+			UPDATE thread_step_grants
+			SET decision = 'cancelled', updated_at = NOW()
+			WHERE EXISTS (SELECT 1 FROM upd)
+			  AND thread_id = $1
+			  AND decision = 'allowed'
+		)
+		SELECT cur.status,
+		       cur.last_hash,
+		       cur.hash_event_count,
+		       EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT state_version FROM upd), 0),
+		       CASE WHEN EXISTS(SELECT 1 FROM upd) AND $5 <> '' THEN pg_notify($4, $5) END
+		FROM cur`,
+		threadID, status.String(), timestamp.UTC(), waitChangesChannel, notifyPayload, sealJSON,
+		hint.lastHash, hint.count, waitMessage,
+	).Scan(&fresh.status, &fresh.lastHash, &fresh.count, &updated, &newVer, new(interface{}))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, fresh, nil
+	}
+	if err != nil {
+		return false, fresh, fmt.Errorf("update thread status: %w", err)
+	}
+	if updated {
+		r.mirror.UpdateStatus(threadID, status, timestamp.UTC(), sealJSON, newVer)
+		if r.notifier != nil {
+			r.notifier.NotifyLocal(threadID)
+		}
+		return true, fresh, nil
+	}
+	return false, fresh, nil
 }
 
 // ErrWaitUnknownInvocation and ErrWaitInvocationUnavailable mirror LiveWaitRepository.Begin errors
@@ -568,91 +553,150 @@ func (r *LiveThreadRepository) AdvanceLedgerHash(
 	threadID, version string,
 	compute func(oldHash string) (string, error),
 ) (string, string, error) {
-	oldHash, curStatus, oldCount, hasHint := r.mirror.GetHashHint(threadID)
-	if !hasHint {
-		err := r.pool.QueryRow(ctx, `
-			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, `+domain.SQLThreadStatusActive+`)
-			FROM threads
-			WHERE id = $1`,
-			threadID,
-		).Scan(&oldHash, &oldCount, &curStatus)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", errors.New("Thread not found")
-		}
-		if err != nil {
-			return "", "", err
-		}
+	state, found, err := r.loadHashHint(ctx, threadID)
+	if err != nil {
+		return "", "", err
+	}
+	if !found {
+		return "", "", errors.New("Thread not found")
 	}
 
 	const maxAttempts = 8
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		threadStatus := domain.NormalizeThreadStatus(curStatus)
-
-		newHash, err := compute(oldHash)
-		if err != nil {
-			return "", "", err
-		}
-		nextCount := oldCount + 1
-		var sealJSON []byte
-		if r.signingKeys != nil {
-			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
-			if err != nil {
-				return "", "", fmt.Errorf("seal thread after ledger advance: %w", err)
-			}
-		}
-
-		var (
-			updated   bool
-			newVer    int64
-			freshHash string
-			freshCnt  int
-			freshStat string
-		)
-		err = r.pool.QueryRow(ctx, `
-			WITH cur AS (
-				SELECT COALESCE(last_hash, '') AS last_hash,
-				       hash_event_count,
-				       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
-				FROM threads
-				WHERE id = $1
-			),
-			upd AS (
-				UPDATE threads
-				SET last_hash = $2,
-				    hash_version = $3,
-				    hash_event_count = $4,
-				    integrity_seal = COALESCE($5::jsonb, integrity_seal),
-				    state_version = state_version + 1,
-				    updated_at = NOW()
-				WHERE id = $1
-				  AND COALESCE(last_hash, '') = $6
-				  AND hash_event_count = $7
-				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
-				RETURNING state_version
-			)
-			SELECT EXISTS(SELECT 1 FROM upd),
-			       COALESCE((SELECT state_version FROM upd), 0),
-			       cur.last_hash,
-			       cur.hash_event_count,
-			       cur.status
-			FROM cur`,
-			threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, threadStatus.String(),
-		).Scan(&updated, &newVer, &freshHash, &freshCnt, &freshStat)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", errors.New("Thread not found")
-		}
+		oldHash, newHash, updated, fresh, err := r.tryAdvanceHashCAS(ctx, threadID, version, state, compute, false)
 		if err != nil {
 			return "", "", err
 		}
 		if updated {
-			r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
 			return oldHash, newHash, nil
 		}
-		r.mirror.MarkDirty(threadID)
-		oldHash, oldCount, curStatus = freshHash, freshCnt, freshStat
+		state = fresh
+	}
+	return "", "", errors.New("concurrent ledger hash update conflict")
+}
+
+func (r *LiveThreadRepository) tryAdvanceHashCAS(
+	ctx context.Context,
+	threadID, version string,
+	state threadHashState,
+	compute func(oldHash string) (string, error),
+	requireActive bool,
+) (string, string, bool, threadHashState, error) {
+	threadStatus := domain.NormalizeThreadStatus(state.status)
+	newHash, err := compute(state.lastHash)
+	if err != nil {
+		return "", "", false, threadHashState{}, err
+	}
+	nextCount := state.count + 1
+	sealJSON, err := r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
+	if err != nil {
+		return "", "", false, threadHashState{}, fmt.Errorf("seal thread after hash advance: %w", err)
 	}
 
-	return "", "", errors.New("concurrent ledger hash update conflict")
+	activeClause := ""
+	if requireActive {
+		activeClause = " AND COALESCE(status, " + domain.SQLThreadStatusActive + ") = " + domain.SQLThreadStatusActive
+	}
+	var (
+		updated bool
+		newVer  int64
+		fresh   threadHashState
+	)
+	err = r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT COALESCE(last_hash, '') AS last_hash,
+			       hash_event_count,
+			       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
+			FROM threads
+			WHERE id = $1
+		),
+		upd AS (
+			UPDATE threads
+			SET last_hash = $2,
+			    hash_version = $3,
+			    hash_event_count = $4,
+			    integrity_seal = COALESCE($5::jsonb, integrity_seal),
+			    state_version = state_version + 1,
+			    updated_at = NOW()
+			WHERE id = $1
+			  AND COALESCE(last_hash, '') = $6
+			  AND hash_event_count = $7
+			  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8`+activeClause+`
+			RETURNING state_version
+		)
+		SELECT EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT state_version FROM upd), 0),
+		       cur.last_hash,
+		       cur.hash_event_count,
+		       cur.status
+		FROM cur`,
+		threadID, newHash, version, nextCount, sealJSON, state.lastHash, state.count, threadStatus.String(),
+	).Scan(&updated, &newVer, &fresh.lastHash, &fresh.count, &fresh.status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, threadHashState{}, errors.New("Thread not found")
+	}
+	if err != nil {
+		return "", "", false, threadHashState{}, err
+	}
+	if updated {
+		r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
+		return state.lastHash, newHash, true, fresh, nil
+	}
+	r.mirror.MarkDirty(threadID)
+	return "", "", false, fresh, nil
+}
+
+type preparedAdvanceExtras struct {
+	needsWait     bool
+	requireGrant  bool
+	stepID        string
+	stepName      string
+	invocationID  string
+	ownerID       string
+	waitRaw       []byte
+	refKeys       []string
+	refVals       []string
+	hasNewRefs    bool
+	refs          map[string]string
+	notifyPayload string
+}
+
+func (r *LiveThreadRepository) prepareAdvanceExtras(threadID string, extras *LiveStepAdvanceExtras) (preparedAdvanceExtras, error) {
+	var p preparedAdvanceExtras
+	if extras == nil {
+		return p, nil
+	}
+	if extras.NeedsWaitBarrier {
+		p.needsWait = true
+		p.stepID = extras.StepID
+		p.stepName = extras.StepName
+		p.invocationID = extras.InvocationID
+		p.ownerID = extras.OwnerID
+		p.requireGrant = p.invocationID != ""
+		var err error
+		p.waitRaw, err = json.Marshal(domain.WaitResult{
+			Action:       "waitFor",
+			Status:       "success",
+			ThreadID:     threadID,
+			StepName:     p.stepName,
+			StepID:       p.stepID,
+			InvocationID: p.invocationID,
+			StepStatus:   extras.StepStatus,
+			Decision:     "pending",
+		})
+		if err != nil {
+			return p, err
+		}
+	}
+	if len(extras.Refs) > 0 && !r.mirror.HasExactRefs(threadID, extras.Refs) {
+		p.hasNewRefs = true
+		p.refs = extras.Refs
+		p.refKeys, p.refVals = sortedRefKeyValues(extras.Refs)
+		if r.notifier != nil {
+			p.notifyPayload = r.notifier.Payload(threadID)
+		}
+	}
+	return p, nil
 }
 
 // AdvanceHashWithWaitAndRefs collapses AdvanceHash, LiveWaitRepository.Begin, and LiveThreadRepository.AddRefs
@@ -663,268 +707,185 @@ func (r *LiveThreadRepository) AdvanceHashWithWaitAndRefs(
 	compute func(oldHash string) (string, error),
 	extras *LiveStepAdvanceExtras,
 ) (string, string, error) {
-	var (
-		needsWait    bool
-		requireGrant bool
-		stepID       string
-		stepName     string
-		invocationID string
-		ownerID      string
-		waitRaw      []byte
-		refKeys      []string
-		refVals      []string
-		hasNewRefs   bool
-	)
-	if extras != nil {
-		if extras.NeedsWaitBarrier {
-			needsWait = true
-			stepID = extras.StepID
-			stepName = extras.StepName
-			invocationID = extras.InvocationID
-			ownerID = extras.OwnerID
-			requireGrant = invocationID != ""
-			var err error
-			waitRaw, err = json.Marshal(domain.WaitResult{
-				Action:       "waitFor",
-				Status:       "success",
-				ThreadID:     threadID,
-				StepName:     stepName,
-				StepID:       stepID,
-				InvocationID: invocationID,
-				StepStatus:   extras.StepStatus,
-				Decision:     "pending",
-			})
-			if err != nil {
-				return "", "", err
-			}
-		}
-		if len(extras.Refs) > 0 && !r.mirror.HasExactRefs(threadID, extras.Refs) {
-			hasNewRefs = true
-			refKeys = make([]string, 0, len(extras.Refs))
-			for k := range extras.Refs {
-				refKeys = append(refKeys, k)
-			}
-			sort.Strings(refKeys)
-			refVals = make([]string, len(refKeys))
-			for i, k := range refKeys {
-				refVals[i] = extras.Refs[k]
-			}
-		}
+	prep, err := r.prepareAdvanceExtras(threadID, extras)
+	if err != nil {
+		return "", "", err
 	}
-
-	notifyPayload := ""
-	if hasNewRefs && r.notifier != nil {
-		notifyPayload = r.notifier.Payload(threadID)
+	state, found, err := r.loadHashHint(ctx, threadID)
+	if err != nil {
+		return "", "", err
 	}
-
-	oldHash, curStatus, oldCount, hasHint := r.mirror.GetHashHint(threadID)
-	if !hasHint {
-		err := r.pool.QueryRow(ctx, `
-			SELECT COALESCE(last_hash, ''), hash_event_count, COALESCE(status, `+domain.SQLThreadStatusActive+`)
-			FROM threads
-			WHERE id = $1`,
-			threadID,
-		).Scan(&oldHash, &oldCount, &curStatus)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", errors.New("Thread not found")
-		}
-		if err != nil {
-			return "", "", err
-		}
+	if !found {
+		return "", "", errors.New("Thread not found")
 	}
 
 	const maxAttempts = 8
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		threadStatus := domain.NormalizeThreadStatus(curStatus)
+		threadStatus := domain.NormalizeThreadStatus(state.status)
 		if !threadStatus.AcceptsSteps() {
 			return "", "", fmt.Errorf("Cannot add steps to %s thread", threadStatus)
 		}
-
-		newHash, err := compute(oldHash)
-		if err != nil {
-			return "", "", err
-		}
-		nextCount := oldCount + 1
-		var sealJSON []byte
-		if r.signingKeys != nil {
-			sealJSON, err = r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
-			if err != nil {
-				return "", "", fmt.Errorf("seal thread after step advance: %w", err)
-			}
-		}
-
-		if !needsWait && !hasNewRefs {
-			var (
-				updated   bool
-				newVer    int64
-				freshHash string
-				freshCnt  int
-				freshStat string
-			)
-			err = r.pool.QueryRow(ctx, `
-				WITH cur AS (
-					SELECT COALESCE(last_hash, '') AS last_hash,
-					       hash_event_count,
-					       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
-					FROM threads
-					WHERE id = $1
-				),
-				upd AS (
-					UPDATE threads
-					SET last_hash = $2,
-					    hash_version = $3,
-					    hash_event_count = $4,
-					    integrity_seal = COALESCE($5::jsonb, integrity_seal),
-					    state_version = state_version + 1,
-					    updated_at = NOW()
-					WHERE id = $1
-					  AND COALESCE(last_hash, '') = $6
-					  AND hash_event_count = $7
-					  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
-					  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
-					RETURNING state_version
-				)
-				SELECT EXISTS(SELECT 1 FROM upd),
-				       COALESCE((SELECT state_version FROM upd), 0),
-				       cur.last_hash,
-				       cur.hash_event_count,
-				       cur.status
-				FROM cur`,
-				threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, threadStatus.String(),
-			).Scan(&updated, &newVer, &freshHash, &freshCnt, &freshStat)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return "", "", errors.New("Thread not found")
-			}
-			if err != nil {
-				return "", "", err
-			}
-			if updated {
-				r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
-				return oldHash, newHash, nil
-			}
-			r.mirror.MarkDirty(threadID)
-			oldHash, oldCount, curStatus = freshHash, freshCnt, freshStat
-			continue
-		}
-
 		var (
-			updated     bool
-			newVer      int64
-			freshHash   string
-			freshCnt    int
-			freshStat   string
-			grantExists bool
-			grantOK     bool
+			oldHash, newHash string
+			updated          bool
+			fresh            threadHashState
 		)
-		err = r.pool.QueryRow(ctx, `
-			WITH cur AS (
-				SELECT COALESCE(last_hash, '') AS last_hash,
-				       hash_event_count,
-				       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
-				FROM threads
-				WHERE id = $1
-			),
-			g AS (
-				SELECT owner_id, step_name, decision, COALESCE(bound_step_id, '') AS bound_step_id
-				FROM thread_step_grants
-				WHERE $9::boolean
-				  AND thread_id = $1
-				  AND invocation_id = $12
-				FOR UPDATE
-			),
-			g_ok AS (
-				SELECT 1
-				FROM g
-				WHERE g.owner_id = $13
-				  AND g.step_name = $11
-				  AND g.decision = 'allowed'
-				  AND g.bound_step_id = ''
-			),
-			upd AS (
-				UPDATE threads
-				SET last_hash = $2,
-				    hash_version = $3,
-				    hash_event_count = $4,
-				    integrity_seal = COALESCE($5::jsonb, integrity_seal),
-				    state_version = state_version + 1,
-				    updated_at = NOW()
-				WHERE id = $1
-				  AND COALESCE(last_hash, '') = $6
-				  AND hash_event_count = $7
-				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
-				  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
-				  AND (NOT $9::boolean OR EXISTS (SELECT 1 FROM g_ok))
-				RETURNING state_version
-			),
-			upd_grant AS (
-				UPDATE thread_step_grants
-				SET bound_step_id = $10, updated_at = NOW()
-				WHERE $9::boolean
-				  AND EXISTS (SELECT 1 FROM upd)
-				  AND thread_id = $1
-				  AND invocation_id = $12
-			),
-			ins_val AS (
-				INSERT INTO thread_step_validations (
-					thread_id, step_id, step_name, invocation_id, decision, payload, pending_state, created_at, updated_at
-				)
-				SELECT $1, $10, $11, NULLIF($12, ''), 'pending', $14::jsonb, 'pending', NOW(), NOW()
-				FROM upd
-				WHERE $15::boolean
-				ON CONFLICT (thread_id, step_id) DO UPDATE SET
-					decision = EXCLUDED.decision,
-					payload = EXCLUDED.payload,
-					pending_state = EXCLUDED.pending_state,
-					updated_at = NOW()
-			),
-			ins_refs AS (
-				INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
-				SELECT $1, u.k, u.v, NOW(), NOW()
-				FROM unnest($16::text[], $17::text[]) AS u(k, v)
-				WHERE $18::boolean
-				  AND EXISTS (SELECT 1 FROM upd)
-				ON CONFLICT (thread_id, ref_key) DO UPDATE SET
-					ref_value = EXCLUDED.ref_value,
-					updated_at = NOW()
-			)
-			SELECT EXISTS(SELECT 1 FROM upd),
-			       COALESCE((SELECT state_version FROM upd), 0),
-			       cur.last_hash,
-			       cur.hash_event_count,
-			       cur.status,
-			       EXISTS(SELECT 1 FROM g),
-			       EXISTS(SELECT 1 FROM g_ok),
-			       CASE WHEN $18::boolean AND EXISTS(SELECT 1 FROM upd) AND $20::text <> '' THEN pg_notify($19, $20) END
-			FROM cur`,
-			threadID, newHash, version, nextCount, sealJSON, oldHash, oldCount, curStatus,
-			requireGrant, stepID, stepName, invocationID, ownerID, waitRaw, needsWait,
-			refKeys, refVals, hasNewRefs, waitChangesChannel, notifyPayload,
-		).Scan(&updated, &newVer, &freshHash, &freshCnt, &freshStat, &grantExists, &grantOK, new(interface{}))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", errors.New("Thread not found")
+		if !prep.needsWait && !prep.hasNewRefs {
+			oldHash, newHash, updated, fresh, err = r.tryAdvanceHashCAS(ctx, threadID, version, state, compute, true)
+		} else {
+			oldHash, newHash, updated, fresh, err = r.tryAdvanceHashWithExtrasCAS(ctx, threadID, version, state, compute, prep)
 		}
 		if err != nil {
 			return "", "", err
-		}
-		if requireGrant {
-			if !grantExists {
-				return "", "", ErrWaitUnknownInvocation
-			}
-			if !grantOK {
-				return "", "", ErrWaitInvocationUnavailable
-			}
 		}
 		if updated {
-			r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
-			if hasNewRefs {
-				r.mirror.MergeRefs(threadID, extras.Refs, newVer)
-			}
 			return oldHash, newHash, nil
 		}
-		r.mirror.MarkDirty(threadID)
-		oldHash, oldCount, curStatus = freshHash, freshCnt, freshStat
+		state = fresh
 	}
 	return "", "", fmt.Errorf("failed to advance hash after %d attempts", maxAttempts)
+}
+
+func (r *LiveThreadRepository) tryAdvanceHashWithExtrasCAS(
+	ctx context.Context,
+	threadID, version string,
+	state threadHashState,
+	compute func(oldHash string) (string, error),
+	prep preparedAdvanceExtras,
+) (string, string, bool, threadHashState, error) {
+	threadStatus := domain.NormalizeThreadStatus(state.status)
+	newHash, err := compute(state.lastHash)
+	if err != nil {
+		return "", "", false, threadHashState{}, err
+	}
+	nextCount := state.count + 1
+	sealJSON, err := r.buildSealJSON(ctx, threadID, newHash, nextCount, threadStatus)
+	if err != nil {
+		return "", "", false, threadHashState{}, fmt.Errorf("seal thread after step advance: %w", err)
+	}
+
+	var (
+		updated     bool
+		newVer      int64
+		fresh       threadHashState
+		grantExists bool
+		grantOK     bool
+	)
+	err = r.pool.QueryRow(ctx, `
+		WITH cur AS (
+			SELECT COALESCE(last_hash, '') AS last_hash,
+			       hash_event_count,
+			       COALESCE(status, `+domain.SQLThreadStatusActive+`) AS status
+			FROM threads
+			WHERE id = $1
+		),
+		g AS (
+			SELECT owner_id, step_name, decision, COALESCE(bound_step_id, '') AS bound_step_id
+			FROM thread_step_grants
+			WHERE $9::boolean
+			  AND thread_id = $1
+			  AND invocation_id = $12
+			FOR UPDATE
+		),
+		g_ok AS (
+			SELECT 1
+			FROM g
+			WHERE g.owner_id = $13
+			  AND g.step_name = $11
+			  AND g.decision = 'allowed'
+			  AND g.bound_step_id = ''
+		),
+		upd AS (
+			UPDATE threads
+			SET last_hash = $2,
+			    hash_version = $3,
+			    hash_event_count = $4,
+			    integrity_seal = COALESCE($5::jsonb, integrity_seal),
+			    state_version = state_version + 1,
+			    updated_at = NOW()
+			WHERE id = $1
+			  AND COALESCE(last_hash, '') = $6
+			  AND hash_event_count = $7
+			  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = $8
+			  AND COALESCE(status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
+			  AND (NOT $9::boolean OR EXISTS (SELECT 1 FROM g_ok))
+			RETURNING state_version
+		),
+		upd_grant AS (
+			UPDATE thread_step_grants
+			SET bound_step_id = $10, updated_at = NOW()
+			WHERE $9::boolean
+			  AND EXISTS (SELECT 1 FROM upd)
+			  AND thread_id = $1
+			  AND invocation_id = $12
+		),
+		ins_val AS (
+			INSERT INTO thread_step_validations (
+				thread_id, step_id, step_name, invocation_id, decision, payload, pending_state, created_at, updated_at
+			)
+			SELECT $1, $10, $11, NULLIF($12, ''), 'pending', $14::jsonb, 'pending', NOW(), NOW()
+			FROM upd
+			WHERE $15::boolean
+			ON CONFLICT (thread_id, step_id) DO UPDATE SET
+				decision = EXCLUDED.decision,
+				payload = EXCLUDED.payload,
+				pending_state = EXCLUDED.pending_state,
+				updated_at = NOW()
+		),
+		ins_refs AS (
+			INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at, updated_at)
+			SELECT $1, u.k, u.v, NOW(), NOW()
+			FROM unnest($16::text[], $17::text[]) AS u(k, v)
+			WHERE $18::boolean
+			  AND EXISTS (SELECT 1 FROM upd)
+			ON CONFLICT (thread_id, ref_key) DO UPDATE SET
+				ref_value = EXCLUDED.ref_value,
+				updated_at = NOW()
+		)
+		SELECT EXISTS(SELECT 1 FROM upd),
+		       COALESCE((SELECT state_version FROM upd), 0),
+		       cur.last_hash,
+		       cur.hash_event_count,
+		       cur.status,
+		       EXISTS(SELECT 1 FROM g),
+		       EXISTS(SELECT 1 FROM g_ok),
+		       CASE WHEN $18::boolean AND EXISTS(SELECT 1 FROM upd) AND $20::text <> '' THEN pg_notify($19, $20) END
+		FROM cur`,
+		threadID, newHash, version, nextCount, sealJSON, state.lastHash, state.count, state.status,
+		prep.requireGrant, prep.stepID, prep.stepName, prep.invocationID, prep.ownerID, prep.waitRaw, prep.needsWait,
+		prep.refKeys, prep.refVals, prep.hasNewRefs, waitChangesChannel, prep.notifyPayload,
+	).Scan(&updated, &newVer, &fresh.lastHash, &fresh.count, &fresh.status, &grantExists, &grantOK, new(interface{}))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, threadHashState{}, errors.New("Thread not found")
+	}
+	if err != nil {
+		return "", "", false, threadHashState{}, err
+	}
+	if err := validateGrantResult(prep.requireGrant, grantExists, grantOK); err != nil {
+		return "", "", false, threadHashState{}, err
+	}
+	if updated {
+		r.mirror.UpdateHash(threadID, newHash, nextCount, sealJSON, newVer)
+		if prep.hasNewRefs {
+			r.mirror.MergeRefs(threadID, prep.refs, newVer)
+		}
+		return state.lastHash, newHash, true, fresh, nil
+	}
+	r.mirror.MarkDirty(threadID)
+	return "", "", false, fresh, nil
+}
+
+func validateGrantResult(requireGrant, grantExists, grantOK bool) error {
+	if !requireGrant {
+		return nil
+	}
+	if !grantExists {
+		return ErrWaitUnknownInvocation
+	}
+	if !grantOK {
+		return ErrWaitInvocationUnavailable
+	}
+	return nil
 }
 
 func (r *LiveThreadRepository) buildSealJSON(ctx context.Context, threadID, lastHash string, eventCount int, status domain.ThreadStatus) ([]byte, error) {

@@ -26,6 +26,18 @@ func (r *Resolver) SetRulebooks(svc *service.RulebookAPIService, rbacLoader doma
 
 const rulebookReadPermission = "rulebook.read.*"
 
+func (r *Resolver) hasRolePermission(roles []string, permission string) bool {
+	for _, level := range []string{"app_level", "api_level"} {
+		levelRoles := r.rbac.GetRolesByLevel(level)
+		for _, name := range roles {
+			if role, ok := levelRoles[name]; ok && r.rbac.CheckPermission(role.Permissions, permission) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // rulebookReader returns the caller's company once they may read rulebooks.
 func (r *Resolver) rulebookReader(ctx context.Context) (string, error) {
 	auth, err := getUserInfoFromContext(ctx)
@@ -44,20 +56,7 @@ func (r *Resolver) rulebookReader(ctx context.Context) (string, error) {
 	}
 	if r.rbac != nil {
 		roles, _ := ctx.Value(sharedauth.CtxRoles).([]string)
-		allowed := false
-		for _, level := range []string{"app_level", "api_level"} {
-			levelRoles := r.rbac.GetRolesByLevel(level)
-			for _, name := range roles {
-				if role, ok := levelRoles[name]; ok && r.rbac.CheckPermission(role.Permissions, rulebookReadPermission) {
-					allowed = true
-					break
-				}
-			}
-			if allowed {
-				break
-			}
-		}
-		if !allowed {
+		if !r.hasRolePermission(roles, rulebookReadPermission) {
 			return "", gqlerror.Errorf("You don't have permission to read rulebooks")
 		}
 	}
@@ -200,6 +199,10 @@ func (r *queryResolver) rulebookResults(ctx context.Context, name string, versio
 	if !ok || res.RulebookResults == nil {
 		return nil, gqlerror.Errorf("Failed to load rulebook results")
 	}
+	return toGraphRulebookResults(res), nil
+}
+
+func toGraphRulebookResults(res service.RulebookResultsResponse) *generated.RulebookResults {
 	out := &generated.RulebookResults{
 		Name:    res.Name,
 		Version: res.Version,
@@ -223,7 +226,7 @@ func (r *queryResolver) rulebookResults(ctx context.Context, name string, versio
 			Severity: nonEmptyPtr(v.Severity), Message: v.Message, At: timeString(v.At),
 		})
 	}
-	return out, nil
+	return out
 }
 
 func (r *queryResolver) rulebookPaths(ctx context.Context, selectors generated.RulebookThreadSelector, thresholds *generated.RulebookPathThresholds) (*generated.RulebookPaths, error) {

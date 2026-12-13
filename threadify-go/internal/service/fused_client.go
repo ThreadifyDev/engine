@@ -91,32 +91,42 @@ func NormalizeFusedGRPCURL(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	if !strings.Contains(trimmed, "://") {
-		// Support bare host:port by normalizing loopback to grpc:// and remote hosts to grpcs://.
-		host, _, splitErr := net.SplitHostPort(trimmed)
-		if splitErr != nil {
-			host = trimmed
-		}
-		if host == "localhost" || strings.HasPrefix(host, "127.") || host == "::1" || host == "[::1]" {
-			trimmed = "grpc://" + trimmed
-		} else {
-			trimmed = "grpcs://" + trimmed
-		}
-	}
+	trimmed = fusedClientDefaultGRPCScheme(trimmed)
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Hostname() == "" {
 		return "", errors.New("grpcUrl must be a valid host:port or grpc(s):// origin")
 	}
-	scheme := strings.ToLower(u.Scheme)
-	switch scheme {
-	case "grpc", "grpcs", "http", "https":
-	default:
-		return "", errors.New("grpcUrl scheme must be grpc, grpcs, http, or https")
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("grpcUrl must not contain credentials, query parameters, or fragments")
+	if err := fusedClientValidateGRPCURL(u); err != nil {
+		return "", err
 	}
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func fusedClientDefaultGRPCScheme(trimmed string) string {
+	if strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	// Support bare host:port by normalizing loopback to grpc:// and remote hosts to grpcs://.
+	host, _, splitErr := net.SplitHostPort(trimmed)
+	if splitErr != nil {
+		host = trimmed
+	}
+	if host == "localhost" || strings.HasPrefix(host, "127.") || host == "::1" || host == "[::1]" {
+		return "grpc://" + trimmed
+	}
+	return "grpcs://" + trimmed
+}
+
+func fusedClientValidateGRPCURL(u *url.URL) error {
+	switch strings.ToLower(u.Scheme) {
+	case "grpc", "grpcs", "http", "https":
+	default:
+		return errors.New("grpcUrl scheme must be grpc, grpcs, http, or https")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("grpcUrl must not contain credentials, query parameters, or fragments")
+	}
+	return nil
 }
 
 type FusedPKCEAuthorizeArtifact struct {
@@ -135,13 +145,26 @@ type FusedDynamicClientRegistration struct {
 // endpoint to mint a short-lived confidential OAuth client pair bound to `redirectURI` before redirecting
 // the user to Fused's browser consent screen.
 func (c *FusedClient) RegisterDynamicOAuthClient(ctx context.Context, engineOrigin, redirectURI, clientName string, scopes []string) (*FusedDynamicClientRegistration, error) {
-	origin, err := NormalizeFusedEngineURL(engineOrigin)
+	req, origin, err := fusedClientBuildRegisterRequest(ctx, engineOrigin, redirectURI, clientName, scopes)
 	if err != nil {
 		return nil, err
 	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach Fused Engine OAuth registration at %s: %w", origin, err)
+	}
+	defer resp.Body.Close()
+	return fusedClientParseRegisterResponse(resp)
+}
+
+func fusedClientBuildRegisterRequest(ctx context.Context, engineOrigin, redirectURI, clientName string, scopes []string) (*http.Request, string, error) {
+	origin, err := NormalizeFusedEngineURL(engineOrigin)
+	if err != nil {
+		return nil, "", err
+	}
 	redirectURI = strings.TrimSpace(redirectURI)
 	if redirectURI == "" {
-		return nil, errors.New("redirectUri is required for dynamic OAuth registration")
+		return nil, "", errors.New("redirectUri is required for dynamic OAuth registration")
 	}
 	if strings.TrimSpace(clientName) == "" {
 		clientName = "Threadify"
@@ -155,20 +178,18 @@ func (c *FusedClient) RegisterDynamicOAuthClient(ctx context.Context, engineOrig
 		"scopes":       scopes,
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/oauth/register", bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	return req, origin, nil
+}
 
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("cannot reach Fused Engine OAuth registration at %s: %w", origin, err)
-	}
-	defer resp.Body.Close()
+func fusedClientParseRegisterResponse(resp *http.Response) (*FusedDynamicClientRegistration, error) {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		errText := extractFusedErrorText(raw)
@@ -277,19 +298,7 @@ func (c *FusedClient) postOAuthToken(ctx context.Context, engineOrigin, clientID
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errPayload struct {
-			Error            string `json:"error"`
-			ErrorDescription string `json:"error_description"`
-		}
-		_ = json.Unmarshal(body, &errPayload)
-		msg := strings.TrimSpace(errPayload.ErrorDescription)
-		if msg == "" {
-			msg = strings.TrimSpace(errPayload.Error)
-		}
-		if msg == "" {
-			msg = fmt.Sprintf("Fused OAuth token exchange failed (%d)", resp.StatusCode)
-		}
-		return nil, errors.New(msg)
+		return nil, fusedClientOAuthError(resp.StatusCode, body)
 	}
 	var tok FusedOAuthTokenResponse
 	if err := json.Unmarshal(body, &tok); err != nil {
@@ -299,6 +308,22 @@ func (c *FusedClient) postOAuthToken(ctx context.Context, engineOrigin, clientID
 		return nil, errors.New("Fused OAuth server returned an empty access_token")
 	}
 	return &tok, nil
+}
+
+func fusedClientOAuthError(statusCode int, body []byte) error {
+	var errPayload struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	_ = json.Unmarshal(body, &errPayload)
+	msg := strings.TrimSpace(errPayload.ErrorDescription)
+	if msg == "" {
+		msg = strings.TrimSpace(errPayload.Error)
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("Fused OAuth token exchange failed (%d)", statusCode)
+	}
+	return errors.New(msg)
 }
 
 type FusedAppFamilyItem struct {
@@ -492,6 +517,20 @@ type FusedAppDiscovery struct {
 	Webhooks []FusedDiscoveredWebhook `json:"webhooks"`
 }
 
+type fusedClientAppSelection struct {
+	ServiceID        string   `json:"service_id"`
+	WebhookNames     []string `json:"webhook_names"`
+	WebhookSelectAll bool     `json:"webhook_select_all"`
+}
+
+type fusedClientAppService struct {
+	ServiceID     string `json:"service_id"`
+	ServiceSlug   string `json:"service_slug"`
+	ServiceName   string `json:"service_name"`
+	EndpointCount int    `json:"endpoint_count"`
+	WebhookCount  int    `json:"webhook_count"`
+}
+
 // FetchAppDiscovery queries Fused Engine's `/engine/graphql` (`app` + `appServices`) to discover
 // enabled services and inbound provider webhooks attached to an immutable Fused App version.
 func (c *FusedClient) FetchAppDiscovery(ctx context.Context, engineOrigin, accessToken, appID string) (*FusedAppDiscovery, error) {
@@ -513,27 +552,27 @@ func (c *FusedClient) FetchAppDiscovery(ctx context.Context, engineOrigin, acces
 	}`
 	var out struct {
 		App *struct {
-			Selections []struct {
-				ServiceID        string   `json:"service_id"`
-				WebhookNames     []string `json:"webhook_names"`
-				WebhookSelectAll bool     `json:"webhook_select_all"`
-			} `json:"selections"`
+			Selections []fusedClientAppSelection `json:"selections"`
 		} `json:"app"`
-		AppServices []struct {
-			ServiceID     string `json:"service_id"`
-			ServiceSlug   string `json:"service_slug"`
-			ServiceName   string `json:"service_name"`
-			EndpointCount int    `json:"endpoint_count"`
-			WebhookCount  int    `json:"webhook_count"`
-		} `json:"appServices"`
+		AppServices []fusedClientAppService `json:"appServices"`
 	}
 	if err := c.graphql(ctx, engineOrigin, accessToken, query, map[string]any{"appId": strings.TrimSpace(appID)}, &out); err != nil {
 		return nil, err
 	}
 
-	svcMap := make(map[string]*FusedAppServiceSummary, len(out.AppServices))
-	svcOrder := make([]string, 0, len(out.AppServices))
-	for _, svc := range out.AppServices {
+	svcMap, svcOrder := fusedClientIndexAppServices(out.AppServices)
+	var selections []fusedClientAppSelection
+	if out.App != nil {
+		selections = out.App.Selections
+	}
+	webhooks := fusedClientMergeAppSelections(selections, svcMap, &svcOrder)
+	return fusedClientFinalizeDiscovery(svcMap, svcOrder, webhooks), nil
+}
+
+func fusedClientIndexAppServices(appServices []fusedClientAppService) (map[string]*FusedAppServiceSummary, []string) {
+	svcMap := make(map[string]*FusedAppServiceSummary, len(appServices))
+	svcOrder := make([]string, 0, len(appServices))
+	for _, svc := range appServices {
 		id := strings.TrimSpace(svc.ServiceID)
 		slug := strings.TrimSpace(svc.ServiceSlug)
 		if slug == "" {
@@ -542,7 +581,11 @@ func (c *FusedClient) FetchAppDiscovery(ctx context.Context, engineOrigin, acces
 		if slug == "" {
 			continue
 		}
-		item := &FusedAppServiceSummary{
+		key := id
+		if key == "" {
+			key = slug
+		}
+		svcMap[key] = &FusedAppServiceSummary{
 			ServiceID:     id,
 			ServiceSlug:   slug,
 			ServiceName:   strings.TrimSpace(svc.ServiceName),
@@ -550,84 +593,98 @@ func (c *FusedClient) FetchAppDiscovery(ctx context.Context, engineOrigin, acces
 			WebhookCount:  svc.WebhookCount,
 			Webhooks:      []string{},
 		}
-		key := id
-		if key == "" {
-			key = slug
-		}
-		svcMap[key] = item
 		svcOrder = append(svcOrder, key)
 	}
+	return svcMap, svcOrder
+}
 
+func fusedClientMergeAppSelections(selections []fusedClientAppSelection, svcMap map[string]*FusedAppServiceSummary, svcOrder *[]string) []FusedDiscoveredWebhook {
 	var webhooks []FusedDiscoveredWebhook
 	seenWebhook := map[string]bool{}
-	if out.App != nil {
-		for _, sel := range out.App.Selections {
-			svcID := strings.TrimSpace(sel.ServiceID)
-			svcEntry := svcMap[svcID]
-			if svcEntry == nil && svcID != "" {
-				svcEntry = &FusedAppServiceSummary{
-					ServiceID:   svcID,
-					ServiceSlug: svcID,
-					Webhooks:    []string{},
-				}
-				svcMap[svcID] = svcEntry
-				svcOrder = append(svcOrder, svcID)
-			}
-			slug := svcID
-			svcName := ""
-			if svcEntry != nil {
-				slug = svcEntry.ServiceSlug
-				svcName = svcEntry.ServiceName
-				if sel.WebhookSelectAll {
-					svcEntry.WebhookSelectAll = true
-				}
-			}
-			seenSvcEvent := map[string]bool{}
-			if svcEntry != nil {
-				for _, existingEv := range svcEntry.Webhooks {
-					seenSvcEvent[strings.ToLower(existingEv)] = true
-				}
-			}
-			for _, rawName := range sel.WebhookNames {
-				ev := strings.TrimSpace(rawName)
-				if ev == "" {
-					continue
-				}
-				if svcEntry != nil && !seenSvcEvent[strings.ToLower(ev)] {
-					seenSvcEvent[strings.ToLower(ev)] = true
-					svcEntry.Webhooks = append(svcEntry.Webhooks, ev)
-				}
-				key := strings.ToLower(slug + "." + ev)
-				if seenWebhook[key] {
-					continue
-				}
-				seenWebhook[key] = true
-				webhooks = append(webhooks, FusedDiscoveredWebhook{
-					ServiceID:   svcID,
-					ServiceSlug: slug,
-					ServiceName: svcName,
-					Event:       ev,
-				})
-			}
-			if sel.WebhookSelectAll && len(sel.WebhookNames) == 0 {
-				key := strings.ToLower(slug + ".*")
-				if !seenWebhook[key] {
-					seenWebhook[key] = true
-					webhooks = append(webhooks, FusedDiscoveredWebhook{
-						ServiceID:   svcID,
-						ServiceSlug: slug,
-						ServiceName: svcName,
-						Event:       "*",
-						SelectAll:   true,
-					})
-				}
-			}
-			if svcEntry != nil && len(svcEntry.Webhooks) > svcEntry.WebhookCount {
-				svcEntry.WebhookCount = len(svcEntry.Webhooks)
-			}
+	for _, sel := range selections {
+		fusedClientApplySelection(sel, svcMap, svcOrder, seenWebhook, &webhooks)
+	}
+	return webhooks
+}
+
+func fusedClientApplySelection(sel fusedClientAppSelection, svcMap map[string]*FusedAppServiceSummary, svcOrder *[]string, seenWebhook map[string]bool, webhooks *[]FusedDiscoveredWebhook) {
+	svcID := strings.TrimSpace(sel.ServiceID)
+	svcEntry := fusedClientEnsureServiceEntry(svcID, svcMap, svcOrder)
+
+	slug, svcName, seenSvcEvent := fusedClientSelectionServiceMeta(svcID, svcEntry, sel.WebhookSelectAll)
+	for _, rawName := range sel.WebhookNames {
+		ev := strings.TrimSpace(rawName)
+		if ev == "" {
+			continue
+		}
+		fusedClientRecordServiceEvent(svcEntry, seenSvcEvent, ev)
+		key := strings.ToLower(slug + "." + ev)
+		if seenWebhook[key] {
+			continue
+		}
+		seenWebhook[key] = true
+		*webhooks = append(*webhooks, FusedDiscoveredWebhook{
+			ServiceID:   svcID,
+			ServiceSlug: slug,
+			ServiceName: svcName,
+			Event:       ev,
+		})
+	}
+	if sel.WebhookSelectAll && len(sel.WebhookNames) == 0 {
+		key := strings.ToLower(slug + ".*")
+		if !seenWebhook[key] {
+			seenWebhook[key] = true
+			*webhooks = append(*webhooks, FusedDiscoveredWebhook{
+				ServiceID:   svcID,
+				ServiceSlug: slug,
+				ServiceName: svcName,
+				Event:       "*",
+				SelectAll:   true,
+			})
 		}
 	}
+	if svcEntry != nil && len(svcEntry.Webhooks) > svcEntry.WebhookCount {
+		svcEntry.WebhookCount = len(svcEntry.Webhooks)
+	}
+}
 
+func fusedClientEnsureServiceEntry(svcID string, svcMap map[string]*FusedAppServiceSummary, svcOrder *[]string) *FusedAppServiceSummary {
+	svcEntry := svcMap[svcID]
+	if svcEntry == nil && svcID != "" {
+		svcEntry = &FusedAppServiceSummary{
+			ServiceID:   svcID,
+			ServiceSlug: svcID,
+			Webhooks:    []string{},
+		}
+		svcMap[svcID] = svcEntry
+		*svcOrder = append(*svcOrder, svcID)
+	}
+	return svcEntry
+}
+
+func fusedClientSelectionServiceMeta(svcID string, svcEntry *FusedAppServiceSummary, selectAll bool) (string, string, map[string]bool) {
+	seenSvcEvent := map[string]bool{}
+	if svcEntry == nil {
+		return svcID, "", seenSvcEvent
+	}
+	if selectAll {
+		svcEntry.WebhookSelectAll = true
+	}
+	for _, existingEv := range svcEntry.Webhooks {
+		seenSvcEvent[strings.ToLower(existingEv)] = true
+	}
+	return svcEntry.ServiceSlug, svcEntry.ServiceName, seenSvcEvent
+}
+
+func fusedClientRecordServiceEvent(svcEntry *FusedAppServiceSummary, seenSvcEvent map[string]bool, ev string) {
+	if svcEntry == nil || seenSvcEvent[strings.ToLower(ev)] {
+		return
+	}
+	seenSvcEvent[strings.ToLower(ev)] = true
+	svcEntry.Webhooks = append(svcEntry.Webhooks, ev)
+}
+
+func fusedClientFinalizeDiscovery(svcMap map[string]*FusedAppServiceSummary, svcOrder []string, webhooks []FusedDiscoveredWebhook) *FusedAppDiscovery {
 	services := make([]FusedAppServiceSummary, 0, len(svcOrder))
 	for _, k := range svcOrder {
 		if item := svcMap[k]; item != nil {
@@ -650,7 +707,7 @@ func (c *FusedClient) FetchAppDiscovery(ctx context.Context, engineOrigin, acces
 	return &FusedAppDiscovery{
 		Services: services,
 		Webhooks: webhooks,
-	}, nil
+	}
 }
 
 // FetchAppWebhooks returns inbound provider webhooks attached to an immutable Fused App version.
@@ -681,6 +738,10 @@ func (c *FusedClient) FetchAppOpenAPI(ctx context.Context, engineOrigin, accessT
 		return nil, fmt.Errorf("failed to fetch Fused OpenAPI contract: %w", err)
 	}
 	defer resp.Body.Close()
+	return fusedClientParseOpenAPIResponse(resp)
+}
+
+func fusedClientParseOpenAPIResponse(resp *http.Response) (json.RawMessage, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxFusedOpenAPIBytes+1))
 	if err != nil {
 		return nil, err
@@ -732,8 +793,11 @@ func (c *FusedClient) VerifyRuntimeExecutionAuth(ctx context.Context, engineOrig
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	return fusedClientInterpretHealthResponse(resp.StatusCode, raw)
+}
 
-	switch resp.StatusCode {
+func fusedClientInterpretHealthResponse(statusCode int, raw []byte) error {
+	switch statusCode {
 	case http.StatusOK, http.StatusAccepted:
 		return nil
 	case http.StatusNotFound:
@@ -753,7 +817,7 @@ func (c *FusedClient) VerifyRuntimeExecutionAuth(ctx context.Context, engineOrig
 	case http.StatusForbidden:
 		return fmt.Errorf("Fused app version scope unavailable (403): %s", extractFusedErrorText(raw))
 	default:
-		return fmt.Errorf("Fused Engine health check failed (%d): %s", resp.StatusCode, extractFusedErrorText(raw))
+		return fmt.Errorf("Fused Engine health check failed (%d): %s", statusCode, extractFusedErrorText(raw))
 	}
 }
 
@@ -782,7 +846,10 @@ func (c *FusedClient) graphql(ctx context.Context, engineOrigin, accessToken, qu
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	return fusedClientDecodeGraphQLResponse(resp.StatusCode, raw, out)
+}
 
+func fusedClientDecodeGraphQLResponse(statusCode int, raw []byte, out any) error {
 	var envelope struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
@@ -790,7 +857,7 @@ func (c *FusedClient) graphql(ctx context.Context, engineOrigin, accessToken, qu
 		} `json:"errors"`
 	}
 	_ = json.Unmarshal(raw, &envelope)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || len(envelope.Errors) > 0 {
+	if statusCode < 200 || statusCode >= 300 || len(envelope.Errors) > 0 {
 		var msgs []string
 		for _, e := range envelope.Errors {
 			if strings.TrimSpace(e.Message) != "" {
@@ -800,7 +867,7 @@ func (c *FusedClient) graphql(ctx context.Context, engineOrigin, accessToken, qu
 		if len(msgs) > 0 {
 			return errors.New(strings.Join(msgs, "; "))
 		}
-		return fmt.Errorf("Fused GraphQL request failed (%d): %s", resp.StatusCode, extractFusedErrorText(raw))
+		return fmt.Errorf("Fused GraphQL request failed (%d): %s", statusCode, extractFusedErrorText(raw))
 	}
 	if len(envelope.Data) == 0 {
 		return errors.New("Fused GraphQL returned empty data")
@@ -811,19 +878,8 @@ func (c *FusedClient) graphql(ctx context.Context, engineOrigin, accessToken, qu
 func extractFusedErrorText(raw []byte) string {
 	var parsed map[string]any
 	if json.Unmarshal(raw, &parsed) == nil {
-		if errObj, ok := parsed["error"].(map[string]any); ok {
-			if msg, ok := errObj["message"].(string); ok && strings.TrimSpace(msg) != "" {
-				return strings.TrimSpace(msg)
-			}
-			if code, ok := errObj["code"].(string); ok && strings.TrimSpace(code) != "" {
-				return strings.TrimSpace(code)
-			}
-		}
-		if msg, ok := parsed["message"].(string); ok && strings.TrimSpace(msg) != "" {
-			return strings.TrimSpace(msg)
-		}
-		if errStr, ok := parsed["error"].(string); ok && strings.TrimSpace(errStr) != "" {
-			return strings.TrimSpace(errStr)
+		if msg := fusedClientExtractJSONError(parsed); msg != "" {
+			return msg
 		}
 	}
 	s := strings.TrimSpace(string(raw))
@@ -834,4 +890,27 @@ func extractFusedErrorText(raw []byte) string {
 		return "unknown error"
 	}
 	return s
+}
+
+func fusedClientExtractJSONError(parsed map[string]any) string {
+	if errObj, ok := parsed["error"].(map[string]any); ok {
+		if msg := fusedClientTrimmedStringField(errObj, "message"); msg != "" {
+			return msg
+		}
+		if code := fusedClientTrimmedStringField(errObj, "code"); code != "" {
+			return code
+		}
+	}
+	if msg := fusedClientTrimmedStringField(parsed, "message"); msg != "" {
+		return msg
+	}
+	return fusedClientTrimmedStringField(parsed, "error")
+}
+
+func fusedClientTrimmedStringField(m map[string]any, key string) string {
+	s, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(s)
 }

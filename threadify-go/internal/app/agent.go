@@ -38,27 +38,49 @@ func configuredAgentProxy(rawURL string, ai *config.AIConfig) http.Handler {
 // Only expose the conversation transport, never Harnest's administration/playground.
 func allowedAgentRoute(method, path string) bool {
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	if len(parts) == 1 {
-		return (parts[0] == "sessions" && (method == "GET" || method == "POST")) ||
-			(parts[0] == "responses" && method == "POST")
-	}
-	if len(parts) < 2 || !agentResourceID.MatchString(parts[1]) {
+	switch len(parts) {
+	case 1:
+		return allowedAgentCollectionRoute(method, parts[0])
+	case 2:
+		return agentResourceID.MatchString(parts[1]) && allowedAgentResourceRoute(method, parts[0])
+	case 3:
+		return agentResourceID.MatchString(parts[1]) && parts[0] == "sessions" && parts[2] == "messages" && method == "GET"
+	default:
 		return false
 	}
-	if len(parts) == 2 {
-		return (parts[0] == "client-tools" && method == "POST") ||
-			(parts[0] == "sessions" && (method == "GET" || method == "DELETE"))
+}
+
+func allowedAgentCollectionRoute(method, resource string) bool {
+	if resource == "sessions" {
+		return method == "GET" || method == "POST"
 	}
-	return len(parts) == 3 && parts[0] == "sessions" && parts[2] == "messages" && method == "GET"
+	return resource == "responses" && method == "POST"
+}
+
+func allowedAgentResourceRoute(method, resource string) bool {
+	if resource == "client-tools" {
+		return method == "POST"
+	}
+	return resource == "sessions" && (method == "GET" || method == "DELETE")
 }
 
 func agentProxy(rawURL string) http.Handler {
 	return agentProxyWithTransport(rawURL, nil)
 }
 
+func hasDisallowedURLParts(target *url.URL) bool {
+	if target.User != nil || target.RawQuery != "" || target.ForceQuery {
+		return true
+	}
+	if target.Fragment != "" || target.RawPath != "" {
+		return true
+	}
+	return target.Path != "" && target.Path != "/"
+}
+
 func validAgentURL(rawURL string) (*url.URL, error) {
 	target, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" || target.RawPath != "" || (target.Path != "" && target.Path != "/") {
+	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") || hasDisallowedURLParts(target) {
 		return nil, errors.New("agent URL must be an HTTP(S) origin without credentials, path, query, or fragment")
 	}
 	return target, nil

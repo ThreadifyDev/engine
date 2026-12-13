@@ -55,40 +55,45 @@ func executeJobNango(ctx context.Context, in RunInput, deps RunDeps, req nangoEx
 	req.Options.ConnectionID = strings.TrimSpace(req.Options.ConnectionID)
 	rec := NangoCallRecord{Seq: req.Seq, StepName: req.StepName, Action: req.Action,
 		ProviderConfigKey: req.Options.ProviderConfigKey, ConnectionID: req.Options.ConnectionID}
-	fail := func(message string) (NangoResponse, NangoCallRecord) {
-		rec.Error = message
-		return NangoResponse{Error: message}, rec
-	}
 	if req.Action == "" || rec.ProviderConfigKey == "" || rec.ConnectionID == "" {
-		return fail("ctx.nango() requires an action, providerConfigKey, and connectionId")
+		return failNangoCall(rec, "ctx.nango() requires an action, providerConfigKey, and connectionId")
 	}
 	if in.DryRun && !in.LiveNango {
-		// Integration-qualified mocks avoid collisions between actions with the same name.
-		mock, ok := in.MockNango[rec.ProviderConfigKey+"/"+req.Action]
-		if !ok {
-			mock, ok = in.MockNango[req.Action]
-		}
-		if ok {
-			rec.Mocked = true
-			if mock.Error != "" {
-				return fail(mock.Error)
-			}
-			rec.Status = mock.Status
-			if rec.Status == 0 {
-				rec.Status = 200
-			}
-			return NangoResponse{OK: rec.Status >= 200 && rec.Status < 300, Status: rec.Status, Data: mock.Data}, rec
-		}
-		rec.Simulated, rec.Status = true, 200
-		return NangoResponse{OK: true, Status: 200, Data: map[string]any{"dryRun": true, "action": req.Action}}, rec
+		return executeDryRunNango(in, rec)
 	}
 	if deps.CallNango == nil {
-		return fail("Nango connector is not configured for this job runtime")
+		return failNangoCall(rec, "Nango connector is not configured for this job runtime")
 	}
 	resp, err := deps.CallNango(ctx, req.NangoAction)
 	if err != nil {
-		return fail(err.Error())
+		return failNangoCall(rec, err.Error())
 	}
 	rec.Status, rec.Error = resp.Status, resp.Error
 	return resp, rec
+}
+
+func failNangoCall(rec NangoCallRecord, message string) (NangoResponse, NangoCallRecord) {
+	rec.Error = message
+	return NangoResponse{Error: message}, rec
+}
+
+func executeDryRunNango(in RunInput, rec NangoCallRecord) (NangoResponse, NangoCallRecord) {
+	// Integration-qualified mocks avoid collisions between actions with the same name.
+	mock, ok := in.MockNango[rec.ProviderConfigKey+"/"+rec.Action]
+	if !ok {
+		mock, ok = in.MockNango[rec.Action]
+	}
+	if !ok {
+		rec.Simulated, rec.Status = true, 200
+		return NangoResponse{OK: true, Status: 200, Data: map[string]any{"dryRun": true, "action": rec.Action}}, rec
+	}
+	rec.Mocked = true
+	if mock.Error != "" {
+		return failNangoCall(rec, mock.Error)
+	}
+	rec.Status = mock.Status
+	if rec.Status == 0 {
+		rec.Status = 200
+	}
+	return NangoResponse{OK: rec.Status >= 200 && rec.Status < 300, Status: rec.Status, Data: mock.Data}, rec
 }

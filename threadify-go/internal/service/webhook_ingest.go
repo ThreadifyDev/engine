@@ -30,16 +30,58 @@ type WebhookIngestResult struct {
 	StepIDs         []string `json:"stepIds"`
 }
 
+type webhookIngestContext struct {
+	provider      string
+	deliveryID    string
+	serviceSlug   string
+	eventName     string
+	handlerName   string
+	ownerID       string
+	serviceActor  string
+	nowStr        string
+	rulebookOnNew string
+	linkRefKey    string
+	corrValue     string
+	businessRefs  map[string]string
+	ctxMap        map[string]string
+	out           *webhook.StepOutput
+}
+
 func applyCodeWebhookOutput(
 	ctx context.Context, store domain.WebhookThreadStore, threads WebhookThreadWriter,
 	team *domain.FusedTeamInfo, provider, deliveryID, serviceSlug, eventName string,
 	execOut ExecutedWebhookOutput,
 ) (string, string, error) {
-	out := execOut.Output
-	if out == nil {
+	if execOut.Output == nil {
 		return "", "", errors.New("webhook handler returned nil output")
 	}
+	ic := webhookIngestBuildContext(provider, deliveryID, serviceSlug, eventName, execOut)
 
+	// 1. Join any existing active thread in `(companyID, teamID)` matching `(linkRefKey == corrValue)`,
+	//    regardless of which rulebook (or general thread) governs that existing thread.
+	threadID, existingThread := webhookIngestFindActiveThread(ctx, store, threads, team, ic)
+
+	// 2. If no active thread matched yet, start a new thread (general thread by default, or governed by `thread.rulebook`).
+	if threadID == "" {
+		var err error
+		threadID, existingThread, err = webhookIngestResolveOrStartThread(ctx, threads, team, ic)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if err := store.EnsureThreadTeam(ctx, threadID, team.ID); err != nil {
+		return "", "", err
+	}
+
+	stepID, err := webhookIngestRecordStep(ctx, threads, team, threadID, ic, existingThread != nil)
+	if err != nil {
+		return "", "", err
+	}
+	return threadID, stepID, nil
+}
+
+func webhookIngestBuildContext(provider, deliveryID, serviceSlug, eventName string, execOut ExecutedWebhookOutput) *webhookIngestContext {
+	out := execOut.Output
 	linkRefKey := strings.TrimSpace(out.Thread.RefKey)
 	corrValue := strings.TrimSpace(out.Thread.Value)
 	if corrValue != "" && linkRefKey == "" {
@@ -65,117 +107,148 @@ func applyCodeWebhookOutput(
 	ctxMap[provider+"_delivery_id"] = deliveryID
 	ctxMap["webhook_handler"] = execOut.HandlerName
 
-	ownerID := provider + ":" + fallbackNonEmpty(serviceSlug, "webhook")
-	serviceActor := provider + "/" + fallbackNonEmpty(serviceSlug, "webhook")
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	rulebookOnNew := strings.TrimSpace(out.Thread.Rulebook)
+	return &webhookIngestContext{
+		provider:      provider,
+		deliveryID:    deliveryID,
+		serviceSlug:   serviceSlug,
+		eventName:     eventName,
+		handlerName:   execOut.HandlerName,
+		ownerID:       provider + ":" + fallbackNonEmpty(serviceSlug, "webhook"),
+		serviceActor:  provider + "/" + fallbackNonEmpty(serviceSlug, "webhook"),
+		nowStr:        time.Now().UTC().Format(time.RFC3339Nano),
+		rulebookOnNew: strings.TrimSpace(out.Thread.Rulebook),
+		linkRefKey:    linkRefKey,
+		corrValue:     corrValue,
+		businessRefs:  businessRefs,
+		ctxMap:        ctxMap,
+		out:           out,
+	}
+}
 
-	// 1. Join any existing active thread in `(companyID, teamID)` matching `(linkRefKey == corrValue)`,
-	//    regardless of which rulebook (or general thread) governs that existing thread.
-	var existingThread *domain.Thread
-	threadID := ""
-	if corrValue != "" {
-		if foundID, fErr := store.FindActiveThreadByRef(ctx, team.CompanyID, team.ID, "", linkRefKey, corrValue); fErr == nil && foundID != "" {
-			if th, lErr := threads.LookupThreadForIngestion(ctx, foundID, ownerID, team.CompanyID); lErr == nil && th != nil {
-				existingThread = th
-				threadID = foundID
-			}
+func webhookIngestFindActiveThread(ctx context.Context, store domain.WebhookThreadStore, threads WebhookThreadWriter, team *domain.FusedTeamInfo, ic *webhookIngestContext) (string, *domain.Thread) {
+	if ic.corrValue == "" {
+		return "", nil
+	}
+	foundID, fErr := store.FindActiveThreadByRef(ctx, team.CompanyID, team.ID, "", ic.linkRefKey, ic.corrValue)
+	if fErr != nil || foundID == "" {
+		return "", nil
+	}
+	th, lErr := threads.LookupThreadForIngestion(ctx, foundID, ic.ownerID, team.CompanyID)
+	if lErr != nil || th == nil {
+		return "", nil
+	}
+	return foundID, th
+}
+
+func webhookIngestSeedKey(ic *webhookIngestContext) string {
+	if ic.corrValue == "" {
+		return ic.provider + ":" + ic.deliveryID + ":" + ic.handlerName
+	}
+	if ic.linkRefKey != "threadify.thread_key" {
+		return ic.linkRefKey + "=" + ic.corrValue
+	}
+	return ic.corrValue
+}
+
+func webhookIngestResolveOrStartThread(ctx context.Context, threads WebhookThreadWriter, team *domain.FusedTeamInfo, ic *webhookIngestContext) (string, *domain.Thread, error) {
+	seedKey := webhookIngestSeedKey(ic)
+	threadID := deterministicWebhookThreadID(ic.provider, team.CompanyID, team.ID, ic.rulebookOnNew, seedKey)
+	th, lookupErr := threads.LookupThreadForIngestion(ctx, threadID, ic.ownerID, team.CompanyID)
+	if lookupErr == nil {
+		return threadID, th, nil
+	}
+	if !errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
+		return "", nil, lookupErr
+	}
+	existingThread, err := webhookIngestStartThread(ctx, threads, team, threadID, seedKey, ic)
+	if err != nil {
+		return "", nil, err
+	}
+	return threadID, existingThread, nil
+}
+
+func webhookIngestStartThread(ctx context.Context, threads WebhookThreadWriter, team *domain.FusedTeamInfo, threadID, seedKey string, ic *webhookIngestContext) (*domain.Thread, error) {
+	startRefs := webhookIngestBuildStartRefs(seedKey, ic)
+	label := strings.TrimSpace(ic.out.Thread.Label)
+	if label == "" {
+		prefix := fallbackNonEmpty(ic.rulebookOnNew, ic.serviceSlug+"."+ic.eventName)
+		displayKey := fallbackNonEmpty(ic.corrValue, ic.deliveryID)
+		label = fmt.Sprintf("%s (%s)", prefix, displayKey)
+	}
+	startResp := threads.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
+		Action:       ActionStartThread,
+		ThreadID:     threadID,
+		Label:        label,
+		RulebookName: ic.rulebookOnNew,
+		Role:         "owner",
+		ServiceName:  ic.serviceActor,
+		StartedAt:    ic.nowStr,
+		Refs:         startRefs,
+		Tags:         []string{ic.provider, ic.provider + ":" + ic.serviceSlug},
+	}, ic.ownerID, team.CompanyID)
+	if startResp != nil && (startResp.Status == StepStatusSuccess || strings.Contains(strings.ToLower(startResp.Message), "already exists")) {
+		return nil, nil
+	}
+	th, recheckErr := threads.LookupThreadForIngestion(ctx, threadID, ic.ownerID, team.CompanyID)
+	if recheckErr != nil {
+		msg := "failed to start thread for @threadify/webhooks handler"
+		if startResp != nil && startResp.Message != "" {
+			msg = startResp.Message
 		}
+		return nil, errors.New(msg)
 	}
+	return th, nil
+}
 
-	// 2. If no active thread matched yet, start a new thread (general thread by default, or governed by `thread.rulebook`).
-	seedKey := corrValue
-	if seedKey == "" {
-		seedKey = provider + ":" + deliveryID + ":" + execOut.HandlerName
-	} else if linkRefKey != "threadify.thread_key" {
-		seedKey = linkRefKey + "=" + corrValue
+func webhookIngestBuildStartRefs(seedKey string, ic *webhookIngestContext) map[string]string {
+	startRefs := map[string]string{
+		"threadify.thread_key": seedKey,
 	}
-	if threadID == "" {
-		threadID = deterministicWebhookThreadID(provider, team.CompanyID, team.ID, rulebookOnNew, seedKey)
-		if th, lookupErr := threads.LookupThreadForIngestion(ctx, threadID, ownerID, team.CompanyID); lookupErr == nil && th != nil {
-			existingThread = th
-		} else if errors.Is(lookupErr, shderrors.ErrThreadNotFound) {
-			startRefs := map[string]string{
-				"threadify.thread_key": seedKey,
-			}
-			if linkRefKey == "threadify.thread_key" && corrValue != "" {
-				startRefs["threadify.thread_key"] = corrValue
-			}
-			for k, v := range businessRefs {
-				startRefs[k] = v
-			}
-			label := strings.TrimSpace(out.Thread.Label)
-			if label == "" {
-				prefix := fallbackNonEmpty(rulebookOnNew, serviceSlug+"."+eventName)
-				displayKey := fallbackNonEmpty(corrValue, deliveryID)
-				label = fmt.Sprintf("%s (%s)", prefix, displayKey)
-			}
-			startResp := threads.StartThreadForIngestion(ctx, &domain.StartThreadCmd{
-				Action:       ActionStartThread,
-				ThreadID:     threadID,
-				Label:        label,
-				RulebookName: rulebookOnNew,
-				Role:         "owner",
-				ServiceName:  serviceActor,
-				StartedAt:    nowStr,
-				Refs:         startRefs,
-				Tags:         []string{provider, provider + ":" + serviceSlug},
-			}, ownerID, team.CompanyID)
-			if startResp == nil || (startResp.Status != StepStatusSuccess && !strings.Contains(strings.ToLower(startResp.Message), "already exists")) {
-				if th, recheckErr := threads.LookupThreadForIngestion(ctx, threadID, ownerID, team.CompanyID); recheckErr != nil {
-					msg := "failed to start thread for @threadify/webhooks handler"
-					if startResp != nil && startResp.Message != "" {
-						msg = startResp.Message
-					}
-					return "", "", errors.New(msg)
-				} else {
-					existingThread = th
-				}
-			}
-		} else if lookupErr != nil {
-			return "", "", lookupErr
-		}
+	if ic.linkRefKey == "threadify.thread_key" && ic.corrValue != "" {
+		startRefs["threadify.thread_key"] = ic.corrValue
 	}
-	if err := store.EnsureThreadTeam(ctx, threadID, team.ID); err != nil {
-		return "", "", err
+	for k, v := range ic.businessRefs {
+		startRefs[k] = v
 	}
+	return startRefs
+}
 
+func webhookIngestRecordStep(ctx context.Context, threads WebhookThreadWriter, team *domain.FusedTeamInfo, threadID string, ic *webhookIngestContext, hasExistingThread bool) (string, error) {
 	stepRefs := map[string]string{}
-	for k, v := range businessRefs {
-		if k == "threadify.thread_key" && existingThread != nil {
+	for k, v := range ic.businessRefs {
+		if k == "threadify.thread_key" && hasExistingThread {
 			continue
 		}
 		stepRefs[k] = v
 	}
-
-	stepStatus := strings.TrimSpace(out.Status)
+	stepStatus := strings.TrimSpace(ic.out.Status)
 	if stepStatus == "" {
 		stepStatus = webhook.DefaultStepStatus()
 	}
-	idempKey := fmt.Sprintf("%s:%s:wh:%s", provider, deliveryID, execOut.HandlerName)
+	idempKey := fmt.Sprintf("%s:%s:wh:%s", ic.provider, ic.deliveryID, ic.handlerName)
 	recResp := threads.RecordEventForIngestion(ctx, &domain.RecordEventCmd{
 		Action:         ActionRecordThreadEvent,
 		ThreadID:       threadID,
-		StepName:       out.Step,
-		Type:           provider + "_webhook",
-		StartedAt:      nowStr,
-		FinishedAt:     nowStr,
-		Context:        ctxMap,
+		StepName:       ic.out.Step,
+		Type:           ic.provider + "_webhook",
+		StartedAt:      ic.nowStr,
+		FinishedAt:     ic.nowStr,
+		Context:        ic.ctxMap,
 		Refs:           stepRefs,
 		Status:         stepStatus,
-		ServiceName:    serviceActor,
+		ServiceName:    ic.serviceActor,
 		IdempotencyKey: idempKey,
-	}, ownerID, team.CompanyID)
+	}, ic.ownerID, team.CompanyID)
 	if recResp == nil {
-		return "", "", errors.New("record step for @threadify/webhooks handler returned nil response")
+		return "", errors.New("record step for @threadify/webhooks handler returned nil response")
 	}
 	if recResp.IsDuplicate {
-		return threadID, recResp.StepID, nil
+		return recResp.StepID, nil
 	}
 	if recResp.Status != StepStatusSuccess {
-		return "", "", fmt.Errorf("record step %q failed: %s", out.Step, recResp.Message)
+		return "", fmt.Errorf("record step %q failed: %s", ic.out.Step, recResp.Message)
 	}
-	return threadID, recResp.StepID, nil
+	return recResp.StepID, nil
 }
 
 func deterministicWebhookThreadID(provider, companyID, teamID, rulebookName, threadKey string) string {

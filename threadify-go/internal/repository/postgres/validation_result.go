@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 )
@@ -111,12 +112,41 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 	companyID string,
 	options *domain.ValidationQueryOptions,
 ) ([]*domain.ValidationResultInfo, error) {
+	query, args := buildValidationResultsQuery(ctx, threadID, companyID, options)
 
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query validation results with permission check: %w", err)
+	}
+	defer rows.Close()
+
+	var results []*domain.ValidationResultInfo
+	for rows.Next() {
+		result, err := scanValidationResultRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating validation results: %w", err)
+	}
+
+	return results, nil
+}
+
+func buildValidationResultsQuery(
+	ctx context.Context,
+	threadID, companyID string,
+	options *domain.ValidationQueryOptions,
+) (string, []interface{}) {
 	args := []interface{}{threadID, companyID}
 	argIndex := 3
 
+	hasValidationType := options != nil && options.ValidationType != ""
 	validationsExpr := "v.validations::text"
-	if options != nil && options.ValidationType != "" {
+	if hasValidationType {
 		validationsExpr = fmt.Sprintf(
 			"COALESCE((SELECT jsonb_agg(elem) FROM jsonb_array_elements(v.validations) elem WHERE lower(elem->>'type') = lower($%d)), '[]'::jsonb)::text",
 			argIndex,
@@ -147,7 +177,7 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 		  AND t.company_id = $2
 	`, validationsExpr)
 
-	if options != nil && options.ValidationType != "" {
+	if hasValidationType {
 		// $3 was bound above for options.ValidationType.
 		query += " AND EXISTS (SELECT 1 FROM jsonb_array_elements(v.validations) elem WHERE lower(elem->>'type') = lower($3))"
 	}
@@ -158,7 +188,15 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 		argIndex += len(scopeArgs)
 	}
 
-	// Add optional filters
+	return appendValidationResultOptions(query, args, argIndex, options)
+}
+
+func appendValidationResultOptions(
+	query string,
+	args []interface{},
+	argIndex int,
+	options *domain.ValidationQueryOptions,
+) (string, []interface{}) {
 	if options != nil {
 		if options.StepID != "" {
 			query += fmt.Sprintf(" AND v.step_id = $%d", argIndex)
@@ -179,7 +217,6 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 
 	query += " ORDER BY v.timestamp ASC"
 
-	// Add pagination
 	if options != nil && options.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT $%d", argIndex)
 		args = append(args, options.Limit)
@@ -190,49 +227,37 @@ func (r *ValidationRepository) GetValidationResultsWithPermissionCheck(
 			args = append(args, options.Offset)
 		}
 	}
+	return query, args
+}
 
-	rows, err := r.pool.Query(ctx, query, args...)
+func scanValidationResultRow(rows pgx.Rows) (*domain.ValidationResultInfo, error) {
+	var result domain.ValidationResultInfo
+	var validationsJSON string
+
+	err := rows.Scan(
+		&result.ValidationID,
+		&result.ThreadID,
+		&result.StepID,
+		&result.StepName,
+		&result.IdempotencyKey,
+		&result.Timestamp,
+		&validationsJSON,
+		&result.OverallStatus,
+		&result.HasCriticalViolation,
+		&result.CriticalCount,
+		&result.WarningCount,
+		&result.MinorCount,
+		&result.InfoCount,
+		&result.TotalValidations,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query validation results with permission check: %w", err)
-	}
-	defer rows.Close()
-
-	var results []*domain.ValidationResultInfo
-	for rows.Next() {
-		var result domain.ValidationResultInfo
-		var validationsJSON string
-
-		err := rows.Scan(
-			&result.ValidationID,
-			&result.ThreadID,
-			&result.StepID,
-			&result.StepName,
-			&result.IdempotencyKey,
-			&result.Timestamp,
-			&validationsJSON,
-			&result.OverallStatus,
-			&result.HasCriticalViolation,
-			&result.CriticalCount,
-			&result.WarningCount,
-			&result.MinorCount,
-			&result.InfoCount,
-			&result.TotalValidations,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan validation result: %w", err)
-		}
-
-		// Parse validations JSON array
-		if err := json.Unmarshal([]byte(validationsJSON), &result.Validations); err != nil {
-			return nil, fmt.Errorf("failed to parse validations JSON: %w", err)
-		}
-
-		results = append(results, &result)
+		return nil, fmt.Errorf("failed to scan validation result: %w", err)
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating validation results: %w", err)
+	// Parse validations JSON array
+	if err := json.Unmarshal([]byte(validationsJSON), &result.Validations); err != nil {
+		return nil, fmt.Errorf("failed to parse validations JSON: %w", err)
 	}
 
-	return results, nil
+	return &result, nil
 }

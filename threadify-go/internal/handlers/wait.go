@@ -128,38 +128,60 @@ func (h *WebSocketHandler) beginSocketWait(ctx context.Context, action string, m
 	return waits.reserveAt(ctx, id, options.TimeoutMs, receivedAt)
 }
 
+func buildDeferredWaitRequest(action string, raw []byte, response interface{}) (domain.WaitRequest, *dto.RecordEventResponse, bool) {
+	switch action {
+	case domain.WaitActionCan, domain.WaitActionWaitFor:
+		return buildWaitActionRequest(action, raw, response)
+	case ActionRecordThreadEvent:
+		return buildRecordEventWaitRequest(raw, response)
+	default:
+		return domain.WaitRequest{}, nil, false
+	}
+}
+
+func buildWaitActionRequest(action string, raw []byte, response interface{}) (domain.WaitRequest, *dto.RecordEventResponse, bool) {
+	result, ok := response.(*domain.WaitResult)
+	if !ok || result.Decision != "pending" {
+		return domain.WaitRequest{}, nil, false
+	}
+	var req domain.WaitRequest
+	if json.Unmarshal(raw, &req) != nil {
+		return domain.WaitRequest{}, nil, false
+	}
+	req.Action = action
+	return req, nil, true
+}
+
+func buildRecordEventWaitRequest(raw []byte, response interface{}) (domain.WaitRequest, *dto.RecordEventResponse, bool) {
+	report, ok := response.(*dto.RecordEventResponse)
+	if !ok || report.Status != StatusSuccess || report.StepID == "" {
+		return domain.WaitRequest{}, nil, false
+	}
+	var event dto.RecordEventRequest
+	if json.Unmarshal(raw, &event) != nil {
+		return domain.WaitRequest{}, nil, false
+	}
+	threadID := event.ThreadID
+	if threadID == "" {
+		threadID = report.ThreadID // Key-addressed writes resolve the thread in the handler.
+	}
+	req := domain.WaitRequest{
+		Action:       domain.WaitActionReport,
+		ThreadID:     threadID,
+		StepName:     event.StepName,
+		StepID:       report.StepID,
+		InvocationID: event.InvocationID,
+		Await:        true,
+	}
+	return req, report, true
+}
+
 // deferSocketResponse returns true only when a goroutine owns the final response.
 // It captures authentication values while the reader owns the session; it never
 // reads mutable session identity from a background goroutine.
 func (h *WebSocketHandler) deferSocketResponse(action string, raw []byte, msg map[string]interface{}, response interface{}, session *WSSession, slot *pendingSocketWait) bool {
-	var req domain.WaitRequest
-	var report *dto.RecordEventResponse
-	switch action {
-	case domain.WaitActionCan, domain.WaitActionWaitFor:
-		result, ok := response.(*domain.WaitResult)
-		if !ok || result.Decision != "pending" {
-			return false
-		}
-		if json.Unmarshal(raw, &req) != nil {
-			return false
-		}
-		req.Action = action
-	case ActionRecordThreadEvent:
-		var ok bool
-		report, ok = response.(*dto.RecordEventResponse)
-		if !ok || report.Status != StatusSuccess || report.StepID == "" {
-			return false
-		}
-		var event dto.RecordEventRequest
-		if json.Unmarshal(raw, &event) != nil {
-			return false
-		}
-		threadID := event.ThreadID
-		if threadID == "" {
-			threadID = report.ThreadID // Key-addressed writes resolve the thread in the handler.
-		}
-		req = domain.WaitRequest{Action: domain.WaitActionReport, ThreadID: threadID, StepName: event.StepName, StepID: report.StepID, InvocationID: event.InvocationID, Await: true}
-	default:
+	req, report, ok := buildDeferredWaitRequest(action, raw, response)
+	if !ok {
 		return false
 	}
 	owner, company := session.ownerID, session.companyID

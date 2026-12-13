@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/pkg/rulebook"
@@ -48,17 +49,17 @@ func NewBacktestRepository(pool *pgxpool.Pool) *BacktestRepository {
 	return &BacktestRepository{pool: pool}
 }
 
-// QueryThreads selects historical threads matching sel and loads their tags, refs,
-// and recorded steps (oldest first) in a single bounded SQL query.
-func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string, sel BacktestThreadSelector) ([]BacktestThreadData, error) {
-	limit := sel.Limit
+func clampBacktestLimit(limit int) int {
 	if limit <= 0 {
-		limit = 100
+		return 100
 	}
 	if limit > 500 {
-		limit = 500
+		return 500
 	}
+	return limit
+}
 
+func buildBacktestThreadFilter(ctx context.Context, companyID string, sel BacktestThreadSelector) *threadQueryBuilder {
 	b := newThreadQueryBuilder("t.company_id = $1", companyID)
 	b.addTeamScope(ctx)
 	if sel.Rulebook != "" {
@@ -80,7 +81,20 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 	if sel.Tag != "" {
 		b.addOptionalTagsFilter([]string{sel.Tag})
 	}
-	for _, ref := range sel.Refs {
+	addBacktestRefFilters(b, sel.Refs)
+	if sel.Step != "" {
+		b.where += fmt.Sprintf(
+			" AND EXISTS (SELECT 1 FROM thread_activities ta WHERE ta.thread_id = t.id AND ta.activity_type = 'step_recorded' AND ta.payload->>'step_name' = $%d)",
+			b.argIdx,
+		)
+		b.args = append(b.args, sel.Step)
+		b.argIdx++
+	}
+	return b
+}
+
+func addBacktestRefFilters(b *threadQueryBuilder, refs []BacktestRefFilter) {
+	for _, ref := range refs {
 		if ref.Key == "" || ref.Value == "" {
 			continue
 		}
@@ -91,14 +105,20 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		b.args = append(b.args, ref.Key, ref.Value)
 		b.argIdx += 2
 	}
-	if sel.Step != "" {
-		b.where += fmt.Sprintf(
-			" AND EXISTS (SELECT 1 FROM thread_activities ta WHERE ta.thread_id = t.id AND ta.activity_type = 'step_recorded' AND ta.payload->>'step_name' = $%d)",
-			b.argIdx,
-		)
-		b.args = append(b.args, sel.Step)
-		b.argIdx++
-	}
+}
+
+type encodedStepActivity struct {
+	Actor      string          `json:"actor"`
+	Service    string          `json:"service"`
+	Payload    json.RawMessage `json:"payload"`
+	RecordedAt *time.Time      `json:"recorded_at"`
+}
+
+// QueryThreads selects historical threads matching sel and loads their tags, refs,
+// and recorded steps (oldest first) in a single bounded SQL query.
+func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string, sel BacktestThreadSelector) ([]BacktestThreadData, error) {
+	limit := clampBacktestLimit(sel.Limit)
+	b := buildBacktestThreadFilter(ctx, companyID, sel)
 
 	args := append(b.args, limit)
 	query := fmt.Sprintf(`
@@ -138,125 +158,155 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 	}
 	defer rows.Close()
 
-	type encodedStepActivity struct {
-		Actor      string          `json:"actor"`
-		Service    string          `json:"service"`
-		Payload    json.RawMessage `json:"payload"`
-		RecordedAt *time.Time      `json:"recorded_at"`
-	}
-
 	var out []BacktestThreadData
 	for rows.Next() {
-		var thread domain.Thread
-		var createdAt, updatedAt time.Time
-		var completedAt *time.Time
-		var rulebookID, rulebookName *string
-		var rulebookVersion *int
-		var ownerID sql.NullString
-		var status, errorMsg, label *string
-		var lastHash sql.NullString
-		var integritySeal []byte
-		var tags []string
-		var refsRaw, stepsRaw []byte
-
-		if err := rows.Scan(
-			&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
-			&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &integritySeal,
-			&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw,
-		); err != nil {
-			return nil, fmt.Errorf("scan backtest thread: %w", err)
+		item, err := scanBacktestThreadRow(rows)
+		if err != nil {
+			return nil, err
 		}
-
-		thread.Tags = tags
-		thread.OwnerID = ownerID.String
-		thread.LastHash = lastHash.String
-		thread.IntegritySeal = integritySeal
-		if label != nil {
-			thread.Label = *label
-		}
-		if rulebookID != nil {
-			thread.RulebookID = rulebookID
-		}
-		if rulebookName != nil {
-			thread.RulebookName = *rulebookName
-		}
-		if rulebookVersion != nil {
-			thread.RulebookVersion = rulebookVersion
-		}
-		if status != nil {
-			thread.Status = domain.NormalizeThreadStatus(*status)
-		} else {
-			thread.Status = domain.ThreadStatusActive
-		}
-		if errorMsg != nil {
-			thread.Error = *errorMsg
-		}
-		thread.StartedAt = createdAt
-		thread.CompletedAt = completedAt
-		thread.Refs = make(map[string]string)
-		if len(refsRaw) > 0 {
-			_ = json.Unmarshal(refsRaw, &thread.Refs)
-		}
-
-		var rawActs []encodedStepActivity
-		if len(stepsRaw) > 0 {
-			_ = json.Unmarshal(stepsRaw, &rawActs)
-		}
-		var steps []rulebook.Step
-		retryCounts := make(map[string]int)
-		for _, act := range rawActs {
-			var data map[string]any
-			if len(act.Payload) > 0 {
-				_ = json.Unmarshal(act.Payload, &data)
-			}
-			if data == nil {
-				data = map[string]any{}
-			}
-			stepName := stringField(data, "step_name")
-			if stepName == "" {
-				continue
-			}
-			st := stringField(data, "status")
-			if st == "" {
-				st = "success"
-			}
-			actorVal := act.Actor
-			if actorVal == "" {
-				actorVal = stringField(data, "actor")
-			}
-			serviceVal := act.Service
-			if serviceVal == "" {
-				serviceVal = stringField(data, "actorService")
-			}
-			at := stringField(data, "timestamp")
-			if at == "" && act.RecordedAt != nil {
-				at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
-			}
-			ctxMap := parseActivityContext(data["context"])
-			retries := retryCounts[stepName]
-			if st != "success" {
-				retryCounts[stepName] = retries + 1
-			}
-			steps = append(steps, rulebook.Step{
-				Name:    stepName,
-				Status:  st,
-				Context: ctxMap,
-				Actor:   actorVal,
-				Service: serviceVal,
-				At:      at,
-				Retries: retries,
-			})
-		}
-
-		out = append(out, BacktestThreadData{
-			Thread: &thread,
-			Steps:  steps,
-		})
+		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate backtest threads: %w", err)
 	}
 	return out, nil
+}
+
+func scanBacktestThreadRow(rows pgx.Rows) (BacktestThreadData, error) {
+	var thread domain.Thread
+	var createdAt, updatedAt time.Time
+	var completedAt *time.Time
+	var rulebookID, rulebookName *string
+	var rulebookVersion *int
+	var ownerID, lastHash sql.NullString
+	var status, errorMsg, label *string
+	var integritySeal []byte
+	var tags []string
+	var refsRaw, stepsRaw []byte
+
+	if err := rows.Scan(
+		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
+		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &integritySeal,
+		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw,
+	); err != nil {
+		return BacktestThreadData{}, fmt.Errorf("scan backtest thread: %w", err)
+	}
+
+	populateBacktestThreadFields(&thread, backtestThreadScanFields{
+		label: label, rulebookID: rulebookID, rulebookName: rulebookName, rulebookVersion: rulebookVersion,
+		ownerID: ownerID.String, status: status, errorMsg: errorMsg, lastHash: lastHash.String,
+		integritySeal: integritySeal, createdAt: createdAt, completedAt: completedAt, tags: tags, refsRaw: refsRaw,
+	})
+	return BacktestThreadData{
+		Thread: &thread,
+		Steps:  decodeBacktestSteps(stepsRaw),
+	}, nil
+}
+
+type backtestThreadScanFields struct {
+	label           *string
+	rulebookID      *string
+	rulebookName    *string
+	rulebookVersion *int
+	ownerID         string
+	status          *string
+	errorMsg        *string
+	lastHash        string
+	integritySeal   []byte
+	createdAt       time.Time
+	completedAt     *time.Time
+	tags            []string
+	refsRaw         []byte
+}
+
+func populateBacktestThreadFields(thread *domain.Thread, f backtestThreadScanFields) {
+	thread.Tags = f.tags
+	thread.OwnerID = f.ownerID
+	thread.LastHash = f.lastHash
+	thread.IntegritySeal = f.integritySeal
+	thread.RulebookID = f.rulebookID
+	thread.RulebookVersion = f.rulebookVersion
+	thread.StartedAt = f.createdAt
+	thread.CompletedAt = f.completedAt
+	if f.label != nil {
+		thread.Label = *f.label
+	}
+	if f.rulebookName != nil {
+		thread.RulebookName = *f.rulebookName
+	}
+	if f.status != nil {
+		thread.Status = domain.NormalizeThreadStatus(*f.status)
+	} else {
+		thread.Status = domain.ThreadStatusActive
+	}
+	if f.errorMsg != nil {
+		thread.Error = *f.errorMsg
+	}
+	thread.Refs = make(map[string]string)
+	if len(f.refsRaw) > 0 {
+		_ = json.Unmarshal(f.refsRaw, &thread.Refs)
+	}
+}
+
+func decodeBacktestSteps(stepsRaw []byte) []rulebook.Step {
+	if len(stepsRaw) == 0 {
+		return nil
+	}
+	var rawActs []encodedStepActivity
+	_ = json.Unmarshal(stepsRaw, &rawActs)
+	var steps []rulebook.Step
+	retryCounts := make(map[string]int)
+	for _, act := range rawActs {
+		if step, ok := buildBacktestStep(act.Actor, act.Service, act.RecordedAt, parseStepPayload(act.Payload), retryCounts); ok {
+			steps = append(steps, step)
+		}
+	}
+	return steps
+}
+
+func parseStepPayload(raw []byte) map[string]any {
+	var data map[string]any
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	if data == nil {
+		return map[string]any{}
+	}
+	return data
+}
+
+func buildBacktestStep(actor, service string, recordedAt *time.Time, data map[string]any, retryCounts map[string]int) (rulebook.Step, bool) {
+	stepName := stringField(data, "step_name")
+	if stepName == "" {
+		return rulebook.Step{}, false
+	}
+	st := firstNonEmpty(stringField(data, "status"), "success")
+	actorVal := firstNonEmpty(actor, stringField(data, "actor"))
+	serviceVal := firstNonEmpty(service, stringField(data, "actorService"))
+	at := stringField(data, "timestamp")
+	if at == "" && recordedAt != nil {
+		at = recordedAt.UTC().Format(time.RFC3339Nano)
+	}
+	retries := retryCounts[stepName]
+	if st != "success" {
+		retryCounts[stepName] = retries + 1
+	}
+	return rulebook.Step{
+		Name:    stepName,
+		Status:  st,
+		Context: parseActivityContext(data["context"]),
+		Actor:   actorVal,
+		Service: serviceVal,
+		At:      at,
+		Retries: retries,
+	}, true
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (r *BacktestRepository) loadStepsBatchBefore(ctx context.Context, threadIDs []string, asOf time.Time) (map[string][]rulebook.Step, error) {
@@ -281,65 +331,42 @@ func (r *BacktestRepository) loadStepsBatchBefore(ctx context.Context, threadIDs
 	retryCounts := make(map[string]map[string]int, len(threadIDs))
 
 	for rows.Next() {
-		var threadID string
-		var actor, actorService, payload sql.NullString
-		var recordedAt sql.NullTime
-		if err := rows.Scan(&threadID, &actor, &actorService, &payload, &recordedAt); err != nil {
-			return nil, fmt.Errorf("scan backtest activity: %w", err)
+		threadID, step, ok, err := scanBacktestStepRow(rows, retryCounts)
+		if err != nil {
+			return nil, err
 		}
-
-		var data map[string]any
-		if payload.Valid && strings.TrimSpace(payload.String) != "" {
-			_ = json.Unmarshal([]byte(payload.String), &data)
+		if ok {
+			result[threadID] = append(result[threadID], step)
 		}
-		if data == nil {
-			data = map[string]any{}
-		}
-
-		stepName := stringField(data, "step_name")
-		if stepName == "" {
-			continue
-		}
-		status := stringField(data, "status")
-		if status == "" {
-			status = "success"
-		}
-		actorVal := actor.String
-		if actorVal == "" {
-			actorVal = stringField(data, "actor")
-		}
-		serviceVal := actorService.String
-		if serviceVal == "" {
-			serviceVal = stringField(data, "actorService")
-		}
-		at := stringField(data, "timestamp")
-		if at == "" && recordedAt.Valid {
-			at = recordedAt.Time.UTC().Format(time.RFC3339Nano)
-		}
-
-		ctxMap := parseActivityContext(data["context"])
-		if retryCounts[threadID] == nil {
-			retryCounts[threadID] = map[string]int{}
-		}
-		retries := retryCounts[threadID][stepName]
-		if status != "success" {
-			retryCounts[threadID][stepName] = retries + 1
-		}
-
-		result[threadID] = append(result[threadID], rulebook.Step{
-			Name:    stepName,
-			Status:  status,
-			Context: ctxMap,
-			Actor:   actorVal,
-			Service: serviceVal,
-			At:      at,
-			Retries: retries,
-		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate backtest step activities: %w", err)
 	}
 	return result, nil
+}
+
+func scanBacktestStepRow(rows pgx.Rows, retryCounts map[string]map[string]int) (string, rulebook.Step, bool, error) {
+	var threadID string
+	var actor, actorService, payload sql.NullString
+	var recordedAt sql.NullTime
+	if err := rows.Scan(&threadID, &actor, &actorService, &payload, &recordedAt); err != nil {
+		return "", rulebook.Step{}, false, fmt.Errorf("scan backtest activity: %w", err)
+	}
+
+	var rawPayload []byte
+	if payload.Valid && strings.TrimSpace(payload.String) != "" {
+		rawPayload = []byte(payload.String)
+	}
+	var recPtr *time.Time
+	if recordedAt.Valid {
+		t := recordedAt.Time
+		recPtr = &t
+	}
+	if retryCounts[threadID] == nil {
+		retryCounts[threadID] = map[string]int{}
+	}
+	step, ok := buildBacktestStep(actor.String, actorService.String, recPtr, parseStepPayload(rawPayload), retryCounts[threadID])
+	return threadID, step, ok, nil
 }
 
 func stringField(m map[string]any, key string) string {

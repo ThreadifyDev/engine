@@ -125,35 +125,7 @@ func (c *NATSConsumer) consumeStream(ctx context.Context, streamName, subject st
 	defer iter.Stop()
 
 	msgChan := make(chan jetstream.Msg, c.batchSize)
-	go func() {
-		backoff := 100 * time.Millisecond
-		for {
-			msg, err := iter.Next()
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-					strings.Contains(err.Error(), "iterator closed") {
-					close(msgChan)
-					return
-				}
-				if ctx.Err() != nil {
-					close(msgChan)
-					return
-				}
-				c.logger.Error("error fetching message", zap.String("stream", streamName), zap.Error(err))
-				StreamConsumptionErrors.WithLabelValues(streamName).Inc()
-				select {
-				case <-time.After(backoff):
-					backoff = min(backoff*2, 30*time.Second)
-				case <-ctx.Done():
-					close(msgChan)
-					return
-				}
-				continue
-			}
-			backoff = 100 * time.Millisecond
-			msgChan <- msg
-		}
-	}()
+	go c.pumpStreamIterator(ctx, streamName, iter, msgChan)
 
 	batch := make([]jetstream.Msg, 0, c.batchSize)
 	ticker := time.NewTicker(c.batchTimeout)
@@ -163,53 +135,16 @@ func (c *NATSConsumer) consumeStream(ctx context.Context, streamName, subject st
 		if len(batch) == 0 {
 			return
 		}
-		BatchSize.WithLabelValues(streamName).Observe(float64(len(batch)))
-		start := time.Now()
-		err := processor(ctx, batch)
-		elapsed := time.Since(start)
-		BatchProcessingDuration.WithLabelValues(streamName).Observe(elapsed.Seconds())
-		if err != nil {
-			if strings.Contains(err.Error(), "wait for thread metadata") {
-				c.logger.Debug("batch processing delayed (waiting for thread metadata)", zap.String("stream", streamName), zap.Error(err))
-			} else {
-				c.logger.Error("failed to process batch", zap.String("stream", streamName), zap.Error(err))
-			}
-			BatchesProcessed.WithLabelValues(streamName, "error").Inc()
-			for _, msg := range batch {
-				if errors.Is(err, ErrThreadNotFound) {
-					msg.NakWithDelay(5 * time.Second)
-				} else {
-					msg.Nak()
-				}
-				RetryAttempts.WithLabelValues(streamName).Inc()
-			}
-		} else {
-			BatchesProcessed.WithLabelValues(streamName, "success").Inc()
-			for _, msg := range batch {
-				msg.Ack()
-			}
-		}
+		c.flushStreamBatch(ctx, streamName, batch, reason, processor)
 		batch = batch[:0]
-		BufferFlushes.WithLabelValues(streamName, reason).Inc()
 	}
 
 	for {
 		select {
 		case <-c.stopChan:
-			for {
-				select {
-				case msg, ok := <-msgChan:
-					if !ok {
-						flush("shutdown")
-						return
-					}
-					StreamMessagesConsumed.WithLabelValues(streamName).Inc()
-					batch = append(batch, msg)
-				default:
-					flush("shutdown")
-					return
-				}
-			}
+			batch = drainStreamMessages(streamName, msgChan, batch)
+			flush("shutdown")
+			return
 
 		case <-ticker.C:
 			flush("time")
@@ -225,6 +160,99 @@ func (c *NATSConsumer) consumeStream(ctx context.Context, streamName, subject st
 				flush("size")
 			}
 		}
+	}
+}
+
+func (c *NATSConsumer) pumpStreamIterator(ctx context.Context, streamName string, iter jetstream.MessagesContext, msgChan chan<- jetstream.Msg) {
+	defer close(msgChan)
+	backoff := 100 * time.Millisecond
+	for {
+		msg, err := iter.Next()
+		if err != nil {
+			if isIteratorTerminated(ctx, err) {
+				return
+			}
+			c.logger.Error("error fetching message", zap.String("stream", streamName), zap.Error(err))
+			StreamConsumptionErrors.WithLabelValues(streamName).Inc()
+			if !waitBackoff(ctx, backoff) {
+				return
+			}
+			backoff = min(backoff*2, 30*time.Second)
+			continue
+		}
+		backoff = 100 * time.Millisecond
+		msgChan <- msg
+	}
+}
+
+func isIteratorTerminated(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		strings.Contains(err.Error(), "iterator closed") {
+		return true
+	}
+	return ctx.Err() != nil
+}
+
+func waitBackoff(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func drainStreamMessages(streamName string, msgChan <-chan jetstream.Msg, batch []jetstream.Msg) []jetstream.Msg {
+	for {
+		select {
+		case msg, ok := <-msgChan:
+			if !ok {
+				return batch
+			}
+			StreamMessagesConsumed.WithLabelValues(streamName).Inc()
+			batch = append(batch, msg)
+		default:
+			return batch
+		}
+	}
+}
+
+func (c *NATSConsumer) flushStreamBatch(
+	ctx context.Context,
+	streamName string,
+	batch []jetstream.Msg,
+	reason string,
+	processor func(context.Context, []jetstream.Msg) error,
+) {
+	BatchSize.WithLabelValues(streamName).Observe(float64(len(batch)))
+	start := time.Now()
+	err := processor(ctx, batch)
+	BatchProcessingDuration.WithLabelValues(streamName).Observe(time.Since(start).Seconds())
+	if err != nil {
+		c.handleStreamBatchError(streamName, batch, err)
+	} else {
+		BatchesProcessed.WithLabelValues(streamName, "success").Inc()
+		for _, msg := range batch {
+			msg.Ack()
+		}
+	}
+	BufferFlushes.WithLabelValues(streamName, reason).Inc()
+}
+
+func (c *NATSConsumer) handleStreamBatchError(streamName string, batch []jetstream.Msg, err error) {
+	if strings.Contains(err.Error(), "wait for thread metadata") {
+		c.logger.Debug("batch processing delayed (waiting for thread metadata)", zap.String("stream", streamName), zap.Error(err))
+	} else {
+		c.logger.Error("failed to process batch", zap.String("stream", streamName), zap.Error(err))
+	}
+	BatchesProcessed.WithLabelValues(streamName, "error").Inc()
+	for _, msg := range batch {
+		if errors.Is(err, ErrThreadNotFound) {
+			msg.NakWithDelay(5 * time.Second)
+		} else {
+			msg.Nak()
+		}
+		RetryAttempts.WithLabelValues(streamName).Inc()
 	}
 }
 
@@ -272,39 +300,9 @@ func (c *NATSConsumer) processActivityLog(ctx context.Context, msgs []jetstream.
 	}
 	start := time.Now()
 
-	events := make([]StreamEvent, 0, len(msgs))
-	var allSubSteps []map[string]interface{}
-	var failed []jetstream.Msg
-
-	for _, msg := range msgs {
-		var data map[string]interface{}
-		if err := json.Unmarshal(msg.Data(), &data); err != nil {
-			c.logger.Error("failed to unmarshal activity log message", zap.Error(err))
-			failed = append(failed, msg)
-			continue
-		}
-		if eventType, ok := data["type"].(string); ok && eventType == "substeps_batch" {
-			if substeps, ok := data["substeps"].([]interface{}); ok {
-				for _, ss := range substeps {
-					if subStepMap, ok := ss.(map[string]interface{}); ok {
-						allSubSteps = append(allSubSteps, subStepMap)
-					}
-				}
-			}
-		} else {
-			threadID, _ := data["threadId"].(string)
-			if strings.TrimSpace(threadID) == "" {
-				c.logger.Warn("dropping activity log message without threadId",
-					zap.String("type", fmt.Sprintf("%v", data["type"])),
-				)
-				failed = append(failed, msg)
-				continue
-			}
-			events = append(events, StreamEvent{StreamID: msg.Subject(), Data: convertToStringMap(data)})
-		}
-	}
-
+	events, allSubSteps, failed := c.parseActivityLogMsgs(msgs)
 	c.logDroppedMalformed("activity_log", failed)
+
 	var err error
 	events, allSubSteps, err = c.excludeRetainedActivityBatch(ctx, events, allSubSteps)
 	if err != nil {
@@ -324,6 +322,49 @@ func (c *NATSConsumer) processActivityLog(ctx context.Context, msgs []jetstream.
 
 	c.logPerf("activity.log", len(msgs), start)
 	return nil
+}
+
+func (c *NATSConsumer) parseActivityLogMsgs(msgs []jetstream.Msg) ([]StreamEvent, []map[string]interface{}, []jetstream.Msg) {
+	events := make([]StreamEvent, 0, len(msgs))
+	var allSubSteps []map[string]interface{}
+	var failed []jetstream.Msg
+
+	for _, msg := range msgs {
+		var data map[string]interface{}
+		if err := json.Unmarshal(msg.Data(), &data); err != nil {
+			c.logger.Error("failed to unmarshal activity log message", zap.Error(err))
+			failed = append(failed, msg)
+			continue
+		}
+		if eventType, ok := data["type"].(string); ok && eventType == "substeps_batch" {
+			allSubSteps = append(allSubSteps, extractSubSteps(data)...)
+			continue
+		}
+		threadID, _ := data["threadId"].(string)
+		if strings.TrimSpace(threadID) == "" {
+			c.logger.Warn("dropping activity log message without threadId",
+				zap.String("type", fmt.Sprintf("%v", data["type"])),
+			)
+			failed = append(failed, msg)
+			continue
+		}
+		events = append(events, StreamEvent{StreamID: msg.Subject(), Data: convertToStringMap(data)})
+	}
+	return events, allSubSteps, failed
+}
+
+func extractSubSteps(data map[string]interface{}) []map[string]interface{} {
+	substeps, ok := data["substeps"].([]interface{})
+	if !ok {
+		return nil
+	}
+	result := make([]map[string]interface{}, 0, len(substeps))
+	for _, ss := range substeps {
+		if subStepMap, ok := ss.(map[string]interface{}); ok {
+			result = append(result, subStepMap)
+		}
+	}
+	return result
 }
 
 func (c *NATSConsumer) processThreadMetadata(ctx context.Context, msgs []jetstream.Msg) error {

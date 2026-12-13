@@ -7,7 +7,6 @@ import (
 
 	"threadify-go/shared/rbac"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/config"
 	"github.com/threadify/engine/internal/database"
 	"github.com/threadify/engine/internal/domain"
@@ -145,71 +144,25 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		return nil, err
 	}
 
-	// --- Repositories ---
-
-	rulebookRepo := b.rulebookRepo
-	if rulebookRepo == nil {
-		rulebookRepo = postgres.NewRulebookRepository(b.db.Pool)
-	}
+	rulebookRepo := b.resolveRulebookRepo()
 	postgresAccessRepo := postgres.NewAccessRepository(b.db.Pool)
 	activityRepo := natsrepo.NewActivityRepository(b.natsArchivalPublisher, b.logger)
+	rbacLoader := b.loadRBAC()
+	validationPool, notificationPool, writeBackPool := b.resolveWorkerPools()
 
-	// --- RBAC ---
-
-	rbacLoader, err := rbac.NewEmbeddedLoader()
-	if err != nil {
-		b.logger.Warn("failed to load RBAC, permissions will be empty", zap.Error(err))
-		rbacLoader = nil
-	}
-
-	// --- Worker pools ---
-
-	var validationPool, notificationPool, writeBackPool *workerpool.Pool
-	if b.workerPools != nil {
-		validationPool = b.workerPools.Validation
-		notificationPool = b.workerPools.Notification
-		writeBackPool = b.workerPools.WriteBack
-	}
-
-	mirror := b.threadMirror
-	if mirror == nil {
-		mirror = postgres.NewThreadMirrorStore()
-	}
+	mirror := b.resolveThreadMirror()
 	pgLiveAccess := postgres.NewLiveAccessRepository(b.db.Pool, postgresAccessRepo, mirror, b.logger)
 	pgLiveAccess.SetRBACLoader(rbacLoader)
 	pgLiveAccess.SetNotifier(b.liveNotifier)
 
 	stepStateRepo := postgres.NewLiveStepStateRepository(b.db.Pool, postgres.NewStepStateRepository(b.db.Pool), mirror, b.liveNotifier, b.logger)
 	waitRepo := postgres.NewLiveWaitRepository(b.db.Pool, b.liveNotifier)
-	var ruleSteps ruleStepLog
-	if b.ruleStepLog != nil {
-		ruleSteps = b.ruleStepLog
-	} else {
-		ruleSteps = postgres.NewLiveRuleStepRepository(b.db.Pool, mirror)
-	}
+	ruleSteps := b.resolveRuleStepLog(mirror)
 
-	// --- Services ---
-
-	cacheService := b.cacheManager
-	if cacheService == nil {
-		cacheService = NewCacheService(b.logger)
-	}
+	cacheService := b.resolveCacheService()
 	accessService := NewThreadAccessService(pgLiveAccess, cacheService, rbacLoader, b.logger)
 	validationService := NewValidationService(b.threadRepo)
-
-	// Initialize timeout monitor if NATS client is available
-	var timeoutMonitor *TimeoutMonitor
-	if b.natsClient != nil && b.natsPublisher != nil {
-		var err error
-		timeoutMonitor, err = InitializeTimeoutMonitor(
-			b.natsClient.Conn(),
-			b.natsPublisher,
-			b.logger,
-		)
-		if err != nil {
-			b.logger.Warn("failed to initialize timeout monitor", zap.Error(err))
-		}
-	}
+	timeoutMonitor := b.initTimeoutMonitor()
 
 	notificationService := NewNotificationService(
 		validationService, activityRepo, stepStateRepo, b.threadRepo, cacheService,
@@ -221,31 +174,13 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 	)
 
 	notificationService.waitRepo = waitRepo
-	codeRulebooks := b.codeRulebooks
-	if codeRulebooks == nil {
-		codeRulebooks = NewCodeRulebookService(rulebookRepo, ruleSteps, b.logger)
-		if b.db != nil && b.db.Pool != nil {
-			codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
-		}
-	}
+	codeRulebooks := b.resolveCodeRulebooks(rulebookRepo, ruleSteps)
 	notificationService.codeRulebooks = codeRulebooks
-	if timeoutMonitor != nil {
-		timeoutMonitor.SetRuleAfterHandler(notificationService.EvaluateCodeRulebookAfterTimeout)
-	}
-
 	scopeResolver := NewScopeResolver(b.cfg, b.threadRepo, b.logger)
-	var notificationConsumer *NotificationConsumer
-	if b.natsClient != nil {
-		notificationConsumer = NewNotificationConsumer(b.natsClient, scopeResolver, b.logger)
-	}
-
-	var dbPool *pgxpool.Pool
-	if b.db != nil {
-		dbPool = b.db.Pool
-	}
+	notificationConsumer := b.initNotificationConsumer(scopeResolver)
 
 	svc := &ThreadService{
-		dbPool:                dbPool,
+		dbPool:                b.db.Pool,
 		threadMirror:          mirror,
 		liveNotifier:          b.liveNotifier,
 		natsClient:            b.natsClient,
@@ -272,13 +207,97 @@ func (b *ThreadServiceBuilder) Build() (*ThreadService, error) {
 		logger:                b.logger,
 	}
 	notificationService.SetThreadCloser(svc.AutoCloseThread)
-	if timeoutMonitor != nil {
-		timeoutMonitor.SetMaxDurationHandler(func(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
-			reason := fmt.Sprintf("Thread exceeded rulebook maxDuration of %s", event.Timeout)
-			return svc.AutoCloseThread(ctx, event.ThreadID, domain.ThreadStatusClosed, reason, event.DeadlineAt.UTC())
-		})
-	}
+	b.wireTimeoutHandlers(timeoutMonitor, notificationService, svc)
 	return svc, nil
+}
+
+func (b *ThreadServiceBuilder) resolveRulebookRepo() *postgres.RulebookRepository {
+	if b.rulebookRepo != nil {
+		return b.rulebookRepo
+	}
+	return postgres.NewRulebookRepository(b.db.Pool)
+}
+
+func (b *ThreadServiceBuilder) loadRBAC() *rbac.Loader {
+	rbacLoader, err := rbac.NewEmbeddedLoader()
+	if err != nil {
+		b.logger.Warn("failed to load RBAC, permissions will be empty", zap.Error(err))
+		return nil
+	}
+	return rbacLoader
+}
+
+func (b *ThreadServiceBuilder) resolveWorkerPools() (validation, notification, writeBack *workerpool.Pool) {
+	if b.workerPools == nil {
+		return nil, nil, nil
+	}
+	return b.workerPools.Validation, b.workerPools.Notification, b.workerPools.WriteBack
+}
+
+func (b *ThreadServiceBuilder) resolveThreadMirror() *postgres.ThreadMirrorStore {
+	if b.threadMirror != nil {
+		return b.threadMirror
+	}
+	return postgres.NewThreadMirrorStore()
+}
+
+func (b *ThreadServiceBuilder) resolveRuleStepLog(mirror *postgres.ThreadMirrorStore) ruleStepLog {
+	if b.ruleStepLog != nil {
+		return b.ruleStepLog
+	}
+	return postgres.NewLiveRuleStepRepository(b.db.Pool, mirror)
+}
+
+func (b *ThreadServiceBuilder) resolveCacheService() domain.CacheManager {
+	if b.cacheManager != nil {
+		return b.cacheManager
+	}
+	return NewCacheService(b.logger)
+}
+
+func (b *ThreadServiceBuilder) initTimeoutMonitor() *TimeoutMonitor {
+	if b.natsClient == nil || b.natsPublisher == nil {
+		return nil
+	}
+	timeoutMonitor, err := InitializeTimeoutMonitor(
+		b.natsClient.Conn(),
+		b.natsPublisher,
+		b.logger,
+	)
+	if err != nil {
+		b.logger.Warn("failed to initialize timeout monitor", zap.Error(err))
+		return nil
+	}
+	return timeoutMonitor
+}
+
+func (b *ThreadServiceBuilder) resolveCodeRulebooks(rulebookRepo *postgres.RulebookRepository, ruleSteps ruleStepLog) *CodeRulebookService {
+	if b.codeRulebooks != nil {
+		return b.codeRulebooks
+	}
+	codeRulebooks := NewCodeRulebookService(rulebookRepo, ruleSteps, b.logger)
+	if b.db != nil && b.db.Pool != nil {
+		codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
+	}
+	return codeRulebooks
+}
+
+func (b *ThreadServiceBuilder) initNotificationConsumer(scopeResolver *ScopeResolver) *NotificationConsumer {
+	if b.natsClient == nil {
+		return nil
+	}
+	return NewNotificationConsumer(b.natsClient, scopeResolver, b.logger)
+}
+
+func (b *ThreadServiceBuilder) wireTimeoutHandlers(timeoutMonitor *TimeoutMonitor, notificationService *NotificationService, svc *ThreadService) {
+	if timeoutMonitor == nil {
+		return
+	}
+	timeoutMonitor.SetRuleAfterHandler(notificationService.EvaluateCodeRulebookAfterTimeout)
+	timeoutMonitor.SetMaxDurationHandler(func(ctx context.Context, event domain.TimeoutEvent) (bool, error) {
+		reason := fmt.Sprintf("Thread exceeded rulebook maxDuration of %s", event.Timeout)
+		return svc.AutoCloseThread(ctx, event.ThreadID, domain.ThreadStatusClosed, reason, event.DeadlineAt.UTC())
+	})
 }
 
 // validate checks that all required fields are set before building.

@@ -182,6 +182,111 @@ func (r *ActivityRepository) RecordThreadCreated(ctx context.Context, threadID, 
 	return nil
 }
 
+type validationArchiveSummary struct {
+	mappedNotifs         []map[string]interface{}
+	issues               []domain.ValidationIssue
+	criticalCount        int
+	warningCount         int
+	minorCount           int
+	infoCount            int
+	earliestTS           time.Time
+	hasViolation         bool
+	hasCriticalViolation bool
+}
+
+func buildValidationArchiveSummary(
+	idempotencyKey string,
+	notifications []domain.ValidationNotification,
+	hasCriticalViolation bool,
+) validationArchiveSummary {
+	summary := validationArchiveSummary{
+		mappedNotifs:         make([]map[string]interface{}, len(notifications)),
+		issues:               make([]domain.ValidationIssue, 0, len(notifications)),
+		hasCriticalViolation: hasCriticalViolation,
+	}
+	for i, n := range notifications {
+		summary.mappedNotifs[i] = mapValidationNotification(n, idempotencyKey)
+		summary.addNotification(n)
+	}
+	return summary
+}
+
+func mapValidationNotification(n domain.ValidationNotification, idempotencyKey string) map[string]interface{} {
+	return map[string]interface{}{
+		"notificationId":   n.NotificationID,
+		"threadId":         n.ThreadID,
+		"stepId":           n.StepID,
+		"stepName":         n.StepName,
+		"idempotencyKey":   idempotencyKey,
+		"ownerId":          n.OwnerID,
+		"rulebookName":     n.RulebookName,
+		"source":           string(n.Source),
+		"notificationType": string(n.NotificationType),
+		"stepStatus":       n.StepStatus,
+		"status":           n.Status,
+		"violationType":    n.ViolationType,
+		"severity":         n.Severity,
+		"message":          n.Message,
+		"details":          n.Details,
+		"timestamp":        n.Timestamp,
+	}
+}
+
+func (s *validationArchiveSummary) addNotification(n domain.ValidationNotification) {
+	if !n.Timestamp.IsZero() && (s.earliestTS.IsZero() || n.Timestamp.Before(s.earliestTS)) {
+		s.earliestTS = n.Timestamp
+	}
+	if strings.EqualFold(n.Status, "violated") {
+		s.hasViolation = true
+	}
+	sev := strings.ToLower(strings.TrimSpace(n.Severity))
+	switch sev {
+	case "critical":
+		s.criticalCount++
+		s.hasCriticalViolation = true
+	case "major", "warning":
+		s.warningCount++
+	case "minor":
+		s.minorCount++
+	default:
+		s.infoCount++
+	}
+	s.issues = append(s.issues, domain.ValidationIssue{
+		Type:    sev,
+		Message: n.Message,
+		Rule:    validationRuleName(n),
+	})
+}
+
+func validationRuleName(n domain.ValidationNotification) string {
+	if n.Details != nil {
+		if rn, ok := n.Details["rule"].(string); ok && rn != "" {
+			return rn
+		}
+	}
+	return n.ViolationType
+}
+
+func resolveValidationStepID(stepID, stepName, idempotencyKey string) string {
+	if stepName != "" && idempotencyKey != "" {
+		return fmt.Sprintf("%s:%s", stepName, idempotencyKey)
+	}
+	if stepID == "" {
+		return stepName
+	}
+	return stepID
+}
+
+func resolveValidationOverallStatus(finalStatus string, hasViolation bool) string {
+	if hasViolation {
+		return "violated"
+	}
+	if finalStatus == "" {
+		return "passed"
+	}
+	return finalStatus
+}
+
 func (r *ActivityRepository) ArchiveValidationResults(
 	ctx context.Context,
 	threadID string,
@@ -196,67 +301,14 @@ func (r *ActivityRepository) ArchiveValidationResults(
 		return nil
 	}
 
-	mappedNotifs := make([]map[string]interface{}, len(notifications))
-	issues := make([]domain.ValidationIssue, 0, len(notifications))
-	var criticalCount, warningCount, minorCount, infoCount int
-	var earliestTS time.Time
-	hasViolation := false
-	for i, n := range notifications {
-		mappedNotifs[i] = map[string]interface{}{
-			"notificationId":   n.NotificationID,
-			"threadId":         n.ThreadID,
-			"stepId":           n.StepID,
-			"stepName":         n.StepName,
-			"idempotencyKey":   idempotencyKey,
-			"ownerId":          n.OwnerID,
-			"rulebookName":     n.RulebookName,
-			"source":           string(n.Source),
-			"notificationType": string(n.NotificationType),
-			"stepStatus":       n.StepStatus,
-			"status":           n.Status,
-			"violationType":    n.ViolationType,
-			"severity":         n.Severity,
-			"message":          n.Message,
-			"details":          n.Details,
-			"timestamp":        n.Timestamp,
-		}
-		if !n.Timestamp.IsZero() && (earliestTS.IsZero() || n.Timestamp.Before(earliestTS)) {
-			earliestTS = n.Timestamp
-		}
-		if strings.EqualFold(n.Status, "violated") {
-			hasViolation = true
-		}
-		ruleName := n.ViolationType
-		if n.Details != nil {
-			if rn, ok := n.Details["rule"].(string); ok && rn != "" {
-				ruleName = rn
-			}
-		}
-		sev := strings.ToLower(strings.TrimSpace(n.Severity))
-		switch sev {
-		case "critical":
-			criticalCount++
-			hasCriticalViolation = true
-		case "major", "warning":
-			warningCount++
-		case "minor":
-			minorCount++
-		default:
-			infoCount++
-		}
-		issues = append(issues, domain.ValidationIssue{
-			Type:    sev,
-			Message: n.Message,
-			Rule:    ruleName,
-		})
-	}
+	summary := buildValidationArchiveSummary(idempotencyKey, notifications, hasCriticalViolation)
 
 	if err := r.publishWithTimeout(ctx, func(pubCtx context.Context) error {
 		return r.natsPublisher.PublishThreadNotifications(pubCtx, map[string]interface{}{
 			"threadId":      threadID,
 			"stepId":        stepID,
 			"stepName":      stepName,
-			"notifications": mappedNotifs,
+			"notifications": summary.mappedNotifs,
 		})
 	}); err != nil {
 		r.logger.Error("failed to publish thread notifications to NATS",
@@ -267,22 +319,13 @@ func (r *ActivityRepository) ArchiveValidationResults(
 		return fmt.Errorf("failed to archive notifications: %w", err)
 	}
 
-	validationStepID := stepID
-	if stepName != "" && idempotencyKey != "" {
-		validationStepID = fmt.Sprintf("%s:%s", stepName, idempotencyKey)
-	} else if validationStepID == "" {
-		validationStepID = stepName
-	}
-	overallStatus := finalStatus
-	if hasViolation {
-		overallStatus = "violated"
-	} else if overallStatus == "" {
-		overallStatus = "passed"
-	}
+	validationStepID := resolveValidationStepID(stepID, stepName, idempotencyKey)
+	overallStatus := resolveValidationOverallStatus(finalStatus, summary.hasViolation)
+	earliestTS := summary.earliestTS
 	if earliestTS.IsZero() {
 		earliestTS = time.Now().UTC()
 	}
-	validationsJSON, err := json.Marshal(issues)
+	validationsJSON, err := json.Marshal(summary.issues)
 	if err != nil {
 		return fmt.Errorf("marshal validation issues: %w", err)
 	}
@@ -297,12 +340,12 @@ func (r *ActivityRepository) ArchiveValidationResults(
 			"timestamp":            earliestTS.UTC().Format(time.RFC3339Nano),
 			"validations":          string(validationsJSON),
 			"overallStatus":        overallStatus,
-			"hasCriticalViolation": hasCriticalViolation,
-			"criticalCount":        criticalCount,
-			"warningCount":         warningCount,
-			"minorCount":           minorCount,
-			"infoCount":            infoCount,
-			"totalValidations":     len(issues),
+			"hasCriticalViolation": summary.hasCriticalViolation,
+			"criticalCount":        summary.criticalCount,
+			"warningCount":         summary.warningCount,
+			"minorCount":           summary.minorCount,
+			"infoCount":            summary.infoCount,
+			"totalValidations":     len(summary.issues),
 		})
 	}); err != nil {
 		r.logger.Error("failed to publish thread validation results to NATS",

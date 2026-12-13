@@ -117,29 +117,11 @@ func (s *UserService) RemoveTeamMember(ctx context.Context, requesterID, company
 		}
 		return fmt.Errorf("look up target user: %w", err)
 	}
-
-	if target.CompanyID != companyID {
-		s.logger.Warn("remove team member: company mismatch",
-			zap.String("requester_id", requesterID),
-			zap.String("target_user_id", targetUserID),
-			zap.String("expected_company", companyID),
-			zap.String("actual_company", target.CompanyID),
-		)
-		return serror.NewDomainError("User does not belong to your company", 403)
-	}
-
-	for _, r := range roles {
-		if r == "admin" {
-			s.logger.Warn("remove team member: attempt to remove admin",
-				zap.String("requester_id", requesterID),
-				zap.String("target_user_id", targetUserID),
-			)
-			return serror.NewDomainError("Cannot remove an administrator", 403)
-		}
+	if err := s.validateRemovableTeamMember(requesterID, companyID, targetUserID, target, roles); err != nil {
+		return err
 	}
 
 	archivedEmail := target.GenerateArchivedEmail()
-
 	if err := s.userRepo.ArchiveUser(ctx, targetUserID, archivedEmail); err != nil {
 		s.logger.Error("remove team member: failed to archive user",
 			zap.String("target_user_id", targetUserID),
@@ -153,17 +135,46 @@ func (s *UserService) RemoveTeamMember(ctx context.Context, requesterID, company
 		zap.String("target_user_id", targetUserID),
 		zap.String("company_id", companyID),
 	)
+	s.maybeQueueAuthEmailUpdate(ctx, target, archivedEmail, targetUserID)
+	return nil
+}
 
-	if target.AuthUserID != nil && *target.AuthUserID != "" {
-		if err := s.queueAuthEmailUpdate(ctx, *target.AuthUserID, archivedEmail, targetUserID); err != nil {
-			s.logger.Warn("remove team member: failed to queue auth email update",
+func (s *UserService) validateRemovableTeamMember(
+	requesterID, companyID, targetUserID string,
+	target *domain.User,
+	roles []string,
+) error {
+	if target.CompanyID != companyID {
+		s.logger.Warn("remove team member: company mismatch",
+			zap.String("requester_id", requesterID),
+			zap.String("target_user_id", targetUserID),
+			zap.String("expected_company", companyID),
+			zap.String("actual_company", target.CompanyID),
+		)
+		return serror.NewDomainError("User does not belong to your company", 403)
+	}
+	for _, r := range roles {
+		if r == "admin" {
+			s.logger.Warn("remove team member: attempt to remove admin",
+				zap.String("requester_id", requesterID),
 				zap.String("target_user_id", targetUserID),
-				zap.Error(err),
 			)
+			return serror.NewDomainError("Cannot remove an administrator", 403)
 		}
 	}
-
 	return nil
+}
+
+func (s *UserService) maybeQueueAuthEmailUpdate(ctx context.Context, target *domain.User, archivedEmail, targetUserID string) {
+	if target.AuthUserID == nil || *target.AuthUserID == "" {
+		return
+	}
+	if err := s.queueAuthEmailUpdate(ctx, *target.AuthUserID, archivedEmail, targetUserID); err != nil {
+		s.logger.Warn("remove team member: failed to queue auth email update",
+			zap.String("target_user_id", targetUserID),
+			zap.Error(err),
+		)
+	}
 }
 
 func (s *UserService) queueAuthEmailUpdate(ctx context.Context, authUserID, newEmail, referenceID string) error {

@@ -36,6 +36,10 @@ func externalAgentURL(cfg *config.Config) string {
 	return ""
 }
 
+func isAIDisabled(cfg *config.Config) bool {
+	return cfg.AI != nil && cfg.AI.Enabled != nil && !*cfg.AI.Enabled
+}
+
 // ValidateAgentConfiguration fails before opening databases or downloading files.
 func ValidateAgentConfiguration(cfg *config.Config) error {
 	external := externalAgentURL(cfg)
@@ -45,7 +49,7 @@ func ValidateAgentConfiguration(cfg *config.Config) error {
 	if cfg.WithAgent && cfg.RuntimeMode == "writer" {
 		return errors.New("--with-agent is unavailable in writer mode")
 	}
-	if cfg.AI != nil && cfg.AI.Enabled != nil && !*cfg.AI.Enabled {
+	if isAIDisabled(cfg) {
 		if cfg.WithAgent {
 			return errors.New("--with-agent conflicts with ai.enabled: false")
 		}

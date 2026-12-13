@@ -178,18 +178,18 @@ func (c *CacheService) ClearThreadsBatch(threadIDs []string) {
 		idSet[id] = struct{}{}
 		c.threadCache.Remove(id)
 	}
-	for _, key := range c.roleCache.Keys() {
-		if idx := strings.IndexByte(key, ':'); idx > 0 {
-			if _, ok := idSet[key[:idx]]; ok {
-				c.roleCache.Remove(key)
-			}
+	cacheSvcRemovePrefixed(c.roleCache, idSet)
+	cacheSvcRemovePrefixed(c.stepStatusCache, idSet)
+}
+
+func cacheSvcRemovePrefixed(cache *lru.Cache[string, string], idSet map[string]struct{}) {
+	for _, key := range cache.Keys() {
+		idx := strings.IndexByte(key, ':')
+		if idx <= 0 {
+			continue
 		}
-	}
-	for _, key := range c.stepStatusCache.Keys() {
-		if idx := strings.IndexByte(key, ':'); idx > 0 {
-			if _, ok := idSet[key[:idx]]; ok {
-				c.stepStatusCache.Remove(key)
-			}
+		if _, ok := idSet[key[:idx]]; ok {
+			cache.Remove(key)
 		}
 	}
 }

@@ -7,11 +7,9 @@ package graphql
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	sharedauth "threadify-go/shared/auth"
 	shderrors "threadify-go/shared/errors"
@@ -32,229 +30,37 @@ import (
 
 // ComputedMetrics is the resolver for the computedMetrics field.
 func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *generated.EntityProfile, rangeArg *string) (scalars.JSON, error) {
-	var metricsConfig []*generated.EntityTypeMetricConfig
-	var refKeys []string
-	var profileTeamID string
-
-	if obj.ProfileType != nil {
-		if obj.ProfileType.CompanyID != obj.CompanyID {
-			r.logger.Warn("security: pre-loaded profile type company mismatch",
-				zap.String("profileTypeID", obj.ProfileTypeID),
-				zap.String("expectedCompany", obj.CompanyID),
-				zap.String("actualCompany", obj.ProfileType.CompanyID))
-		} else {
-			metricsConfig = obj.ProfileType.MetricsConfig
-			refKeys = obj.ProfileType.Type
-			if obj.ProfileType.Team != nil {
-				profileTeamID = obj.ProfileType.Team.ID
-			}
-		}
-	} else if obj.ProfileTypeID != "" && r.entityProfileTypeRepo != nil {
-		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, obj.ProfileTypeID)
-		if err != nil {
-			r.logger.Warn("failed to fetch profile type for computed metrics", zap.String("profileTypeID", obj.ProfileTypeID), zap.Error(err))
-		} else if pType == nil || pType.CompanyID != obj.CompanyID {
-			actualCompany := ""
-			if pType != nil {
-				actualCompany = pType.CompanyID
-			}
-			r.logger.Warn("security: lazy profile type company mismatch",
-				zap.String("profileTypeID", obj.ProfileTypeID),
-				zap.String("expectedCompany", obj.CompanyID),
-				zap.String("actualCompany", actualCompany))
-		} else {
-			graphqlType := toGraphQLProfileType(pType)
-			obj.ProfileType = graphqlType
-			metricsConfig = graphqlType.MetricsConfig
-			refKeys = pType.Type
-			profileTeamID = pType.TeamID
-		}
-	}
-
-	if len(metricsConfig) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileTeamID) {
+	resolved, ok := r.resolveProfileTypeForMetrics(ctx, obj, "computed metrics", true)
+	if !ok || len(resolved.metricsConfig) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(resolved.teamID) {
 		return nil, nil
 	}
-	if profileTeamID != "" {
-		ctx = postgres.WithMetricTeamIDs(ctx, []string{profileTeamID})
+	if resolved.teamID != "" {
+		ctx = postgres.WithMetricTeamIDs(ctx, []string{resolved.teamID})
 	}
 
-	rangeVal := "7d"
-	if rangeArg != nil && *rangeArg != "" {
-		rangeVal = *rangeArg
-	}
-
-	var start, end time.Time
-	end = time.Now()
-
-	switch rangeVal {
-	case "7d":
-		start = end.AddDate(0, 0, -7)
-	case "30d":
-		start = end.AddDate(0, 0, -30)
-	case "90d":
-		start = end.AddDate(0, 0, -90)
-	default:
-		return nil, fmt.Errorf("unsupported range format, expected 7d, 30d, or 90d")
-	}
-
-	configBytes, err := json.Marshal(metricsConfig)
+	end := time.Now()
+	rangeVal, start, _, err := parseMetricsTimeRange(rangeArg, end)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal metrics config: %w", err)
+		return nil, err
 	}
-	configHash := fmt.Sprintf("%x", sha256.Sum256(configBytes))
 
-	// Cache invalidation relies on active invalidation in the Archiver combined with a 30m TTL.
-	// We no longer include LastActiveAt here to prevent unbounded cache entry growth.
-	timeWindow := time.Now().Truncate(5 * time.Minute).Unix()
-	cacheVersion := fmt.Sprintf("metric_bindings_v1:%s:%d", configHash, timeWindow)
+	cacheVersion, err := computedMetricsCacheVersion(resolved.metricsConfig)
+	if err != nil {
+		return nil, err
+	}
 
 	if cached, found := r.metricsRepo.GetCachedEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion); found {
 		return cached, nil
 	}
 
-	var templateIDs []string
-	for _, config := range metricsConfig {
-		templateIDs = append(templateIDs, config.TemplateID)
-	}
-
-	templateMap, err := loadMetricTemplatesCached(ctx, r.metricsRepo, templateIDs)
+	templateMap, err := loadMetricTemplatesCached(ctx, r.metricsRepo, extractMetricTemplateIDs(resolved.metricsConfig))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch metric templates: %w", err)
 	}
 
-	combinedResults := make(map[string]interface{})
-	metricResults := make(map[string]interface{})
-
-	batchQueries := make([]postgres.MetricBatchQuery, 0, len(metricsConfig))
-	type resolvedMetricSlot struct {
-		key      string
-		config   *generated.EntityTypeMetricConfig
-		template postgres.MetricsTemplate
-		params   map[string]any
-	}
-	slots := make([]resolvedMetricSlot, 0, len(metricsConfig))
-	for i, metricConfig := range metricsConfig {
-		template, exists := templateMap[metricConfig.TemplateID]
-		if !exists {
-			r.logger.Warn("metric template not found", zap.String("template_id", metricConfig.TemplateID))
-			continue
-		}
-		var params map[string]any
-		if pMap, ok := metricConfig.Parameters.(map[string]interface{}); ok {
-			params = pMap
-		} else {
-			params = make(map[string]any)
-		}
-		qKey := fmt.Sprintf("m_%d", i)
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:       qKey,
-			SQL:       template.SQLContent,
-			StartTime: start,
-			EndTime:   end,
-			Params:    params,
-		})
-		slots = append(slots, resolvedMetricSlot{
-			key:      qKey,
-			config:   metricConfig,
-			template: template,
-			params:   params,
-		})
-	}
-
-	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, refKeys, batchQueries)
-	for _, slot := range slots {
-		metricConfig := slot.config
-		template := slot.template
-		params := slot.params
-		if evalErr, hasErr := batchErrs[slot.key]; hasErr && evalErr != nil {
-			r.logger.Warn("failed to evaluate metric query",
-				zap.String("template_id", metricConfig.TemplateID),
-				zap.Error(evalErr),
-			)
-			continue
-		}
-		results := batchResults[slot.key]
-
-		// Determine the display name: use custom Name if set, otherwise fallback to Template's MetricsName
-		metricDisplayName := template.MetricsName
-		if metricConfig.Name != nil && *metricConfig.Name != "" {
-			metricDisplayName = *metricConfig.Name
-		}
-		if metricDisplayName == "" {
-			metricDisplayName = metricConfig.TemplateID
-		}
-
-		// Build param suffix from parameters and custom filter values.
-		// Code-defined QueryAST metrics (template IDs prefixed with "code_") bind
-		// compiler-generated @p1/@p2/... literals; omit those internal params so
-		// metric display names stay clean.
-		var paramStrs []string
-		if !strings.HasPrefix(metricConfig.TemplateID, "code_") {
-			for k, v := range params {
-				paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
-			}
-		}
-
-		var filterKey string
-		var filterCount int
-		if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.Filters != nil {
-			if filtersSlice, ok := metricConfig.CustomDefinition.Filters.([]interface{}); ok {
-				for _, item := range filtersSlice {
-					if f, ok := item.(map[string]interface{}); ok {
-						key, _ := f["key"].(string)
-						value, _ := f["value"].(string)
-						if key != "" && value != "" {
-							paramStrs = append(paramStrs, key+":"+value)
-							filterKey = key
-							filterCount++
-						}
-					}
-				}
-			}
-		}
-		sort.Strings(paramStrs)
-		var paramSuffix string
-		if len(paramStrs) > 0 {
-			paramSuffix = " (" + strings.Join(paramStrs, ", ") + ")"
-		}
-
-		// For custom metrics with exactly one filter, derive display name from the filter key
-		if filterCount == 1 && filterKey != "" {
-			metricDisplayName = filterKey
-		}
-
-		metricKey := toSnakeCase(metricDisplayName)
-		if results == nil {
-			results = []map[string]interface{}{}
-		}
-		if metricConfig.ID != nil {
-			metricResults[*metricConfig.ID] = results
-		}
-
-		if len(results) == 0 {
-			var emptyVal interface{} = 0
-			if metricConfig.CustomDefinition != nil && metricConfig.CustomDefinition.GroupBy != nil {
-				groupBy := *metricConfig.CustomDefinition.GroupBy
-				if groupBy != "" && groupBy != "none" {
-					emptyVal = []interface{}{}
-				}
-			}
-			combinedResults[metricKey+paramSuffix] = emptyVal
-			continue
-		} else if len(results) == 1 {
-			if len(results[0]) == 1 {
-				// Single column, single row: flatten to a scalar for clean display
-				for k, v := range results[0] {
-					combinedResults[metricKey+":"+k+paramSuffix] = v
-				}
-			} else {
-				// Multi-column, single row: keep as an object so label/value pairs render together
-				combinedResults[metricKey+paramSuffix] = results[0]
-			}
-		} else {
-			combinedResults[metricKey+paramSuffix] = results
-		}
-	}
+	batchQueries, slots := buildComputedMetricBatchQueries(r.logger, resolved.metricsConfig, templateMap, start, end)
+	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
+	combinedResults, metricResults := collectComputedMetricResults(r.logger, slots, batchResults, batchErrs)
 
 	// If all metrics are unconfigured, return nil. Empty metric results (0 or [])
 	// are already added to combinedResults above so they still appear in the UI.
@@ -270,67 +76,23 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 
 // DeliveryHealth is the resolver for the deliveryHealth field.
 func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generated.EntityProfile, rangeArg *string) (scalars.JSON, error) {
-	rangeVal := "7d"
-	if rangeArg != nil && *rangeArg != "" {
-		rangeVal = *rangeArg
-	}
-
-	var start, end time.Time
-	end = time.Now()
-
-	switch rangeVal {
-	case "7d":
-		start = end.AddDate(0, 0, -7)
-	case "30d":
-		start = end.AddDate(0, 0, -30)
-	case "90d":
-		start = end.AddDate(0, 0, -90)
-	default:
-		return nil, fmt.Errorf("unsupported range format, expected 7d, 30d, or 90d")
+	end := time.Now()
+	rangeVal, start, days, err := parseMetricsTimeRange(rangeArg, end)
+	if err != nil {
+		return nil, err
 	}
 
 	// Determine refKeys and owning team before cache lookup so metrics and cache
 	// keys stay strictly scoped to the profile type's team.
-	var refKeys []string
-	var profileTeamID string
-	if obj.ProfileType != nil {
-		if obj.ProfileType.CompanyID != obj.CompanyID {
-			r.logger.Warn("security: pre-loaded profile type company mismatch",
-				zap.String("profileTypeID", obj.ProfileTypeID),
-				zap.String("expectedCompany", obj.CompanyID),
-				zap.String("actualCompany", obj.ProfileType.CompanyID))
-			return nil, nil
-		}
-		refKeys = obj.ProfileType.Type
-		if obj.ProfileType.Team != nil {
-			profileTeamID = obj.ProfileType.Team.ID
-		}
-	} else if obj.ProfileTypeID != "" && r.entityProfileTypeRepo != nil {
-		pType, err := r.entityProfileTypeRepo.GetProfileTypeByID(ctx, obj.ProfileTypeID)
-		if err != nil {
-			r.logger.Warn("failed to fetch profile type for delivery health", zap.String("profileTypeID", obj.ProfileTypeID), zap.Error(err))
-			return nil, nil
-		}
-		if pType == nil || pType.CompanyID != obj.CompanyID {
-			r.logger.Warn("security: lazy profile type company mismatch",
-				zap.String("profileTypeID", obj.ProfileTypeID),
-				zap.String("expectedCompany", obj.CompanyID))
-			return nil, nil
-		}
-		refKeys = pType.Type
-		profileTeamID = pType.TeamID
-	} else {
+	resolved, ok := r.resolveProfileTypeForMetrics(ctx, obj, "delivery health", false)
+	if !ok || len(resolved.refKeys) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(resolved.teamID) {
 		return nil, nil
 	}
-	if len(refKeys) == 0 || !postgres.TeamScopeFromContext(ctx).AllowsTeam(profileTeamID) {
-		return nil, nil
-	}
-	if profileTeamID != "" {
-		ctx = postgres.WithMetricTeamIDs(ctx, []string{profileTeamID})
+	if resolved.teamID != "" {
+		ctx = postgres.WithMetricTeamIDs(ctx, []string{resolved.teamID})
 	}
 
 	cacheVersion := "delivery_health_v3_daily_outcomes_" + end.UTC().Format("2006-01-02")
-
 	if cached, found := r.metricsRepo.GetCachedEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion); found {
 		return cached, nil
 	}
@@ -351,85 +113,16 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 		return nil, fmt.Errorf("failed to fetch delivery health templates: %w", err)
 	}
 
-	combinedResults := make(map[string]interface{})
-	emptyParams := make(map[string]any)
-
-	const trendBatchKey = "__daily_outcomes__"
-	days := map[string]int{"7d": 7, "30d": 30, "90d": 90}[rangeVal]
-	trendSQL, trendStart, trendEnd, trendParams, trendBuildErr := r.metricsRepo.DeliveryOutcomeTrendQuery(ctx, obj.CompanyID, obj.RefKey, refKeys, days, end)
-
-	batchQueries := make([]postgres.MetricBatchQuery, 0, len(templates)+1)
-	for _, template := range templates {
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:       template.ID,
-			SQL:       template.SQLContent,
-			StartTime: start,
-			EndTime:   end,
-			Params:    emptyParams,
-		})
-	}
-	if trendBuildErr == nil {
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:                     trendBatchKey,
-			SQL:                     trendSQL,
-			StartTime:               trendStart,
-			EndTime:                 trendEnd,
-			Params:                  trendParams,
-			SkipTeamScopeValidation: true,
-		})
-	}
-
-	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, refKeys, batchQueries)
-
-	for _, template := range templates {
-		if err, failed := batchErrs[template.ID]; failed {
-			r.logger.Warn("failed to evaluate delivery health query",
-				zap.String("template_id", template.ID),
-				zap.Error(err),
-			)
-			continue
-		}
-		results := batchResults[template.ID]
-		metricKey := toSnakeCase(template.MetricsName)
-
-		var finalVal interface{}
-		if len(results) == 0 {
-			finalVal = 0
-		} else if len(results) == 1 {
-			if len(results[0]) == 1 {
-				for _, v := range results[0] {
-					finalVal = v
-				}
-			} else {
-				finalVal = results[0]
-			}
-		} else {
-			finalVal = results
-		}
-
-		combinedResults[metricKey] = map[string]interface{}{
-			"value":       finalVal,
-			"description": template.Description,
-		}
-	}
-
+	trendSQL, trendStart, trendEnd, trendParams, trendBuildErr := r.metricsRepo.DeliveryOutcomeTrendQuery(ctx, obj.CompanyID, obj.RefKey, resolved.refKeys, days, end)
+	batchQueries := buildDeliveryHealthQueries(templates, start, end, trendSQL, trendStart, trendEnd, trendParams, trendBuildErr)
+	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
+	combinedResults := collectDeliveryHealthMetrics(r.logger, templates, batchResults, batchErrs)
 	if len(combinedResults) == 0 {
 		return nil, nil
 	}
 
-	// Calculate health score
-	healthScore := calculateHealthScore(combinedResults)
-	combinedResults["health_score"] = healthScore
-	if trendBuildErr != nil {
-		r.logger.Warn("failed to load delivery outcome trend", zap.Error(trendBuildErr))
-	} else if trendErr, failed := batchErrs[trendBatchKey]; failed {
-		r.logger.Warn("failed to load delivery outcome trend", zap.Error(trendErr))
-	} else {
-		combinedResults["daily_outcomes"] = map[string]interface{}{
-			"value":       batchResults[trendBatchKey],
-			"description": "Current outcomes by thread creation day (UTC). Failure includes cancelled threads; today is partial.",
-		}
-	}
+	combinedResults["health_score"] = calculateHealthScore(combinedResults)
+	attachDeliveryOutcomeTrend(r.logger, combinedResults, trendBuildErr, batchResults, batchErrs)
 
 	r.metricsRepo.CacheEntityMetrics(ctx, obj.ID, rangeVal, cacheVersion, combinedResults)
 
@@ -591,20 +284,9 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, rulebookName
 		return nil, apperrors.NewInternalError("Postgres repository not available", nil)
 	}
 
-	var refFilter map[string]string
-	if len(refs) > 0 {
-		refFilter = make(map[string]string, len(refs))
-		for k, v := range refs {
-			key := strings.TrimSpace(k)
-			if key == "" {
-				continue
-			}
-			str, ok := v.(string)
-			if !ok {
-				return nil, fmt.Errorf("refs filter value for %q must be a string", k)
-			}
-			refFilter[key] = str
-		}
+	refFilter, err := parseStringRefFilter(refs)
+	if err != nil {
+		return nil, err
 	}
 
 	// Query threads with the shared filter used by bulk delete (includes archived data)
@@ -635,17 +317,7 @@ func (r *queryResolver) Threads(ctx context.Context, actor *string, rulebookName
 		return nil, apperrors.NewInternalError("Failed to query threads with access", err)
 	}
 
-	// Batch load refs (no access filtering needed - already done in SQL)
-	if len(threads) > 0 {
-		if err := r.BatchLoadThreadData(ctx, threads); err != nil {
-			return nil, err
-		}
-	}
-
-	return &domain.ThreadConnection{
-		Threads:    threads,
-		TotalCount: totalCount,
-	}, nil
+	return r.buildThreadConnection(ctx, threads, totalCount)
 }
 
 // ThreadsByRulebook is the resolver for the threadsByRulebook field.
@@ -754,13 +426,9 @@ func (r *queryResolver) ThreadsByRef(ctx context.Context, refKey *string, refVal
 // EntityProfileHistory is the resolver for the entityProfileHistory field.
 func (r *queryResolver) EntityProfileHistory(ctx context.Context, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error) {
 	// 1. Get user info from context (companyID for security)
-	authCtx, err := getUserInfoFromContext(ctx)
-	companyID := ""
-	if authCtx != nil {
-		companyID = authCtx.CompanyID
-	}
+	_, companyID, err := extractAuthIdentity(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("authentication required: %w", err)
+		return nil, err
 	}
 	if err := r.requirePermission(ctx, "entity_profile_type.read"); err != nil {
 		return nil, err
@@ -802,17 +470,7 @@ func (r *queryResolver) EntityProfileHistory(ctx context.Context, profileID stri
 		return nil, apperrors.NewInternalError("Failed to query thread history", err)
 	}
 
-	// 5. Batch load refs if needed
-	if len(threads) > 0 {
-		if err := r.BatchLoadThreadData(ctx, threads); err != nil {
-			return nil, err
-		}
-	}
-
-	return &domain.ThreadConnection{
-		Threads:    threads,
-		TotalCount: totalCount,
-	}, nil
+	return r.buildThreadConnection(ctx, threads, totalCount)
 }
 
 // ThreadChain is the resolver for the threadChain field.
@@ -1682,86 +1340,14 @@ func (r *threadResolver) CompletedAt(ctx context.Context, obj *domain.Thread) (*
 
 // Steps is the resolver for the steps field.
 func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName *string, idempotencyKey *string, status *string) ([]*domain.StepStateInfo, error) {
-	// Get user info from context
-	authCtx, err := getUserInfoFromContext(ctx)
-	ownerID, companyID := "", ""
-	if authCtx != nil {
-		ownerID = authCtx.OwnerID
-		companyID = authCtx.CompanyID
-	}
+	ownerID, companyID, err := extractAuthIdentity(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("authentication required: %w", err)
-	}
-
-	populateSteps := func(items []*domain.StepStateInfo) []*domain.StepStateInfo {
-		if len(items) > 0 {
-			sels := ExtractFieldSelections(ctx)
-			if r.activityRepo != nil {
-				needVerify := sels.Has("verified") || sels.Has("verificationError")
-				needHashes := needVerify || sels.Has("hash") || sels.Has("prevHash")
-				if needHashes {
-					_ = r.activityRepo.BatchPopulateStepHashes(ctx, obj.ID, items, needVerify)
-				}
-			}
-			if r.subStepRepo != nil && sels.Has("subSteps") {
-				stepIDs := make([]string, 0, len(items))
-				for _, it := range items {
-					if it != nil && it.LatestStepID != "" && !it.SubStepsLoaded {
-						stepIDs = append(stepIDs, it.LatestStepID)
-					}
-				}
-				if len(stepIDs) > 0 {
-					if byStep, subErr := r.subStepRepo.GetSubStepsByStepIDs(ctx, stepIDs); subErr == nil {
-						for _, it := range items {
-							if it != nil && !it.SubStepsLoaded {
-								it.CachedSubSteps = byStep[it.LatestStepID]
-								if it.CachedSubSteps == nil {
-									it.CachedSubSteps = []*domain.SubStep{}
-								}
-								it.SubStepsLoaded = true
-							}
-						}
-					}
-				} else {
-					for _, it := range items {
-						if it != nil && !it.SubStepsLoaded {
-							it.CachedSubSteps = []*domain.SubStep{}
-							it.SubStepsLoaded = true
-						}
-					}
-				}
-			}
-		}
-		return items
+		return nil, err
 	}
 
 	// Hot path: Try live step state store first with permission check
-	if r.accessRepo != nil {
-		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
-		if err == nil && permCheck != nil && permCheck.RuntimeRole != "" && !permCheck.HasAccess {
-			return []*domain.StepStateInfo{}, nil
-		}
-		if err == nil && permCheck != nil && permCheck.HasAccess {
-			steps, err := r.stepStateRepo.GetStepsWithPermissionCheck(ctx, obj.ID, ownerID, companyID, permCheck, stepName, idempotencyKey, status)
-			if err == nil {
-				// A filtered live-step query can use the archived row once it has
-				// caught up. Live state supplies the newest status immediately; archived rows
-				// carry the richer timing, service, and context fields.
-				if stepName != nil && idempotencyKey != nil && len(steps) == 1 {
-					var actorFilter *string
-					if !permCheck.HasFullRead && permCheck.HasOwnRead {
-						actorFilter = &ownerID
-					}
-					archived, archivedErr := r.stepStatePostgres.GetStepsWithPermissionCheck(ctx, obj.ID, companyID, stepName, idempotencyKey, status, actorFilter)
-					if archivedErr == nil && len(archived) == 1 && archived[0].Status == steps[0].Status &&
-						archived[0].LatestStepID == steps[0].LatestStepID && !archived[0].LastUpdatedAt.Before(steps[0].LastUpdatedAt) {
-						return populateSteps(archived), nil
-					}
-				}
-				return populateSteps(steps), nil
-			}
-			// Fall through to PostgreSQL on error
-		}
+	if steps, handled := r.tryLoadLiveSteps(ctx, obj.ID, ownerID, companyID, stepName, idempotencyKey, status); handled {
+		return steps, nil
 	}
 
 	// Cold path: PostgreSQL with SQL-level permission check
@@ -1770,35 +1356,19 @@ func (r *threadResolver) Steps(ctx context.Context, obj *domain.Thread, stepName
 		return nil, fmt.Errorf("failed to list steps for thread %s: %w", obj.ID, err)
 	}
 
-	return populateSteps(steps), nil
+	return r.populateStepDetails(ctx, obj.ID, steps), nil
 }
 
 // ValidationResults is the resolver for the validationResults field.
 func (r *threadResolver) ValidationResults(ctx context.Context, obj *domain.Thread, options *domain.ValidationQueryOptions) ([]*domain.ValidationResultInfo, error) {
-	// Get user info from context
-	authCtx, err := getUserInfoFromContext(ctx)
-	ownerID, companyID := "", ""
-	if authCtx != nil {
-		ownerID = authCtx.OwnerID
-		companyID = authCtx.CompanyID
-	}
+	ownerID, companyID, err := extractAuthIdentity(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("authentication required: %w", err)
+		return nil, err
 	}
 
 	// Hot path: Try live validation store first with permission check
-	if r.accessRepo != nil {
-		permCheck, err := r.accessRepo.CheckUserReadPermission(ctx, obj.ID, ownerID)
-		if err == nil && permCheck != nil && permCheck.RuntimeRole != "" && !permCheck.HasAccess {
-			return []*domain.ValidationResultInfo{}, nil
-		}
-		if err == nil && permCheck != nil && permCheck.HasAccess {
-			results, err := r.validationRepo.GetValidationResultsWithPermissionCheck(ctx, obj.ID, companyID, permCheck, options)
-			if err == nil {
-				return results, nil
-			}
-			// Fall through to PostgreSQL on error
-		}
+	if results, handled := r.tryLoadLiveValidationResults(ctx, obj.ID, ownerID, companyID, options); handled {
+		return results, nil
 	}
 
 	// Cold path: PostgreSQL with SQL-level permission check
