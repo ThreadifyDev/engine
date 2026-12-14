@@ -2,7 +2,7 @@
 
 ## Overview
 
-Threadify Engine is a real-time workflow observability and validation engine built in Go. It serves REST APIs, GraphQL, MCP, OTLP/HTTP trace ingestion, WebSocket connections for live thread operations, and the embedded web dashboard from a single binary.
+Threadify Engine is a real-time workflow observability and validation engine built in Go. It serves REST APIs, GraphQL, MCP, WebSocket and native gRPC / gRPC-Web connections for live thread operations, and the embedded web dashboard from a single binary. OpenTelemetry traces are ingested via the standalone `threadify-otel` collector bridge, which forwards spans to the Engine over WebSocket.
 
 ## High-Level Architecture
 
@@ -10,15 +10,15 @@ Threadify Engine is a real-time workflow observability and validation engine bui
 ┌─────────────────────────────────────────────────────────────────┐
 │                         Client Layer                            │
 ├─────────────────────────────────────────────────────────────────┤
-│  Threadify SDKs (JS/Py/Go) │ OTLP/HTTP │ Dashboard │ REST / MCP │
-└──────────────┬──────────────────┬────────────┬──────────────────┘
-               │                  │            │
-┌──────────────▼──────────────────▼────────────▼──────────────────┐
-│                     Threadify Engine (Go)                       │
-├─────────────────────────────────────────────────────────────────┤
-│  HTTP / GraphQL / MCP / OTLP / WebSocket Handlers (Gin)         │
-├─────────────────────────────────────────────────────────────────┤
-│  Services: Thread · CodeRulebooks · Wait · Access · Auth        │
+│  Threadify SDKs (JS/Py/Go) │ threadify-otel │ Dashboard │ REST/MCP │
+└──────────────┬─────────────────────┬─────────────┬──────────────────┘
+               │                     │             │
+┌──────────────▼─────────────────────▼─────────────▼──────────────────┐
+│                     Threadify Engine (Go)                           │
+├─────────────────────────────────────────────────────────────────────┤
+│  HTTP / GraphQL / MCP / WebSocket / gRPC Handlers (Gin + gRPC)      │
+├─────────────────────────────────────────────────────────────────────┤
+│  Services: Thread · CodeRulebooks · Profiles · Jobs · Wait · Auth   │
 ├─────────────────────────────────────────────────────────────────┤
 │  In-Process Thread Mirror Cache + Sandboxed JS Rulebook Engine  │
 └──────────────┬────────────────────────────────┬─────────────────┘

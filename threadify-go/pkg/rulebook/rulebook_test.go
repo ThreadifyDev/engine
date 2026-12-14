@@ -962,7 +962,7 @@ func TestRulebookMaxDurationAndCloseThread(t *testing.T) {
 	})
 }
 
-func TestRulebookTriggerJobs(t *testing.T) {
+func TestRulebookTriggerStep(t *testing.T) {
 	t.Run("happy path, violation+close, after, thread_end, before error, and static extraction", func(t *testing.T) {
 		code := `
 			const { rulebook, buildRule } = require("@threadify/rules");
@@ -970,34 +970,34 @@ func TestRulebookTriggerJobs(t *testing.T) {
 				buildRule("notify_on_paid", {
 					on: "order_paid",
 					check(ctx) {
-						ctx.triggerJob("send_receipt", { orderId: ctx.step.context.orderId, secretToken: ctx.step.context.apiKey });
-						ctx.triggerJob("analytics_sync");
+						ctx.triggerStep("send_receipt", { orderId: ctx.step.context.orderId, secretToken: ctx.step.context.apiKey });
+						ctx.triggerStep("analytics_sync");
 					},
 				}),
 				buildRule("escalate_fraud", {
 					on: "fraud_check",
-					check({ violate, triggerJob, closeThread }) {
+					check({ violate, triggerStep, closeThread }) {
 						violate("Fraud detected");
-						triggerJob("freeze_account", { severity: "high" });
+						triggerStep("freeze_account", { severity: "high" });
 						closeThread("Fraud block", { status: "cancelled" });
 					},
 				}),
 				buildRule("sla_breach_wf", {
 					after: "5m",
 					check(ctx) {
-						ctx.triggerJob("page_oncall", { threadId: ctx.thread.id });
+						ctx.triggerStep("page_oncall", { threadId: ctx.thread.id });
 					},
 				}),
 				buildRule("cleanup_on_end", {
 					on: "$thread.*",
 					check(ctx) {
-						ctx.triggerJob("archive_thread", { status: ctx.thread.status });
+						ctx.triggerStep("archive_thread", { status: ctx.thread.status });
 					},
 				}),
 				buildRule("no_trigger_in_before", {
 					before: "guarded_step",
 					check(ctx) {
-						ctx.triggerJob("should_fail");
+						ctx.triggerStep("should_fail");
 					},
 				}),
 			]);
@@ -1108,17 +1108,17 @@ func TestRulebookTriggerJobs(t *testing.T) {
 		code := `
 			const { rulebook, buildRule } = require("@threadify/rules");
 			module.exports = rulebook("validation", [
-				buildRule("empty_wf", { on: "s1", check(ctx) { ctx.triggerJob("   "); } }),
-				buildRule("bad_input", { on: "s2", check(ctx) { ctx.triggerJob("wf", ["not-object"]); } }),
+				buildRule("empty_wf", { on: "s1", check(ctx) { ctx.triggerStep("   "); } }),
+				buildRule("bad_input", { on: "s2", check(ctx) { ctx.triggerStep("wf", ["not-object"]); } }),
 				buildRule("too_many", {
 					on: "s3",
 					check(ctx) {
 						for (let i = 0; i < 17; i++) {
-							ctx.triggerJob("wf_" + i);
+							ctx.triggerStep("wf_" + i);
 						}
 					},
 				}),
-				buildRule("good", { on: "s4", check(ctx) { ctx.triggerJob("wf_ok", { a: 1 }); } }),
+				buildRule("good", { on: "s4", check(ctx) { ctx.triggerStep("wf_ok", { a: 1 }); } }),
 			]);
 		`
 		rb, err := Compile(code, DefaultLimits)
@@ -1170,7 +1170,7 @@ module.exports = rulebook("pool_check", [
         function deep(n) { return deep(n + 1) + 1; }
         deep(0);
       }
-      ctx.triggerJob("wf_pool", { worker: ctx.step.context.worker });
+      ctx.triggerStep("wf_pool", { worker: ctx.step.context.worker });
     }
   })
 ]);`

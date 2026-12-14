@@ -7,7 +7,7 @@ End-to-end reference service demonstrating how a **Rulebook** (`order_fulfillmen
 ```text
 [step] payment_captured
   └─► [rule] validate_and_fulfill_payment
-        └─► ctx.triggerJob("fulfill_paid_order", ...)
+        └─► ctx.triggerStep("fulfill_paid_order", ...)
               ├─► [step] inventory_reserved  (POST /partner/inventory/reserve + refs.reservation_id)
               └─► [step] shipment_dispatched (POST /partner/shipping/dispatch + refs.tracking_number)
                     └─► [rule] verify_shipment_and_complete ──► ctx.closeThread(..., { status: "completed" })
@@ -15,7 +15,7 @@ End-to-end reference service demonstrating how a **Rulebook** (`order_fulfillmen
 [step] refund_requested (without funds_settled)
   └─► [rule] refund_before_settlement
         ├─► ctx.violate("Refund requested before funds settled")
-        └─► ctx.triggerJob("hold_seller_payouts", ...)
+        └─► ctx.triggerStep("hold_seller_payouts", ...)
               ├─► [step] payout_held      (POST /partner/billing/hold-payout + refs.payout_hold_id)
               └─► [step] finance_notified (POST /partner/alerts/finance)
                     └─► [rule] audit_payout_hold_completion ──► ctx.closeThread(..., { status: "closed" })

@@ -30,8 +30,8 @@ import {
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import AppLayout from '~/components/AppLayout';
 import SequenceView from '~/components/thread/SequenceView';
-import { executionRules, instant, type StepRules } from '~/components/thread/execution';
-import { RuleDetails, RulesToggle, ThreadRules } from '~/components/thread/ExecutionRules';
+import { executionRules, instant, threadView, type ThreadView, type StepRules } from '~/components/thread/execution';
+import { RuleDetails, RulesToggle, SequenceRuleStatus } from '~/components/thread/ExecutionRules';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
 import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
@@ -50,7 +50,6 @@ import {
 } from '~/components/thread/ComparisonNodeDetail';
 import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 
-type TabType = 'sequence' | 'comparison';
 type SidebarView =
   | 'step'
   | 'participants'
@@ -87,13 +86,6 @@ export default function ThreadDetailPage() {
   const [inviteCopyError, setInviteCopyError] = useState(false);
   useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
   useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
-  const activeTab: TabType = searchParams.get('view') === 'comparison' ? 'comparison' : 'sequence';
-  const setActiveTab = (next: TabType) => {
-    const params = new URLSearchParams(searchParams);
-    if (next === 'sequence') params.delete('view');
-    else params.set('view', next);
-    setSearchParams(params, { replace: true });
-  };
   const [sidebarView, setSidebarView] = useState<SidebarView>(null);
   const [selectedStep, setSelectedStep] = useState<StepStateInfo | null>(null);
   const [selectedComparisonNode, setSelectedComparisonNode] = useState<ComparisonFlowNode | null>(null);
@@ -127,10 +119,20 @@ export default function ThreadDetailPage() {
   });
 
   const hasRulebook = !!(thread?.rulebookName || thread?.rulebookId);
+  const active = thread?.status === 'active' && !threadDeleted;
+  const { tab: activeTab, live } = threadView(searchParams, active);
+  const subscribe = active && (live || activeTab === 'comparison');
   const showRules = hasRulebook && searchParams.get('rules') !== 'off';
-  const isLive = thread?.status === 'active' && !threadDeleted;
+  const updateView = (tab: ThreadView, follow = live) => {
+    const params = new URLSearchParams(searchParams);
+    if (tab === 'comparison') params.set('view', tab);
+    else params.delete('view');
+    if (active && !follow) params.set('live', '0');
+    else params.delete('live');
+    setSearchParams(params, { replace: true, preventScrollReset: true });
+  };
   useEffect(() => {
-    if (!id || !isLive) return;
+    if (!id || !subscribe) return;
     let source: EventSource | null = null;
     let refreshTimer: number | undefined;
     let reconcileTimer: number | undefined;
@@ -147,6 +149,7 @@ export default function ThreadDetailPage() {
         const updates = await Promise.all(steps.map((step, i) =>
           graphqlClient.getThreadStepUpdate(id, step.stepName, step.idempotencyKey, hasRulebook && i === 0)
         ));
+        if (!source) return;
         if (updates.some(update => !update.step)) {
           void queryClient.invalidateQueries({ queryKey: ['thread', id] });
           return;
@@ -168,7 +171,7 @@ export default function ThreadDetailPage() {
           };
         });
       } catch {
-        void queryClient.invalidateQueries({ queryKey: ['thread', id] });
+        if (source) void queryClient.invalidateQueries({ queryKey: ['thread', id] });
       }
     };
     const refresh = async () => {
@@ -179,18 +182,19 @@ export default function ThreadDetailPage() {
       const historyChanged = refreshHistory;
       refreshNotifications = false;
       refreshHistory = false;
-      if (fullRefresh || steps.length > 3) {
+      const reloadThread = fullRefresh || steps.length > 3;
+      if (reloadThread) {
         nextRevision++;
         fullRefresh = false;
         void queryClient.invalidateQueries({ queryKey: ['thread', id] });
-        void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       } else if (steps.length > 0) {
         await loadChangedSteps(steps);
-        void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       }
       if (notificationsChanged) {
         void queryClient.invalidateQueries({ queryKey: ['threadNotifications', id] });
         void queryClient.invalidateQueries({ queryKey: ['stepViolations', id] });
+      }
+      if (reloadThread || steps.length || notificationsChanged) {
         void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
       }
       if (historyChanged) void queryClient.invalidateQueries({ queryKey: ['stepHistory', id] });
@@ -198,10 +202,14 @@ export default function ThreadDetailPage() {
     const scheduleRefresh = () => {
       if (refreshTimer === undefined) refreshTimer = window.setTimeout(() => { void refresh(); }, 2000);
     };
+    const refreshNow = () => {
+      fullRefresh = true;
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+      void refresh();
+    };
     const onReady = () => {
       setLiveConnected(true);
-      fullRefresh = true;
-      scheduleRefresh(); // catch changes between the initial query and subscription
+      refreshNow();
     };
     const onUpdate = (event: Event) => {
       try {
@@ -212,6 +220,13 @@ export default function ThreadDetailPage() {
           setShowDeleteModal(false);
           setShowInviteModal(false);
           disconnect();
+          return;
+        }
+        if (update.type === 'thread.ended') {
+          // Fetch the final status and steps together, bypassing the step batch delay.
+          refreshHistory = true;
+          refreshNotifications = true;
+          refreshNow();
           return;
         }
         if (update.type === 'state.step' && update.stepName && update.idempotencyKey !== undefined) {
@@ -281,7 +296,7 @@ export default function ThreadDetailPage() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       disconnect();
     };
-  }, [id, isLive, hasRulebook, queryClient]);
+  }, [id, subscribe, hasRulebook, queryClient]);
   const currentStep = thread?.steps?.find(step =>
     step.stepName === selectedStep?.stepName && step.idempotencyKey === selectedStep?.idempotencyKey
   ) ?? selectedStep;
@@ -493,6 +508,10 @@ export default function ThreadDetailPage() {
     setSelectedStep(null);
     setSidebarView('comparison-denials');
   };
+  const openStep = (step: StepStateInfo) => {
+    setSelectedStep(step);
+    setSidebarView('step');
+  };
   const validationCount = summary
     ? (summary.criticalCount ?? 0) + (summary.majorCount ?? 0) +
       (summary.warningCount ?? 0) + (summary.minorCount ?? 0) || summary.validationCount || 0
@@ -505,25 +524,23 @@ export default function ThreadDetailPage() {
           <ThreadHeader
             thread={thread}
             rules={rules}
-            liveConnected={liveConnected}
+            liveConnected={subscribe ? liveConnected : undefined}
             isRefetching={isRefetching}
+            onInvite={handleOpenInviteModal}
             onEndThread={handleOpenEndModal}
             onDeleteThread={() => setShowDeleteModal(true)}
           />
           
           {/* Tabs */}
           <div className="thread-toolbar relative mt-2 flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
-            <TabBar
+            <TabBar<ThreadView>
               label="Thread view"
               value={activeTab}
-              onChange={setActiveTab}
+              onChange={tab => updateView(tab)}
               panelId="thread-panel"
               className="relative !w-auto min-w-0"
               items={[
-                {
-                  value: 'sequence',
-                  label: 'Sequence',
-                },
+                { value: 'sequence', label: 'Sequence' },
                 {
                   value: 'comparison',
                   label: (
@@ -564,11 +581,6 @@ export default function ThreadDetailPage() {
                   disabled: !thread.rulebookName,
                 },
                 { label: 'Participants', icon: <Users className="h-4 w-4 shrink-0" />, onClick: showParticipants },
-                ...(thread.status === 'active' && thread.viewerCanInvite ? [{
-                  label: 'Invite a team or party',
-                  icon: <UserPlus className="h-4 w-4 shrink-0" />,
-                  onClick: handleOpenInviteModal,
-                }] : []),
               ]}
             />
 
@@ -609,18 +621,6 @@ export default function ThreadDetailPage() {
                 <Users className="hidden h-4 w-4 shrink-0 sm:block" />
                 Participants
               </button>
-              {thread.status === 'active' && thread.viewerCanInvite && (
-                <button
-                  type="button"
-                  onClick={handleOpenInviteModal}
-                  aria-label="Invite a team or party"
-                  className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 sm:min-h-0 sm:flex-none sm:px-4 sm:text-sm"
-                >
-                  <UserPlus className="hidden h-4 w-4 shrink-0 sm:block" />
-                  <span className="sm:hidden">Invite</span>
-                  <span className="hidden sm:inline">Invite a team / party</span>
-                </button>
-              )}
             </div>
           </div>
           
@@ -631,17 +631,17 @@ export default function ThreadDetailPage() {
                 <SequenceView
                   key={thread.id}
                   thread={thread}
+                  live={live}
+                  onLiveChange={enabled => updateView('sequence', enabled)}
+                  flow={showRules && !comparisonError ? comparisonFlow : undefined}
                   rules={rules}
                   showRules={showRules}
                   selectedService={selectedService}
                   onServiceSelect={setSelectedService}
-                  onStepClick={step => {
-                    setSelectedStep(step);
-                    setSidebarView('step');
-                  }}
+                  onStepClick={openStep}
                 />
-                {hasRulebook && (
-                  <ThreadRules thread={thread} show={showRules} timers={comparisonFlow?.timers}
+                {showRules && (
+                  <SequenceRuleStatus thread={thread} live={live}
                     loading={comparisonLoading} error={!!comparisonError} onDenials={openDenials} />
                 )}
               </>
@@ -703,7 +703,7 @@ export default function ThreadDetailPage() {
             title="Step Details"
             width="lg"
           >
-            {showRules && <RuleDetails rules={rules.get(currentStep)} />}
+            {showRules && <RuleDetails rules={rules.get(currentStep)} thread={thread} />}
             <StepDetailContent
               step={currentStep}
               threadId={id!}
@@ -778,7 +778,7 @@ export default function ThreadDetailPage() {
             }
             width="lg"
           >
-            <NotificationDetailView notification={selectedNotification} />
+            <NotificationDetailView notification={selectedNotification} thread={thread} rulebooks={comparisonFlow?.rulebooks} />
           </RightSidebar>
         )}
 
@@ -932,6 +932,7 @@ export default function ThreadDetailPage() {
           >
             <ComparisonNodeDetail
               node={currentComparisonNode}
+              rulebooks={comparisonFlow.rulebooks}
               jobRuns={comparisonFlow.jobRuns}
               timers={comparisonFlow.timers}
               onOpenActualStep={(stepName, idempotencyKey) => {

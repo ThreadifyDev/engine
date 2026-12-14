@@ -27,10 +27,10 @@ module.exports = rulebook("order_fulfillment", [
   buildRule("Payment triggers fulfillment", {
     on: "authorize_payment",
     severity: "critical",
-    check({ step, violate, next, triggerJob }) {
+    check({ step, violate, next, triggerStep }) {
       if (Number(step.context.amount) <= 0) violate("Amount must be positive");
       next("ship_order", { mode: threadify.STRICT, reason: "Ship after payment" });
-      triggerJob("notify_warehouse", { order: step.context.orderId });
+      triggerStep("notify_warehouse", { order: step.context.orderId });
     }
   }),
   buildRule("Ship gate", {
@@ -48,8 +48,8 @@ module.exports = rulebook("order_fulfillment", [
   }),
   buildRule("Unused cancel handler", {
     on: "$thread.cancelled",
-    check({ triggerJob }) {
-      triggerJob("send_cancel_email");
+    check({ triggerStep }) {
+      triggerStep("send_cancel_email");
     }
   })
 ], {
@@ -463,8 +463,8 @@ func TestBuildThreadComparisonFlowWildcardRuleConnections(t *testing.T) {
 	for _, trigger := range []string{"on", "before"} {
 		t.Run(trigger, func(t *testing.T) {
 			code := fmt.Sprintf(`const {rulebook, buildRule} = require("@threadify/rules");
-module.exports = rulebook("orders", [buildRule("Audit", {%s: "*", check({triggerJob, next}) {
- triggerJob("audit"); next("receipt");
+module.exports = rulebook("orders", [buildRule("Audit", {%s: "*", check({triggerStep, next}) {
+ triggerStep("audit"); next("receipt");
 }})]);`, trigger)
 			rb, err := rulebook.Compile(code, rulebook.DefaultLimits)
 			if err != nil {

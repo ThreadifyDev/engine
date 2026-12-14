@@ -1,34 +1,34 @@
 # Threadify Documentation
 
 ## Quick Links
-- [What is Threadify?](../WhatIsThreadify.md) - Product overview and core concepts
 - [README](../README.md) - Project setup and getting started
+- [Public Documentation](https://docs.threadify.dev) - User-facing guides and references
 
 ## Core Documentation
 
 ### Features
-- **[Rulebooks](./RULEBOOKS.md)** - Workflow definitions, validation rules, and examples
-- **[WebSocket API](./WEBSOCKET.md)** - Real-time communication protocol and client implementation
-- **[OTLP Trace Ingestion](./OTLP_INGESTION.md)** - Direct OpenTelemetry trace ingestion and Threadify attributes
-- **[JWT Authentication](./JWT_AUTHENTICATION.md)** - Authentication and authorization
-- **[Violation Reference](./VIOLATION_SEVERITY_REFERENCE.md)** - All validation types and severities
+- **[Rulebooks](./RULEBOOKS.md)** - Code rulebook definitions, validation rules, and examples
+- **[Browser SDK](./browser-sdk.md)** - Browser capability tokens, auto-capture, and gRPC-Web
+- **[gRPC SDK Transport](./grpc-sdk.md)** - Native gRPC and gRPC-Web protocol, parity, and verification
+- **[OTLP Trace Ingestion](./OTLP_INGESTION.md)** - Standalone `threadify-otel` bridge and Threadify span attributes
 - **[Architecture](./ARCHITECTURE.md)** - System architecture and design decisions
 - **[Archiver Service](./ARCHIVER_SERVICE.md)** - Event archival to Postgres
 
 ### Guides
 - **[Personal AI Gateway](./PERSONAL_AI_GATEWAY.md)** - Configure Ollama or a custom model gateway, bearer authentication, TLS and client certificates
-- **[Docker Setup](./guides/DOCKER.md)** - Container deployment guide
-- **[Notification Testing](./guides/NOTIFICATION_TEST_GUIDE.md)** - Testing real-time notifications
 
 ### Implementation
 Technical documentation for developers working on Threadify internals.
 
 - **[Agentic Onboarding](./implementation/AGENTIC_ONBOARDING.md)** - Explain or upload a process, review its understanding, and create generated resource drafts
+- **[Agent Sidebar Plan](./implementation/AGENT_SIDEBAR_PLAN.md)** - Embedded agent sidebar architecture and tool surface
 - **[Business Process Design Agent](./implementation/PROCESS_DESIGN_AGENT.md)** - Product direction and architecture for process analysis and resource generation
-- **[Validation System](./implementation/VALIDATION_SYSTEM.md)** - Real-time validation and notification system
+- **[Process Design API](./implementation/PROCESS_DESIGN_API.md)** - REST endpoints for process designs, uploads, and runs
+- **[Code Profiles](./implementation/CODE_PROFILES.md)** - Code-defined entity profiles (`@threadify/profiles`) and compiled SQL metrics
+- **[Profile Decisions](./implementation/PROFILE_DECISIONS.md)** - Profile-backed `before` rule decisions, pinning, and audit replay
+- **[Profile Concurrency Plan](./implementation/PROFILE_CONCURRENCY_PLAN.md)** - Concurrency design for profile-backed decisions
+- **[Profile View Frontend](./implementation/PROFILE_VIEW_FRONTEND.md)** - Saved entity profile overview layouts and frontend rendering
 - **[NATS Messaging](./implementation/NATS_MESSAGING.md)** - NATS JetStream integration and WebSocket delivery
-- **[Partitioned Streams](./implementation/PARTITIONED_STREAMS_IMPLEMENTATION.md)** - Scalable event archival
-- **[Scalability Analysis](./implementation/SCALABILITY_ANALYSIS.md)** - Performance and scaling considerations
 
 ## Key Concepts
 
@@ -43,11 +43,11 @@ Individual actions within a thread. Each step has:
 - **Timestamp**: When it occurred
 
 ### Rulebooks
-Optional workflow definitions that enforce:
-- Entry points (where threads can start)
-- Allowed transitions (valid step sequences)
-- Terminal steps (where threads end)
-- Timeouts and retry limits
+TypeScript code definitions (`@threadify/rules`) that enforce:
+- Post-step and lifecycle rules (`on` step names, `$thread.*`, `$job.*`)
+- Pre-execution gates (`before` rules with `ctx.deny(...)` and profile metrics via `ctx.profiles.*`)
+- Expected step sequences (`ctx.next(...)` in `GUIDED` or `STRICT` mode) and step scope (`steps: { allow: threadify.DECLARED }`)
+- SLA timers (`after`), thread duration limits (`maxDuration`), and durable follow-up actions (`ctx.triggerStep(...)`)
 
 ### Notifications
 Real-time validation results delivered via WebSocket:
@@ -132,7 +132,7 @@ open test-notifications.html
 When adding new features:
 1. Update relevant documentation in `/docs`
 2. Add tests for new functionality
-3. Update `WhatIsThreadify.md` if user-facing
+3. Update user-facing docs in `documentation/` when changing public behavior
 4. Create implementation docs for internal changes
 
 ## Support

@@ -1,6 +1,50 @@
-import type { AttachedRuleCheck, StepStateInfo, Thread, ThreadComparisonFlow, ValidationResultInfo } from '~/lib/graphql';
+import type { AttachedRuleCheck, NextStepExpectation, StepStateInfo, Thread, ThreadComparisonFlow, ValidationResultInfo } from '~/lib/graphql';
 
 export const stepKey = (step: StepStateInfo) => JSON.stringify([step.stepName, step.idempotencyKey]);
+
+export type ThreadView = 'sequence' | 'comparison';
+
+export function threadView(params: URLSearchParams, active: boolean) {
+  const view = params.get('view');
+  const tab: ThreadView = view === 'comparison' ? 'comparison' : 'sequence';
+  // Status decides the default. Keep an explicit pause and legacy history links.
+  const follow = params.get('live');
+  const live = active && (follow === null ? view !== 'history' : follow === '1');
+  return { tab, live };
+}
+
+// Parallel steps can finish out of start order. Keep every occurrence at the
+// latest finish time, and never infer current activity from historical overlap.
+export function currentSteps(steps: StepStateInfo[]) {
+  const running: StepStateInfo[] = [];
+  const pending: StepStateInfo[] = [];
+  const latest: StepStateInfo[] = [];
+  let last: bigint | undefined;
+  for (const step of steps) {
+    const end = instant(step.finishedAt);
+    if (step.status === 'in_progress' || step.status === 'pending') {
+      if (end == null) (step.status === 'pending' ? pending : running).push(step);
+      continue;
+    }
+    const time = end ?? instant(step.lastUpdatedAt);
+    if (time == null || (last != null && time < last)) continue;
+    if (time !== last) latest.length = 0;
+    latest.push(step);
+    last = time;
+  }
+  return { running, pending, latest };
+}
+
+// A timer, a before rule or a rule attached to multiple hosts does not
+// identify a unique predecessor. Never assume the most recent step set a rule.
+export function nextSource(next: NextStepExpectation, flow?: ThreadComparisonFlow) {
+  if (!flow || !next.rule) return;
+  const hosts = flow.nodes.filter(node => node.actual && Array.isArray(node.metadata?.rules) &&
+    node.metadata.rules.some((check: AttachedRuleCheck) =>
+      check.name === next.rule && (!next.rulebook || check.rulebook === next.rulebook) &&
+      check.trigger === 'on' && check.status !== 'unreached'));
+  if (hosts.length === 1 && hosts[0].kind === 'step') return hosts[0].label;
+}
 
 // Date alone truncates the fractional seconds returned by the engine. A tie
 // must be real at the recorded precision, independent of display rounding.

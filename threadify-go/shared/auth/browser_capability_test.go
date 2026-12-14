@@ -22,6 +22,10 @@ func TestBrowserCapabilityAllows(t *testing.T) {
 		{"startThread", "", "order:2", nil, false},
 		{"startThread", "", "", nil, false},
 		{"recordThreadEvent", "existing", "", nil, true},
+		{"recordThreadEvent", "", "order:1", nil, true},
+		{"recordThreadEvent", "", "order:2", nil, false},
+		{"recordThreadEvent", "existing", "order:1", nil, false},
+		{"recordThreadEvent", "", "", nil, false},
 		{"recordBrowserAction", "existing", "", nil, false},
 		{"waitFor", "created", "", []string{"created"}, true},
 		{"can", "existing", "", nil, true},
@@ -35,6 +39,10 @@ func TestBrowserCapabilityAllows(t *testing.T) {
 		if got := grant.Allows(test.action, test.thread, test.key, test.created); got != test.allowed {
 			t.Errorf("Allows(%q,%q,%q)=%v, want %v", test.action, test.thread, test.key, got, test.allowed)
 		}
+	}
+	for _, action := range []string{"startThread", "recordThreadEvent"} {
+		partial := &BrowserCapability{Actions: []string{action}, ThreadKeys: grant.ThreadKeys}
+		require.False(t, partial.Allows("recordThreadEvent", "", "order:1", nil))
 	}
 	var absent *BrowserCapability
 	if absent.Allows("startThread", "", "order:1", nil) {

@@ -56,7 +56,8 @@ thread.{threadId}.{scope}
 **Scopes:**
 - `owner` - Thread creator
 - `participant` - Users with write permission
-- `viewer` - Users with read permission
+- `observer` - Users with read-only permission
+- `external` - External invited party
 
 ## Publishing Notifications
 
@@ -154,7 +155,7 @@ func (sr *ScopeResolver) ResolveUserScope(threadID, userID string) string {
 
 ### Scope Hierarchy
 ```
-owner > participant > viewer
+owner > participant > observer > external
 ```
 
 **Notification Filtering:**
@@ -170,7 +171,7 @@ Client → Server → Validation → Notification Service → NATS Publisher
                                                             ↓
                                                     thread.{id}.owner
                                                     thread.{id}.participant
-                                                    thread.{id}.viewer
+                                                    thread.{id}.observer
 ```
 
 ### 2. Notification Delivery
@@ -193,9 +194,9 @@ All notifications use the same structure:
   "ownerId": "user-id",
   "stepStatus": "success",
   "status": "violated",
-  "violationType": "invalid_transition",
+  "violationType": "rule_violated",
   "severity": "critical",
-  "message": "Invalid transition from 'order_placed' to 'order_placed'",
+  "message": "Step violated rulebook check",
   "details": {...},
   "timestamp": "2026-01-06T13:00:00Z"
 }
@@ -274,7 +275,7 @@ stream, err := js.AddStream(&nats.StreamConfig{
 
 ### Client Connection
 ```javascript
-const ws = new WebSocket('ws://localhost:8081/ws');
+const ws = new WebSocket('ws://localhost:8081/threads');
 
 ws.onopen = () => {
   // Connect to server

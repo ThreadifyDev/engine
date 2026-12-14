@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router';
 import { api, type EntityProfileType } from '~/lib/api';
 import WorkspacePage from '~/components/WorkspacePage';
 import ProfileTypesTab from '~/components/profiles/ProfileTypesTab';
-import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 
 export default function EntityProfiles() {
@@ -37,8 +36,7 @@ export default function EntityProfiles() {
 
   return (
     <WorkspacePage eyebrow="Entity library" title="Entity profiles"
-      description="Define the entities you track and choose how their data appears across workflows."
-      actions={<ProcessDesignLink />}>
+      description="Define the entities you track and choose how their data appears across workflows.">
       <ProfileTypesTab profileTypes={profileTypes} isLoading={isLoading} error={error} onRefresh={fetchProfileTypes} />
     </WorkspacePage>
   );

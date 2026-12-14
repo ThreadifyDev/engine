@@ -22,9 +22,7 @@ from threadify import (
     StepResult,
     Threadify,
     ThreadifyFactory,
-    ThreadifySpanExporter,
     ThreadInstance,
-    ThreadStep,
     is_duplicate_error,
 )
 
@@ -436,14 +434,19 @@ class ThreadifyExtension(Extension[ThreadifyContext]):
         selected_step = _required_text(step_name, "Threadify step name")
         selected_status = _step_status(status)
         thread = await self._join_thread(thread_id, role=role)
-        step = thread.step(selected_step)
-        if context:
-            step.add_context(dict(context))
-        if idempotency_key:
-            step.idempotency_key(idempotency_key)
-        operation = f"step.{selected_status}"
-        async with extension_mutation("threadify", operation, trigger="agent"):
-            return await _stop_step(step, selected_status, message)
+        async with extension_mutation("threadify", f"step.{selected_status}", trigger="agent"):
+            async with thread.step(selected_step) as ctx:
+                if context:
+                    ctx.add_context(dict(context))
+                if idempotency_key:
+                    ctx.idempotency_key(idempotency_key)
+                if selected_status == "failed":
+                    ctx.failed(message)
+                elif selected_status == "error":
+                    ctx.error(message)
+                elif message:
+                    ctx.success(message)
+            return ctx.result
 
     async def _complete_thread(
         self, thread_id: str, *, reason: str | Mapping[str, Any]
@@ -468,18 +471,6 @@ class ThreadifyExtension(Extension[ThreadifyContext]):
         if not self._started or self._subscription_connection is None:
             raise RuntimeError("Threadify extension is not started")
         return self._subscription_connection
-
-
-async def _stop_step(
-    step: ThreadStep, status: StepStatus, message: str | None
-) -> StepResult:
-    """Map the bounded public status set to the SDK's explicit methods."""
-
-    if status == "success":
-        return await step.success(message)
-    if status == "failed":
-        return await step.failed(message)
-    return await step.error(message)
 
 
 def _ack(notification: Notification, subscription: _Subscription) -> None:
@@ -580,14 +571,12 @@ __all__ = [
     "RefQuery",
     "StepResult",
     "ThreadInstance",
-    "ThreadStep",
     "Threadify",
     "ThreadifyContext",
     "ThreadifyDelivery",
     "ThreadifyFactory",
     "ThreadifyExtension",
     "ThreadifySettings",
-    "ThreadifySpanExporter",
     "is_duplicate_error",
     "extension",
     "threadify",

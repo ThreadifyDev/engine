@@ -585,7 +585,7 @@ export default rulebook("dispute_resolution", [
         ctx.violate("Dispute amount must be positive");
         return;
       }
-      ctx.triggerJob("resolve_dispute", {
+      ctx.triggerStep("resolve_dispute", {
         chargeId: ctx.thread.refs.charge_id ?? "",
         customerId: ctx.thread.refs.customer_id ?? "",
         amount,

@@ -37,7 +37,7 @@ authenticated Engine proxying, streamed
 responses, and client-tool continuations. Implemented actions are
 `get_page_context`, `navigate_ui`, `open_rulebook_draft`, and
 `preview_rulebook_draft`. Draft updates and previews require the current revision.
-Server tools read rulebooks, rulebook graphs, threads, violations, profile types,
+Server tools read rulebooks, threads, violations, profile types,
 and entity profiles. Rulebook saving remains in the existing UI.
 
 See [agent setup and operating limits](../../threadify-agent/README.md).

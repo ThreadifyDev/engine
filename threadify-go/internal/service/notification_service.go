@@ -186,7 +186,7 @@ func (s *NotificationService) SetThreadCloser(fn func(ctx context.Context, threa
 }
 
 // SetJobTrigger registers the callback used to dispatch hosted jobs
-// invoked by rulebooks via ctx.triggerJob(...).
+// invoked by rulebooks via ctx.triggerStep(...).
 func (s *NotificationService) SetJobTrigger(fn func(ctx context.Context, event domain.JobTriggerEvent)) {
 	s.jobTrigger = fn
 }
@@ -1514,7 +1514,7 @@ func highestViolationSeverity(violations []map[string]interface{}) string {
 	return highest
 }
 
-// ruleTriggerEvents turns a rule evaluation's ctx.triggerJob(...) calls into
+// ruleTriggerEvents turns a rule evaluation's ctx.triggerStep(...) calls into
 // trigger events with deterministic IDs, so re-evaluating the same step never
 // dispatches a job twice.
 func ruleTriggerEvents(
@@ -1560,7 +1560,7 @@ func ruleTriggerEvents(
 	return events
 }
 
-// dispatchRuleTriggers forwards explicit rulebook `ctx.triggerJob(...)` actions
+// dispatchRuleTriggers forwards explicit rulebook `ctx.triggerStep(...)` actions
 // to the registered hosted job dispatcher.
 func (s *NotificationService) dispatchRuleTriggers(
 	ctx context.Context,

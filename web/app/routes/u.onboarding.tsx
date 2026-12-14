@@ -9,7 +9,7 @@ import { useAgent } from '~/components/agent/agent-context';
 export default function Onboarding() {
   const navigate = useNavigate();
   const { can } = usePermissions();
-  const { isEnabled: agentEnabled, openProcessSetup } = useAgent();
+  const { isEnabled: agentEnabled, openAgent } = useAgent();
   const canUpdateCompany = can('company.update');
   const canCreateApiKey = can('apikey.create');
   const [step, setStep] = useState(1);
@@ -104,7 +104,7 @@ export default function Onboarding() {
       api.setUser(updatedUser);
       
       // Navigate to getting-started only if the user can create an API key
-      if (agentEnabled && can('agent.use')) openProcessSetup();
+      if (agentEnabled && can('agent.use')) openAgent();
       navigate(canCreateApiKey ? '/u/getting-started' : '/u/dashboard');
     } catch (err) {
       if (err instanceof ValidationError) {

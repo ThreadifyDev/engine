@@ -32,12 +32,12 @@ func TestCandidateChecksDependenciesBeforeOtherAuthorsFinish(t *testing.T) {
 	u.Artifacts = append(u.Artifacts, plan)
 	require.NoError(t, p.Edit(Edit{Revision: p.Revision, Understanding: u}))
 	require.NoError(t, p.Approve(p.Revision))
-	a := Artifact{ArtifactPlan: plan, Source: `import {rulebook,buildRule} from "@threadify/rules"; export default rulebook("supplier_policy",[buildRule("verify",{on:"started",check(ctx){ctx.triggerJob("verify_supplier")}})]);`}
+	a := Artifact{ArtifactPlan: plan, Source: `import {rulebook,buildRule} from "@threadify/rules"; export default rulebook("supplier_policy",[buildRule("verify",{on:"started",check(ctx){ctx.triggerStep("verify_supplier")}})]);`}
 	v, err := ValidateCandidate(p, a)
 	require.NoError(t, err)
 	require.True(t, v.Valid, v)
 	require.Empty(t, p.Artifacts, "candidate checking must not save a resource")
-	a.Source = strings.Replace(a.Source, `ctx.triggerJob("verify_supplier")`, `const target = "verify_supplier"; ctx.triggerJob(target)`, 1)
+	a.Source = strings.Replace(a.Source, `ctx.triggerStep("verify_supplier")`, `const target = "verify_supplier"; ctx.triggerStep(target)`, 1)
 	v, err = ValidateCandidate(p, a)
 	require.NoError(t, err)
 	require.False(t, v.Valid)
@@ -196,11 +196,11 @@ func TestValidateCompilesReviewedSourceWithoutRunningJobs(t *testing.T) {
 
 func TestValidateRejectsUnresolvedAndDynamicJobReferences(t *testing.T) {
 	for _, call := range []string{
-		`ctx.triggerJob("missing")`, `ctx.triggerJob(ctx.thread.refs.job)`,
-		`const {triggerJob} = ctx; triggerJob("missing")`,
-		`const {triggerJob} = ctx; triggerJob(ctx.thread.refs.job)`,
-		`ctx["triggerJob"]("missing")`, `ctx["triggerJob"](ctx.thread.refs.job)`,
-		`ctx.triggerJob("prefix_" + ctx.thread.refs.job)`,
+		`ctx.triggerStep("missing")`, `ctx.triggerStep(ctx.thread.refs.job)`,
+		`const {triggerStep} = ctx; triggerStep("missing")`,
+		`const {triggerStep} = ctx; triggerStep(ctx.thread.refs.job)`,
+		`ctx["triggerStep"]("missing")`, `ctx["triggerStep"](ctx.thread.refs.job)`,
+		`ctx.triggerStep("prefix_" + ctx.thread.refs.job)`,
 	} {
 		p := approved(t)
 		p.Understanding.Artifacts[0].Kind = "rulebook"
@@ -214,7 +214,7 @@ func TestValidateRejectsUnresolvedAndDynamicJobReferences(t *testing.T) {
 }
 
 func TestValidateAcceptsDeclaredJobDependencies(t *testing.T) {
-	for _, call := range []string{`ctx.triggerJob("verify_supplier")`, `const {triggerJob} = ctx; triggerJob("verify_supplier")`, `ctx["triggerJob"]("verify_supplier")`} {
+	for _, call := range []string{`ctx.triggerStep("verify_supplier")`, `const {triggerStep} = ctx; triggerStep("verify_supplier")`, `ctx["triggerStep"]("verify_supplier")`} {
 		p := approved(t)
 		plan := ArtifactPlan{ID: "policy", Kind: "rulebook", Name: "onboard", Area: "Operations", Purpose: "Request supplier verification", RequirementIDs: []string{"verify"}, DependsOn: []string{"verification"}}
 		p.Understanding.Artifacts = append(p.Understanding.Artifacts, plan)

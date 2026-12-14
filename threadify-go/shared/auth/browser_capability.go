@@ -60,6 +60,11 @@ func (c *BrowserCapability) allowsThread(action, threadID, threadKey string, cre
 	if action == "startThread" {
 		return threadKey != "" && slices.Contains(c.ThreadKeys, threadKey)
 	}
+	if action == "recordThreadEvent" && threadKey != "" {
+		// A keyed report can create or resume a thread before recording the
+		// event. It needs both permissions, even if the thread already exists.
+		return threadID == "" && slices.Contains(c.Actions, "startThread") && slices.Contains(c.ThreadKeys, threadKey)
+	}
 	return threadID != "" && (slices.Contains(c.ThreadIDs, threadID) || slices.Contains(created, threadID))
 }
 

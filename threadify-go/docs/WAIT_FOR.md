@@ -10,8 +10,11 @@ passed. Both use the existing connection and the thread's rulebook.
 ```js
 const grant = await thread.can('charge_payment', { context: { amount: 100 }, timeout: 10000 });
 // Execute only after this promise resolves.
-const outcome = await chargePayment();
-await thread.step('charge_payment').addContext(outcome).success();
+const outcome = await thread.step('charge_payment', async ctx => {
+  const payment = await chargePayment();
+  ctx.addContext(payment);
+  return payment;
+});
 ```
 
 `can(stepName, { context })` checks authenticated thread write access and thread
@@ -86,9 +89,12 @@ the latest report.
 ## After reporting an outcome
 
 ```js
-const result = await thread.step('charge_payment')
-  .addContext({ amount: 100, currency: 'GBP' })
-  .success('Charged', { waitFor: true, timeout: 10000 });
+const { result } = await thread.step('charge_payment', ctx => {
+  ctx.addContext({ amount: 100, currency: 'GBP' });
+  ctx.success('Charged');
+  ctx.waitFor({ timeout: 10000 });
+  return ctx;
+});
 
 console.log(result.stepId, result.validation.decision); // passed
 ```
@@ -117,10 +123,10 @@ span.setAttribute('threadify.step_name', 'charge_payment');
 span.setAttribute('threadify.invocation_id', grant.invocationId);
 ```
 
-Both the JavaScript exporter and Engine OTLP ingestion accept
-`threadify.invocation_id` as a control attribute, not business content. The
-outcome must use the same authenticated owner as the grant. Reporting a span after
-execution remains observational; `can` before execution supplies the gate.
+Standalone `threadify-otel` accepts `threadify.invocation_id` as a control
+attribute, not business content, and forwards it to the Engine. The outcome must
+use the same authenticated owner as the grant. Reporting a span after execution
+remains observational; `can` before execution supplies the gate.
 
 ## Protocol
 

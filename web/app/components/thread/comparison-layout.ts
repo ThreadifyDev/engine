@@ -250,6 +250,7 @@ export function buildComparisonLayout(flow: ThreadComparisonFlow, opts: Comparis
   );
   const finalIds = new Set(visibleNodes.map(n => n.id));
   const edges = mergedEdges.filter(e => finalIds.has(e.from) && finalIds.has(e.to));
+  if (!visibleNodes.length) return { nodes: [], edges: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
 
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
@@ -301,7 +302,19 @@ export function buildComparisonLayout(flow: ThreadComparisonFlow, opts: Comparis
     return { edge, waypoints, labelPoint };
   });
 
-  return { nodes, edges: routedEdges };
+  // Dagre measures nodes and labels, but a return path can bend past both.
+  let left = 0, top = 0;
+  let { width: right = 0, height: bottom = 0 } = g.graph();
+  for (const { waypoints } of routedEdges) {
+    for (const { x, y } of waypoints) {
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  const bounds = { x: left, y: top, width: right - left, height: bottom - top };
+  return { nodes, edges: routedEdges, bounds };
 }
 
 export function formatTimerDelta(deadlineIso?: string, nowMs = Date.now()): string | null {

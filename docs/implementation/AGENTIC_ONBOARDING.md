@@ -2,8 +2,8 @@
 
 The universal Threadify agent can turn a saved company-process description and
 uploaded documents into a reviewed understanding, then generate separate
-rulebooks, jobs, entity profile definitions, and webhook handlers. Open **Ask agent → Set up a process** to start or resume work.
-During a conversation, choose **Process design**. Saved drafts belong to your
+rulebooks, jobs, entity profile definitions, and webhook handlers. Open **Ask
+agent** and describe what you want to start or resume. Saved drafts belong to your
 workspace account and remain available across chats and reloads. The old
 `/u/processes` link opens setup in the agent. Direct review links still work.
 
@@ -13,6 +13,9 @@ The [process-design skill](../../threadify-agent/skills/process-design/SKILL.md)
 defines how the agent conducts intake, analyzes sources, revises designs and
 generates resources. Ask in plain language or type `$process-design` in chat.
 For plain language the agent can discover the skill through the Harnest catalog.
+**Attach documents** works in ordinary chat for PDF, DOCX, Markdown and text.
+The Engine extracts the text for the conversation without saving the original
+file or starting a process. The user request determines which skills apply.
 For explicit actions the browser sends `$process-design` followed by a JSON
 object containing only `action` and `design_id`. Harnest loads the skill for
 that turn. The browser handles attachments, question cards and saving replies.
@@ -20,8 +23,9 @@ The Engine checks permissions, revisions and approvals independently.
 
 ## Using the flow
 
-1. Tell the agent what happens first, or attach a document. Sending the first
-   message creates a private draft with an editable working title. The agent
+1. Ask the agent to map a process and describe what happens first. Attach
+   supporting documents if useful. Process intake creates a private draft
+   with an editable working title. The agent
    asks for missing details one question at a time. Each answer becomes source
    evidence before the agent continues. **Resume a process** restores any
    unanswered card, even after a reload. The agent reads the saved evidence

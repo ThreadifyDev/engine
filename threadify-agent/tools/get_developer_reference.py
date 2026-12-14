@@ -12,44 +12,31 @@ from harnest.agent import tool
 
 _DOCS = "https://docs.threadify.dev/"
 _SDK_README = "https://raw.githubusercontent.com/ThreadifyDev/"
+_SDK_GUIDES = {
+    "install": _DOCS + "quickstart.md",
+    "quickstart": _DOCS + "quickstart.md",
+    "connect": _DOCS + "core-concepts/threads.md",
+    "triggered": _DOCS + "core-concepts/jobs/app-jobs.md",
+    "workflows": _DOCS + "core-concepts/tracking-workflows.md",
+    "rulebooks": _DOCS + "core-concepts/creating-rulebooks.md",
+    "rulebook_rules": _DOCS + "core-concepts/rulebook-rules.md",
+    "hosted_jobs": _DOCS + "core-concepts/hosted-jobs.md",
+    "job_context": _DOCS + "core-concepts/jobs/ctx-reference.md",
+    "job_durability": _DOCS + "core-concepts/jobs/durability.md",
+    "webhooks": _DOCS + "core-concepts/webhooks.md",
+    "waits": _DOCS + "core-concepts/execution-waits.md",
+    "idempotency": _DOCS + "core-concepts/tracking-workflows.md",
+    "refs": _DOCS + "core-concepts/threads.md",
+    "otel": _DOCS + "opentelemetry.md",
+}
 _SOURCES = {
     "javascript": {
-        "install": _DOCS + "quickstart.md",
-        "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/threads.md",
-        "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
-        "waits": _DOCS + "core-concepts/execution-waits.md",
+        **_SDK_GUIDES,
         "browser": _DOCS + "core-concepts/browser.md",
-        "idempotency": _DOCS + "core-concepts/idempotency.md",
-        "refs": _DOCS + "core-concepts/external-references.md",
-        "otel": _DOCS + "opentelemetry.md",
         "api": _SDK_README + "node-sdk/main/README.md",
     },
-    "python": {
-        "install": _DOCS + "quickstart.md",
-        "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/threads.md",
-        "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
-        "waits": _DOCS + "core-concepts/execution-waits.md",
-        "idempotency": _DOCS + "core-concepts/idempotency.md",
-        "refs": _DOCS + "core-concepts/external-references.md",
-        "otel": _DOCS + "opentelemetry.md",
-        "api": _SDK_README + "python-sdk/main/README.md",
-    },
-    "go": {
-        "install": _DOCS + "quickstart.md",
-        "quickstart": _DOCS + "quickstart.md",
-        "connect": _DOCS + "core-concepts/threads.md",
-        "workflows": _DOCS + "core-concepts/tracking-workflows.md",
-        "rulebooks": _DOCS + "core-concepts/working-with-rulebooks.md",
-        "waits": _DOCS + "core-concepts/execution-waits.md",
-        "idempotency": _DOCS + "core-concepts/idempotency.md",
-        "refs": _DOCS + "core-concepts/external-references.md",
-        "otel": _DOCS + "opentelemetry.md",
-        "api": _SDK_README + "go-sdk/main/README.md",
-    },
+    "python": {**_SDK_GUIDES, "api": _SDK_README + "python-sdk/main/README.md"},
+    "go": {**_SDK_GUIDES, "api": _SDK_README + "go-sdk/main/README.md"},
     "cli": {
         "commands": _DOCS + "cli.md",
     },
@@ -85,7 +72,8 @@ async def get_developer_reference(kind: str, topic: str) -> dict[str, Any]:
 
     Args:
         kind: One of javascript, python, go, cli, profiles.
-        topic: For SDKs: install, quickstart, connect, workflows, rulebooks,
+        topic: For SDKs: install, quickstart, connect, workflows, triggered, rulebooks,
+            rulebook_rules, hosted_jobs, job_context, job_durability, webhooks,
             waits, idempotency, refs, otel, api (plus browser for javascript).
             For CLI: commands. For profiles: overview, defining, metrics,
             queries.

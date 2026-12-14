@@ -2,13 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build as bundle } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 
 test('production dashboard is a static shell without server configuration', async () => {
   const html = await readFile(new URL('../build/client/index.html', import.meta.url), 'utf8');
   assert.match(html, /Loading Threadify/);
   assert.match(html, /assets\/[^" ]+\.js/);
   assert.doesNotMatch(html, /window\.__ENV__|localhost:3001|localhost:8081|Service-delivery Intelligence/);
+});
+
+test('built SDK guides show scoped step calls in all three languages', async () => {
+  const dir = new URL('../build/client/assets/', import.meta.url);
+  const files = (await readdir(dir)).filter(name => name.endsWith('.js'));
+  const code = (await Promise.all(files.map(name => readFile(new URL(name, dir), 'utf8')))).join('\n');
+  assert.match(code, /await connection\.step\([^\n]+ctx =>/);
+  assert.match(code, /async with connection\.step\([^)]+\) as ctx:/);
+  assert.match(code, /connection\.Step\([^)]+\)\.Run\(ctx, func\(/);
+  assert.match(code, /await conn\.step\(orderKey, 'order_placed', async ctx =>/);
+  assert.doesNotMatch(code, /\b(?:conn(?:ection)?|thread)\.(?:record\(|step\([^)]*\)\s*\.(?:add_?context|success|failed|error)\()/i);
 });
 
 const output = await bundle({

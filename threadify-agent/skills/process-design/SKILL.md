@@ -17,9 +17,13 @@ The action selects a step. It grants no approval.
 
 - For this page call `get_page_context`. For a named draft use
   `list_process_designs`. Resolve ambiguity by title, never by asking for a UUID.
-- For a bare invocation, uploads or browsing drafts, open conversational setup
+- For a bare invocation, a request to add files to a saved draft or browsing
+  drafts, open conversational setup
   with `navigate_ui(page="processes")`. Each document allows up to 10 MB and
   10,000 extracted characters. Suggest splitting longer policies.
+- If the user asks to map a new process from documents already attached in
+  chat, include the relevant source text and filenames with the explanation.
+  Do not ask the user to upload them again.
 - For a new explanation in ordinary chat, infer a short title and save the
   explanation verbatim with `create_process_design` immediately. Continue intake
   with the returned ID. Never create a second draft for a saved turn.

@@ -38,12 +38,18 @@ async function until(read, predicate, label) {
   } while (Date.now() < deadline);
   assert.fail(`${label}: ${JSON.stringify(value)}`);
 }
-function inbox(connection) {
+function inbox(connection, { rawJobs = false } = {}) {
   const messages = [];
-  connection.ws.on('message', data => {
-    const value = JSON.parse(data.toString());
-    if (value.action === 'notification' || value.action === 'job_run') messages.push(value);
-  });
+  if (rawJobs) {
+    // This fixture registers jobs through raw RPCs and drives the lease itself.
+    // Letting the SDK worker also handle the run would reject the unknown job.
+    connection._jobRunner.handleJobRun = run => messages.push(run);
+  } else {
+    connection.ws.on('message', data => {
+      const value = JSON.parse(data.toString());
+      if (value.action === 'notification') messages.push(value);
+    });
+  }
   return {
     messages,
     async next(predicate, label) {
@@ -102,10 +108,14 @@ try {
     const grant = await thread.can('guarded', { context: { amount: 1 } });
     assert.equal(grant.decision, 'allowed');
     assert.equal((await grant.cancel()).decision, 'cancelled');
-    const result = await thread.step('received').addContext({ source: transport }).success('', { waitFor: true });
+    const { result } = await thread.step('received', ctx => {
+      ctx.addContext({ source: transport });
+      ctx.waitFor();
+      return ctx;
+    });
     assert.equal((await thread.waitFor('received', { stepId: result.stepId })).decision, 'passed');
-    await rejects(thread.step('rejected').success('', { waitFor: true }), 'THREADIFY_VALIDATION_VIOLATED');
-    await thread.step('failed_step').failed('expected failure');
+    await rejects(thread.step('rejected', ctx => ctx.waitFor()), 'THREADIFY_VALIDATION_VIOLATED');
+    await thread.step('failed_step', ctx => ctx.failed('expected failure'));
     await rejects(thread.waitFor('failed_step'), 'THREADIFY_STEP_FAILED');
     await rejects(thread.waitFor('missing', { timeout: 150 }), 'THREADIFY_WAIT_TIMEOUT');
     const abort = new AbortController();
@@ -138,24 +148,36 @@ try {
     assert.deepEqual(payload, { number: 42, bool: false, nil: null });
     assert.ok(step.history.some(item => JSON.stringify(item.metadata).includes('nested')));
     assert.equal(data.label, 'Recorded');
-    const atomic = await writer.record('public-record:' + suffix, 'created', { context: { amount: 7 }, thread: { label: 'Public record' } });
+    const { result: atomic } = await writer.step('public-record:' + suffix, 'created', async ctx => {
+      ctx.thread({ label: 'Public record' });
+      ctx.addContext({ amount: 7 });
+      await ctx.step('checked', child => child.success('Checked'));
+      return ctx;
+    });
     assert.ok(atomic.threadId && atomic.stepId);
+    const { result: byID } = await writer.step({ threadId: atomic.threadId }, 'confirmed', ctx => ctx);
+    assert.equal(byID.threadId, atomic.threadId);
+    const created = await until(async () => (await gql(query, { id: atomic.threadId })).thread,
+      value => value?.steps?.length === 2 && value.steps.find(s => s.stepName === 'created')?.subSteps?.length, 'scoped steps');
+    const child = created.steps.find(s => s.stepName === 'created').subSteps[0];
+    assert.equal(child.name, 'checked');
+    assert.equal(JSON.parse(child.payload).message, 'Checked');
   });
   await run('step/global notification subscriptions, ACK and unsubscribe', async () => {
     const ack = message => rpc(listener, 'ack_notification', { ack_token: message.ackToken,
       notification_id: message.notification.notificationId, thread_id: message.notification.threadId, processed: true });
     await rpc(listener, 'subscribe', { stepName: 'notified', eventTypes: ['step.success'] });
-    const first = await thread.step('notified').idempotencyKey(randomUUID()).success();
+    const { result: first } = await thread.step('notified', ctx => { ctx.idempotencyKey(randomUUID()); return ctx; });
     const message = await notifications.next(value => value.notification?.stepId === first.stepId, 'step notification');
     assert.equal(message.notification.notificationType, 'step.success');
     await ack(message);
     await rpc(listener, 'unsubscribe', { stepName: 'notified' });
-    const second = await thread.step('notified').idempotencyKey(randomUUID()).success();
+    const { result: second } = await thread.step('notified', ctx => { ctx.idempotencyKey(randomUUID()); return ctx; });
     await thread.waitFor('notified', { stepId: second.stepId });
     await delay(300);
     assert.ok(!notifications.messages.some(value => value.notification?.stepId === second.stepId));
     await rpc(listener, 'subscribe', { stepName: 'global', eventTypes: ['step.success'] });
-    const global = await thread.step('global_notified').success();
+    const { result: global } = await thread.step('global_notified', ctx => ctx);
     await ack(await notifications.next(value => value.notification?.stepId === global.stepId, 'global notification'));
     await rpc(listener, 'unsubscribe', { stepName: 'global' });
   });
@@ -164,14 +186,14 @@ try {
     await legacy.addRefs({ legacy: 'yes' });
     await legacy.linkThread(thread.threadId, 'parent');
     await legacy.complete('done');
-    await assert.rejects(legacy.step('too_late').success());
+    await assert.rejects(legacy.step('too_late', () => {}));
     const cancelled = await writer.thread('cancel:' + suffix);
     await cancelled.cancel('test');
     await assert.rejects(writer.thread('cancel:' + suffix));
   });
   await run('app jobs registration, heartbeat, checkpoints, lease fencing, retry/release/completion/failure', async () => {
     let worker = await connect(key, 'worker_' + suffix);
-    let jobs = inbox(worker);
+    let jobs = inbox(worker, { rawJobs: true });
     const jobName = 'parity_job_' + suffix;
     const specs = { concurrency: 1, jobs: [{ name: jobName, version: '1', retryAttempts: 3, retryBackoffMs: 10,
       inputSchema: { type: 'object', properties: { mode: { type: 'string' } }, required: ['mode'] } }] };
@@ -180,11 +202,11 @@ try {
     await rejects(rpc(otherWorker, 'register_jobs', { ...specs, jobs: [{ ...specs.jobs[0], inputSchema: { type: 'string' } }] }), 'job_name_conflict');
     const modes = ['complete', 'fail', 'release', 'retry', 'disconnect'];
     const jobBook = 'job_book_' + suffix;
-    await publish(jobBook, modes.map(mode => `buildRule(${JSON.stringify(mode)},{on:${JSON.stringify(mode)},check(ctx){ctx.triggerJob(${JSON.stringify(jobName)},{mode:${JSON.stringify(mode)}})}})`).join(','));
+    await publish(jobBook, modes.map(mode => `buildRule(${JSON.stringify(mode)},{on:${JSON.stringify(mode)},check(ctx){ctx.triggerStep(${JSON.stringify(jobName)},{mode:${JSON.stringify(mode)}})}})`).join(','));
     const jobThread = await writer.thread('jobs:' + suffix, { rulebook: jobBook + ':1' });
     const jobState = async id => (await gql(`query($id:String!){jobRuns(threadId:$id){id kind status output maxAttempts workerService workerVersion attemptCount steps{seq stepName output}}}`, { id: jobThread.threadId })).jobRuns.find(run => run.id === id);
     for (const mode of modes) {
-      await jobThread.step(mode).success('', { waitFor: true });
+      await jobThread.step(mode, ctx => ctx.waitFor());
       let run = await jobs.next(value => value.input?.mode === mode, 'job run ' + mode);
       const initial = run;
       let lease = { runId: run.runId, leaseToken: run.leaseToken };
@@ -206,7 +228,7 @@ try {
         if (mode === 'disconnect') {
           await worker.close();
           worker = await connect(key, 'worker_' + suffix);
-          jobs = inbox(worker);
+          jobs = inbox(worker, { rawJobs: true });
           await rpc(worker, 'register_jobs', specs);
         }
         run = await jobs.next(value => value.runId === initial.runId, 'job redelivery ' + mode);

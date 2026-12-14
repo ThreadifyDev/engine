@@ -1,6 +1,7 @@
 const TEAM_ERROR_MESSAGES: Record<string, string> = {
   'team slug already in use': 'A team with that name or slug already exists. Choose a different name.',
   'team name is required': 'Enter a team name.',
+  'default team name cannot contain an email address': 'Choose a default team name without an email address.',
   'team not found': 'The selected team could not be found. Refresh and try again.',
   team_not_found: 'The selected team could not be found. Refresh and try again.',
   'resource not found': 'The requested resource could not be found. Refresh and try again.',

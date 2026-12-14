@@ -32,8 +32,7 @@ export THREADIFY_LICENSE_KEY='<the provisioned license>'
 Equivalent configuration:
 
 ```yaml
-registry:
-  license_key: $THREADIFY_LICENSE_KEY
+license_key: "$THREADIFY_LICENSE_KEY"
 ```
 
 The production Registry endpoint is built in (`https://registry.usefused.com`).
@@ -47,10 +46,9 @@ company uses Registry's account ID. Once bound, a database rejects changes to
 its account/company identity. Back up an existing deployment before migration;
 this integration does not merge existing companies or move their data.
 
-The management API lets Registry's owner email register into the provisioned
-company using the existing email-verification flow. Additional people need a
-team invitation. Existing local identities for other companies cannot use the
-licensed deployment.
+The Engine's built-in auth routes let Registry's owner email sign in to the
+provisioned company. Additional people need a team invitation. Existing local
+identities for other companies cannot use the licensed deployment.
 
 ## Limits and measurements
 
@@ -157,10 +155,10 @@ counters. It also supports an isolated real Registry handler fixture through
 
 ## Browser identity
 
-The Engine now owns `/auth/session`, `/auth/api-key/exchange`,
-`/auth/managed/start`, `/auth/managed/poll`, and `/auth/logout`. The external Web
-API validates the same PostgreSQL-backed sessions. Browser JavaScript no longer
-stores bearer tokens or calls Supabase/password authentication.
+The Engine owns `/auth/session`, `/auth/api-key/exchange`,
+`/auth/managed/start`, `/auth/managed/poll`, and `/auth/logout` backed by
+PostgreSQL sessions. Browser JavaScript does not store bearer tokens or call
+external password authentication.
 
 Managed identity uses the separate Threadify entitlement gate at
 `/api/threadify/identity/transactions`,

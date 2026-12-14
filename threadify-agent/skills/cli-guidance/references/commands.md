@@ -16,7 +16,7 @@ command arguments.
 ## Code rulebooks (`@threadify/rules`)
 
 ```sh
-threadify rule setup                                  # Download .threadify/rules.d.ts & rulebook-jobs.d.ts
+threadify rule setup                                  # Download .threadify/rules.d.ts, rulebook-jobs.d.ts & rulebook-profiles.d.ts
 threadify rule pull [name] [--version N]              # Pull rulebooks into threadify/rulebooks/
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --since 7d --fail-on new-violations>0
 threadify rule test threadify/rulebooks/refunds.rulebook.ts --fail-on deprecated-imports
@@ -33,7 +33,7 @@ threadify rule delete payments --yes                                    # Delete
 ## Hosted jobs (`@threadify/jobs`)
 
 ```sh
-threadify job init refund_notify                      # Scaffold threadify/jobs/refund_notify.job.ts & install types
+threadify job init refund_notify [--provider nango|fused] # Scaffold threadify/jobs/refund_notify.job.ts & install types
 threadify job pull [name] [--version N]               # Pull jobs into threadify/jobs/
 threadify job test threadify/jobs/refund_notify.job.ts [--input JSON] [--mock-fused mocks.json]
 threadify job diff threadify/jobs/refund_notify.job.ts [--against N]
@@ -59,7 +59,7 @@ threadify webhook list [--team <slug>]
 
 ```sh
 threadify profile init customers                                             # Scaffold threadify/profiles/customers.profile.ts
-threadify profile setup                                                      # Refresh .threadify/profiles.d.ts (auto-installed by connected commands)
+threadify profile setup                                                      # Refresh .threadify/profiles.d.ts & rulebook-profiles.d.ts (auto-installed by connected commands)
 threadify profile pull [slug] [--version N]                                  # Pull profile definitions into threadify/profiles/
 threadify profile test threadify/profiles/customers.profile.ts --range 30d --limit 5 [--show-sql]
 threadify profile diff threadify/profiles/customers.profile.ts [--against N]
@@ -79,10 +79,14 @@ threadify rulebooks get --id RULEBOOK_ID
 threadify rulebooks versions --id RULEBOOK_ID
 threadify threads list --status active
 threadify threads get --id THREAD_ID
+threadify threads resolve --key KEY
+threadify threads delete --id THREAD_ID --yes
 threadify profiles create --type-id TYPE_ID --ref-value CUST-001 --name "Jane Doe"
 threadify profiles list --type Customers
 threadify profiles get --type Customers --ref-value CUST-001
 threadify profiles history --id PROFILE_ID
+threadify skills install --agent all [--project]
+threadify ai
 threadify otel install
 threadify otel init
 threadify otel start --config threadify-otel.yaml
@@ -91,5 +95,6 @@ threadify otel status
 ```
 
 Use `threadify help <command>`, `threadify help all` or the public command guide for flags beyond these.
-The CLI emits resource JSON to stdout and errors to stderr. It does not record
+The CLI prints human-readable text to stdout by default (pass `--json` for
+machine-readable JSON; `graphql` always prints JSON) and writes errors to stderr. It does not record
 runtime step events directly; use a Threadify SDK or `threadify-otel` for those.

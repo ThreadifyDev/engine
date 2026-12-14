@@ -18,7 +18,6 @@ import { useAgent } from '~/components/agent/agent-context';
 import { usePermissions } from '~/components/SessionProvider';
 import { useTeams } from '~/hooks/useTeams';
 import { formatTeamError } from '~/lib/team-errors';
-import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 const PAGE_SIZE = 20;
 
@@ -113,16 +112,13 @@ export default function Rulebooks() {
   return (
     <WorkspacePage eyebrow="Workflow library" title="Rulebooks"
       description="Each process has its own rulebook. They live in your repo as code; every upload becomes a new version here."
-      actions={(
+      actions={canCreate && (
         <div className="flex flex-wrap gap-2 sm:gap-3">
-          <ProcessDesignLink />
-          {canCreate && <>
           <button type="button" onClick={() => setRulebookEditorOpen(true)} className="inline-flex items-center gap-2 rounded-lg border-[2.5px] border-ink bg-pitch px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm press focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark"><Code2 className="h-4 w-4" />{hasDraft ? 'Continue draft' : 'Write code'}</button>
           <Link to="/u/rulebooks/generate"
             className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm sm:px-4 sm:py-2.5 font-extrabold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark border-[2.5px] border-ink press">
             <Route className="h-4 w-4" /> <span className="sm:hidden">Generate</span><span className="hidden sm:inline">Generate from threads</span>
           </Link>
-          </>}
         </div>
       )}>
       <section aria-label="Rulebook library" className="isolate transform-gpu overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">

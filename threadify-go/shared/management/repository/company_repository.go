@@ -97,14 +97,14 @@ func (r *companyRepository) UpdateName(ctx context.Context, id, name string) err
 			 WHERE c.id = old_c.id
 		)
 		UPDATE teams tm
-		   SET name = BTRIM($1), updated_at = NOW()
+		   SET name = $3, updated_at = NOW()
 		  FROM old_c
 		 WHERE tm.company_id = $2
 		   AND tm.is_default = true
 		   AND BTRIM($1) <> ''
-		   AND tm.name <> BTRIM($1)
+		   AND tm.name <> $3
 		   AND (tm.name = 'Default' OR (old_c.old_name <> '' AND tm.name = old_c.old_name))`,
-		name, id,
+		name, id, teams.DefaultName(name),
 	)
 	if err != nil {
 		return fmt.Errorf("update company name: %w", err)

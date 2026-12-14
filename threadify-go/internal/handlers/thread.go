@@ -499,7 +499,7 @@ func (h *WebSocketHandler) handleWSFrame(session *WSSession, waits *socketWaits,
 	}
 
 	action, _ := msg["action"].(string)
-	if handled, keepGoing := h.handleWSBrowserFrame(session, action, msg); handled {
+	if handled, keepGoing := h.handleWSBrowserFrame(session, action, msg, msgBytes); handled {
 		return keepGoing
 	}
 	if action == "cancelWait" {
@@ -513,7 +513,7 @@ func (h *WebSocketHandler) handleWSFrame(session *WSSession, waits *socketWaits,
 	return h.dispatchWSFrameAction(session, waits, action, msg, msgBytes, receivedAt)
 }
 
-func (h *WebSocketHandler) handleWSBrowserFrame(session *WSSession, action string, msg map[string]interface{}) (handled bool, keepGoing bool) {
+func (h *WebSocketHandler) handleWSBrowserFrame(session *WSSession, action string, msg map[string]interface{}, raw []byte) (handled bool, keepGoing bool) {
 	if session.browserToken == "" {
 		return false, true
 	}
@@ -523,13 +523,20 @@ func (h *WebSocketHandler) handleWSBrowserFrame(session *WSSession, action strin
 	if action == ActionConnect {
 		return true, session.SendMessage(h.newErrorResponse(action, "Already connected", "")) == nil
 	}
+	// Match the action DTO's JSON decoding, including case-insensitive field
+	// names, so the grant always covers the exact target the handler will use.
+	var target struct {
+		ThreadID  string `json:"threadId"`
+		ThreadKey string `json:"threadKey"`
+	}
+	if err := json.Unmarshal(raw, &target); err != nil {
+		return true, session.SendMessage(correlatedResponse(h.newErrorResponse(action, "Invalid thread target", ""), msg)) == nil
+	}
 	capability, authErr := sharedauth.VerifyBrowserCapability(session.ctx, session.browserToken, session.browserOrigin)
-	threadID, _ := msg["threadId"].(string)
-	threadKey, _ := msg["threadKey"].(string)
 	session.mu.Lock()
 	created := slices.Clone(session.threadIDs)
 	session.mu.Unlock()
-	if authErr != nil || !capability.Allows(action, threadID, threadKey, created) {
+	if authErr != nil || !capability.Allows(action, target.ThreadID, target.ThreadKey, created) {
 		return true, session.SendMessage(correlatedResponse(h.newErrorResponse(action, "Browser grant denied or expired", ""), msg)) == nil
 	}
 	return false, true

@@ -91,14 +91,14 @@ func compileRulebookDefinition(js string) (string, []string, error) {
 	return def.Name, imports, err
 }
 
-// Cover both documented SDK forms (ctx.triggerJob and destructured triggerJob),
+// Cover both documented SDK forms (ctx.triggerStep and destructured triggerStep),
 // and quoted property access. Require a complete literal first argument rather
 // than accepting the prefix of an expression such as "job_" + suffix. This is
 // a definition check, not a general JavaScript alias/dataflow analysis.
-const triggerJobCallee = `(?:\btriggerJob|\[\s*["']triggerJob["']\s*\])\s*\(`
+const triggerStepCallee = `(?:\btriggerStep|\[\s*["']triggerStep["']\s*\])\s*\(`
 
-var triggerJobLiteral = regexp.MustCompile(triggerJobCallee + `\s*["']([^"']+)["']\s*[,)]`)
-var triggerJobCall = regexp.MustCompile(triggerJobCallee)
+var triggerStepLiteral = regexp.MustCompile(triggerStepCallee + `\s*["']([^"']+)["']\s*[,)]`)
+var triggerStepCall = regexp.MustCompile(triggerStepCallee)
 
 // Validate compiles definitions only. Job functions and webhook handlers are
 // never invoked, so validation cannot make external requests or create threads.
@@ -166,10 +166,10 @@ func validateArtifact(a Artifact, byName map[string]Artifact) (ArtifactValidatio
 		}
 	}
 	if a.Kind == "rulebook" {
-		if len(triggerJobCall.FindAllString(c.JavaScript, -1)) != len(triggerJobLiteral.FindAllString(c.JavaScript, -1)) {
+		if len(triggerStepCall.FindAllString(c.JavaScript, -1)) != len(triggerStepLiteral.FindAllString(c.JavaScript, -1)) {
 			result.Errors = append(result.Errors, "Use literal job names so all job dependencies can be validated")
 		}
-		for _, match := range triggerJobLiteral.FindAllStringSubmatch(c.JavaScript, -1) {
+		for _, match := range triggerStepLiteral.FindAllStringSubmatch(c.JavaScript, -1) {
 			if dep, ok := byName["job:"+match[1]]; !ok {
 				result.Errors = append(result.Errors, "Triggered job "+match[1]+" is not in the reviewed resource plan")
 			} else if !contains(a.DependsOn, dep.ID) {

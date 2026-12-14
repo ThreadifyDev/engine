@@ -27,15 +27,19 @@ const res = await fetch('${engineUrl}/v1/browser-tokens', {
 const conn = await ThreadifyBrowser.connect('${engineUrl}', {
   getAccessToken: () => fetch('/api/threadify/browser-token').then(res => res.json()),
 });
-const thread = await conn.thread(\`order:\${orderId}\`);
-await thread.step('order_placed').addContext({ orderId }).success();`;
+const orderKey = \`order:\${orderId}\`;`;
 
-  const markup = `<button data-threadify-step="order_placed" data-threadify-context-order-id="ORD-123">
+  const placeOrderStep = `await conn.step(orderKey, 'order_placed', async ctx => {
+  const order = await placeOrder(orderId);
+  ctx.addContext({ orderId, total: order.total });
+});`;
+
+  const markup = `<button data-threadify-step="place_order_clicked" data-threadify-context-order-id="ORD-123">
   Place order
-</button>
+</button>`;
 
-// Once per page or component:
-ThreadifyBrowser.autoCapture({ thread });`;
+  const autoCapture = `const thread = await conn.thread(orderKey);
+const capture = ThreadifyBrowser.autoCapture({ thread });`;
 
   const steps = [
     {
@@ -58,17 +62,29 @@ ThreadifyBrowser.autoCapture({ thread });`;
       ),
     },
     {
-      title: 'Record steps from the browser',
+      title: 'Connect the browser',
       content: <CopyableCommand command={connect} compact />,
     },
     {
-      title: 'Or mark elements instead of writing JavaScript',
+      title: 'Record the order when the work finishes',
       content: (
         <>
           <p className="mt-1.5 text-xs leading-5 text-stone-600">
-            Only marked elements are recorded. Clicks on anything else are ignored.
+            Wrap your order function in the step. The SDK sends one report after the function returns or throws.
+          </p>
+          <CopyableCommand command={placeOrderStep} compact />
+        </>
+      ),
+    },
+    {
+      title: 'Optional — track a button click',
+      content: (
+        <>
+          <p className="mt-1.5 text-xs leading-5 text-stone-600">
+            Mark the button in HTML and enable capture once in JavaScript. A click records a separate event, even if the order fails later.
           </p>
           <CopyableCommand command={markup} compact />
+          <CopyableCommand command={autoCapture} compact />
         </>
       ),
     },

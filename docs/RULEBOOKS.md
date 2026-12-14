@@ -13,8 +13,8 @@ export default rulebook("payment_flow", [
     on: "requested",
     severity: "critical",
     check({ step, violate }) {
-      if (!step.context.payment_id) violate("payment_id is required");
-      if (!(Number(step.context.amount) > 0)) violate("amount must be greater than 0");
+      if (!step?.context.payment_id) violate("payment_id is required");
+      if (!(Number(step?.context.amount) > 0)) violate("amount must be greater than 0");
     },
   }),
   buildRule("Settle only after request", {
@@ -25,6 +25,9 @@ export default rulebook("payment_flow", [
   }),
 ]);
 ```
+
+Use `ctx.triggerStep(name, input)` in an `on` or `after` rule to queue work.
+Register [a trigger-only step](../documentation/core-concepts/jobs/app-jobs.mdx) on the service’s shared SDK connection, or publish a [hosted job](../documentation/core-concepts/hosted-jobs.mdx). The rule uses the same name in either case. React to the final outcome in `$job.completed` or `$job.failed` rules.
 
 ## Sync and publish
 

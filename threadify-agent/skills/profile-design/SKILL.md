@@ -72,7 +72,13 @@ export default profile("customers", {
   durable thread reference keys (avoid mutable fields like display names).
 - **Imports**: Only `@threadify/profiles` may be imported (no `@threadify/sdk`
   or `@threadify/rules`). Connected CLI commands auto-install
-  `.threadify/profiles.d.ts` and `threadify/profiles/tsconfig.json`.
+  `.threadify/profiles.d.ts` and `threadify/profiles/tsconfig.json`;
+  `profile setup`, `profile sync`, and `profile publish` also refresh
+  `.threadify/types/rulebook-profiles.d.ts` so rulebook `before` checks can
+  read scalar step-count (`count` / `countDistinct`) metrics via
+  `ctx.profiles.<slug>.<metric>.within("24h" | "45d")` and `.allTime()`.
+  `threadify profile pull` requires a synced code version (legacy UI synthesis
+  was removed).
 - **Query roots**: `query.threads()`, `query.steps(stepName?)`,
   `query.violations()`, `query.substeps(substepName?, stepName?)`.
 - **Clauses**: `.where(...)`, `.select({ alias: expr })`, `.groupBy(...)`,

@@ -34,9 +34,30 @@ new Function('require', 'module', 'exports', output.outputFiles[0].text)(name =>
 const { render, disabledAgent, parseAgentStatus, fetchAgentStatus, unavailableAgent, agentPollInterval, agentError } = compiled.exports;
 const state = status => ({
   isEnabled: status.enabled, agentStatus: status, isSupported: true, isOpen: false,
-  context: { title: 'Rulebooks' }, messages: [], composer: 'Help me write a rulebook', includeContext: true,
+  context: { title: 'Rulebooks' }, messages: [], composer: 'Help me write a rulebook', attachments: [], includeContext: true,
 });
 const configured = status => ({ enabled: true, status, mode: 'local' });
+
+test('ordinary agent chat accepts documents without choosing a skill or starting a process', () => {
+  const chat = { ...state(configured('ready')), composer: '' };
+  const first = render(chat, true, ['agent.use', 'rulebook.create']);
+  assert.doesNotMatch(first, /Set up a process|Process design/i);
+  assert.match(first, /Attach documents/);
+  assert.match(first, /type="file"[^>]*multiple=""[^>]*accept="\.pdf,\.docx,\.md,\.markdown,\.txt"/);
+  assert.match(first, /<button[^>]*disabled=""[^>]*aria-label="Send message"/);
+  const selected = render({ ...chat, attachments: [{ name: 'workflow.md' }, { name: 'terms.pdf' }] }, true);
+  assert.match(selected, /2 files/);
+  assert.match(selected, /aria-label="Remove workflow.md"/);
+  assert.match(selected, /aria-label="Remove terms.pdf"/);
+  assert.doesNotMatch(selected, /<button[^>]*disabled=""[^>]*aria-label="Send message"/);
+  const followUp = render({ ...chat, messages: [{ id: '1', role: 'user', text: '', attachments: [
+    { name: 'workflow.md', warnings: ['Missing a page'], text: 'Do not echo source material' },
+  ] }] }, true);
+  assert.match(followUp, /workflow.md/);
+  assert.match(followUp, /Missing a page/);
+  assert.match(followUp, /Attach documents/);
+  assert.doesNotMatch(followUp, /Do not echo source material|Process design/);
+});
 
 const creditFailure = 'litellm.APIError: APIError: OpenAIException - Insufficient Fused AI credits. Top up your credit balance to continue.';
 

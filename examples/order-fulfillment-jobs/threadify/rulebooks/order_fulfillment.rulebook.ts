@@ -13,7 +13,7 @@ export default rulebook("order_fulfillment", [
         });
         return;
       }
-      ctx.triggerJob("fulfill_paid_order", {
+      ctx.triggerStep("fulfill_paid_order", {
         orderId: ctx.thread.refs.order_id ?? "",
         customerId: ctx.thread.refs.customer_id ?? "",
         sku: String(ctx.step?.context.sku ?? "SKU-DEFAULT"),
@@ -52,7 +52,7 @@ export default rulebook("order_fulfillment", [
             orderId: ctx.thread.refs.order_id ?? "",
           },
         });
-        ctx.triggerJob("hold_seller_payouts", {
+        ctx.triggerStep("hold_seller_payouts", {
           sellerId: ctx.thread.refs.seller_id ?? "",
           orderId: ctx.thread.refs.order_id ?? "",
           amount: Number(ctx.step?.context.amount ?? 0),

@@ -11,6 +11,7 @@ import (
 	"github.com/threadify/engine/internal/graphql/generated"
 	"github.com/threadify/engine/internal/perf"
 	"github.com/threadify/engine/internal/repository/postgres"
+	"go.uber.org/zap"
 	sharedauth "threadify-go/shared/auth"
 	"threadify-go/shared/teams"
 )
@@ -291,6 +292,32 @@ func (r *queryResolver) batchLoadViewerCanInvite(ctx context.Context, threads []
 	}
 }
 
+func (r *queryResolver) batchLoadThreadCreators(ctx context.Context, threads []*domain.Thread) error {
+	if r.actorRepo == nil {
+		return nil
+	}
+	auth, err := getUserInfoFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(threads))
+	for _, thread := range threads {
+		if thread.CompanyID == auth.CompanyID && thread.OwnerID != "" {
+			ids = append(ids, thread.ID)
+		}
+	}
+	names, err := r.actorRepo.ThreadCreatorNames(ctx, auth.CompanyID, ids)
+	if err != nil {
+		return err
+	}
+	for _, thread := range threads {
+		if name, ok := names[thread.ID]; ok {
+			thread.CreatedBy = name
+		}
+	}
+	return nil
+}
+
 func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*domain.Thread) error {
 	if len(threads) == 0 {
 		return nil
@@ -316,6 +343,13 @@ func (r *queryResolver) BatchLoadThreadData(ctx context.Context, threads []*doma
 
 	if selections.Has("viewerCanInvite") {
 		r.batchLoadViewerCanInvite(ctx, threads)
+	}
+
+	if selections.Has("createdBy") {
+		// Attribution is optional. A lookup failure shouldn't hide the thread.
+		if err := r.batchLoadThreadCreators(ctx, threads); err != nil && r.logger != nil {
+			r.logger.Warn("failed to load thread creators", zap.Error(err))
+		}
 	}
 
 	perf.Log("[PERF] batchLoad.total: %v\n", perf.Since(batchLoadStart))

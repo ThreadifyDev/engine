@@ -25,8 +25,8 @@ sh install.sh
 
 The installer supports Apple Silicon macOS, x86-64 Linux and Windows through
 Git Bash. It preserves existing config files; use `--version vX.Y.Z` to pin a
-published release. Follow the [quick start](../README.md#quick-start)
-to supply your license, database settings, and persistent hash-chain secret, then start:
+published release. Follow the [quick start](../README.md#run-the-engine)
+to supply your license and PostgreSQL settings (signing keys are auto-generated in PostgreSQL on first boot), then start:
 
 ```sh
 "$HOME/.local/bin/threadify" --config "${XDG_CONFIG_HOME:-$HOME/.config}/threadify/config.yaml"
@@ -102,5 +102,3 @@ and multi-architecture publishing targets.
 ## OpenTelemetry traces
 
 OpenTelemetry ingestion is provided by the standalone `threadify-otel` binary (`threadify otel install`), which filters OTLP/gRPC and OTLP/HTTP traces locally and forwards selected job steps over WebSocket. See [OTLP Trace Ingestion](../docs/OTLP_INGESTION.md) for details.
-
-See [WebSocket documentation](../docs/WEBSOCKET.md) for engine client connections.

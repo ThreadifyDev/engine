@@ -1,88 +1,76 @@
-# Go SDK fallback
+# Go
 
-Bundled from `github.com/ThreadifyDev/go-sdk` and Threadify docs. Confirm exact
-signatures with `get_developer_reference` when available.
-
-```sh
-go get github.com/ThreadifyDev/go-sdk
-```
+Install `github.com/ThreadifyDev/go-sdk` and import it as `threadify`.
+Connect once at startup. Here `runWorkflows` represents the application's
+existing work and passes the shared connection to `processOrder`.
 
 ```go
-package main
+func run(ctx context.Context) error {
+    conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_ENGINE_URL"),
+        os.Getenv("THREADIFY_API_KEY"), threadify.WithServiceName("orders-service"))
+    if err != nil {
+        return err
+    }
+    defer conn.Close()
+    return runWorkflows(ctx, conn)
+}
 
-import (
-	"context"
-	"os"
-	"time"
+func processOrder(ctx context.Context, conn *threadify.Connection, order Order) error {
+    thread, err := conn.Thread(ctx, "order:"+order.ID)
+    if err != nil {
+        return err
+    }
+    return fulfillOrder(ctx, thread, order)
+}
 
-	threadify "github.com/ThreadifyDev/go-sdk"
-)
-
-func run(ctx context.Context, order Order) error {
-	// One long-lived connection per process (Engine URL is required; no default).
-	conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_ENGINE_URL"), os.Getenv("THREADIFY_API_KEY"),
-		threadify.WithServiceName("orders-service"))
-	if err != nil {
-		return err
-	}
-	defer conn.Close() // waits up to 5s; use conn.Shutdown(ctx) for a custom deadline
-
-	// Single-step stateless handler: atomic create-or-resume + step in 1 message.
-	_, err = conn.Record(ctx, "order:"+order.ID, "order_received", threadify.RecordOptions{
-		Context:        map[string]any{"amount": order.Total, "currency": order.Currency},
-		IdempotencyKey: "order:" + order.ID + ":received",
-		Thread: threadify.RecordThreadOptions{
-			Label:    "Order " + order.ID,
-			Rulebook: "order_processing",
-			Refs:     map[string]string{"order_id": order.ID, "customer_id": order.CustomerID},
-		},
-	})
-	if err != nil {
-		return err
-	}
-
-	// Multi-step or rulebook-gated flow.
-	thread, err := conn.Thread(ctx, "order:"+order.ID, threadify.ThreadOptions{Role: "billing"})
-	if err != nil {
-		return err
-	}
-	grant, err := thread.Can(ctx, "charge_card", &threadify.CanOptions{
-		Context: map[string]any{"amount": order.Total},
-		Timeout: 15 * time.Second,
-	})
-	if err != nil {
-		return err
-	}
-	charge, err := chargeCard(ctx, order)
-	if err != nil {
-		_, _ = grant.Cancel(ctx)
-		_, _ = thread.Step("charge_card").AddContext(map[string]any{"amount": order.Total}).Failed(ctx, err.Error())
-		return err
-	}
-	if _, err := thread.Step("charge_card").
-		IdempotencyKey("order:"+order.ID+":charge:"+charge.ID).
-		AddContext(map[string]any{"amount": order.Total, "charge_id": charge.ID}).
-		Success(ctx, "Card charged", threadify.ReportOptions{WaitFor: true, Timeout: 15 * time.Second}); err != nil {
-		return err
-	}
-
-	// Wait for another service's validated step (optional StepID for one exact event).
-	_, err = thread.WaitFor(ctx, "funds_settled", &threadify.WaitForOptions{Timeout: 30 * time.Second})
-	return err
+func fulfillOrder(ctx context.Context, thread *threadify.ThreadInstance, order Order) error {
+    if err := thread.Step("reserve_stock").Run(ctx, func(step *threadify.StepContext) error {
+        return reserveStock(step, order)
+    }); err != nil {
+        return err
+    }
+    return thread.Step("ship_order").Run(ctx, func(step *threadify.StepContext) error {
+        return shipOrder(step, order)
+    })
 }
 ```
 
-## Rules & Notes
+If the caller already has a thread, call `fulfillOrder(ctx, thread, order)`.
+To get a handle from a same-team Threadify ID, use
+`conn.Join(ctx, threadify.WithJoinThreadID(id))` and check the error.
 
-- `threadKey` is scoped **per team** (`Default` keeps legacy derivation).
-- Cross-team joins require a signed invite token:
-  `inv, _ := thread.InviteParty(ctx, threadify.InviteOptions{Role: "partner", AccessLevel: "participant", ExpiresIn: "1h"})`
-  → `conn.Join(ctx, threadify.WithJoinToken(inv.Token))`. Direct
-  `conn.Join(ctx, threadify.WithJoinThreadID(id), threadify.WithJoinRole(role))`
-  fails with `code: "invite_required"` across teams.
-- Call `thread.Complete(ctx, ...)` on rulebook-free multi-step threads;
-  rulebook-bound threads finish when their terminal step passes.
-- OpenTelemetry is handled by the standalone `threadify-otel` binary
-  (`threadify otel install`), not an in-SDK exporter. Set standard span
-  attributes (`threadify.step_name`, `threadify.thread_key`,
-  `threadify.thread_token`) on your OTel spans.
+`*threadify.StepContext` implements `context.Context`. Use `step.Failed("Card declined")`
+and return `nil` for a business decline. Use `threadify.RunStep(ctx, thread, name, fn)`
+for a callback returning `(T, error)`. For a gated step, create the thread with
+`threadify.ThreadOptions{Rulebook: "orders"}`, then check the error from
+`thread.Can(ctx, "charge_card", opts)` before charging.
+
+## One action with only an order ID
+
+```go
+func sendOrderReceipt(ctx context.Context, conn *threadify.Connection, orderID string) error {
+    return conn.Step("order:"+orderID, "send_receipt").Run(ctx, func(step *threadify.StepContext) error {
+        return sendReceipt(step, orderID)
+    })
+}
+```
+
+For an internal ID use `conn.StepByID(id, "send_receipt").Run(ctx, fn)`.
+
+## Trigger-only steps
+
+Add `threadify.WithSteps(receipt)` to the shared `threadify.Connect`.
+
+```go
+receipt := threadify.StepDefinition{
+    Name: "send_receipt", TriggerOnly: true,
+    Run: func(ctx *threadify.TriggeredStepContext) (any, error) {
+        orderID, _ := ctx.Input["orderId"].(string)
+        if orderID == "" {
+            ctx.Failed("Missing order ID")
+            return nil, nil
+        }
+        return nil, emailReceipt(ctx.Context(), orderID, ctx.Run.ID)
+    },
+}
+```

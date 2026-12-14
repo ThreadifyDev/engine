@@ -10,7 +10,7 @@ interface ComparisonToolbarProps {
   flow: ThreadComparisonFlow;
   summary: ComparisonSummaryStats;
   options: ComparisonLayoutOptions;
-  onChange: (options: ComparisonLayoutOptions) => void;
+  onChange: (changes: Partial<ComparisonLayoutOptions>) => void;
   onOpenOmitted?: () => void;
   onOpenDenials?: () => void;
 }
@@ -106,14 +106,14 @@ export function ComparisonToolbar({
           {layers.map(({ key, label, available }) => available && (
             <label key={key} className="flex min-h-8 cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={options[key]} className="h-4 w-4"
-                onChange={e => onChange({ ...options, [key]: e.target.checked })} />
+                onChange={e => onChange({ [key]: e.target.checked })} />
               {label}
             </label>
           ))}
           <label className="flex items-center gap-2">
             Layout
             <select value={options.direction} className="h-8 rounded-md border border-ink/20 bg-white px-2"
-              onChange={e => onChange({ ...options, direction: e.target.value === 'TB' ? 'TB' : 'LR' })}>
+              onChange={e => onChange({ direction: e.target.value === 'TB' ? 'TB' : 'LR' })}>
               <option value="LR">Horizontal</option>
               <option value="TB">Vertical</option>
             </select>

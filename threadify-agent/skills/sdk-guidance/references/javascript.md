@@ -1,75 +1,82 @@
-# JavaScript / TypeScript SDK fallback
+# JavaScript and TypeScript
 
-Bundled from `@threadify/sdk` and Threadify docs. Confirm exact signatures with
-`get_developer_reference` when available.
+Install `@threadify/sdk`. Create the connection in the app's startup module.
+Register `await conn.close()` in the application's shutdown hook.
 
-```sh
-npm install @threadify/sdk
-```
-
-## Server (`@threadify/sdk`)
-
-```ts
+```js
 import { Threadify } from '@threadify/sdk';
 
-// One long-lived connection per process (Engine URL is required; no default).
-const conn = await Threadify.connect(
-  process.env.THREADIFY_ENGINE_URL!,
-  process.env.THREADIFY_API_KEY!,
-  'orders-service',
-);
-process.on('SIGTERM', () => conn.close({ timeout: 5000 }));
+const { THREADIFY_ENGINE_URL, THREADIFY_API_KEY } = process.env;
+if (!THREADIFY_ENGINE_URL || !THREADIFY_API_KEY) throw new Error('Missing Threadify configuration');
+const conn = await Threadify.connect(THREADIFY_ENGINE_URL, THREADIFY_API_KEY, 'orders-service');
 
-// Single-step stateless handler: atomic create-or-resume + step in 1 message.
-await conn.record(`order:${order.id}`, 'order_received', {
-  context: { amount: order.total, currency: order.currency },
-  idempotencyKey: `order:${order.id}:received`,
-  thread: {
-    label: `Order ${order.id}`,
-    rulebook: 'order_processing',
-    refs: { order_id: order.id, customer_id: order.customerId },
+async function processOrder(order) {
+  const thread = await conn.thread(`order:${order.id}`);
+  return fulfillOrder(thread, order);
+}
+
+async function fulfillOrder(thread, order) {
+  await thread.step('reserve_stock', () => reserveStock(order));
+  return thread.step('ship_order', () => shipOrder(order));
+}
+```
+
+If the caller already has a thread, call `fulfillOrder(thread, order)` directly.
+To get a handle from a same-team Threadify ID, use `await conn.join(threadId)`.
+
+For a business decline, use `ctx.failed('Card declined')` inside the callback.
+Use `ctx.addContext({ amount })` for rule inputs. For a gated step, bind the
+rulebook at creation with `conn.thread(key, { rulebook: 'orders' })` and
+`await thread.can('charge_card', { context: { amount } })` before charging.
+`ctx.waitFor()` requests validation on exit. `await thread.waitFor('funds_settled')`
+waits for another step. Timeouts use milliseconds.
+
+## One action with only an order ID
+
+```js
+async function sendOrderReceipt(orderId) {
+  return conn.step(`order:${orderId}`, 'send_receipt', () => sendReceipt(orderId));
+}
+```
+
+For an internal ID use `await conn.step({ threadId }, 'send_receipt', send)`,
+where `send` is the callback.
+
+## Trigger-only steps on the server
+
+Import `step` from `@threadify/sdk`. Define this before connecting and add
+`{ steps: [receipt] }` as the fourth argument to the shared `Threadify.connect`.
+
+```js
+const receipt = step('send_receipt', async ctx => {
+  await emailReceipt(ctx.input.orderId, { idempotencyKey: ctx.run.id });
+}, { triggerOnly: true });
+```
+
+## Browser
+
+Use `@threadify/sdk/browser` with a short-lived grant. The backend authorizes
+the order and posts to `/v1/browser-tokens` with its service key, exact `origin`,
+`thread_keys: [orderKey]` and `actions: ['startThread', 'recordThreadEvent']`.
+Return only `{ token, expires_at }` to the page.
+
+```js
+import { ThreadifyBrowser } from '@threadify/sdk/browser';
+
+const conn = await ThreadifyBrowser.connect(engineUrl, {
+  getAccessToken: async () => {
+    const res = await fetch(`/api/orders/${orderId}/threadify-grant`, { method: 'POST' });
+    if (!res.ok) throw new Error('Could not obtain a browser grant');
+    return res.json();
   },
 });
 
-// Multi-step or rulebook-gated flow: can -> side effect -> report (+ waitFor).
-const thread = await conn.thread(`order:${order.id}`, { role: 'billing' });
-const grant = await thread.can('charge_card', { context: { amount: order.total }, timeout: 15_000 });
-try {
-  const charge = await chargeCard(order);
-  await thread.step('charge_card')
-    .idempotencyKey(`order:${order.id}:charge:${charge.id}`)
-    .addContext({ amount: order.total, chargeId: charge.id })
-    .success('Card charged', { waitFor: true, timeout: 15_000 });
-} catch (err) {
-  await grant.cancel().catch(() => {});
-  await thread.step('charge_card').addContext({ amount: order.total }).failed(String(err));
-  throw err;
+async function onCheckout() {
+  return conn.step(`order:${orderId}`, 'order_placed', () => placeOrder(orderId));
 }
-
-// Wait for another service's validated step:
-await thread.waitFor('funds_settled', { timeout: 30_000 });
 ```
 
-## Browser (`@threadify/sdk/browser`)
-
-Never ship an Engine API key to browsers. Mint a short-lived `tfb_*` grant on
-your backend (`POST /v1/threads/:id/browser-grants`):
-
-```ts
-import { ThreadifyBrowser } from '@threadify/sdk/browser';
-
-const conn = await ThreadifyBrowser.connect(ENGINE_URL, {
-  serviceName: 'checkout-web',
-  getAccessToken: () => fetch(`/api/threads/${threadId}/grant`, { method: 'POST' }).then(r => r.json()),
-});
-const thread = await conn.join(threadId, 'customer');
-const capture = ThreadifyBrowser.autoCapture({ thread }); // only captures data-threadify-step elements
-// On unmount: capture.stop(); await conn.close();
-```
-
-## Rules & Notes
-
-- `threadKey` is scoped **per team** (`Default` keeps legacy derivation).
-- Cross-team joins require a signed invite token: `thread.inviteParty({ role, accessLevel, expiresIn })` → `conn.join(invite.token)`. Direct `conn.join(threadId, role)` fails with `code: "invite_required"` across teams.
-- Call `thread.complete()` on rulebook-free multi-step threads; rulebook-bound threads finish when their terminal step passes.
-- OpenTelemetry is handled by the standalone `threadify-otel` binary (`threadify otel install`), not an in-SDK exporter. Set standard span attributes (`threadify.step_name`, `threadify.thread_key`, `threadify.thread_token`) on your OTel spans.
+Share the connection within the authorized session. If you also need to capture
+marked UI interactions, open the thread once and reuse it for `thread.step` and
+`ThreadifyBrowser.autoCapture({ thread })`. Stop capture and close the connection
+on teardown.

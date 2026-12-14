@@ -268,7 +268,7 @@ type Result struct {
 	// CloseThread is set when any rule called ctx.closeThread(...) during
 	// TriggerStep or TriggerAfter evaluation (first rule wins).
 	CloseThread *CloseThreadAction
-	// Triggers lists all job dispatch actions emitted via ctx.triggerJob(...).
+	// Triggers lists all job dispatch actions emitted via ctx.triggerStep(...).
 	Triggers []TriggerAction
 	// NextSteps lists all next-step expectations emitted via ctx.next(...) (or
 	// active STRICT expectations that caused a TriggerBefore denial).

@@ -8,11 +8,12 @@ export type AgentContext = { title: string; path: string; detail?: string; resou
 export function supportsAgent(pathname: string): boolean {
   return pages.some(page => page.path.startsWith('/u/') && matchPath(page.path, pathname));
 }
-export type PreviewTask = 'process' | 'rulebook' | 'extraction' | 'investigation';
+export type PreviewTask = 'rulebook' | 'extraction' | 'investigation';
 export type AgentMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  attachments?: { name: string; warnings: string[] }[];
   context?: AgentContext;
   intake?: IntakeDraft;
   cards?: ChatCard[];
@@ -22,7 +23,6 @@ export type AgentMessage = {
 };
 
 export const previewTasks: { id: PreviewTask; title: string; description: string; prompt: string; requiredPermission: string }[] = [
-  { id: 'process', title: 'Set up a process', description: 'Describe it, attach documents or resume a draft', prompt: '', requiredPermission: 'agent.use' },
   { id: 'rulebook', title: 'Write a rulebook', description: 'Turn a workflow into rules', prompt: 'Help me write a rulebook for a refund workflow.', requiredPermission: 'rulebook.create' },
   { id: 'extraction', title: 'Set up OpenTelemetry', description: 'Configure the threadify-otel collector', prompt: 'Open the OpenTelemetry connector guide and explain how to configure threadify-otel.yaml.', requiredPermission: 'agent.use' },
   { id: 'investigation', title: 'Understand a workflow', description: 'Inspect steps, owners, and dependencies', prompt: 'Help me understand the workflow on this page, or help me find a thread to inspect.', requiredPermission: 'query.execution.read' },

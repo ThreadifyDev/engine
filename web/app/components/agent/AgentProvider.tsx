@@ -5,7 +5,7 @@ import { canContinueIntake, intakeDraft, intakeTitle, saveIntakeAnswer, saveInta
 import AgentSidebar from './AgentSidebar';
 import AgentToggleButton from './AgentToggleButton';
 import { getAgentContext, supportsAgent, type AgentMessage, type AgentContext } from './agent-preview';
-import { agentInput, connectedPageContext } from './agent-input';
+import { agentInput, connectedPageContext, readAttachments } from './agent-input';
 import { AgentStateContext, type ProcessSetupDraft } from './agent-context';
 import { harnest, type HarnestStreamEvent } from '~/lib/harnest';
 import { api } from '~/lib/api';
@@ -42,6 +42,8 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const [composer, setComposer] = useState('');
+  const [upload, setUpload] = useState<{ files: File[]; error?: string }>({ files: [] });
+  const setAttachments = useCallback((files: File[]) => setUpload({ files }), []);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
   const [rulebookDraft, setRulebookDraft] = useState<RulebookDraft>({ source: '', revision: 0, open: false });
@@ -133,11 +135,12 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       setProcessSetup(null);
       setMessages([]);
       setComposer('');
+      setAttachments([]);
       setIncludeContext(true);
       setError('');
       if (!signedInRoute) writeDraft('', false);
     }
-  }, [enabled, signedInRoute, stop, writeDraft]);
+  }, [enabled, signedInRoute, stop, writeDraft, setAttachments]);
 
   useEffect(() => {
     if (!enabled || !isSupported) return;
@@ -164,18 +167,44 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     if (!isSupported) setIsOpen(false);
   }, [isSupported]);
 
-  const sendMessage = async (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft }) => {
+  const sendMessage = async (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft; files?: File[] }) => {
     let intake = options?.intake;
     const turnContext = includeContext && !intake ? options?.context ?? context : undefined;
-    const request = text.trim().slice(0, 4000);
-    const label = options?.displayText?.trim() || request;
+    const files = options?.files ?? [];
+    const messageText = text.trim().slice(0, 4000);
+    const request = messageText || (files.length ? 'Review the attached documents and ask what I need if the goal is unclear.' : '');
+    const label = options?.displayText?.trim() || messageText;
     const displayText = label.length > 4000 ? label.slice(0, 4000) + '…' : label;
     if (!request || runRef.current || !isReady || !isSupported || (intakeBusy.current && !intake)) return;
     const controller = new AbortController();
     runRef.current = controller;
     setIsSending(true);
     setError('');
-    const user: AgentMessage = { id: crypto.randomUUID(), role: 'user', text: displayText, context: turnContext };
+    if (files.length && upload.error) setAttachments(files);
+    let documents: Awaited<ReturnType<typeof readAttachments>> = [];
+    let input: string;
+    try {
+      if (files.length) documents = await readAttachments(files, controller.signal);
+      controller.signal.throwIfAborted();
+      input = agentInput(request, turnContext, detailed, documents);
+      // Leave room for session metadata under the Engine's 1 MiB request limit.
+      if (files.length && new Blob([JSON.stringify({ input, turnContext })]).size > 1024 * 1024 - 1024) {
+        throw new Error('These documents are too large for one message. Send fewer files at a time.');
+      }
+    } catch (cause) {
+      // Keep the whole selection and message available for correction or retry.
+      if (runRef.current === controller) {
+        runRef.current = null;
+        setIsSending(false);
+        setUpload({ files, error: agentError(cause).message });
+      }
+      return;
+    }
+    if (files.length) setAttachments([]);
+    const user: AgentMessage = {
+      id: crypto.randomUUID(), role: 'user', text: displayText, context: turnContext,
+      attachments: documents.map(({ name, warnings }) => ({ name, warnings })),
+    };
     const reply: AgentMessage = { intake, role: 'assistant', text: '', id: crypto.randomUUID(), tools: [], phase: 'working' };
     setMessages(previous => [...previous, user, reply]);
     returnToChat();
@@ -206,10 +235,9 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
       if (event.type === 'error') throw new Error(typeof event.error === 'string' ? event.error : 'The agent could not complete this response.');
     };
     try {
-      const session = sessionRef.current ?? (await harnest.createSession(displayText.slice(0, 70), controller.signal)).id;
+      const session = sessionRef.current ?? (await harnest.createSession((displayText || files[0]?.name || 'Documents').slice(0, 70), controller.signal)).id;
       controller.signal.throwIfAborted();
       sessionRef.current = session;
-      const input = agentInput(request, turnContext, detailed);
       await harnest.streamResponse(input, session, onEvent, controller.signal, async call => {
         controller.signal.throwIfAborted();
         toolStatus(`client:${call.id}`, call.name, 'running', true);
@@ -354,7 +382,7 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
     } finally { intakeBusy.current = false; }
   };
 
-  const newConversation = () => { stop(); setProcessSetup(null); setMessages([]); setComposer(''); setError(''); };
+  const newConversation = () => { stop(); setProcessSetup(null); setAttachments([]); setMessages([]); setComposer(''); setError(''); };
 
   const answerQuestion = async (id: string, answer: string) => {
     if (pendingAnswer.current?.id !== id || !answer.trim()) return;
@@ -374,7 +402,8 @@ export default function AgentProvider({ children }: { children: ReactNode }) {
   return (
     <AgentStateContext.Provider value={{ isEnabled: enabled, agentStatus, checkingAgentStatus, refreshAgentStatus, isOpen: visible, isSupported, isCompact, openAgent, closeAgent,
       processSetup: processSetup?.hidden ? null : processSetup, submitIntake, resumeIntake, setProcessSetup, openProcessSetup, returnToChat, processReviewBlocked, setProcessReviewBlocked,
-      context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
+      context, setContextDetail, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer,
+      attachments: upload.files, setAttachments, sendMessage, newConversation, isSending, error: upload.error || error, stop, rulebookDraft, editRulebookDraft, setRulebookEditorOpen }}>
       {children}
       <AgentToggleButton />
       {visible && <AgentSidebar isCompact={isCompact} />}

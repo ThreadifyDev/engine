@@ -93,7 +93,7 @@ export default rulebook(
   `next(...)` steps); `on: "$thread.completed"`, `"$thread.cancelled"`,
   `"$thread.closed"`, or `"$thread.*"` runs when the thread ends
   (`trigger === "thread_end"`, does not fire on start); `on: "$job.completed"`,
-  `"$job.failed"`, or `"$job.*"` runs when a triggered hosted job
+  `"$job.failed"`, or `"$job.*"` runs when a trigger-only step or hosted job
   finishes (`trigger === "job"`, with `ctx.job`). Use `$thread.completed`
   for "did it do the right things" and `$thread.cancelled` for "did it clean up"
   (e.g. payment taken, no refund). Names in `on` starting with `$` are always
@@ -115,12 +115,22 @@ export default rulebook(
   `stepsMatching(pattern)` (glob filter), `denialCount(stepPattern?)` (sum of
   coalesced denial counts), `has(name)`, `succeeded(name)`, and lazy relation
   helpers `parent()`, `children(rulebook?)`, `child(rulebook?)`.
+  In rulebooks, `thread.step(name)` reads history. Keep this single-argument
+  lookup when migrating application SDK calls.
 - **`step`** (`Step | null`): `name`, `status`, `context`, `actor`, `service`,
   `at` (ISO-8601 time), `retries`. `null` on thread events, `$job.*`, and
   thread-start `after`.
   **Note:** `step.actor` is the authenticated API-key / principal ID (not the SDK
   service name or human user ID); use `step.service` for the SDK `serviceName`, and
   read human/business user IDs from `step.context` when enforcing separation of duties.
+- **`profiles`** (`before` rules only): `ctx.profiles.<slug>.<metric>.within("24h" | "45d")`
+  and `.allTime()` read published scalar step-count (`count` / `countDistinct`)
+  metrics from `@threadify/profiles` for entities referenced by the thread.
+  Profile versions are pinned at rulebook publish time, evaluated in a
+  consistent `asOf` snapshot, and recorded in `Thread.profileDecisions` (also
+  queryable via GraphQL `profileValues`). `.threadify/types/rulebook-profiles.d.ts`
+  provides autocomplete and is refreshed by `threadify rule setup`,
+  `profile setup`, `profile sync`, and `profile publish`.
 - **Verdicts & actions**: `violate(message, { severity, evidence })` records a violation —
   **only the first call in a check is recorded**, so aggregate multiple issues into
   one message or split them into separate `buildRule(...)` definitions. `deny(message)`
@@ -133,8 +143,8 @@ export default rulebook(
   `code: "unexpected_next_step"` until a matching step succeeds; allowed in `on`,
   `$thread.started`, `$job.*`, `after`, and `before`, disallowed in terminal
   `$thread.*`). `closeThread(reason?, { status? })` ends the thread in `on` (step)
-  and `after` rules. `triggerJob(name, input?)` launches a hosted
-  `@threadify/jobs` job asynchronously (allowed in `on`, `after`,
+  and `after` rules. `triggerStep(name, input?)` queues a registered
+  trigger-only SDK step or hosted `@threadify/jobs` job (allowed in `on`, `after`,
   `$thread.*`, and `$job.*` rules; disallowed in `before` rules). A check
   that calls neither `violate` nor `deny` passes.
 - **Lifetime**: Pass `{ maxDuration: "24h" }` (`100ms`–`7d`) to `rulebook(...)` to
@@ -147,7 +157,7 @@ export default rulebook(
   Cross-team imports require the imported rulebook to be shared (`teams` or
   admin-only `engine`, default `private`) with the importing rulebook's owning
   team — sharing grants read access for imports only (never thread visibility),
-  and shared-rule `triggerJob` calls for owning-team jobs are skipped
+  and shared-rule `triggerStep` calls for owning-team jobs are skipped
   on importer threads. Unsharing blocks new threads and publishing while running
   threads finish; deprecate first (`threadify rule deprecate`) to warn importers.
 - **Sandbox**: Checks are synchronous and deterministic with no network,

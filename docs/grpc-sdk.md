@@ -22,8 +22,7 @@ const connection = await Threadify.connect(
   'orders-service',
   { transport: 'grpc' }
 );
-const thread = await connection.thread('order:123');
-await thread.step('received').addContext({ orderId: '123' }).success();
+await connection.step('order:123', 'received', ctx => ctx.addContext({ orderId: '123' }));
 ```
 
 Go:
@@ -37,6 +36,12 @@ if err != nil {
     return err
 }
 defer connection.Close()
+if err := connection.Step("order:123", "received").Run(ctx, func(step *threadify.StepContext) error {
+    step.AddContext(map[string]any{"orderId": "123"})
+    return nil
+}); err != nil {
+    return err
+}
 ```
 
 Python:
@@ -49,8 +54,8 @@ connection = await Threadify.connect(
     transport="grpc",
 )
 try:
-    thread = await connection.thread("order:123")
-    await thread.step("received").success()
+    async with connection.step("order:123", "received") as ctx:
+        ctx.add_context({"orderId": "123"})
 finally:
     await connection.close()
 ```
@@ -70,13 +75,13 @@ const connection = await ThreadifyBrowser.connect(engineUrl, {
     return response.json(); // { token, expires_at }
   }
 });
-const thread = await connection.thread('order:123');
-await thread.step('received').success();
+await connection.step('order:123', 'received', ctx => ctx.addContext({ orderId: '123' }));
 ```
 
 The application's backend still issues short-lived grants through
 `POST /v1/browser-tokens`, after authorizing the signed-in user's requested
-thread keys and actions. Configure `THREADIFY_BROWSER_ORIGINS` as described in
+thread keys and actions. The keyed step above requires `startThread` and
+`recordThreadEvent` for `order:123`. Configure `THREADIFY_BROWSER_ORIGINS` as described in
 [Browser SDK access](browser-sdk.md). The browser sends its scoped grant to the
 Engine and renews it through `getAccessToken`; it never receives the service key.
 RPC requests omit browser cookies. The application token endpoint can use the
@@ -221,10 +226,10 @@ from pytest.
 | Browser grants | Real gRPC-Web wire requests with Origin/preflight; scope denial and long waits; SDK/handler fixtures cover renewal and identity/origin checks |
 | Stream lifecycle | Handler tests cover ready handshake, cancellation, backpressure and shutdown; live Go/Python runs reject pending notification waits on abrupt disconnect and check acknowledged close |
 
-The app-worker checks exercise the underlying protocol through each SDK's
-request/delivery machinery and the internal JavaScript runner. Go and Python
-do not yet expose a public job runner; public JavaScript job exports remain
-disabled. This matrix is feature coverage, not a claim that every combination
+The trigger-only step checks exercise the public worker API across all three
+SDKs (JavaScript `step(..., { triggerOnly: true })` / `steps`, Go
+`StepDefinition{TriggerOnly: true}` / `WithSteps`, Python `step(..., trigger_only=True)` / `steps`).
+This matrix is feature coverage, not a claim that every combination
 is tested. A real-browser matrix,
 production ingress/replica failover, and sustained load/soak tests remain rollout
 checks. Archived reads still use GraphQL.
@@ -237,9 +242,8 @@ checks. Archived reads still use GraphQL.
   checkpoint replay after release, retry and abrupt worker disconnect.
 - Real Node/Go/Python SDKs and gRPC-Web: passed directly and through the HTTP/2
   proxy, including a browser-wire wait beyond 30 seconds.
-- JavaScript: 123 passed, four existing tests skipped while public jobs exports
-  remain disabled. The internal worker runner and live worker protocol are
-  exercised separately.
+- JavaScript: public trigger-only step runner and live worker protocol pass on
+  both WebSocket and native gRPC.
 - Python: 208 passed plus 13 subtests; Ruff passed with generated bindings
   excluded. The complete Go SDK race suite and `go vet ./...` passed.
 - Engine service, rulebook and job suites passed with the race detector.

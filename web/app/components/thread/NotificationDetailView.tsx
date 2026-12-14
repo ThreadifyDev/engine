@@ -5,9 +5,51 @@ import {
   Info,
   Hash,
 } from 'lucide-react';
-import type { ThreadNotification } from '~/lib/graphql';
+import type { ComparisonRulebookInfo, Thread, ThreadNotification } from '~/lib/graphql';
+import { ThreadRulebookLink } from './ThreadRulebookLink';
 
-export function NotificationDetailView({ notification }: { notification: ThreadNotification }) {
+function parseDetails(details: unknown): unknown {
+  if (typeof details !== 'string') return details;
+  try {
+    return JSON.parse(details);
+  } catch {
+    return details;
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+// A single notification may bundle violations from several imported rulebooks.
+function violationBooks(fields: Record<string, unknown>, books: ComparisonRulebookInfo[]) {
+  const sources = Array.isArray(fields.violations)
+    ? fields.violations.map(item => record(record(item).details))
+    : [];
+  const links = new Map<string, { name: string; version?: number }>();
+  for (const entry of sources.length ? sources : [fields]) {
+    const source = typeof entry.sourceRulebook === 'string' && entry.sourceRulebook.trim();
+    const name = source || entry.rulebook || fields.rulebook;
+    if (typeof name !== 'string' || !name.trim()) continue;
+    const version = Number(source ? entry.sourceVersion : entry.rulebookVersion);
+    const pinned = Number.isSafeInteger(version) && version > 0
+      ? version : books.find(book => book.name === name)?.version;
+    links.set(`${name}@${pinned}`, { name, version: pinned });
+  }
+  return links;
+}
+
+export function NotificationDetailView({ notification, thread, rulebooks }: {
+  notification: ThreadNotification;
+  thread: Thread;
+  rulebooks?: ComparisonRulebookInfo[];
+}) {
+  const details = parseDetails(notification.details);
+  const fields = record(details);
+  const books = violationBooks(fields, rulebooks ?? []);
+  const additional = books.size
+    ? Object.fromEntries(Object.entries(fields).filter(([key]) => !['rulebook', 'rulebookVersion', 'sourceRulebook', 'sourceVersion'].includes(key)))
+    : details;
   const getSeverityConfig = () => {
     switch (notification.severity) {
       case 'critical':
@@ -56,6 +98,14 @@ export function NotificationDetailView({ notification }: { notification: ThreadN
         <div>
           <h3 className="text-sm font-semibold text-gray-900 mb-3">Notification Details</h3>
           <div className="space-y-2">
+            {books.size > 0 && (
+              <div className="flex items-start justify-between gap-3 border-b border-gray-100 py-2 text-sm">
+                <span className="text-gray-600">{books.size === 1 ? 'Rulebook' : 'Rulebooks'}</span>
+                <div className="flex min-w-0 flex-col items-end gap-2">
+                  {Array.from(books, ([key, book]) => <ThreadRulebookLink key={key} {...book} thread={thread} />)}
+                </div>
+              </div>
+            )}
             <div className="flex justify-between py-2 border-b border-gray-100">
               <span className="text-sm text-gray-600">Source</span>
               <span className="text-sm font-medium text-gray-900 capitalize">{notification.source}</span>
@@ -92,27 +142,16 @@ export function NotificationDetailView({ notification }: { notification: ThreadN
         </div>
 
         {/* Additional Details */}
-        {notification.details && (() => {
-          // Parse details if it's a JSON string
-          let detailsObj = notification.details;
-          if (typeof notification.details === 'string') {
-            try {
-              detailsObj = JSON.parse(notification.details);
-            } catch (e) {
-              detailsObj = notification.details;
-            }
-          }
-          return Object.keys(detailsObj).length > 0 && (
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900 mb-3">Additional Details</h3>
-              <div className="bg-gray-50 border-2 border-ink rounded-lg p-4">
-                <pre className="text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap font-mono">
-                  {JSON.stringify(detailsObj, null, 2)}
-                </pre>
-              </div>
+        {additional != null && Object.keys(additional).length > 0 && (
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900 mb-3">Additional Details</h3>
+            <div className="bg-gray-50 border-2 border-ink rounded-lg p-4">
+              <pre className="text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap font-mono">
+                {JSON.stringify(additional, null, 2)}
+              </pre>
             </div>
-          );
-        })()}
+          </div>
+        )}
 
         {/* IDs */}
         <div>

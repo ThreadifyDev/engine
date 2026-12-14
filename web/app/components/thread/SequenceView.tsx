@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock, RefreshCw, Search, Timer, X } from 'lucide-react';
-import type { StepStateInfo, Thread } from '~/lib/graphql';
-import { buildSequence, elapsed, filterSequence, instant, stepKey, type StartGroup, type StepRules } from './execution';
+import type { StepStateInfo, Thread, ThreadComparisonFlow } from '~/lib/graphql';
+import { buildSequence, currentSteps, elapsed, filterSequence, instant, stepKey, type StartGroup, type StepRules } from './execution';
 import { RuleBadge } from './ExecutionRules';
-import { formatStepDuration } from './comparison-layout';
+import { SequenceExpectations } from './SequenceExpectations';
+import { formatStepDuration, summarizeComparisonFlow } from './comparison-layout';
 
 interface SequenceProps {
   thread: Thread;
+  live: boolean;
+  onLiveChange: (enabled: boolean) => void;
+  flow?: ThreadComparisonFlow;
   rules: Map<StepStateInfo, StepRules>;
   showRules: boolean;
   selectedService: string | null;
@@ -26,8 +30,45 @@ function Status({ status }: { status: string }) {
   );
 }
 
-function SequenceGroup({ group, origin, selectedService, onStepClick, rules, showRules }: Pick<SequenceProps, 'selectedService' | 'onStepClick' | 'rules' | 'showRules'> & {
-  group: StartGroup; origin?: bigint;
+function SequenceStep({ step, rules, selectedService, onStepClick, showRules, live, showKey }: {
+  step: StepStateInfo;
+  rules?: StepRules;
+  selectedService?: string | null;
+  onStepClick: (step: StepStateInfo) => void;
+  showRules: boolean;
+  live: boolean;
+  showKey: boolean;
+}) {
+  const duration = formatStepDuration(step.startedAt, step.finishedAt);
+  const matches = !selectedService || step.actorService === selectedService;
+  const current = step.status === 'in_progress' || step.status === 'pending';
+  const label = step.status === 'in_progress' ? 'Running now' : step.status === 'pending' ? 'Pending' : 'Last result';
+  const details = [step.actorService, duration, step.status !== 'success' && !(live && current) && step.status.replaceAll('_', ' ')]
+    .filter(Boolean).join(' · ');
+  return (
+    <button type="button" onClick={() => onStepClick(step)}
+      className={`sequence-step flex w-full min-w-0 items-center gap-2 rounded-xl border-2 border-ink px-3 py-2.5 text-left shadow-sm transition-colors hover:bg-cloud-light focus-visible:outline-cloud-dark ${!matches ? 'opacity-50 hover:opacity-100' : ''} ${selectedService && matches ? 'bg-cloud-light' : 'bg-white'}`}>
+      <Status status={step.status} />
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <span className="block text-sm font-extrabold">{step.stepName}</span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs font-semibold text-stone-600">
+          {live && <strong className="w-full text-ink sm:w-auto">{label}</strong>}
+          {details && <span>{details}</span>}
+          {showKey && step.idempotencyKey && <span className="font-mono">{step.idempotencyKey}</span>}
+          {step.retryCount > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <RefreshCw className="h-3 w-3" />{step.retryCount} {step.retryCount === 1 ? 'retry' : 'retries'}
+            </span>
+          )}
+        </span>
+      </span>
+      {showRules && <span className="sequence-check shrink-0"><RuleBadge rules={rules} history={!live} /></span>}
+    </button>
+  );
+}
+
+function SequenceGroup({ group, origin, selectedService, onStepClick, rules, showRules, live, repeated }: Pick<SequenceProps, 'live' | 'selectedService' | 'onStepClick' | 'rules' | 'showRules'> & {
+  group: StartGroup; origin?: bigint; repeated?: Set<string>;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { steps, time, observed, running, runningCount } = group;
@@ -46,28 +87,10 @@ function SequenceGroup({ group, origin, selectedService, onStepClick, rules, sho
         <span className={`relative rounded-full border-2 border-ink ${together ? 'h-3.5 w-3.5 bg-sun' : 'h-3 w-3 bg-white'}`} />
       </div>
       <div className="sequence-steps">
-        {shown.map(step => {
-          const duration = formatStepDuration(step.startedAt, step.finishedAt);
-          const matches = !selectedService || step.actorService === selectedService;
-          return (
-            <button key={stepKey(step)} type="button" onClick={() => onStepClick(step)}
-              className={`sequence-step flex min-w-0 items-center gap-2 rounded-xl border-2 border-ink px-3 py-2.5 text-left shadow-sm transition-colors hover:bg-cloud-light focus-visible:outline-cloud-dark ${!matches ? 'opacity-50 hover:opacity-100' : ''} ${selectedService && matches ? 'bg-cloud-light' : 'bg-white'}`}>
-              <Status status={step.status} />
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <span className="block text-sm font-extrabold">{step.stepName}</span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs font-semibold text-stone-600">
-                  {[step.actorService, duration, step.status !== 'success' && step.status.replaceAll('_', ' ')].filter(Boolean).join(' · ')}
-                  {step.retryCount > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <RefreshCw className="h-3 w-3" />{step.retryCount} {step.retryCount === 1 ? 'retry' : 'retries'}
-                    </span>
-                  )}
-                </span>
-              </span>
-              <span className={`sequence-check shrink-0 ${showRules ? '' : 'invisible'}`}><RuleBadge rules={rules.get(step)} /></span>
-            </button>
-          );
-        })}
+        {shown.map(step => (
+          <SequenceStep key={stepKey(step)} step={step} rules={rules.get(step)} selectedService={selectedService}
+            showRules={showRules} onStepClick={onStepClick} live={live} showKey={!!repeated?.has(step.stepName)} />
+        ))}
         {steps.length > 4 && !selectedService && (
           <button type="button" className="col-span-full flex items-center gap-1 py-1 text-left text-xs font-extrabold hover:underline"
             aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -75,9 +98,9 @@ function SequenceGroup({ group, origin, selectedService, onStepClick, rules, sho
             {expanded ? 'Show fewer' : `Show ${steps.length - shown.length} more with the same start`}
           </button>
         )}
-        {runningCount > 0 && (
+        {!live && runningCount > 0 && (
           <div className={`min-w-0 self-center px-2 text-xs font-semibold text-stone-600 [overflow-wrap:anywhere] ${together ? 'col-span-full' : ''}`}>
-            <span className="mb-1 flex items-center gap-1 font-extrabold text-ink"><Timer className="h-4 w-4" />Still running</span>
+            <span className="mb-1 flex items-center gap-1 font-extrabold text-ink"><Timer className="h-4 w-4" />{observed ? 'In progress when first seen' : 'Overlapped with'}</span>
             {running.map(s => s.stepName).join(' · ')}
             {runningCount > running.length && ` · +${runningCount - running.length} more`}
           </div>
@@ -87,12 +110,29 @@ function SequenceGroup({ group, origin, selectedService, onStepClick, rules, sho
   );
 }
 
-export default function SequenceView({ thread, onServiceSelect, ...props }: SequenceProps) {
+export default function SequenceView({ thread, live, onLiveChange, flow, onServiceSelect, ...props }: SequenceProps) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
-  const live = thread.status === 'active';
-  const groups = useMemo(() => buildSequence(thread.steps ?? [], live), [thread.steps, live]);
-  const visible = useMemo(() => filterSequence(groups, query, status, props.rules), [groups, query, status, props.rules]);
+  const active = thread.status === 'active';
+  const groups = useMemo(() => buildSequence(thread.steps ?? [], active), [thread.steps, active]);
+  const focus = useMemo(() => {
+    if (!live) return;
+    const { latest, running, pending } = currentSteps(thread.steps ?? []);
+    const current = new Set([...latest, ...running, ...pending]);
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const step of current) {
+      if (names.has(step.stepName)) repeated.add(step.stepName);
+      names.add(step.stepName);
+    }
+    const visible = groups.flatMap(group => {
+      const steps = group.steps.filter(step => current.has(step));
+      return steps.length ? [{ ...group, steps }] : [];
+    });
+    return { visible, repeated, running: running.length };
+  }, [live, thread.steps, groups]);
+  const visible = useMemo(() => focus?.visible ?? filterSequence(groups, query, status, props.rules), [focus, groups, query, status, props.rules]);
+  const summary = useMemo(() => live && flow?.hasRulebook ? summarizeComparisonFlow(flow) : null, [live, flow]);
   const total = thread.steps?.length ?? 0;
   const filtered = visible !== groups;
   const services = useMemo(() => [...new Set(thread.steps?.flatMap(s => s.actorService ? [s.actorService] : []))].sort(), [thread.steps]);
@@ -103,13 +143,28 @@ export default function SequenceView({ thread, onServiceSelect, ...props }: Sequ
   return (
     <section className="sequence-view overflow-hidden rounded-2xl border-2 border-ink bg-stone-50 text-ink shadow-sm" aria-label="Execution sequence">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-ink bg-white px-4 py-3">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <h2 className="text-lg">Execution sequence</h2>
-          <span role="status" className="text-xs font-semibold text-stone-600">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <h2 className="text-base sm:text-lg">Execution sequence</h2>
+          {active && (
+            <button type="button" role="switch" aria-checked={live} onClick={() => onLiveChange(!live)}
+              title="Follow current work and upcoming steps. Turn off to see the full sequence."
+              className="flex min-h-9 items-center gap-2 rounded-lg px-1.5 text-sm font-extrabold hover:bg-stone-100 focus-visible:outline-cloud-dark">
+              Live
+              <span className={`flex h-6 w-10 items-center rounded-full border-2 border-ink p-0.5 ${live ? 'justify-end bg-mint' : 'bg-stone-200'}`}>
+                <span className="h-4 w-4 rounded-full border-2 border-ink bg-white" />
+              </span>
+            </button>
+          )}
+          {!live && <span role="status" className="text-xs font-semibold text-stone-600">
             {filtered && `${visible.reduce((n, g) => n + g.steps.length, 0)} of `}{total} {total === 1 ? 'step' : 'steps'}
-          </span>
+          </span>}
         </div>
-        {total > 0 && (
+        {summary && summary.expectedSteps > 0 && (
+          <span className="text-xs font-bold text-stone-600" title="Each step name counts once, including repeated calls.">
+            {summary.matchedSteps} of {summary.expectedSteps} expected steps reached
+          </span>
+        )}
+        {!live && total > 0 && (
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <label className="flex min-w-0 grow items-center gap-2 rounded-lg border-2 border-ink px-2 py-1.5 text-xs focus-within:ring-2 focus-within:ring-cloud">
               <Search aria-hidden="true" className="h-4 w-4 shrink-0 text-stone-500" />
@@ -134,9 +189,9 @@ export default function SequenceView({ thread, onServiceSelect, ...props }: Sequ
           </div>
         )}
       </div>
-      {groups.length === 0 ? (
-        <p className="p-6 text-center text-sm font-semibold text-stone-600">{live ? 'Waiting for the first step' : 'No steps recorded'}</p>
-      ) : visible.length === 0 ? (
+      {!live && groups.length === 0 ? (
+        <p className="p-6 text-center text-sm font-semibold text-stone-600">{active ? 'Waiting for the first step' : 'No steps recorded'}</p>
+      ) : !live && visible.length === 0 ? (
         <div className="p-6 text-center text-sm font-semibold text-stone-600">
           No matching steps.{' '}
           <button type="button" onClick={() => { setQuery(''); setStatus(''); }} className="font-bold text-ink underline">Clear filters</button>
@@ -144,9 +199,25 @@ export default function SequenceView({ thread, onServiceSelect, ...props }: Sequ
       ) : (
         <ol className="px-2 py-2 sm:max-h-[65vh] sm:overflow-y-auto sm:px-4">
           {visible.map(group => (
-            <SequenceGroup key={group.observed ? stepKey(group.steps[0]) : String(group.time)} group={group} origin={origin} {...props} />
+            <SequenceGroup key={group.observed ? stepKey(group.steps[0]) : String(group.time)} group={group} origin={origin}
+              {...props} live={live} selectedService={live ? null : props.selectedService} repeated={focus?.repeated} />
           ))}
-          {!live && (
+          {focus && (
+            <>
+              <li className="sequence-group items-center text-xs font-bold">
+                <span className="text-right">Now</span>
+                <span aria-hidden="true" className="sequence-rail relative grid h-full place-items-center">
+                  <span className="relative h-3 w-3 rounded-full border-2 border-ink bg-mint" />
+                </span>
+                <span role="status" className="py-3 pl-1 text-stone-600">
+                  {focus.running ? `${focus.running} ${focus.running === 1 ? 'step' : 'steps'} running` :
+                    total ? 'No steps are running.' : 'Waiting for the first step.'}
+                </span>
+              </li>
+              <SequenceExpectations thread={thread} flow={flow} showRules={props.showRules} />
+            </>
+          )}
+          {!active && (
             <li className="sequence-group items-center text-xs font-bold">
               <span className="text-right font-mono text-[11px] [overflow-wrap:anywhere]">
                 {end != null && origin != null && end >= origin && '+' + elapsed(end - origin)}

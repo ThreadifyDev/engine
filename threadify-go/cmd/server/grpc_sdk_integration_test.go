@@ -145,7 +145,11 @@ try {
   assert.equal(peer.threadId, thread.threadId);
   const grant = await thread.can('received');
   assert.equal(grant.decision, 'allowed');
-  const step = await thread.step('received').addContext({source:'node'}).success('', {waitFor:true});
+  const {result: step} = await thread.step('received', ctx => {
+    ctx.addContext({source:'node'});
+    ctx.waitFor();
+    return ctx;
+  });
   assert.ok(step.stepId);
   assert.equal((await peer.waitFor('received', {stepId:step.stepId})).decision, 'passed');
   const abort = new AbortController();
@@ -185,7 +189,10 @@ func run() error {
   if err := thread.AddRefs(ctx, map[string]string{"go_rpc":"ok"}); err != nil { return err }
   if _, err := thread.WaitFor(ctx, "received", nil); err != nil { return err }
   if _, err := thread.Can(ctx, "received", nil); err != nil { return err }
-  step, err := thread.Step("received").AddContext(map[string]any{"source":"go"}).Success(ctx, "", threadify.ReportOptions{WaitFor:true})
+  step, err := thread.Step("received").WithOptions(threadify.ReportOptions{WaitFor:true}).RunWithResult(ctx, func(sc *threadify.StepContext) error {
+    sc.AddContext(map[string]any{"source":"go"})
+    return nil
+  })
   if err != nil { return err }
   if step.StepID == "" || step.Validation == nil || step.Validation.Decision != "passed" { return fmt.Errorf("missing Go validation") }
   return json.NewEncoder(os.Stdout).Encode(map[string]string{"thread_id":thread.ThreadID})
@@ -206,7 +213,9 @@ async def main():
         await thread.add_refs({'python_rpc':'ok'})
         assert (await thread.wait_for('received')).decision == 'passed'
         await thread.can('received')
-        step = await thread.step('received').add_context({'source':'python'}).success('', wait_for=True)
+        async with thread.step('received', wait_for=True) as ctx:
+            ctx.add_context({'source':'python'})
+        step = ctx.result
         assert step.step_id and step.validation.decision == 'passed'
         print(json.dumps({'thread_id':thread.thread_id}))
     finally:
@@ -220,6 +229,7 @@ asyncio.run(main())
 // models browser requests; preflight assertions cover Engine CORS separately.
 const grpcBrowserSmoke = `
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 const { ThreadifyBrowser } = await import(pathToFileURL(process.env.THREADIFY_TEST_ROOT + '/threadify-sdk/src/browser.js'));
 const base = process.env.THREADIFY_ENGINE_URL;
@@ -251,15 +261,45 @@ globalThis.fetch = (url, options = {}) => {
 };
 const connection = await ThreadifyBrowser.connect(base, {transport:'grpc', getAccessToken:mint});
 try {
-  const thread = await connection.thread(threadKey, {rulebook:process.env.THREADIFY_TEST_RULEBOOK});
+  const {result: opened} = await connection.step(threadKey, 'received', ctx => {
+    ctx.thread({rulebook:process.env.THREADIFY_TEST_RULEBOOK});
+    ctx.addContext({source:'browser-by-key'});
+    ctx.waitFor();
+    return ctx;
+  });
+  assert.ok(opened.threadId && opened.stepId);
+  await assert.rejects(connection.step(threadKey + ':denied', 'received', () => {}), /grant|denied|scope/i);
+  const thread = await connection.thread(threadKey);
+  assert.equal(thread.threadId, opened.threadId);
   await thread.can('received');
-  const step = await thread.step('received').addContext({source:'browser'}).success('', {waitFor:true});
+  const {result: step} = await thread.step('received', ctx => {
+    ctx.addContext({source:'browser'});
+    ctx.waitFor();
+    return ctx;
+  });
   assert.ok(step.stepId);
   assert.equal((await thread.waitFor('received', {stepId:step.stepId})).decision, 'passed');
   await assert.rejects(connection.thread(threadKey + ':denied'), /grant|denied|scope/i);
   await assert.rejects(thread.complete(), /grant|denied|scope/i);
   await thread.addRefs({scope_survived:'yes'});
   if (new URL(base).pathname === '/') {
+    // Verify the same grant against the browser WebSocket handler. Node's
+    // built-in WebSocket does not let the fixture supply a browser Origin.
+    const WS = createRequire(process.env.THREADIFY_TEST_ROOT + '/threadify-sdk/package.json')('ws');
+    globalThis.WebSocket = class extends WS {
+      constructor(url) { super(url, { origin }); }
+    };
+    const socket = await ThreadifyBrowser.connect(base, {getAccessToken:mint});
+    try {
+      const {result} = await socket.step(threadKey, 'received', ctx => {
+        ctx.addContext({source:'browser-websocket'});
+        return ctx;
+      });
+      assert.equal(result.threadId, opened.threadId);
+      await assert.rejects(socket.step(threadKey + ':denied', 'received', () => {}), /grant|denied|scope/i);
+    } finally {
+      await socket.close();
+    }
     // The production HTTP server has a 30s write timeout for ordinary routes.
     // A valid browser wait must survive it and end at its own RPC deadline.
     const started = performance.now();

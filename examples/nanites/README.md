@@ -44,7 +44,7 @@ workers use their own key for joins and step mutations, plus the dispatcher's
 key for subscriptions:
 
 ```bash
-# Run from examples/nanites; use the workspace SDK containing thread(key, options).
+# Run from examples/nanites with the workspace SDK.
 export PYTHONPATH="$PWD/../../threadify-sdk-python${PYTHONPATH:+:$PYTHONPATH}"
 export THREADIFY_ENGINE_URL=http://127.0.0.1:8081
 export HARNEST_NANITES_POSTGRES_URL='<postgres-dsn>'
@@ -63,7 +63,7 @@ export THREADIFY_API_KEY='<reviewer-service-account-key>'
 export THREADIFY_SUBSCRIPTION_API_KEY='<dispatcher-service-account-key>'
 ```
 
-Keep the workspace SDK on `PYTHONPATH` for compilation, tests, and all runtime processes until the keyed API is published and the extension dependency pins are updated. The pinned SDK 0.2.10 does not expose `thread()`. The dispatcher uses the invocation ID as its durable thread key; later turns can resolve that key without repeating its rulebook.
+The extension uses `async with thread.step(...)` from Threadify SDK 0.7. Until that release is available, keep the workspace SDK on `PYTHONPATH` for compilation, tests, and all runtime processes. The dispatcher uses the invocation ID as its durable thread key. Later turns can resolve that key without repeating its rulebook.
 
 `THREADIFY_API_KEY` is always the identity used for actions. Worker startup
 requires `THREADIFY_SUBSCRIPTION_API_KEY` to subscribe as the event owner; it
@@ -75,7 +75,7 @@ database.
 
 ## Test and run
 
-With the environment above set, run every offline agent rulebook:
+With the environment above set, run every offline agent contract test:
 
 ```bash
 harnest test dispatcher

@@ -21,6 +21,7 @@ var (
 	ErrCannotDeleteDefault = errors.New("cannot delete the default team")
 	ErrTeamDeleted         = errors.New("target team is deleted")
 	ErrInvalidName         = errors.New("team name is required")
+	ErrDefaultNameEmail    = errors.New("default team name cannot contain an email address")
 	ErrInvalidMoveTarget   = errors.New("move target must be a different active team")
 	ErrAdminMustBeDefault  = errors.New("admins must belong to the default team")
 	ErrProfileTypeConflict = errors.New("target team already has a profile type with the same ref keys")
@@ -39,6 +40,7 @@ func HTTPStatus(err error) (int, bool) {
 	case errors.Is(err, ErrCannotDeleteDefault),
 		errors.Is(err, ErrTeamDeleted),
 		errors.Is(err, ErrInvalidName),
+		errors.Is(err, ErrDefaultNameEmail),
 		errors.Is(err, ErrInvalidMoveTarget),
 		errors.Is(err, ErrAdminMustBeDefault):
 		return http.StatusBadRequest, true
@@ -169,9 +171,23 @@ func Slugify(name string) string {
 	return strings.Trim(s, "-")
 }
 
+// DefaultNameEmailPattern is shared by Go and PostgreSQL. Match an address
+// anywhere in the name, including the legacy "Threadify <email>" placeholder.
+const DefaultNameEmailPattern = `[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+`
+
+var defaultNameEmail = regexp.MustCompile(DefaultNameEmailPattern)
+
+// DefaultName keeps the signup address out of company-derived team names.
+func DefaultName(companyName string) string {
+	name := strings.TrimSpace(companyName)
+	if name == "" || defaultNameEmail.MatchString(name) {
+		return "Default"
+	}
+	return name
+}
+
 // EnsureDefault creates the singleton default team for a company if it does not exist yet
-// and returns its ID. The default team is named after the company (falling back to
-// "Default" when the company name is empty) while keeping slug "default".
+// and returns its ID. It keeps slug "default" even when named after the company.
 // Safe to call inside bootstrap transactions and test fixtures.
 func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, error) {
 	if companyID == "" {
@@ -186,7 +202,7 @@ func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, er
 				$1,
 				$2::varchar,
 				COALESCE(
-					(SELECT NULLIF(BTRIM(name), '') FROM companies WHERE id = $2::varchar LIMIT 1),
+					(SELECT NULLIF(BTRIM(name), '') FROM companies WHERE id = $2::varchar AND name !~ $3),
 					'Default'
 				),
 				'default',
@@ -198,7 +214,7 @@ func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, er
 		SELECT COALESCE(
 			(SELECT id FROM ins),
 			(SELECT id FROM teams WHERE company_id = $2::varchar AND is_default = true LIMIT 1)
-		)`, id, companyID).Scan(&resolvedID)
+		)`, id, companyID, DefaultNameEmailPattern).Scan(&resolvedID)
 	if errors.Is(err, pgx.ErrNoRows) || resolvedID == "" {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
@@ -212,13 +228,13 @@ func EnsureDefault(ctx context.Context, q Querier, companyID string) (string, er
 // one of the expected previous/placeholder names (such as "Default" or an old company
 // name), without overwriting a custom name chosen by an administrator.
 func SyncDefaultName(ctx context.Context, q Querier, companyID, newName string, previousNames ...string) error {
-	trimmed := strings.TrimSpace(newName)
-	if companyID == "" || trimmed == "" || len(previousNames) == 0 {
+	if companyID == "" || strings.TrimSpace(newName) == "" || len(previousNames) == 0 {
 		return nil
 	}
+	teamName := DefaultName(newName)
 	candidates := make([]string, 0, len(previousNames))
 	for _, prev := range previousNames {
-		if p := strings.TrimSpace(prev); p != "" && p != trimmed {
+		if p := strings.TrimSpace(prev); p != "" && p != teamName {
 			candidates = append(candidates, p)
 		}
 	}
@@ -230,7 +246,7 @@ func SyncDefaultName(ctx context.Context, q Querier, companyID, newName string, 
 		   SET name = $2, updated_at = NOW()
 		 WHERE company_id = $1
 		   AND is_default = true
-		   AND name = ANY($3)`, companyID, trimmed, candidates)
+		   AND name = ANY($3)`, companyID, teamName, candidates)
 	return err
 }
 
@@ -507,6 +523,10 @@ func Update(ctx context.Context, pool *pgxpool.Pool, companyID, id, name, slug s
 		&t.IsDefault, &t.CreatedBy, &t.DeletedAt, &t.DeletedBy, &createdAt, &updAt,
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "teams_default_name_no_email" {
+			return nil, ErrDefaultNameEmail
+		}
 		if isUniqueViolation(err) {
 			return nil, ErrSlugTaken
 		}

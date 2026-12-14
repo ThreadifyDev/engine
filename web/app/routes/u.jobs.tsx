@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import WorkspacePage from '~/components/WorkspacePage';
+import { TriggerOnlyStepGuide } from '~/components/thread/ThreadsSdkGuide';
 import { TeamChip } from '~/components/TeamChip';
 import { api } from '~/lib/api';
 import { graphqlClient, type JobDef, type JobRunInfo } from '~/lib/graphql';
@@ -153,7 +154,7 @@ export default function JobsPage() {
     <WorkspacePage
       eyebrow="Execution"
       title="Jobs"
-      description="Durable actions triggered by rules. Hosted jobs run inside Threadify; app jobs run in your own services over the SDK."
+      description="Rules can start hosted jobs inside Threadify or trigger-only steps in your own services."
       wide
       actions={
         <button
@@ -184,7 +185,7 @@ export default function JobsPage() {
                 kindFilter === k ? 'bg-ink text-cream' : 'text-stone-700 hover:bg-stone-100'
               }`}
             >
-              {k === 'all' ? `All (${jobs.length})` : k === 'hosted' ? 'Hosted' : 'App'}
+              {k === 'all' ? `All (${jobs.length})` : k === 'hosted' ? 'Hosted' : 'Trigger-only'}
             </button>
           ))}
         </div>
@@ -211,9 +212,18 @@ export default function JobsPage() {
           <div className="rounded-2xl border-2 border-dashed border-stone-400 bg-white/70 p-10 text-center">
             <Briefcase className="mx-auto mb-3 h-8 w-8 text-stone-400" />
             <p className="text-base font-bold text-ink">No jobs found</p>
-            <p className="mt-1 text-sm text-stone-600">
-              Sync a hosted job with <code className="rounded bg-stone-100 px-1.5 py-0.5 text-xs">threadify job sync</code> or connect an app with <code className="rounded bg-stone-100 px-1.5 py-0.5 text-xs">Threadify.connect(..., {'{ jobs }'})</code>.
-            </p>
+            {debouncedSearch ? (
+              <p className="mt-1 text-sm text-stone-600">Try another name or service.</p>
+            ) : (
+              <>
+                {kindFilter !== 'app' && (
+                  <p className="mt-1 text-sm text-stone-600">
+                    Sync a hosted job with <code className="rounded bg-stone-100 px-1.5 py-0.5 text-xs">threadify job sync</code>.
+                  </p>
+                )}
+                {kindFilter !== 'hosted' && <TriggerOnlyStepGuide />}
+              </>
+            )}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
@@ -245,7 +255,7 @@ export default function JobsPage() {
                           }`}
                         >
                           {isApp ? <Cpu className="h-3 w-3" /> : <Cloud className="h-3 w-3" />}
-                          {isApp ? 'App' : 'Hosted'}
+                          {isApp ? 'Trigger-only' : 'Hosted'}
                         </span>
                       </div>
                       {j.description && (
@@ -345,7 +355,7 @@ export default function JobsPage() {
                       </span>
                       <span className="font-mono text-sm font-bold text-ink">{run.jobName}</span>
                       <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold uppercase text-stone-600">
-                        {isApp ? 'App' : 'Hosted'}
+                        {isApp ? 'Trigger-only' : 'Hosted'}
                       </span>
                       {run.versionMismatch && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-700/30 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-950">

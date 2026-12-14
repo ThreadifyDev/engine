@@ -931,7 +931,7 @@ func (s *JobService) TestJob(ctx context.Context, companyID string, req TestJobR
 // --- Runtime Triggering & Worker Execution ---
 //
 // Durability model:
-//   - A rule's ctx.triggerJob(...) becomes a job_runs row. On the step
+//   - A rule's ctx.triggerStep(...) becomes a job_runs row. On the step
 //     path the row is written in the same transaction as the ruling (see
 //     PrepareRuns + the step-commit CTE); other paths insert it right after.
 //   - Workers claim a queued run with a lease (ClaimRun / ClaimDueRuns), so a run

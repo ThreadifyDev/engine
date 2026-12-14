@@ -77,11 +77,14 @@ def main():
             lock = re.sub(r"harnest @ __HARNEST_RELEASE_WHEEL_URI__ \\\n\s+--hash=sha256:[a-f0-9]+", f"harnest @ {wheel.as_uri()} \\\n    --hash=sha256:{wheel_hash}", lock)
             requirements = work / "requirements.txt"
             requirements.write_text(lock)
-            subprocess.run(["uv", "pip", "sync", "--python", python, "--target", str(packages), "--require-hashes", str(requirements)], check=True)
+            subprocess.run([
+                "uv", "pip", "sync", "--python", python, "--target", str(packages),
+                "--find-links", str(ROOT / "runtime/sdk"), "--require-hashes", str(requirements),
+            ], check=True)
         source = work / "source"
         source.mkdir()
         # SDK extensions are examples; production tools authenticate as the caller.
-        for name in ("agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml", "harnest.lock", "harnest-runtime.lock", "lib", "lifecycle", "tools", "models", "skills", "subagents", "agent-plugins", "mcp", "sandbox"):
+        for name in ("agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml", "harnest.lock", "harnest-runtime.lock", "runtime/sdk", "lib", "lifecycle", "tools", "models", "skills", "subagents", "agent-plugins", "mcp", "sandbox"):
             path = ROOT / name
             if path.is_dir():
                 shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

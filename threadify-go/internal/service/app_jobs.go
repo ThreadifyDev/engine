@@ -800,13 +800,18 @@ func (s *JobService) HandleAppJobHeartbeat(ctx context.Context, companyID, teamI
 	return nil
 }
 
+// The registered step uses slot zero. Nested checkpoints keep their one-based sequence.
+func validAppJobStep(seq int, stepName, jobName string) bool {
+	return stepName != "" && (seq > 0 || (seq == 0 && stepName == jobName))
+}
+
 func (s *JobService) HandleAppJobStepLoad(ctx context.Context, companyID, teamID, runID, leaseToken string, seq int, stepName string) (bool, json.RawMessage, error) {
 	run, err := s.verifyWorkerRunAccess(ctx, companyID, teamID, runID, leaseToken)
 	if err != nil {
 		return false, nil, err
 	}
 	stepName = strings.TrimSpace(stepName)
-	if stepName == "" || seq <= 0 {
+	if !validAppJobStep(seq, stepName, run.JobName) {
 		return false, nil, errors.New("valid step seq and stepName are required")
 	}
 	targetThreadID := run.TriggerThreadID
@@ -817,9 +822,9 @@ func (s *JobService) HandleAppJobStepLoad(ctx context.Context, companyID, teamID
 	return s.loadCheckpoint(ctx, targetThreadID, run.ID, seq, stepName, idempKey)
 }
 
-func validateAppJobStepSaveInput(in AppJobStepSaveInput, maxPayloadBytes int) (string, error) {
+func validateAppJobStepSaveInput(in AppJobStepSaveInput, jobName string, maxPayloadBytes int) (string, error) {
 	stepName := strings.TrimSpace(in.StepName)
-	if stepName == "" || in.Seq <= 0 {
+	if !validAppJobStep(in.Seq, stepName, jobName) {
 		return "", errors.New("valid step seq and stepName are required")
 	}
 	if err := job.CheckPayloadSize(fmt.Sprintf("step %q result", stepName), in.Result, maxPayloadBytes); err != nil {
@@ -879,7 +884,7 @@ func (s *JobService) HandleAppJobStepSave(ctx context.Context, companyID, teamID
 	if err != nil {
 		return err
 	}
-	stepName, err := validateAppJobStepSaveInput(in, s.maxPayloadBytes())
+	stepName, err := validateAppJobStepSaveInput(in, run.JobName, s.maxPayloadBytes())
 	if err != nil {
 		return err
 	}

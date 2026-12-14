@@ -47,6 +47,22 @@ def test_developer_reference_returns_source_and_document(tools, monkeypatch):
     assert seen == [result["source"]]
 
 
+def test_sdk_guides_use_current_pages_without_redirects(tools, monkeypatch):
+    reference = tools["get_developer_reference"]
+    implementation = _implementation(reference)
+    monkeypatch.setitem(implementation.__globals__, "_read_public_guide", lambda url: url)
+    pages = {
+        "triggered": "jobs/app-jobs",
+        "rulebooks": "creating-rulebooks",
+        "idempotency": "tracking-workflows",
+        "refs": "threads",
+    }
+    for language in ("javascript", "go", "python"):
+        for topic, page in pages.items():
+            result = asyncio.run(reference(language, topic))
+            assert result["content"] == f"https://docs.threadify.dev/core-concepts/{page}.md"
+
+
 def test_developer_reference_supports_entity_profile_guides(tools, monkeypatch):
     implementation = _implementation(tools["get_developer_reference"])
     seen = []

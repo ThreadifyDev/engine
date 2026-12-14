@@ -110,7 +110,7 @@ func runAppJobFencing(t *testing.T, baseURL, apiKey string, pool *pgxpool.Pool) 
 	// Trigger through a real rulebook and recorded payment event.
 	compiled := fmt.Sprintf(`const {rulebook, buildRule} = require("@threadify/rules");
 module.exports = rulebook(%q, [buildRule("fulfill", {on: "payment_received", check(ctx) {
-  ctx.triggerJob(%q, {orderId: "ORD-1"});
+  ctx.triggerStep(%q, {orderId: "ORD-1"});
 }})]);`, name, name)
 	payload, err := json.Marshal(map[string]any{"source": compiled, "compiled": compiled, "publish": true})
 	require.NoError(t, err)
@@ -147,6 +147,9 @@ module.exports = rulebook(%q, [buildRule("fulfill", {on: "payment_received", che
 	step, err := repo.GetRunStep(ctx, runID, 1)
 	require.NoError(t, err)
 	require.NotNil(t, step, "first worker must checkpoint reservation before stalling")
+	pending, err := repo.GetRunStep(ctx, runID, 0)
+	require.NoError(t, err)
+	require.Nil(t, pending, "the registered step must wait for the callback to finish")
 
 	// SIGSTOP models an event-loop/process stall. Advance the lease in the test DB
 	// instead of waiting the production 60 seconds; heartbeat cannot renew it.
@@ -171,11 +174,20 @@ module.exports = rulebook(%q, [buildRule("fulfill", {on: "payment_received", che
 	require.Equal(t, 2, final.AttemptCount)
 	require.True(t, final.VersionMismatch)
 	require.JSONEq(t, `{"tracking":"TRK-2","reservationId":"res-1"}`, string(final.OutputJSON))
+	root, err := repo.GetRunStep(ctx, runID, 0)
+	require.NoError(t, err)
+	require.NotNil(t, root)
+	require.Equal(t, name, root.StepName)
+	require.JSONEq(t, string(final.OutputJSON), string(root.OutputJSON))
 	step, err = repo.GetRunStep(ctx, runID, 2)
 	require.NoError(t, err)
 	require.NotNil(t, step)
 	require.JSONEq(t, `{"tracking":"TRK-2","reservationId":"res-1"}`, string(step.OutputJSON))
 	require.Eventually(t, func() bool {
+		recorded, _, _, err := repo.LoadStepContextFromLedger(ctx, threadID, name, job.StepIdempotencyKey(runID, 0, name))
+		if err != nil || !recorded {
+			return false
+		}
 		found, contextJSON, _, err := repo.LoadStepContextFromLedger(ctx, threadID, "shipment_dispatched", job.StepIdempotencyKey(runID, 2, "shipment_dispatched"))
 		return err == nil && found && bytes.Contains(contextJSON, []byte("TRK-2")) && !bytes.Contains(contextJSON, []byte("STALE"))
 	}, 10*time.Second, 50*time.Millisecond)

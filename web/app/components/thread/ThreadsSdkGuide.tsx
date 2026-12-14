@@ -4,6 +4,7 @@ import { getConfig } from '~/config.client';
 import CopyableCommand from '~/components/CopyableCommand';
 import { GuideStepsPanel } from '~/components/GettingStartedGuide';
 import { TabBar } from '~/components/TabBar';
+import samples from '../../../../threadify-go/internal/app/code_samples.json';
 
 type SdkLang = 'javascript' | 'python' | 'go';
 
@@ -18,13 +19,45 @@ function singleQuoteShell(value: string): string {
 }
 
 function snippetFor(lang: SdkLang, engineUrl: string, apiKey: string): string {
-  if (lang === 'python') {
-    return `from threadify import Threadify\n\nconn = await Threadify.connect("${engineUrl}", "${apiKey}", service_name="my-service")\nthread = await conn.thread("order:123")\nawait thread.step("order_received").add_context({"order_id": "123"}).success()`;
-  }
-  if (lang === 'go') {
-    return `conn, _ := threadify.Connect(ctx, "${engineUrl}", "${apiKey}", threadify.WithServiceName("my-service"))\ndefer conn.Close()\nthread, _ := conn.Thread(ctx, "order:123", threadify.ThreadOptions{})\n_, _ = thread.Step("order_received").Success(ctx)`;
-  }
-  return `import { Threadify } from '@threadify/sdk';\n\nconst conn = await Threadify.connect('${engineUrl}', '${apiKey}', 'my-service');\nconst thread = await conn.thread('order:123');\nawait thread.step('order_received').addContext({ order_id: '123' }).success();`;
+  // Use the same complete programs the Engine serves on the Getting Started page.
+  return samples.basic_instrumentation[lang]
+    .replaceAll('YOUR_ENGINE_URL', () => engineUrl)
+    .replaceAll('YOUR_API_KEY', () => apiKey)
+    .trimEnd();
+}
+
+export function TriggerOnlyStepGuide() {
+  const [lang, setLang] = useState<SdkLang>('javascript');
+  const panelId = useId();
+  const examples = samples.trigger_only;
+  return (
+    <details className="mx-auto mt-4 max-w-3xl text-left text-sm text-stone-700">
+      <summary className="cursor-pointer text-center font-bold text-ink">Show a trigger-only step and rule</summary>
+      <p className="my-3">
+        Register your email function once at service startup. Keep the connection open.
+        Only a rule can start this step.
+      </p>
+      <TabBar label="Service language" value={lang} items={SDK_OPTIONS} onChange={setLang} panelId={panelId} surface={false} />
+      <div id={panelId} role="tabpanel">
+        {lang === 'python' && (
+          <p className="my-3">
+            Call <code>conn = await connect_orders(engine_url, api_key)</code> at startup.
+          </p>
+        )}
+        {lang === 'go' && (
+          <p className="my-3">
+            Import <code>threadify "github.com/ThreadifyDev/go-sdk"</code> and add this code to your startup function.
+          </p>
+        )}
+        <CopyableCommand key={lang} command={examples[lang]} compact />
+      </div>
+      <p className="mt-5">
+        Attach the orders rulebook to a thread with an <code>order_id</code> reference.
+        A successful payment queues <code>send_receipt</code>. The SDK records it when the callback succeeds.
+      </p>
+      <CopyableCommand command={examples.rulebook} compact />
+    </details>
+  );
 }
 
 export default function ThreadsSdkGuide({
@@ -70,12 +103,12 @@ export default function ThreadsSdkGuide({
       content: <CopyableCommand command={active.install} compact={embedded} />,
     },
     {
-      title: 'Send your first thread',
+      title: 'Record your first step',
       content: (
         <div id={panelId} role="tabpanel">
           <CopyableCommand command={snippetFor(lang, engineUrl, displayKey)} compact={embedded} />
           <p className="mt-2 text-xs leading-5 text-stone-500">
-            Run this once and refresh the Threads page to inspect the recorded run and step timeline.
+            The SDK sends one report when the step finishes. The Engine creates or resumes the thread using the order key. Refresh Threads to see the step.
           </p>
         </div>
       ),

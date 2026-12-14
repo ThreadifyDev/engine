@@ -106,7 +106,7 @@ func testPool(t testing.TB) *pgxpool.Pool {
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close()
 	})
-	_, err = pool.Exec(ctx, `CREATE TABLE companies(id text PRIMARY KEY,name text);CREATE TABLE entity_profile(id text PRIMARY KEY,company_id text NOT NULL)`)
+	_, err = pool.Exec(ctx, `CREATE TABLE companies(id text PRIMARY KEY,name text,updated_at timestamp DEFAULT NOW());CREATE TABLE entity_profile(id text PRIMARY KEY,company_id text NOT NULL)`)
 	if err != nil {
 		t.Fatal(err)
 	}

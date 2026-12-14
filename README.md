@@ -11,9 +11,10 @@ history with post-quantum cryptographic seals.
 
 ## Run the Engine
 
-The Engine is one process that serves the dashboard, the SDK and OpenTelemetry
+The Engine is one process that serves the dashboard, the SDK (WebSocket and native gRPC)
 endpoints, and the GraphQL and MCP APIs. Bring PostgreSQL; the Engine starts
-its own embedded NATS broker and keeps live state in PostgreSQL.
+its own embedded NATS broker and keeps live state in PostgreSQL. OpenTelemetry
+traces are bridged via the standalone `threadify-otel` binary.
 
 ### 1. Get a license
 
@@ -53,7 +54,7 @@ postgres:
   url: "$POSTGRES_URL"
 ```
 
-Values starting with `$` are read from the environment. Thread integrity signing keys (hybrid `Ed25519 + ML-DSA-65` post-quantum keys) are generated automatically in PostgreSQL on first boot; optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest. Configs that use the earlier `registry:` keys keep working.
+Values starting with `$` are read from the environment. Thread integrity signing keys (hybrid `Ed25519 + ML-DSA-65` post-quantum keys) are generated automatically in PostgreSQL on first boot; optionally set `THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest. Use top-level `license_key` and `server.browser_origin` (the legacy `registry:` config keys have been removed).
 
 ### 4. Start
 
@@ -62,7 +63,7 @@ threadify --config "${XDG_CONFIG_HOME:-$HOME/.config}/threadify/config.yaml"
 ```
 
 Open `http://localhost:8081`, sign in, and create an API key. Point an SDK at that
-address, or send OTLP/HTTP traces to `/v1/traces`.
+address, or run `threadify otel install` to forward OpenTelemetry traces via `threadify-otel`.
 
 For Docker, HTTPS, replicas and external NATS, see
 [Run the Engine](https://docs.threadify.dev/self-hosting).
@@ -86,7 +87,8 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 | **JavaScript / TypeScript & Browser** | `npm install @threadify/sdk` | [ThreadifyDev/node-sdk](https://github.com/ThreadifyDev/node-sdk) | [Quick start](https://docs.threadify.dev/quickstart) · [Browser](https://docs.threadify.dev/core-concepts/browser) |
 | **Python** | `pip install threadify-sdk` | [ThreadifyDev/python-sdk](https://github.com/ThreadifyDev/python-sdk) | [Quick start](https://docs.threadify.dev/quickstart) |
 | **Go** | `go get github.com/ThreadifyDev/go-sdk` | [ThreadifyDev/go-sdk](https://github.com/ThreadifyDev/go-sdk) | [Quick start](https://docs.threadify.dev/quickstart) |
-| **OpenTelemetry & MCP** | Built into the Engine (`/v1/traces`, `/mcp`) | — | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) · [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
+| **OpenTelemetry (`threadify-otel`)** | `threadify otel install` | [ThreadifyDev/cli](https://github.com/ThreadifyDev/cli) | [OpenTelemetry](https://docs.threadify.dev/opentelemetry) |
+| **MCP** | Built into the Engine (`/mcp`) | — | [MCP](https://docs.threadify.dev/core-concepts/mcp-integration) |
 
 ## What it does
 
@@ -101,9 +103,9 @@ Ready-to-use deployment templates live in [`deploy/`](deploy/):
 - **Stop the foul.** Before an action you can't undo, your code asks Threadify
   and only continues if the rulebook allows it. Agents can ask what they're
   allowed to do next, and human approvals are part of the rulebook.
-- **Blow the whistle—and act.** Subscribe to broken rules, outcomes and finished
-  threads, or trigger durable hosted TypeScript jobs (`@threadify/jobs`)
-  directly from rulebooks to run checkpointed HTTP or Fused (`ctx.fused`) actions.
+- **Act on a rule.** Subscribe to outcomes, or call `ctx.triggerStep(name, input)`
+  from a rulebook to queue a trigger-only step in your service or a hosted
+  TypeScript job (`@threadify/jobs`) inside Threadify.
 - **Keep every player's record.** Entity profiles (`@threadify/profiles`) connect
   the threads that share a customer, partner or agent, with custom metrics and
   delivery health.
@@ -123,6 +125,7 @@ tells you when something breaks.
 | Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-rulebooks) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
+| Run your service code when a rule fires | [Trigger-only steps](https://docs.threadify.dev/core-concepts/jobs/app-jobs) |
 | Run hosted jobs | [Hosted jobs](https://docs.threadify.dev/core-concepts/hosted-jobs) |
 | Connect Fused & providers | [Connectors & Fused](https://docs.threadify.dev/connectors) |
 | Map inbound webhooks | [Inbound webhooks](https://docs.threadify.dev/core-concepts/webhooks) |

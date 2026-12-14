@@ -155,7 +155,7 @@ declare module "@threadify/rules" {
     | "$thread.*";
 
   /**
-   * Job events. A hosted job started by `ctx.triggerJob(...)` on
+   * Job events. A run started by `ctx.triggerStep(...)` on
    * this thread finished for good:
    * - `"$job.completed"`: every step succeeded.
    * - `"$job.failed"`: the run failed after its last automatic retry.
@@ -179,7 +179,7 @@ declare module "@threadify/rules" {
     /** The JSON value returned by the job's `run(ctx)` function, if any. */
     readonly output?: Json;
     readonly attempts: number;
-    /** The rule and rulebook whose `ctx.triggerJob(...)` started the run. */
+    /** The rule and rulebook whose `ctx.triggerStep(...)` started the run. */
     readonly rule?: string;
     readonly rulebook?: string;
     readonly input: Readonly<Record<string, Json>>;
@@ -276,8 +276,8 @@ declare module "@threadify/rules" {
   export interface ThreadifyJobs {}
 
   /**
-   * Union of hosted `@threadify/jobs` names available in your workspace,
-   * with fallback support for any job name string.
+   * Suggest known names while allowing service registrations that are
+   * unavailable when the CLI generates local types.
    */
   export type KnownJobName = keyof ThreadifyJobs extends never
     ? string
@@ -364,13 +364,13 @@ declare module "@threadify/rules" {
      */
     closeThread(reason?: string, options?: CloseThreadOptions): void;
     /**
-     * Trigger a hosted `@threadify/jobs` job asynchronously (non-blocking).
+     * Queue a registered trigger-only step or a hosted `@threadify/jobs` job.
      * Allowed in `on` (step), `after` (timer), `$thread.*` and `$job.*` rules on
      * both passing and violating paths; disallowed in `before` rules. The run is
      * recorded with the ruling, retried with backoff when it fails, and resumes
      * after an Engine restart without repeating steps already on the ledger.
      */
-    triggerJob<W extends KnownJobName>(job: W, input?: JobInputFor<W>): void;
+    triggerStep<W extends KnownJobName>(name: W, input?: JobInputFor<W>): void;
   }
 
   export interface RuleOptions {

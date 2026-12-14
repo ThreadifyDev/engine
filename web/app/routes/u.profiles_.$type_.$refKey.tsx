@@ -15,7 +15,6 @@ import SavedProfileOverview from '~/components/profiles/view/SavedProfileOvervie
 import MetricsTab from '~/components/profiles/MetricsTab';
 import DeliveryHealthTab from '~/components/profiles/DeliveryHealthTab';
 import HistoryTab from '~/components/profiles/HistoryTab';
-import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 type TabType = 'overview' | 'history' | 'metrics' | 'delivery-health';
 
@@ -141,7 +140,6 @@ export default function EntityProfileDetail() {
 
         {/* Identity header */}
         <header className="mb-7 min-w-0 rounded-2xl border-[3px] border-ink bg-white p-6 shadow-md sm:p-8">
-          <div className="mb-4 flex justify-end"><ProcessDesignLink label="Build a process around this entity" context={`Entity profile type ${type}; reference ${refKey}. Reuse the existing profile definition and its identity references where appropriate.`} /></div>
           <p className="eyebrow mb-4">Entity profiles / {type}</p>
           <h1 className="break-words text-4xl leading-[1.05] text-ink sm:text-5xl">
             {profile.name || refKey}

@@ -1,12 +1,12 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import ReactFlow, {
-  Background, BackgroundVariant, BaseEdge, Controls, EdgeLabelRenderer, Handle,
-  MarkerType, MiniMap, Position, ReactFlowProvider, useReactFlow,
+  Background, BackgroundVariant, BaseEdge, ControlButton, Controls, EdgeLabelRenderer, Handle,
+  MarkerType, MiniMap, Position, ReactFlowProvider, useReactFlow, useStore,
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import {
-  AlertTriangle, Ban, CheckCircle2, Circle, Clock, GitBranch, Loader2, RefreshCw,
+  AlertTriangle, Ban, CheckCircle2, Circle, Clock, GitBranch, Loader2, Maximize, RefreshCw,
   Sparkles, Timer, Workflow as JobIcon, XCircle,
 } from 'lucide-react';
 import type {
@@ -18,14 +18,14 @@ import type {
 import {
   attachedRulesOf, buildComparisonLayout, formatStepDuration, formatTimerDelta,
   MAX_INLINE_RULES, nodeMeta, summarizeComparisonFlow,
-  type ComparisonLayoutOptions, type LayoutDirection, type Point2D,
+  type ComparisonLayoutOptions, type Point2D,
 } from './comparison-layout';
 import { ComparisonToolbar } from './ComparisonToolbar';
 
 interface FlowNodeData {
   item: ComparisonFlowNode;
-  direction: LayoutDirection;
   width: number;
+  height: number;
   dimmed: boolean;
   showRuleChecks: boolean;
   nowMs: number;
@@ -133,25 +133,48 @@ function InlineRuleRow({ rule, nowMs }: { rule: AttachedRuleCheck; nowMs: number
   );
 }
 
-const handles = (dir: LayoutDirection) =>
-  dir === 'LR' ? { target: Position.Left, source: Position.Right } : { target: Position.Top, source: Position.Bottom };
+const useOverview = () => useStore(state => state.transform[2] < 0.65);
 
-const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<FlowNodeData>) {
-  const { item, direction, width, dimmed, showRuleChecks, nowMs } = data;
+const ComparisonNodeCard = memo(function ComparisonNodeCard({
+  data, sourcePosition = Position.Right, targetPosition = Position.Left,
+}: NodeProps<FlowNodeData>) {
+  const { item, width, dimmed, showRuleChecks, nowMs } = data;
+  const overview = useOverview();
   const m = nodeMeta(item);
+  const instanceCount = Number(m.instanceCount ?? 1);
   const st = styleForNode(item);
-  const pos = handles(direction);
   const rules = showRuleChecks ? attachedRulesOf(item) : [];
   const shownRules = rules.slice(0, MAX_INLINE_RULES);
   const hiddenRuleCount = Math.max(0, rules.length - shownRules.length);
 
   const cardStyle = {
     width,
+    minHeight: data.height,
     background: st.bg,
     border: `2.5px ${st.dashed ? 'dashed' : 'solid'} ${st.border}`,
     boxShadow: st.shadow,
     opacity: dimmed ? 0.3 : st.opacity ?? 1,
   };
+
+  // Keep the same bounds when zooming between the overview and inline checks.
+  if (overview) {
+    const event = item.kind === 'event' && !rules.length;
+    return (
+      <div style={cardStyle} title={item.label}
+        className={`flex cursor-pointer flex-col items-center justify-center gap-1 px-2 text-ink ${event ? 'rounded-full' : 'rounded-xl'}`}>
+        <Handle type="target" position={targetPosition} />
+        <div className={`max-w-full truncate font-extrabold ${event ? 'text-2xl' : 'text-[27px]'}`}>{item.label}</div>
+        {!event && (
+          <div className="flex max-w-full items-center gap-2 truncate text-[21px] font-extrabold" style={{ color: st.accent }}>
+            {st.badge}
+            {item.kind === 'step' && instanceCount > 1 && <span className="text-ink">×{instanceCount}</span>}
+          </div>
+        )}
+        {rules.length > 0 && <span className="text-lg font-semibold text-stone-600">{rules.length} {rules.length === 1 ? 'check' : 'checks'}</span>}
+        <Handle type="source" position={sourcePosition} />
+      </div>
+    );
+  }
 
   if (item.kind === 'event') {
     const hasRules = shownRules.length > 0;
@@ -162,7 +185,7 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
           hasRules ? 'rounded-2xl' : 'h-[56px] rounded-full'
         }`}
       >
-        <Handle type="target" position={pos.target} className="!h-2 !w-2 !border-ink !bg-cream" />
+        <Handle type="target" position={targetPosition} className="!h-2 !w-2 !border-ink !bg-cream" />
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-extrabold" title={item.label}>{item.label}</div>
@@ -185,13 +208,12 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
             )}
           </div>
         )}
-        <Handle type="source" position={pos.source} className="!h-2 !w-2 !border-ink !bg-cream" />
+        <Handle type="source" position={sourcePosition} className="!h-2 !w-2 !border-ink !bg-cream" />
       </div>
     );
   }
 
   const duration = item.kind === 'step' ? formatStepDuration(m.startedAt, m.finishedAt) : null;
-  const instanceCount = Number(m.instanceCount ?? 1);
   const retryCount = Number(m.retryCount ?? 0);
   const denialCount = Number(m.denialCount ?? 0);
   const runCount = Number(m.runCount ?? 0);
@@ -202,7 +224,7 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
       style={cardStyle}
       className="flex cursor-pointer flex-col justify-between rounded-xl px-3 py-2 text-ink transition-transform hover:-translate-y-0.5"
     >
-      <Handle type="target" position={pos.target} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
+      <Handle type="target" position={targetPosition} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
       <div className="space-y-1.5">
         <div className="flex items-start justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1.5" style={{ color: st.accent }}>
@@ -270,7 +292,7 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
           )}
         </div>
       )}
-      <Handle type="source" position={pos.source} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
+      <Handle type="source" position={sourcePosition} className={`!h-2.5 !w-2.5 !border-2 !border-ink ${handleBg}`} />
     </div>
   );
 });
@@ -354,6 +376,7 @@ const RoutedComparisonEdge = memo(function RoutedComparisonEdge({
   label,
   data,
 }: EdgeProps<RoutedEdgeData>) {
+  const overview = useOverview();
   const waypoints = data?.waypoints ?? [];
   const allPoints: Point2D[] = [
     { x: sourceX, y: sourceY },
@@ -366,7 +389,7 @@ const RoutedComparisonEdge = memo(function RoutedComparisonEdge({
   return (
     <>
       <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
-      {label && (
+      {label && !overview && (
         <EdgeLabelRenderer>
           <div
             style={{
@@ -440,10 +463,17 @@ function ComparisonCanvas({
   onOpenOmitted?: () => void;
   onOpenDenials?: () => void;
 }) {
-  const { fitView } = useReactFlow();
-  const [options, setOptions] = useState<ComparisonLayoutOptions>({
-    showRuleChecks: true, showJobs: true, showUnreached: true, showActualPath: true, direction: 'LR',
-  });
+  const { fitBounds } = useReactFlow();
+  const overview = useOverview();
+  const width = useStore(state => state.width);
+  const narrow = width > 0 && width < 740;
+  // Layer toggles should leave the direction responsive until a layout is chosen.
+  const [overrides, setOverrides] = useState<Partial<ComparisonLayoutOptions>>({});
+  const options = useMemo<ComparisonLayoutOptions>(() => ({
+    showRuleChecks: true, showJobs: true, showUnreached: true, showActualPath: true,
+    direction: narrow ? 'TB' : 'LR',
+    ...overrides,
+  }), [narrow, overrides]);
   const { showRuleChecks, direction } = options;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -465,7 +495,9 @@ function ComparisonCanvas({
       id: pn.node.id,
       type: pn.node.kind,
       position: { x: pn.x, y: pn.y },
-      data: { item: pn.node, direction, width: pn.width, dimmed: pn.dimmed, showRuleChecks, nowMs },
+      sourcePosition: direction === 'LR' ? Position.Right : Position.Bottom,
+      targetPosition: direction === 'LR' ? Position.Left : Position.Top,
+      data: { item: pn.node, width: pn.width, height: pn.height, dimmed: pn.dimmed, showRuleChecks, nowMs },
     })),
     [positioned.nodes, direction, showRuleChecks, nowMs],
   );
@@ -488,10 +520,16 @@ function ComparisonCanvas({
     [positioned.edges],
   );
 
+  const { x, y, width: graphWidth, height: graphHeight } = positioned.bounds;
+  const fitGraph = useCallback(() => {
+    if (graphWidth > 0 && graphHeight > 0) {
+      fitBounds({ x, y, width: graphWidth, height: graphHeight }, { padding: 0.04 });
+    }
+  }, [fitBounds, x, y, graphWidth, graphHeight]);
+
   useEffect(() => {
-    const t = window.setTimeout(() => fitView({ padding: 0.16, duration: 220 }), 30);
-    return () => window.clearTimeout(t);
-  }, [fitView, options, flow.threadId]);
+    if (width) fitGraph();
+  }, [fitGraph, width, flow.threadId]);
 
   return (
     <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
@@ -499,7 +537,7 @@ function ComparisonCanvas({
         flow={flow}
         summary={summary}
         options={options}
-        onChange={setOptions}
+        onChange={changes => setOverrides(prev => ({ ...prev, ...changes }))}
         onOpenOmitted={onOpenOmitted}
         onOpenDenials={onOpenDenials}
       />
@@ -518,19 +556,23 @@ function ComparisonCanvas({
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             onNodeClick={(_, n) => n.data?.item && onNodeSelect(n.data.item)}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            minZoom={0.2}
+            minZoom={0.05}
             maxZoom={1.8}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color="#DED0B3" />
-            <Controls showInteractive={false} className="!border-2 !border-ink !bg-white !shadow-sm" />
-            <MiniMap
-              pannable zoomable
-              className="!rounded-xl !border-2 !border-ink !bg-cream !shadow-sm"
-              nodeColor={n => (n.data as FlowNodeData | undefined)?.item ? styleForNode((n.data as FlowNodeData).item).badgeBg : '#F0E4CC'}
-            />
+            <Controls showInteractive={false} showFitView={false} className="!border-2 !border-ink !bg-white !shadow-sm">
+              <ControlButton className="react-flow__controls-fitview" onClick={fitGraph} title="Fit view" aria-label="Fit view">
+                <Maximize />
+              </ControlButton>
+            </Controls>
+            {!narrow && !overview && (
+              <MiniMap
+                pannable zoomable
+                className="!rounded-xl !border-2 !border-ink !bg-cream !shadow-sm"
+                nodeColor={n => (n.data as FlowNodeData | undefined)?.item ? styleForNode((n.data as FlowNodeData).item).badgeBg : '#F0E4CC'}
+              />
+            )}
           </ReactFlow>
         )}
       </div>

@@ -886,7 +886,7 @@ module.exports = rulebook("orders", [
   buildRule("send_receipt_on_pay", {
     on: "order_paid",
     check(ctx) {
-      ctx.triggerJob("receipt_wf", { orderId: ctx.step.context.orderId });
+      ctx.triggerStep("receipt_wf", { orderId: ctx.step.context.orderId });
     },
   }),
 ]);`

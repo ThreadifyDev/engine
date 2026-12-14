@@ -20,7 +20,7 @@ The Deploy button prompts for the required variables; you can also manage them i
 | `POSTGRES_URL` | Yes | PostgreSQL 16+ DSN (`postgres://...?sslmode=require`). |
 | `THREADIFY_LICENSE_KEY` | Yes | Threadify Engine license key. |
 | `THREADIFY_SIGNING_MASTER_KEY` | Optional | AES-256-GCM key to encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in PostgreSQL. |
-| `THREADIFY_PUBLIC_URL` | Recommended | Public HTTPS URL (`https://threadify-engine.vercel.app`) for SDKs and exporters. |
+| `THREADIFY_PUBLIC_URL` | Recommended | Public HTTPS URL (`https://threadify-engine.vercel.app`) for SDKs and `threadify-otel`. |
 | `THREADIFY_BROWSER_ORIGIN` | Recommended | Exact browser sign-in origin (`https://threadify-engine.vercel.app`). |
 | `POSTGRES_MAX_CONNECTIONS` | Optional | Connection pool ceiling (default: `10`). |
 | `POSTGRES_MAX_IDLE_CONNECTIONS` | Optional | Idle connection ceiling (default: `2`). |

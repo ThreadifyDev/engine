@@ -12,13 +12,15 @@ const output = await build({
       import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
       import { ComparisonNodeDetail } from './app/components/thread/ComparisonNodeDetail';
       import { ThreadHeader } from './app/components/thread/ThreadHeader';
+      import { RuleDetails } from './app/components/thread/ExecutionRules';
+      import { NotificationDetailView } from './app/components/thread/NotificationDetailView';
       import { ComparisonToolbar } from './app/components/thread/ComparisonToolbar';
       import { summarizeComparisonFlow, buildComparisonLayout } from './app/components/thread/comparison-layout';
       export { summarizeComparisonFlow, buildComparisonLayout };
-      export const renderHeader = thread => renderToStaticMarkup(
+      export const renderHeader = (thread, liveConnected, isRefetching = false) => renderToStaticMarkup(
         <StaticRouter location="/">
           <QueryClientProvider client={new QueryClient()}>
-            <ThreadHeader thread={thread} rules={new Map()} />
+            <ThreadHeader thread={thread} rules={new Map()} liveConnected={liveConnected} isRefetching={isRefetching} />
           </QueryClientProvider>
         </StaticRouter>);
       export const renderToolbar = flow => renderToStaticMarkup(
@@ -29,6 +31,10 @@ const output = await build({
         <StaticRouter location="/">
           <ComparisonNodeDetail node={node} jobRuns={[]} timers={[]} />
         </StaticRouter>);
+      export const renderChecks = (thread, checks) => renderToStaticMarkup(<RuleDetails thread={thread} rules={{ checks }} />);
+      export const renderNotification = (thread, details, rulebooks) => renderToStaticMarkup(
+        <NotificationDetailView thread={thread} rulebooks={rulebooks}
+          notification={{ details, timestamp: '2026-10-12T10:00:00Z', notificationType: 'rule.violated' }} />);
     `,
     loader: 'tsx', resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
@@ -38,7 +44,7 @@ const compiled = { exports: {} };
 new Function('require', 'module', 'exports', output.outputFiles[0].text)(
   createRequire(import.meta.url), compiled, compiled.exports,
 );
-const { renderDetail, renderHeader, renderToolbar, summarizeComparisonFlow, buildComparisonLayout } = compiled.exports;
+const { renderDetail, renderHeader, renderChecks, renderNotification, renderToolbar, summarizeComparisonFlow, buildComparisonLayout } = compiled.exports;
 
 const checkout = {
   id: 'step:checkout', kind: 'step', label: 'checkout', status: 'passed', expected: true, actual: true,
@@ -54,12 +60,79 @@ test('the thread header shows the rulebook once even when it supplies the title'
   for (const label of [undefined, 'Order 1042', thread.rulebookName]) {
     const html = renderHeader({ ...thread, label });
     assert.equal(html.match(/Order processing/g)?.length, 1);
-    assert.match(html, /href="\/u\/rulebooks\/orders\/versions\/3"/);
+    assert.match(html, /href="\/u\/rulebooks\/orders\/versions\/3" target="_blank" rel="noopener noreferrer"/);
     assert.match(html, />v3</);
   }
-  const unlinked = renderHeader({ ...thread, rulebookId: undefined });
-  assert.match(unlinked, /Order processing/);
-  assert.doesNotMatch(unlinked, /\/u\/rulebooks\//);
+  const byName = renderHeader({ ...thread, rulebookId: undefined });
+  assert.match(byName, /href="\/u\/rulebooks\/by-name\/Order%20processing\?version=3" target="_blank"/);
+});
+
+test('thread metadata distinguishes teams from the creator and omits email addresses', () => {
+  const defaultTeam = { id: 'default', name: 'Threadify test-account@example.test', isDefault: true };
+  const thread = { id: 'order-1042', teams: [defaultTeam], createdBy: 'Checkout' };
+  const html = renderHeader(thread);
+  assert.match(html, />Team<.*?>Default</);
+  assert.match(renderHeader({ ...thread, teams: [{ ...defaultTeam, name: 'Acme' }] }), />Team<.*?>Acme</);
+  assert.match(html, />Created By<.*?>Checkout</);
+  assert.doesNotMatch(html, /test-account|example\.test/);
+  const multiple = renderHeader({
+    ...thread, createdBy: 'alice@example.test',
+    teams: [{ ...defaultTeam, name: 'owner@example.test' }, { id: 'qa', name: 'Order QA', deleted: true }],
+  });
+  assert.match(multiple, />Teams<.*?>Default, Order QA \(deleted\)</);
+  assert.match(multiple, />Created By<.*?>alice</);
+  assert.doesNotMatch(multiple, /example\.test/);
+});
+
+test('Created By uses the creator name and does not flash an unresolved owner ID', () => {
+  const thread = { id: 'order-1042', ownerId: 'deleted-owner-id', createdBy: 'Checkout' };
+  assert.match(renderHeader(thread), />Checkout</);
+  for (const createdBy of [thread.createdBy, undefined, thread.ownerId]) {
+    assert.doesNotMatch(renderHeader({ ...thread, createdBy }), /deleted-owner-id/);
+  }
+});
+
+test('violation links open the recorded version in a new tab in all three panels', () => {
+  const thread = { rulebookId: 'orders', rulebookName: 'Checkout', rulebookVersion: 3 };
+  const check = { name: 'Fraud review', rulebook: 'Risk & Fraud', rulebookVersion: 2, status: 'violated' };
+  const details = { rule: check.name, rulebook: check.rulebook, evidence: 'Retained' };
+  for (const html of [
+    renderChecks(thread, [check]),
+    renderDetail({ ...checkout, metadata: { rules: [check] } }),
+    renderNotification(thread, JSON.stringify(details), [{ name: check.rulebook, version: 2 }]),
+  ]) {
+    assert.match(html, /href="\/u\/rulebooks\/by-name\/Risk%20%26%20Fraud\?version=2" target="_blank" rel="noopener noreferrer"/);
+    assert.match(html, /Risk &amp; Fraud v2/);
+    assert.doesNotMatch(html, /\/orders\/versions/);
+  }
+  const html = renderNotification(thread, { ...details, rulebook: 'Checkout' });
+  assert.match(html, /href="\/u\/rulebooks\/orders\/versions\/3" target="_blank"/);
+  assert.match(html, /Retained/);
+  assert.doesNotMatch(renderNotification(thread, 'Unstructured details'), /href=/);
+});
+
+test('bundled violations link each source rulebook once, using its recorded version', () => {
+  const thread = { rulebookName: 'Checkout', rulebookVersion: 3 };
+  const imported = { details: { rulebook: 'Checkout', sourceRulebook: 'Risk', sourceVersion: 2 } };
+  const root = { details: { rulebook: 'Checkout' } };
+  const html = renderNotification(thread, { violations: [imported, imported, root] }, [{ name: 'Risk', version: 4 }]);
+  assert.equal(html.match(/href=/g)?.length, 2);
+  assert.match(html, /by-name\/Risk\?version=2/);
+  assert.match(html, /by-name\/Checkout\?version=3/);
+});
+
+test('the active badge includes the live connection without a separate Live label', () => {
+  const thread = { id: 'order-1042', status: 'active' };
+  const connected = renderHeader(thread, true);
+  assert.match(connected, /role="status"[^>]*title="Live updates connected".*?Active/);
+  assert.match(connected, /class="sr-only">, Live updates connected/);
+  assert.doesNotMatch(connected, />Live<|Connecting…/);
+  assert.match(renderHeader(thread, false), /Active.*?Connecting…/);
+  assert.doesNotMatch(renderHeader(thread), /Live updates|Connecting/);
+  assert.match(renderHeader(thread, true, true), /aria-label="Refreshing"/);
+  const completed = renderHeader({ ...thread, status: 'completed' }, true, true);
+  assert.match(completed, />Completed</);
+  assert.doesNotMatch(completed, /Live updates|Connecting|Refreshing/);
 });
 
 test('Compare keeps counts and detail actions visible with display settings collapsed', () => {
@@ -112,4 +185,27 @@ test('step details describe lookups as references', () => {
   const referenceHtml = renderDetail(coupon);
   assert.match(referenceHtml, /Referenced by a check/);
   assert.doesNotMatch(referenceHtml, /No · Undeclared|Missing prerequisite/);
+});
+
+test('Compare fits the full route back to a repeated step in both orientations', () => {
+  const nodes = ['create', 'reserve', 'check', 'approve'].map(id => ({ ...checkout, id }));
+  const edges = [['create', 'reserve'], ['reserve', 'check'], ['check', 'reserve'], ['reserve', 'approve']]
+    .map(([from, to]) => ({ id: from + to, from, to, kind: 'actual_sequence', status: 'actual', label: 'ran' }));
+  for (const direction of ['LR', 'TB']) {
+    const layout = buildComparisonLayout({ nodes, edges }, {
+      direction, showRuleChecks: true, showJobs: true, showUnreached: true, showActualPath: true,
+    });
+    const { x, y, width, height } = layout.bounds;
+    assert.equal(layout.edges.length, edges.length);
+    for (const node of layout.nodes) {
+      assert.ok(node.x >= x && node.x + node.width <= x + width);
+      assert.ok(node.y >= y && node.y + node.height <= y + height);
+    }
+    for (const edge of layout.edges) {
+      for (const point of edge.waypoints) {
+        assert.ok(point.x >= x && point.x <= x + width);
+        assert.ok(point.y >= y && point.y <= y + height);
+      }
+    }
+  }
 });

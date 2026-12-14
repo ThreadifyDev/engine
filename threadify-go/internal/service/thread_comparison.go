@@ -216,7 +216,7 @@ type comparisonBuilder struct {
 // BuildThreadComparisonFlow builds a step-first expected-vs-actual graph.
 // Steps and jobs are the flow nodes; rules attach inline onto the steps/events
 // they guard. Step lookups are references, while `ctx.next` and
-// `ctx.triggerJob` produce expected flow edges.
+// `ctx.triggerStep` produce expected flow edges.
 func BuildThreadComparisonFlow(in ThreadComparisonInput) *ThreadComparisonFlow {
 	now := in.Now
 	if now.IsZero() {

@@ -393,13 +393,13 @@ func (r *userRepository) UpdateProfileAndCompany(
 		),
 		upd_tm AS (
 			UPDATE teams tm
-			   SET name = BTRIM($10), updated_at = NOW()
+			   SET name = $13, updated_at = NOW()
 			  FROM both_ok b
 			 WHERE $9::boolean
 			   AND tm.company_id = b.cid
 			   AND tm.is_default = true
 			   AND BTRIM($10) <> ''
-			   AND tm.name <> BTRIM($10)
+			   AND tm.name <> $13
 			   AND (tm.name = 'Default' OR (b.old_name <> '' AND tm.name = b.old_name))
 		)
 		SELECT EXISTS(SELECT 1 FROM target_u),
@@ -419,7 +419,7 @@ func (r *userRepository) UpdateProfileAndCompany(
 		userID, companyID, req.FullName, req.JobRole,
 		params.detailsProvided, req.Industry, req.CompanySize, req.UseCase,
 		params.hasName, params.nameVal,
-		params.hasRetention, params.retentionVal,
+		params.hasRetention, params.retentionVal, teams.DefaultName(params.nameVal),
 	).Scan(
 		&userFound, &companyFound,
 		&u.ID, &u.CompanyID, &u.Email, &u.AuthUserID, &u.FullName, &u.JobRole,

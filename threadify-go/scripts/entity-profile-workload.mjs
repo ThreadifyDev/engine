@@ -40,28 +40,37 @@ async function gql(query, variables = {}) {
   assert(!data.errors?.length, JSON.stringify(data.errors));
   return data.data;
 }
-const source = `Feature: ${rulebook}
-Rule: Request
- When step "requested" is submitted
- Then owner must be "processor"
- And this step is an entry point
-Rule: Approval
- When step "approval" is submitted
- Then owner must be "processor"
- And this step is an entry point
-Rule: Refund
- When step "refund" is submitted
- Then owner must be "processor"
- And step "approval" must succeed before each invocation
- And content "amount" must be a number greater than 0
- And content "currency" must be one of "GBP", "USD"
- And content "reference" must match regex "^PAY-[0-9]{8}$"
-Rule: Finish
- When step "finish" is submitted
- Then owner must be "processor"
- And step "refund" must have succeeded
- And this step is terminal
-`;
+const source = `const { rulebook, buildRule } = require("@threadify/rules");
+function validate(steps, context) {
+  if (!(context.amount > 0) || !["GBP", "USD"].includes(context.currency) || !/^PAY-[0-9]{8}$/.test(context.reference)) {
+    return "Invalid refund content";
+  }
+  const latest = steps.filter(s => s.name === "approval" || s.name === "refund").at(-1);
+  if (latest?.name !== "approval" || latest.status !== "success") return "A fresh approval is required";
+}
+module.exports = rulebook(${JSON.stringify(rulebook)}, [
+  buildRule("Authorize refund", {
+    before: "refund",
+    check({ thread, step, deny }) {
+      const error = validate(thread.steps, step.context);
+      if (error) deny(error);
+    },
+  }),
+  buildRule("Validate reported refund", {
+    on: "refund", severity: "critical",
+    check({ thread, step, violate }) {
+      const error = validate(thread.steps.slice(0, -1), step.context);
+      if (error) violate(error);
+    },
+  }),
+  buildRule("Finish after refund", {
+    on: "finish", severity: "critical",
+    check({ thread, violate, closeThread }) {
+      if (!thread.succeeded("refund")) return violate("Refund required");
+      closeThread("Refund complete", { status: "completed" });
+    },
+  }),
+]);`;
 const profileCompiled = `const { profile, query, col, agg } = require("@threadify/profiles");
 module.exports = profile("refund_assistant_workload", {
   name: "Refund Assistant Workload",
@@ -82,12 +91,21 @@ try {
   result.profileDefinition = profileCompiled;
   result.rulebookSource = source;
   for (let n = 0; n < concurrency; n++) connections.push(await Threadify.connect(url, key, 'processor'));
-  const report = (thread, step, status = 'success', context = { amount: 25, currency: 'GBP', reference: 'PAY-12345678' }) => timed('validation', () =>
-    thread.step(step).idempotencyKey(randomUUID()).addContext(context)[status]('', { waitFor: true }));
+  const refundContext = { amount: 25, currency: 'GBP', reference: 'PAY-12345678' };
+  const report = (thread, step, status = 'success', context = refundContext) => timed('validation', async () => {
+    const { result } = await thread.step(step, ctx => {
+      ctx.idempotencyKey(randomUUID());
+      ctx.addContext(context);
+      ctx[status]('');
+      ctx.waitFor();
+      return ctx;
+    });
+    return result;
+  });
   const passed = async (...args) => assert.equal((await report(...args)).validation.decision, 'passed');
-  const allowed = async thread => assert.equal((await timed('permission', () => thread.waitFor('refund'))).decision, 'allowed');
+  const allowed = async thread => assert.equal((await timed('permission', () => thread.can('refund', { context: refundContext }))).decision, 'allowed');
   const blocked = async thread => {
-    await assert.rejects(thread.waitFor('refund', { timeout: 100 }), { code: 'THREADIFY_WAIT_TIMEOUT' });
+    await assert.rejects(thread.can('refund', { context: refundContext }), { code: 'THREADIFY_PERMISSION_DENIED' });
     result.checks.blockedWaits++;
   };
   const started = performance.now();
@@ -112,7 +130,7 @@ try {
           { amount: 25, currency: 'GBP', reference: 'INVALID' },
           { amount: 25, currency: 'GBP' },
         ]) {
-          await assert.rejects(report(thread, 'refund', 'success', context), error => /content/i.test(error.message));
+          await assert.rejects(thread.can('refund', { context }), { code: 'THREADIFY_PERMISSION_DENIED', message: /content/i });
           result.checks.contentRejections++;
         }
       }

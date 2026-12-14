@@ -203,7 +203,7 @@ func (r *queryResolver) Thread(ctx context.Context, id string) (*domain.Thread, 
 	// directly. This avoids scanning all PostgreSQL steps for a filtered step
 	// update in the live view.
 	sels := ExtractFieldSelections(ctx)
-	if sels.Has("refs") || sels.Has("teams") {
+	if sels.Has("refs") || sels.Has("teams") || sels.Has("createdBy") {
 		if err := r.BatchLoadThreadData(ctx, []*domain.Thread{thread}); err != nil {
 			return nil, err
 		}

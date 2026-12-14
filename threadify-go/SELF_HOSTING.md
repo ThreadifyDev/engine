@@ -44,8 +44,10 @@ restart the Engine to use the new executable. Stop a running Windows Engine
 before replacing its binary.
 
 Follow the configuration requirements under **Build and configure** below:
-supply your Registry license, PostgreSQL settings, and a persistent
-hash-chain secret. Start using the command printed by the installer, normally:
+supply your license key and PostgreSQL settings (hybrid post-quantum signing
+keys are auto-generated in PostgreSQL on first boot; optionally set
+`THREADIFY_SIGNING_MASTER_KEY` to encrypt private key seeds at rest). Start
+using the command printed by the installer, normally:
 
 ```sh
 "$HOME/.local/bin/threadify" --config "${XDG_CONFIG_HOME:-$HOME/.config}/threadify/config.yaml"
@@ -89,8 +91,8 @@ restarts. **Use config default** removes that override. YAML changes take effect
 after restarting the Engine; UI changes take effect immediately.
 
 The JavaScript SDK accepts this one address as `engineUrl` and derives its
-WebSocket and GraphQL routes. OTLP/HTTP and MCP addresses appear in collapsed
-setup sections. Reverse-proxy path prefixes are supported;
+WebSocket and GraphQL routes. The MCP address appears in collapsed
+setup sections, while OpenTelemetry traces are bridged via standalone `threadify-otel`. Reverse-proxy path prefixes are supported;
 the proxy must strip the prefix before forwarding requests to the Engine.
 The public URL is an advertised client address. It does not configure DNS, TLS,
 the listener or browser authentication origins. The embedded dashboard uses its
@@ -104,7 +106,7 @@ to save, or `DELETE /v1/engine/settings` to restore the config default.
 
 ## Engine CI and releases
 
-The engine uses `.github/jobs/engine-ci.yml` and `engine-release.yml`.
+The engine uses `.github/workflows/engine-ci.yml` and `engine-release.yml`.
 CI builds the Vite/React dashboard once on Node 24 and shares the static artifact
 between validation and publication. Go embeds those files in all three binaries;
 the Docker wrapper inherits the same UI. Generated assets are not committed.
@@ -115,8 +117,8 @@ For local source/Docker builds, prepare assets using [the dashboard instructions
 Engine pull requests run the shared and engine unit suites, release-version
 script and installer tests, GoReleaser validation, and compiled-binary E2E tests against
 throwaway PostgreSQL containers. The E2E suite includes entity
-profiles, rulebook creation and use, OTLP ingestion/completion, recorded trace
-timestamps, and hash verification.
+profiles, rulebook creation and use, recorded step timestamps, and post-quantum
+hash-chain verification.
 
 Validation and publishing share a Go module/build cache through
 `.github/actions/setup-engine-go`. Cache entries refresh per commit and fall back
@@ -279,6 +281,18 @@ The remaining NATS settings use built-in defaults. Supply broker authentication
 and transport protection through your deployment's existing NATS configuration.
 Do not point multiple embedded processes at the same JetStream directory.
 
+## Profile decisions in rulebooks
+
+The Engine defaults to `RULES_PROFILE_DECISIONS=observe` (YAML
+`rules.profile_decisions`). Profile-backed checks record would-be denials and
+unavailable inputs without blocking `can`. Ordinary rules still apply.
+
+Review `observed_denied` and `observed_unavailable` in the thread's
+`profileDecisions` and monitor `threadify_profile_decision_duration_seconds`
+by mode and outcome. Set `RULES_PROFILE_DECISIONS=enforce` on every Engine
+serving decisions when those checks should block a step. Restart the Engines
+after changing the setting.
+
 ## Durability and capacity
 
 Persistence remains asynchronous: a queued write may not yet be visible in
@@ -305,7 +319,7 @@ all engine operations are a single transaction spanning JetStream and PostgreSQL
 Use normal SIGTERM/SIGINT shutdown and allow the configured service/container stop
 grace period to cover draining. Unacknowledged work remains in JetStream for
 redelivery after restart. Retain and back up the broker volume alongside the
-PostgreSQL database and the hash-chain secret history.
+PostgreSQL database (which stores the `signing_keys` table) and `THREADIFY_SIGNING_MASTER_KEY` if configured.
 
 ## Upgrading an existing engine and writer deployment
 

@@ -28,11 +28,16 @@ export default rulebook("refunds", [
 ]);
 ```
 
-A rule runs `on` a step landing or a thread event (`"$thread.completed"`,
-`"$thread.cancelled"`, or `"$thread.*"` for either), `before` a step runs, or
-`after` a delay. Names in `on` starting with `$` are always events, never
-steps (the `$` keeps them apart from step names); an unknown one fails at compile. Versions stored before thread events existed
-still say `atThreadEnd: true`; the SDK reads that as `on: "$thread.*"`.
+Use `on` for a step, a thread event or a run outcome, `before` for a permission
+check, and `after` for a timer. A rule can call `ctx.triggerStep(name, input)`
+to queue a registered trigger-only SDK step or a hosted job. A `before` rule
+cannot queue work. Inspect `ctx.job` in `$job.completed` or `$job.failed`
+rules to react to the final result. See the [rule reference](../../documentation/core-concepts/rulebook-rules.mdx).
+
+Names beginning with `$` identify events. Use `on: "$thread.*"` to run a
+check whenever a thread ends, or `on: "$thread.completed"` to run it only
+when the thread completes.
+
 A check can `violate(message, { severity, evidence })`; a `before` rule can
 also `deny(message)`. A check that does neither passes.
 
@@ -143,7 +148,7 @@ Rulebooks have a `sharing` visibility setting: `private` (default), `teams`
 company; admin-only). Sharing is for **imports only** — recipient teams can read
 the shared rulebook (code, versions, explanation) and run `rule test`, but
 sharing never grants thread access and never changes who acts. If a shared rule
-calls `ctx.triggerJob` for an owning-team job, that trigger is skipped
+calls `ctx.triggerStep` for an owning-team job, that trigger is skipped
 on an importer's thread because the owning team isn't on the thread.
 
 - **Edge-by-edge sharing check:** Every import edge (including transitive ones)
@@ -207,7 +212,7 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
 - `threadify rule test <file> [selectors...] [--fail-on new-violations>0] [--fail-on deprecated-imports]` — backtests unsynced code (auto-detecting local sibling import overrides) and warns on deprecated imports
 - `threadify rule sync [file | folder] [--publish] [--y] [--force] [--fail-on deprecated-imports]` — syncs as draft by default, warns on shared reach and deprecated imports; a folder (default `threadify/rulebooks`) previews every changed rulebook and its new version, then asks once, catching remote conflicts
 - `threadify rule share <name> --private | --teams <slug,...> | --engine [--yes]` — updates sharing visibility (previews affected active importers before narrowing/unsharing)
-- `threadify rule deprecate <name> --message "..." [--date YYYY-MM-DD] | --clear` — marks or clears deprecation on a rulebook
+- `threadify rule deprecate <name> --message "..." [--date YYYY-MM-DD] | --remove` — marks or clears deprecation on a rulebook
 - `threadify rule delete <name> [--version N] [--yes]` — deletes a rulebook or version and lists blocking active importers on `409`
 
 ## Not done yet
@@ -222,7 +227,7 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
   values, concurrency, and a benchmark.
 - `internal/service/code_rulebooks_test.go`: version resolution and caching,
   step history and retries, `before` and thread-end decisions, verdict
-  mapping, the open step-state call, and uploads.
+  mapping, step-state updates, and uploads.
 - `internal/service/rulebook_sharing_test.go`: sharing matrix, admin no-bypass,
   transitive edges, unsharing and cache invalidation, running-thread completion,
   shared reads vs writes, delete guards, ingestion refusal, deprecation, and

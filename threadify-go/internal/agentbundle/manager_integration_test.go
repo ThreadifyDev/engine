@@ -47,7 +47,7 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 				return
 			}
 			rulebookReads.Add(1)
-			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+rulebookID+`","name":"Integration rulebook"},"version":{"source":"Feature: Checkout"}}}}`)
+			io.WriteString(w, `{"data":{"rulebook":{"rulebook":{"id":"`+rulebookID+`","name":"Integration rulebook"},"version":{"source":"import { rulebook } from '@threadify/rules'; export default rulebook('Checkout', [], { maxDuration: '1h' });"}}}}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

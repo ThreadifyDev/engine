@@ -28,7 +28,6 @@ Harnest serves its own chat playground. The connection defaults to the installed
 local Engine at `http://127.0.0.1:8086/mcp` over **Streamable HTTP**. It accepts
 `X-API-Key` or an OAuth bearer token with `query.execution.read`. The API key in
 this example stays in the agent process environment, never in prompts or chat.
-Existing `/sse` URLs remain available as a compatibility alias.
 
 The model endpoint is OpenAI-compatible; the example URL above is Ollama's
 OpenAI-compatible endpoint. Select your own available model. A remote model
@@ -103,10 +102,10 @@ configured Ollama-compatible model endpoint.
 
 The opt-in Engine binary test can run this agent with its configured model,
 make real `get_thread` MCP calls against synthetic fixture data, and verify
-OTLP ingestion in PostgreSQL. It exercises two Engine replicas and compares:
+OTLP trace forwarding (via `threadify-otel`) in PostgreSQL. It exercises two Engine replicas and compares:
 
 - Default `workflow.run_id` correlation: two agent traces share one thread.
-- `?use_workflow_run_id=false`: each trace keeps its own thread.
+- Trace-level correlation (`use_workflow_run_id: false` in `threadify-otel.yaml`): each trace keeps its own thread.
 - Custom span names, tool spans, and persisted trace IDs.
 
 Use the existing disposable binary-test settings (`THREADIFY_SMOKE_BINARY`,

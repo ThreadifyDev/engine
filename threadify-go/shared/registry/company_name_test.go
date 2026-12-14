@@ -51,10 +51,9 @@ func TestRenamePlaceholderOnlyReplacesThePlaceholder(t *testing.T) {
 	}
 }
 
-func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
-	pool := testPool(t)
-	ctx := context.Background()
-	_, err := pool.Exec(ctx, `
+func createTeamsTable(t *testing.T, db execer) {
+	t.Helper()
+	_, err := db.Exec(context.Background(), `
 		CREATE TABLE teams (
 			id VARCHAR(255) PRIMARY KEY,
 			company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -74,6 +73,12 @@ func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	createTeamsTable(t, pool)
 	s := testSnapshot()
 	s.WorkspaceName = "Acme Logistics Workspace"
 	r := &Runtime{cfg: Config{CompanyID: "company", InstallationID: newID()}, accountID: s.AccountID, pool: pool, snapshot: s, verified: time.Now()}
@@ -94,6 +99,36 @@ func TestInitializeStoreCreatesDefaultTeamWhenTeamsTableExists(t *testing.T) {
 	secondID, err := teams.DefaultID(ctx, pool, "company")
 	if err != nil || secondID != firstID {
 		t.Fatalf("default team changed across idempotent initializeStore: %q vs %q (err=%v)", firstID, secondID, err)
+	}
+}
+
+func TestDefaultTeamNameWithoutSignupName(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	createTeamsTable(t, pool)
+	s := testSnapshot()
+	r := &Runtime{cfg: Config{CompanyID: "company", InstallationID: newID()}, accountID: s.AccountID, pool: pool, snapshot: s, verified: time.Now()}
+	if err := r.initializeStore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkName := func(want string) {
+		t.Helper()
+		team, err := teams.Get(ctx, pool, "company", "default", false)
+		if err != nil || team.Name != want {
+			t.Fatalf("expected default team %q, got %+v err=%v", want, team, err)
+		}
+	}
+	checkName("Default")
+	for _, tc := range []struct{ workspace, want string }{
+		{"", "Default"},
+		{"owner@example.test Workspace", "Default"},
+		{"Acme Workspace", "Acme"},
+	} {
+		r.snapshot.WorkspaceName = tc.workspace
+		if err := r.reconcileCompanyName(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkName(tc.want)
 	}
 }
 

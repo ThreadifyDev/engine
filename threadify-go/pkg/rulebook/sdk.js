@@ -44,7 +44,7 @@
   // with a "$", so they can't be mistaken for step names: names starting with "$"
   // in `on` are always events, never steps.
   var THREAD_EVENTS = ["$thread.started", "$thread.completed", "$thread.cancelled", "$thread.closed", "$thread.*"];
-  // Hosted job outcomes: a run triggered by ctx.triggerJob(...) on this
+  // Run outcomes: a run triggered by ctx.triggerStep(...) on this
   // thread finished for good (completed, or failed after its last retry).
   var JOB_EVENTS = ["$job.completed", "$job.failed", "$job.*"];
   var ON_EVENTS = THREAD_EVENTS.concat(JOB_EVENTS);
@@ -179,7 +179,7 @@
     var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
       return lit || " ";
     });
-    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerJob\s*\(\s*["']([^"']+)["']/g;
+    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerStep\s*\(\s*["']([^"']+)["']/g;
     var out = [];
     var seen = {};
     var m;
@@ -792,24 +792,24 @@
         var reasonText = reason === undefined || reason === null ? "" : message(reason);
         verdict.closeThread = { status: closeStatus, reason: reasonText };
       },
-      triggerJob: function (jobName, input) {
+      triggerStep: function (stepName, input) {
         if (isBefore) {
-          throw new Error("triggerJob() cannot be called in a before rule.");
+          throw new Error("triggerStep() cannot be called in a before rule.");
         }
-        if (typeof jobName !== "string" || !jobName.trim()) {
-          throw new TypeError("triggerJob(job, input?) requires a non-empty job name");
+        if (typeof stepName !== "string" || !stepName.trim()) {
+          throw new TypeError("triggerStep(name, input?) requires a non-empty step name");
         }
         if (verdictTriggers.length >= MAX_TRIGGERS_PER_RULE) {
-          throw new Error('Rule "' + rule.name + '" exceeded maximum of ' + MAX_TRIGGERS_PER_RULE + ' triggerJob() calls');
+          throw new Error('Rule "' + rule.name + '" exceeded maximum of ' + MAX_TRIGGERS_PER_RULE + ' triggerStep() calls');
         }
         var clonedInput = {};
         if (input !== undefined && input !== null) {
           if (!isPlainObject(input)) {
-            throw new TypeError("triggerJob(job, input?) input must be a plain JSON object");
+            throw new TypeError("triggerStep(name, input?) input must be a plain JSON object");
           }
           clonedInput = parse(stringify(input));
         }
-        verdictTriggers.push({ job: jobName.trim(), input: clonedInput });
+        verdictTriggers.push({ job: stepName.trim(), input: clonedInput });
       }
     });
     try {

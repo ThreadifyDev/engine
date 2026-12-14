@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import {
@@ -15,46 +14,55 @@ import {
   RefreshCw,
   StopCircle,
   Trash2,
+  UserPlus,
   ChevronDown,
   MoreHorizontal,
   X,
 } from 'lucide-react';
 import { getConfig } from '~/config.client';
-import { graphqlClient, type StepStateInfo, type Thread } from '~/lib/graphql';
+import { graphqlClient, type StepStateInfo, type TeamRef, type Thread } from '~/lib/graphql';
 import { usePermissions } from '~/components/SessionProvider';
 import type { StepRules } from './execution';
-import { TeamChip } from '~/components/TeamChip';
+import { ThreadRulebookLink } from './ThreadRulebookLink';
 
 export interface ThreadHeaderProps {
   thread: Thread;
   rules: Map<StepStateInfo, StepRules>;
-  liveConnected: boolean;
+  liveConnected?: boolean;
   isRefetching: boolean;
+  onInvite?: () => void;
   onEndThread?: () => void;
   onDeleteThread?: () => void;
 }
 
+const emailInName = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+
+function teamLabel(team: TeamRef) {
+  // Older engines can still send the signup address in the default team name.
+  const name = team.isDefault && emailInName.test(team.name) ? 'Default' : team.name;
+  return team.deleted ? `${name} (deleted)` : name;
+}
+
+function creatorLabel(name: string) {
+  const displayName = name.split(/\s+/).filter(word => !emailInName.test(word)).join(' ');
+  return displayName || name.split('@')[0];
+}
+
 function ThreadRulebook({ thread, asTitle = false }: { thread: Thread; asTitle?: boolean }) {
-  const { rulebookId, rulebookName, rulebookVersion } = thread;
+  const { rulebookName, rulebookVersion } = thread;
   if (!rulebookName) return null;
 
-  const to = rulebookId && rulebookVersion ? `/u/rulebooks/${rulebookId}/versions/${rulebookVersion}` : undefined;
   const className = `inline-flex max-w-full items-center gap-1.5 rounded-md align-middle ${asTitle
     ? 'text-ink'
     : 'bg-pitch-100 px-2.5 py-1 text-sm font-bold text-pitch-950'}`;
-  const label = (
-    <>
+  return (
+    <ThreadRulebookLink name={rulebookName} thread={thread} className={`${className} group hover:bg-pitch-200 focus-visible:outline-2 focus-visible:outline-offset-2`}>
       <BookOpen aria-hidden="true" className="h-4 w-4 shrink-0 text-pitch-dark" />
       <span className="sr-only">Rulebook</span>
-      <span className="min-w-0 [overflow-wrap:anywhere]">{rulebookName}</span>
+      <span className="min-w-0 underline decoration-pitch-800/40 underline-offset-2 group-hover:decoration-current [overflow-wrap:anywhere]">{rulebookName}</span>
       {!!rulebookVersion && <span className="font-mono text-xs font-bold text-pitch-800">v{rulebookVersion}</span>}
-      {to && <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-pitch-800" />}
-    </>
+    </ThreadRulebookLink>
   );
-
-  return to ? (
-    <Link to={to} className={`${className} underline-offset-2 hover:underline`}>{label}</Link>
-  ) : <span className={className}>{label}</span>;
 }
 
 export function ThreadHeader({
@@ -62,6 +70,7 @@ export function ThreadHeader({
   rules,
   liveConnected,
   isRefetching,
+  onInvite,
   onEndThread,
   onDeleteThread,
 }: ThreadHeaderProps) {
@@ -183,12 +192,15 @@ export function ThreadHeader({
     setTimeout(() => setCopiedProof(false), 2000);
   };
 
-  // Resolve owner name from ownerId
-  const { data: resolvedOwner } = useQuery({
-    queryKey: ['resolveOwner', thread.ownerId],
+  // Older engines only supply the owner ID.
+  const creator = thread.createdBy?.trim();
+  const creatorName = creator && creator !== thread.ownerId ? creator : undefined;
+  const { data: resolvedOwner, isLoading: resolvingOwner } = useQuery({
+    queryKey: ['resolveActor', thread.ownerId],
     queryFn: () => graphqlClient.resolveActors([thread.ownerId]),
-    enabled: !!thread.ownerId,
+    enabled: !!thread.ownerId && !creatorName,
   });
+  const ownerName = resolvedOwner?.find(actor => actor.id === thread.ownerId)?.name?.trim();
 
   const copyThreadId = () => {
     navigator.clipboard.writeText(thread.id);
@@ -205,6 +217,9 @@ export function ThreadHeader({
   };
 
   const config = statusConfig[thread.status as keyof typeof statusConfig] || statusConfig.active;
+  const isActive = thread.status === 'active';
+  const streaming = isActive && liveConnected !== undefined;
+  const connectionLabel = liveConnected ? 'Live updates connected' : 'Connecting to live updates';
   const title = thread.label || thread.rulebookName;
   const rulebookIsTitle = !!thread.rulebookName && title === thread.rulebookName;
   const integrityBadgeClass = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg py-1 text-xs font-semibold lg:min-h-0 lg:rounded-full lg:border-2 lg:px-2.5 lg:font-extrabold';
@@ -218,8 +233,23 @@ export function ThreadHeader({
           {title && <span className="hidden lg:inline"> ({thread.id.split('-').pop()})</span>}
         </h1>
         <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 lg:contents">
-          <span className={`rounded-lg px-2 py-1 text-xs font-semibold lg:rounded-full lg:border-2 lg:px-2.5 lg:font-extrabold ${config.color}`}>
+          <span
+            role="status"
+            title={streaming ? connectionLabel : undefined}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold lg:rounded-full lg:border-2 lg:px-2.5 lg:font-extrabold ${config.color}`}
+          >
+            {streaming && (
+              <span className="flex h-3 w-3 items-center justify-center">
+                {isRefetching ? (
+                  <RefreshCw aria-label="Refreshing" className="h-3 w-3 motion-safe:animate-spin" />
+                ) : (
+                  <span aria-hidden="true" className={`h-2 w-2 rounded-full ${liveConnected ? 'bg-blue-700' : 'bg-amber-700'}`} />
+                )}
+              </span>
+            )}
             {config.label}
+            {streaming && !liveConnected && <span aria-hidden="true">· Connecting…</span>}
+            {streaming && <span className="sr-only">, {connectionLabel}</span>}
           </span>
           {totalViolationCount > 0 && (
             <span
@@ -228,17 +258,6 @@ export function ThreadHeader({
             >
               <AlertTriangle className="w-3.5 h-3.5 text-orange-800 shrink-0" />
               {totalViolationCount} {totalViolationCount === 1 ? 'Violation' : 'Violations'}
-            </span>
-          )}
-          {thread.status === 'active' && (
-            <span
-              role="status"
-              aria-label={liveConnected ? 'Live updates connected' : 'Connecting to live updates'}
-              className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-blue-700"
-            >
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${liveConnected ? 'bg-blue-500' : 'bg-amber-500'}`} />
-              {liveConnected ? 'Live' : 'Connecting…'}
-              {isRefetching && <RefreshCw aria-label="Refreshing" className="h-3 w-3 animate-spin" />}
             </span>
           )}
 
@@ -518,6 +537,20 @@ export function ThreadHeader({
                 {copied ? <Check className="h-3.5 w-3.5 shrink-0 text-green-700" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
                 {copied ? 'Copied thread ID' : 'Copy thread ID'}
               </button>
+              {isActive && thread.viewerCanInvite && onInvite && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsOpen(false);
+                    onInvite();
+                  }}
+                  className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-ink hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cloud-dark lg:min-h-0"
+                >
+                  <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                  Invite a team
+                </button>
+              )}
               {showEndThread && (
                 <button
                   type="button"
@@ -555,15 +588,12 @@ export function ThreadHeader({
         {/* Metadata Row */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600">
           {!rulebookIsTitle && <ThreadRulebook thread={thread} />}
-          {(thread.teams ?? []).length > 0 && (
-            <div className="flex min-w-0 max-w-full items-center gap-1.5 flex-wrap">
-              <span className="text-gray-500 lg:hidden">Team</span>
-              {(thread.teams ?? []).map((t) => (
-                <div key={t.id} className="min-w-0 max-w-full">
-                  <span className="break-all font-medium text-gray-900 lg:hidden">{t.name}{t.deleted ? ' (deleted)' : ''}</span>
-                  <span className="hidden lg:inline"><TeamChip team={t} /></span>
-                </div>
-              ))}
+          {!!thread.teams?.length && (
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="shrink-0 text-gray-500">{thread.teams.length === 1 ? 'Team' : 'Teams'}</span>
+              <span className="min-w-0 font-medium text-gray-900 [overflow-wrap:anywhere]">
+                {thread.teams.map(teamLabel).join(', ')}
+              </span>
             </div>
           )}
           {thread.tags && thread.tags.length > 0 && (
@@ -586,11 +616,11 @@ export function ThreadHeader({
             </div>
           )}
 
-          {thread.ownerId && (
+          {(creatorName || thread.ownerId) && (
             <div className="flex min-w-0 items-start gap-2 lg:items-center">
               <span className="shrink-0 text-gray-500">Created By</span>
-              <span className="min-w-0 break-all font-medium text-gray-900">
-                {resolvedOwner?.[0]?.name || thread.ownerId}
+              <span className="min-w-0 break-words font-medium text-gray-900">
+                {creatorLabel(creatorName || ownerName || '') || (resolvingOwner ? 'Loading…' : 'Name unavailable')}
               </span>
             </div>
           )}

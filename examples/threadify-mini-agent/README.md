@@ -7,10 +7,10 @@ Browser -> support agent -> customer/order/ticket tools -> SQLite
                  |
            OTLP trace spans
                  v
-        Threadify :8083 -> PostgreSQL
-                 ^
-              GraphQL
-                 |
+         threadify-otel -> Threadify :8083 -> PostgreSQL
+                                ^
+                             GraphQL
+                                |
 Browser -> analyst agent
 ```
 

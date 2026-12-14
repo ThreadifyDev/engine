@@ -41,8 +41,6 @@ threadify-go/baseline-5000-users-heap.pprof
 threadify-go/go.mod
 threadify-go/go.sum
 start
-test-app/node_modules/
-test-app/package-lock.json
 node_modules/
 .DS_Store
 web/.gitt/**

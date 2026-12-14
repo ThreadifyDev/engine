@@ -186,6 +186,50 @@ func TestSDKRPCWatchReadyPushAndDisconnectCleanup(t *testing.T) {
 	require.Eventually(t, func() bool { return len(handler.snapshot()) == 0 && svc.closed.Load() == 1 }, time.Second, time.Millisecond)
 }
 
+func TestSDKRPCBrowserRecordsScopedStepByKey(t *testing.T) {
+	handler, svc, server := rpcTestServer(t)
+	const origin = "https://app.example"
+	handler.originAllowed = func(r *http.Request) bool { return r.Header.Get("Origin") == origin }
+	sessionID := rpcConnect(t, server, connect.WithGRPCWeb())
+	session := handler.snapshot()[0]
+	session.opMu.Lock()
+	session.ws.browserToken, session.ws.browserOrigin = "grant", origin
+	session.opMu.Unlock()
+	handler.verifyBrowser = func(context.Context, string, string) (*sharedauth.BrowserCapability, error) {
+		return &sharedauth.BrowserCapability{
+			OwnerID: "owner", CompanyID: "company", TeamID: "team", IsDefaultTeam: true,
+			Actions: []string{ActionStartThread, ActionRecordThreadEvent}, ThreadKeys: []string{"cart:123"},
+		}, nil
+	}
+	client := rpcClient[sdkpb.RecordThreadEventRequest](server, "RecordThreadEvent", connect.WithGRPCWeb())
+	report := func(key string) (*connect.Response[sdkpb.OperationResponse], error) {
+		req := rpcRequest(&sdkpb.RecordThreadEventRequest{
+			ThreadKey: key, StepName: "checkout", Status: "success", Context: map[string]string{"region": "eu"},
+			StartedAt: "2026-12-01T10:00:00Z", FinishedAt: "2026-12-01T10:00:05Z",
+			SubSteps: []*sdkpb.SubStep{{Name: "validate_cart", Status: "success"}},
+		}, sessionID)
+		req.Header().Set("Origin", origin)
+		return client.CallUnary(context.Background(), req)
+	}
+	_, err := report("cart:456")
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	require.Zero(t, svc.started.Load())
+	require.Empty(t, svc.records)
+	reply, err := report("cart:123")
+	require.NoError(t, err)
+	require.Equal(t, StatusSuccess, reply.Msg.Status)
+	require.Equal(t, "thread-cart:123", reply.Msg.Data.AsMap()["threadId"])
+	require.EqualValues(t, 1, svc.started.Load())
+	require.Len(t, svc.records, 1)
+	event := <-svc.records
+	require.Equal(t, "thread-cart:123", event.ThreadID)
+	require.Equal(t, "eu", event.Context["region"])
+	require.Equal(t, "2026-12-01T10:00:00Z", event.StartedAt)
+	require.Equal(t, "2026-12-01T10:00:05Z", event.FinishedAt)
+	require.Len(t, event.SubSteps, 1)
+	require.Equal(t, "validate_cart", event.SubSteps[0].Name)
+}
+
 func TestSDKRPCBrowserScopeOriginRenewalAndPreflight(t *testing.T) {
 	handler, svc, server := rpcTestServer(t)
 	handler.originAllowed = func(r *http.Request) bool { return r.Header.Get("Origin") == "https://app.example" }

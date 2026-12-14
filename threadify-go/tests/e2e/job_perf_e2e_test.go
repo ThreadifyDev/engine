@@ -388,7 +388,7 @@ export default rulebook("baseline_orders", [
 
 	// Stage B: Full Load Test — 240 threads (180 happy-path paid orders + 60 unsettled-refund violations)
 	// Each thread runs:
-	//   1 ingested step -> Rulebook #1 -> ctx.triggerJob (2 HTTP steps + refs + context) -> Rulebook #2 -> ctx.closeThread + Post-Quantum Seal!
+	//   1 ingested step -> Rulebook #1 -> ctx.triggerStep (2 HTTP steps + refs + context) -> Rulebook #2 -> ctx.closeThread + Post-Quantum Seal!
 	const happyThreads = 180
 	const refundThreads = 60
 	const totalJobThreads = happyThreads + refundThreads

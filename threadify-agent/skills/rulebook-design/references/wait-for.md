@@ -18,21 +18,29 @@ Two SDK calls, one looking forward and one looking back:
   event. It throws `THREADIFY_VALIDATION_VIOLATED`, `THREADIFY_STEP_FAILED` or
   `THREADIFY_VALIDATION_UNAVAILABLE` when the step isn't correct.
 
-In the JavaScript SDK:
+This JavaScript example assumes `thread` already has a rulebook. A thread
+without one will deny `can`. A declined payment ends the step without waiting
+for a settlement that will never happen.
 
 ```js
 const grant = await thread.can('charge_payment', { context: { amount }, timeout: 10000 });
-const outcome = await chargePayment();
-await thread.step('charge_payment').addContext(outcome).success();
+const outcome = await thread.step('charge_payment', async ctx => {
+  ctx.addContext({ amount });
+  const payment = await chargePayment();
+  if (payment.declined) ctx.failed('Card declined');
+  return payment;
+});
 
-await thread.waitFor('funds_settled', { timeout: 30000 }); // another service's step
+if (!outcome.declined) {
+  await thread.waitFor('funds_settled', { timeout: 30000 });
+}
 ```
 
-Use `.success(message, { waitFor: true })` or `.failed(message, { waitFor: true })`
+Call `ctx.waitFor()` inside the step callback
 to await validation of that exact reported event. If that response times out
 after the event was accepted, recover with
 `thread.waitFor(stepName, { stepId: error.stepId })`; do not report the event
-again. Cancel an unreported reservation with `grant.cancel()` when abandoning it.
+again. If you abandon the action before the step begins, call `await grant.cancel()`.
 
 An approval is an ordinary step. To require a new approval for every attempt,
 compare timestamps in a `before` rule (latest approval newer than the latest

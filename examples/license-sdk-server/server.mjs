@@ -53,16 +53,21 @@ export function createDemoServer(config) {
           const previous = threads.get(id);
           if (!previous) throw Object.assign(new Error('Thread was not created by this demo process'), {status: 404});
           const input = await body(req);
-          const thread = await (await connected()).thread(previous.threadKey);
-          threads.set(id, thread);
+          const client = await connected();
           if (action === 'steps') {
-            const step = thread.step(input.name || 'processed').addContext(input.context || {});
-            if (input.idempotencyKey) step.idempotencyKey(input.idempotencyKey);
-            result = await step.success(input.message || 'Processed by the Node SDK server');
-          } else if (action === 'refs') {
-            result = await thread.addRefs(input.refs || {});
+            const scope = await client.step({ threadId: id }, input.name || 'processed', ctx => {
+              ctx.addContext(input.context || {});
+              if (input.idempotencyKey) ctx.idempotencyKey(input.idempotencyKey);
+              ctx.success(input.message || 'Processed by the Node SDK server');
+              return ctx;
+            });
+            result = scope.result;
           } else {
-            result = await thread.complete(input.reason || 'Completed by the Node SDK server');
+            const thread = await client.thread(previous.threadKey);
+            threads.set(id, thread);
+            result = action === 'refs'
+              ? await thread.addRefs(input.refs || {})
+              : await thread.complete(input.reason || 'Completed by the Node SDK server');
           }
         } else throw Object.assign(new Error('Method not allowed'), {status: 405});
       }

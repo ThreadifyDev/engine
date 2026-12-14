@@ -132,7 +132,7 @@ func jobGraphEventNodeID(rulebookRec, ev string) string {
 }
 
 func jobGraphExtractRulebookRules(ver *domain.StoredRulebookVersion, rules []rulebook.Rule) []rulebook.Rule {
-	if len(rules) == 0 || !strings.Contains(ver.Content, "triggerJob") {
+	if len(rules) == 0 || !strings.Contains(ver.Content, "triggerStep") {
 		return rules
 	}
 	for _, r := range rules {
@@ -174,7 +174,7 @@ func (b *jobFlowGraphBuilder) addRuleTriggers(cName, rNodeID string, triggers []
 			From:     rNodeID,
 			To:       wfNodeID,
 			Kind:     "triggers_job",
-			Label:    "triggerJob",
+			Label:    "triggerStep",
 			Rulebook: cName,
 		})
 		b.referencedJobs[wfName] = append(b.referencedJobs[wfName], rNodeID)
@@ -235,7 +235,7 @@ func (b *jobFlowGraphBuilder) loadRulebooks(ctx context.Context) {
 			continue
 		}
 		var parsed codeRulebookGraph
-		if len(ver.Graph) == 0 || json.Unmarshal(ver.Graph, &parsed) != nil || parsed.Format != codeRulebookFormat {
+		if len(ver.Graph) == 0 || json.Unmarshal(ver.Graph, &parsed) != nil {
 			continue
 		}
 		rules := jobGraphExtractRulebookRules(ver, parsed.Rules)
@@ -460,7 +460,7 @@ func (b *jobFlowGraphBuilder) addHostedJobNode(rec domain.LiveJobRecord) {
 		b.warnings = append(b.warnings, FlowGraphWarning{
 			Code:     "unused_job",
 			Severity: "info",
-			Message:  fmt.Sprintf("Job %q is not referenced by any rule's ctx.triggerJob(...) call", rec.Job.Name),
+			Message:  fmt.Sprintf("Job %q is not referenced by any rule's ctx.triggerStep(...) call", rec.Job.Name),
 			Nodes:    []string{wfNodeID},
 		})
 	}
@@ -613,7 +613,7 @@ func (b *jobFlowGraphBuilder) buildResponse() FlowGraphResponse {
 }
 
 // FlowGraph dynamically stitches together input mappings, code rulebooks/rules,
-// explicit rule -> job triggers (`ctx.triggerJob`), and job-produced
+// explicit rule -> job triggers (`ctx.triggerStep`), and job-produced
 // ledger steps (`ctx.step`) into a directed topology graph with diagnostics.
 func (s *JobService) FlowGraph(ctx context.Context, companyID, rulebookFilter string, includeDrafts bool) (int, any) {
 	b := newJobFlowGraphBuilder(s, companyID, rulebookFilter, includeDrafts)

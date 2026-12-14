@@ -44,7 +44,9 @@ type AgentState = {
   messages: AgentMessage[];
   composer: string;
   setComposer: (value: string) => void;
-  sendMessage: (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft }) => void;
+  attachments: File[];
+  setAttachments: (files: File[]) => void;
+  sendMessage: (text: string, options?: { displayText?: string; context?: AgentContext; intake?: IntakeDraft; files?: File[] }) => void;
   newConversation: () => void;
   isSending: boolean;
   error: string;

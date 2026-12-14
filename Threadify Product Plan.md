@@ -11,7 +11,7 @@ The plan in priority order: what must come first, what's nice to have next, and 
 - **Threadify judges, it doesn't fix.** It records steps, checks them against the rulebook for that process, and can stop a step before it runs (SDK `waitFor`). The team and their systems decide the fix.
 - **Verdicts are the product.** Capture and connectors exist to feed and spread the verdicts. Comparisons: *Segment* (capture once, send anywhere) plus *Stripe Radar* (judge every event, stop the bad ones). Threadify must never become just a data pipe.
 - **Threadify is infrastructure first.** Engineers write rulebooks as code and ship them from their repo. The dashboard is where people look at threads, verdicts and versions; it isn't the main place rules are built.
-- **Many small rulebooks, not one big one.** Each process or type of thread gets its own small, manageable rulebook (contract), e.g. order fulfilment, refunds, onboarding. Each one keeps its steps and rules together. There are no separate "bindings" files that drift from the rules. Connector mappings only name steps and say which rulebook a thread follows; they never redefine rules.
+- **Many small rulebooks, not one big one.** Each process or type of thread gets its own small, manageable rulebook, e.g. order fulfilment, refunds, onboarding. Each one keeps its steps and rules together. There are no separate "bindings" files that drift from the rules. Connector mappings only name steps and say which rulebook a thread follows; they never redefine rules.
 - **Rulebooks are TypeScript code.** They're written with the rules SDK, a TypeScript-only package that ships inside the engine (it isn't published) and is separate from the capture SDKs. The engine runs them. Each rule sees the thread as it stands and can raise a violation or deny a step. One language keeps the engine to one built-in runtime.
 - **Anyone can read a rulebook.** Threadify derives the outline from the code and labels AI-generated descriptions of each check.
 - **Rulebooks can import other rulebooks.** Shared rules are written once and reused, so each rulebook stays small. **Imports follow the latest published version by default; users can pin a version.**
@@ -117,7 +117,7 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 | Item | What lives there | Moves from |
 |---|---|---|
 | **Threads** | Thread list and search (by rulebook, tag, ref, status, date), thread detail (steps, verdicts, evidence, integrity check) | Current threads views |
-| **Rulebooks** | All rulebooks, grouped by process, each showing its status (Draft, Testing, Live). **Generate from threads** starts a new draft | Current contracts views |
+| **Rulebooks** | All rulebooks, grouped by process, each showing its status (Draft, Testing, Live). **Generate from threads** starts a new draft | Rulebook list and detail views |
 | **Connectors** | **Inputs:** OpenTelemetry, Browser, Webhooks *(new)*, Databases *(next)*. **Outputs:** Postgres *(next)*, ClickHouse and BigQuery *(later)* | OTel trace ingestion rules (from Settings), Browser mapping rules (from dashboard) |
 | **Settings** | Teams and roles, API keys and service accounts, **AI** *(new)*, Engine, Plan and billing | Teams and API keys move here |
 
@@ -163,7 +163,7 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 - The CLI downloads it from the engine into the project (e.g. `threadify rule setup`). That gives the IDE types and autocomplete, and lets the CLI compile and type-check rulebooks for `rule test` and `rule sync`.
 - Because it comes from the engine the user talks to, its version always matches what that engine can run.
 - A rulebook is a list of rules, e.g. `rulebook('refunds', [buildRule(...)])`, and can import other rulebooks (latest by default, pin optional).
-- **Each rule says when it runs:** when a step lands (`on`), before a step runs to answer `waitFor` (`before`), after a period of time from thread start or from a step (`after`), or when the thread ends (`atThreadEnd`).
+- **Each rule says when it runs:** when a step lands (`on`), before a step runs to answer `waitFor` (`before`), after a period of time from thread start or from a step (`after`), or when the thread ends (`on: "$thread.*"`).
 - A check gets the thread as it stands (refs, tags, and every step with its status, context, actor and times) plus the step being judged. It can `violate(...)` with a message, severity and evidence, or `deny(...)` to make `waitFor` reject. Otherwise the rule passes.
 - Outputs stay the same as today (`rule.violated`, `rule.passed` and `waitFor` decisions), so subscriptions, reactions and output connectors don't change.
 

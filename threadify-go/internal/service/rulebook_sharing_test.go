@@ -644,20 +644,20 @@ func TestRulebookSharing_SharedRuleJobTriggerSkippedOnImporterThread(t *testing.
 	teamACtx := sharingTestCtx("team-a-id", false)
 	teamBCtx := sharingTestCtx("team-b-id", false)
 
-	// Team A's shared rulebook calls ctx.triggerJob("owner_wf").
+	// Team A's shared rulebook calls ctx.triggerStep("owner_wf").
 	sharedJS := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("shared_wf_rb", [
   buildRule("trigger_owner", {
     on: "take_payment",
-    check(ctx) { ctx.triggerJob("owner_wf", { ok: true }); }
+    check(ctx) { ctx.triggerStep("owner_wf", { ok: true }); }
   })
 ]);`
-	// Team B's importing rulebook calls ctx.triggerJob("importer_wf").
+	// Team B's importing rulebook calls ctx.triggerStep("importer_wf").
 	importerJS := `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("importer_wf_rb", [
   buildRule("trigger_importer", {
     on: "take_payment",
-    check(ctx) { ctx.triggerJob("importer_wf", { ok: true }); }
+    check(ctx) { ctx.triggerStep("importer_wf", { ok: true }); }
   })
 ], { imports: ["shared_wf_rb"] });`
 

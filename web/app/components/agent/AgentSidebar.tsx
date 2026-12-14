@@ -1,8 +1,9 @@
 import { useEffect, useRef, type FormEvent } from 'react';
-import { ArrowUp, Check, ChevronRight, FileCode2, GitBranch, Loader2, MapPin, Plus, ScanLine, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, FileCode2, GitBranch, Loader2, MapPin, Paperclip, Plus, ScanLine, Square, X } from 'lucide-react';
 import AgentMarkdown from './AgentMarkdown';
 import ChatCardView from './ChatCardView';
-import ProcessSetup, { IntakeAttachments, IntakeProgress } from './ProcessSetup';
+import AgentAttachments from './AgentAttachments';
+import ProcessSetup, { IntakeProgress } from './ProcessSetup';
 import AgentActivity from './AgentActivity';
 import { useNavigate } from 'react-router';
 import { useAgent } from './agent-context';
@@ -13,11 +14,11 @@ import { processAgentPrompt } from '~/lib/process-design';
 import Alert from '~/components/Alert';
 import { agentError, isFusedAICreditError } from './agent-error';
 
-const taskIcons = { process: GitBranch, rulebook: FileCode2, extraction: ScanLine, investigation: GitBranch };
+const taskIcons = { rulebook: FileCode2, extraction: ScanLine, investigation: GitBranch };
 const focusStyle = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cloud-dark';
 
 export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
-  const { processSetup, submitIntake, setProcessSetup, processReviewBlocked, openProcessSetup, agentStatus, checkingAgentStatus, refreshAgentStatus, closeAgent, context, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
+  const { processSetup, submitIntake, setProcessSetup, processReviewBlocked, attachments, agentStatus, checkingAgentStatus, refreshAgentStatus, closeAgent, context, includeContext, setIncludeContext, detailed, setDetailed, waitingForAnswer, answerQuestion, editChatDraft, messages, composer, setComposer, sendMessage, newConversation, isSending, error, stop } = useAgent();
   const { can, canAny } = usePermissions();
   const navigate = useNavigate();
   const creditError = isFusedAICreditError(error);
@@ -27,7 +28,7 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
   const reviewingProcess = context.resource?.designID;
   const showingChat = !processSetup;
   const messageText = processSetup?.text ?? composer;
-  const canSend = processSetup ? !processSetup.saving && !isSending && Boolean(messageText.trim() || processSetup.files.length) : isReady && Boolean(messageText.trim());
+  const canSend = processSetup ? !processSetup.saving && !isSending && Boolean(messageText.trim() || processSetup.files.length) : isReady && Boolean(messageText.trim() || attachments.length);
   const panel = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
@@ -68,11 +69,10 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
     if (!canSend || isSending) return;
     followResponse.current = true;
     if (processSetup) void submitIntake();
-    else sendMessage(composer);
+    else sendMessage(composer, { files: attachments });
     input.current?.focus();
   };
   const startExample = (task: PreviewTask) => {
-    if (task === 'process') return openProcessSetup();
     const example = previewTasks.find(item => item.id === task)!;
     if (isReady && !isSending) sendMessage(example.prompt);
     input.current?.focus();
@@ -91,10 +91,6 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
         </header>
 
         {!processSetup && <div className="shrink-0 border-b-2 border-ink/15 bg-white/60 px-5 py-3">
-          {(messages.length > 0 || reviewingProcess) && <button type="button" onClick={() => openProcessSetup()} disabled={isSending} title="Start or resume with the process design skill"
-            className={`float-right ml-2 flex items-center gap-1 rounded-md px-1 text-xs font-extrabold hover:underline disabled:opacity-50 ${focusStyle}`}>
-            <GitBranch className="h-3.5 w-3.5" />Process design
-          </button>}
           <div className="flex items-center gap-2 text-xs text-stone-500"><MapPin className="h-3.5 w-3.5 shrink-0" /><span>Viewing</span><span className="truncate font-medium text-stone-800">{context.title}</span></div>
           {context.detail && <p title={context.detail} className="mt-1 truncate pl-[22px] font-mono text-[10px] text-stone-400">{context.detail}</p>}
         </div>}
@@ -119,28 +115,31 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
                 className={`rounded-xl border-2 border-ink bg-white px-3 py-2 text-xs font-bold shadow-sm hover:bg-sun-light disabled:opacity-50 ${focusStyle}`}>What needs my attention?</button>
             </div>
           ) : !processSetup && messages.length === 0 ? (
-            <div className="px-6 pb-7 pt-9 sm:pt-12">
-              <AgentBot className="mb-5 h-20 w-auto animate-bob motion-reduce:animate-none" />
-              <p className="eyebrow mb-4">Your workspace companion</p>
-              <h3 className="font-display text-[30px] leading-tight text-ink">What are we<br />working on?</h3>
-              <p className="mt-3 max-w-[300px] text-[13px] font-semibold leading-[1.7] text-stone-600">From the first rule to the next step.<br />Ask, inspect, and draft right where you work.</p>
-              <div className="mt-7 space-y-2.5">
+            <div className="px-5 py-5">
+              <h3 className="font-display text-xl leading-tight text-ink">What are we working on?</h3>
+              <p className="mt-2 text-[13px] leading-5 text-stone-600">Describe what you need. You can attach documents for context.</p>
+              {!composer.trim() && !attachments.length && <div className="mt-4 space-y-2.5">
                 {visibleTasks.map(task => {
                   const Icon = taskIcons[task.id];
-                  return <button key={task.id} disabled={!isReady && task.id !== 'process'} onClick={() => startExample(task.id)} className={`group press disabled:cursor-not-allowed disabled:opacity-50 flex w-full items-center gap-3 rounded-xl border-2 border-ink bg-white p-3.5 text-left shadow-sm hover:bg-sun-light ${focusStyle}`}>
+                  return <button key={task.id} disabled={!isReady || isSending} onClick={() => startExample(task.id)} className={`group press disabled:cursor-not-allowed disabled:opacity-50 flex w-full items-center gap-3 rounded-xl border-2 border-ink bg-white p-2.5 text-left shadow-sm hover:bg-sun-light ${focusStyle}`}>
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-sun text-ink"><Icon className="h-4 w-4" strokeWidth={2.2} /></div>
                     <div className="min-w-0 flex-1"><p className="text-xs font-extrabold">{task.title}</p><p className="mt-1 text-[11px] text-stone-500">{task.description}</p></div><ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
                   </button>;
                 })}
-              </div>
-              <p className="mt-5 text-[11px] leading-relaxed text-stone-400">Choose a task or describe what you need.</p>
+              </div>}
             </div>
           ) : messages.length > 0 && (
             <div role="log" aria-label="Agent conversation" aria-live="polite" aria-relevant="additions" className="space-y-7 px-5 py-6">
               {messages.map(message => message.role === 'user' ? (
                 <div key={message.id} className="ml-8 rounded-2xl rounded-br-sm border-2 border-ink bg-sun-light px-4 py-3 shadow-sm">
                   {message.context && <div className="mb-2 flex min-w-0 items-center gap-1 text-[10px] text-stone-500" title={message.context.path}><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{message.context.title}{message.context.detail ? ` · ${message.context.detail}` : ''}</span></div>}
-                  <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">{message.text}</p>
+                  {message.text && <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">{message.text}</p>}
+                  {message.attachments?.map((file, i) => (
+                    <div key={i} className="mt-1 text-xs first:mt-0">
+                      <span className="flex items-center gap-1.5 font-bold"><Paperclip className="h-3.5 w-3.5 shrink-0" /><span className="min-w-0 truncate" title={file.name}>{file.name}</span></span>
+                      {file.warnings.map((warning, index) => <p key={index} className="mt-1 text-amber-900">{warning}</p>)}
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div key={message.id}>
@@ -172,19 +171,19 @@ export default function AgentSidebar({ isCompact }: { isCompact: boolean }) {
             <p role="status" className="min-w-0 flex-1 text-xs leading-relaxed text-stone-500">Choose an option or write your answer in the card above.</p>
             <button type="button" onClick={stop} aria-label="Stop response" className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-500 hover:text-stone-800 ${focusStyle}`}><Square className="h-3.5 w-3.5" /></button>
           </div> : <form onSubmit={send} className="rounded-2xl border-[3px] border-ink bg-white p-3 shadow-md focus-within:border-ink focus-within:ring-[3px] focus-within:ring-cloud-dark">
-            {processSetup ? <IntakeAttachments /> : <div className="mb-2 flex flex-wrap items-center gap-2">
+            {!processSetup && <div className="mb-2 flex flex-wrap items-center gap-2">
             <button type="button" aria-pressed={includeContext} onClick={() => setIncludeContext(!includeContext)} title="Allow the agent to read this page’s route, supported drafts, and connected page data" className={`mb-2 flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[10px] ${includeContext ? 'bg-mint font-bold text-ink' : 'bg-stone-100 text-stone-500'} ${focusStyle}`}>
               <MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{includeContext ? context.title : 'Page context off'}</span>{includeContext && <Check className="h-3 w-3 shrink-0" />}
             </button>
             <button type="button" role="switch" aria-checked={detailed} aria-label="Detailed replies" onClick={() => setDetailed(!detailed)} title="Include more explanation in the next reply" className={`mb-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] ${detailed ? 'bg-sun font-bold text-ink' : 'bg-stone-100 text-stone-500'} ${focusStyle}`}><span>Detailed replies</span><span aria-hidden="true">{detailed ? 'On' : 'Off'}</span></button>
             </div>}
             <label htmlFor="agent-message" className="sr-only">Message Threadify agent</label>
-            <textarea ref={input} id="agent-message" value={messageText} disabled={waitingForAnswer || processSetup?.saving}
+            <textarea ref={input} id="agent-message" value={messageText} disabled={waitingForAnswer || processSetup?.saving || (isSending && attachments.length > 0)}
               onChange={event => processSetup ? setProcessSetup({ ...processSetup, text: event.target.value }) : setComposer(event.target.value)} maxLength={processSetup ? 1_000_000 : 4000} rows={2}
               onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }}
               placeholder={processSetup ? "When a customer asks for a refund…" : "Describe what you’d like to do…"}
               className="block max-h-36 min-h-12 w-full resize-none bg-transparent text-[13px] leading-relaxed text-stone-800 outline-none placeholder:text-stone-400" />
-            <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[10px] text-stone-400">Enter to send · Shift + Enter for a new line</span>{isSending ? <button type="button" onClick={stop} aria-label="Stop response" className={`flex h-8 w-8 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink ${focusStyle}`}><Square className="h-3.5 w-3.5" /></button> : <button type="submit" disabled={!canSend} aria-label="Send message" className={`press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-pitch text-ink shadow-sm disabled:cursor-not-allowed disabled:border-stone-300 disabled:bg-stone-100 disabled:text-stone-400 disabled:shadow-none ${focusStyle}`}><ArrowUp className="h-4 w-4" /></button>}</div>
+            <div className="mt-2 flex items-end justify-between gap-2"><AgentAttachments />{isSending ? <button type="button" onClick={stop} aria-label="Stop response" className={`flex h-8 w-8 items-center justify-center rounded-lg border-2 border-ink bg-coral text-ink ${focusStyle}`}><Square className="h-3.5 w-3.5" /></button> : <button type="submit" disabled={!canSend} aria-label="Send message" className={`press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 border-ink bg-pitch text-ink shadow-sm disabled:cursor-not-allowed disabled:border-stone-300 disabled:bg-stone-100 disabled:text-stone-400 disabled:shadow-none ${focusStyle}`}><ArrowUp className="h-4 w-4" /></button>}</div>
           </form>}
           <p id="agent-preview-note" className="mt-2.5 text-center text-[10px] leading-relaxed text-stone-400">{processSetup ? 'Your replies are saved privately to your account.' : 'Review generated changes before creating resources.'}</p>
         </footer>}

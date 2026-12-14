@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	shareddb "threadify-go/shared/database"
+	"threadify-go/shared/teams"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1360,7 +1361,9 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		v_default_team_id VARCHAR(255);
 		v_inserted INTEGER;
 	BEGIN
-		SELECT id, COALESCE(NULLIF(BTRIM(name), ''), 'Default') INTO v_company_id, v_company_name FROM companies LIMIT 1;
+		SELECT id, CASE WHEN name ~ '` + teams.DefaultNameEmailPattern + `' THEN 'Default'
+		                ELSE COALESCE(NULLIF(BTRIM(name), ''), 'Default') END
+		INTO v_company_id, v_company_name FROM companies LIMIT 1;
 		SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
 
 		IF v_company_id IS NOT NULL AND v_default_team_id IS NULL THEN
@@ -1368,10 +1371,17 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 			VALUES (gen_random_uuid()::text, v_company_id, v_company_name, 'default', true)
 			ON CONFLICT DO NOTHING;
 			SELECT id INTO v_default_team_id FROM teams WHERE is_default = true LIMIT 1;
-		ELSIF v_default_team_id IS NOT NULL AND v_company_name IS NOT NULL AND v_company_name <> 'Default' THEN
+		ELSIF v_default_team_id IS NOT NULL AND v_company_name IS NOT NULL THEN
+			-- Repair legacy email placeholders in place, preserving custom names and references.
 			UPDATE teams
 			SET name = v_company_name, updated_at = NOW()
-			WHERE id = v_default_team_id AND name = 'Default';
+			WHERE id = v_default_team_id AND name <> v_company_name
+			  AND (name = 'Default' OR name ~ '` + teams.DefaultNameEmailPattern + `');
+		END IF;
+
+		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='teams'::regclass AND conname='teams_default_name_no_email') THEN
+			ALTER TABLE teams ADD CONSTRAINT teams_default_name_no_email
+				CHECK (NOT is_default OR name !~ '` + teams.DefaultNameEmailPattern + `');
 		END IF;
 
 		IF v_default_team_id IS NOT NULL THEN

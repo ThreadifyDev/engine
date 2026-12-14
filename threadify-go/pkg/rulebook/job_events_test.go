@@ -13,11 +13,11 @@ module.exports = rulebook("payouts", [
   buildRule("hold failed", {
     on: "$job.failed",
     severity: "critical",
-    check({ job, trigger, step, violate, triggerJob }) {
+    check({ job, trigger, step, violate, triggerStep }) {
       if (trigger !== "job" || step !== null) throw new Error("bad ctx");
       if (job.name === "hold_seller_payouts") {
         violate("Payout hold failed: " + job.error, { evidence: { runId: job.runId, attempts: job.attempts } });
-        triggerJob("page_finance", { seller: job.input.seller });
+        triggerStep("page_finance", { seller: job.input.seller });
       }
     },
   }),

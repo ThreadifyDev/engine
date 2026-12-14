@@ -122,10 +122,10 @@ func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
 	r.mu.RUnlock()
 	name, placeholder := companyNames(snapshot)
 	if r.hasTeamsTable.Load() {
-		trimmed := strings.TrimSpace(name)
+		teamName := teams.DefaultName(name)
 		candidates := make([]string, 0, 2)
 		for _, prev := range []string{"Default", placeholder} {
-			if p := strings.TrimSpace(prev); p != "" && p != trimmed {
+			if p := strings.TrimSpace(prev); p != "" && p != teamName {
 				candidates = append(candidates, p)
 			}
 		}
@@ -138,7 +138,7 @@ func (r *Runtime) reconcileCompanyName(ctx context.Context) error {
 			UPDATE teams
 			   SET name = $4, updated_at = NOW()
 			 WHERE $4 <> '' AND company_id = $1 AND is_default = true AND name = ANY($5)`,
-			r.cfg.CompanyID, name, placeholder, trimmed, candidates,
+			r.cfg.CompanyID, name, placeholder, teamName, candidates,
 		)
 		return err
 	}

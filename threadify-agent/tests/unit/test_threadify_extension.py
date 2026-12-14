@@ -39,17 +39,21 @@ class _Step:
         self.key = value
         return self
 
-    async def success(self, value):
+    async def __aenter__(self):
+        self.result = None
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        self.result = {"status": self.calls[-1][0] if self.calls else "success"}
+
+    def success(self, value):
         self.calls.append(("success", value))
-        return {"status": "success"}
 
-    async def failed(self, value):
+    def failed(self, value):
         self.calls.append(("failed", value))
-        return {"status": "failed"}
 
-    async def error(self, value):
+    def error(self, value):
         self.calls.append(("error", value))
-        return {"status": "error"}
 
 
 class _Thread:
@@ -228,6 +232,21 @@ class ThreadifyExtensionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(name, "triaged")
         self.assertEqual(step.context, {"priority": "high"})
         self.assertEqual(step.key, "delivery-1")
+
+    async def test_record_step_sets_the_local_outcome_before_exit(self):
+        await self._start()
+        context = self.extension.create_context(ExtensionContext(extension_name="threadify"))
+        token = self.extension._bind_context(context)
+        try:
+            for status in ("success", "failed", "error"):
+                result = await self.extension.record_step(
+                    "thread-1", "triaged", status=status, message="Observed"
+                )
+                _, step = self.connection.thread_handle.steps[-1]
+                self.assertEqual(step.calls, [(status, "Observed")])
+                self.assertEqual(result, {"status": status})
+        finally:
+            self.extension._reset_context(token)
 
     async def test_stop_cancels_delivery_tasks_and_closes_once(self):
         release = asyncio.Event()

@@ -1,9 +1,8 @@
-import { Link } from 'react-router';
 import {
   AlertTriangle, ArrowRight, Ban, BookOpen, CheckCircle2, Clock,
-  EyeOff, ExternalLink, Shield, ShieldAlert, Sparkles, Timer, Workflow as JobIcon, XCircle,
+  EyeOff, Shield, ShieldAlert, Sparkles, Timer, Workflow as JobIcon, XCircle,
 } from 'lucide-react';
-import { rulebookLink } from '~/components/rulebooks/rulebook';
+import { ThreadRulebookLink } from './ThreadRulebookLink';
 import type {
   AttachedRuleCheck, ComparisonFlowNode, ComparisonRulebookInfo, ComparisonTimer, StepDenial, JobRunInfo,
 } from '~/lib/graphql';
@@ -43,11 +42,12 @@ const fmtTime = (iso?: string) => {
 };
 
 export function ComparisonNodeDetail({
-  node, jobRuns, timers, onOpenActualStep,
+  node, jobRuns, timers, rulebooks, onOpenActualStep,
 }: {
   node: ComparisonFlowNode;
   jobRuns: JobRunInfo[];
   timers: ComparisonTimer[];
+  rulebooks?: ComparisonRulebookInfo[];
   onOpenActualStep?: (stepName: string, idempotencyKey?: string) => void;
 }) {
   const m = nodeMeta(node);
@@ -111,14 +111,9 @@ export function ComparisonNodeDetail({
       {node.kind === 'rule' && (
         <div className="space-y-3 text-xs">
           {m.rulebook && (
-            <div className="flex items-center justify-between rounded-xl border-2 border-ink/20 bg-white px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-stone-500" />
-                <span className="font-mono font-bold text-ink">{m.rulebook}{m.rulebookVersion ? ` v${m.rulebookVersion}` : ''}</span>
-              </div>
-              <Link to={rulebookLink(m.rulebook, m.rulebookVersion)} className="inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2">
-                View <ExternalLink className="h-3 w-3" />
-              </Link>
+            <div className="flex items-center gap-2 rounded-xl border-2 border-ink/20 bg-white px-3.5 py-2.5">
+              <BookOpen className="h-4 w-4 shrink-0 text-stone-500" />
+              <ThreadRulebookLink name={m.rulebook} version={m.rulebookVersion} />
             </div>
           )}
           {m.description && <p className="rounded-xl border border-stone-200 bg-white p-3.5 text-sm text-stone-700">{m.description}</p>}
@@ -126,7 +121,7 @@ export function ComparisonNodeDetail({
             <div className="text-[11px] font-extrabold uppercase text-stone-500">Triggers</div>
             {(['on', 'before', 'triggers'] as const).map(key => Array.isArray(m[key]) && m[key].length > 0 && (
               <div key={key} className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono font-bold text-stone-700">{key === 'triggers' ? 'triggerJob' : key}</span>
+                <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono font-bold text-stone-700">{key === 'triggers' ? 'triggerStep' : key}</span>
                 {(m[key] as string[]).map(item => <code key={item} className="rounded border border-stone-200 bg-cream px-1.5 py-0.5 text-ink">{item}</code>)}
               </div>
             ))}
@@ -196,18 +191,8 @@ export function ComparisonNodeDetail({
                     {rule.trigger && (
                       <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono font-bold text-stone-700">{rule.trigger}</span>
                     )}
-                    <span className="font-mono text-stone-600">
-                      {rule.rulebook}{rule.rulebookVersion ? ` v${rule.rulebookVersion}` : ''}
-                    </span>
+                    {rule.rulebook && <ThreadRulebookLink name={rule.rulebook} version={rule.rulebookVersion} />}
                   </div>
-                  {rule.rulebook && (
-                    <Link
-                      to={rulebookLink(rule.rulebook, rule.rulebookVersion)}
-                      className="inline-flex items-center gap-1 font-bold text-ink underline underline-offset-2"
-                    >
-                      Rulebook <ExternalLink className="h-3 w-3" />
-                    </Link>
-                  )}
                 </div>
 
                 {rule.stepReferences && rule.stepReferences.length > 0 && (
@@ -332,8 +317,9 @@ export function ComparisonNodeDetail({
           </div>
           {extraViolations.map((v, idx) => (
             <div key={idx} className="rounded-xl border-2 border-ink bg-red-50 p-3 text-xs space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-ink">{v.rule || 'Rule violation'}</span>
+                {v.rulebook && <ThreadRulebookLink name={v.rulebook} version={v.rulebookVersion ?? rulebooks?.find(book => book.name === v.rulebook)?.version} />}
                 {v.severity && <span className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${SEV_CLS[v.severity] ?? SEV_CLS.major}`}>{v.severity}</span>}
               </div>
               <p className="text-stone-800">{v.message}</p>

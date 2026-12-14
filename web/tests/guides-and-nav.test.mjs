@@ -18,7 +18,7 @@ const output = await build({
       import AgentSidebar from './app/components/agent/AgentSidebar';
       import SideNav from './app/components/SideNav';
       import ThreadsGettingStarted from './app/components/thread/ThreadsGettingStarted';
-      import ThreadsSdkGuide from './app/components/thread/ThreadsSdkGuide';
+      import ThreadsSdkGuide, { TriggerOnlyStepGuide } from './app/components/thread/ThreadsSdkGuide';
       import ProfileGettingStarted from './app/components/profiles/ProfileGettingStarted';
       import ProfileCliGuide from './app/components/profiles/ProfileCliGuide';
       import DashboardSetupGuides from './app/components/dashboard/DashboardSetupGuides';
@@ -32,6 +32,7 @@ const output = await build({
         agentStatus: {status: 'ready'}, messages: [], context: { title: 'Dashboard' }, processSetup: {text: '', files: [], ...draft}, ...extra
       } }, React.createElement(AgentSidebar, { isCompact: false })));
       export const renderThreadsGettingStarted = () => wrap(React.createElement(ThreadsGettingStarted));
+      export const renderTriggerOnlyGuide = () => wrap(React.createElement(TriggerOnlyStepGuide));
       export const renderThreadsSdkGuide = props => wrap(React.createElement(ThreadsSdkGuide, props));
       export const renderProfileGettingStarted = () => wrap(React.createElement(ProfileGettingStarted));
       export const renderProfileCliGuide = () => wrap(React.createElement(ProfileCliGuide));
@@ -63,6 +64,7 @@ const {
   renderSetup,
   renderThreadsGettingStarted,
   renderThreadsSdkGuide,
+  renderTriggerOnlyGuide,
   renderProfileGettingStarted,
   renderProfileCliGuide,
   renderDashboardSetupGuides,
@@ -181,4 +183,13 @@ test('a partial upload links to the saved draft and a dirty review blocks switch
   const blocked = renderSetup({}, {processReviewBlocked: true});
   assert.match(blocked, /Back to review/);
   assert.doesNotMatch(blocked, /Resume a process|id="agent-message"/);
+});
+
+test('trigger-only guide pairs service registration with the rule that dispatches it', () => {
+  const html = renderTriggerOnlyGuide();
+  assert.match(html, /triggerOnly: true/);
+  assert.match(html, /steps: \[sendReceipt\]/);
+  assert.match(html, /triggerStep\(&quot;send_receipt&quot;/);
+  assert.match(html, /Python/);
+  assert.match(html, />Go</);
 });

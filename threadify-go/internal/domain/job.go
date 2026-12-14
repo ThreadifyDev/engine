@@ -183,7 +183,7 @@ type JobRunFilter struct {
 	Limit    int
 }
 
-// JobTriggerEvent is emitted when a rule calls ctx.triggerJob(name, input?).
+// JobTriggerEvent is emitted when a rule calls ctx.triggerStep(name, input?).
 type JobTriggerEvent struct {
 	CompanyID             string
 	TeamID                string

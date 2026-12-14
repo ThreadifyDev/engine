@@ -239,7 +239,7 @@ func TestProcessDesignBrowserHTTPPostgres(t *testing.T) {
 	u := &processdesign.Understanding{Summary: "Verify and approve suppliers", Process: "Operations verifies supplier registration before finance approval.", Contracts: "supplier_id is the canonical supplier reference; verified is the verification event.", Requirements: []processdesign.Requirement{{ID: "verify", Text: "Verify registration before account approval.", Sources: []string{"description", p.Documents[0].ID + ":section-1"}}}, Questions: []string{}, Gaps: []string{}}
 	sources := map[string]string{
 		"job":      `import {job} from "@threadify/jobs"; export default job("http_supplier_job",{run(){throw new Error("must never execute")}});`,
-		"rulebook": `import {rulebook,buildRule} from "@threadify/rules"; export default rulebook("http_supplier_rulebook",[buildRule("verify",{on:"started",check(ctx){ctx.triggerJob("http_supplier_job")}})]);`,
+		"rulebook": `import {rulebook,buildRule} from "@threadify/rules"; export default rulebook("http_supplier_rulebook",[buildRule("verify",{on:"started",check(ctx){ctx.triggerStep("http_supplier_job")}})]);`,
 		"profile":  `import {profile} from "@threadify/profiles"; export default profile("http_supplier_profile",{name:"Suppliers",refs:["supplier_id"],metrics:{}});`,
 		"webhook":  `import {webhook} from "@threadify/webhooks"; export default webhook("http_supplier_webhook",{on:["supplier.verified"],handle(){throw new Error("must never execute")}});`,
 	}

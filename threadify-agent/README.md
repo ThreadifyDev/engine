@@ -46,9 +46,9 @@ writes and preview results. Saving uses the existing user-operated rulebook butt
 ### Rulebook design
 
 The [process-design skill](skills/process-design/SKILL.md) guides company
-onboarding. Ask the agent to map a business process, type `$process-design`,
-or choose **Set up a process**. In an existing chat, choose **Process design**
-to start again or resume a saved draft.
+onboarding. Ask the agent to map a business process or resume a saved draft.
+Use **Attach documents** in any chat to include PDF, DOCX, Markdown or plain
+text files. The agent chooses skills based on the request.
 The universal agent distributes large explanations/documents across analysis
 specialists, preserves source-linked requirements, and generates multiple files
 after the user confirms the understanding. Process review saves drafts in the
@@ -71,10 +71,10 @@ copying into the repository. Drafts and question cards live in the current brows
 conversation; reloading or starting a new conversation clears them.
 
 Rulebook design drafts TypeScript `@threadify/rules` rulebooks for the user to
-copy into their repository and upload via CLI. Trace ingestion filters can be
-explained and their settings opened; field extraction authoring remains a future
-capability. There is no WebMCP adapter yet; it can later expose these same
-frontend handlers.
+copy into their repository and upload via CLI. OpenTelemetry ingestion uses the
+standalone `threadify-otel` collector configured via `threadify otel` (explained
+in **Connectors → OpenTelemetry**). There is no WebMCP adapter yet; it can later
+expose these same frontend handlers.
 
 ## Configuration and startup
 
@@ -210,7 +210,13 @@ For deployments using externally issued JWTs, explicitly set
 `THREADIFY_JWKS_AUDIENCE`, and `THREADIFY_JWKS_ISSUER`. Browser sessions require
 `engine` mode; there is no fallback from failed Engine verification to JWKS.
 
-From the repository root, with the Harnest 2.5.0 CLI:
+The runtime and development environments use the Threadify SDK 0.7.0 wheel
+in [`runtime/sdk`](runtime/sdk). Both Harnest locks pin its SHA-256. ADK 2.14.0
+allows the OpenTelemetry versions that work with the SDK's protobuf 7 dependency.
+
+Run these commands from the repository root with Harnest 2.5.0 built with
+the [pinned Harnest wheel](runtime/vendor/README.md). Frozen sync checks the
+compiler's embedded wheel against the lock fingerprint.
 
 ```bash
 harnest env sync threadify-agent --profile development --frozen
@@ -220,17 +226,22 @@ harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
 
-When changing dependencies, refresh both locks with the compiler that embeds the
-vendored Harnest wheel, then complete their cross-platform dependencies:
+To refresh the SDK before a PyPI release, build the wheel from the Python SDK
+checkout with `SOURCE_DATE_EPOCH=1704067200 uv build --wheel threadify-sdk-python --out-dir /tmp/threadify-sdk-wheels`.
+Replace the wheel in `threadify-agent/runtime/sdk` and update both dependency
+ranges in the agent and extension projects when changing SDK minor versions.
+
+Refresh the project lock and both Harnest profiles after changing dependencies.
 
 ```bash
+uv lock --project threadify-agent
 harnest env sync threadify-agent --profile runtime
 harnest env sync threadify-agent --profile development
 python threadify-agent/runtime/lock.py
 ```
 
 The final command preserves existing versions and Harnest input fingerprints,
-adding hashed conditional dependencies such as Windows' `colorama` and `tzdata`.
+adding hashes for platform-specific dependencies such as Windows' `colorama`.
 
 The Harnest test runner compiles the agent before running pytest, which registers `harnest.lib` for
 this project's `lib/` helpers and supplies the `agent`, `tools`, and `client`
@@ -313,5 +324,5 @@ to preserve the data without changing the managed runtime.
 
 The client-tool-to-server-query regression was also verified live: navigate to a
 thread, read page context, then fetch and summarize its authenticated thread data.
-Current builds pin Harnest 2.5.0 and Threadify SDK 0.6.0. Use the development
+Current builds pin Harnest 2.5.0 and Threadify SDK 0.7.0. Use the development
 environment and test commands above to exercise these versions together.

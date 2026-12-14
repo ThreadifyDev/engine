@@ -3,6 +3,7 @@ module github.com/threadify/engine
 go 1.27.4
 
 require (
+	connectrpc.com/connect v1.19.1
 	github.com/99designs/gqlgen v0.17.98
 	github.com/evanw/esbuild v0.25.12
 	github.com/gin-gonic/gin v1.11.0
@@ -32,7 +33,6 @@ require (
 )
 
 require (
-	connectrpc.com/connect v1.19.1
 	github.com/Usefused/fused-open-core v0.0.0-20260925151058-b91e769354ae // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.7.0-default-no-op // indirect

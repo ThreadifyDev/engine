@@ -783,6 +783,11 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 		managementPermission(svcs.rbacLoader, "agent.use"),
 		agentDraftPreview(),
 	)
+	r.POST("/v1/agent/attachments",
+		middleware.AuthMiddleware(svcs.auth, middleware.AuthJWT),
+		managementPermission(svcs.rbacLoader, "agent.use"),
+		agentAttachment(),
+	)
 
 	// WebSocket.
 	r.GET("/threads", hdlrs.wsHandler.HandleWebSocket)

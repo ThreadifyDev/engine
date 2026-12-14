@@ -17,6 +17,15 @@ import (
 	"github.com/threadify/engine/pkg/job"
 )
 
+func TestAppJobStepSequence(t *testing.T) {
+	if !validAppJobStep(0, "receipt", "receipt") || !validAppJobStep(1, "email", "receipt") {
+		t.Fatal("expected the registered step at zero and child checkpoints starting at one")
+	}
+	if validAppJobStep(0, "email", "receipt") || validAppJobStep(-1, "receipt", "receipt") || validAppJobStep(1, "", "receipt") {
+		t.Fatal("invalid checkpoint sequence or name was accepted")
+	}
+}
+
 // memAppJobStore wraps memJobStore with full domain.AppJobStore semantics for
 // deterministic tests covering fencing, disconnects, timeouts, deploy version
 // mismatches, concurrency limits, and name/schema clashes.

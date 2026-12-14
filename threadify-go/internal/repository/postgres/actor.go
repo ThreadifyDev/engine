@@ -16,6 +16,42 @@ func NewActorRepository(db *pgxpool.Pool) *ActorRepository {
 	return &ActorRepository{db: db}
 }
 
+// ThreadCreatorNames resolves the names for threads the caller can already read.
+// If the account was removed, use the service recorded at creation on that
+// specific thread. The same account can run steps for many different services.
+func (r *ActorRepository) ThreadCreatorNames(ctx context.Context, companyID string, threadIDs []string) (map[string]string, error) {
+	names := make(map[string]string, len(threadIDs))
+	if companyID == "" || len(threadIDs) == 0 {
+		return names, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT t.id, COALESCE(NULLIF(BTRIM(u.full_name), ''), NULLIF(BTRIM(u.email), ''),
+			NULLIF(BTRIM(sa.name), ''), (
+				SELECT NULLIF(BTRIM(a.actor_service), '')
+				FROM thread_activities a
+				WHERE a.thread_id = t.id AND a.actor = t.owner_id AND a.activity_type = 'thread_created'
+				ORDER BY a.recorded_at LIMIT 1
+			), '')
+		FROM threads t
+		LEFT JOIN users u ON u.id = t.owner_id AND u.company_id = t.company_id
+		LEFT JOIN service_accounts sa ON sa.id = t.owner_id AND sa.company_id = t.company_id
+		WHERE t.company_id = $1 AND t.id = ANY($2)`, companyID, threadIDs)
+	if err != nil {
+		return nil, fmt.Errorf("resolve thread creators: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if name != "" {
+			names[id] = name
+		}
+	}
+	return names, rows.Err()
+}
+
 // ResolveActors fetches account information and resolves connector attribution labels.
 func (r *ActorRepository) ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error) {
 	return r.ResolveActorsInCompany(ctx, "", ids)

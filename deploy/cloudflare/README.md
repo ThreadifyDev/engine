@@ -19,7 +19,7 @@ The Deploy button prompts for the required secrets from [.dev.vars.example](.dev
 - **Required secrets:** `POSTGRES_URL`, `THREADIFY_LICENSE_KEY`
 - **Optional secrets/vars:**
   - `THREADIFY_SIGNING_MASTER_KEY` — Optional AES-256-GCM key to encrypt auto-generated Ed25519 + ML-DSA-65 signing key seeds at rest in PostgreSQL.
-  - `THREADIFY_PUBLIC_URL` / `THREADIFY_BROWSER_ORIGIN` — Public HTTPS origin for SDKs, exporters, and dashboard sign-in.
+  - `THREADIFY_PUBLIC_URL` / `THREADIFY_BROWSER_ORIGIN` — Public HTTPS origin for SDKs, `threadify-otel`, and dashboard sign-in.
   - `POSTGRES_MAX_CONNECTIONS` / `POSTGRES_MAX_IDLE_CONNECTIONS` — Pool bounds (defaults: `10`, `2`).
   - `THREADIFY_WITH_AGENT` / `THREADIFY_AI_GATEWAY_AUTH` — Set `THREADIFY_WITH_AGENT=true` and `THREADIFY_AI_GATEWAY_AUTH=threadify_license` to use Fused Registry's `/api/ai/v1` gateway with your license key.
   - `NATS_MODE` / `NATS_URL` — Set `NATS_MODE=external` and `NATS_URL=nats://...` when scaling `max_instances > 1` or when you need JetStream messages persisted across container sleep.

@@ -2,8 +2,8 @@ import { useState, useEffect, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { api } from '~/lib/api';
+import { getConfig } from '~/config.client';
 import CopyableCommand from '~/components/CopyableCommand';
-import ProcessDesignLink from '~/components/processes/ProcessDesignLink';
 
 const SKILL_INSTALL_COMMAND = 'threadify skills install --agent all';
 const CLI_DOWNLOAD_URL = 'https://docs.threadify.dev/cli#install';
@@ -130,9 +130,11 @@ export default function GettingStarted() {
   const languages = orderedLanguages(codeSamples);
   const activeLanguage = codeSamples[selectedLanguage] ? selectedLanguage : (languages[0] ?? 'javascript');
   const currentCode = codeSamples[activeLanguage] || '';
+  const engineUrl = getConfig().engineUrl || 'YOUR_ENGINE_URL';
+  const codeWithUrl = currentCode.replaceAll('YOUR_ENGINE_URL', () => engineUrl);
   const codeWithKey = hasApiKey
-    ? currentCode.replace(/YOUR_API_KEY/g, apiKey)
-    : currentCode; // Show placeholder if no key created yet
+    ? codeWithUrl.replaceAll('YOUR_API_KEY', () => apiKey)
+    : codeWithUrl; // Show placeholder if no key created yet
 
   const handleLanguageKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!languages.length) return;
@@ -162,8 +164,6 @@ export default function GettingStarted() {
           <h1 className="text-4xl leading-[1.05] text-ink sm:text-5xl">Connect your first workflow</h1>
           <p className="mt-3 max-w-2xl text-base font-semibold leading-7 text-stone-700">Create an API key, instrument your application, and send your first thread.</p>
         </header>
-
-        <div className="mb-8"><ProcessDesignLink label="Explain or upload your business process" /></div>
 
         {/* Error Message */}
         {error && (
