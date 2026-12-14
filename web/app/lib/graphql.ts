@@ -8,6 +8,7 @@ import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../com
 const GRAPHQL_ENDPOINT = '/graphql';
 
 const TEAM_REF_FIELDS = 'id name slug isDefault deleted';
+const NEXT_FIELDS = 'steps mode reason rule rulebook setAt';
 // Rulebook reads, shared with the CLI and the agent. Writes go through the REST API.
 const RULEBOOK_DEPRECATION_FIELDS = 'message date deprecatedAt deprecatedBy';
 const RULEBOOK_FIELDS = `id name description latestVersion liveVersion isOwner team { ${TEAM_REF_FIELDS} } sharing sharedWith { ${TEAM_REF_FIELDS} } deprecation { ${RULEBOOK_DEPRECATION_FIELDS} } deprecatedImports { name version deprecation { ${RULEBOOK_DEPRECATION_FIELDS} } } unsharedImports { name version } createdAt updatedAt`;
@@ -644,14 +645,7 @@ class GraphQLClient {
             firstAt
             lastAt
           }
-          nextSteps {
-            steps
-            mode
-            reason
-            rule
-            rulebook
-            setAt
-          }
+          nextSteps { ${NEXT_FIELDS} }
         }
       }
     `;
@@ -662,10 +656,11 @@ class GraphQLClient {
 
   // Fetch one changed step for the live thread view. Keeping history and
   // substeps inside this filtered query makes the open detail panel current.
-  async getThreadStep(threadId: string, stepName: string, idempotencyKey: string): Promise<StepStateInfo | null> {
+  async getThreadStepUpdate(threadId: string, stepName: string, idempotencyKey: string, includeNext: boolean) {
     const query = `
       query GetThreadStep($id: ID!, $stepName: String!, $idempotencyKey: String!) {
         thread(id: $id) {
+          ${includeNext ? `nextSteps { ${NEXT_FIELDS} }` : ''}
           steps(stepName: $stepName, idempotencyKey: $idempotencyKey) {
             threadId
             stepName
@@ -698,8 +693,8 @@ class GraphQLClient {
         }
       }
     `;
-    const data = await this.request<{ thread: { steps: StepStateInfo[] } }>(query, { id: threadId, stepName, idempotencyKey });
-    return data.thread.steps[0] ?? null;
+    const data = await this.request<{ thread: { steps: StepStateInfo[]; nextSteps?: NextStepExpectation[] } }>(query, { id: threadId, stepName, idempotencyKey });
+    return { step: data.thread.steps[0], nextSteps: data.thread.nextSteps };
   }
 
   async getThreadNotifications(
@@ -1294,7 +1289,7 @@ class GraphQLClient {
           edges { id from to kind label status animated }
           denials { step rule message actor count firstAt lastAt }
           omittedSteps
-          nextSteps { steps mode reason rule rulebook setAt }
+          nextSteps { ${NEXT_FIELDS} }
           timers { rule rulebook wait triggerStep deadlineAt status message }
           jobRuns {
             id kind jobId jobName jobVersion triggerThreadId targetThreadId

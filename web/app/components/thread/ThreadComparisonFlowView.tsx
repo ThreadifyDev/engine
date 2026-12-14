@@ -6,8 +6,7 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import {
-  AlertTriangle, ArrowDownUp, ArrowLeftRight, Ban, BookOpen, CheckCircle2, Circle, Clock,
-  Eye, EyeOff, GitBranch, HelpCircle, Loader2, Maximize2, RefreshCw, Shield,
+  AlertTriangle, Ban, CheckCircle2, Circle, Clock, GitBranch, Loader2, RefreshCw,
   Sparkles, Timer, Workflow as JobIcon, XCircle,
 } from 'lucide-react';
 import type {
@@ -19,8 +18,9 @@ import type {
 import {
   attachedRulesOf, buildComparisonLayout, formatStepDuration, formatTimerDelta,
   MAX_INLINE_RULES, nodeMeta, summarizeComparisonFlow,
-  type LayoutDirection, type Point2D,
+  type ComparisonLayoutOptions, type LayoutDirection, type Point2D,
 } from './comparison-layout';
+import { ComparisonToolbar } from './ComparisonToolbar';
 
 interface FlowNodeData {
   item: ComparisonFlowNode;
@@ -225,11 +225,11 @@ const ComparisonNodeCard = memo(function ComparisonNodeCard({ data }: NodeProps<
 
         <div className="flex items-center justify-between gap-1.5 text-[10px] text-stone-600">
           <span className="truncate" title={item.subtitle}>{item.subtitle || (item.kind === 'job' ? 'Hosted job' : 'Step')}</span>
-          {item.kind === 'step' && (duration || retryCount > 1) && (
+          {item.kind === 'step' && (duration || retryCount > 0) && (
             <span className="flex shrink-0 items-center gap-1 font-mono text-stone-700">
               {duration}
-              {retryCount > 1 && (
-                <span className="inline-flex items-center gap-0.5 text-orange-700">
+              {retryCount > 0 && (
+                <span title={`Retries for latest call: ${retryCount}`} className="inline-flex items-center gap-0.5 text-orange-700">
                   <RefreshCw className="h-2.5 w-2.5" />{retryCount}
                 </span>
               )}
@@ -441,12 +441,10 @@ function ComparisonCanvas({
   onOpenDenials?: () => void;
 }) {
   const { fitView } = useReactFlow();
-  const [showRuleChecks, setShowRuleChecks] = useState(true);
-  const [showJobs, setShowJobs] = useState(true);
-  const [showUnreached, setShowUnreached] = useState(true);
-  const [showActualPath, setShowActualPath] = useState(true);
-  const [direction, setDirection] = useState<LayoutDirection>('LR');
-  const [showLegend, setShowLegend] = useState(false);
+  const [options, setOptions] = useState<ComparisonLayoutOptions>({
+    showRuleChecks: true, showJobs: true, showUnreached: true, showActualPath: true, direction: 'LR',
+  });
+  const { showRuleChecks, direction } = options;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const summary = useMemo(() => summarizeComparisonFlow(flow), [flow]);
@@ -458,8 +456,8 @@ function ComparisonCanvas({
   }, [summary.pendingTimersCount]);
 
   const positioned = useMemo(
-    () => buildComparisonLayout(flow, { showRuleChecks, showJobs, showUnreached, showActualPath, direction, selectedService }),
-    [flow, showRuleChecks, showJobs, showUnreached, showActualPath, direction, selectedService],
+    () => buildComparisonLayout(flow, { ...options, selectedService }),
+    [flow, options, selectedService],
   );
 
   const rfNodes: Node<FlowNodeData>[] = useMemo(
@@ -493,157 +491,25 @@ function ComparisonCanvas({
   useEffect(() => {
     const t = window.setTimeout(() => fitView({ padding: 0.16, duration: 220 }), 30);
     return () => window.clearTimeout(t);
-  }, [fitView, direction, showRuleChecks, showJobs, showUnreached, showActualPath, flow.threadId]);
-
-  const toggleCls = (active: boolean, activeBg: string) =>
-    `inline-flex items-center gap-1 rounded-lg border-2 px-2.5 py-1 font-extrabold transition ${
-      active ? `border-ink ${activeBg} text-ink shadow-sm` : 'border-ink/25 bg-white text-stone-500 hover:border-ink'
-    }`;
+  }, [fitView, options, flow.threadId]);
 
   return (
     <div className="overflow-hidden rounded-2xl border-[3px] border-ink bg-white shadow-md">
-      <div className="border-b-2 border-ink bg-cream/70 px-4 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {flow.hasRulebook ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-ink bg-white px-2.5 py-1 font-extrabold text-ink shadow-sm">
-                  <BookOpen className="h-3.5 w-3.5 text-pitch-dark" />
-                  {flow.rulebookName}
-                  {flow.rulebookVersion ? <span className="font-mono text-stone-500">v{flow.rulebookVersion}</span> : null}
-                </span>
-                {flow.rulebooks.length > 1 && (
-                  <span className="rounded-lg border border-ink/40 bg-white px-2 py-1 font-bold text-stone-700">
-                    +{flow.rulebooks.length - 1} imported
-                  </span>
-                )}
-                {flow.rulebooks[0]?.maxDuration && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-ink/30 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-stone-700">
-                    <Clock className="h-3 w-3" /> max {flow.rulebooks[0].maxDuration}
-                  </span>
-                )}
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border-2 border-dashed border-ink/50 bg-white px-2.5 py-1 font-bold text-stone-600">
-                <BookOpen className="h-3.5 w-3.5" /> No rulebook attached — showing actual execution flow
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {flow.hasRulebook && (
-              <button type="button" onClick={() => setShowRuleChecks(v => !v)} className={toggleCls(showRuleChecks, 'bg-sun')}>
-                <Shield className="h-3.5 w-3.5" /> Rule checks
-              </button>
-            )}
-            {(summary.jobsExpected > 0 || summary.jobsTriggered > 0) && (
-              <button type="button" onClick={() => setShowJobs(v => !v)} className={toggleCls(showJobs, 'bg-grape')}>
-                <JobIcon className="h-3.5 w-3.5" /> Jobs
-              </button>
-            )}
-            {flow.hasRulebook && (
-              <button type="button" onClick={() => setShowUnreached(v => !v)} className={toggleCls(showUnreached, 'bg-white')}>
-                {showUnreached ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />} Unreached
-              </button>
-            )}
-            <button type="button" onClick={() => setShowActualPath(v => !v)} className={toggleCls(showActualPath, 'bg-green-200')}>
-              <GitBranch className="h-3.5 w-3.5" /> Actual path
-            </button>
-            <button type="button" onClick={() => setDirection(d => (d === 'LR' ? 'TB' : 'LR'))} className="inline-flex items-center gap-1 rounded-lg border-2 border-ink bg-white px-2.5 py-1 font-extrabold text-ink shadow-sm press">
-              {direction === 'LR' ? <ArrowLeftRight className="h-3.5 w-3.5" /> : <ArrowDownUp className="h-3.5 w-3.5" />}
-              {direction === 'LR' ? 'Horizontal' : 'Vertical'}
-            </button>
-            <button type="button" onClick={() => fitView({ padding: 0.16, duration: 220 })} aria-label="Fit flow to view" className="rounded-lg border-2 border-ink bg-white p-1.5 text-ink shadow-sm press">
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-            <button type="button" onClick={() => setShowLegend(v => !v)} aria-label="Toggle comparison legend" className={`rounded-lg border-2 p-1.5 ${showLegend ? 'border-ink bg-sun text-ink' : 'border-ink/30 bg-white text-stone-600 hover:border-ink'}`}>
-              <HelpCircle className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {flow.hasRulebook && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-green-200 px-2.5 py-0.5 font-extrabold">
-              <CheckCircle2 className="h-3.5 w-3.5" /> {summary.matchedSteps}/{summary.expectedSteps} expected steps ran
-            </span>
-          )}
-          {summary.missingSteps > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-red-200 px-2.5 py-0.5 font-extrabold">
-              <AlertTriangle className="h-3.5 w-3.5" /> {summary.missingSteps} missing {summary.missingSteps === 1 ? 'prerequisite' : 'prerequisites'}
-            </span>
-          )}
-          {summary.rulesViolated > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-peach px-2.5 py-0.5 font-extrabold">
-              <AlertTriangle className="h-3.5 w-3.5" /> {summary.rulesViolated} {summary.rulesViolated === 1 ? 'rule' : 'rules'} violated
-            </span>
-          )}
-          {summary.failedSteps > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-red-200 px-2.5 py-0.5 font-extrabold">
-              <XCircle className="h-3.5 w-3.5" /> {summary.failedSteps} failed
-            </span>
-          )}
-          {summary.unexpectedSteps > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-grape px-2.5 py-0.5 font-extrabold">
-              <GitBranch className="h-3.5 w-3.5" /> {summary.unexpectedSteps} unexpected
-            </span>
-          )}
-          {summary.denialsCount > 0 && (
-            <button type="button" onClick={onOpenDenials} className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-coral/40 px-2.5 py-0.5 font-extrabold hover:bg-coral/60">
-              <Ban className="h-3.5 w-3.5" /> {summary.denialsCount} denied
-            </button>
-          )}
-          {summary.pendingNextCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-sun px-2.5 py-0.5 font-extrabold">
-              <Sparkles className="h-3.5 w-3.5" /> {summary.pendingNextCount} pending next
-            </span>
-          )}
-          {summary.pendingTimersCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-cloud-light px-2.5 py-0.5 font-extrabold">
-              <Timer className="h-3.5 w-3.5" /> {summary.pendingTimersCount} active {summary.pendingTimersCount === 1 ? 'timer' : 'timers'}
-            </span>
-          )}
-          {(summary.jobsExpected > 0 || summary.jobsTriggered > 0) && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink bg-white px-2.5 py-0.5 font-extrabold">
-              <JobIcon className="h-3.5 w-3.5" /> {summary.jobsTriggered}/{Math.max(summary.jobsExpected, summary.jobsTriggered)} jobs
-              {summary.jobsFailed > 0 ? ` (${summary.jobsFailed} failed)` : ''}
-            </span>
-          )}
-          {summary.omittedCount > 0 && (
-            <button type="button" onClick={onOpenOmitted} className="inline-flex items-center gap-1.5 rounded-full border-2 border-ink/50 bg-stone-100 px-2.5 py-0.5 font-bold text-stone-700 hover:border-ink hover:text-ink">
-              <EyeOff className="h-3.5 w-3.5" /> {summary.omittedCount} omitted
-            </button>
-          )}
-        </div>
-
-        {showLegend && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border-2 border-ink bg-white px-3.5 py-2 text-[11px] font-bold">
-            {[
-              ['#EEFAF2', 'border-ink', 'Matched / Passed'],
-              ['#FFF1F2', 'border-dashed border-red-600', 'Missing prerequisite'],
-              ['#FFF2EB', 'border-ink', 'Violated / Failed'],
-              ['#FFF0F0', 'border-dashed border-ink', 'Denied'],
-              ['#F6F2FF', 'border-dashed border-ink', 'Unexpected'],
-              ['#FFF9E5', 'border-dashed border-ink', 'Pending next'],
-              ['#EEF6FF', 'border-ink', 'Timer / Running'],
-              ['#FFFBF3', 'border-dashed border-stone-400', 'Unreached'],
-            ].map(([bg, border, label]) => (
-              <span key={label} className="inline-flex items-center gap-1.5">
-                <span style={{ background: bg }} className={`h-3 w-3 rounded border-2 ${border}`} /> {label}
-              </span>
-            ))}
-            <span className="inline-flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 bg-ink" /> Actual path</span>
-            <span className="inline-flex items-center gap-1.5"><span className="inline-block w-5 border-t-2 border-dashed border-red-600" /> Expected / missing</span>
-          </div>
-        )}
-      </div>
+      <ComparisonToolbar
+        flow={flow}
+        summary={summary}
+        options={options}
+        onChange={setOptions}
+        onOpenOmitted={onOpenOmitted}
+        onOpenDenials={onOpenDenials}
+      />
 
       <div className="relative h-[620px] w-full bg-[#FFFBF3]">
         {rfNodes.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center p-8 text-center">
             <GitBranch className="mb-3 h-10 w-10 text-stone-400" />
             <h3 className="font-display text-xl text-ink">Nothing to display with current filters</h3>
-            <p className="mt-1 text-xs text-stone-600">Enable Jobs or Unreached branches above to inspect the full flow.</p>
+            <p className="mt-1 text-xs text-stone-600">Open Display to adjust which steps and jobs are visible.</p>
           </div>
         ) : (
           <ReactFlow

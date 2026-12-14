@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import {
+  BookOpen,
   Copy,
   Check,
   Shield,
@@ -19,20 +20,46 @@ import {
   X,
 } from 'lucide-react';
 import { getConfig } from '~/config.client';
-import { graphqlClient, type Thread } from '~/lib/graphql';
+import { graphqlClient, type StepStateInfo, type Thread } from '~/lib/graphql';
 import { usePermissions } from '~/components/SessionProvider';
+import type { StepRules } from './execution';
 import { TeamChip } from '~/components/TeamChip';
 
 export interface ThreadHeaderProps {
   thread: Thread;
+  rules: Map<StepStateInfo, StepRules>;
   liveConnected: boolean;
   isRefetching: boolean;
   onEndThread?: () => void;
   onDeleteThread?: () => void;
 }
 
+function ThreadRulebook({ thread, asTitle = false }: { thread: Thread; asTitle?: boolean }) {
+  const { rulebookId, rulebookName, rulebookVersion } = thread;
+  if (!rulebookName) return null;
+
+  const to = rulebookId && rulebookVersion ? `/u/rulebooks/${rulebookId}/versions/${rulebookVersion}` : undefined;
+  const className = `inline-flex max-w-full items-center gap-1.5 rounded-md align-middle ${asTitle
+    ? 'text-ink'
+    : 'bg-pitch-100 px-2.5 py-1 text-sm font-bold text-pitch-950'}`;
+  const label = (
+    <>
+      <BookOpen aria-hidden="true" className="h-4 w-4 shrink-0 text-pitch-dark" />
+      <span className="sr-only">Rulebook</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{rulebookName}</span>
+      {!!rulebookVersion && <span className="font-mono text-xs font-bold text-pitch-800">v{rulebookVersion}</span>}
+      {to && <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-pitch-800" />}
+    </>
+  );
+
+  return to ? (
+    <Link to={to} className={`${className} underline-offset-2 hover:underline`}>{label}</Link>
+  ) : <span className={className}>{label}</span>;
+}
+
 export function ThreadHeader({
   thread,
+  rules,
   liveConnected,
   isRefetching,
   onEndThread,
@@ -53,34 +80,12 @@ export function ThreadHeader({
     (thread.status !== 'active' || can('thread.delete.running')) &&
     Boolean(onDeleteThread);
 
-  // Determine which steps have rulebook validation violations
-  const violatedStepKeys = new Set<string>();
-  const violatedStepNames = new Set<string>();
-  for (const v of thread.validationResults ?? []) {
-    const hasIssue =
-      v.overallStatus === 'violated' ||
-      v.hasCriticalViolation ||
-      v.criticalCount > 0 ||
-      v.warningCount > 0 ||
-      (v.validations?.length ?? 0) > 0;
-    if (!hasIssue) continue;
-    if (v.stepName && v.idempotencyKey) {
-      violatedStepKeys.add(`${v.stepName}:${v.idempotencyKey}`);
-    } else if (v.stepName) {
-      violatedStepNames.add(v.stepName);
-    }
-  }
-  const isStepViolated = (step: (typeof steps)[number]) =>
-    step.status === 'violated' ||
-    violatedStepKeys.has(`${step.stepName}:${step.idempotencyKey}`) ||
-    violatedStepNames.has(step.stepName);
-
   // Count step statuses in a single pass
   const { successCount, failedCount, violatedCount, pendingCount } = steps.reduce(
     (acc, step) => {
       if (step.status === 'failed') {
         acc.failedCount++;
-      } else if (isStepViolated(step)) {
+      } else if (rules.get(step)?.issueCount) {
         acc.violatedCount++;
       } else if (step.status === 'success') {
         acc.successCount++;
@@ -201,6 +206,7 @@ export function ThreadHeader({
 
   const config = statusConfig[thread.status as keyof typeof statusConfig] || statusConfig.active;
   const title = thread.label || thread.rulebookName;
+  const rulebookIsTitle = !!thread.rulebookName && title === thread.rulebookName;
   const integrityBadgeClass = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg py-1 text-xs font-semibold lg:min-h-0 lg:rounded-full lg:border-2 lg:px-2.5 lg:font-extrabold';
 
   return (
@@ -208,7 +214,7 @@ export function ThreadHeader({
       {/* Thread Title and Status */}
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 lg:mb-2 lg:flex lg:flex-wrap lg:items-center lg:gap-3">
         <h1 className="min-w-0 self-center break-words text-xl leading-tight text-ink lg:flex-1 lg:text-3xl">
-          {title || thread.id}
+          {rulebookIsTitle ? <ThreadRulebook thread={thread} asTitle /> : title || thread.id}
           {title && <span className="hidden lg:inline"> ({thread.id.split('-').pop()})</span>}
         </h1>
         <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 lg:contents">
@@ -548,6 +554,7 @@ export function ThreadHeader({
       <div className="pt-2 lg:pt-0">
         {/* Metadata Row */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-600">
+          {!rulebookIsTitle && <ThreadRulebook thread={thread} />}
           {(thread.teams ?? []).length > 0 && (
             <div className="flex min-w-0 max-w-full items-center gap-1.5 flex-wrap">
               <span className="text-gray-500 lg:hidden">Team</span>
@@ -585,20 +592,6 @@ export function ThreadHeader({
               <span className="min-w-0 break-all font-medium text-gray-900">
                 {resolvedOwner?.[0]?.name || thread.ownerId}
               </span>
-            </div>
-          )}
-
-          {thread.rulebookId && thread.rulebookName && thread.rulebookVersion && (
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="text-gray-500">Rulebook</span>
-              <Link
-                to={`/u/rulebooks/${thread.rulebookId}/versions/${thread.rulebookVersion}`}
-                className="min-w-0 break-all font-medium text-gray-900 hover:text-gray-700 hover:underline flex items-center gap-1.5 transition-colors"
-              >
-                {thread.rulebookName}
-                <span className="text-gray-400">v{thread.rulebookVersion}</span>
-                <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
-              </Link>
             </div>
           )}
 

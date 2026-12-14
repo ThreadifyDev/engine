@@ -27,9 +27,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import AppLayout from '~/components/AppLayout';
-import GanttTimelineView from '~/components/GanttTimelineView';
+import SequenceView from '~/components/thread/SequenceView';
+import { executionRules, instant, type StepRules } from '~/components/thread/execution';
+import { RuleDetails, RulesToggle, ThreadRules } from '~/components/thread/ExecutionRules';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
 import { DeleteThreadsModal } from '~/components/thread/DeleteThreadsModal';
@@ -48,7 +50,7 @@ import {
 } from '~/components/thread/ComparisonNodeDetail';
 import { useDialogDismiss } from '~/hooks/useDialogDismiss';
 
-type TabType = 'timeline' | 'comparison';
+type TabType = 'sequence' | 'comparison';
 type SidebarView =
   | 'step'
   | 'participants'
@@ -85,10 +87,10 @@ export default function ThreadDetailPage() {
   const [inviteCopyError, setInviteCopyError] = useState(false);
   useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
   useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
-  const activeTab: TabType = searchParams.get('view') === 'comparison' ? 'comparison' : 'timeline';
+  const activeTab: TabType = searchParams.get('view') === 'comparison' ? 'comparison' : 'sequence';
   const setActiveTab = (next: TabType) => {
     const params = new URLSearchParams(searchParams);
-    if (next === 'timeline') params.delete('view');
+    if (next === 'sequence') params.delete('view');
     else params.set('view', next);
     setSearchParams(params, { replace: true });
   };
@@ -106,6 +108,9 @@ export default function ThreadDetailPage() {
 
   useEffect(() => {
     setThreadDeleted(false);
+    setSelectedService(null);
+    setSelectedStep(null);
+    setSidebarView(null);
     setShowEndModal(false);
     setShowDeleteModal(false);
     setShowInviteModal(false);
@@ -121,6 +126,8 @@ export default function ThreadDetailPage() {
     refetchOnWindowFocus: false,
   });
 
+  const hasRulebook = !!(thread?.rulebookName || thread?.rulebookId);
+  const showRules = hasRulebook && searchParams.get('rules') !== 'off';
   const isLive = thread?.status === 'active' && !threadDeleted;
   useEffect(() => {
     if (!id || !isLive) return;
@@ -132,26 +139,33 @@ export default function ThreadDetailPage() {
     let refreshHistory = false;
     const changedSteps = new Map<string, { stepName: string; idempotencyKey: string }>();
     const reconcileSteps = new Map<string, { stepName: string; idempotencyKey: string }>();
+    let nextRevision = 0;
     const loadChangedSteps = async (steps: { stepName: string; idempotencyKey: string }[]) => {
+      const revision = ++nextRevision;
       try {
-        const updates = await Promise.all(steps.map(step =>
-          graphqlClient.getThreadStep(id, step.stepName, step.idempotencyKey)
+        // One changed-step query per batch also refreshes the thread-wide gate.
+        const updates = await Promise.all(steps.map((step, i) =>
+          graphqlClient.getThreadStepUpdate(id, step.stepName, step.idempotencyKey, hasRulebook && i === 0)
         ));
-        if (updates.some(step => !step)) {
+        if (updates.some(update => !update.step)) {
           void queryClient.invalidateQueries({ queryKey: ['thread', id] });
           return;
         }
         queryClient.setQueryData<Thread>(['thread', id], previous => {
           if (!previous) return previous;
-          const nextSteps = [...(previous.steps ?? [])];
-          for (const step of updates as StepStateInfo[]) {
-            const index = nextSteps.findIndex(existing =>
+          const recorded = [...(previous.steps ?? [])];
+          for (const { step } of updates) {
+            const index = recorded.findIndex(existing =>
               existing.stepName === step.stepName && existing.idempotencyKey === step.idempotencyKey
             );
-            if (index < 0) nextSteps.push(step);
-            else if (new Date(step.lastUpdatedAt).getTime() >= new Date(nextSteps[index].lastUpdatedAt).getTime()) nextSteps[index] = step;
+            if (index < 0) recorded.push(step);
+            else if ((instant(step.lastUpdatedAt) ?? 0n) >= (instant(recorded[index].lastUpdatedAt) ?? 0n)) recorded[index] = step;
           }
-          return { ...previous, steps: nextSteps };
+          return {
+            ...previous,
+            steps: recorded,
+            nextSteps: revision === nextRevision ? updates[0].nextSteps ?? previous.nextSteps : previous.nextSteps,
+          };
         });
       } catch {
         void queryClient.invalidateQueries({ queryKey: ['thread', id] });
@@ -166,6 +180,7 @@ export default function ThreadDetailPage() {
       refreshNotifications = false;
       refreshHistory = false;
       if (fullRefresh || steps.length > 3) {
+        nextRevision++;
         fullRefresh = false;
         void queryClient.invalidateQueries({ queryKey: ['thread', id] });
         void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
@@ -208,8 +223,11 @@ export default function ThreadDetailPage() {
               reconcileTimer = undefined;
               const steps = [...reconcileSteps.values()];
               reconcileSteps.clear();
-              if (steps.length > 3) void queryClient.invalidateQueries({ queryKey: ['thread', id] });
-              else if (steps.length > 0) void loadChangedSteps(steps);
+              if (steps.length > 3) {
+                nextRevision++;
+                void queryClient.invalidateQueries({ queryKey: ['thread', id] });
+              } else if (steps.length > 0) void loadChangedSteps(steps);
+              if (hasRulebook) void queryClient.invalidateQueries({ queryKey: ['threadComparisonFlow', id] });
             }, 10000);
           }
           const key = JSON.stringify([update.stepName, update.idempotencyKey]);
@@ -232,6 +250,7 @@ export default function ThreadDetailPage() {
       scheduleRefresh();
     };
     const disconnect = () => {
+      nextRevision++;
       source?.close();
       source = null;
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
@@ -262,7 +281,7 @@ export default function ThreadDetailPage() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       disconnect();
     };
-  }, [id, isLive, queryClient]);
+  }, [id, isLive, hasRulebook, queryClient]);
   const currentStep = thread?.steps?.find(step =>
     step.stepName === selectedStep?.stepName && step.idempotencyKey === selectedStep?.idempotencyKey
   ) ?? selectedStep;
@@ -274,7 +293,7 @@ export default function ThreadDetailPage() {
   ) ?? selectedStepForViolations;
 
 
-  // Fetch expected-vs-actual comparison flow when the Comparison Flow tab is open
+  // Share the comparison query between the full graph and the inline checks.
   const {
     data: comparisonFlow,
     isLoading: comparisonLoading,
@@ -282,11 +301,12 @@ export default function ThreadDetailPage() {
   } = useQuery({
     queryKey: ['threadComparisonFlow', id],
     queryFn: () => graphqlClient.getThreadComparisonFlow(id!),
-    enabled: !!id && !threadDeleted && activeTab === 'comparison',
+    enabled: !!id && !threadDeleted && (activeTab === 'comparison' || showRules),
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
 
+  const rules = useMemo(() => thread ? executionRules(thread, comparisonFlow) : new Map<StepStateInfo, StepRules>(), [thread, comparisonFlow]);
   const currentComparisonNode =
     comparisonFlow?.nodes.find(n => n.id === selectedComparisonNode?.id) ?? selectedComparisonNode;
 
@@ -468,6 +488,11 @@ export default function ThreadDetailPage() {
   };
 
   const summary = thread.notificationSummary;
+  const openDenials = () => {
+    setSelectedComparisonNode(null);
+    setSelectedStep(null);
+    setSidebarView('comparison-denials');
+  };
   const validationCount = summary
     ? (summary.criticalCount ?? 0) + (summary.majorCount ?? 0) +
       (summary.warningCount ?? 0) + (summary.minorCount ?? 0) || summary.validationCount || 0
@@ -479,6 +504,7 @@ export default function ThreadDetailPage() {
         <div className="max-w-7xl mx-auto">
           <ThreadHeader
             thread={thread}
+            rules={rules}
             liveConnected={liveConnected}
             isRefetching={isRefetching}
             onEndThread={handleOpenEndModal}
@@ -486,18 +512,17 @@ export default function ThreadDetailPage() {
           />
           
           {/* Tabs */}
-          <div className="thread-toolbar relative mt-2 flex min-w-0 items-center justify-between gap-1 sm:gap-2">
+          <div className="thread-toolbar relative mt-2 flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
             <TabBar
               label="Thread view"
               value={activeTab}
               onChange={setActiveTab}
               panelId="thread-panel"
-              className="relative flex-1 sm:w-auto sm:flex-none"
+              className="relative !w-auto min-w-0"
               items={[
                 {
-                  value: 'timeline',
-                  label: 'Timeline',
-                  text: 'Timeline',
+                  value: 'sequence',
+                  label: 'Sequence',
                 },
                 {
                   value: 'comparison',
@@ -505,7 +530,7 @@ export default function ThreadDetailPage() {
                     <span className="inline-flex items-center gap-1.5">
                       Compare
                       {((thread.denials?.length ?? 0) > 0 || (thread.nextSteps?.length ?? 0) > 0) && (
-                        <span className="rounded-full border border-ink bg-coral/40 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-ink">
+                        <span className="compare-count rounded-full border border-ink bg-coral/40 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-ink">
                           {(thread.denials?.reduce((sum, d) => sum + (d.count || 1), 0) ?? 0) +
                             (thread.nextSteps?.length ?? 0)}
                         </span>
@@ -517,10 +542,17 @@ export default function ThreadDetailPage() {
               ]}
             />
 
+            {hasRulebook && activeTab === 'sequence' && (
+              <RulesToggle enabled={showRules} onChange={() => {
+                const params = new URLSearchParams(searchParams);
+                if (showRules) params.set('rules', 'off');
+                else params.delete('rules');
+                setSearchParams(params, { replace: true, preventScrollReset: true });
+              }} />
+            )}
             <OverflowMenu
-              className="thread-toolbar-overflow shrink-0"
+              className="thread-toolbar-overflow ml-auto shrink-0"
               label="Thread tools"
-              buttonLabel="Actions"
               variant="plain"
               items={[
                 {
@@ -541,7 +573,7 @@ export default function ThreadDetailPage() {
             />
 
             {/* Action Buttons */}
-            <div className="thread-toolbar-actions relative shrink-0 items-center gap-1">
+            <div className="thread-toolbar-actions relative ml-auto shrink-0 items-center gap-1">
               <div className="relative group flex-1 sm:flex-none">
                 <button
                   onClick={toggleValidations}
@@ -594,20 +626,26 @@ export default function ThreadDetailPage() {
           
           {/* Tab Content */}
           <div id="thread-panel" role="tabpanel" aria-label="Thread content" className="mt-3">
-            {activeTab === 'timeline' && (
-              <GanttTimelineView
-                steps={thread.steps || []}
-                validations={thread.validationResults || []}
-                threadStatus={thread.status}
-                selectedService={selectedService}
-                onServiceSelect={setSelectedService}
-                onStepClick={(step) => {
-                  setSelectedStep(step);
-                  setSidebarView('step');
-                }}
-              />
-            )}
-            {activeTab === 'comparison' && (
+            {activeTab === 'sequence' ? (
+              <>
+                <SequenceView
+                  key={thread.id}
+                  thread={thread}
+                  rules={rules}
+                  showRules={showRules}
+                  selectedService={selectedService}
+                  onServiceSelect={setSelectedService}
+                  onStepClick={step => {
+                    setSelectedStep(step);
+                    setSidebarView('step');
+                  }}
+                />
+                {hasRulebook && (
+                  <ThreadRules thread={thread} show={showRules} timers={comparisonFlow?.timers}
+                    loading={comparisonLoading} error={!!comparisonError} onDenials={openDenials} />
+                )}
+              </>
+            ) : (
               <ThreadComparisonFlowView
                 flow={comparisonFlow}
                 isLoading={comparisonLoading}
@@ -647,11 +685,7 @@ export default function ThreadDetailPage() {
                   setSelectedStep(null);
                   setSidebarView('comparison-omitted');
                 }}
-                onOpenDenials={() => {
-                  setSelectedComparisonNode(null);
-                  setSelectedStep(null);
-                  setSidebarView('comparison-denials');
-                }}
+                onOpenDenials={openDenials}
               />
             )}
           </div>
@@ -669,12 +703,13 @@ export default function ThreadDetailPage() {
             title="Step Details"
             width="lg"
           >
-            <StepDetailContent 
+            {showRules && <RuleDetails rules={rules.get(currentStep)} />}
+            <StepDetailContent
               step={currentStep}
               threadId={id!}
               showContext={showContext}
               onToggleContext={() => setShowContext(!showContext)}
-              validations={thread.validationResults || []}
+              validations={rules.get(currentStep)?.validations ?? []}
               onShowHistory={(step) => setSelectedStepForHistory(step)}
               onShowSubState={(subSteps, stepName, stepStartedAt) => {
                 setSelectedSubSteps({subSteps, stepName, stepStartedAt});
@@ -926,14 +961,14 @@ export default function ThreadDetailPage() {
           </RightSidebar>
         )}
 
-        {sidebarView === 'comparison-denials' && comparisonFlow && (
+        {sidebarView === 'comparison-denials' && (
           <RightSidebar
             isOpen={true}
             onClose={() => setSidebarView(null)}
             title="Denied Step Attempts"
             width="md"
           >
-            <DenialsListDetail denials={comparisonFlow.denials} />
+            <DenialsListDetail denials={(activeTab === 'comparison' ? comparisonFlow?.denials : thread.denials) ?? []} />
           </RightSidebar>
         )}
 

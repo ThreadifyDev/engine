@@ -57,12 +57,98 @@
   .thread-toolbar-overflow {
     display: block;
   }
-  @container thread-toolbar (min-width: 64rem) {
+  @container thread-toolbar (min-width: 74rem) {
     .thread-toolbar-actions {
       display: flex;
     }
     .thread-toolbar-overflow {
       display: none;
+    }
+  }
+  @container thread-toolbar (max-width: 34rem) {
+    .thread-toolbar [role=switch] {
+      order: 3;
+      margin-left: auto;
+      min-height: 36px;
+    }
+    .thread-toolbar [role=tab] {
+      padding-inline: 6px;
+      font-size: 12px;
+    }
+    .thread-toolbar [role=tab] > span[aria-hidden],
+    .thread-toolbar .compare-count {
+      display: none;
+    }
+  }
+  .comparison-toolbar {
+    container: comparison / inline-size;
+  }
+  .comparison-stats {
+    flex: 1;
+    column-gap: 1rem;
+  }
+  @container comparison (max-width: 40rem) {
+    .comparison-stats {
+      order: 3;
+      flex-basis: 100%;
+      column-gap: 0.75rem;
+    }
+  }
+  @container comparison (max-width: 18rem) {
+    .comparison-display-icon {
+      display: none;
+    }
+    .comparison-stats {
+      column-gap: 0.5rem;
+    }
+    .comparison-stats svg {
+      width: 0.75rem;
+      height: 0.75rem;
+    }
+  }
+  .sequence-view {
+    container: sequence / inline-size;
+  }
+  .sequence-group {
+    display: grid;
+    grid-template-columns: 6rem 2rem minmax(0, 1fr);
+  }
+  .sequence-rail::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    width: 2px;
+    background: theme('colors.stone.300');
+  }
+  .sequence-group:first-child .sequence-rail::before {
+    top: 50%;
+  }
+  .sequence-group:last-child .sequence-rail::before {
+    bottom: 50%;
+  }
+  .sequence-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.5rem 0.25rem;
+  }
+  @container sequence (max-width: 46rem) {
+    .sequence-group {
+      grid-template-columns: 4.75rem 1.5rem minmax(0, 1fr);
+    }
+    .sequence-steps {
+      gap: 0.5rem;
+    }
+    .sequence-check > span > span {
+      @apply sr-only;
+    }
+    .sequence-step {
+      padding-inline: 0.5rem;
+    }
+  }
+  @container sequence (max-width: 34rem) {
+    .sequence-steps {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
