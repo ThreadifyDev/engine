@@ -125,7 +125,7 @@ tells you when something breaks.
 | Write a rulebook | [Write a rulebook](https://docs.threadify.dev/core-concepts/creating-rulebooks) |
 | Check before acting | [Check before acting](https://docs.threadify.dev/core-concepts/execution-waits) |
 | React to broken rules | [Subscribe to events](https://docs.threadify.dev/core-concepts/notifications/subscribing) |
-| Run your service code when a rule fires | [Trigger-only steps](https://docs.threadify.dev/core-concepts/jobs/app-jobs) |
+| Run your service code when a rule fires | [Trigger-only steps](https://docs.threadify.dev/core-concepts/jobs/triggered-steps) |
 | Run hosted jobs | [Hosted jobs](https://docs.threadify.dev/core-concepts/hosted-jobs) |
 | Connect Fused & providers | [Connectors & Fused](https://docs.threadify.dev/connectors) |
 | Map inbound webhooks | [Inbound webhooks](https://docs.threadify.dev/core-concepts/webhooks) |

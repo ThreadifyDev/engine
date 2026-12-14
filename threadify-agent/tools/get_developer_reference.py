@@ -16,7 +16,7 @@ _SDK_GUIDES = {
     "install": _DOCS + "quickstart.md",
     "quickstart": _DOCS + "quickstart.md",
     "connect": _DOCS + "core-concepts/threads.md",
-    "triggered": _DOCS + "core-concepts/jobs/app-jobs.md",
+    "triggered": _DOCS + "core-concepts/jobs/triggered-steps.md",
     "workflows": _DOCS + "core-concepts/tracking-workflows.md",
     "rulebooks": _DOCS + "core-concepts/creating-rulebooks.md",
     "rulebook_rules": _DOCS + "core-concepts/rulebook-rules.md",

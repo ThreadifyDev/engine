@@ -52,7 +52,7 @@ def test_sdk_guides_use_current_pages_without_redirects(tools, monkeypatch):
     implementation = _implementation(reference)
     monkeypatch.setitem(implementation.__globals__, "_read_public_guide", lambda url: url)
     pages = {
-        "triggered": "jobs/app-jobs",
+        "triggered": "jobs/triggered-steps",
         "rulebooks": "creating-rulebooks",
         "idempotency": "tracking-workflows",
         "refs": "threads",
