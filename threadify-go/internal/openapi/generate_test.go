@@ -3,7 +3,6 @@ package openapi_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,9 +10,9 @@ import (
 )
 
 func TestOpenAPISpecUpToDate(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	engineRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	engineRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
 	specPath := filepath.Clean(filepath.Join(engineRoot, "..", "openapi.yml"))
 
 	generated, err := openapi.Generate(engineRoot)
