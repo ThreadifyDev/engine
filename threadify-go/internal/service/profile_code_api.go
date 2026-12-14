@@ -1770,52 +1770,11 @@ func isUniqueViolation(err error) bool {
 const selectProfileRecordCols = `
 	ept.id, ept.company_id, ept.team_id, COALESCE(tm.name, ''), COALESCE(tm.slug, ''),
 	COALESCE(tm.is_default, false), (tm.id IS NOT NULL AND tm.deleted_at IS NOT NULL),
-	COALESCE(ept.slug, ''), ept.name, COALESCE(ept.description, ''), COALESCE(ept.type, '{}'),
-	COALESCE(ept.status, 'live'), COALESCE(ept.latest_version, 0), ept.live_version,
+	ept.slug, ept.name, COALESCE(ept.description, ''), ept.type,
+	ept.status, ept.latest_version, ept.live_version,
 	COALESCE(ept.source, ''), COALESCE(ept.compiled, ''), COALESCE(ept.content_hash, ''),
 	ept.created_at, ept.updated_at
 `
-
-func scanProfileRecord(row pgx.Row) (*profileRecord, error) {
-	var rec profileRecord
-	err := row.Scan(
-		&rec.ID, &rec.CompanyID, &rec.TeamID, &rec.TeamName, &rec.TeamSlug,
-		&rec.TeamIsDefault, &rec.TeamDeleted,
-		&rec.Slug, &rec.Name, &rec.Description, &rec.Refs,
-		&rec.Status, &rec.LatestVersion, &rec.LiveVersion,
-		&rec.Source, &rec.Compiled, &rec.ContentHash,
-		&rec.CreatedAt, &rec.UpdatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &rec, nil
-}
-
-const selectProfileVersionCols = `
-	id, profile_type_id, company_id, slug, version, status, COALESCE(origin, 'cli'),
-	git_commit, COALESCE(source, ''), COALESCE(compiled, ''), COALESCE(content_hash, ''),
-	manifest, COALESCE(created_by, ''), created_at, published_by, published_at
-`
-
-func scanProfileVersionRecord(row pgx.Row) (*profileVersionRecord, error) {
-	var v profileVersionRecord
-	err := row.Scan(
-		&v.ID, &v.ProfileTypeID, &v.CompanyID, &v.Slug, &v.Version, &v.Status, &v.Origin,
-		&v.GitCommit, &v.Source, &v.Compiled, &v.ContentHash,
-		&v.Manifest, &v.CreatedBy, &v.CreatedAt, &v.PublishedBy, &v.PublishedAt,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &v, nil
-}
 
 const selectJoinedProfileVersionCols = `
 	v.id, COALESCE(v.profile_type_id, ''), COALESCE(v.company_id, ''), COALESCE(v.slug, ''),
@@ -1899,7 +1858,7 @@ func (s *pgProfileCodeStore) GetProfileAndVersionBySlug(
 			WHERE profile_type_id = ept.id
 			ORDER BY version DESC
 			LIMIT 1
-		) v ON COALESCE(ept.latest_version, 0) > 0`
+		) v ON ept.latest_version > 0`
 	default:
 		joinClause = `LEFT JOIN entity_profile_type_versions v ON FALSE`
 	}

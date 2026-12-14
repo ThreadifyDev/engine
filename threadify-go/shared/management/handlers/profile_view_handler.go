@@ -54,14 +54,10 @@ func (h *ProfileViewHandler) View(ctx context.Context, userID, companyID string,
 	}
 	view, err := h.store.Get(ctx, companyID, typeID)
 	if err != nil {
-		switch {
-		case errors.Is(err, serror.ErrEntityProfileTypeNotFound):
+		if errors.Is(err, serror.ErrEntityProfileTypeNotFound) {
 			return nil, readError(http.StatusNotFound, "profile type not found")
-		case errors.Is(err, domain.ErrProfileMetricBinding):
-			return nil, readError(http.StatusBadRequest, "A referenced metric is no longer configured for this profile type. Update the presentation before saving.")
-		default:
-			return nil, readError(http.StatusInternalServerError, "Could not access the profile view. Please try again.")
 		}
+		return nil, readError(http.StatusInternalServerError, "Could not access the profile view. Please try again.")
 	}
 	return gin.H{"data": view, "can_manage": h.rolesPermit(roles, "entity_profile_type.update")}, nil
 }

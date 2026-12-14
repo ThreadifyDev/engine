@@ -59,7 +59,7 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 	pool, db := isolatedSchemaPool(t)
 	ctx := context.Background()
 
-	// Seed a pre-teams legacy database layout with old UNIQUE(type) constraint and existing rows.
+	// Seed users, service accounts and rulebooks created before team assignment.
 	_, err := pool.Exec(ctx, `
 		CREATE TABLE companies (
 			id VARCHAR(255) PRIMARY KEY,
@@ -92,18 +92,6 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 			created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 			updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 		);
-		CREATE TABLE entity_profile_type (
-			id VARCHAR(255) PRIMARY KEY,
-			company_id VARCHAR(255) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
-			name VARCHAR(255) NOT NULL,
-			type TEXT[] NOT NULL DEFAULT '{}',
-			slug VARCHAR(255),
-			description TEXT,
-			archived_at TIMESTAMP,
-			created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-			CONSTRAINT entity_profile_type_type_key UNIQUE(type)
-		);
 		CREATE TABLE threads (
 			id VARCHAR(255) PRIMARY KEY,
 			rulebook_id VARCHAR(255),
@@ -119,7 +107,6 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 		INSERT INTO users(id, email, company_id) VALUES('u-1', 'a@acme.test', 'co-1');
 		INSERT INTO service_accounts(id, company_id, name) VALUES('sa-1', 'co-1', 'Worker');
 		INSERT INTO rulebooks(id, name, company_id, description, owner_id) VALUES('11111111-1111-1111-1111-111111111111', 'orders', 'co-1', 'desc', 'sa-1');
-		INSERT INTO entity_profile_type(id, company_id, name, type, slug) VALUES('ept-1', 'co-1', 'Customer', ARRAY['customer_id'], 'customer');
 		INSERT INTO threads(id, company_id, owner_id) VALUES('t-legacy', 'co-1', 'sa-1');
 	`)
 	require.NoError(t, err)
@@ -131,8 +118,8 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, defaultTeamID)
 
-	// Verify all four tables were backfilled and have NOT NULL on team_id.
-	for _, tbl := range []string{"users", "service_accounts", "rulebooks", "entity_profile_type"} {
+	// Verify the backfilled tables require team membership.
+	for _, tbl := range []string{"users", "service_accounts", "rulebooks"} {
 		var teamID string
 		require.NoError(t, pool.QueryRow(ctx, "SELECT team_id FROM "+tbl+" LIMIT 1").Scan(&teamID))
 		require.Equal(t, defaultTeamID, teamID, tbl)
@@ -160,21 +147,6 @@ func TestTeamsSchemaMigrationAndIdempotency(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT threadify_thread_in_teams('t-legacy', ARRAY[$1]::text[])`, defaultTeamID).Scan(&inTeams))
 	require.True(t, inTeams)
 
-	// Verify old UNIQUE(type) was dropped and two different teams may share the same type array (distinct slugs).
-	teamB, err := teams.Create(ctx, pool, "co-1", "u-1", "Team B", "team-b", "")
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO entity_profile_type(id, company_id, team_id, name, type, slug) VALUES('ept-2', 'co-1', $1, 'Customer B', ARRAY['customer_id'], 'customer-b')`, teamB.ID)
-	require.NoError(t, err)
-	// Same team + same type must still be rejected for active profile types.
-	_, err = pool.Exec(ctx, `INSERT INTO entity_profile_type(id, company_id, team_id, name, type, slug) VALUES('ept-3', 'co-1', $1, 'Customer B2', ARRAY['customer_id'], 'customer-b2')`, teamB.ID)
-	require.Error(t, err)
-	// Archiving an active profile type allows recreating a new active one with the same (team_id, type).
-	_, err = pool.Exec(ctx, `UPDATE entity_profile_type SET archived_at = NOW() WHERE id = 'ept-2'`)
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO entity_profile_type(id, company_id, team_id, name, type, slug) VALUES('ept-3', 'co-1', $1, 'Customer B2', ARRAY['customer_id'], 'customer-b2')`, teamB.ID)
-	require.NoError(t, err)
-
-	// Re-running InitSchema must remain completely idempotent even with duplicate type across teams.
 	require.NoError(t, db.InitSchema(ctx))
 }
 
@@ -281,56 +253,4 @@ func TestLiveAccessAndArchiverThreadTeamsWrites(t *testing.T) {
 	require.Equal(t, "rulebook", srcA)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT source FROM thread_teams WHERE thread_id='t-arch-default' AND team_id=$1`, defaultTeamID).Scan(&srcDef))
 	require.Equal(t, "default", srcDef)
-}
-
-func TestInitDefaultMetricsTeamScopeAndCustomMigration(t *testing.T) {
-	pool, db := isolatedSchemaPool(t)
-	ctx := context.Background()
-	require.NoError(t, db.InitSchema(ctx))
-
-	// Seed a legacy pre-teams custom sentence-builder template without @team_ids
-	// and a custom template using the older threadify_thread_in_teams helper.
-	_, err := pool.Exec(ctx, `
-		INSERT INTO metrics_template (id, company_id, metrics_name, sql_content, is_system) VALUES
-		('custom_legacy_1', NULL, 'Legacy Custom', 'SELECT COUNT(DISTINCT t.id) AS value FROM threads t WHERE EXISTS (SELECT 1 FROM thread_refs tr WHERE tr.thread_id = t.id AND tr.ref_value = @ref_value AND tr.ref_key = ANY(@ref_keys)) AND t.created_at >= @start_time AND t.created_at <= @end_time', false),
-		('custom_legacy_fn', NULL, 'Legacy Helper Custom', 'SELECT COUNT(DISTINCT t.id) AS value FROM threads t WHERE t.created_at >= @start_time AND t.created_at <= @end_time AND threadify_thread_in_teams(t.id, @team_ids)', false)
-	`)
-	require.NoError(t, err)
-
-	// Run InitDefaultMetrics twice to verify idempotency.
-	require.NoError(t, db.InitDefaultMetrics(ctx))
-	require.NoError(t, db.InitDefaultMetrics(ctx))
-
-	// All 8 system delivery-health templates must be seeded and include @team_ids.
-	var systemCount, missingCount int
-	require.NoError(t, pool.QueryRow(ctx, `
-		SELECT
-			COUNT(*) FILTER (WHERE is_system = true),
-			COUNT(*) FILTER (WHERE sql_content NOT LIKE '%@team_ids%')
-		FROM metrics_template
-		WHERE id IN (
-			'system_total_thread_count', 'system_overall_failure_rate', 'system_success_rate', 'system_avg_thread_duration',
-			'system_error_rate', 'system_recovery_rate', 'system_most_common_errors', 'system_step_failure_breadth'
-		)
-	`).Scan(&systemCount, &missingCount))
-	require.Equal(t, 8, systemCount)
-	require.Zero(t, missingCount)
-
-	const inlineMain = "EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"
-	const inlineRec = "EXISTS (SELECT 1 FROM thread_teams _tt_rec WHERE _tt_rec.thread_id = t_rec.id AND _tt_rec.team_id = ANY(@team_ids))"
-
-	// system_recovery_rate must filter both t.id and t_rec.id with inline EXISTS.
-	var recoverySQL string
-	require.NoError(t, pool.QueryRow(ctx, `SELECT sql_content FROM metrics_template WHERE id = 'system_recovery_rate'`).Scan(&recoverySQL))
-	require.Contains(t, recoverySQL, inlineMain)
-	require.Contains(t, recoverySQL, inlineRec)
-	require.NotContains(t, recoverySQL, "threadify_thread_in_teams")
-
-	// Both legacy custom templates must be migrated exactly once to inline EXISTS.
-	for _, id := range []string{"custom_legacy_1", "custom_legacy_fn"} {
-		var customSQL string
-		require.NoError(t, pool.QueryRow(ctx, `SELECT sql_content FROM metrics_template WHERE id = $1`, id).Scan(&customSQL))
-		require.Equal(t, 1, strings.Count(customSQL, inlineMain), id)
-		require.NotContains(t, customSQL, "threadify_thread_in_teams", id)
-	}
 }

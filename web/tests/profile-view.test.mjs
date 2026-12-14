@@ -78,10 +78,10 @@ test('every saved metric receives an idempotent default presentation, preserving
   assert.equal(compileProfileRequests(validateProfileView(updated)).at(-1).parameters.refKey, '$entity.refKey');
 });
 
-test('metric defaults cover existing types beyond twelve blocks without duplicating legacy all-metrics sections', () => {
+test('metric defaults cover existing types beyond twelve blocks without duplicating all-metrics sections', () => {
   const metrics = Array.from({ length: 50 }, (_, i) => ({ id: `11111111-1111-4111-8111-${String(i).padStart(12, '0')}`, name: `Metric ${i}` }));
   const view = validateProfileView(withMetricPresentations(defaultView(), metrics));
   assert.equal(view.blocks.length, 55);
-  const legacy = { ...defaultView(), blocks: [{ id: 'all', source: 'computedMetrics', title: 'All metrics' }] };
-  assert.deepEqual(withMetricPresentations(legacy, metrics), legacy);
+  const allMetrics = { ...defaultView(), blocks: [{ id: 'all', source: 'computedMetrics', title: 'All metrics' }] };
+  assert.deepEqual(withMetricPresentations(allMetrics, metrics), allMetrics);
 });

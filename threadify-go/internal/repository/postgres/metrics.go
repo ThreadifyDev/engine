@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -73,119 +72,26 @@ type cachedMetricEntry struct {
 	expiresAt time.Time
 }
 
-type MetricsTemplate struct {
-	ID          string
-	MetricsName string
-	Description string
-	SQLContent  string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-}
-
 type MetricsRepository struct {
-	db              *pgxpool.Pool
-	logger          *zap.Logger
-	sem             chan struct{} // concurrency limiter for metric queries
-	cacheMu         sync.Mutex
-	cache           map[string]map[string]cachedMetricEntry
-	sysTemplatesMu  sync.RWMutex
-	sysTemplatesMap map[string]MetricsTemplate
+	db      *pgxpool.Pool
+	logger  *zap.Logger
+	sem     chan struct{} // concurrency limiter for metric queries
+	cacheMu sync.Mutex
+	cache   map[string]map[string]cachedMetricEntry
 }
 
 func NewMetricsRepository(db *pgxpool.Pool, logger *zap.Logger) *MetricsRepository {
 	return &MetricsRepository{
-		db:              db,
-		logger:          logger,
-		sem:             make(chan struct{}, maxConcurrentMetricQueries),
-		cache:           make(map[string]map[string]cachedMetricEntry),
-		sysTemplatesMap: make(map[string]MetricsTemplate),
+		db:     db,
+		logger: logger,
+		sem:    make(chan struct{}, maxConcurrentMetricQueries),
+		cache:  make(map[string]map[string]cachedMetricEntry),
 	}
-}
-
-// GetSystemMetricsTemplatesByIDs returns built-in system_* templates using an in-memory cache
-// after the first PostgreSQL load.
-func (r *MetricsRepository) GetSystemMetricsTemplatesByIDs(ctx context.Context, ids []string) ([]MetricsTemplate, error) {
-	if len(ids) == 0 {
-		return []MetricsTemplate{}, nil
-	}
-	r.sysTemplatesMu.RLock()
-	cached := make([]MetricsTemplate, 0, len(ids))
-	allHit := true
-	for _, id := range ids {
-		if t, ok := r.sysTemplatesMap[id]; ok {
-			cached = append(cached, t)
-		} else {
-			allHit = false
-			break
-		}
-	}
-	r.sysTemplatesMu.RUnlock()
-	if allHit {
-		return cached, nil
-	}
-
-	loaded, err := r.GetMetricsTemplatesByIDs(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	if len(loaded) == len(ids) {
-		r.sysTemplatesMu.Lock()
-		for _, t := range loaded {
-			if strings.HasPrefix(t.ID, "system_") {
-				r.sysTemplatesMap[t.ID] = t
-			}
-		}
-		r.sysTemplatesMu.Unlock()
-	}
-	return loaded, nil
-}
-
-// GetMetricsTemplatesByIDs retrieves metrics templates by their IDs
-func (r *MetricsRepository) GetMetricsTemplatesByIDs(ctx context.Context, ids []string) ([]MetricsTemplate, error) {
-	if len(ids) == 0 {
-		return []MetricsTemplate{}, nil
-	}
-
-	query := `
-		SELECT id, metrics_name, description, sql_content, created_at, updated_at
-		FROM metrics_template
-		WHERE id = ANY($1)
-	`
-	rows, err := r.db.Query(ctx, query, ids)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list metrics templates by ids: %w", err)
-	}
-	defer rows.Close()
-
-	var templates []MetricsTemplate
-	for rows.Next() {
-		var tmpl MetricsTemplate
-		var desc sql.NullString
-		if err := rows.Scan(
-			&tmpl.ID,
-			&tmpl.MetricsName,
-			&desc,
-			&tmpl.SQLContent,
-			&tmpl.CreatedAt,
-			&tmpl.UpdatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("failed to scan metrics template: %w", err)
-		}
-		if desc.Valid {
-			tmpl.Description = desc.String
-		}
-		templates = append(templates, tmpl)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating metrics templates: %w", err)
-	}
-
-	return templates, nil
 }
 
 // MetricBatchQuery describes one metric SQL query to run in a pipelined read-only batch.
 type MetricBatchQuery struct {
+	Description             string
 	Key                     string
 	SQL                     string
 	StartTime               time.Time
@@ -275,7 +181,7 @@ func buildMetricQueryArgs(
 }
 
 func wrapLimitedMetricQuery(sqlQuery string) (cleanQuery, limitedQuery string) {
-	// Remove ALL semicolons from the template SQL — they are statement terminators
+	// Remove semicolons from the metric SQL — they are statement terminators
 	// and are invalid inside the subquery wrapper we add for safety.
 	cleanQuery = strings.TrimSpace(strings.ReplaceAll(sqlQuery, ";", ""))
 	limitedQuery = fmt.Sprintf("SELECT * FROM (%s) AS subquery LIMIT 1000", cleanQuery)
@@ -397,21 +303,6 @@ func (r *MetricsRepository) runEntityMetricsFallback(
 			resultsOut[q.Key] = rows
 		}
 	}
-}
-
-func (r *MetricsRepository) EvaluateEntityMetric(
-	ctx context.Context,
-	sqlQuery string,
-	entityRefValue string,
-	entityRefKeys []string,
-	startTime time.Time,
-	endTime time.Time,
-	configuredParams map[string]any,
-) ([]map[string]interface{}, error) {
-	if err := metricbuilder.ValidateSQLTeamScope(sqlQuery); err != nil {
-		return nil, err
-	}
-	return r.evaluateEntityMetric(ctx, sqlQuery, entityRefValue, entityRefKeys, startTime, endTime, configuredParams)
 }
 
 func (r *MetricsRepository) evaluateEntityMetric(

@@ -12,7 +12,7 @@ import (
 	"threadify-go/shared/metricbuilder"
 )
 
-func TestEvaluateEntityMetricValidatesTeamScope(t *testing.T) {
+func TestEvaluateEntityMetricsBatchValidatesTeamScope(t *testing.T) {
 	repo := NewMetricsRepository(nil, zap.NewNop())
 	now := time.Now().UTC()
 
@@ -30,8 +30,11 @@ func TestEvaluateEntityMetricValidatesTeamScope(t *testing.T) {
 	}
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := repo.EvaluateEntityMetric(context.Background(), tc.sql, "cust-1", []string{"customer_id"}, now.Add(-time.Hour), now, nil)
-			require.ErrorIs(t, err, metricbuilder.ErrMissingTeamScope)
+			results, errs := repo.EvaluateEntityMetricsBatch(t.Context(), "cust-1", []string{"customer_id"}, []MetricBatchQuery{{
+				Key: "count", SQL: tc.sql, StartTime: now.Add(-time.Hour), EndTime: now,
+			}})
+			require.Empty(t, results)
+			require.ErrorIs(t, errs["count"], metricbuilder.ErrMissingTeamScope)
 		})
 	}
 

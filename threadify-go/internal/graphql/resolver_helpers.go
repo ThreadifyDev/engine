@@ -174,38 +174,6 @@ func collectComputedMetricResults(
 	return combinedResults, metricResults
 }
 
-func buildDeliveryHealthQueries(
-	templates []postgres.MetricsTemplate,
-	start, end time.Time,
-	trendSQL string,
-	trendStart, trendEnd time.Time,
-	trendParams map[string]any,
-	trendBuildErr error,
-) []postgres.MetricBatchQuery {
-	emptyParams := make(map[string]any)
-	batchQueries := make([]postgres.MetricBatchQuery, 0, len(templates)+1)
-	for _, template := range templates {
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:       template.ID,
-			SQL:       template.SQLContent,
-			StartTime: start,
-			EndTime:   end,
-			Params:    emptyParams,
-		})
-	}
-	if trendBuildErr == nil {
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:                     deliveryTrendBatchKey,
-			SQL:                     trendSQL,
-			StartTime:               trendStart,
-			EndTime:                 trendEnd,
-			Params:                  trendParams,
-			SkipTeamScopeValidation: true,
-		})
-	}
-	return batchQueries
-}
-
 func collapseMetricResultRows(results []map[string]interface{}) interface{} {
 	if len(results) == 0 {
 		return 0
@@ -223,23 +191,22 @@ func collapseMetricResultRows(results []map[string]interface{}) interface{} {
 
 func collectDeliveryHealthMetrics(
 	logger *zap.Logger,
-	templates []postgres.MetricsTemplate,
+	queries []postgres.MetricBatchQuery,
 	batchResults map[string][]map[string]interface{},
 	batchErrs map[string]error,
 ) map[string]interface{} {
 	combinedResults := make(map[string]interface{})
-	for _, template := range templates {
-		if err, failed := batchErrs[template.ID]; failed {
+	for _, query := range queries {
+		if err, failed := batchErrs[query.Key]; failed {
 			logger.Warn("failed to evaluate delivery health query",
-				zap.String("template_id", template.ID),
+				zap.String("metric", query.Key),
 				zap.Error(err),
 			)
 			continue
 		}
-		metricKey := toSnakeCase(template.MetricsName)
-		combinedResults[metricKey] = map[string]interface{}{
-			"value":       collapseMetricResultRows(batchResults[template.ID]),
-			"description": template.Description,
+		combinedResults[query.Key] = map[string]interface{}{
+			"value":       collapseMetricResultRows(batchResults[query.Key]),
+			"description": query.Description,
 		}
 	}
 	return combinedResults

@@ -48,7 +48,6 @@ func TestProfileViewReadPermissionsAndScope(t *testing.T) {
 		{"unknown", "company", viewTypeID, nil, 403},
 		{"editor", "", viewTypeID, nil, 401},
 		{"editor", "company", "not-a-uuid", nil, 400},
-		{"editor", "company", viewTypeID, domain.ErrProfileMetricBinding, 400},
 		{"editor", "company", viewTypeID, serror.ErrEntityProfileTypeNotFound, 404},
 		{"editor", "company", viewTypeID, errors.New("password=private database internal"), 500},
 	} {

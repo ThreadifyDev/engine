@@ -91,26 +91,21 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 		return cached, nil
 	}
 
-	systemTemplateIDs := []string{
-		"system_total_thread_count",
-		"system_overall_failure_rate",
-		"system_success_rate",
-		"system_avg_thread_duration",
-		"system_error_rate",
-		"system_recovery_rate",
-		"system_most_common_errors",
-		"system_step_failure_breadth",
-	}
-
-	templates, err := r.metricsRepo.GetSystemMetricsTemplatesByIDs(ctx, systemTemplateIDs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch delivery health templates: %w", err)
-	}
-
+	healthQueries := postgres.DeliveryHealthQueries(start, end)
 	trendSQL, trendStart, trendEnd, trendParams, trendBuildErr := r.metricsRepo.DeliveryOutcomeTrendQuery(ctx, obj.CompanyID, obj.RefKey, resolved.refKeys, days, end)
-	batchQueries := buildDeliveryHealthQueries(templates, start, end, trendSQL, trendStart, trendEnd, trendParams, trendBuildErr)
+	batchQueries := healthQueries
+	if trendBuildErr == nil {
+		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
+			Key:                     deliveryTrendBatchKey,
+			SQL:                     trendSQL,
+			StartTime:               trendStart,
+			EndTime:                 trendEnd,
+			Params:                  trendParams,
+			SkipTeamScopeValidation: true,
+		})
+	}
 	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
-	combinedResults := collectDeliveryHealthMetrics(r.logger, templates, batchResults, batchErrs)
+	combinedResults := collectDeliveryHealthMetrics(r.logger, healthQueries, batchResults, batchErrs)
 	if len(combinedResults) == 0 {
 		return nil, nil
 	}

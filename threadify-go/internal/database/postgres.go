@@ -77,7 +77,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 
 	-- Contract -> rulebook rename (Dec 2026). Renames tables, columns,
 	-- constraints, indexes and sequences still carrying the old name, then
-	-- rewrites stored permission strings and metric definitions. Idempotent:
+	-- rewrites stored permission strings. Idempotent:
 	-- once nothing is named contract, every step is a no-op.
 	DO $$
 	DECLARE r record;
@@ -115,11 +115,6 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 			UPDATE thread_access SET permissions = ARRAY(SELECT regexp_replace(p, '^contract\.', 'rulebook.') FROM unnest(permissions) AS p)
 			WHERE EXISTS (SELECT 1 FROM unnest(permissions) AS p WHERE p LIKE 'contract.%');
 		END IF;
-		IF to_regclass('metrics_template') IS NOT NULL THEN
-			UPDATE metrics_template SET sql_content = regexp_replace(sql_content, 'contract', 'rulebook', 'g')
-			WHERE sql_content LIKE '%contract%';
-		END IF;
-
 	END $$;
 
 	-- Shared tables (also created by Web API for independence)
@@ -1282,51 +1277,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	ALTER TABLE outbox_events ADD COLUMN IF NOT EXISTS reference_id TEXT;
 	CREATE INDEX IF NOT EXISTS idx_outbox_reference_id ON outbox_events(reference_id);
 
-	CREATE TABLE IF NOT EXISTS entity_profile_type (
-		id VARCHAR(255) PRIMARY KEY,
-		company_id VARCHAR(255) NOT NULL,
-		team_id VARCHAR(255) REFERENCES teams(id),
-		name VARCHAR(255) NOT NULL,
-		type VARCHAR(255) NOT NULL,
-		description TEXT,
-		archived_at TIMESTAMP,
-		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
-	);
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS team_id VARCHAR(255) REFERENCES teams(id);
-	CREATE INDEX IF NOT EXISTS idx_entity_profile_type_team_id ON entity_profile_type(team_id);
-
-
-	DO $$
-BEGIN
-    IF EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'entity_profile_type'
-        AND column_name = 'type'
-        AND data_type != 'ARRAY'
-    ) THEN
-        ALTER TABLE entity_profile_type
-            ALTER COLUMN type TYPE TEXT[] USING ARRAY[type];
-    END IF;
-END $$;
-
-	ALTER TABLE entity_profile_type
-    ALTER COLUMN type SET DEFAULT '{}';
-
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS slug VARCHAR(255);
-
-	UPDATE entity_profile_type
-	SET slug = LOWER(REPLACE(TRIM(name), ' ', '-'))
-	WHERE slug IS NULL;
-
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT 'live';
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS latest_version INT NOT NULL DEFAULT 0;
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS live_version INT;
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS source TEXT;
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS compiled TEXT;
-	ALTER TABLE entity_profile_type ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64);
-
+	` + shareddb.EntityProfileTypeSchema + `
 
 	CREATE TABLE IF NOT EXISTS entity_profile (
 		id VARCHAR(255) PRIMARY KEY,
@@ -1340,25 +1291,6 @@ END $$;
 		FOREIGN KEY (entity_profile_type_id) REFERENCES entity_profile_type(id) ON DELETE CASCADE,
 		FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 	);
-
-	-- Migration: Drop unused intelligence consumer tables
-	DROP TABLE IF EXISTS entity_partner_compatibility CASCADE;
-	DROP TABLE IF EXISTS entity_profile_metrics CASCADE;
-	CREATE TABLE IF NOT EXISTS metrics_template (
-		id VARCHAR(255) PRIMARY KEY,
-		company_id VARCHAR(255) REFERENCES companies(id) ON DELETE CASCADE,
-		metrics_name VARCHAR(255) NOT NULL,
-		sql_content TEXT NOT NULL,
-		description TEXT,
-		is_system BOOLEAN NOT NULL DEFAULT false,
-		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
-		updated_at TIMESTAMP NOT NULL DEFAULT NOW()
-	);
-	ALTER TABLE metrics_template ADD COLUMN IF NOT EXISTS company_id VARCHAR(255);
-	ALTER TABLE metrics_template ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT false;
-	ALTER TABLE metrics_template ADD COLUMN IF NOT EXISTS description TEXT;
-	ALTER TABLE metrics_template DROP CONSTRAINT IF EXISTS metrics_template_company_id_fkey;
-	ALTER TABLE metrics_template ADD CONSTRAINT metrics_template_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE;
 
 	CREATE TABLE IF NOT EXISTS entity_profile_type_metrics (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1446,13 +1378,11 @@ END $$;
 			UPDATE users SET team_id = v_default_team_id WHERE team_id IS NULL;
 			UPDATE service_accounts SET team_id = v_default_team_id WHERE team_id IS NULL;
 			UPDATE rulebooks SET team_id = v_default_team_id WHERE team_id IS NULL;
-			UPDATE entity_profile_type SET team_id = v_default_team_id WHERE team_id IS NULL;
 		END IF;
 
 		ALTER TABLE users ALTER COLUMN team_id SET NOT NULL;
 		ALTER TABLE service_accounts ALTER COLUMN team_id SET NOT NULL;
 		ALTER TABLE rulebooks ALTER COLUMN team_id SET NOT NULL;
-		ALTER TABLE entity_profile_type ALTER COLUMN team_id SET NOT NULL;
 
 		IF v_default_team_id IS NOT NULL THEN
 			LOOP
@@ -1735,66 +1665,10 @@ END $$;
 	);
 	CREATE INDEX IF NOT EXISTS idx_webhook_handler_versions_handler ON webhook_handler_versions(handler_id, version DESC);
 	`
-	if _, err = conn.Exec(ctx, schema+shareddb.ProfileViewSchema); err != nil {
-		return err
-	}
-	return migrateSchemaIndexes(ctx, conn)
-}
-
-func migrateSchemaIndexes(ctx context.Context, conn *pgxpool.Conn) error {
-	if err := dropLegacyProfileTypeIndex(ctx, conn); err != nil {
-		return err
-	}
-	// Add replacement uniqueness before removing the old company-scoped
-	// constraints. CONCURRENTLY keeps archival writes available during upgrades.
-	if err := execSchemaStatements(ctx, conn, "create single-company unique index", []string{
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_entity_profile_type_team_type ON entity_profile_type (team_id, type) WHERE archived_at IS NULL`,
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_slug_key ON entity_profile_type(slug)`,
-		`CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS entity_profile_type_ref_key_key ON entity_profile(entity_profile_type_id,ref_key)`,
-	}); err != nil {
-		return err
-	}
-	if err := execSchemaStatements(ctx, conn, "drop company-scoped unique constraint", []string{
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_type_key`,
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS entity_profile_type_company_id_type_key`,
-		`ALTER TABLE entity_profile_type DROP CONSTRAINT IF EXISTS uq_entity_profile_type_company_slug`,
-		`ALTER TABLE entity_profile DROP CONSTRAINT IF EXISTS entity_profile_company_id_entity_profile_type_id_ref_key_key`,
-	}); err != nil {
+	if _, err = conn.Exec(ctx, schema); err != nil {
 		return err
 	}
 	return dropRedundantAccessIndexes(ctx, conn)
-}
-
-func dropLegacyProfileTypeIndex(ctx context.Context, conn *pgxpool.Conn) error {
-	// Replace any legacy non-partial idx_entity_profile_type_team_type with a
-	// partial index so archived profile types never block recreating or moving
-	// active profile types with the same ref keys.
-	var hasNonPartialProfileTypeIdx bool
-	if err := conn.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM pg_indexes
-			 WHERE schemaname = current_schema()
-			   AND tablename = 'entity_profile_type'
-			   AND indexname = 'idx_entity_profile_type_team_type'
-			   AND indexdef NOT LIKE '%WHERE%'
-		)`).Scan(&hasNonPartialProfileTypeIdx); err != nil {
-		return fmt.Errorf("check entity_profile_type team/type index: %w", err)
-	}
-	if hasNonPartialProfileTypeIdx {
-		if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS idx_entity_profile_type_team_type`); err != nil {
-			return fmt.Errorf("drop non-partial entity_profile_type team/type index: %w", err)
-		}
-	}
-	return nil
-}
-
-func execSchemaStatements(ctx context.Context, conn *pgxpool.Conn, errPrefix string, statements []string) error {
-	for _, statement := range statements {
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("%s: %w", errPrefix, err)
-		}
-	}
-	return nil
 }
 
 func dropRedundantAccessIndexes(ctx context.Context, conn *pgxpool.Conn) error {
@@ -1802,7 +1676,6 @@ func dropRedundantAccessIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 	// lookups. Drop the older overlapping indexes online for existing databases.
 	// CONCURRENTLY requires its own statement outside the schema transaction.
 	for _, index := range []string{
-		"entity_profile_type_type_key",
 		"idx_thread_access_thread_id", "idx_thread_access_thread_user_status",
 		"idx_rulebooks_name_company_active", "idx_threads_company_created",
 		"idx_threads_company_status_created", "idx_threads_company_owner",
@@ -1810,232 +1683,10 @@ func dropRedundantAccessIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 		"idx_threads_company_id", "idx_thread_tags_company_tag",
 		"idx_service_accounts_company", "idx_service_accounts_company_id",
 		"idx_api_keys_company", "idx_team_invitations_company_email",
-		"idx_entity_profile_type_company", "idx_entity_profile_type_slug",
 	} {
 		if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+index); err != nil {
 			return fmt.Errorf("drop redundant access index %s: %w", index, err)
 		}
-	}
-	return nil
-}
-
-// InitDefaultMetrics inserts the core system metrics templates if they don't already exist.
-func (db *PostgresDB) InitDefaultMetrics(ctx context.Context) error {
-	query := `
-	INSERT INTO metrics_template (id, company_id, metrics_name, description, sql_content, is_system) VALUES
-	(
-		'system_total_thread_count',
-		NULL,
-		'Total Thread Count',
-		'Volume of activity for this entity over time. Simple count of all threads.',
-		'SELECT COUNT(*) AS value
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		true
-	),
-	(
-		'system_overall_failure_rate',
-		NULL,
-		'Overall Failure Rate',
-		'Proportion of threads that failed or were cancelled. Represents delivery failures.',
-		'SELECT 
-    ROUND(
-        (COUNT(CASE WHEN t.status IN (''failed'', ''cancelled'') THEN 1 END)::numeric / NULLIF(COUNT(*), 0)) * 100,
-        2
-    ) AS value
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		true
-	),
-	(
-		'system_success_rate',
-		NULL,
-		'Success Rate',
-		'Proportion of threads that completed successfully.',
-		'SELECT 
-    ROUND(
-        (COUNT(CASE WHEN t.status = ''completed'' THEN 1 END)::numeric / NULLIF(COUNT(*), 0)) * 100,
-        2
-    ) AS value
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		true
-	),
-	(
-		'system_avg_thread_duration',
-		NULL,
-		'Average Thread Duration',
-		'How long delivery typically takes for this entity (completed threads only).',
-		'SELECT 
-    ROUND(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) * 1000)::numeric, 2) AS value
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.status = ''completed''
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		true
-	),
-	(
-		'system_error_rate',
-		NULL,
-		'Error Rate',
-		'System errors specifically, separate from business logic failures. Signals infrastructure problems.',
-		'SELECT 
-    ROUND(
-        (COUNT(CASE WHEN t.error IS NOT NULL AND t.error != '''' THEN 1 END)::numeric / NULLIF(COUNT(*), 0)) * 100,
-        2
-    ) AS value
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		true
-	),
-	(
-		'system_recovery_rate',
-		NULL,
-		'Recovery Rate',
-		'When delivery fails for this entity, how often do they eventually succeed on retry.',
-		'WITH failed_threads AS (
-    SELECT t.id, t.rulebook_name, t.created_at
-    FROM thread_refs tr
-    JOIN threads t ON t.id = tr.thread_id
-    WHERE tr.ref_value = @ref_value
-      AND tr.ref_key = ANY(@ref_keys)
-      AND t.status IN (''failed'', ''error'')
-      AND t.created_at >= @start_time
-      AND t.created_at <= @end_time
-      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-),
-recovered_threads AS (
-    SELECT DISTINCT ft.id
-    FROM failed_threads ft
-    JOIN thread_refs tr_rec ON tr_rec.ref_value = @ref_value AND tr_rec.ref_key = ANY(@ref_keys)
-    JOIN threads t_rec ON t_rec.id = tr_rec.thread_id
-    WHERE t_rec.status = ''completed''
-      AND t_rec.rulebook_name = ft.rulebook_name
-      AND t_rec.created_at > ft.created_at
-      AND EXISTS (SELECT 1 FROM thread_teams _tt_rec WHERE _tt_rec.thread_id = t_rec.id AND _tt_rec.team_id = ANY(@team_ids))
-)
-SELECT 
-    ROUND(
-        (COUNT(rt.id)::numeric / NULLIF(COUNT(ft.id), 0)) * 100,
-        2
-    ) AS value
-FROM failed_threads ft
-LEFT JOIN recovered_threads rt ON ft.id = rt.id;',
-		true
-	),
-	(
-		'system_most_common_errors',
-		NULL,
-		'Most Common Errors',
-		'Which error messages surface most frequently for this entity.',
-		'SELECT
-    tss.error AS error_message,
-    COUNT(*) AS count
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-JOIN thread_step_states tss ON t.id = tss.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND tss.status IN (''failed'', ''error'')
-  AND tss.error IS NOT NULL
-  AND tss.error != ''''
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-GROUP BY tss.error
-ORDER BY count DESC
-LIMIT 5;',
-		true
-	),
-	(
-		'system_step_failure_breadth',
-		NULL,
-		'Step Failure Breadth',
-		'How widespread failures are across this entity''s process. High ratio = failures spreading.',
-		'WITH step_stats AS (
-    SELECT 
-        COUNT(DISTINCT CASE WHEN tss.status IN (''failed'', ''error'') THEN tss.step_name END) as failed_steps,
-        COUNT(DISTINCT tss.step_name) as total_steps
-    FROM thread_refs tr
-    JOIN threads t ON t.id = tr.thread_id
-    JOIN thread_step_states tss ON t.id = tss.thread_id
-    WHERE tr.ref_value = @ref_value
-      AND tr.ref_key = ANY(@ref_keys)
-      AND t.created_at >= @start_time
-      AND t.created_at <= @end_time
-      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-)
-SELECT 
-    ROUND(
-        (failed_steps::numeric / NULLIF(total_steps, 0)) * 100,
-        2
-    ) AS value
-FROM step_stats;',
-		true
-	)
-	ON CONFLICT (id) DO UPDATE SET
-		company_id = EXCLUDED.company_id,
-		metrics_name = EXCLUDED.metrics_name,
-		description = EXCLUDED.description,
-		sql_content = EXCLUDED.sql_content,
-		is_system = EXCLUDED.is_system;
-	`
-	_, err := db.Pool.Exec(ctx, query)
-	if err != nil {
-		return fmt.Errorf("failed to insert default metrics templates: %w", err)
-	}
-	_, err = db.Pool.Exec(ctx, `
-		UPDATE metrics_template
-		SET sql_content = REPLACE(
-			sql_content,
-			't.created_at <= @end_time',
-			't.created_at <= @end_time AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))'
-		),
-		    updated_at = NOW()
-		WHERE id LIKE 'custom_%'
-		  AND sql_content NOT LIKE '%@team_ids%'
-		  AND sql_content LIKE '%t.created_at <= @end_time%'
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to migrate custom metrics templates for teams: %w", err)
-	}
-	_, err = db.Pool.Exec(ctx, `
-		UPDATE metrics_template
-		SET sql_content = REPLACE(
-			sql_content,
-			'threadify_thread_in_teams(t.id, @team_ids)',
-			'EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))'
-		),
-		    updated_at = NOW()
-		WHERE id LIKE 'custom_%'
-		  AND sql_content LIKE '%threadify_thread_in_teams(t.id, @team_ids)%'
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to migrate custom metrics templates to inline team EXISTS: %w", err)
 	}
 	return nil
 }

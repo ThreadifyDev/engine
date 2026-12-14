@@ -10,10 +10,6 @@ import (
 	"unicode/utf16"
 )
 
-var ErrProfileMetricBinding = errors.New("metric does not belong to this profile type")
-
-var ErrProfileViewConflict = errors.New("profile view revision conflict")
-
 type ProfileViewDefinition struct {
 	SchemaVersion int                `json:"schemaVersion"`
 	Title         string             `json:"title"`

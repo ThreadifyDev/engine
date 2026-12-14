@@ -33,7 +33,7 @@ export function withMetricPresentations(view: ProfileView, metrics: EntityTypeMe
   const savedMetrics = metrics.filter(metric => metric.id);
   const ids = new Set(savedMetrics.map(metric => metric.id));
   const blocks = view.blocks.filter(block => block.source !== 'configuredMetric' || (block.metricId && ids.has(block.metricId)));
-  // A legacy "all metrics" section already presents the full metric catalog.
+  // An all-metrics block already displays every metric.
   if (!blocks.some(block => block.source === 'computedMetrics')) {
     for (const metric of savedMetrics) {
       if (blocks.some(block => block.metricId === metric.id)) continue;

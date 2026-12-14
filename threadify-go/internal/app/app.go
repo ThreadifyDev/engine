@@ -418,10 +418,6 @@ func initInfra(ctx context.Context, cfg *config.Config, logger *zap.Logger) (_ *
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
 
-	if err := db.InitDefaultMetrics(ctx); err != nil {
-		return nil, fmt.Errorf("init default metrics: %w", err)
-	}
-
 	inf.threadMirror = postgres.NewThreadMirrorStore()
 	inf.liveNotifier = postgres.NewLiveNotifier(db.Pool, logger)
 	inf.liveNotifier.SetInvalidator(inf.threadMirror.MarkDirty, inf.threadMirror.MarkAllDirty)
@@ -852,7 +848,7 @@ func buildRouter(cfg *config.Config, inf *infra, svcs *services, repos *reposito
 	mountThreadManagementRoutes(v1, repos.thread, svcs.thread, repos.metrics, svcs.rbacLoader, logger)
 	v1.PUT("/entity-profiles", middleware.CreditUsageMiddleware(svcs.plan, logger),
 		middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update"),
-		handlers.PutProfile(repos.entityProfileType, repos.entityProfile))
+		handlers.PutProfile(repos.entityProfile))
 	if ph := hdlrs.profileCodeHandler; ph != nil {
 		profiles := v1.Group("/profiles")
 		profileWriteGuard := middleware.RulebookRBACMiddleware(svcs.rbacLoader, "entity_profile_type.update")

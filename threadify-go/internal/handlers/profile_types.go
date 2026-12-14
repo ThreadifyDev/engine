@@ -68,7 +68,7 @@ func writeUpsertProfileError(c *gin.Context, err error) {
 
 // PutProfile creates or updates a named entity using the same quota-aware
 // repository as other ingestion paths. A repeated type/ref pair retains its ID.
-func PutProfile(types repository.EntityProfileTypeRepository, profiles repository.EntityProfileRepository) gin.HandlerFunc {
+func PutProfile(profiles repository.EntityProfileRepository) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		company := c.GetString(sharedauth.CtxCompanyID)
 		if company == "" {

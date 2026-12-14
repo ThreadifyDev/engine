@@ -606,7 +606,7 @@ func (w *PostgresWriter) writeThreadRefsFastPath(ctx context.Context, b threadRe
 			             FROM entity_profile_type mt
 			            WHERE mt.company_id = t.company_id
 			              AND mt.archived_at IS NULL
-			              AND COALESCE(mt.status, 'live') = 'live'
+			              AND mt.status = 'live'
 			              AND mt.type && $2::text[]
 			       ) AS has_match
 			  FROM threads t
@@ -664,7 +664,7 @@ const syncThreadRefProfilesQuery = `
 		matched_types AS (
 			SELECT id AS type_id, company_id, team_id, type
 			  FROM entity_profile_type
-			 WHERE archived_at IS NULL AND COALESCE(status, 'live') = 'live'
+			 WHERE archived_at IS NULL AND status = 'live'
 		),
 		candidates AS MATERIALIZED (
 			SELECT DISTINCT ON (t.company_id, mt.type_id, v.ref_value)

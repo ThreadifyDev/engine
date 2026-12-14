@@ -354,11 +354,11 @@ type Query {
   # TypeScript types for the profiles SDK (@threadify/profiles) shipped with this Engine.
   profilesSdk: ProfilesSdk!
 
-  # Code-defined and legacy entity profile definitions in the caller's company.
+  # Profile definitions visible to the caller.
   profileDefinitions(search: String, team: String, limit: Int, offset: Int): ProfileDefinitionList!
 
-  # One version of an entity profile definition by slug. Without a version: the live
-  # one when status is "live", otherwise the latest (or synthesized legacy v0).
+  # Get a profile by slug and version. Without a version, status "live" selects
+  # the published version. Otherwise the query returns the latest version.
   profileDefinition(slug: String!, version: Int, status: String): ProfileDefinitionWithVersion!
 
   # Every stored version of an entity profile definition, newest first.

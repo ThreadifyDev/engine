@@ -11,7 +11,6 @@ import (
 type EntityProfileTypeRepository interface {
 	GetProfileTypesByCompanyID(ctx context.Context, companyID string) ([]*domain.EntityProfileType, error)
 	GetProfileTypeByID(ctx context.Context, profileTypeID string) (*domain.EntityProfileType, error)
-	GetProfileTypeByType(ctx context.Context, companyID, profileType string) (*domain.EntityProfileType, error)
 	ArchiveProfileTypeBySlug(ctx context.Context, companyID, slug string) (bool, error)
 }
 type EntityProfileRepository interface {

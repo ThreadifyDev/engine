@@ -162,54 +162,6 @@ func (r *EntityProfileTypeRepo) GetProfileTypeByID(ctx context.Context, profileT
 	return &pt, nil
 }
 
-func (r *EntityProfileTypeRepo) GetProfileTypeByType(ctx context.Context, companyID, profileType string) (*domain.EntityProfileType, error) {
-	teamID, scoped := sharedauth.CallerTeamScope(ctx)
-	query := `
-		SELECT ept.id, ept.company_id, ept.team_id, ept.name, ept.slug, ept.type,
-		       COALESCE(ept.description, '') AS description, ept.archived_at, ept.created_at, ept.updated_at,
-		       COALESCE(tm.name, ''), COALESCE(tm.slug, ''), COALESCE(tm.is_default, false), (tm.deleted_at IS NOT NULL),
-		       ` + eptMetricsSubquery + `
-		FROM entity_profile_type ept
-		LEFT JOIN teams tm ON tm.id = ept.team_id
-		WHERE ept.company_id = $1 AND ept.slug = $2 AND ept.archived_at IS NULL
-	`
-	args := []any{companyID, profileType}
-	if scoped {
-		query += ` AND ept.team_id = $3`
-		args = append(args, teamID)
-	}
-	var pt domain.EntityProfileType
-	var metricsRaw []byte
-	if err := r.pool.QueryRow(ctx, query, args...).Scan(
-		&pt.ID,
-		&pt.CompanyID,
-		&pt.TeamID,
-		&pt.Name,
-		&pt.Slug,
-		&pt.Type,
-		&pt.Description,
-		&pt.ArchivedAt,
-		&pt.CreatedAt,
-		&pt.UpdatedAt,
-		&pt.TeamName,
-		&pt.TeamSlug,
-		&pt.TeamIsDefault,
-		&pt.TeamDeleted,
-		&metricsRaw,
-	); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, serror.ErrEntityProfileTypeNotFound
-		}
-		return nil, fmt.Errorf("get entity profile type by type: %w", err)
-	}
-	metrics, err := decodeEPTMetrics(metricsRaw)
-	if err != nil {
-		return nil, err
-	}
-	pt.Metrics = metrics
-	return &pt, nil
-}
-
 // ArchiveProfileTypeBySlug archives a non-archived profile type by slug in a single SQL CTE,
 // distinguishing not-found from caller team-scope denial.
 func (r *EntityProfileTypeRepo) ArchiveProfileTypeBySlug(ctx context.Context, companyID, slug string) (bool, error) {

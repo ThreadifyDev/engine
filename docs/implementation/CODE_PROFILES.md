@@ -208,7 +208,7 @@ export default profile("customers", {
 
 - `threadify profile init <slug> [--dir threadify/profiles] [--json]` — creates local `<slug>.profile.ts` scaffold and auto-installs `.threadify/profiles.d.ts` + `tsconfig.json` when connected (gracefully defers if offline).
 - `threadify profile setup [--dir .] [--json]` — optional explicit refresh of `.threadify/profiles.d.ts` and `tsconfig.json`.
-- `threadify profile pull [slug] [--version N] [--dir threadify/profiles] [--force] [--json]` — downloads `.profile.ts` (synthesizing one for legacy UI-created profile types) and updates `.threadify/profiles.lock.json`.
+- `threadify profile pull [slug] [--version N] [--dir threadify/profiles] [--force] [--json]` — downloads the selected version’s synced TypeScript source to `<slug>.profile.ts` and updates `.threadify/profiles.lock.json`.
 - `threadify profile diff [file | slug@v1 slug@v2] [--against N] [--json]` — unified diff + refs/metrics/overview change summary.
 - `threadify profile test <file> [--ref VALUE] [--range 7d|30d|90d] [--limit 5] [--show-sql] [--json]` — backtests unsynced `.profile.ts` on real entities before publishing.
 - `threadify profile sync [file | folder] [--team SLUG] [--publish] [--yes] [--force] [--json]` — syncs one file or `threadify/profiles` folder as draft by default (or `--publish` to go live).
@@ -220,6 +220,6 @@ export default profile("customers", {
 
 1. **Slice 1 — Query AST & SQL Compiler (`threadify-go/shared`)**: `shared/metricbuilder/query_ast.go`, `query_ast_test.go`, additive fields on `shared/domain/entity_profile.go`.
 2. **Slice 2 — Profiles QuickJS SDK & Compiler (`threadify-go/pkg/profiledef`)**: `profiles.d.ts`, `sdk.js`, `profiledef.go`, `profiledef_test.go`.
-3. **Slice 3 — Engine DB, Sync/Publish Service, Backtest, REST & GraphQL (`threadify-go`)**: schema migration in `internal/database/postgres.go`, archiver live-only filter, `internal/service/profile_code_api.go`, `internal/handlers/profile_code.go`, GraphQL schema + `gqlgen` + `internal/graphql/profile_reads.go`, wiring in `internal/app/app.go`, tests.
+3. **Slice 3 — Engine DB, Sync/Publish Service, Backtest, REST & GraphQL (`threadify-go`)**: schema definitions in `shared/database/entity_profile_type.go` and `internal/database/postgres.go`, archiver live-only filter, `internal/service/profile_code_api.go`, `internal/handlers/profile_code.go`, GraphQL schema + `gqlgen` + `internal/graphql/profile_reads.go`, wiring in `internal/app/app.go`, tests.
 4. **Slice 4 — CLI `threadify profile` (`threadify-cli`)**: `profile_compile.go`, `profile_setup.go`, `profile_init.go`, `profile_lock.go`, `profile_graphql.go`, `profile_diff.go`, `profile_sync_folder.go`, `profile.go`, wiring in `cli.go`, unit tests.
 

@@ -38,8 +38,8 @@ The tests in `e2e/` check:
 
 Identity, test credits, and entity **type configuration** are seeded as fixtures.
 Rulebooks, threads, events, and entity **profiles** are produced through the engine.
-Creating profile types through the external web API is covered separately by the
-API integration suite; the binary does not host that API.
+The management E2E test also publishes a profile through `POST /v1/profiles/sync`
+and reads its Overview through the `entityProfileView` GraphQL query.
 
 WebSocket event receipts precede asynchronous rulebook validation. The E2E waits
 for validated step persistence before advancing a dependent rulebook step.

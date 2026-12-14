@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	sharedauth "threadify-go/shared/auth"
 	shareddb "threadify-go/shared/database"
 	"threadify-go/shared/domain"
 	serror "threadify-go/shared/errors"
@@ -33,14 +34,16 @@ func TestProfileViewPostgres(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 	defer pool.Close()
-	_, err = pool.Exec(ctx, `CREATE TABLE entity_profile_type(id text PRIMARY KEY, company_id text NOT NULL, name text, archived_at timestamptz);
- INSERT INTO entity_profile_type(id,company_id,name) VALUES('customers','company-a','Customers'),('other','company-b','Other');`)
+	_, err = pool.Exec(ctx, `
+		CREATE TABLE companies(id VARCHAR(255) PRIMARY KEY);
+		CREATE TABLE teams(id VARCHAR(255) PRIMARY KEY);
+		INSERT INTO companies VALUES ('company-a'), ('company-b');
+		INSERT INTO teams VALUES ('team-a'), ('team-b');
+	`+shareddb.EntityProfileTypeSchema+`
+		INSERT INTO entity_profile_type(id,company_id,team_id,slug,name,type)
+		VALUES ('customers','company-a','team-a','customers','Customers',ARRAY['customer_id']),
+		       ('other','company-b','team-b','other','Other',ARRAY['other_id']);`)
 	require.NoError(t, err)
-	// The actual startup migration must work against existing rows and be repeatable.
-	for i := 0; i < 2; i++ {
-		_, err = pool.Exec(ctx, shareddb.ProfileViewSchema)
-		require.NoError(t, err)
-	}
 	repo := NewProfileViewRepository(pool)
 	initial, err := repo.Get(ctx, "company-a", "customers")
 	require.NoError(t, err)
@@ -58,7 +61,8 @@ func TestProfileViewPostgres(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE entity_profile_type SET view_definition=$1::jsonb, view_requests=$2::jsonb, view_revision=1, view_updated_at=NOW(), view_updated_by='editor-a' WHERE id='customers'`, defJSON, reqJSON)
 	require.NoError(t, err)
 
-	read, err := repo.Get(ctx, "company-a", "customers")
+	member := context.WithValue(ctx, sharedauth.CtxTeamID, "team-a")
+	read, err := repo.Get(member, "company-a", "customers")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, read.Revision)
 	require.Equal(t, "editor-a", read.UpdatedBy)
@@ -66,6 +70,9 @@ func TestProfileViewPostgres(t *testing.T) {
 	require.Equal(t, compiledDef, read.Definition)
 	require.Equal(t, "$entity.refKey", read.Requests[0].Parameters["refKey"])
 
+	otherTeam := context.WithValue(ctx, sharedauth.CtxTeamID, "team-b")
+	_, err = repo.Get(otherTeam, "company-a", "customers")
+	require.ErrorIs(t, err, serror.ErrEntityProfileTypeNotFound)
 	_, err = repo.Get(ctx, "company-b", "customers")
 	require.ErrorIs(t, err, serror.ErrEntityProfileTypeNotFound)
 

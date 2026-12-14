@@ -73,7 +73,7 @@ func TestEmbeddedEffectivePermissionsAndRoleSeparation(t *testing.T) {
 	assert.True(t, loader.HasPermission([]string{"reader"}, "thread.read"))
 	assert.False(t, loader.HasPermission([]string{"reader"}, "thread.write"))
 	assert.True(t, loader.HasPermission([]string{"standard_service"}, "thread.write"))
-	assert.True(t, loader.HasPermission([]string{"standard_service"}, "entity_profile_type.create"))
+	assert.True(t, loader.HasPermission([]string{"standard_service"}, "entity_profile_type.update"))
 
 	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("ai_settings.update"))
 	assert.Equal(t, []string{"admin"}, loader.RolesWithPermission("company.update"))

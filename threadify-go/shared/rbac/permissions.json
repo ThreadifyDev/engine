@@ -130,23 +130,18 @@
       "is_wildcard": false
     },
     {
-      "name": "entity_profile_type.create",
-      "description": "Create entity profile types",
-      "is_wildcard": false
-    },
-    {
       "name": "entity_profile_type.read",
       "description": "Read entity profile types",
       "is_wildcard": false
     },
     {
       "name": "entity_profile_type.update",
-      "description": "Update entity profile types",
+      "description": "Sync and publish profile definitions and create or rename entities",
       "is_wildcard": false
     },
     {
       "name": "entity_profile_type.delete",
-      "description": "Delete entity profile types",
+      "description": "Archive entity profile types",
       "is_wildcard": false
     },
     {
