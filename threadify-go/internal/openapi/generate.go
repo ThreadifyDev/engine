@@ -157,6 +157,23 @@ func findFuncDecl(file *ast.File, name string) *ast.FuncDecl {
 	return nil
 }
 
+func groupCallTarget(expr ast.Expr) (string, string, bool) {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return "", "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Group" {
+		return "", "", false
+	}
+	recv, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return "", "", false
+	}
+	seg, ok := stringLit(call.Args[0])
+	return recv.Name, seg, ok
+}
+
 func recordGroupAssign(assign *ast.AssignStmt, groups map[string]string, publicGroups map[string]bool) {
 	if len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
 		return
@@ -165,24 +182,12 @@ func recordGroupAssign(assign *ast.AssignStmt, groups map[string]string, publicG
 	if !ok {
 		return
 	}
-	call, ok := assign.Rhs[0].(*ast.CallExpr)
+	recv, seg, ok := groupCallTarget(assign.Rhs[0])
 	if !ok {
 		return
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Group" || len(call.Args) == 0 {
-		return
-	}
-	recv, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return
-	}
-	seg, ok := stringLit(call.Args[0])
-	if !ok {
-		return
-	}
-	groups[lhs.Name] = joinPath(groups[recv.Name], seg)
-	if strings.Contains(strings.ToLower(lhs.Name), "public") || publicGroups[recv.Name] {
+	groups[lhs.Name] = joinPath(groups[recv], seg)
+	if strings.Contains(strings.ToLower(lhs.Name), "public") || publicGroups[recv] {
 		publicGroups[lhs.Name] = true
 	}
 }
