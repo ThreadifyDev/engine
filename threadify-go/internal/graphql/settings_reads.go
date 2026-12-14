@@ -25,7 +25,6 @@ type SettingsReads interface {
 	BillingPlan(ctx context.Context) (any, error)
 	EntityProfileView(ctx context.Context, typeID string) (any, error)
 	EntityProfileTypes(ctx context.Context) (any, error)
-	MetricsTemplates(ctx context.Context) (any, error)
 	AgentStatus(ctx context.Context) (any, error)
 	FusedConnector(ctx context.Context, team string) (any, error)
 	NangoConnector(ctx context.Context, team string) (any, error)

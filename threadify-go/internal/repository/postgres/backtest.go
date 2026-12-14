@@ -32,10 +32,12 @@ type BacktestThreadSelector struct {
 	Limit    int                 `json:"limit,omitempty"`
 }
 
-// BacktestThreadData pairs a historical thread with its ordered recorded steps.
+// BacktestThreadData pairs a historical thread with its ordered recorded steps
+// and any recorded profile-backed `before` decisions.
 type BacktestThreadData struct {
-	Thread *domain.Thread
-	Steps  []rulebook.Step
+	Thread           *domain.Thread
+	Steps            []rulebook.Step
+	ProfileDecisions []domain.ProfileDecisionRecord
 }
 
 // BacktestRepository reads historical threads and recorded steps from PostgreSQL
@@ -146,7 +148,18 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		           ) ORDER BY ta.recorded_at ASC)
 		           FROM thread_activities ta
 		           WHERE ta.thread_id = p.id AND ta.activity_type = 'step_recorded'
-		       ), '[]'::jsonb) AS steps_json
+		       ), '[]'::jsonb) AS steps_json,
+		       COALESCE((
+		           SELECT jsonb_agg(jsonb_build_object(
+		               'seq', d.seq, 'threadId', d.thread_id, 'invocationId', d.invocation_id,
+		               'stepName', d.step_name, 'actor', d.actor, 'decision', d.decision,
+		               'rulebookName', d.rulebook_name, 'rulebookVersion', d.rulebook_version,
+		               'memberVersions', d.member_versions, 'asOf', d.as_of, 'stepCount', d.step_count,
+		               'stepContext', d.step_context, 'profileTeamIds', d.profile_team_ids,
+		               'inputs', d.inputs, 'verdicts', d.verdicts, 'message', d.message
+		           ) ORDER BY d.seq ASC)
+		           FROM thread_profile_decisions d WHERE d.thread_id = p.id
+		       ), '[]'::jsonb) AS profile_decisions_json
 		FROM page p
 		ORDER BY p.created_at DESC`,
 		b.where, b.argIdx,
@@ -182,12 +195,12 @@ func scanBacktestThreadRow(rows pgx.Rows) (BacktestThreadData, error) {
 	var status, errorMsg, label *string
 	var integritySeal []byte
 	var tags []string
-	var refsRaw, stepsRaw []byte
+	var refsRaw, stepsRaw, decisionsRaw []byte
 
 	if err := rows.Scan(
 		&thread.ID, &label, &rulebookID, &rulebookName, &rulebookVersion,
 		&ownerID, &thread.CompanyID, &status, &errorMsg, &lastHash, &integritySeal,
-		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw,
+		&createdAt, &updatedAt, &completedAt, &tags, &refsRaw, &stepsRaw, &decisionsRaw,
 	); err != nil {
 		return BacktestThreadData{}, fmt.Errorf("scan backtest thread: %w", err)
 	}
@@ -198,8 +211,9 @@ func scanBacktestThreadRow(rows pgx.Rows) (BacktestThreadData, error) {
 		integritySeal: integritySeal, createdAt: createdAt, completedAt: completedAt, tags: tags, refsRaw: refsRaw,
 	})
 	return BacktestThreadData{
-		Thread: &thread,
-		Steps:  decodeBacktestSteps(stepsRaw),
+		Thread:           &thread,
+		Steps:            decodeBacktestSteps(stepsRaw),
+		ProfileDecisions: decodeBacktestProfileDecisions(decisionsRaw),
 	}, nil
 }
 
@@ -262,6 +276,20 @@ func decodeBacktestSteps(stepsRaw []byte) []rulebook.Step {
 		}
 	}
 	return steps
+}
+
+func decodeBacktestProfileDecisions(raw []byte) []domain.ProfileDecisionRecord {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []domain.ProfileDecisionRecord
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	for i := range out {
+		out[i].AsOf = out[i].AsOf.UTC()
+	}
+	return out
 }
 
 func parseStepPayload(raw []byte) map[string]any {

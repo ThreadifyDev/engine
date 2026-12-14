@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"threadify-go/shared/domain"
 )
 
 func intPtr(v int) *int { return &v }
@@ -775,25 +773,6 @@ func TestCompileQueryAST_ValidationRejectsInvalidInputs(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestEntityTypeMetric_AdditiveFields(t *testing.T) {
-	m := domain.EntityTypeMetric{
-		ID:         "m-1",
-		TemplateID: "tpl-1",
-		Key:        "daily_refund_volume",
-		Name:       "Daily refund volume (USD)",
-		Unit:       "USD",
-		QueryAST:   json.RawMessage(`{"version":1,"from":"threads","select":[{"alias":"value","expr":{"kind":"agg","fn":"count"}}]}`),
-	}
-	var ast QueryAST
-	if err := json.Unmarshal(m.QueryAST, &ast); err != nil {
-		t.Fatalf("unmarshal EntityTypeMetric.QueryAST failed: %v", err)
-	}
-	if m.Key != "daily_refund_volume" || m.Unit != "USD" {
-		t.Fatalf("unexpected key/unit: %q / %q", m.Key, m.Unit)
-	}
-	mustCompileAST(t, &ast)
 }
 
 func assertContains(t *testing.T, value string, fragments ...string) {

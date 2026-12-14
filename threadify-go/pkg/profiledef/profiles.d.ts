@@ -5,7 +5,7 @@
 // editors can autocomplete `.profile.ts` files. The implementation is sdk.js
 // in the same engine package.
 declare module "@threadify/profiles" {
-  /** Scalar literal allowed in predicates, expressions, and template parameters. */
+  /** Scalar literal allowed in predicates and expressions. */
   export type Scalar = string | number | boolean;
 
   /** Time truncation granularity for `col.<timestamp>.bucket(...)`. */
@@ -181,26 +181,12 @@ declare module "@threadify/profiles" {
   }
 
   /** Custom metric defined by a typed Query AST. */
-  export interface QueryMetricInput {
+  export interface MetricInput {
     readonly label: string;
     readonly description?: string;
     readonly unit?: string;
     readonly query: QueryBuilder;
-    readonly templateId?: never;
-    readonly parameters?: never;
   }
-
-  /** Custom metric referencing a saved engine metric template. */
-  export interface TemplateMetricInput {
-    readonly label: string;
-    readonly description?: string;
-    readonly unit?: string;
-    readonly templateId: string;
-    readonly parameters?: Readonly<Record<string, Scalar | readonly Scalar[]>>;
-    readonly query?: never;
-  }
-
-  export type MetricInput = QueryMetricInput | TemplateMetricInput;
 
   /** Built-in Overview block backed by a standard engine source. */
   export interface BuiltInOverviewBlock {

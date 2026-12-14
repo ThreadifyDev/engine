@@ -903,29 +903,12 @@ class ApiClient {
   }
 }
 
-export interface CustomMetricFilter {
-  key: string;
-  value: string;
-}
-
-export interface CustomMetricDefinition {
-  name: string;
-  target?: 'thread' | 'step';
-  step_name?: string;
-  operation: 'COUNT' | 'RATE' | 'AVG' | 'SUM' | 'MIN' | 'MAX';
-  field: string;
-  filters?: CustomMetricFilter[];
-  group_by?: string;
-  granularity?: string;
-  visualisation?: string;
-}
-
 export interface EntityTypeMetric {
-  id?: string;
-  template_id?: string;
-  name?: string;
-  parameters?: Record<string, any>;
-  custom_definition?: CustomMetricDefinition;
+  id: string;
+  key: string;
+  name: string;
+  unit: string;
+  groupBy: string[];
 }
 
 export interface TeamRecord {
@@ -979,7 +962,7 @@ export interface EntityProfile {
   refKey: string;
   companyId: string;
   profileTypeId: string;
-  profileType?: { name: string; type: string[]; description?: string; metricsConfig?: Array<{ id?: string; name?: string; templateId?: string; parameters?: Record<string, unknown>; customDefinition?: { name: string; operation: CustomMetricDefinition['operation']; field: string; groupBy?: string } }> };
+  profileType?: { name: string; type: string[]; description?: string; metricsConfig?: EntityTypeMetric[] };
   name: string;
   createdAt: string;
   lastActiveAt: string;

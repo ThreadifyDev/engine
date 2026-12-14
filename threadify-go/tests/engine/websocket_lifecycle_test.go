@@ -13,15 +13,7 @@ import (
 func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -135,15 +127,7 @@ func TestWebSocket_ExecutionSuccess_NotificationReceived(t *testing.T) {
 func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -222,15 +206,7 @@ func TestWebSocket_ExecutionFailed_NotificationReceived(t *testing.T) {
 func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -309,15 +285,7 @@ func TestWebSocket_ValidationPassed_NotificationReceived(t *testing.T) {
 func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -392,15 +360,7 @@ func TestWebSocket_ThreadCancelled_NotificationReceived(t *testing.T) {
 func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -515,17 +475,7 @@ func TestWebSocket_ThreadCompleted_NotificationReceived(t *testing.T) {
 func TestWebSocket_RuleViolated_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebookWithValidation(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{
-			{"from": "stepA", "to": []string{"stepA"}},
-		},
-		[]string{"stepA"}, []string{"stepA"},
-		"1s", // max_duration: 1 second
-	)
+	rulebookName := wsTimeoutRulebook(t, user, "1s")
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()

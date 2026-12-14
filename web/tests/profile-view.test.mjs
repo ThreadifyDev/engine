@@ -62,8 +62,8 @@ test('daily graph preserves zero failures and rejects missing or malformed daily
 test('every saved metric receives an idempotent default presentation, preserving customization', () => {
   const metrics = [
     { id: '11111111-1111-4111-8111-111111111111', name: 'Volume' },
-    { id: '22222222-2222-4222-8222-222222222222', name: 'Daily volume', custom_definition: { group_by: 'period' } },
-    { id: '33333333-3333-4333-8333-333333333333', name: 'Outcomes', custom_definition: { group_by: 'outcome' } },
+    { id: '22222222-2222-4222-8222-222222222222', name: 'Daily volume', groupBy: ['period'] },
+    { id: '33333333-3333-4333-8333-333333333333', name: 'Outcomes', groupBy: ['outcome'] },
     { name: 'Unsaved metric' },
   ];
   const initial = defaultView();

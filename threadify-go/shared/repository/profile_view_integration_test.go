@@ -63,7 +63,7 @@ func TestProfileViewPostgres(t *testing.T) {
 	require.EqualValues(t, 1, read.Revision)
 	require.Equal(t, "editor-a", read.UpdatedBy)
 	require.NotNil(t, read.UpdatedAt)
-	require.Equal(t, &compiledDef, read.Definition)
+	require.Equal(t, compiledDef, read.Definition)
 	require.Equal(t, "$entity.refKey", read.Requests[0].Parameters["refKey"])
 
 	_, err = repo.Get(ctx, "company-b", "customers")

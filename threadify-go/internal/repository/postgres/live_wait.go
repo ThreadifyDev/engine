@@ -211,7 +211,41 @@ func (r *LiveWaitRepository) Claim(ctx context.Context, req domain.WaitRequest, 
 	if req.Cancel {
 		return r.cancelGrant(ctx, req, owner)
 	}
-	return r.claimGrant(ctx, req, owner)
+	return r.claimGrant(ctx, req, owner, nil)
+}
+
+// LookupGrant returns the deterministic decision for an existing invocation grant
+// without mutating state, or (nil, nil) if no grant exists yet.
+func (r *LiveWaitRepository) LookupGrant(ctx context.Context, req domain.WaitRequest, owner string, requireEvidence bool) (*domain.WaitResult, error) {
+	if r == nil || r.pool == nil || req.ThreadID == "" || req.InvocationID == "" {
+		return nil, nil
+	}
+	var s claimGrantScan
+	var hasEvidence bool
+	err := r.pool.QueryRow(ctx, `
+  SELECT g.owner_id, g.step_name, g.decision, COALESCE(g.bound_step_id, ''), COALESCE(t.status, ''),
+         NOT $3::boolean OR EXISTS (
+             SELECT 1 FROM thread_profile_decisions d
+             WHERE d.thread_id=g.thread_id AND d.invocation_id=g.invocation_id
+               AND d.actor=g.owner_id AND d.step_name=g.step_name AND d.decision='allowed'
+         )
+		FROM thread_step_grants g
+		JOIN threads t ON t.id = g.thread_id
+		WHERE g.thread_id = $1 AND g.invocation_id = $2`,
+		req.ThreadID, req.InvocationID, requireEvidence,
+	).Scan(&s.egOwner, &s.egStep, &s.egDecision, &s.egBoundStepID, &s.threadStatus, &hasEvidence)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.existingGrant = true
+	result := evaluateExistingClaimGrant(req, owner, s)
+	if result.Decision == "allowed" && !hasEvidence {
+		return waitCanReply(req, "unavailable", "Decision storage unavailable"), nil
+	}
+	return result, nil
 }
 
 func (r *LiveWaitRepository) cancelGrant(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
@@ -311,10 +345,29 @@ type claimGrantScan struct {
 	inserted       bool
 }
 
-func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequest, owner string) (*domain.WaitResult, error) {
-	var s claimGrantScan
-	err := r.pool.QueryRow(ctx, `
-		WITH t AS (
+// ClaimProfileGrant makes the grant and its evidence visible together.
+func (r *LiveWaitRepository) ClaimProfileGrant(ctx context.Context, req domain.WaitRequest, owner string, rec domain.ProfileDecisionRecord) (*domain.WaitResult, error) {
+	if req.Cancel || rec.Decision != "allowed" || rec.ThreadID != req.ThreadID || rec.InvocationID != req.InvocationID || rec.StepName != req.StepName || rec.Actor != owner {
+		return nil, errors.New("profile decision does not match the grant")
+	}
+	rec.Message = grantAllowedMessage
+	fields, err := decisionFields(rec)
+	if err != nil {
+		return nil, err
+	}
+	return r.claimGrant(ctx, req, owner, fields)
+}
+
+const grantAllowedMessage = "Allowed; step reserved for this invocation"
+
+// Only a newly inserted grant writes evidence. Never replace the snapshot
+// of an existing invocation with the result of a concurrent evaluation.
+const claimEvidenceCTE = `, evidence AS (` + profileDecisionInsert + `
+ SELECT $1,$2,$3,$4,'allowed',` + profileDecisionFields + ` FROM ins
+)`
+
+const claimGrantCTE = `
+  WITH t AS (
 			SELECT id, status, success_order
 			FROM threads
 			WHERE id = $1
@@ -343,13 +396,15 @@ func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequ
 			)
 			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), NOW(), NOW()
 			FROM t, pv
-			WHERE COALESCE(t.status, `+domain.SQLThreadStatusActive+`) = `+domain.SQLThreadStatusActive+`
+			WHERE COALESCE(t.status, ` + domain.SQLThreadStatusActive + `) = ` + domain.SQLThreadStatusActive + `
 				AND NOT EXISTS (SELECT 1 FROM eg)
 				AND NOT pv.has_pend
 				AND NOT EXISTS (SELECT 1 FROM ag)
 			ON CONFLICT DO NOTHING
 			RETURNING invocation_id
-		)
+		)`
+
+const claimGrantResult = `
 		SELECT
 			EXISTS (SELECT 1 FROM t),
 			CASE WHEN NOT EXISTS (SELECT 1 FROM t)
@@ -367,15 +422,30 @@ func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequ
 			EXISTS (SELECT 1 FROM ag),
 			EXISTS (SELECT 1 FROM ins)
 		FROM (SELECT 1) dummy
-		LEFT JOIN t ON true`,
-		req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro(),
-	).Scan(
+		LEFT JOIN t ON true`
+
+func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequest, owner string, evidence []any) (*domain.WaitResult, error) {
+	query := claimGrantCTE + claimGrantResult
+	if evidence != nil {
+		query = claimGrantCTE + claimEvidenceCTE + claimGrantResult
+	}
+	args := append([]any{req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro()}, evidence...)
+	var s claimGrantScan
+	err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&s.threadExists, &s.threadDeleted, &s.threadStatus, &s.existingGrant,
 		&s.egOwner, &s.egStep, &s.egDecision, &s.egBoundStepID,
 		&s.hasUnavailable, &s.hasPending, &s.stepActive, &s.inserted,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if evidence != nil && s.existingGrant {
+		// A second caller may have won since the initial lookup.
+		existing, err := r.LookupGrant(ctx, req, owner, true)
+		if existing == nil && err == nil {
+			return nil, errors.New("profile grant disappeared")
+		}
+		return existing, err
 	}
 	return evaluateClaimGrantScan(req, owner, s), nil
 }
@@ -388,7 +458,7 @@ func evaluateClaimGrantScan(req domain.WaitRequest, owner string, s claimGrantSc
 		return waitCanReply(req, "unavailable", "Live thread state is unavailable")
 	}
 	if s.inserted {
-		return waitCanReply(req, "allowed", "Allowed; step reserved for this invocation")
+		return waitCanReply(req, "allowed", grantAllowedMessage)
 	}
 	if s.existingGrant {
 		return evaluateExistingClaimGrant(req, owner, s)

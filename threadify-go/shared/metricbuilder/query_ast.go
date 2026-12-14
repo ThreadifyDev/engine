@@ -249,6 +249,9 @@ type astCompiler struct {
 	paramSeq     int
 	predCount    int
 	selectByName map[string]compiledSelectItem
+	decisionMode bool
+	stepTable    string
+	threadIDRef  string
 }
 
 // ValidateQueryAST validates a QueryAST against all schema, column, bound, and
@@ -676,24 +679,33 @@ func (c *astCompiler) compileHasTagPredicate(p *QueryPredicate, _ int, _ exprCtx
 		return "", fmt.Errorf("predicate \"hasTag\" requires non-empty tag")
 	}
 	param := c.bindParam(p.Tag)
-	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_tags _tag WHERE _tag.thread_id = t.id AND _tag.tag = %s)", param), nil
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_tags _tag WHERE _tag.thread_id = %s AND _tag.tag = %s)", c.threadRef(), param), nil
 }
 
 func (c *astCompiler) compileHasStepPredicate(p *QueryPredicate, _ int, _ exprCtx) (string, error) {
 	if p.Step == "" {
 		return "", fmt.Errorf("predicate \"hasStep\" requires non-empty step")
 	}
-	stepParam := c.bindParam(p.Step)
-	if p.Status != "" {
-		statusParam := c.bindParam(p.Status)
-		return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s AND _st.status = %s)", stepParam, statusParam), nil
+	table := c.stepTable
+	if table == "" {
+		table = "thread_step_states"
 	}
-	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_step_states _st WHERE _st.thread_id = t.id AND _st.step_name = %s)", stepParam), nil
+	conds := []string{"_st.thread_id = " + c.threadRef(), "_st.step_name = " + c.bindParam(p.Step)}
+	if table == "thread_live_step_states" {
+		conds = append(conds, "NOT _st.validation_pending")
+	}
+	if p.Status != "" {
+		conds = append(conds, "_st.status = "+c.bindParam(p.Status))
+	}
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM %s _st WHERE %s)", table, strings.Join(conds, " AND ")), nil
 }
 
 func (c *astCompiler) compileHasViolationPredicate(p *QueryPredicate, _ int, _ exprCtx) (string, error) {
+	if c.decisionMode {
+		return "", fmt.Errorf("decision metrics do not support hasViolation predicate")
+	}
 	conds := []string{
-		"_vn.thread_id = t.id",
+		"_vn.thread_id = " + c.threadRef(),
 		"_vn.notification_type = 'rule.violated'",
 	}
 	if p.Severity != "" {
@@ -703,6 +715,13 @@ func (c *astCompiler) compileHasViolationPredicate(p *QueryPredicate, _ int, _ e
 		conds = append(conds, fmt.Sprintf("_vn.step_name = %s", c.bindParam(p.Step)))
 	}
 	return fmt.Sprintf("EXISTS (SELECT 1 FROM thread_notifications _vn WHERE %s)", strings.Join(conds, " AND ")), nil
+}
+
+func (c *astCompiler) threadRef() string {
+	if c.threadIDRef != "" {
+		return c.threadIDRef
+	}
+	return "t.id"
 }
 
 func (c *astCompiler) compileExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
@@ -748,6 +767,9 @@ func (c *astCompiler) compileColExpr(e *QueryExpr, ctx exprCtx) (string, bool, e
 }
 
 func (c *astCompiler) compileBucketExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	if c.decisionMode {
+		return "", false, fmt.Errorf("decision metrics do not support bucket expressions")
+	}
 	if !validBucketGranularities[e.Granularity] {
 		return "", false, fmt.Errorf("unsupported bucket granularity %q (expected hour, day, week, or month)", e.Granularity)
 	}
@@ -783,7 +805,20 @@ func (c *astCompiler) compileLitExpr(e *QueryExpr) (string, bool, error) {
 	return c.bindParam(val), false, nil
 }
 
+func (c *astCompiler) decisionJSONBError(e *QueryExpr) error {
+	// Surface private-key violations before the general decision-mode restriction.
+	if path, err := validateJSONBPath(e.Kind, e.Path); err == nil {
+		if err := c.checkPrivatePath(path); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("decision metrics do not support %s JSONB reads", e.Kind)
+}
+
 func (c *astCompiler) compileJSONBExpr(e *QueryExpr) (string, bool, error) {
+	if c.decisionMode {
+		return "", false, c.decisionJSONBError(e)
+	}
 	targetCol, err := c.resolveJSONBTargetCol(e.Kind)
 	if err != nil {
 		return "", false, err
@@ -887,6 +922,9 @@ func (c *astCompiler) checkPrivatePath(path []string) error {
 }
 
 func (c *astCompiler) compileAggExpr(e *QueryExpr, depth int) (string, error) {
+	if c.decisionMode && e.Fn != "count" && e.Fn != "countDistinct" {
+		return "", fmt.Errorf("decision metrics do not support aggregate function %q", e.Fn)
+	}
 	innerCtx := exprCtx{allowAgg: false, inAgg: true}
 	switch e.Fn {
 	case "count":
@@ -999,6 +1037,9 @@ func (c *astCompiler) compilePercentileAgg(e *QueryExpr, depth int, innerCtx exp
 }
 
 func (c *astCompiler) compileArithExpr(e *QueryExpr, depth int, ctx exprCtx) (string, bool, error) {
+	if c.decisionMode {
+		return "", false, fmt.Errorf("decision metrics do not support arithmetic expressions")
+	}
 	switch e.Op {
 	case "add", "sub", "mul", "div":
 		return c.compileBinaryArithExpr(e, depth, ctx)

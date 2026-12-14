@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/vektah/gqlparser/v2/gqlerror"
 
 	sharedauth "threadify-go/shared/auth"
 
+	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
+	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/pkg/profiledef"
 )
@@ -319,4 +322,135 @@ func (r *queryResolver) profileBacktest(ctx context.Context, input generated.Pro
 		return nil, gqlerror.Errorf("Failed to backtest profile definition")
 	}
 	return toGraphProfileBacktest(res), nil
+}
+
+func formatNanoTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func formatNanoTimePtr(t *time.Time) *string {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339Nano)
+	return &s
+}
+
+func parseProfileAsOf(raw *string) (*time.Time, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*raw))
+	if err != nil {
+		return nil, rulebookError(400, map[string]string{"message": "asOf must be an RFC 3339 timestamp"})
+	}
+	return &t, nil
+}
+
+func toServiceProfileMetricReqs(in []*generated.ProfileMetricValueRequest) []service.ProfileMetricValueReq {
+	out := make([]service.ProfileMetricValueReq, 0, len(in))
+	for _, m := range in {
+		if m == nil {
+			continue
+		}
+		item := service.ProfileMetricValueReq{Metric: m.Metric}
+		if m.Window != nil {
+			item.Window = *m.Window
+		}
+		if m.AllTime != nil {
+			item.AllTime = *m.AllTime
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (r *queryResolver) resolveProfileValues(ctx context.Context, input generated.ProfileValuesInput) (*generated.ProfileValuesSnapshot, error) {
+	companyID, err := r.profileReader(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	asOf, err := parseProfileAsOf(input.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	status, body := r.profileCode.EvaluateProfileValues(ctx, companyID, service.ProfileValuesRequest{
+		Slug: input.Slug, RefValue: input.RefValue, Version: input.Version, AsOf: asOf, Metrics: toServiceProfileMetricReqs(input.Metrics),
+	})
+	if status != 200 {
+		return nil, rulebookError(status, body)
+	}
+	snap, ok := body.(service.ProfileValuesSnapshotDTO)
+	if !ok {
+		return nil, gqlerror.Errorf("Failed to evaluate profile values")
+	}
+	vals := make([]*generated.ProfileMetricValue, 0, len(snap.Values))
+	for _, v := range snap.Values {
+		vals = append(vals, &generated.ProfileMetricValue{
+			Metric: v.Metric, Window: nonEmptyPtr(v.Window), AllTime: v.AllTime, StartTime: formatNanoTimePtr(v.StartTime), Value: int(v.Value),
+		})
+	}
+	refKeys := append([]string{}, snap.RefKeys...)
+	if refKeys == nil {
+		refKeys = []string{}
+	}
+	return &generated.ProfileValuesSnapshot{
+		ProfileID: snap.ProfileID, Slug: snap.Slug, Version: snap.Version, TeamID: snap.TeamID,
+		RefKeys: refKeys, RefValue: snap.RefValue, AsOf: formatNanoTime(snap.AsOf), Values: vals,
+	}, nil
+}
+
+func (r *threadResolver) resolveThreadProfileDecisions(ctx context.Context, threadID string) ([]*generated.ProfileDecision, error) {
+	if r.codeRulebooks == nil || threadID == "" {
+		return []*generated.ProfileDecision{}, nil
+	}
+	if _, err := r.profileReader(ctx, false); err != nil {
+		return nil, err
+	}
+	scope := postgres.TeamScopeFromContext(ctx)
+	recs, err := r.codeRulebooks.ListProfileDecisions(ctx, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load thread profile decisions: %w", err)
+	}
+	out := make([]*generated.ProfileDecision, 0, len(recs))
+	for _, rec := range recs {
+		if !visibleProfileDecision(scope, rec) {
+			continue
+		}
+		inputs := make([]*generated.ProfileDecisionInput, 0, len(rec.Inputs))
+		for _, in := range rec.Inputs {
+			inputs = append(inputs, &generated.ProfileDecisionInput{
+				ProfileID: in.ProfileID, Profile: in.Profile, ProfileVersion: in.ProfileVersion, ProfileTeamID: in.ProfileTeamID,
+				Metric: in.Metric, Window: nonEmptyPtr(in.Window), AllTime: in.AllTime, StartTime: formatNanoTimePtr(in.StartTime),
+				RefKey: in.RefKey, RefValue: in.RefValue, Value: int(in.Value),
+			})
+		}
+		out = append(out, &generated.ProfileDecision{
+			Seq: int(rec.Seq), InvocationID: nonEmptyPtr(rec.InvocationID), StepName: rec.StepName, Actor: nonEmptyPtr(rec.Actor),
+			Decision: rec.Decision, RulebookName: rec.RulebookName, RulebookVersion: rec.RulebookVersion,
+			AsOf: formatNanoTime(rec.AsOf), StepCount: rec.StepCount, Inputs: inputs, Message: nonEmptyPtr(rec.Message),
+		})
+	}
+	return out, nil
+}
+
+// Messages and outcomes can reveal the same information as the inputs.
+func visibleProfileDecision(scope postgres.TeamScope, rec domain.ProfileDecisionRecord) bool {
+	if scope.All {
+		return true
+	}
+	for _, id := range rec.ProfileTeamIDs {
+		if id == "" || !scope.AllowsTeam(id) {
+			return false
+		}
+	}
+	for _, in := range rec.Inputs {
+		if in.ProfileTeamID == "" || !scope.AllowsTeam(in.ProfileTeamID) {
+			return false
+		}
+	}
+	return len(rec.ProfileTeamIDs)+len(rec.Inputs) > 0
 }

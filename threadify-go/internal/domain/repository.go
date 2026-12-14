@@ -83,10 +83,10 @@ type WaitRepository interface {
 	Watch(ctx context.Context, threadID string) (<-chan interface{}, func(), error)
 }
 
-// ThreadHashStore atomically advances a thread's hash chain while verifying
-// that the thread is still active (non-terminal).
+// ThreadHashStore commits a live step and advances its thread's hash chain
+// together, including any refs, invocation grant and validation barrier.
 type ThreadHashStore interface {
-	AdvanceHash(ctx context.Context, threadID, version string, compute func(oldHash string) (string, error)) (oldHash, newHash string, err error)
+	CommitStepEvent(ctx context.Context, event StepEvent, ownerID, version string, compute func(oldHash string) (string, error)) (oldHash, newHash string, err error)
 }
 
 // LedgerHashStore atomically advances a thread's hash chain and re-seals its

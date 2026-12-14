@@ -623,25 +623,6 @@
     return Object.freeze(viewObj);
   }
 
-  function validateParameters(raw, metricKey) {
-    if (raw === undefined || raw === null) return undefined;
-    if (!isPlainObject(raw)) {
-      throw new TypeError('Metric "' + metricKey + '": parameters must be a plain object');
-    }
-    var out = {};
-    var keys = Object.keys(raw);
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var v = raw[k];
-      if (Array.isArray(v)) {
-        out[k] = v.map(function (item) { return assertScalar(item, 'Metric "' + metricKey + '" parameter "' + k + '"'); });
-      } else {
-        out[k] = assertScalar(v, 'Metric "' + metricKey + '" parameter "' + k + '"');
-      }
-    }
-    return out;
-  }
-
   function resolveOverview(rawView, metricsByKey, slug) {
     if (rawView === undefined || rawView === null) return undefined;
     if (!rawView || typeof rawView !== "object" || !rawView[VIEW_MARK]) {
@@ -788,29 +769,19 @@
           if (def.unit.trim().length > 0) unit = def.unit.trim();
         }
 
-        var hasQuery = def.query !== undefined && def.query !== null;
-        var hasTemplate = def.templateId !== undefined && def.templateId !== null;
-        if (hasQuery && hasTemplate) {
-          throw new TypeError('Metric "' + key + '" cannot specify both query and templateId');
-        }
-        if (!hasQuery && !hasTemplate) {
-          throw new TypeError('Metric "' + key + '" must specify either query or templateId');
+        Object.keys(def).forEach(function (field) {
+          if (["label", "description", "unit", "query"].indexOf(field) < 0) {
+            throw new TypeError('Metric "' + key + '" has unknown property "' + field + '"');
+          }
+        });
+        if (def.query === undefined || def.query === null) {
+          throw new TypeError('Metric "' + key + '" must define a query using query.steps/threads/violations/substeps(...)');
         }
 
         var spec = { key: key, label: label };
         if (metricDesc !== undefined) spec.description = metricDesc;
         if (unit !== undefined) spec.unit = unit;
-
-        if (hasQuery) {
-          if (def.parameters !== undefined && def.parameters !== null) {
-            throw new TypeError('Metric "' + key + '": parameters are only allowed with templateId');
-          }
-          spec.query = serializeQuery(def.query, key);
-        } else {
-          spec.templateId = assertNonEmptyString(def.templateId, 'Metric "' + key + '" templateId');
-          var params = validateParameters(def.parameters, key);
-          if (params !== undefined) spec.parameters = params;
-        }
+        spec.query = serializeQuery(def.query, key);
 
         metrics.push(spec);
         metricsByKey[key] = spec;

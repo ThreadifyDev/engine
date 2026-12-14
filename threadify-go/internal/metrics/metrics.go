@@ -89,6 +89,17 @@ var (
 		},
 	)
 
+	// One sample per evaluated profile-backed before check. Counts include
+	// would-be outcomes in observe mode, independent of the grant decision.
+	ProfileDecisionDuration = promauto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "threadify_profile_decision_duration_seconds",
+			Help:    "Time spent evaluating before rules with live profile reads, by profile outcome.",
+			Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1},
+		},
+		[]string{"mode", "outcome"},
+	)
+
 	// Validation Metrics
 	ValidationViolations = promauto.NewCounterVec(
 		prometheus.CounterOpts{

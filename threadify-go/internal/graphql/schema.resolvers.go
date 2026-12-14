@@ -23,7 +23,6 @@ import (
 	"github.com/threadify/engine/internal/perf"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
-	"github.com/threadify/engine/internal/service"
 	apperrors "github.com/threadify/engine/internal/utils/errors"
 	"go.uber.org/zap"
 )
@@ -53,12 +52,7 @@ func (r *entityProfileResolver) ComputedMetrics(ctx context.Context, obj *genera
 		return cached, nil
 	}
 
-	templateMap, err := loadMetricTemplatesCached(ctx, r.metricsRepo, extractMetricTemplateIDs(resolved.metricsConfig))
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch metric templates: %w", err)
-	}
-
-	batchQueries, slots := buildComputedMetricBatchQueries(r.logger, resolved.metricsConfig, templateMap, start, end)
+	batchQueries, slots := buildComputedMetricBatchQueries(resolved.metricsConfig, start, end)
 	batchResults, batchErrs := r.metricsRepo.EvaluateEntityMetricsBatch(ctx, obj.RefKey, resolved.refKeys, batchQueries)
 	combinedResults, metricResults := collectComputedMetricResults(r.logger, slots, batchResults, batchErrs)
 
@@ -129,21 +123,6 @@ func (r *entityProfileResolver) DeliveryHealth(ctx context.Context, obj *generat
 	return combinedResults, nil
 }
 
-// Nodes is the resolver for the Graph.nodes field - converts nodes map to array for GraphQL
-func (r *graphResolver) Nodes(ctx context.Context, obj *domain.Graph) ([]*domain.GraphNode, error) {
-	nodes := make([]*domain.GraphNode, 0, len(obj.Nodes))
-	for _, node := range obj.Nodes {
-		nodeCopy := node
-		nodes = append(nodes, &nodeCopy)
-	}
-	return nodes, nil
-}
-
-// BusinessContext is the resolver for the businessContext field.
-func (r *graphNodeResolver) BusinessContext(ctx context.Context, obj *domain.GraphNode) (scalars.JSON, error) {
-	return obj.BusinessContext, nil
-}
-
 // LastVerifiedAt is the resolver for the lastVerifiedAt field.
 func (r *hashChainStatusResolver) LastVerifiedAt(ctx context.Context, obj *domain.HashChainStatus) (string, error) {
 	ts := obj.LastVerifiedAt
@@ -195,19 +174,6 @@ func (r *mutationResolver) RecordLLMUsage(ctx context.Context, tokens int) (bool
 	}
 
 	return true, nil
-}
-
-// RoleDefaults is the resolver for the roleDefaults field.
-func (r *notificationConfigResolver) RoleDefaults(ctx context.Context, obj *domain.NotificationConfig) (scalars.JSON, error) {
-	if obj.RoleDefaults == nil {
-		return nil, nil
-	}
-	roleDefaultsJSON, err := json.Marshal(obj.RoleDefaults)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal roleDefaults: %w", err)
-	}
-	roleDefaultsStr := string(roleDefaultsJSON)
-	return &roleDefaultsStr, nil
 }
 
 // Thread is the resolver for the thread field.
@@ -514,27 +480,6 @@ func (r *queryResolver) ThreadChain(ctx context.Context, rootID string, maxDepth
 	}
 
 	return threads, nil
-}
-
-// RulebookGraph is the resolver for the rulebookGraph field.
-func (r *queryResolver) RulebookGraph(ctx context.Context, name string, version *int) (*domain.RulebookGraph, error) {
-	r.logger.Info("RulebookGraph resolver called",
-		zap.String("name", name),
-		zap.Any("version", version))
-
-	// Get user info from context for authentication check
-	authContext, err := getUserInfoFromContext(ctx)
-	if err != nil {
-		r.logger.Error("Failed to get user info from context", zap.Error(err))
-		return nil, fmt.Errorf("authentication required: %w", err)
-	}
-
-	r.logger.Info("User authenticated for rulebook graph",
-		zap.String("company_id", authContext.CompanyID),
-		zap.String("rulebook_name", name))
-
-	// Code rulebooks do not compile to static Gherkin rulebook graphs.
-	return nil, service.ErrNotCodeRulebookGraph
 }
 
 // StepHistory is the resolver for the stepHistory field.
@@ -848,11 +793,6 @@ func (r *queryResolver) EntityProfileTypeDefinitions(ctx context.Context) (scala
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.EntityProfileTypes(ctx) })
 }
 
-// MetricsTemplates is the resolver for the metricsTemplates field.
-func (r *queryResolver) MetricsTemplates(ctx context.Context) (scalars.JSON, error) {
-	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.MetricsTemplates(ctx) })
-}
-
 // AgentStatus is the resolver for the agentStatus field.
 func (r *queryResolver) AgentStatus(ctx context.Context) (scalars.JSON, error) {
 	return r.settingsRead(ctx, func(s SettingsReads) (any, error) { return s.AgentStatus(ctx) })
@@ -946,6 +886,11 @@ func (r *queryResolver) ProfileVersions(ctx context.Context, slug string) (*gene
 // ProfileTest is the resolver for the profileTest field.
 func (r *queryResolver) ProfileTest(ctx context.Context, input generated.ProfileTestInput) (*generated.ProfileBacktest, error) {
 	return r.profileBacktest(ctx, input)
+}
+
+// ProfileValues is the resolver for the profileValues field.
+func (r *queryResolver) ProfileValues(ctx context.Context, input generated.ProfileValuesInput) (*generated.ProfileValuesSnapshot, error) {
+	return r.resolveProfileValues(ctx, input)
 }
 
 // JobsSdk is the resolver for the jobsSdk field.
@@ -1567,6 +1512,11 @@ func (r *threadResolver) NextSteps(ctx context.Context, obj *domain.Thread) ([]*
 	return out, nil
 }
 
+// ProfileDecisions is the resolver for the profileDecisions field.
+func (r *threadResolver) ProfileDecisions(ctx context.Context, obj *domain.Thread) ([]*generated.ProfileDecision, error) {
+	return r.resolveThreadProfileDecisions(ctx, obj.ID)
+}
+
 // Details is the resolver for the details field.
 func (r *threadNotificationResolver) Details(ctx context.Context, obj *domain.ThreadNotification) (scalars.JSON, error) {
 	// Return details as JSON string
@@ -1598,12 +1548,6 @@ func (r *validationResultInfoResolver) Timestamp(ctx context.Context, obj *domai
 // EntityProfile returns generated.EntityProfileResolver implementation.
 func (r *Resolver) EntityProfile() generated.EntityProfileResolver { return &entityProfileResolver{r} }
 
-// Graph returns generated.GraphResolver implementation.
-func (r *Resolver) Graph() generated.GraphResolver { return &graphResolver{r} }
-
-// GraphNode returns generated.GraphNodeResolver implementation.
-func (r *Resolver) GraphNode() generated.GraphNodeResolver { return &graphNodeResolver{r} }
-
 // HashChainStatus returns generated.HashChainStatusResolver implementation.
 func (r *Resolver) HashChainStatus() generated.HashChainStatusResolver {
 	return &hashChainStatusResolver{r}
@@ -1611,11 +1555,6 @@ func (r *Resolver) HashChainStatus() generated.HashChainStatusResolver {
 
 // Mutation returns generated.MutationResolver implementation.
 func (r *Resolver) Mutation() generated.MutationResolver { return &mutationResolver{r} }
-
-// NotificationConfig returns generated.NotificationConfigResolver implementation.
-func (r *Resolver) NotificationConfig() generated.NotificationConfigResolver {
-	return &notificationConfigResolver{r}
-}
 
 // Query returns generated.QueryResolver implementation.
 func (r *Resolver) Query() generated.QueryResolver { return &queryResolver{r} }
@@ -1657,11 +1596,8 @@ func (r *Resolver) ValidationResultInfo() generated.ValidationResultInfoResolver
 
 type (
 	entityProfileResolver        struct{ *Resolver }
-	graphResolver                struct{ *Resolver }
-	graphNodeResolver            struct{ *Resolver }
 	hashChainStatusResolver      struct{ *Resolver }
 	mutationResolver             struct{ *Resolver }
-	notificationConfigResolver   struct{ *Resolver }
 	queryResolver                struct{ *Resolver }
 	rulebookDeprecationResolver  struct{ *Resolver }
 	rulebookImporterResolver     struct{ *Resolver }

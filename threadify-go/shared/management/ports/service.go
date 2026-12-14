@@ -71,7 +71,6 @@ type ServiceAccountService interface {
 type EntityProfileTypeService interface {
 	ListEntityProfileTypes(ctx context.Context, companyID string) ([]*domain.EntityProfileType, error)
 	ArchiveEntityProfileType(ctx context.Context, companyID string, id string) error
-	ListMetricsTemplates(ctx context.Context) ([]*domain.MetricsTemplate, error)
 }
 
 type UserService interface {

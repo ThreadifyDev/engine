@@ -13,7 +13,7 @@ The plan in priority order: what must come first, what's nice to have next, and 
 - **Threadify is infrastructure first.** Engineers write rulebooks as code and ship them from their repo. The dashboard is where people look at threads, verdicts and versions; it isn't the main place rules are built.
 - **Many small rulebooks, not one big one.** Each process or type of thread gets its own small, manageable rulebook (contract), e.g. order fulfilment, refunds, onboarding. Each one keeps its steps and rules together. There are no separate "bindings" files that drift from the rules. Connector mappings only name steps and say which rulebook a thread follows; they never redefine rules.
 - **Rulebooks are TypeScript code.** They're written with the rules SDK, a TypeScript-only package that ships inside the engine (it isn't published) and is separate from the capture SDKs. The engine runs them. Each rule sees the thread as it stands and can raise a violation or deny a step. One language keeps the engine to one built-in runtime.
-- **Anyone can still read a rulebook.** Threadify explains a rulebook as plain Gherkin-style rules: the outline comes straight from the code, and AI describes what each check does, labelled as AI.
+- **Anyone can read a rulebook.** Threadify derives the outline from the code and labels AI-generated descriptions of each check.
 - **Rulebooks can import other rulebooks.** Shared rules are written once and reused, so each rulebook stays small. **Imports follow the latest published version by default; users can pin a version.**
 - **Rulebooks live in the customer's repo.** `.rulebook.ts` files sit next to the code they judge. The CLI's `threadify rule` commands are the main way to compare (`rule diff`), test (`rule test`) and update (`rule sync`) them. The dashboard shows the same versions and results.
 - **Test before it goes live.** Any rulebook, or any change to one, can be tested without affecting live verdicts, reactions or permission checks.
@@ -37,7 +37,7 @@ The plan in priority order: what must come first, what's nice to have next, and 
 | 1 | **Homepage and site** | The story everyone meets first. The design is ready. |
 | 2 | **App navigation:** Threads · Rulebooks · Connectors · Settings | Every new feature needs a home. Low risk. |
 | 3 | **Rulebook page:** opens on the latest version, version dropdown, Draft → Live, imports (latest or pinned, "used by N" before publishing, no circular imports) | Many small rulebooks with imports only works if versions and imports are visible and safe. |
-| 4 | **Code rulebooks and the CLI:** TypeScript rulebooks written with the rules SDK (shipped with the engine, downloaded by the CLI) and run by the engine, kept in the repo, plus `threadify rule pull`, `rule diff` (git-style), `rule test` (backtest with thread selectors) and `rule sync` | Threadify is infrastructure: teams write rules where they write code, without the limits of Gherkin. Testing and comparing happen before anything goes live. Rule generation reuses the same backtest. |
+| 4 | **Code rulebooks and the CLI:** TypeScript rulebooks written with the rules SDK (shipped with the engine, downloaded by the CLI) and run by the engine, kept in the repo, plus `threadify rule pull`, `rule diff` (git-style), `rule test` (backtest with thread selectors) and `rule sync` | Teams write rules alongside their application code. Testing and comparing happen before anything goes live. Rule generation reuses the same backtest. |
 | 5 | **AI layer:** model gateway (custom BYOM by default, including self-hosted and **mTLS** connections; Cloud-hosted instances pre-configured to point to Threadify's cloud gateway), **Settings → AI**, CLI `threadify ai`, **Test connection**, and guardrails | Threadify should be AI-powered from the start. Custom-by-default with mTLS matters early because many engines are self-hosted and enterprise gateways require client certificates. |
 | 6 | **Generate rules from threads:** pick threads, map the paths, score them right, wrong or unsure, the user decides, draft plus backtest, save as draft, `rule pull` it into the repo | The core differentiator and the fastest way to a first rulebook. |
 | 7 | **Webhook input connector:** map webhooks to new or existing threads | Capture without code changes. The simplest connector, and many systems already send webhooks. |
@@ -45,8 +45,7 @@ The plan in priority order: what must come first, what's nice to have next, and 
 ### 2. Nice to have (next)
 
 - **CI integration:** a GitHub Action (and a generic CI recipe) that runs `threadify rule diff` and `threadify rule test` on every pull request touching a `.rulebook`, posts the result as a comment, and can fail the build.
-- **Explain a rulebook:** a plain Gherkin-style version of any rulebook so anyone can read it. The outline comes straight from the code, and AI describes each check, labelled as AI. In the dashboard and as `threadify rule explain`.
-- **Convert existing Gherkin contracts** to code rulebooks, with a backtest showing both give the same verdicts.
+- **Explain a rulebook:** a plain-English version of any rulebook so anyone can read it. The outline comes straight from the code, and AI describes each check, labelled as AI. In the dashboard and as `threadify rule explain`.
 - **Dashboard views of test and compare:** the same backtest and comparison in the rulebook page, for people who don't use the CLI.
 - **Shadow mode:** run a draft alongside live on incoming threads, with test verdicts that never affect anything live.
 - **Postgres output connector:** threads and verdicts in the customer's own database, first step of the Segment side.
@@ -105,7 +104,7 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 - Check on real phones (Android Chrome, iOS Safari).
 
 **As features ship, add them to the site**
-- **Code rulebooks:** on the Rules page and the homepage rulebook section, show a short TypeScript rulebook next to its plain-English explanation, plus "Your rulebooks live in your repo" with a `threadify rule diff` / `rule test` / `rule sync` example. Until then the site keeps the Gherkin example, because that's what ships today.
+- **Code rulebooks:** on the Rules page and the homepage rulebook section, show a short TypeScript rulebook next to its plain-English explanation, plus "Your rulebooks live in your repo" with a `threadify rule diff` / `rule test` / `rule sync` example.
 - **AI and BYOM:** "See what changed, in plain English" and "Use our AI, or bring your own model."
 - **Connectors:** "Connectors" in the Product menu, plus a homepage section: "Bring in webhooks and database changes. Send threads and verdicts to your warehouse."
 
@@ -176,7 +175,7 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 - The CLI compiles the TypeScript to plain JavaScript with the downloaded SDK, and `rule sync` uploads it. The engine only runs JavaScript, in a sandbox.
 - **Runtime: QuickJS** (`modernc.org/quickjs`, pure Go, no cgo), chosen over goja after measuring both. It adds 3.7 MB to the binary (goja 8.7 MB), evaluates a rule in about 25 µs once loaded, and can cap memory as well as time, which goja can't. It builds for every release target.
 - **Sandbox:** a fresh VM for every evaluation, so nothing carries over between threads. Only standard JavaScript built-ins are available: no env, file system, network, timers or console, and no clock or randomness. Each rule gets 50 ms, and the VM 32 MB.
-- **Status:** built in the engine on the `code-rulebooks` branch, and now the default path (`rules.engine: code`). Steps, `waitFor` and thread end are checked by code rulebooks, and uploads are compiled in the sandbox before they're saved. The Gherkin checks are disconnected but their code is kept (`rules.engine: gherkin` switches back). The engine serves the SDK types at `/rules/sdk`. Next: the CLI's `rule` commands, imports between rulebooks, and code equivalents of Gherkin-only features (timeouts, maximum duration, parties).
+- The engine validates rulebooks in the sandbox before saving them. The CLI fetches the SDK types with the `rulesSdk` GraphQL query.
 
 **In the customer's project**
 - One file per rulebook, e.g. `threadify/rulebooks/refunds.rulebook.ts`.
@@ -193,12 +192,8 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 
 `rule sync` is the main way a changed rulebook gets into Threadify. Because it creates a draft by default, nothing goes live by accident.
 
-**Fits with today's Gherkin contracts**
-- Today's CLI is installed as `threadify-cli` and has a `contracts` group (`preview`, `create`, `list`, `get`, `update`, `versions`, `delete`) working on Gherkin `.feature` files.
-- The Gherkin validation path is disconnected once code rulebooks are wired in, but its code stays for now. The `contracts` commands keep working. *(Next: convert existing contracts to code rulebooks.)*
-
 **Choosing which threads to test against** (`rule test` selectors, combinable)
-- `--contract refunds`: threads that ran under a rulebook
+- `--rulebook refunds`: threads that ran under a rulebook
 - `--ref customer_tier=enterprise`: threads with a ref
 - `--step ship_order`: threads that include a step
 - `--tag checkout`: threads with a tag
@@ -362,8 +357,7 @@ Rulebook work (rows 3–6) and the webhook connector (row 7) don't depend on eac
 - Threadify is infrastructure first, a process assurance harness for real-time work: rules are written and shipped as code, and the dashboard is mainly for looking.
 - Rulebook code is read-only in the dashboard; it's always edited in the repo.
 - The engine runs rulebooks on QuickJS, sandboxed: a fresh VM per evaluation, nothing outside the rulebook, with time and memory limits.
-- Code rulebooks become the only validation path. The Gherkin path is disconnected, and its code stays until a later clean-up.
-- Rulebooks are TypeScript, written with the rules SDK (TypeScript only, separate from the capture SDKs, shipped with the engine rather than published, and downloaded by the CLI) and run by the engine. Gherkin becomes a readable explanation that Threadify generates, at a lower priority.
+- Teams write TypeScript rulebooks with `@threadify/rules`. The engine ships the rules SDK separately from the capture SDKs, and the CLI downloads its types.
 - Rulebooks live in the customer's repo as `.rulebook.ts` files. The CLI's `rule` group handles `threadify rule pull`, `rule diff` (git-style), `rule test` (backtest with thread selectors) and `rule sync` (new draft version; `--publish` to go live).
 - Rulebooks can be tested before going live; tests never affect anything live.
 - A rulebook opens on its latest version in the dashboard, with a version dropdown at the top.

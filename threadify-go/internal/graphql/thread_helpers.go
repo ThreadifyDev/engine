@@ -15,63 +15,6 @@ import (
 	"threadify-go/shared/teams"
 )
 
-func partitionCachedMetricTemplates(rc *RequestCache, templateIDs []string, out map[string]postgres.MetricsTemplate) []string {
-	if rc == nil {
-		return templateIDs
-	}
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	if rc.metricTemplates == nil {
-		rc.metricTemplates = make(map[string]postgres.MetricsTemplate)
-	}
-	var missing []string
-	seenMissing := make(map[string]struct{})
-	for _, id := range templateIDs {
-		if id == "" {
-			continue
-		}
-		if tpl, ok := rc.metricTemplates[id]; ok {
-			out[id] = tpl
-		} else if _, dup := seenMissing[id]; !dup {
-			seenMissing[id] = struct{}{}
-			missing = append(missing, id)
-		}
-	}
-	return missing
-}
-
-func storeCachedMetricTemplates(rc *RequestCache, loaded []postgres.MetricsTemplate) {
-	if rc == nil {
-		return
-	}
-	rc.mu.Lock()
-	for _, tpl := range loaded {
-		rc.metricTemplates[tpl.ID] = tpl
-	}
-	rc.mu.Unlock()
-}
-
-func loadMetricTemplatesCached(ctx context.Context, repo *postgres.MetricsRepository, templateIDs []string) (map[string]postgres.MetricsTemplate, error) {
-	out := make(map[string]postgres.MetricsTemplate, len(templateIDs))
-	if repo == nil || len(templateIDs) == 0 {
-		return out, nil
-	}
-	rc := requestCacheFromContext(ctx)
-	missing := partitionCachedMetricTemplates(rc, templateIDs, out)
-	if len(missing) == 0 {
-		return out, nil
-	}
-	loaded, err := repo.GetMetricsTemplatesByIDs(ctx, missing)
-	if err != nil {
-		return nil, err
-	}
-	storeCachedMetricTemplates(rc, loaded)
-	for _, tpl := range loaded {
-		out[tpl.ID] = tpl
-	}
-	return out, nil
-}
-
 func verifyThreadHashChainOnce(ctx context.Context, r *threadResolver, obj *domain.Thread) (*domain.HashChainStatus, error) {
 	if obj == nil {
 		return nil, fmt.Errorf("thread is nil")

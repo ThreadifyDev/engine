@@ -13,8 +13,6 @@ type EntityProfileTypeRepository interface {
 	GetProfileTypeByID(ctx context.Context, profileTypeID string) (*domain.EntityProfileType, error)
 	GetProfileTypeByType(ctx context.Context, companyID, profileType string) (*domain.EntityProfileType, error)
 	ArchiveProfileTypeBySlug(ctx context.Context, companyID, slug string) (bool, error)
-	ListMetricsTemplates(ctx context.Context) ([]*domain.MetricsTemplate, error)
-	GetMetricsTemplate(ctx context.Context, templateID string) (*domain.MetricsTemplate, error)
 }
 type EntityProfileRepository interface {
 	UpsertNamedProfile(ctx context.Context, candidateID, companyID, profileTypeID, refKey, name string) (*domain.EntityProfile, error)

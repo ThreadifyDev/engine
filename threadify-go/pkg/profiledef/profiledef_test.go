@@ -160,11 +160,6 @@ module.exports = profile("customers", {
       unit: "cents",
       query: substepFees,
     },
-    legacy_sla: {
-      label: "Legacy SLA metric",
-      templateId: "tpl_sla_v1",
-      parameters: { step: "deliver", thresholdMs: 5000, enabled: true, tiers: ["gold", "silver"] },
-    },
   },
   overview: view({
     title: "Customer Overview",
@@ -194,8 +189,8 @@ module.exports = profile("customers", {
 	if len(m.Refs) != 2 || m.Refs[0] != "customer_id" || m.Refs[1] != "crm_contact_id" {
 		t.Fatalf("unexpected refs: %#v", m.Refs)
 	}
-	if len(m.Metrics) != 5 {
-		t.Fatalf("want 5 metrics, got %d", len(m.Metrics))
+	if len(m.Metrics) != 4 {
+		t.Fatalf("want 4 metrics, got %d", len(m.Metrics))
 	}
 
 	// 1. Verify steps metric Query AST shape
@@ -287,16 +282,7 @@ module.exports = profile("customers", {
 		t.Fatalf("q3 orderBy = %#v", order3)
 	}
 
-	// 5. Verify template metric
-	m4 := m.Metrics[4]
-	if m4.TemplateID != "tpl_sla_v1" || len(m4.Query) != 0 {
-		t.Fatalf("metric 4 = %+v", m4)
-	}
-	if m4.Parameters["step"] != "deliver" || m4.Parameters["thresholdMs"] != float64(5000) || m4.Parameters["enabled"] != true {
-		t.Fatalf("metric 4 params = %#v", m4.Parameters)
-	}
-
-	// 6. Verify Overview manifest
+	// 5. Verify Overview manifest
 	if m.Overview == nil {
 		t.Fatalf("expected overview to be populated")
 	}
@@ -398,40 +384,41 @@ module.exports = profile("payments", {
 
 func TestCompileRejectsInvalidProfile(t *testing.T) {
 	cases := map[string]string{
-		"empty":                  ``,
-		"syntax error":           `module.exports = profile(`,
-		"no export":              `const x = 1;`,
-		"plain object export":    `module.exports = { slug: "a", name: "A", refs: ["r"] };`,
-		"empty slug":             `const { profile } = require("@threadify/profiles"); module.exports = profile("", { name: "A", refs: ["r"] });`,
-		"uppercase slug":         `const { profile } = require("@threadify/profiles"); module.exports = profile("Customers", { name: "A", refs: ["r"] });`,
-		"slug with space":        `const { profile } = require("@threadify/profiles"); module.exports = profile("my customers", { name: "A", refs: ["r"] });`,
-		"slug leading hyphen":    `const { profile } = require("@threadify/profiles"); module.exports = profile("-bad", { name: "A", refs: ["r"] });`,
-		"slug trailing hyphen":   `const { profile } = require("@threadify/profiles"); module.exports = profile("bad-", { name: "A", refs: ["r"] });`,
-		"slug slash":             `const { profile } = require("@threadify/profiles"); module.exports = profile("a/b", { name: "A", refs: ["r"] });`,
-		"missing name":           `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "   ", refs: ["r"] });`,
-		"name too long":          `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "x".repeat(256), refs: ["r"] });`,
-		"description too long":   `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", description: "x".repeat(501), refs: ["r"] });`,
-		"empty refs":             `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: [] });`,
-		"too many refs":          `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r1","r2","r3","r4","r5","r6"] });`,
-		"blank ref":              `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: [" "] });`,
-		"duplicate refs":         `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["cid", " cid "] });`,
-		"bad metric key":         `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { "bad key": { label: "X", query: query.threads().select({ v: agg.count() }) } } });`,
-		"metric missing query":   `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X" } } });`,
-		"metric both query+tpl":  `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", templateId: "t1", query: query.threads().select({ v: agg.count() }) } } });`,
-		"query without select":   `const { profile, query } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads() } } });`,
-		"fake query object":      `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: { version: 1, from: "threads", select: [] } } } });`,
-		"percentile 0":           `const { profile, query, agg, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.percentile(0, col.durationMs) }) } } });`,
-		"percentile 1":           `const { profile, query, agg, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.percentile(1, col.durationMs) }) } } });`,
-		"bad bucket granularity": `const { profile, query, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ p: col.createdAt.bucket("minute") }) } } });`,
-		"limit 0":                `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).limit(0) } } });`,
-		"limit 1001":             `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).limit(1001) } } });`,
-		"bad orderBy dir":        `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).orderBy("v", "up") } } });`,
-		"bad select alias":       `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ "1bad": agg.count() }) } } });`,
-		"jsonb path too deep":    `const { profile, query, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.steps().select({ v: col.context("a.b.c.d.e.f.g") }) } } });`,
-		"empty in array":         `const { profile, query, col, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(col.status.in([])).select({ v: agg.count() }) } } });`,
-		"NaN scalar":             `const { profile, query, col, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(col.durationMs.gt(NaN)).select({ v: agg.count() }) } } });`,
-		"empty and":              `const { profile, query, agg, and } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(and()).select({ v: agg.count() }) } } });`,
-		"round precision OOB":    `const { profile, query, agg, expr } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: expr.round(agg.count(), 11) }) } } });`,
+		"empty":                   ``,
+		"syntax error":            `module.exports = profile(`,
+		"no export":               `const x = 1;`,
+		"plain object export":     `module.exports = { slug: "a", name: "A", refs: ["r"] };`,
+		"empty slug":              `const { profile } = require("@threadify/profiles"); module.exports = profile("", { name: "A", refs: ["r"] });`,
+		"uppercase slug":          `const { profile } = require("@threadify/profiles"); module.exports = profile("Customers", { name: "A", refs: ["r"] });`,
+		"slug with space":         `const { profile } = require("@threadify/profiles"); module.exports = profile("my customers", { name: "A", refs: ["r"] });`,
+		"slug leading hyphen":     `const { profile } = require("@threadify/profiles"); module.exports = profile("-bad", { name: "A", refs: ["r"] });`,
+		"slug trailing hyphen":    `const { profile } = require("@threadify/profiles"); module.exports = profile("bad-", { name: "A", refs: ["r"] });`,
+		"slug slash":              `const { profile } = require("@threadify/profiles"); module.exports = profile("a/b", { name: "A", refs: ["r"] });`,
+		"missing name":            `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "   ", refs: ["r"] });`,
+		"name too long":           `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "x".repeat(256), refs: ["r"] });`,
+		"description too long":    `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", description: "x".repeat(501), refs: ["r"] });`,
+		"empty refs":              `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: [] });`,
+		"too many refs":           `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r1","r2","r3","r4","r5","r6"] });`,
+		"blank ref":               `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: [" "] });`,
+		"duplicate refs":          `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["cid", " cid "] });`,
+		"bad metric key":          `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { "bad key": { label: "X", query: query.threads().select({ v: agg.count() }) } } });`,
+		"metric missing query":    `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X" } } });`,
+		"metric unknown property": `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", extra: "test", query: query.threads().select({ v: agg.count() }) } } });`,
+		"metric parameters":       `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", parameters: { a: 1 }, query: query.threads().select({ v: agg.count() }) } } });`,
+		"query without select":    `const { profile, query } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads() } } });`,
+		"fake query object":       `const { profile } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: { version: 1, from: "threads", select: [] } } } });`,
+		"percentile 0":            `const { profile, query, agg, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.percentile(0, col.durationMs) }) } } });`,
+		"percentile 1":            `const { profile, query, agg, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.percentile(1, col.durationMs) }) } } });`,
+		"bad bucket granularity":  `const { profile, query, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ p: col.createdAt.bucket("minute") }) } } });`,
+		"limit 0":                 `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).limit(0) } } });`,
+		"limit 1001":              `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).limit(1001) } } });`,
+		"bad orderBy dir":         `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: agg.count() }).orderBy("v", "up") } } });`,
+		"bad select alias":        `const { profile, query, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ "1bad": agg.count() }) } } });`,
+		"jsonb path too deep":     `const { profile, query, col } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.steps().select({ v: col.context("a.b.c.d.e.f.g") }) } } });`,
+		"empty in array":          `const { profile, query, col, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(col.status.in([])).select({ v: agg.count() }) } } });`,
+		"NaN scalar":              `const { profile, query, col, agg } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(col.durationMs.gt(NaN)).select({ v: agg.count() }) } } });`,
+		"empty and":               `const { profile, query, agg, and } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().where(and()).select({ v: agg.count() }) } } });`,
+		"round precision OOB":     `const { profile, query, agg, expr } = require("@threadify/profiles"); module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "X", query: query.threads().select({ v: expr.round(agg.count(), 11) }) } } });`,
 	}
 
 	for name, code := range cases {
@@ -449,20 +436,20 @@ func TestCompileRejectsInvalidOverview(t *testing.T) {
 const q = query.threads().select({ value: agg.count() });
 `
 	cases := map[string]string{
-		"non-view object": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: { title: "T", range: "7d", blocks: [] } });`,
-		"bad range":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "14d", blocks: [{ source: "details" }] }) });`,
-		"bad columns":     baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", columns: 3, blocks: [{ source: "details" }] }) });`,
-		"empty blocks":    baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [] }) });`,
-		"unknown source":  baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "madeUp" }] }) });`,
-		"raw configuredMetric": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "configuredMetric" }] }) });`,
-		"builtin with display": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", display: "card" }] }) });`,
-		"both source and metric": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ source: "details", metric: "m1", display: "card" }] }) });`,
-		"unknown metric key": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "does_not_exist", display: "card" }] }) });`,
-		"bad metric display": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "pie" }] }) });`,
+		"non-view object":          baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: { title: "T", range: "7d", blocks: [] } });`,
+		"bad range":                baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "14d", blocks: [{ source: "details" }] }) });`,
+		"bad columns":              baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", columns: 3, blocks: [{ source: "details" }] }) });`,
+		"empty blocks":             baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [] }) });`,
+		"unknown source":           baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "madeUp" }] }) });`,
+		"raw configuredMetric":     baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "configuredMetric" }] }) });`,
+		"builtin with display":     baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", display: "card" }] }) });`,
+		"both source and metric":   baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ source: "details", metric: "m1", display: "card" }] }) });`,
+		"unknown metric key":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "does_not_exist", display: "card" }] }) });`,
+		"bad metric display":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "pie" }] }) });`,
 		"duplicate builtin source": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "d1" }, { source: "details", id: "d2" }] }) });`,
 		"duplicate metric binding": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], metrics: { m1: { label: "M1", query: q } }, overview: view({ title: "T", range: "7d", blocks: [{ metric: "m1", display: "card", id: "b1" }, { metric: "m1", display: "line", id: "b2" }] }) });`,
-		"duplicate block id": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "same" }, { source: "totalDeliveries", id: "same" }] }) });`,
-		"invalid block id": baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "bad id!" }] }) });`,
+		"duplicate block id":       baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "same" }, { source: "totalDeliveries", id: "same" }] }) });`,
+		"invalid block id":         baseHeader + `module.exports = profile("a", { name: "A", refs: ["r"], overview: view({ title: "T", range: "7d", blocks: [{ source: "details", id: "bad id!" }] }) });`,
 	}
 
 	for name, code := range cases {

@@ -5,20 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/threadify/engine/internal/domain"
+	"github.com/threadify/engine/internal/metrics"
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/pkg/rulebook"
 )
-
-// ErrNotCodeRulebookGraph is returned where a Gherkin rulebook graph is asked
-// for while code rulebooks are checking steps. Callers treat it as "no graph":
-// code rulebooks don't define parties, transitions or terminal steps.
-var ErrNotCodeRulebookGraph = errors.New("code rulebooks have no legacy rulebook graph")
 
 // codeRulebookStepCommitter is implemented by Postgres LiveStepStateRepository
 // to commit step log, live step state, waitFor result, and pg_notify in one CTE.
@@ -105,12 +102,16 @@ func (s *NotificationService) commitAndFinalizeCodeRulebookStep(
 		runs := s.prepareStepJobRuns(ctx, thread, evalKey, stepID, stepName, depth, result.Triggers, result.CloseThread != nil, at)
 		if s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, runs) {
 			s.jobDispatcher.KickRuns(runs)
+		} else {
+			return
 		}
 		s.applyPostStepCodeRuleActions(ctx, rb, thread, threadID, stepID, ruleStep, result, at)
 		return
 	}
 	if canMergeCommit {
-		s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil)
+		if !s.processCodeRulebookCommit(ctx, committer, threadID, stepID, stepName, ownerID, idempKey, ruleStep, notifications, thread, req.Status, req, nil) {
+			return
+		}
 	} else {
 		s.processValidationNotifications(ctx, threadID, stepID, stepName, ownerID, idempKey, notifications, openRulebookGraph(), thread, req.Status, req)
 	}
@@ -172,8 +173,8 @@ func (s *NotificationService) PerformCodeRulebookValidation(threadID, stepID, st
 		s.runCodeRulebookValidation(ctx, threadID, stepID, stepName, ownerID, req, thread)
 	})
 	if !submitted {
-		s.finishWait(context.Background(), req, stepID, "unavailable", "Validation queue is full; event has not been validated", nil, false)
-		s.logger.Warn("job dropped due to backpressure", zap.String("thread_id", threadID), zap.String("step", stepName))
+		s.finishWait(context.Background(), req, stepID, "unavailable", "Validation worker unavailable; event has not been validated", nil, false)
+		s.logger.Warn("validation worker unavailable", zap.String("thread_id", threadID), zap.String("step", stepName))
 	}
 }
 
@@ -327,7 +328,7 @@ func (s *NotificationService) archiveCodeRulebookStepSnapshot(
 	if firstSeenAt == "" {
 		firstSeenAt = eventTimestamp.Format(time.RFC3339Nano)
 	}
-	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, extractStepName(result.PreviousStep))
+	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, extractStepName(result.PreviousStep), eventTimestamp)
 	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
 		snapshot.SuccessOrder = result.SuccessOrder
 		if rawCtx, marshalErr := json.Marshal(req.Context); marshalErr == nil {
@@ -376,6 +377,9 @@ func (s *NotificationService) processCodeRulebookCommit(
 	}
 
 	result, err := committer.CommitCodeRulebookStep(ctx, params, ruleStep, waitResult, true)
+	if err == nil && result.AlreadyCommitted {
+		return false
+	}
 	if err != nil {
 		s.finishWait(ctx, req, stepID, "unavailable", "Validation storage unavailable", nil, false)
 		s.logger.Error("error committing code rulebook step", zap.Error(err))
@@ -441,36 +445,267 @@ func codeCanErrorMessage(verdicts []rulebook.Verdict) string {
 	return "Rules couldn't be checked"
 }
 
-func (s *ThreadService) evaluateCodeCanBefore(
-	ctx context.Context,
-	rb *rulebook.Bundle,
-	req domain.WaitRequest,
-	owner string,
-	thread *domain.Thread,
-	reply *domain.WaitResult,
-) (*domain.WaitResult, bool) {
-	if !thread.AcceptsSteps() {
-		reply.Message = "Thread is not active"
+type grantLookup interface {
+	LookupGrant(ctx context.Context, req domain.WaitRequest, owner string, requireEvidence bool) (*domain.WaitResult, error)
+}
+
+// If resolution failed, there may be no inputs. Retain the pinned scope
+// so that only readers of those profiles can see the diagnostic.
+func decisionTeams(rb *rulebook.Bundle, step string, inputs []domain.ResolvedProfileInput) []string {
+	if len(inputs) > 0 {
+		return nil
+	}
+	var ids []string
+	for _, m := range rb.MatchingBeforeProfileReads(step) {
+		id := m.Read.ProfileTeamID
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func buildProfileDecisionRecord(rb *rulebook.Bundle, req domain.WaitRequest, owner string, thread *domain.Thread, decision string, asOf time.Time, stepCount int, inputs []domain.ResolvedProfileInput, verdicts []rulebook.Verdict, msg string) domain.ProfileDecisionRecord {
+	if inputs == nil {
+		inputs = []domain.ResolvedProfileInput{}
+	}
+	if verdicts == nil {
+		verdicts = []rulebook.Verdict{}
+	}
+	stepCtx := req.Context
+	if stepCtx == nil {
+		stepCtx = map[string]any{}
+	}
+	return domain.ProfileDecisionRecord{
+		ThreadID: thread.ID, InvocationID: req.InvocationID, StepName: req.StepName, Actor: owner,
+		Decision: decision, RulebookName: rb.Name(), RulebookVersion: rb.Root.Version,
+		MemberVersions: memberVersionsMap(rb), AsOf: asOf.UTC(), StepCount: stepCount,
+		StepContext: stepCtx, Inputs: inputs, Verdicts: verdicts, Message: msg,
+		ProfileTeamIDs: decisionTeams(rb, req.StepName, inputs),
+	}
+}
+
+func (s *ThreadService) recordBestEffortProfileDecision(ctx context.Context, rec domain.ProfileDecisionRecord) {
+	if err := s.codeRulebooks.RecordProfileDecision(ctx, rec); err != nil && s.logger != nil {
+		s.logger.Warn("failed to record profile decision", zap.String("thread_id", rec.ThreadID), zap.String("step", rec.StepName), zap.Error(err))
+	}
+}
+
+func (s *ThreadService) lookupExistingProfileGrant(ctx context.Context, req domain.WaitRequest, owner string, reply *domain.WaitResult, hasProfileReads bool) (*domain.WaitResult, bool) {
+	if !hasProfileReads || req.InvocationID == "" {
+		return nil, false
+	}
+	gl, ok := s.waitRepo.(grantLookup)
+	if !ok {
+		return nil, false
+	}
+	existing, err := gl.LookupGrant(ctx, req, owner, !s.codeRulebooks.ObserveProfileDecisions())
+	if err != nil {
+		reply.Decision, reply.Message = "unavailable", "Live validation state unavailable"
 		return reply, true
 	}
-	result, err := s.codeRulebooks.EvaluateBefore(ctx, rb, thread, req.StepName, owner, req.Context)
+	return existing, existing != nil
+}
+
+func (s *ThreadService) handleCodeCanBeforeError(ctx context.Context, rb *rulebook.Bundle, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult, hasProfileReads bool, err error) *domain.WaitResult {
+	if s.logger != nil {
+		s.logger.Warn("before-rule evaluation unavailable", zap.String("thread_id", thread.ID), zap.String("step", req.StepName), zap.Error(err))
+	}
+	reply.Decision, reply.Message = "unavailable", "Rules couldn't be checked"
+	var profErr *ProfileDecisionError
+	if errors.As(err, &profErr) && profErr.Message != "" {
+		reply.Message = profErr.Message
+	}
+	if hasProfileReads {
+		asOf := s.codeRulebooks.decisionNow().UTC().Truncate(time.Microsecond)
+		s.recordBestEffortProfileDecision(ctx, buildProfileDecisionRecord(rb, req, owner, thread, "unavailable", asOf, 0, nil, nil, reply.Message))
+	}
+	return reply
+}
+
+type codeCanProfileOutcome struct {
+	snap     *ProfileDecisionSnapshot
+	verdicts []rulebook.Verdict
+	decision string // "allowed", "observed_denied", or "observed_unavailable"
+	message  string
+}
+
+func profileRuleKey(rb string, ver int, rule string) string {
+	return fmt.Sprintf("%s\x00%d\x00%s", rb, ver, rule)
+}
+
+func profileRuleKeySet(matched []rulebook.MatchedProfileRead) map[string]bool {
+	set := make(map[string]bool, len(matched))
+	for _, m := range matched {
+		set[profileRuleKey(m.Rulebook, m.RulebookVersion, m.Rule)] = true
+	}
+	return set
+}
+
+func partitionProfileVerdicts(verdicts []rulebook.Verdict, profileRules map[string]bool) (enforced, profile []rulebook.Verdict) {
+	for _, v := range verdicts {
+		if profileRules[profileRuleKey(v.SourceRulebook, v.SourceVersion, v.Rule)] {
+			profile = append(profile, v)
+		} else {
+			enforced = append(enforced, v)
+		}
+	}
+	return enforced, profile
+}
+
+func firstVerdictWithOutcome(verdicts []rulebook.Verdict, outcome string) (string, bool) {
+	for _, v := range verdicts {
+		if v.Outcome == outcome {
+			return v.Message, true
+		}
+	}
+	return "", false
+}
+
+func classifyProfileOutcome(snap *ProfileDecisionSnapshot, profileVerdicts []rulebook.Verdict) (decision, msg string) {
+	if snap != nil && snap.ObserveError != "" {
+		return "unavailable", snap.ObserveError
+	}
+	if deniedMsg, ok := firstVerdictWithOutcome(profileVerdicts, rulebook.OutcomeDenied); ok {
+		return "denied", deniedMsg
+	}
+	if _, ok := firstVerdictWithOutcome(profileVerdicts, rulebook.OutcomeError); ok {
+		return "unavailable", codeCanErrorMessage(profileVerdicts)
+	}
+	return "allowed", ""
+}
+
+func (s *ThreadService) evaluateCodeCanObservedBefore(ctx context.Context, rb *rulebook.Bundle, enforced []rulebook.Verdict, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult, observed *codeCanProfileOutcome) (*domain.WaitResult, *codeCanProfileOutcome, bool) {
+	snap := observed.snap
+	if _, ok := firstVerdictWithOutcome(enforced, rulebook.OutcomeDenied); ok {
+		denied := s.applyCodeCanDeniedVerdicts(ctx, rb.Name(), req, owner, thread, enforced, reply)
+		s.recordBestEffortProfileDecision(ctx, buildProfileDecisionRecord(rb, req, owner, thread, "denied", snap.AsOf, snap.StepCount, snap.Inputs, observed.verdicts, denied.Message))
+		return denied, nil, true
+	}
+	if _, ok := firstVerdictWithOutcome(enforced, rulebook.OutcomeError); ok {
+		reply.Decision, reply.Message = "unavailable", codeCanErrorMessage(enforced)
+		s.recordBestEffortProfileDecision(ctx, buildProfileDecisionRecord(rb, req, owner, thread, "unavailable", snap.AsOf, snap.StepCount, snap.Inputs, observed.verdicts, reply.Message))
+		return reply, nil, true
+	}
+	if observed.decision != "allowed" {
+		observed.decision = "observed_" + observed.decision
+	}
+	return nil, observed, false
+}
+
+func (s *ThreadService) evaluateCodeCanEnforcedBefore(ctx context.Context, rb *rulebook.Bundle, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult, result *rulebook.Result, snap *ProfileDecisionSnapshot) (*domain.WaitResult, *codeCanProfileOutcome, bool) {
+	switch result.Decision {
+	case rulebook.DecisionDeny:
+		denied := s.applyCodeCanDeniedVerdicts(ctx, rb.Name(), req, owner, thread, result.Verdicts, reply)
+		if snap != nil {
+			s.recordBestEffortProfileDecision(ctx, buildProfileDecisionRecord(rb, req, owner, thread, "denied", snap.AsOf, snap.StepCount, snap.Inputs, result.Verdicts, denied.Message))
+		}
+		return denied, nil, true
+	case rulebook.DecisionError:
+		reply.Decision, reply.Message = "unavailable", codeCanErrorMessage(result.Verdicts)
+		if snap != nil {
+			s.recordBestEffortProfileDecision(ctx, buildProfileDecisionRecord(rb, req, owner, thread, "unavailable", snap.AsOf, snap.StepCount, snap.Inputs, result.Verdicts, reply.Message))
+		}
+		return reply, nil, true
+	}
+	if snap == nil {
+		return nil, nil, false
+	}
+	return nil, &codeCanProfileOutcome{snap: snap, verdicts: result.Verdicts, decision: "allowed"}, false
+}
+
+func (s *ThreadService) measureProfileDecision(start time.Time, matched []rulebook.MatchedProfileRead, result *rulebook.Result, snap *ProfileDecisionSnapshot, err error) ([]rulebook.Verdict, *codeCanProfileOutcome) {
+	if len(matched) == 0 || (snap == nil && err == nil) {
+		return nil, nil
+	}
+	elapsed := time.Since(start).Seconds()
+	mode := "enforce"
+	if s.codeRulebooks.ObserveProfileDecisions() {
+		mode = "observe"
+	}
+	if err != nil || result == nil {
+		metrics.ProfileDecisionDuration.WithLabelValues(mode, "unavailable").Observe(elapsed)
+		return nil, nil
+	}
+	enforced, profile := partitionProfileVerdicts(result.Verdicts, profileRuleKeySet(matched))
+	outcome, msg := classifyProfileOutcome(snap, profile)
+	metrics.ProfileDecisionDuration.WithLabelValues(mode, outcome).Observe(elapsed)
+	if mode == "enforce" {
+		return nil, nil
+	}
+	return enforced, &codeCanProfileOutcome{snap: snap, verdicts: result.Verdicts, decision: outcome, message: msg}
+}
+
+func (s *ThreadService) evaluateCodeCanBeforeWithSnapshot(ctx context.Context, rb *rulebook.Bundle, matched []rulebook.MatchedProfileRead, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) (*domain.WaitResult, *codeCanProfileOutcome, bool) {
+	if !thread.AcceptsSteps() {
+		reply.Message = "Thread is not active"
+		return reply, nil, true
+	}
+	var start time.Time
+	if len(matched) > 0 {
+		start = time.Now()
+	}
+	result, snap, err := s.codeRulebooks.EvaluateBeforeWithSnapshot(ctx, rb, thread, req.StepName, owner, req.Context)
+	enforced, observed := s.measureProfileDecision(start, matched, result, snap, err)
 	if err != nil {
-		reply.Decision = "unavailable"
-		reply.Message = "Rules couldn't be checked"
-		return reply, true
+		return s.handleCodeCanBeforeError(ctx, rb, req, owner, thread, reply, len(matched) > 0, err), nil, true
 	}
 	if len(result.NextSteps) > 0 {
 		reply.NextSteps = result.NextSteps
 	}
-	switch result.Decision {
-	case rulebook.DecisionDeny:
-		return s.applyCodeCanDeniedVerdicts(ctx, rb.Name(), req, owner, thread, result.Verdicts, reply), true
-	case rulebook.DecisionError:
-		reply.Decision = "unavailable"
-		reply.Message = codeCanErrorMessage(result.Verdicts)
-		return reply, true
+	if observed != nil {
+		return s.evaluateCodeCanObservedBefore(ctx, rb, enforced, req, owner, thread, reply, observed)
 	}
-	return nil, false
+	return s.evaluateCodeCanEnforcedBefore(ctx, rb, req, owner, thread, reply, result, snap)
+}
+
+func (s *ThreadService) evaluateCodeCanBefore(ctx context.Context, rb *rulebook.Bundle, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) (*domain.WaitResult, bool) {
+	early, _, stop := s.evaluateCodeCanBeforeWithSnapshot(ctx, rb, rb.MatchingBeforeProfileReads(req.StepName), req, owner, thread, reply)
+	return early, stop
+}
+
+func (s *ThreadService) logObservedProfileDecision(threadID, stepName, rulebookName, decision, msg string) {
+	if s.logger != nil && decision != "allowed" {
+		s.logger.Warn("profile-backed before rule observed without enforcement",
+			zap.String("thread_id", threadID), zap.String("step", stepName),
+			zap.String("rulebook", rulebookName), zap.String("decision", decision), zap.String("message", msg))
+	}
+}
+
+type profileGrantClaimer interface {
+	ClaimProfileGrant(context.Context, domain.WaitRequest, string, domain.ProfileDecisionRecord) (*domain.WaitResult, error)
+}
+
+func (s *ThreadService) claimCodeCan(ctx context.Context, rb *rulebook.Bundle, req domain.WaitRequest, owner string, thread *domain.Thread, outcome *codeCanProfileOutcome) (*domain.WaitResult, error) {
+	if outcome == nil {
+		return s.waitRepo.Claim(ctx, req, owner)
+	}
+	snap := outcome.snap
+	rec := buildProfileDecisionRecord(rb, req, owner, thread, outcome.decision, snap.AsOf, snap.StepCount, snap.Inputs, outcome.verdicts, outcome.message)
+	if !s.codeRulebooks.ObserveProfileDecisions() {
+		store, ok := s.waitRepo.(profileGrantClaimer)
+		if !ok {
+			return nil, errors.New("atomic profile grants unavailable")
+		}
+		return store.ClaimProfileGrant(ctx, req, owner, rec)
+	}
+	// Observation must not block an otherwise valid grant on an audit write.
+	grant, err := s.waitRepo.Claim(ctx, req, owner)
+	if err != nil || grant.Decision != "allowed" {
+		return grant, err
+	}
+	if rec.Decision == "allowed" {
+		rec.Message = grant.Message
+	}
+	s.logObservedProfileDecision(thread.ID, req.StepName, rb.Name(), rec.Decision, rec.Message)
+	s.recordBestEffortProfileDecision(ctx, rec)
+	return grant, nil
+}
+
+func carryNextSteps(dst, src *domain.WaitResult) {
+	if len(src.NextSteps) > 0 && len(dst.NextSteps) == 0 {
+		dst.NextSteps = src.NextSteps
+	}
 }
 
 // handleCodeCan answers a `can` request with the thread's `before` rules (judging
@@ -478,24 +713,33 @@ func (s *ThreadService) evaluateCodeCanBefore(
 func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitRequest, owner string, thread *domain.Thread, reply *domain.WaitResult) *domain.WaitResult {
 	rb, err := s.codeRulebooks.ForThread(ctx, thread)
 	if err != nil {
-		reply.Decision = "unavailable"
-		reply.Message = "Rulebook unavailable"
+		reply.Decision, reply.Message = "unavailable", "Rulebook unavailable"
 		return reply
 	}
+	var matched []rulebook.MatchedProfileRead
 	if !req.Cancel {
-		if earlyReply, stop := s.evaluateCodeCanBefore(ctx, rb, req, owner, thread, reply); stop {
+		matched = rb.MatchingBeforeProfileReads(req.StepName)
+	}
+	if existing, stop := s.lookupExistingProfileGrant(ctx, req, owner, reply, len(matched) > 0); stop {
+		return existing
+	}
+	var outcome *codeCanProfileOutcome
+	if !req.Cancel {
+		var earlyReply *domain.WaitResult
+		var stop bool
+		if earlyReply, outcome, stop = s.evaluateCodeCanBeforeWithSnapshot(ctx, rb, matched, req, owner, thread, reply); stop {
 			return earlyReply
 		}
 	}
-	claimResult, err := s.waitRepo.Claim(ctx, req, owner)
+	claimResult, err := s.claimCodeCan(ctx, rb, req, owner, thread, outcome)
 	if err != nil {
-		reply.Decision = "unavailable"
-		reply.Message = "Live validation state unavailable"
+		reply.Decision, reply.Message = "unavailable", "Live validation state unavailable"
+		if outcome != nil {
+			reply.Message = "Decision storage unavailable"
+		}
 		return reply
 	}
-	if len(reply.NextSteps) > 0 && len(claimResult.NextSteps) == 0 {
-		claimResult.NextSteps = reply.NextSteps
-	}
+	carryNextSteps(claimResult, reply)
 	return claimResult
 }
 

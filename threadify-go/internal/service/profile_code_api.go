@@ -23,7 +23,6 @@ import (
 	sharedauth "threadify-go/shared/auth"
 	shareddomain "threadify-go/shared/domain"
 	"threadify-go/shared/metricbuilder"
-	sharedrepo "threadify-go/shared/repository"
 	"threadify-go/shared/teams"
 
 	"github.com/threadify/engine/internal/repository/postgres"
@@ -82,7 +81,7 @@ type ProfileMetricDefDTO struct {
 	QueryAst json.RawMessage `json:"queryAst,omitempty"`
 }
 
-// ProfileDefinitionVersionDTO describes one stored or synthesized version of a profile.
+// ProfileDefinitionVersionDTO describes one stored version of a profile.
 type ProfileDefinitionVersionDTO struct {
 	ID          string                `json:"id"`
 	Slug        string                `json:"slug"`
@@ -259,17 +258,6 @@ type profileVersionRecord struct {
 	PublishedAt   *time.Time
 }
 
-type legacyMetricRecord struct {
-	ID               string
-	TemplateID       string
-	MetricKey        string
-	Name             string
-	Unit             string
-	Parameters       map[string]any
-	CustomDefinition *shareddomain.MetricDefinition
-	QueryAST         json.RawMessage
-}
-
 type compiledProfileMetric struct {
 	Spec     profiledef.MetricSpec
 	SQL      string
@@ -352,14 +340,12 @@ type profileCodeStore interface {
 	GetProfileAndVersionBySlug(ctx context.Context, companyID, slug string, versionSelector int) (*profileRecord, *profileVersionRecord, error)
 	GetProfileWithAllVersionsBySlug(ctx context.Context, companyID, slug string) (*profileRecord, []*profileVersionRecord, error)
 	ListProfiles(ctx context.Context, companyID, search string, scope postgres.TeamScope, limit, offset int) ([]*profileRecord, int, error)
-	GetLegacyProfileState(ctx context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error)
 	CreateProfileVersion(ctx context.Context, p createProfileParams) (*profileRecord, *profileVersionRecord, error)
 	AppendProfileVersion(ctx context.Context, p appendProfileVersionParams) (*profileRecord, *profileVersionRecord, error)
 	TransitionVersionStatus(ctx context.Context, p transitionVersionParams) (*profileRecord, *profileVersionRecord, error)
 	ResolveTeam(ctx context.Context, companyID, idOrSlug string) (*teams.Team, error)
 	ResolveDefaultTeam(ctx context.Context, companyID string) (*teams.Team, error)
 	ListActiveTeamIDs(ctx context.Context, companyID string) ([]string, error)
-	GetTemplatesSQL(ctx context.Context, templateIDs []string) (map[string]string, error)
 	ExplainSQL(ctx context.Context, sqlQuery string, params map[string]any) error
 	DiscoverBacktestEntities(ctx context.Context, companyID, profileTypeID string, refs, teamIDs []string, startTime, endTime time.Time, explicitRef string, limit int) (backtestDiscovery, error)
 	LoadLiveMetricsForBacktest(ctx context.Context, profileTypeID string) ([]liveMetricQuery, error)
@@ -368,36 +354,40 @@ type profileCodeStore interface {
 }
 
 // ProfileCodeService manages versioned code-defined Entity Profiles, including
-// sync, draft/live transitions, read-only backtesting, and legacy UI profile synthesis.
+// sync, draft/live transitions, and read-only backtesting.
 type ProfileCodeService struct {
-	pool            *pgxpool.Pool
-	metricsRepo     *postgres.MetricsRepository
-	profileTypeRepo sharedrepo.EntityProfileTypeRepository
-	store           profileCodeStore
-	logger          *zap.Logger
+	pool             *pgxpool.Pool
+	metricsRepo      *postgres.MetricsRepository
+	store            profileCodeStore
+	decisionProfiles RulebookProfileResolver
+	decisionMetrics  DecisionMetricEvaluator
+	decisionTimeout  time.Duration
+	now              func() time.Time
+	logger           *zap.Logger
 }
 
 // NewProfileCodeService constructs a ProfileCodeService backed by PostgreSQL.
 func NewProfileCodeService(
 	pool *pgxpool.Pool,
 	metricsRepo *postgres.MetricsRepository,
-	profileTypeRepo sharedrepo.EntityProfileTypeRepository,
 	logger *zap.Logger,
 ) *ProfileCodeService {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &ProfileCodeService{
-		pool:            pool,
-		metricsRepo:     metricsRepo,
-		profileTypeRepo: profileTypeRepo,
+	s := &ProfileCodeService{
+		pool:        pool,
+		metricsRepo: metricsRepo,
 		store: &pgProfileCodeStore{
-			pool:            pool,
-			metricsRepo:     metricsRepo,
-			profileTypeRepo: profileTypeRepo,
+			pool:        pool,
+			metricsRepo: metricsRepo,
 		},
 		logger: logger,
 	}
+	if metricsRepo != nil {
+		s.decisionMetrics = metricsRepo
+	}
+	return s
 }
 
 func newProfileCodeServiceWithStore(store profileCodeStore, logger *zap.Logger) *ProfileCodeService {
@@ -413,6 +403,13 @@ func newProfileCodeServiceWithStore(store profileCodeStore, logger *zap.Logger) 
 // Pool exposes the underlying PostgreSQL pool (may be nil in unit tests).
 func (s *ProfileCodeService) Pool() *pgxpool.Pool { return s.pool }
 
+// SetDecisionMetricEvaluator configures the batch evaluator used for profile decision value reads.
+func (s *ProfileCodeService) SetDecisionMetricEvaluator(eval DecisionMetricEvaluator) {
+	if s != nil {
+		s.decisionMetrics = eval
+	}
+}
+
 type profileCodePreparedSync struct {
 	source          string
 	origin          string
@@ -424,7 +421,7 @@ type profileCodePreparedSync struct {
 
 // SyncProfile compiles, validates, and versions a code-defined entity profile.
 // Drafts do not touch live archiver visibility; publish=true atomically updates
-// entity_profile_type, metrics_template, entity_profile_type_metrics, and view_definition.
+// entity_profile_type, entity_profile_type_metrics, and view_definition.
 func (s *ProfileCodeService) SyncProfile(ctx context.Context, actorID, companyID string, req SyncProfileRequest) (int, any) {
 	prepared, status, errBody := s.prepareSyncPayload(ctx, req)
 	if status != 0 {
@@ -568,7 +565,7 @@ func (s *ProfileCodeService) syncExistingProfile(
 
 	// Optimistic concurrency check on baseVersion unless --force is set.
 	if !req.Force && req.BaseVersion != nil && *req.BaseVersion != existing.LatestVersion {
-		return 409, s.buildProfileConflictResponse(ctx, existing, latest, *req.BaseVersion)
+		return 409, buildProfileConflictResponse(existing, latest, *req.BaseVersion)
 	}
 
 	// Idempotent content hash check.
@@ -579,8 +576,7 @@ func (s *ProfileCodeService) syncExistingProfile(
 	return s.appendNewProfileVersion(ctx, actorID, companyID, req, existing, prepared, now)
 }
 
-func (s *ProfileCodeService) buildProfileConflictResponse(
-	ctx context.Context,
+func buildProfileConflictResponse(
 	existing *profileRecord,
 	latest *profileVersionRecord,
 	expectedBaseVersion int,
@@ -591,7 +587,9 @@ func (s *ProfileCodeService) buildProfileConflictResponse(
 		RemoteLatestVersion: existing.LatestVersion,
 		RemoteLiveVersion:   existing.LiveVersion,
 		RemoteStatus:        existing.Status,
-		RemoteOrigin:        ProfileOriginUI,
+		RemoteSource:        existing.Source,
+		RemoteContentHash:   existing.ContentHash,
+		RemoteOrigin:        ProfileOriginCLI,
 	}
 	if latest != nil {
 		conflict.RemoteSource = latest.Source
@@ -600,11 +598,7 @@ func (s *ProfileCodeService) buildProfileConflictResponse(
 		conflict.RemoteOrigin = latest.Origin
 		conflict.RemoteCreatedBy = latest.CreatedBy
 		conflict.RemoteGitCommit = latest.GitCommit
-		return conflict
 	}
-	synth := s.synthesizeLegacyVersion(ctx, existing)
-	conflict.RemoteSource = synth.Source
-	conflict.RemoteContentHash = synth.ContentHash
 	return conflict
 }
 
@@ -885,7 +879,6 @@ func profileCodeVersionSelector(version *int, trimmedStatus string) int {
 }
 
 // GetProfileDefinition loads one profile definition and a specific, live, or latest version.
-// For legacy UI-created profile types with no stored versions, synthesizes version 0 with TypeScript source.
 func (s *ProfileCodeService) GetProfileDefinition(ctx context.Context, companyID, slug string, version *int, status string) (int, any) {
 	if s.store == nil {
 		return 503, map[string]string{"message": "Profile store is not available"}
@@ -910,11 +903,10 @@ func (s *ProfileCodeService) GetProfileDefinition(ctx context.Context, companyID
 		return 403, map[string]string{"message": "Access denied: profile belongs to another team"}
 	}
 
-	return s.resolveProfileDefinitionResponse(ctx, rec, verRec, slug, version, trimmedStatus)
+	return resolveProfileDefinitionResponse(rec, verRec, slug, version, trimmedStatus)
 }
 
-func (s *ProfileCodeService) resolveProfileDefinitionResponse(
-	ctx context.Context,
+func resolveProfileDefinitionResponse(
 	rec *profileRecord,
 	verRec *profileVersionRecord,
 	slug string,
@@ -927,15 +919,14 @@ func (s *ProfileCodeService) resolveProfileDefinitionResponse(
 			return 404, map[string]string{"message": fmt.Sprintf("Profile %q version %d not found", slug, *version)}
 		}
 	case strings.EqualFold(trimmedStatus, ProfileVersionStatusLive):
-		return s.resolveLiveProfileDefinitionResponse(ctx, rec, verRec, slug)
+		if rec.LiveVersion == nil || *rec.LiveVersion <= 0 || verRec == nil {
+			return 404, map[string]string{"message": fmt.Sprintf("Profile %q has no live published version", slug)}
+		}
 	case trimmedStatus != "":
 		return 400, map[string]string{"message": `status can only be "live"`}
 	default:
 		if verRec == nil {
-			return 200, ProfileDetailDTO{
-				Profile: toProfileDefinitionDTO(rec),
-				Version: s.synthesizeLegacyVersion(ctx, rec),
-			}
+			return 404, map[string]string{"message": fmt.Sprintf("Profile %q has no code-defined versions yet", slug)}
 		}
 	}
 
@@ -943,30 +934,6 @@ func (s *ProfileCodeService) resolveProfileDefinitionResponse(
 		Profile: toProfileDefinitionDTO(rec),
 		Version: toProfileVersionDTO(verRec),
 	}
-}
-
-func (s *ProfileCodeService) resolveLiveProfileDefinitionResponse(
-	ctx context.Context,
-	rec *profileRecord,
-	verRec *profileVersionRecord,
-	slug string,
-) (int, any) {
-	if rec.LiveVersion != nil && *rec.LiveVersion > 0 {
-		if verRec == nil {
-			return 404, map[string]string{"message": fmt.Sprintf("Profile %q has no live published version", slug)}
-		}
-		return 200, ProfileDetailDTO{
-			Profile: toProfileDefinitionDTO(rec),
-			Version: toProfileVersionDTO(verRec),
-		}
-	}
-	if rec.LatestVersion == 0 && (rec.Status == "" || rec.Status == ProfileVersionStatusLive) {
-		return 200, ProfileDetailDTO{
-			Profile: toProfileDefinitionDTO(rec),
-			Version: s.synthesizeLegacyVersion(ctx, rec),
-		}
-	}
-	return 404, map[string]string{"message": fmt.Sprintf("Profile %q has no live published version", slug)}
 }
 
 // ListProfileVersions lists a profile definition and all its versions newest-first.
@@ -1142,10 +1109,9 @@ func (s *ProfileCodeService) prepareBacktestCandidates(
 	warnings := make([]string, 0)
 	metricReports := make([]ProfileBacktestMetric, 0, len(manifest.Metrics))
 	candidates := make([]profileCodeCandidateExec, 0, len(manifest.Metrics))
-	tmplSQLMap, tmplBatchErr := s.resolveTemplateSQLMap(ctx, manifest.Metrics)
 
 	for _, m := range manifest.Metrics {
-		rep, execItem, warn := s.prepareBacktestMetricCandidate(ctx, m, includeSQL, tmplSQLMap, tmplBatchErr)
+		rep, execItem, warn := s.prepareBacktestMetricCandidate(ctx, m, includeSQL)
 		if warn != "" {
 			warnings = append(warnings, warn)
 		}
@@ -1159,8 +1125,6 @@ func (s *ProfileCodeService) prepareBacktestMetricCandidate(
 	ctx context.Context,
 	m profiledef.MetricSpec,
 	includeSQL bool,
-	tmplSQLMap map[string]string,
-	tmplBatchErr error,
 ) (ProfileBacktestMetric, profileCodeCandidateExec, string) {
 	rep := ProfileBacktestMetric{
 		Key:   m.Key,
@@ -1169,14 +1133,11 @@ func (s *ProfileCodeService) prepareBacktestMetricCandidate(
 	}
 	execItem := profileCodeCandidateExec{spec: m}
 	var warn string
-	switch {
-	case len(m.Query) > 0:
+	if len(m.Query) > 0 {
 		warn = s.prepareBacktestQueryMetric(ctx, m, includeSQL, &rep, &execItem)
-	case m.TemplateID != "":
-		warn = s.prepareBacktestTemplateMetric(ctx, m, includeSQL, tmplSQLMap, tmplBatchErr, &rep, &execItem)
-	default:
+	} else {
 		rep.ExplainOk = false
-		rep.ExplainError = "metric must define either query or templateId"
+		rep.ExplainError = "metric must define a query"
 		warn = fmt.Sprintf("metric %q: %s", m.Key, rep.ExplainError)
 	}
 	execItem.errMsg = rep.ExplainError
@@ -1209,41 +1170,6 @@ func (s *ProfileCodeService) prepareBacktestQueryMetric(
 		rep.SQL = compiled.SQL
 	}
 	if err := s.store.ExplainSQL(ctx, compiled.SQL, compiled.Params); err != nil {
-		rep.ExplainOk = false
-		rep.ExplainError = err.Error()
-		return fmt.Sprintf("metric %q EXPLAIN failed: %s", m.Key, rep.ExplainError)
-	}
-	rep.ExplainOk = true
-	execItem.ok = true
-	return ""
-}
-
-func (s *ProfileCodeService) prepareBacktestTemplateMetric(
-	ctx context.Context,
-	m profiledef.MetricSpec,
-	includeSQL bool,
-	tmplSQLMap map[string]string,
-	tmplBatchErr error,
-	rep *ProfileBacktestMetric,
-	execItem *profileCodeCandidateExec,
-) string {
-	sqlContent, found, err := s.lookupTemplateSQL(ctx, m.TemplateID, tmplSQLMap, tmplBatchErr)
-	if err != nil {
-		rep.ExplainOk = false
-		rep.ExplainError = fmt.Sprintf("template lookup failed: %v", err)
-		return fmt.Sprintf("metric %q: %s", m.Key, rep.ExplainError)
-	}
-	if !found {
-		rep.ExplainOk = false
-		rep.ExplainError = fmt.Sprintf("metrics template %q not found", m.TemplateID)
-		return fmt.Sprintf("metric %q: %s", m.Key, rep.ExplainError)
-	}
-	execItem.sql = sqlContent
-	execItem.params = m.Parameters
-	if includeSQL {
-		rep.SQL = sqlContent
-	}
-	if err := s.store.ExplainSQL(ctx, sqlContent, m.Parameters); err != nil {
 		rep.ExplainOk = false
 		rep.ExplainError = err.Error()
 		return fmt.Sprintf("metric %q EXPLAIN failed: %s", m.Key, rep.ExplainError)
@@ -1481,10 +1407,13 @@ func profileCodeBuildBacktestEntityMetric(
 func (s *ProfileCodeService) compileAndValidateManifest(ctx context.Context, manifest *profiledef.Manifest, runExplain bool) ([]compiledProfileMetric, []string) {
 	var errs []string
 	compiled := make([]compiledProfileMetric, 0, len(manifest.Metrics))
-	tmplSQLMap, tmplBatchErr := s.resolveTemplateSQLMap(ctx, manifest.Metrics)
 
 	for _, m := range manifest.Metrics {
-		item, errMsg := s.compileManifestMetric(ctx, m, runExplain, tmplSQLMap, tmplBatchErr)
+		if len(m.Query) == 0 {
+			errs = append(errs, fmt.Sprintf("metric %q: must define a query", m.Key))
+			continue
+		}
+		item, errMsg := s.compileQueryManifestMetric(ctx, m, runExplain)
 		if errMsg != "" {
 			errs = append(errs, errMsg)
 			continue
@@ -1499,23 +1428,6 @@ func (s *ProfileCodeService) compileAndValidateManifest(ctx context.Context, man
 	}
 
 	return compiled, errs
-}
-
-func (s *ProfileCodeService) compileManifestMetric(
-	ctx context.Context,
-	m profiledef.MetricSpec,
-	runExplain bool,
-	tmplSQLMap map[string]string,
-	tmplBatchErr error,
-) (compiledProfileMetric, string) {
-	switch {
-	case len(m.Query) > 0:
-		return s.compileQueryManifestMetric(ctx, m, runExplain)
-	case m.TemplateID != "":
-		return s.compileTemplateManifestMetric(ctx, m, tmplSQLMap, tmplBatchErr)
-	default:
-		return compiledProfileMetric{}, fmt.Sprintf("metric %q: must define either query or templateId", m.Key)
-	}
 }
 
 func (s *ProfileCodeService) compileQueryManifestMetric(
@@ -1542,28 +1454,6 @@ func (s *ProfileCodeService) compileQueryManifestMetric(
 		Params:   cq.Params,
 		HasGroup: len(ast.GroupBy) > 0,
 	}, ""
-}
-
-func (s *ProfileCodeService) compileTemplateManifestMetric(
-	ctx context.Context,
-	m profiledef.MetricSpec,
-	tmplSQLMap map[string]string,
-	tmplBatchErr error,
-) (compiledProfileMetric, string) {
-	item := compiledProfileMetric{Spec: m}
-	if s.store == nil {
-		return item, ""
-	}
-	sqlContent, found, err := s.lookupTemplateSQL(ctx, m.TemplateID, tmplSQLMap, tmplBatchErr)
-	if err != nil {
-		return compiledProfileMetric{}, fmt.Sprintf("metric %q: failed to look up template %q: %v", m.Key, m.TemplateID, err)
-	}
-	if !found {
-		return compiledProfileMetric{}, fmt.Sprintf("metric %q: template %q not found", m.Key, m.TemplateID)
-	}
-	item.SQL = sqlContent
-	item.Params = m.Parameters
-	return item, ""
 }
 
 func validateOverviewSpec(manifest *profiledef.Manifest) error {
@@ -1670,525 +1560,6 @@ func (s *ProfileCodeService) resolveImplicitTeamID(ctx context.Context, companyI
 		return "", 400, map[string]string{"message": "team is required"}
 	}
 	return defTeam.ID, 0, nil
-}
-
-// synthesizeLegacyVersion constructs a virtual version 0 response and generated
-// TypeScript source for a legacy UI-created entity_profile_type that has no rows
-// in entity_profile_type_versions yet.
-func (s *ProfileCodeService) synthesizeLegacyVersion(ctx context.Context, rec *profileRecord) ProfileDefinitionVersionDTO {
-	metrics, viewDef, err := s.store.GetLegacyProfileState(ctx, rec.ID)
-	if err != nil {
-		s.logger.Warn("load legacy profile state failed", zap.String("profile_id", rec.ID), zap.Error(err))
-	}
-	source, metricDTOs, overviewJSON := SynthesizeLegacyProfileTS(rec.Slug, rec.Name, rec.Description, rec.Refs, metrics, viewDef)
-	status := rec.Status
-	if status == "" {
-		status = ProfileVersionStatusLive
-	}
-	return ProfileDefinitionVersionDTO{
-		ID:          "legacy-" + rec.ID,
-		Slug:        rec.Slug,
-		Version:     0,
-		Status:      status,
-		Origin:      ProfileOriginUI,
-		Source:      source,
-		ContentHash: calculateProfileContentHash(source),
-		Refs:        append([]string{}, rec.Refs...),
-		Metrics:     metricDTOs,
-		Overview:    overviewJSON,
-		CreatedAt:   formatTimeRFC3339(rec.CreatedAt),
-	}
-}
-
-// SynthesizeLegacyProfileTS generates clean `@threadify/profiles` TypeScript source
-// from a legacy UI-created entity profile type, its metrics, and its Overview layout.
-func SynthesizeLegacyProfileTS(
-	slug, name, description string,
-	refs []string,
-	metrics []legacyMetricRecord,
-	viewDef *shareddomain.ProfileViewDefinition,
-) (string, []ProfileMetricDefDTO, json.RawMessage) {
-	imports := map[string]bool{"profile": true}
-	metricDTOs, metricIDToKey, renderedMetrics := profileCodeSynthesizeLegacyMetrics(metrics, imports)
-	overviewJSON, overviewBlockTS := profileCodeSynthesizeLegacyOverview(viewDef, metricIDToKey, imports)
-	tsSource := profileCodeFormatLegacyProfileTS(slug, name, description, refs, imports, renderedMetrics, overviewBlockTS)
-	return tsSource, metricDTOs, overviewJSON
-}
-
-func profileCodeSynthesizeLegacyMetrics(
-	metrics []legacyMetricRecord,
-	imports map[string]bool,
-) ([]ProfileMetricDefDTO, map[string]string, []string) {
-	metricDTOs := make([]ProfileMetricDefDTO, 0, len(metrics))
-	metricIDToKey := make(map[string]string, len(metrics))
-	usedKeys := make(map[string]int)
-	renderedMetrics := make([]string, 0, len(metrics))
-
-	for idx, m := range metrics {
-		key := profileCodeNextLegacyMetricKey(m, idx, usedKeys)
-		if m.ID != "" {
-			metricIDToKey[m.ID] = key
-		}
-
-		label := m.Name
-		if label == "" {
-			label = key
-		}
-		metricDTOs = append(metricDTOs, ProfileMetricDefDTO{
-			Key:      key,
-			Label:    label,
-			Unit:     m.Unit,
-			QueryAst: m.QueryAST,
-		})
-
-		if body, ok := profileCodeRenderLegacyMetricBody(key, label, m, imports); ok {
-			renderedMetrics = append(renderedMetrics, body)
-		}
-	}
-	return metricDTOs, metricIDToKey, renderedMetrics
-}
-
-func profileCodeNextLegacyMetricKey(m legacyMetricRecord, idx int, usedKeys map[string]int) string {
-	baseKey := m.MetricKey
-	if baseKey == "" {
-		baseKey = toSafeMetricKey(m.Name, idx+1)
-	}
-	key := baseKey
-	if count := usedKeys[baseKey]; count > 0 {
-		key = fmt.Sprintf("%s_%d", baseKey, count+1)
-	}
-	usedKeys[baseKey]++
-	return key
-}
-
-func profileCodeRenderLegacyMetricBody(key, label string, m legacyMetricRecord, imports map[string]bool) (string, bool) {
-	if m.CustomDefinition != nil {
-		queryExpr, used := synthesizeCustomDefQuery(m.CustomDefinition)
-		for imp := range used {
-			imports[imp] = true
-		}
-		var mb strings.Builder
-		profileCodeWriteMetricHeader(&mb, key, label, m.Unit)
-		mb.WriteString("      query: ")
-		mb.WriteString(queryExpr)
-		mb.WriteString(",\n    }")
-		return mb.String(), true
-	}
-	if m.TemplateID != "" {
-		var mb strings.Builder
-		profileCodeWriteMetricHeader(&mb, key, label, m.Unit)
-		mb.WriteString(fmt.Sprintf("      templateId: %s,\n", tsString(m.TemplateID)))
-		if len(m.Parameters) > 0 {
-			if rawParams, err := json.Marshal(m.Parameters); err == nil {
-				mb.WriteString(fmt.Sprintf("      parameters: %s,\n", string(rawParams)))
-			}
-		}
-		mb.WriteString("    }")
-		return mb.String(), true
-	}
-	return "", false
-}
-
-func profileCodeWriteMetricHeader(mb *strings.Builder, key, label, unit string) {
-	mb.WriteString("    ")
-	mb.WriteString(key)
-	mb.WriteString(": {\n")
-	mb.WriteString(fmt.Sprintf("      label: %s,\n", tsString(label)))
-	if unit != "" {
-		mb.WriteString(fmt.Sprintf("      unit: %s,\n", tsString(unit)))
-	}
-}
-
-func profileCodeSynthesizeLegacyOverview(
-	viewDef *shareddomain.ProfileViewDefinition,
-	metricIDToKey map[string]string,
-	imports map[string]bool,
-) (json.RawMessage, string) {
-	if viewDef == nil || len(viewDef.Blocks) == 0 {
-		return nil, ""
-	}
-	blocks, blockLines := profileCodeBuildLegacyOverviewBlocks(viewDef.Blocks, metricIDToKey)
-	if len(blocks) == 0 {
-		return nil, ""
-	}
-
-	ovSpec := &profiledef.OverviewSpec{
-		SchemaVersion: viewDef.SchemaVersion,
-		Title:         viewDef.Title,
-		Description:   viewDef.Description,
-		Range:         viewDef.Range,
-		Columns:       viewDef.Columns,
-		Blocks:        blocks,
-	}
-	imports["view"] = true
-	var overviewJSON json.RawMessage
-	if raw, err := json.Marshal(ovSpec); err == nil {
-		overviewJSON = raw
-	}
-	return overviewJSON, profileCodeFormatLegacyOverviewTS(viewDef, blockLines)
-}
-
-func profileCodeBuildLegacyOverviewBlocks(
-	blocks []shareddomain.ProfileViewBlock,
-	metricIDToKey map[string]string,
-) ([]profiledef.OverviewBlockSpec, []string) {
-	out := make([]profiledef.OverviewBlockSpec, 0, len(blocks))
-	var blockLines []string
-	for _, b := range blocks {
-		if b.Source == "configuredMetric" {
-			mk, ok := metricIDToKey[b.MetricID]
-			if !ok {
-				continue
-			}
-			display := b.Display
-			if display == "" {
-				display = "card"
-			}
-			out = append(out, profiledef.OverviewBlockSpec{
-				ID:        b.ID,
-				Source:    b.Source,
-				Title:     b.Title,
-				MetricKey: mk,
-				Display:   display,
-			})
-			blockLines = append(blockLines, fmt.Sprintf("      { metric: %s, display: %s, title: %s },", tsString(mk), tsString(display), tsString(b.Title)))
-		} else {
-			out = append(out, profiledef.OverviewBlockSpec{
-				ID:     b.ID,
-				Source: b.Source,
-				Title:  b.Title,
-			})
-			blockLines = append(blockLines, fmt.Sprintf("      { source: %s, title: %s },", tsString(b.Source), tsString(b.Title)))
-		}
-	}
-	return out, blockLines
-}
-
-func profileCodeFormatLegacyOverviewTS(viewDef *shareddomain.ProfileViewDefinition, blockLines []string) string {
-	var ob strings.Builder
-	ob.WriteString("  overview: view({\n")
-	ob.WriteString(fmt.Sprintf("    title: %s,\n", tsString(viewDef.Title)))
-	if viewDef.Description != "" {
-		ob.WriteString(fmt.Sprintf("    description: %s,\n", tsString(viewDef.Description)))
-	}
-	rng := viewDef.Range
-	if rng == "" {
-		rng = "30d"
-	}
-	cols := viewDef.Columns
-	if cols != 1 && cols != 2 {
-		cols = 2
-	}
-	ob.WriteString(fmt.Sprintf("    range: %s,\n", tsString(rng)))
-	ob.WriteString(fmt.Sprintf("    columns: %d,\n", cols))
-	ob.WriteString("    blocks: [\n")
-	for _, line := range blockLines {
-		ob.WriteString(line)
-		ob.WriteString("\n")
-	}
-	ob.WriteString("    ],\n")
-	ob.WriteString("  }),\n")
-	return ob.String()
-}
-
-func profileCodeFormatLegacyProfileTS(
-	slug, name, description string,
-	refs []string,
-	imports map[string]bool,
-	renderedMetrics []string,
-	overviewBlockTS string,
-) string {
-	importOrder := []string{"profile", "query", "col", "agg", "and", "or", "hasTag", "hasViolation", "view"}
-	var importNames []string
-	for _, impName := range importOrder {
-		if imports[impName] {
-			importNames = append(importNames, impName)
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("import { %s } from \"@threadify/profiles\";\n\n", strings.Join(importNames, ", ")))
-	b.WriteString(fmt.Sprintf("export default profile(%s, {\n", tsString(slug)))
-	b.WriteString(fmt.Sprintf("  name: %s,\n", tsString(name)))
-	if strings.TrimSpace(description) != "" {
-		b.WriteString(fmt.Sprintf("  description: %s,\n", tsString(description)))
-	}
-	quotedRefs := make([]string, len(refs))
-	for i, r := range refs {
-		quotedRefs[i] = tsString(r)
-	}
-	b.WriteString(fmt.Sprintf("  refs: [%s],\n", strings.Join(quotedRefs, ", ")))
-	if len(renderedMetrics) > 0 {
-		b.WriteString("  metrics: {\n")
-		for _, body := range renderedMetrics {
-			b.WriteString(body)
-			b.WriteString(",\n")
-		}
-		b.WriteString("  },\n")
-	}
-	if overviewBlockTS != "" {
-		b.WriteString(overviewBlockTS)
-	}
-	b.WriteString("});\n")
-	return b.String()
-}
-
-func synthesizeCustomDefQuery(def *shareddomain.MetricDefinition) (string, map[string]bool) {
-	used := map[string]bool{"query": true, "agg": true}
-	root := profileCodeCustomQueryRoot(def)
-	preds := profileCodeCustomQueryPredicates(def, root, used)
-	valueExpr := profileCodeCustomQueryValueExpr(def, used)
-
-	var selectFields []string
-	groupSelect, groupBy, orderBy := profileCodeCustomQueryGrouping(def, root, used)
-	if groupSelect != "" {
-		selectFields = append(selectFields, groupSelect)
-	}
-	selectFields = append(selectFields, "value: "+valueExpr)
-
-	var q strings.Builder
-	q.WriteString(root)
-	if len(preds) == 1 {
-		q.WriteString(".where(")
-		q.WriteString(preds[0])
-		q.WriteString(")")
-	} else if len(preds) > 1 {
-		used["and"] = true
-		q.WriteString(".where(and(")
-		q.WriteString(strings.Join(preds, ", "))
-		q.WriteString("))")
-	}
-	q.WriteString(fmt.Sprintf(".select({ %s })", strings.Join(selectFields, ", ")))
-	if groupBy != "" {
-		q.WriteString(fmt.Sprintf(".groupBy(%s)", tsString(groupBy)))
-	}
-	if orderBy != "" {
-		q.WriteString(orderBy)
-	}
-	return q.String(), used
-}
-
-func profileCodeCustomQueryRoot(def *shareddomain.MetricDefinition) string {
-	if def.Target == "step" {
-		if def.StepName != "" {
-			return fmt.Sprintf("query.steps(%s)", tsString(def.StepName))
-		}
-		return "query.steps()"
-	}
-	if def.Field == "violations" && def.Operation != "RATE" {
-		return "query.violations()"
-	}
-	return "query.threads()"
-}
-
-func profileCodeCustomQueryPredicates(def *shareddomain.MetricDefinition, root string, used map[string]bool) []string {
-	var preds []string
-	for _, f := range def.Filters {
-		k := strings.ToLower(strings.TrimSpace(f.Key))
-		v := strings.TrimSpace(f.Value)
-		if k == "" || v == "" {
-			continue
-		}
-		if pred := profileCodeCustomFilterPredicate(def.Target, root, k, v, used); pred != "" {
-			preds = append(preds, pred)
-		}
-	}
-	return preds
-}
-
-var profileCodeSimpleFilterCols = map[string]string{
-	"step name":     "col.stepName",
-	"step outcome":  "col.status",
-	"actor":         "col.actor",
-	"actor service": "col.service",
-}
-
-func profileCodeTargetCol(target, stepCol, defaultCol string) string {
-	if target == "step" {
-		return stepCol
-	}
-	return defaultCol
-}
-
-func profileCodeViolationFilterPredicate(root, k, v string, used map[string]bool) string {
-	if strings.HasPrefix(root, "query.violations") {
-		used["col"] = true
-		if k == "validation severity" {
-			return fmt.Sprintf("col.severity.eq(%s)", tsString(v))
-		}
-		return fmt.Sprintf("col.violationType.eq(%s)", tsString(v))
-	}
-	if k == "validation severity" {
-		used["hasViolation"] = true
-		return fmt.Sprintf("hasViolation(%s)", tsString(v))
-	}
-	return ""
-}
-
-func profileCodeCustomFilterPredicate(target, root, k, v string, used map[string]bool) string {
-	if colExpr, ok := profileCodeSimpleFilterCols[k]; ok {
-		used["col"] = true
-		return fmt.Sprintf("%s.eq(%s)", colExpr, tsString(v))
-	}
-	switch k {
-	case "thread outcome":
-		used["col"] = true
-		return fmt.Sprintf("%s.eq(%s)", profileCodeTargetCol(target, "col.thread.status", "col.status"), tsString(v))
-	case "process type":
-		used["col"] = true
-		return fmt.Sprintf("%s.eq(%s)", profileCodeTargetCol(target, "col.thread.rulebook", "col.rulebook"), tsString(v))
-	case "validation severity", "violation type":
-		return profileCodeViolationFilterPredicate(root, k, v, used)
-	case "tags":
-		return profileCodeCustomTagPredicate(v, used)
-	}
-	return ""
-}
-
-func profileCodeCustomTagPredicate(v string, used map[string]bool) string {
-	tags := strings.Split(v, ",")
-	var tagPreds []string
-	for _, t := range tags {
-		if tt := strings.TrimSpace(t); tt != "" {
-			used["hasTag"] = true
-			tagPreds = append(tagPreds, fmt.Sprintf("hasTag(%s)", tsString(tt)))
-		}
-	}
-	if len(tagPreds) == 1 {
-		return tagPreds[0]
-	}
-	if len(tagPreds) > 1 {
-		used["or"] = true
-		return fmt.Sprintf("or(%s)", strings.Join(tagPreds, ", "))
-	}
-	return ""
-}
-
-func profileCodeCustomQueryValueExpr(def *shareddomain.MetricDefinition, used map[string]bool) string {
-	switch def.Operation {
-	case "AVG":
-		used["col"] = true
-		return profileCodeCustomRetriesOrDurationAgg("avg", def.Field)
-	case "SUM":
-		used["col"] = true
-		return profileCodeCustomSumExpr(def.Field)
-	case "MIN":
-		used["col"] = true
-		return "agg.min(col.durationMs)"
-	case "MAX":
-		used["col"] = true
-		return profileCodeCustomRetriesOrDurationAgg("max", def.Field)
-	case "RATE":
-		return profileCodeCustomRateExpr(def, used)
-	default:
-		return "agg.count()"
-	}
-}
-
-func profileCodeCustomRetriesOrDurationAgg(op, field string) string {
-	if field == "retries" {
-		return "agg." + op + "(col.retries)"
-	}
-	return "agg." + op + "(col.durationMs)"
-}
-
-func profileCodeCustomSumExpr(field string) string {
-	switch field {
-	case "retries":
-		return "agg.sum(col.retries)"
-	case "duration":
-		return "agg.sum(col.durationMs)"
-	default:
-		return "agg.count()"
-	}
-}
-
-func profileCodeCustomRateExpr(def *shareddomain.MetricDefinition, used map[string]bool) string {
-	if def.Field == "violations" {
-		used["hasViolation"] = true
-		return "agg.rate(hasViolation())"
-	}
-	used["col"] = true
-	if def.Target == "step" {
-		return `agg.rate(col.status.eq("success"))`
-	}
-	return `agg.rate(col.status.eq("completed"))`
-}
-
-var profileCodeSimpleGroupLabelCols = map[string]string{
-	"outcome":       "label: col.status",
-	"step name":     "label: col.stepName",
-	"actor":         "label: col.actor",
-	"actor service": "label: col.service",
-}
-
-func profileCodeCustomQueryGrouping(def *shareddomain.MetricDefinition, root string, used map[string]bool) (string, string, string) {
-	if labelField, ok := profileCodeSimpleGroupLabelCols[def.GroupBy]; ok {
-		used["col"] = true
-		return labelField, "label", ""
-	}
-	switch def.GroupBy {
-	case "period":
-		used["col"] = true
-		return profileCodeCustomPeriodSelect(def, root), "period", `.orderBy("period", "asc")`
-	case "process type":
-		used["col"] = true
-		if def.Target == "step" {
-			return "label: col.thread.rulebook", "label", ""
-		}
-		return "label: col.rulebook", "label", ""
-	default:
-		return "", "", ""
-	}
-}
-
-func profileCodeCustomPeriodSelect(def *shareddomain.MetricDefinition, root string) string {
-	gran := def.Granularity
-	if gran == "" {
-		gran = "day"
-	}
-	tsCol := "col.createdAt"
-	if def.Target == "step" {
-		tsCol = "col.thread.createdAt"
-	} else if strings.HasPrefix(root, "query.violations") {
-		tsCol = "col.timestamp"
-	}
-	return fmt.Sprintf("period: %s.bucket(%s)", tsCol, tsString(gran))
-}
-
-func profileCodeIsLowerAlnum(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-}
-
-func toSafeMetricKey(name string, fallbackIdx int) string {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	var b strings.Builder
-	prevUnderscore := false
-	for _, r := range lower {
-		if profileCodeIsLowerAlnum(r) {
-			b.WriteRune(r)
-			prevUnderscore = false
-		} else if !prevUnderscore {
-			b.WriteRune('_')
-			prevUnderscore = true
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return fmt.Sprintf("metric_%d", fallbackIdx)
-	}
-	if out[0] >= '0' && out[0] <= '9' {
-		out = "m_" + out
-	}
-	if len(out) > 60 {
-		out = out[:60]
-	}
-	return out
-}
-
-func tsString(s string) string {
-	raw, _ := json.Marshal(s)
-	return string(raw)
 }
 
 func normalizeProfileOrigin(raw string) string {
@@ -2387,9 +1758,8 @@ func jsonValuesEqual(a, b any) bool {
 // ---------- PostgreSQL store implementation ----------
 
 type pgProfileCodeStore struct {
-	pool            *pgxpool.Pool
-	metricsRepo     *postgres.MetricsRepository
-	profileTypeRepo sharedrepo.EntityProfileTypeRepository
+	pool        *pgxpool.Pool
+	metricsRepo *postgres.MetricsRepository
 }
 
 func isUniqueViolation(err error) bool {
@@ -2659,83 +2029,6 @@ func (s *pgProfileCodeStore) ListProfiles(ctx context.Context, companyID, search
 	return items, total, nil
 }
 
-func profileCodeParseLegacyViewDef(viewRaw []byte) *shareddomain.ProfileViewDefinition {
-	if len(viewRaw) == 0 {
-		return nil
-	}
-	var vd shareddomain.ProfileViewDefinition
-	if json.Unmarshal(viewRaw, &vd) != nil {
-		return nil
-	}
-	return &vd
-}
-
-func profileCodeParseLegacyCustomDef(customRaw []byte) *shareddomain.MetricDefinition {
-	if len(customRaw) == 0 {
-		return nil
-	}
-	var cd shareddomain.MetricDefinition
-	if json.Unmarshal(customRaw, &cd) != nil {
-		return nil
-	}
-	return &cd
-}
-
-func (s *pgProfileCodeStore) GetLegacyProfileState(ctx context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error) {
-	if s.pool == nil {
-		return nil, nil, nil
-	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT ept.view_definition,
-		       m.id::text, COALESCE(m.metrics_template_id, ''), COALESCE(m.metric_key, ''),
-		       COALESCE(NULLIF(m.name, ''), COALESCE(t.metrics_name, '')), COALESCE(m.unit, ''),
-		       m.parameters, m.custom_definition, m.query_ast
-		FROM entity_profile_type ept
-		LEFT JOIN entity_profile_type_metrics m ON m.entity_profile_type_id = ept.id
-		LEFT JOIN metrics_template t ON t.id = m.metrics_template_id
-		WHERE ept.id = $1
-		ORDER BY m.created_at ASC
-	`, profileTypeID)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	var (
-		metrics    []legacyMetricRecord
-		viewDef    *shareddomain.ProfileViewDefinition
-		parsedView bool
-	)
-	for rows.Next() {
-		var (
-			viewRaw           []byte
-			metricID          *string
-			m                 legacyMetricRecord
-			customRaw, astRaw []byte
-		)
-		if err := rows.Scan(&viewRaw, &metricID, &m.TemplateID, &m.MetricKey, &m.Name, &m.Unit, &m.Parameters, &customRaw, &astRaw); err != nil {
-			return nil, nil, err
-		}
-		if !parsedView {
-			parsedView = true
-			viewDef = profileCodeParseLegacyViewDef(viewRaw)
-		}
-		if metricID == nil {
-			continue
-		}
-		m.ID = *metricID
-		m.CustomDefinition = profileCodeParseLegacyCustomDef(customRaw)
-		if len(astRaw) > 0 {
-			m.QueryAST = json.RawMessage(astRaw)
-		}
-		metrics = append(metrics, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	return metrics, viewDef, nil
-}
-
 type profileCodeInitialVersionFields struct {
 	profileStatus string
 	versionStatus string
@@ -2822,7 +2115,7 @@ func (s *pgProfileCodeStore) CreateProfileVersion(ctx context.Context, p createP
 	}
 
 	if p.Publish {
-		if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
+		if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.ProfileID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -2914,7 +2207,7 @@ func (s *pgProfileCodeStore) AppendProfileVersion(ctx context.Context, p appendP
 		return nil, nil, err
 	}
 
-	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
+	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
 		return nil, nil, err
 	}
 
@@ -2990,7 +2283,7 @@ func (s *pgProfileCodeStore) TransitionVersionStatus(ctx context.Context, p tran
 		return nil, nil, err
 	}
 
-	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.CompanyID, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
+	if err := applyManifestMetricsAndOverviewTx(ctx, tx, p.ProfileTypeID, p.ActorID, p.Manifest, p.CompiledMetrics); err != nil {
 		return nil, nil, err
 	}
 
@@ -3001,12 +2294,8 @@ func (s *pgProfileCodeStore) TransitionVersionStatus(ctx context.Context, p tran
 }
 
 type profileCodeManifestMetricBatches struct {
-	newTplIDs    []string
-	newTplNames  []string
-	newTplSQLs   []string
-	newTplDescs  []string
+	compiledSQL  []string
 	metricRowIDs []string
-	bindTplIDs   []string
 	bindNames    []string
 	bindParams   []string
 	bindKeys     []string
@@ -3020,22 +2309,8 @@ func profileCodeBuildManifestMetricBatches(compiledMetrics []compiledProfileMetr
 
 	for _, cm := range compiledMetrics {
 		metricRowID := uuid.NewString()
-		var templateID string
-		var params map[string]any
-		var queryASTStr string
-
-		if len(cm.Spec.Query) > 0 {
-			templateID = "code_" + uuid.NewString()
-			b.newTplIDs = append(b.newTplIDs, templateID)
-			b.newTplNames = append(b.newTplNames, cm.Spec.Label)
-			b.newTplSQLs = append(b.newTplSQLs, cm.SQL)
-			b.newTplDescs = append(b.newTplDescs, cm.Spec.Description)
-			params = cm.Params
-			queryASTStr = string(cm.Spec.Query)
-		} else {
-			templateID = cm.Spec.TemplateID
-			params = cm.Spec.Parameters
-		}
+		b.compiledSQL = append(b.compiledSQL, cm.SQL)
+		params := cm.Params
 		if params == nil {
 			params = map[string]any{}
 		}
@@ -3044,11 +2319,10 @@ func profileCodeBuildManifestMetricBatches(compiledMetrics []compiledProfileMetr
 			return profileCodeManifestMetricBatches{}, nil, err
 		}
 		b.metricRowIDs = append(b.metricRowIDs, metricRowID)
-		b.bindTplIDs = append(b.bindTplIDs, templateID)
 		b.bindNames = append(b.bindNames, cm.Spec.Label)
 		b.bindParams = append(b.bindParams, string(paramsJSON))
 		b.bindKeys = append(b.bindKeys, cm.Spec.Key)
-		b.bindASTs = append(b.bindASTs, queryASTStr)
+		b.bindASTs = append(b.bindASTs, string(cm.Spec.Query))
 		b.bindUnits = append(b.bindUnits, cm.Spec.Unit)
 		metricKeyToID[cm.Spec.Key] = metricRowID
 	}
@@ -3082,7 +2356,7 @@ func profileCodeMarshalManifestOverview(overview *profiledef.OverviewSpec, metri
 func applyManifestMetricsAndOverviewTx(
 	ctx context.Context,
 	tx pgx.Tx,
-	companyID, profileTypeID, actorID string,
+	profileTypeID, actorID string,
 	manifest *profiledef.Manifest,
 	compiledMetrics []compiledProfileMetric,
 ) error {
@@ -3096,47 +2370,23 @@ func applyManifestMetricsAndOverviewTx(
 		return err
 	}
 
-	// Statement 1: Delete previous bindings, prune unreferenced generated templates,
-	// and batch-insert all newly generated metrics_template rows so Statement 2's FK checks see them.
-	if _, err := tx.Exec(ctx, `
-		WITH del_bindings AS (
-			DELETE FROM entity_profile_type_metrics
-			WHERE entity_profile_type_id = $1
-			RETURNING metrics_template_id
-		),
-		del_templates AS (
-			DELETE FROM metrics_template mt
-			USING (
-				SELECT DISTINCT metrics_template_id
-				FROM del_bindings
-				WHERE metrics_template_id LIKE 'code_%' OR metrics_template_id LIKE 'custom_%'
-			) old_tpl
-			WHERE mt.id = old_tpl.metrics_template_id
-			  AND NOT EXISTS (
-				SELECT 1
-				FROM entity_profile_type_metrics m
-				WHERE m.metrics_template_id = mt.id
-				  AND m.entity_profile_type_id <> $1
-			  )
-		)
-		INSERT INTO metrics_template (id, company_id, metrics_name, sql_content, description, is_system, created_at, updated_at)
-		SELECT u.id, $2, u.name, u.sql_content, u.description, true, NOW(), NOW()
-		FROM UNNEST($3::text[], $4::text[], $5::text[], $6::text[]) AS u(id, name, sql_content, description)
-	`, profileTypeID, companyID, batches.newTplIDs, batches.newTplNames, batches.newTplSQLs, batches.newTplDescs); err != nil {
+	// Publish the validated query and its compiler bindings together. Delete in
+	// a separate statement so republishing can reuse the same metric keys.
+	if _, err := tx.Exec(ctx, "DELETE FROM entity_profile_type_metrics WHERE entity_profile_type_id = $1", profileTypeID); err != nil {
 		return err
 	}
 
-	// Statement 2: Batch-insert all entity_profile_type_metrics bindings and update overview view columns in 1 CTE.
+	// The overview references the newly assigned metric IDs.
 	if _, err := tx.Exec(ctx, `
 		WITH ins_bindings AS (
 			INSERT INTO entity_profile_type_metrics (
-				id, entity_profile_type_id, metrics_template_id, name,
-				parameters, metric_key, query_ast, unit, created_at
+				id, entity_profile_type_id, compiled_sql, name,
+				bound_params, metric_key, query_ast, unit, created_at
 			)
-			SELECT u.id::uuid, $1, u.tpl_id, u.name,
+			SELECT u.id::uuid, $1, u.sql, u.name,
 			       u.params::jsonb, u.mkey, NULLIF(u.qast, '')::jsonb, NULLIF(u.unit, ''), NOW()
 			FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[])
-				AS u(id, tpl_id, name, params, mkey, qast, unit)
+				AS u(id, sql, name, params, mkey, qast, unit)
 		)
 		UPDATE entity_profile_type
 		SET view_definition = $9::jsonb,
@@ -3145,7 +2395,7 @@ func applyManifestMetricsAndOverviewTx(
 		    view_updated_at = NOW(),
 		    view_updated_by = $11
 		WHERE id = $1
-	`, profileTypeID, batches.metricRowIDs, batches.bindTplIDs, batches.bindNames, batches.bindParams, batches.bindKeys, batches.bindASTs, batches.bindUnits, defArg, reqArg, actorID); err != nil {
+	`, profileTypeID, batches.metricRowIDs, batches.compiledSQL, batches.bindNames, batches.bindParams, batches.bindKeys, batches.bindASTs, batches.bindUnits, defArg, reqArg, actorID); err != nil {
 		return err
 	}
 	return nil
@@ -3178,77 +2428,6 @@ func (s *pgProfileCodeStore) ListActiveTeamIDs(ctx context.Context, companyID st
 		ids = append(ids, t.ID)
 	}
 	return ids, nil
-}
-
-func (s *ProfileCodeService) resolveTemplateSQLMap(ctx context.Context, specs []profiledef.MetricSpec) (map[string]string, error) {
-	seen := make(map[string]struct{})
-	ids := make([]string, 0)
-	for _, m := range specs {
-		if len(m.Query) == 0 && m.TemplateID != "" {
-			if _, exists := seen[m.TemplateID]; !exists {
-				seen[m.TemplateID] = struct{}{}
-				ids = append(ids, m.TemplateID)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return map[string]string{}, nil
-	}
-	return s.store.GetTemplatesSQL(ctx, ids)
-}
-
-func (s *ProfileCodeService) lookupTemplateSQL(ctx context.Context, templateID string, preloaded map[string]string, batchErr error) (string, bool, error) {
-	if batchErr != nil {
-		return "", false, batchErr
-	}
-	if preloaded != nil {
-		sqlContent, ok := preloaded[templateID]
-		return sqlContent, ok, nil
-	}
-	m, err := s.store.GetTemplatesSQL(ctx, []string{templateID})
-	if err != nil {
-		return "", false, err
-	}
-	sqlContent, ok := m[templateID]
-	return sqlContent, ok, nil
-}
-
-func (s *pgProfileCodeStore) GetTemplatesSQL(ctx context.Context, templateIDs []string) (map[string]string, error) {
-	if len(templateIDs) == 0 {
-		return map[string]string{}, nil
-	}
-	if s.metricsRepo != nil && s.pool != nil {
-		tmpls, err := s.metricsRepo.GetMetricsTemplatesByIDs(ctx, templateIDs)
-		if err != nil {
-			return nil, err
-		}
-		out := make(map[string]string, len(tmpls))
-		for _, t := range tmpls {
-			out[t.ID] = t.SQLContent
-		}
-		return out, nil
-	}
-	return s.getTemplatesSQLFallback(ctx, templateIDs)
-}
-
-func (s *pgProfileCodeStore) getTemplatesSQLFallback(ctx context.Context, templateIDs []string) (map[string]string, error) {
-	out := make(map[string]string, len(templateIDs))
-	if s.profileTypeRepo == nil {
-		return out, nil
-	}
-	for _, id := range templateIDs {
-		tmpl, err := s.profileTypeRepo.GetMetricsTemplate(ctx, id)
-		if err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "not found") {
-				continue
-			}
-			return nil, err
-		}
-		if tmpl != nil {
-			out[id] = tmpl.SQLContent
-		}
-	}
-	return out, nil
 }
 
 func (s *pgProfileCodeStore) ExplainSQL(ctx context.Context, sqlQuery string, params map[string]any) error {
@@ -3406,16 +2585,12 @@ func (s *pgProfileCodeStore) DiscoverBacktestEntities(
 	}, nil
 }
 
-func profileCodeMetricHasGroupBy(astRaw, customRaw []byte) bool {
-	if len(astRaw) > 0 {
-		var ast metricbuilder.QueryAST
-		return json.Unmarshal(astRaw, &ast) == nil && len(ast.GroupBy) > 0
+func profileCodeMetricHasGroupBy(astRaw []byte) bool {
+	if len(astRaw) == 0 {
+		return false
 	}
-	if len(customRaw) > 0 {
-		var cd shareddomain.MetricDefinition
-		return json.Unmarshal(customRaw, &cd) == nil && cd.GroupBy != "" && cd.GroupBy != "none"
-	}
-	return false
+	var ast metricbuilder.QueryAST
+	return json.Unmarshal(astRaw, &ast) == nil && len(ast.GroupBy) > 0
 }
 
 func (s *pgProfileCodeStore) LoadLiveMetricsForBacktest(ctx context.Context, profileTypeID string) ([]liveMetricQuery, error) {
@@ -3423,10 +2598,8 @@ func (s *pgProfileCodeStore) LoadLiveMetricsForBacktest(ctx context.Context, pro
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT COALESCE(m.metric_key, ''), COALESCE(NULLIF(m.name, ''), COALESCE(t.metrics_name, '')),
-		       t.sql_content, m.parameters, m.query_ast, m.custom_definition
+		SELECT m.metric_key, m.name, m.compiled_sql, m.bound_params, m.query_ast
 		FROM entity_profile_type_metrics m
-		JOIN metrics_template t ON t.id = m.metrics_template_id
 		WHERE m.entity_profile_type_id = $1
 	`, profileTypeID)
 	if err != nil {
@@ -3437,11 +2610,11 @@ func (s *pgProfileCodeStore) LoadLiveMetricsForBacktest(ctx context.Context, pro
 	var out []liveMetricQuery
 	for rows.Next() {
 		var item liveMetricQuery
-		var astRaw, customRaw []byte
-		if err := rows.Scan(&item.Key, &item.Name, &item.SQL, &item.Params, &astRaw, &customRaw); err != nil {
+		var astRaw []byte
+		if err := rows.Scan(&item.Key, &item.Name, &item.SQL, &item.Params, &astRaw); err != nil {
 			return nil, err
 		}
-		item.HasGroupBy = profileCodeMetricHasGroupBy(astRaw, customRaw)
+		item.HasGroupBy = profileCodeMetricHasGroupBy(astRaw)
 		out = append(out, item)
 	}
 	return out, rows.Err()

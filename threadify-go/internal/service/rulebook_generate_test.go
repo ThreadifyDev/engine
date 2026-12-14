@@ -180,7 +180,6 @@ func TestGenerateDraftWritesRulesEveryRightPathObeys(t *testing.T) {
 	require.True(t, strings.HasPrefix(draft.Source, `import { rulebook, buildRule } from "@threadify/rules";`))
 	require.Contains(t, draft.Compiled, `module.exports = rulebook("refunds", [`)
 	require.Contains(t, draft.Source, `on: "$thread.completed"`)
-	require.NotContains(t, draft.Source, "atThreadEnd")
 	require.NotContains(t, draft.Source, `thread.status !== "completed"`)
 
 	// Timing rules are now emitted as real `after: { step, wait }` rules for

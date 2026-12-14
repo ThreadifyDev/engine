@@ -1,11 +1,27 @@
 # Using profiles in rulebook decisions
 
-**Proposed first release · 4–6 engineer-weeks** for one engineer familiar with the Engine and CLI. Start with a 2–4 day prototype included in that estimate. Revisit the estimate after measuring the cost of a decision on a customer with a long history.
-
-Keep existing `@threadify/profiles` definitions. Developers record steps and refs as usual. Threadify derives values from committed activity, with no profile writes for applications to maintain.
+Publish a profile with the existing `@threadify/profiles` query builder. Applications record steps and attach refs as usual. Threadify resolves counts when a rule or an application requests them.
 
 ```ts
-// Proposed rulebook syntax. The existing customers profile declares customer_id.
+import { profile, query, col, agg } from "@threadify/profiles";
+
+export default profile("customers", {
+  name: "Customers",
+  refs: ["customer_id"],
+  metrics: {
+    refund_count: {
+      label: "Refunded orders",
+      query: query.steps("issue_refund")
+        .where(col.status.eq("success"))
+        .select({ count: agg.countDistinct(col.threadId) }),
+    },
+  },
+});
+```
+
+Use the metric directly in a rulebook. Publishing the rulebook pins the profile version and validates the literal read against the profile's team and query definition.
+
+```ts
 buildRule("Review frequent refunds", {
   before: "issue_refund",
   check({ profiles, thread, deny }) {
@@ -13,29 +29,49 @@ buildRule("Review frequent refunds", {
     if (customer.refund_count.within("45d") >= 5 && !thread.succeeded("manual_review")) {
       deny("Manual review required");
     }
-  }
+  },
 })
 ```
 
-## What we can reuse
+Decision reads support a single scalar `count` or `countDistinct` over `query.steps(...)`. Use positive whole hours or days up to 3,650 days, or `.allTime()` for retained history. The window includes both endpoints and uses the step's last update time. A thread opened last year can contribute a refund from yesterday.
 
-| Existing component | Change needed |
-| --- | --- |
-| [Profile builder](../../threadify-go/pkg/profiledef/profiles.d.ts) and [versioned definitions](../../threadify-go/internal/service/profile_code_api.go) | Keep the query syntax. Pin the published profile version and metric key when publishing a rulebook. |
-| [SQL compiler](../../threadify-go/shared/metricbuilder/query_ast.go) and [PostgreSQL batching](../../threadify-go/internal/repository/postgres/metrics.go) | Reuse parameter binding and team/ref filters. Add live reads, explicit time semantics and a decision deadline. |
-| [Rulebook sandbox](../../threadify-go/pkg/rulebook/rulebook.go) and [permission checks](../../threadify-go/internal/service/code_rulebooks_flow.go) | Pass a frozen snapshot into matching checks. Reuse the existing `unavailable` decision on resolution errors. |
-| CLI type generation for hosted jobs and Engine GraphQL | Generate profile autocomplete and expose the same values to applications for storage elsewhere. |
+## Query and store a snapshot
 
-## Delivery order
+```graphql
+query CustomerRefunds($id: String!) {
+  profileValues(input: {
+    slug: "customers"
+    refValue: $id
+    metrics: [{ metric: "refund_count", window: "45d" }]
+  }) {
+    slug version refValue asOf
+    values { metric window startTime value }
+  }
+}
+```
 
-1. **Prove correctness and cost** (2–4 days). Count distinct threads with successful refund steps using [live step state](../../threadify-go/internal/repository/postgres/live_step_state.go). Verify immediate cross-thread visibility with archival paused. Compare results after archival catches up. Measure p95 latency and query plans against an ordinary `can` check.
-2. **Bind rule dependencies** (4–6 days). Parse literal reads and simple aliases from compiled rules. Validate scalar results, team access, private fields and ref resolution. Reject dynamic or unsupported reads at publish time. Generate CLI types from the same definitions.
-3. **Resolve values on demand** (5–8 days). Start with `before` rules and step counts, including distinct thread counts. Resolve only matching rules’ dependencies in one consistent PostgreSQL snapshot. Use the step’s last update for rolling hours and days, independent of thread creation. Define `.allTime()` as retained history. Bypass dashboard caches. Rules without profile reads add no queries.
-4. **Record and test decisions** (4–6 days). Save authorized inputs, versions and evaluation time for replay. Never substitute current values for missing historical evidence. Test retries, expiry, team boundaries, imported rules, missing or conflicting refs and timeouts. Distinguish a valid zero from unavailable data.
-5. **Expose reads and roll out** (4–6 days). Return values keyed by metric, version and `asOf` through GraphQL. Verify parity with rule inputs on the same snapshot. Pilot in observation mode before enabling enforcement.
+Store the returned version, time, and values together. An explicit `asOf` filters current retained rows by timestamp. Later status or ref changes can affect a repeated query. For exact replay, use the inputs and verdicts recorded in `thread_profile_decisions` and exposed by `Thread.profileDecisions`.
 
-## Boundaries
+## How the Engine counts steps
 
-A snapshot supports review decisions. Two concurrent threads can both see four previous refunds. A strict five-refund cap needs an atomic reservation per customer across threads, beyond today's per-thread grants.
+- On a fresh PostgreSQL database, [step ingestion](../../threadify-go/internal/repository/postgres/live_thread.go) commits the ledger, refs, live step, and any grant binding and wait barrier in one statement. A failed insert rolls back the whole statement. The key is `(thread_id, step_name, idempotency_key)`.
+- Steps requiring validation start as pending. [Rulebook validation](../../threadify-go/internal/repository/postgres/live_step_state.go) finalizes the same row alongside the verdict, step log, and job outbox. Replaying a committed step ID leaves the count unchanged. A pending step stays outside decision counts until validation commits.
+- [Decision queries](../../threadify-go/shared/metricbuilder/decision_query.go) read only `thread_live_step_states`, scoped by team and ref. Archival can lag or contain the same steps without affecting the result. There is no historical import or schema upgrade path.
+- Matching reads share a read-only repeatable-read transaction and a default 250 ms query budget. PostgreSQL plans each query for its actual ref and time bounds. Rules with no matching profile reads issue no profile queries.
 
-Estimate other query shapes, triggers, absolute date ranges and SDK wrappers after the pilot. Add incremental aggregation only where measurements justify it. No dashboard redesign or new infrastructure is required for the pilot.
+Concurrent threads can see the same committed count when checking the same entity. [Cross-thread limits](PROFILE_CONCURRENCY_PLAN.md) are deferred.
+
+## Rollout and verification
+
+The default is `RULES_PROFILE_DECISIONS=observe`. Review `observed_denied` and `observed_unavailable` records before opting in to `RULES_PROFILE_DECISIONS=enforce`. Ordinary rules continue to enforce in both modes. In enforcement mode an unavailable profile input returns `unavailable`. A valid zero is a count.
+
+Use `threadify_profile_decision_duration_seconds` grouped by `mode` and `outcome` to track evaluation latency and rates for allowed, denied, and unavailable profile checks. Its duration excludes grant and decision persistence.
+
+From `threadify-go`, point `THREADIFY_TEST_DATABASE_URL` at a disposable PostgreSQL database and run the following checks.
+
+```sh
+go test -count=1 ./internal/service ./internal/repository/postgres
+go test ./internal/service -run '^$' -bench '^BenchmarkProfileCanPostgres$' -benchtime=100x
+```
+
+The benchmark includes fresh grants and evidence writes. It compares a plain check with customers having 10 and 10,000 matching refunds among 20,000 historical steps.

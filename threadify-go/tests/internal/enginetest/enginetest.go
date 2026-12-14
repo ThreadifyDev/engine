@@ -27,7 +27,9 @@ func SetupTestUser(t *testing.T, env *testenv.Environment, supabase *apihelper.F
 	t.Helper()
 
 	userID := uuid.NewString()
-	companyID := uuid.NewString()
+	// A clean Engine database has one company, provisioned by its registry license.
+	var companyID string
+	require.NoError(t, env.Postgres.Pool.QueryRow(t.Context(), "SELECT id FROM companies").Scan(&companyID))
 	email := fmt.Sprintf("test-%s@example.com", userID[:8])
 
 	db := dbhelpers.New(env.Postgres.Pool)
@@ -37,10 +39,10 @@ func SetupTestUser(t *testing.T, env *testenv.Environment, supabase *apihelper.F
 	db.CreateTestUser(t, userID, email, companyID)
 
 	serviceAccountID := uuid.NewString()
-	db.CreateTestServiceAccount(t, serviceAccountID, "Test Service Account", companyID)
+	db.CreateTestServiceAccount(t, serviceAccountID, "Test Service Account "+serviceAccountID[:8], companyID)
 
 	apiKey := db.CreateTestAPIKey(t, serviceAccountID, companyID, "tf_")
-	db.AssignRole(t, serviceAccountID, "service_account", "owner")
+	db.AssignRole(t, serviceAccountID, "service_account", "standard_service")
 
 	token, err := supabase.MintToken(userID, companyID, email)
 	require.NoError(t, err)
@@ -90,14 +92,7 @@ func CreateEntityProfileWithTimestamp(t *testing.T, pool *pgxpool.Pool, companyI
 	return id
 }
 
-func CreateMetricsTemplate(t *testing.T, pool *pgxpool.Pool, name, sqlContent string) string {
+func AddProfileMetric(t *testing.T, pool *pgxpool.Pool, profileTypeID, name, sqlContent string, params map[string]any) {
 	t.Helper()
-	id := uuid.NewString()
-	dbhelpers.New(pool).CreateMetricsTemplate(t, id, name, sqlContent)
-	return id
-}
-
-func BindMetricsTemplate(t *testing.T, pool *pgxpool.Pool, profileTypeID, templateID string, params map[string]interface{}) {
-	t.Helper()
-	dbhelpers.New(pool).BindMetricsTemplate(t, profileTypeID, templateID, params)
+	dbhelpers.New(pool).AddProfileMetric(t, profileTypeID, name, sqlContent, params)
 }

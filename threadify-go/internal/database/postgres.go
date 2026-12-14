@@ -938,6 +938,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		step_name VARCHAR(255) NOT NULL,
 		idempotency_key VARCHAR(255) NOT NULL,
 		latest_step_id VARCHAR(255) NOT NULL,
+		validation_pending BOOLEAN NOT NULL DEFAULT false,
 		status VARCHAR(50) NOT NULL,
 		retry_count INT NOT NULL DEFAULT 0,
 		first_seen_at TIMESTAMP(6) NOT NULL,
@@ -948,6 +949,10 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_status
 		ON thread_live_step_states(thread_id, status);
+	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_decision
+		ON thread_live_step_states(thread_id, step_name, status, last_updated_at DESC) WHERE NOT validation_pending;
+	CREATE INDEX IF NOT EXISTS idx_thread_live_step_states_step_time
+		ON thread_live_step_states(step_name, status, last_updated_at DESC, thread_id) WHERE NOT validation_pending;
 
 	CREATE TABLE IF NOT EXISTS thread_step_grants (
 		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -964,6 +969,35 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_step_grants_active_step
 		ON thread_step_grants(thread_id, step_name)
 		WHERE decision = 'allowed';
+
+	CREATE TABLE IF NOT EXISTS thread_profile_decisions (
+		thread_id        VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+		seq              BIGSERIAL NOT NULL,
+		invocation_id    VARCHAR(255) NOT NULL DEFAULT '',
+		step_name        VARCHAR(255) NOT NULL,
+		actor            VARCHAR(255) NOT NULL DEFAULT '',
+		decision         VARCHAR(32) NOT NULL,
+		rulebook_name    VARCHAR(255) NOT NULL,
+		rulebook_version INT NOT NULL DEFAULT 0,
+		member_versions  JSONB NOT NULL DEFAULT '{}'::jsonb,
+		as_of            TIMESTAMPTZ NOT NULL,
+		step_count       INT NOT NULL DEFAULT 0,
+		step_context     JSONB NOT NULL DEFAULT '{}'::jsonb,
+		profile_team_ids TEXT[] NOT NULL DEFAULT '{}',
+		inputs           JSONB NOT NULL DEFAULT '[]'::jsonb,
+		verdicts         JSONB NOT NULL DEFAULT '[]'::jsonb,
+		message          TEXT NOT NULL DEFAULT '',
+		created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (thread_id, seq)
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_profile_decisions_allowed_invocation
+		ON thread_profile_decisions(thread_id, invocation_id)
+		WHERE invocation_id <> '' AND decision = 'allowed';
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_profile_decisions_observed_invocation
+		ON thread_profile_decisions(thread_id, invocation_id)
+		WHERE invocation_id <> '' AND decision IN ('observed_denied', 'observed_unavailable');
+	CREATE INDEX IF NOT EXISTS idx_thread_profile_decisions_thread_asof
+		ON thread_profile_decisions(thread_id, as_of ASC, seq ASC);
 
 	CREATE TABLE IF NOT EXISTS thread_step_validations (
 		thread_id VARCHAR(255) NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -1329,26 +1363,15 @@ END $$;
 	CREATE TABLE IF NOT EXISTS entity_profile_type_metrics (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		entity_profile_type_id VARCHAR(255) NOT NULL REFERENCES entity_profile_type(id) ON DELETE CASCADE,
-		metrics_template_id VARCHAR(255) REFERENCES metrics_template(id) ON DELETE CASCADE,
-		name VARCHAR(255),
-		parameters JSONB NOT NULL DEFAULT '{}',
-		created_at TIMESTAMP NOT NULL DEFAULT NOW()
+		metric_key VARCHAR(120) NOT NULL,
+		name VARCHAR(255) NOT NULL,
+		unit VARCHAR(64),
+		query_ast JSONB NOT NULL,
+		compiled_sql TEXT NOT NULL,
+		bound_params JSONB NOT NULL DEFAULT '{}',
+		created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+		UNIQUE (entity_profile_type_id, metric_key)
 	);
-
-	-- Migration: Add name column if it doesn't exist (for existing databases)
-	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS name VARCHAR(255);
-
-	-- Migration: Add custom_definition column for storing sentence-builder metric config
-	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS custom_definition JSONB;
-	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS metric_key VARCHAR(120);
-	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS query_ast JSONB;
-	ALTER TABLE entity_profile_type_metrics ADD COLUMN IF NOT EXISTS unit VARCHAR(64);
-
-	-- Rewrite legacy metric names only after older schemas gain these columns.
-		UPDATE entity_profile_type_metrics SET
-			query_ast = regexp_replace(query_ast::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb,
-			custom_definition = regexp_replace(custom_definition::text, '"(thread\.)?contract(Version)?"', '"\1rulebook\2"', 'g')::jsonb
-		WHERE query_ast::text ~ '"(thread\.)?contract(Version)?"' OR custom_definition::text ~ '"(thread\.)?contract(Version)?"';
 
 	CREATE TABLE IF NOT EXISTS entity_profile_type_versions (
 		id VARCHAR(255) PRIMARY KEY,
@@ -1372,26 +1395,6 @@ END $$;
 	CREATE INDEX IF NOT EXISTS idx_entity_profile_type_versions_company_slug
 		ON entity_profile_type_versions(company_id, slug, version DESC);
 
-	-- Migration: if the table was created with the old composite PK, upgrade it
-	DO $$ BEGIN
-		IF EXISTS (
-			SELECT 1 FROM information_schema.table_constraints
-			WHERE table_name = 'entity_profile_type_metrics'
-			  AND constraint_name = 'entity_profile_type_metrics_pkey'
-			  AND constraint_type = 'PRIMARY KEY'
-		)
-		AND NOT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'entity_profile_type_metrics' AND column_name = 'id'
-		) THEN
-			ALTER TABLE entity_profile_type_metrics DROP CONSTRAINT entity_profile_type_metrics_pkey;
-			ALTER TABLE entity_profile_type_metrics ADD COLUMN id UUID DEFAULT gen_random_uuid();
-			UPDATE entity_profile_type_metrics SET id = gen_random_uuid() WHERE id IS NULL;
-			ALTER TABLE entity_profile_type_metrics ALTER COLUMN id SET NOT NULL;
-			ALTER TABLE entity_profile_type_metrics ADD PRIMARY KEY (id);
-		END IF;
-	END $$;
-	CREATE INDEX IF NOT EXISTS idx_ept_metrics_type_id ON entity_profile_type_metrics(entity_profile_type_id);
 
 	-- ========================================
 	-- TEAMS: THREAD MEMBERSHIP, HELPERS, BACKFILL
@@ -1816,116 +1819,10 @@ func dropRedundantAccessIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 	return nil
 }
 
-// InitDefaultMetrics inserts the core metrics templates if they don't already exist.
+// InitDefaultMetrics inserts the core system metrics templates if they don't already exist.
 func (db *PostgresDB) InitDefaultMetrics(ctx context.Context) error {
 	query := `
 	INSERT INTO metrics_template (id, company_id, metrics_name, description, sql_content, is_system) VALUES
-	(
-		'metric_outcome_rate',
-		NULL,
-		'Outcome Rate',
-		'Percentage of threads matching a specific outcome status.',
-		'-- @param status enum(active, completed, cancelled, failed) Thread status to measure against
-SELECT
-    COUNT(CASE WHEN t.status = @status THEN 1 END) AS matched_threads,
-    COUNT(*) AS total_threads,
-    ROUND(
-        (COUNT(CASE WHEN t.status = @status THEN 1 END)::numeric / NULLIF(COUNT(*), 0)) * 100,
-        2
-    ) AS outcome_rate_percentage
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))',
-		false
-	),
-	(
-		'metric_avg_delivery_time',
-		NULL,
-		'Avg Delivery Time per Rulebook',
-		'Average time taken from thread creation to completion vs expected SLA.',
-		'SELECT
-    t.rulebook_name,
-    ROUND(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) * 1000)::numeric, 2) AS avg_duration_ms,
-    cv.expected_duration_ms
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-JOIN rulebook_versions cv
-  ON cv.rulebook_id::text = t.rulebook_id
-  AND cv.version = t.rulebook_version
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.status = ''completed''
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-  AND cv.expected_duration_ms IS NOT NULL
-GROUP BY t.rulebook_name, cv.expected_duration_ms',
-		false
-	),
-	(
-		'metric_frequent_failure_point',
-		NULL,
-		'Top Failure Points',
-		'Steps where threads most frequently fail or error.',
-		'-- @param thread_status enum(active, completed, cancelled, failed) Filter by thread outcome
--- @param step_status enum(success, failed, error, pending, completed, in_progress) Filter by step status
--- @param limit number Maximum results to return
-SELECT
-    tss.step_name,
-    COUNT(*) AS failure_count
-FROM thread_refs tr
-JOIN threads t ON t.id = tr.thread_id
-JOIN thread_step_states tss ON t.id = tss.thread_id
-WHERE tr.ref_value = @ref_value
-  AND tr.ref_key = ANY(@ref_keys)
-  AND t.status = @thread_status
-  AND tss.status = @step_status
-  AND t.created_at >= @start_time
-  AND t.created_at <= @end_time
-  AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-GROUP BY tss.step_name
-ORDER BY failure_count DESC
-LIMIT @limit::int',
-		false
-	),
-	(
-		'metric_thread_volume',
-		NULL,
-		'Volume Over Time',
-		'Volume of thread activity bucketed over time.',
-		'-- @param granularity enum(15m, 1h, 1d, 1w, 1M) Time bucket size
-WITH bucketed AS (
-    SELECT
-        CASE @granularity::text
-            WHEN ''15m'' THEN DATE_BIN(INTERVAL ''15 minutes'', t.created_at, TIMESTAMP ''1970-01-01'')
-            WHEN ''1h'' THEN DATE_TRUNC(''hour'', t.created_at)
-            WHEN ''1d'' THEN DATE_TRUNC(''day'', t.created_at)
-            WHEN ''1w'' THEN DATE_TRUNC(''week'', t.created_at)
-            WHEN ''1M'' THEN DATE_TRUNC(''month'', t.created_at)
-            ELSE DATE_TRUNC(''day'', t.created_at)
-        END AS period,
-        t.status AS thread_outcome
-    FROM threads t
-    WHERE EXISTS (
-        SELECT 1 FROM thread_refs tr
-        WHERE tr.thread_id = t.id
-          AND tr.ref_value = @ref_value
-          AND tr.ref_key = ANY(@ref_keys)
-    )
-      AND t.created_at >= @start_time
-      AND t.created_at <= @end_time
-      AND EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))
-)
-SELECT period, thread_outcome, COUNT(*) AS thread_count
-FROM bucketed
-GROUP BY period, thread_outcome
-ORDER BY period ASC, thread_outcome',
-		false
-	),
 	(
 		'system_total_thread_count',
 		NULL,

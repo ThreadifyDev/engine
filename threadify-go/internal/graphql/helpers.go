@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/generated"
-	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
@@ -32,7 +31,6 @@ type RequestCache struct {
 	mu                     sync.Mutex
 	callerIsPersonKnown    bool
 	callerIsPersonVal      bool
-	metricTemplates        map[string]postgres.MetricsTemplate
 	teamMembersLoaded      bool
 	teamMembers            map[string][]*generated.TeamMember
 	teamServiceAcctsLoaded bool
@@ -143,48 +141,9 @@ func toGraphQLProfileType(t *shareddomain.EntityProfileType) *generated.EntityPr
 		return nil
 	}
 	desc := t.Description
-	var metricsConfig []*generated.EntityTypeMetricConfig
-	for _, m := range t.Metrics {
-		var nameStr, idStr *string
-		if m.Name != "" {
-			name := m.Name
-			nameStr = &name
-		}
-		if m.ID != "" {
-			id := m.ID
-			idStr = &id
-		}
-		var customDef *generated.CustomMetricDefinition
-		if m.CustomDefinition != nil {
-			d := m.CustomDefinition
-			customDef = &generated.CustomMetricDefinition{
-				Name:          d.Name,
-				Operation:     strPtr(d.Operation),
-				Field:         strPtr(d.Field),
-				GroupBy:       strPtr(d.GroupBy),
-				Granularity:   strPtr(d.Granularity),
-				Visualisation: strPtr(d.Visualisation),
-				Target:        strPtr(d.Target),
-				StepName:      strPtr(d.StepName),
-			}
-			if len(d.Filters) > 0 {
-				filters := make([]map[string]interface{}, len(d.Filters))
-				for i, f := range d.Filters {
-					filters[i] = map[string]interface{}{
-						"key":   f.Key,
-						"value": f.Value,
-					}
-				}
-				customDef.Filters = filters
-			}
-		}
-		metricsConfig = append(metricsConfig, &generated.EntityTypeMetricConfig{
-			ID:               idStr,
-			TemplateID:       m.TemplateID,
-			Name:             nameStr,
-			Parameters:       m.Parameters,
-			CustomDefinition: customDef,
-		})
+	metricsConfig := make([]*shareddomain.EntityTypeMetric, len(t.Metrics))
+	for i := range t.Metrics {
+		metricsConfig[i] = &t.Metrics[i]
 	}
 
 	return &generated.EntityProfileType{

@@ -276,6 +276,9 @@ func (b *ThreadServiceBuilder) resolveCodeRulebooks(rulebookRepo *postgres.Ruleb
 		return b.codeRulebooks
 	}
 	codeRulebooks := NewCodeRulebookService(rulebookRepo, ruleSteps, b.logger)
+	if b.cfg != nil {
+		codeRulebooks.SetProfileDecisionMode(b.cfg.Rules.ProfileDecisions)
+	}
 	if b.db != nil && b.db.Pool != nil {
 		codeRulebooks.SetRelationProvider(postgres.NewLiveThreadRelationProvider(b.db.Pool, ruleSteps))
 	}

@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/dbhelpers"
 	"github.com/threadify/engine/tests/internal/enginetest"
 )
 
@@ -56,151 +56,90 @@ func doGraphQL(t *testing.T, token, apiKey string, reqBody graphQLRequest) (*eng
 	return tr, gqlResp
 }
 
-func createRulebookVersion(t *testing.T, token, rulebookName string, version int, terminalSteps []string) (rulebookID string) {
+const rulebookVersionQuery = `query($name: String!, $version: Int) {
+  rulebook(name: $name, version: $version) { version { version rules { name on } } }
+}`
+
+func rulebookDeployerKey(t *testing.T, companyID string) string {
 	t.Helper()
-
-	source := fmt.Sprintf(`Feature: %s
-Version: %d
-Description: graphql test rulebook
-
-Rule: First step
-  When step "stepA" is submitted
-  Then owner must be "actor1"
-  And this step is an entry point
-  And next step must be one of "stepB"
-
-Rule: Second step
-  When step "stepB" is submitted
-  Then owner must be "actor1"
-`, rulebookName, version)
-	if version >= 2 {
-		source += `  And next step must be one of "stepC"
-
-Rule: Third step
-  When step "stepC" is submitted
-  Then owner must be "actor1"
-`
-	}
-	for _, terminal := range terminalSteps {
-		marker := fmt.Sprintf("  When step %q is submitted\n  Then owner must be \"actor1\"\n", terminal)
-		source = strings.Replace(source, marker, marker+"  And this step is terminal\n", 1)
-	}
-
-	if version == 1 {
-		resp := httpc.DoWithAuth(t, http.MethodPost, "/v1/rulebooks", []byte(source), "text/plain", token)
-		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.Body)
-		result := requireRulebookFromBody(t, resp)
-		return result.Rulebook.ID
-	}
-
-	listResp := httpc.DoWithAuth(t, http.MethodGet, "/v1/rulebooks", nil, "", token)
-	require.Equal(t, http.StatusOK, listResp.StatusCode, "body: %s", listResp.Body)
-	list := requireRulebookList(t, listResp)
-	var id string
-	for _, c := range list {
-		if c.Name == rulebookName {
-			id = c.ID
-			break
-		}
-	}
-	require.NotEmpty(t, id)
-
-	updateResp := httpc.DoWithAuth(t, http.MethodPut, "/v1/rulebooks/"+id, []byte(source), "text/plain", token)
-	require.Equal(t, http.StatusOK, updateResp.StatusCode, "body: %s", updateResp.Body)
-	return id
+	db := dbhelpers.New(env.Postgres.Pool)
+	id := uuid.NewString()
+	db.CreateTestServiceAccount(t, id, "Rulebook deployer "+id, companyID)
+	db.AssignRole(t, id, "service_account", "ci_deployer")
+	return db.CreateTestAPIKey(t, id, companyID, "tf_")
 }
 
-func TestGraphQL_RulebookGraph_RequiresAuth(t *testing.T) {
-	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
-
-	resp := httpc.DoJSON(t, http.MethodPost, "/graphql", map[string]interface{}{
-		"query":     "query($name: String!) { rulebookGraph(name: $name) { parties } }",
-		"variables": map[string]interface{}{"name": rulebookName},
+func TestGraphQL_Rulebook_RequiresAuth(t *testing.T) {
+	resp := httpc.DoJSON(t, http.MethodPost, "/graphql", graphQLRequest{
+		Query: rulebookVersionQuery, Variables: map[string]any{"name": "orders"},
 	})
-
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
-func TestGraphQL_RulebookGraph_LatestVersion_Default(t *testing.T) {
+func TestGraphQL_Rulebook_Versions(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
+	key := rulebookDeployerKey(t, user.CompanyID)
+	name := "gql_rulebook_" + uuid.NewString()[:8]
+	upload := func(method, path, source string) testRulebookResponse {
+		t.Helper()
+		body := strings.Replace(source, "integration_test_engine", name, 1)
+		req, err := http.NewRequestWithContext(t.Context(), method, httpc.BaseURL+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "text/plain")
+		req.Header.Set("X-API-Key", key)
+		resp, err := httpc.Client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", data)
+		return requireRulebookFromBody(t, &enginetest.TestResponse{Body: data})
+	}
+	first := upload(http.MethodPost, "/v1/rulebooks", initialSource)
+	upload(http.MethodPut, "/v1/rulebooks/"+first.Rulebook.ID, updatedSource)
 
-	_ = createRulebookVersion(t, user.Token, rulebookName, 1, []string{"stepB"})
-	_ = createRulebookVersion(t, user.Token, rulebookName, 2, []string{"stepC"})
+	for _, tc := range []struct {
+		label    string
+		vars     map[string]any
+		version  int
+		rules    int
+		lastStep string
+	}{
+		{"latest", map[string]any{"name": name}, 2, 3, "shipped"},
+		{"pinned", map[string]any{"name": name, "version": 1}, 1, 2, "payment_validation"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			resp, result := doGraphQL(t, "", key, graphQLRequest{Query: rulebookVersionQuery, Variables: tc.vars})
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s", resp.Body)
+			require.Empty(t, result.Errors)
+			book, ok := result.Data["rulebook"].(map[string]any)
+			require.True(t, ok)
+			version, ok := book["version"].(map[string]any)
+			require.True(t, ok)
+			require.EqualValues(t, tc.version, version["version"])
+			rules, ok := version["rules"].([]any)
+			require.True(t, ok)
+			require.Len(t, rules, tc.rules)
+			last, ok := rules[tc.rules-1].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, []any{tc.lastStep}, last["on"])
+		})
+	}
 
-	_, gqlResp := doGraphQL(t, user.Token, "", graphQLRequest{
-		Query: "query($name: String!) { rulebookGraph(name: $name) { graph { terminalSteps entryPoints nodes { id } } } }",
-		Variables: map[string]interface{}{
-			"name": rulebookName,
-		},
-	})
-
-	require.Empty(t, gqlResp.Errors, "errors: %v", gqlResp.Errors)
-	require.NotNil(t, gqlResp.Data)
-
-	cg, ok := gqlResp.Data["rulebookGraph"].(map[string]interface{})
-	require.True(t, ok)
-	graph, ok := cg["graph"].(map[string]interface{})
-	require.True(t, ok)
-	terminalSteps, ok := graph["terminalSteps"].([]interface{})
-	require.True(t, ok)
-	require.GreaterOrEqual(t, len(terminalSteps), 1)
-	require.Equal(t, "stepC", terminalSteps[0].(string))
+	// The standard service account can record steps but cannot read rulebooks.
+	_, denied := doGraphQL(t, "", user.ApiKey, graphQLRequest{Query: rulebookVersionQuery, Variables: map[string]any{"name": name}})
+	require.NotEmpty(t, denied.Errors)
+	require.Contains(t, denied.Errors[0]["message"], "permission")
+	require.Empty(t, denied.Data)
 }
 
-func TestGraphQL_RulebookGraph_SpecificVersion(t *testing.T) {
+func TestGraphQL_Rulebook_NotFound(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
-
-	_ = createRulebookVersion(t, user.Token, rulebookName, 1, []string{"stepB"})
-	_ = createRulebookVersion(t, user.Token, rulebookName, 2, []string{"stepC"})
-
-	_, gqlResp := doGraphQL(t, user.Token, "", graphQLRequest{
-		Query: "query($name: String!, $version: Int) { rulebookGraph(name: $name, version: $version) { graph { terminalSteps } } }",
-		Variables: map[string]interface{}{
-			"name":    rulebookName,
-			"version": 1,
-		},
+	key := rulebookDeployerKey(t, user.CompanyID)
+	_, result := doGraphQL(t, "", key, graphQLRequest{
+		Query:     rulebookVersionQuery,
+		Variables: map[string]any{"name": "gql_rulebook_missing_" + uuid.NewString()[:8]},
 	})
-
-	require.Empty(t, gqlResp.Errors, "errors: %v", gqlResp.Errors)
-	cg, ok := gqlResp.Data["rulebookGraph"].(map[string]interface{})
-	require.True(t, ok)
-	graph, ok := cg["graph"].(map[string]interface{})
-	require.True(t, ok)
-	terminalSteps, ok := graph["terminalSteps"].([]interface{})
-	require.True(t, ok)
-	require.GreaterOrEqual(t, len(terminalSteps), 1)
-	require.Equal(t, "stepB", terminalSteps[0].(string))
-}
-
-func TestGraphQL_RulebookGraph_NotFound(t *testing.T) {
-	user := setupTestUser(t)
-	rulebookName := "gql_rulebook_missing_" + uuid.NewString()[:8]
-
-	_, gqlResp := doGraphQL(t, user.Token, "", graphQLRequest{
-		Query: "query($name: String!) { rulebookGraph(name: $name) { parties } }",
-		Variables: map[string]interface{}{
-			"name": rulebookName,
-		},
-	})
-
-	require.NotEmpty(t, gqlResp.Errors)
-}
-
-func TestGraphQL_RulebookGraph_CrossCompanyDenied(t *testing.T) {
-	userA := setupTestUser(t)
-	userB := setupTestUser(t)
-
-	rulebookName := "gql_rulebook_" + uuid.NewString()[:8]
-	_ = createRulebookVersion(t, userA.Token, rulebookName, 1, []string{"stepB"})
-
-	_, gqlResp := doGraphQL(t, userB.Token, "", graphQLRequest{
-		Query: "query($name: String!) { rulebookGraph(name: $name) { parties } }",
-		Variables: map[string]interface{}{
-			"name": rulebookName,
-		},
-	})
-
-	require.NotEmpty(t, gqlResp.Errors)
+	require.NotEmpty(t, result.Errors)
+	require.Contains(t, result.Errors[0]["message"], "not found")
 }

@@ -17,10 +17,12 @@ type fakeHashStore struct {
 	hash    string
 	version string
 	calls   int
+	event   domain.StepEvent
 }
 
-func (f *fakeHashStore) AdvanceHash(_ context.Context, _ string, version string, compute func(oldHash string) (string, error)) (string, string, error) {
+func (f *fakeHashStore) CommitStepEvent(_ context.Context, event domain.StepEvent, _ string, version string, compute func(oldHash string) (string, error)) (string, string, error) {
 	f.calls++
+	f.event = event
 	oldHash := f.hash
 	newHash, err := compute(oldHash)
 	if err != nil {
@@ -124,6 +126,8 @@ func TestStepEventService_RecordStepEventDirect_Success(t *testing.T) {
 
 	require.NoError(t, ses.RecordStepEventDirect(context.Background(), event, "owner-1", "service-1", nil))
 	require.Equal(t, 1, store.calls)
+	require.Equal(t, event.StepID, store.event.IdempotencyKey)
+	require.Equal(t, event.Timestamp, store.event.Timestamp)
 	require.Equal(t, ledger.HashVersion, store.version)
 	require.True(t, ledger.IsValidStepHashFormat(store.hash))
 	expected := ledger.StepHash(ledger.StepHashInput{

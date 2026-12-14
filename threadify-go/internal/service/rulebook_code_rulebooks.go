@@ -140,11 +140,7 @@ func (w *rulebookCodeImportShareWalker) walkStoredDependency(
 	item domain.RulebookWithSelectedVersion,
 	depth int,
 ) error {
-	vCopy := item.Version
-	if !isCodeRulebookVersion(&vCopy) {
-		return nil
-	}
-	depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits)
+	depRB, err := rulebook.Compile(item.Version.Content, rulebook.DefaultLimits)
 	if err != nil || len(depRB.Imports) == 0 {
 		return nil
 	}

@@ -494,6 +494,7 @@ type repositories struct {
 type liveThreadRepo interface {
 	domain.ThreadRepository
 	graphql.ThreadLiveReader
+	service.ThreadTeamChecker
 }
 
 func initRepositories(
@@ -616,9 +617,11 @@ func initServices(
 	svcs.profileCode = service.NewProfileCodeService(
 		inf.db.Pool,
 		repos.metrics,
-		repos.entityProfileType,
 		logger,
 	)
+	svcs.rulebookAPI.SetProfileResolver(svcs.profileCode)
+	codeRulebooksSvc.SetProfileDecisionDeps(svcs.profileCode, repos.metrics, repos.threadCache)
+	codeRulebooksSvc.SetProfileDecisionMode(cfg.Rules.ProfileDecisions)
 
 	// --- thread ---
 	natsClient := inf.natsPool.GetClient()

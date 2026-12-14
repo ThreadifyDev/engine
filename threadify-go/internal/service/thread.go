@@ -522,18 +522,14 @@ func (s *ThreadService) HandleRecordEvent(ctx context.Context, req *domain.Recor
 // RecordEventForIngestion reuses the normal step write path for requests
 // already authenticated at the HTTP boundary.
 func (s *ThreadService) RecordEventForIngestion(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string) *domain.RecordEventResponse {
-	return s.recordEventWithInput(ctx, req, ownerID, companyID, false, false)
-}
-
-func (s *ThreadService) recordEvent(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string, requireConnection bool) *domain.RecordEventResponse {
-	return s.recordEventWithInput(ctx, req, ownerID, companyID, requireConnection, false)
+	return s.recordEvent(ctx, req, ownerID, companyID, false)
 }
 
 func threadSvcRecordErr(msg string) *domain.RecordEventResponse {
 	return &domain.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StepStatusError, Message: msg}
 }
 
-func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string, requireConnection, classifyInput bool) *domain.RecordEventResponse {
+func (s *ThreadService) recordEvent(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string, requireConnection bool) *domain.RecordEventResponse {
 	start := perf.Now()
 	if errResp := s.validateRecordEventAuthAndPlan(ctx, req, ownerID, companyID, requireConnection); errResp != nil {
 		return errResp
@@ -549,7 +545,6 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 	if scopeResp := s.checkRecordEventRulebookScope(ctx, thread, req, ownerID); scopeResp != nil {
 		return scopeResp
 	}
-	_ = classifyInput
 
 	t := time.Now()
 	contextInterface := convertContext(req.Context)
@@ -582,9 +577,13 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		Metadata:       req.ThreadifyMetadata,
 	}
 
-	// No-rulebook threads have no rules or waitFor permissions, so skip wait barrier writes when unbound.
-	needsWaitBarrier := s.waitRepo != nil && (thread.RulebookName != "" || req.InvocationID != "")
-	if errResp := s.persistStepEvent(ctx, stepEvent, req, ownerID, serviceName, stepID, needsWaitBarrier); errResp != nil {
+	// Use the identical event time for ingestion, asynchronous validation and archival.
+	req.FinishedAt = stepEvent.Timestamp.UTC().Format(time.RFC3339Nano)
+	validating, needsWaitBarrier, errResp := s.stepValidationRequirements(thread, req)
+	if errResp != nil {
+		return errResp
+	}
+	if errResp := s.persistStepEvent(ctx, stepEvent, req, ownerID, serviceName, needsWaitBarrier, validating); errResp != nil {
 		return errResp
 	}
 
@@ -598,6 +597,15 @@ func (s *ThreadService) recordEventWithInput(ctx context.Context, req *domain.Re
 		ThreadID: req.ThreadID,
 		StepID:   stepID,
 	}
+}
+
+func (s *ThreadService) stepValidationRequirements(thread *domain.Thread, req *domain.RecordEventCmd) (validating, needsWaitBarrier bool, failure *domain.RecordEventResponse) {
+	validating = thread.RulebookName != "" && triggersStepValidation(req.Status)
+	if validating && (s.notificationService == nil || s.notificationService.codeRulebooks == nil || s.waitRepo == nil) {
+		return false, false, threadSvcRecordErr("Rulebook validation unavailable")
+	}
+	needsWaitBarrier = s.waitRepo != nil && (thread.RulebookName != "" || req.InvocationID != "")
+	return validating, needsWaitBarrier, nil
 }
 
 func (s *ThreadService) validateRecordEventAuthAndPlan(ctx context.Context, req *domain.RecordEventCmd, ownerID, companyID string, requireConnection bool) *domain.RecordEventResponse {
@@ -738,13 +746,11 @@ func (s *ThreadService) resolveAndCheckEventIdempotency(ctx context.Context, req
 		}, domain.ThreadReadOptions{WriteBack: true})
 		idempCancel()
 		metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "idempotency_check").Observe(time.Since(t).Seconds())
-		if err == nil && existingStatus != "" {
-			return &domain.RecordEventResponse{
-				Action:      ActionRecordThreadEvent,
-				Status:      StepStatusError,
-				Message:     "Step with this signature already recorded",
-				IsDuplicate: true,
-			}
+		if err != nil {
+			return threadSvcRecordErr("Step idempotency check unavailable")
+		}
+		if existingStatus != "" {
+			return duplicateStepResponse()
 		}
 	}
 
@@ -780,46 +786,24 @@ func threadSvcParseFinishedAt(logger *zap.Logger, threadID, finishedAt string) t
 	return finishedAtTime
 }
 
-type combinedStepEventProcessor interface {
-	CanCombineWaitAndRefs() bool
-	RecordStepEventWithExtras(
-		ctx context.Context,
-		event domain.StepEvent,
-		ownerID, serviceName string,
-		subSteps []domain.SubStepCmd,
-		extras *postgres.LiveStepAdvanceExtras,
-	) error
+func duplicateStepResponse() *domain.RecordEventResponse {
+	return &domain.RecordEventResponse{Action: ActionRecordThreadEvent, Status: StepStatusError,
+		Message: "Step with this signature already recorded", IsDuplicate: true}
 }
 
-func (s *ThreadService) persistStepEvent(ctx context.Context, stepEvent domain.StepEvent, req *domain.RecordEventCmd, ownerID, serviceName, stepID string, needsWaitBarrier bool) *domain.RecordEventResponse {
-	_, isLiveWait := s.waitRepo.(*postgres.LiveWaitRepository)
-	_, isLiveRepo := s.repo.(*postgres.LiveThreadRepository)
-	combinedProc, hasCombinedProc := s.stepEventService.(combinedStepEventProcessor)
-	canCombineStepSQL := hasCombinedProc && combinedProc.CanCombineWaitAndRefs() &&
-		(!needsWaitBarrier || isLiveWait) &&
-		(len(req.Refs) == 0 || isLiveRepo)
-
-	if canCombineStepSQL {
-		return s.persistStepEventCombined(ctx, combinedProc, stepEvent, req, ownerID, serviceName, stepID, needsWaitBarrier)
+func (s *ThreadService) persistStepEvent(ctx context.Context, stepEvent domain.StepEvent, req *domain.RecordEventCmd, ownerID, serviceName string, needsWaitBarrier, validating bool) *domain.RecordEventResponse {
+	if s.stepEventService == nil {
+		return threadSvcRecordErr("Live step storage unavailable")
 	}
-	return s.persistStepEventDirect(ctx, stepEvent, req, ownerID, serviceName, stepID, needsWaitBarrier)
-}
-
-func (s *ThreadService) persistStepEventCombined(ctx context.Context, combinedProc combinedStepEventProcessor, stepEvent domain.StepEvent, req *domain.RecordEventCmd, ownerID, serviceName, stepID string, needsWaitBarrier bool) *domain.RecordEventResponse {
 	t := time.Now()
-	var extras *postgres.LiveStepAdvanceExtras
-	if needsWaitBarrier || len(req.Refs) > 0 {
-		extras = &postgres.LiveStepAdvanceExtras{
-			NeedsWaitBarrier: needsWaitBarrier,
-			StepID:           stepID,
-			StepName:         req.StepName,
-			InvocationID:     req.InvocationID,
-			OwnerID:          ownerID,
-			StepStatus:       req.Status,
-			Refs:             req.Refs,
+	stepEvent.Refs = req.Refs
+	stepEvent.InvocationID = req.InvocationID
+	stepEvent.NeedsWaitBarrier = needsWaitBarrier
+	stepEvent.ValidationPending = validating
+	if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
+		if errors.Is(err, postgres.ErrDuplicateStep) {
+			return duplicateStepResponse()
 		}
-	}
-	if err := combinedProc.RecordStepEventWithExtras(ctx, stepEvent, ownerID, serviceName, req.SubSteps, extras); err != nil {
 		if errors.Is(err, postgres.ErrWaitUnknownInvocation) || errors.Is(err, postgres.ErrWaitInvocationUnavailable) {
 			return threadSvcRecordErr("Unable to register invocation for validation: " + err.Error())
 		}
@@ -833,44 +817,17 @@ func (s *ThreadService) persistStepEventCombined(ctx context.Context, combinedPr
 	return nil
 }
 
-func (s *ThreadService) persistStepEventDirect(ctx context.Context, stepEvent domain.StepEvent, req *domain.RecordEventCmd, ownerID, serviceName, stepID string, needsWaitBarrier bool) *domain.RecordEventResponse {
-	t := time.Now()
-	if needsWaitBarrier {
-		if err := s.waitRepo.Begin(ctx, req, stepID, ownerID); err != nil {
-			return threadSvcRecordErr("Unable to register invocation for validation: " + err.Error())
-		}
-	}
-	if err := s.stepEventService.RecordStepEventDirect(ctx, stepEvent, ownerID, serviceName, req.SubSteps); err != nil {
-		if needsWaitBarrier {
-			_ = s.waitRepo.Complete(ctx, domain.WaitResult{ThreadID: req.ThreadID, StepID: stepID, StepName: req.StepName, InvocationID: req.InvocationID, StepStatus: req.Status, Decision: "unavailable", Message: "Event recording failed"}, true)
-		}
-		return threadSvcRecordErr("failed to process step event")
-	}
-	metrics.OperationDuration.WithLabelValues(ActionRecordThreadEvent, "step_event_process").Observe(time.Since(t).Seconds())
-
-	if len(req.Refs) > 0 {
-		refsCtx, refsCancel := context.WithTimeout(ctx, 5*time.Second)
-		err := s.repo.AddRefs(refsCtx, req.ThreadID, req.Refs)
-		refsCancel()
-		if err != nil {
-			s.logger.Warn("failed to store refs", zap.String("thread", req.ThreadID), zap.Error(err))
-		} else {
-			s.logger.Info("stored refs", zap.Int("count", len(req.Refs)), zap.String("thread", req.ThreadID))
-			s.publishRefsToNATS(req.ThreadID, req.Refs)
-		}
-	}
-	return nil
+func triggersStepValidation(status string) bool {
+	return status == StepStatusSuccess || status == StepStatusFailed || status == StepStatusError
 }
 
 func (s *ThreadService) triggerRecordEventValidation(ctx context.Context, req *domain.RecordEventCmd, thread *domain.Thread, stepID, ownerID string, needsWaitBarrier bool) {
-	if req.Status == StepStatusSuccess || req.Status == StepStatusFailed || req.Status == StepStatusError {
-		if s.notificationService != nil {
-			depth := 0
-			if req.ThreadifyMetadata != nil {
-				depth = parseDepthValue(req.ThreadifyMetadata["causation_depth"])
-			}
-			s.notificationService.RecordStepCausation(stepID, depth)
+	if triggersStepValidation(req.Status) && s.notificationService != nil {
+		depth := 0
+		if req.ThreadifyMetadata != nil {
+			depth = parseDepthValue(req.ThreadifyMetadata["causation_depth"])
 		}
+		s.notificationService.RecordStepCausation(stepID, depth)
 		s.notificationService.PerformCodeRulebookValidation(req.ThreadID, stepID, req.StepName, ownerID, req, thread)
 		return
 	}

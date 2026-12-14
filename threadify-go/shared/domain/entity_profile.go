@@ -1,50 +1,19 @@
 package domain
 
 import (
-	"encoding/json"
 	"time"
 )
 
-type MetricFilter struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-type MetricDefinition struct {
-	Name          string
-	Target        string
-	StepName      string
-	Operation     string
-	Field         string
-	Filters       []MetricFilter
-	GroupBy       string
-	Granularity   string
-	Visualisation string
-}
-
+// EntityTypeMetric describes one published query. Execution details stay
+// inside the Engine, even when profile metadata is serialized directly.
 type EntityTypeMetric struct {
-	ID               string
-	TemplateID       string
-	Key              string
-	Name             string
-	Unit             string
-	Parameters       map[string]any
-	CustomDefinition *MetricDefinition
-	QueryAST         json.RawMessage
-}
-
-type ParameterDef struct {
-	Name        string
-	Type        string
-	Values      []string
-	Description string
-}
-
-type MetricsTemplate struct {
-	ID                   string
-	MetricsName          string
-	ParameterDefinitions []ParameterDef
-	SQLContent           string
+	ID      string         `json:"id"`
+	Key     string         `json:"key"`
+	Name    string         `json:"name"`
+	Unit    string         `json:"unit"`
+	GroupBy []string       `json:"groupBy"`
+	SQL     string         `json:"-"`
+	Params  map[string]any `json:"-"`
 }
 
 type EntityProfileType struct {

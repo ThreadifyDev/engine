@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 // Code rulebooks define runtime thread validation in sandboxed JavaScript.
 // A rulebook is stored as a rulebook version: Content holds the compiled
 // JavaScript, Source what the author uploaded, and Graph a small JSON record
-// (codeRulebookGraph) that marks the version as code and lists its rules.
+// (codeRulebookGraph) listing rules, imports and step scope.
 
 const codeRulebookFormat = "code"
 
@@ -29,9 +30,6 @@ const (
 	ViolationRuleViolated = "rule_violated"
 	ViolationRuleError    = "rule_error"
 )
-
-// ErrNotCodeRulebook is returned for rulebook versions without code rulebook metadata.
-var ErrNotCodeRulebook = errors.New("rulebook version is not a code rulebook")
 
 // ErrNoLiveRulebookVersion is returned when a rulebook has only draft/archived versions.
 var ErrNoLiveRulebookVersion = errors.New("rulebook has no live published version")
@@ -93,16 +91,6 @@ func domainImportsFromRulebook(rb *rulebook.Rulebook) []domain.RulebookImport {
 	return out
 }
 
-func isCodeRulebookVersion(v *domain.StoredRulebookVersion) bool {
-	if v == nil || len(v.Graph) == 0 {
-		return false
-	}
-	var marker struct {
-		Format string `json:"format"`
-	}
-	return json.Unmarshal(v.Graph, &marker) == nil && marker.Format == codeRulebookFormat
-}
-
 // RuleStepLog stores a thread's ordered step history for code rulebooks.
 type RuleStepLog interface {
 	Append(ctx context.Context, threadID string, step rulebook.Step) error
@@ -119,6 +107,13 @@ type ThreadGuardrailStore interface {
 	ListDenials(ctx context.Context, threadID string) ([]rulebook.StepDenial, error)
 	SetNextSteps(ctx context.Context, threadID string, next []rulebook.NextStepExpectation) error
 	GetNextSteps(ctx context.Context, threadID string) ([]rulebook.NextStepExpectation, error)
+}
+
+// ProfileDecisionStore persists immutable audit/replay records for
+// profile-backed `before` decisions. Implemented by postgres.LiveRuleStepRepository.
+type ProfileDecisionStore interface {
+	RecordProfileDecision(ctx context.Context, rec domain.ProfileDecisionRecord) error
+	ListProfileDecisions(ctx context.Context, threadID string) ([]domain.ProfileDecisionRecord, error)
 }
 
 type ruleStepLog = RuleStepLog
@@ -164,16 +159,23 @@ type cachedRulebookSharing struct {
 
 // CodeRulebookService loads compiled rulebooks and runs them for threads.
 type CodeRulebookService struct {
-	rulebooks    rulebookRepo
-	steps        ruleStepLog
-	guardrails   ThreadGuardrailStore
-	relations    ThreadRelationProvider
-	limits       rulebook.Limits
-	logger       *zap.Logger
-	cache        sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
-	liveCache    sync.Map // company/name -> cachedLiveRulebook (only when rulebooks notifies mutations)
-	bundleCache  sync.Map // company/name/reqVersion -> cachedRulebookBundle
-	sharingCache sync.Map // company/name -> cachedRulebookSharing (only when rulebooks notifies mutations)
+	rulebooks               rulebookRepo
+	steps                   ruleStepLog
+	guardrails              ThreadGuardrailStore
+	decisions               ProfileDecisionStore
+	relations               ThreadRelationProvider
+	profiles                RulebookProfileResolver
+	decisionMetrics         DecisionMetricEvaluator
+	threadTeams             ThreadTeamChecker
+	decisionTimeout         time.Duration
+	enforceProfileDecisions bool
+	now                     func() time.Time
+	limits                  rulebook.Limits
+	logger                  *zap.Logger
+	cache                   sync.Map // company/name/version -> *rulebook.Rulebook; versions never change
+	liveCache               sync.Map // company/name -> cachedLiveRulebook (only when rulebooks notifies mutations)
+	bundleCache             sync.Map // company/name/reqVersion -> cachedRulebookBundle
+	sharingCache            sync.Map // company/name -> cachedRulebookSharing (only when rulebooks notifies mutations)
 }
 
 // NewCodeRulebookService creates the service. Versions are immutable, so
@@ -185,6 +187,9 @@ func NewCodeRulebookService(rulebooks rulebookRepo, steps ruleStepLog, logger *z
 	s := &CodeRulebookService{rulebooks: rulebooks, steps: steps, limits: rulebook.DefaultLimits, logger: logger}
 	if gs, ok := steps.(ThreadGuardrailStore); ok {
 		s.guardrails = gs
+	}
+	if ds, ok := steps.(ProfileDecisionStore); ok {
+		s.decisions = ds
 	}
 	if notifier, ok := rulebooks.(rulebookMutateNotifier); ok {
 		notifier.OnMutate(s.InvalidateLiveCache)
@@ -198,6 +203,29 @@ func (s *CodeRulebookService) SetGuardrailStore(store ThreadGuardrailStore) {
 	if s != nil {
 		s.guardrails = store
 	}
+}
+
+// SetProfileDecisionStore configures persistence for profile-backed `before` decisions.
+func (s *CodeRulebookService) SetProfileDecisionStore(store ProfileDecisionStore) {
+	if s != nil {
+		s.decisions = store
+	}
+}
+
+// RecordProfileDecision persists one profile decision audit/replay record.
+func (s *CodeRulebookService) RecordProfileDecision(ctx context.Context, rec domain.ProfileDecisionRecord) error {
+	if s == nil || s.decisions == nil {
+		return nil
+	}
+	return s.decisions.RecordProfileDecision(ctx, rec)
+}
+
+// ListProfileDecisions returns recorded profile decisions for threadID oldest first.
+func (s *CodeRulebookService) ListProfileDecisions(ctx context.Context, threadID string) ([]domain.ProfileDecisionRecord, error) {
+	if s == nil || s.decisions == nil {
+		return []domain.ProfileDecisionRecord{}, nil
+	}
+	return s.decisions.ListProfileDecisions(ctx, threadID)
 }
 
 // RecordOmittedStep bumps the capped omitted_steps counter map for threadID.
@@ -308,6 +336,32 @@ func (s *CodeRulebookService) SetRelationProvider(provider ThreadRelationProvide
 	}
 }
 
+// SetProfileDecisionDeps configures profile resolution, live decision metric evaluation, and thread team checks.
+func (s *CodeRulebookService) SetProfileDecisionDeps(profiles RulebookProfileResolver, metrics DecisionMetricEvaluator, threadTeams ThreadTeamChecker) {
+	if s != nil {
+		s.profiles, s.decisionMetrics, s.threadTeams = profiles, metrics, threadTeams
+	}
+}
+
+// SetDecisionMetricTimeout overrides the default synchronous profile decision timeout budget.
+func (s *CodeRulebookService) SetDecisionMetricTimeout(d time.Duration) {
+	if s != nil {
+		s.decisionTimeout = d
+	}
+}
+
+// SetProfileDecisionMode sets the rollout mode for profile-backed before rules ("enforce" or "observe").
+func (s *CodeRulebookService) SetProfileDecisionMode(mode string) {
+	if s != nil {
+		s.enforceProfileDecisions = strings.EqualFold(strings.TrimSpace(mode), "enforce")
+	}
+}
+
+// ObserveProfileDecisions reports whether profile-backed before rules run in observation mode.
+func (s *CodeRulebookService) ObserveProfileDecisions() bool {
+	return s != nil && !s.enforceProfileDecisions
+}
+
 func (s *CodeRulebookService) relationResolverFor(thread *domain.Thread) rulebook.RelationResolver {
 	if s == nil || s.relations == nil || thread == nil || thread.CompanyID == "" {
 		return nil
@@ -348,25 +402,28 @@ func (s *CodeRulebookService) lookupCachedSingle(companyID, name string, version
 	return 0, nil, false
 }
 
-func validateStoredCodeRulebook(name string, version int, wantLive bool, rulebookRec *domain.StoredRulebook, stored *domain.StoredRulebookVersion) error {
+func validateStoredRulebook(name string, version int, wantLive bool, rulebookRec *domain.StoredRulebook, stored *domain.StoredRulebookVersion) error {
+	if stored == nil {
+		return fmt.Errorf("rulebook %q v%d not found", name, version)
+	}
 	if wantLive && rulebookRec.LiveVersion == nil &&
 		(stored.Status == domain.RulebookVersionStatusDraft || stored.Status == domain.RulebookVersionStatusArchived) {
 		return fmt.Errorf("%w: %q has no published live version", ErrNoLiveRulebookVersion, name)
-	}
-	if !isCodeRulebookVersion(stored) {
-		return fmt.Errorf("%w: %q v%d is not a code rulebook; republish it as a code rulebook", ErrNotCodeRulebook, name, version)
 	}
 	return nil
 }
 
 func canCacheCodeRulebookVersion(wantLive bool, version int, rulebookRec *domain.StoredRulebook, stored *domain.StoredRulebookVersion) bool {
+	if stored.Status == domain.RulebookVersionStatusDraft {
+		return false
+	}
 	if !wantLive {
 		return true
 	}
 	if rulebookRec.LiveVersion != nil && *rulebookRec.LiveVersion == version {
 		return true
 	}
-	return stored.Status != domain.RulebookVersionStatusDraft && stored.Status != domain.RulebookVersionStatusArchived
+	return stored.Status != domain.RulebookVersionStatusArchived
 }
 
 func (s *CodeRulebookService) storeLiveRulebookCache(liveKey string, version int, rb *rulebook.Rulebook, wantLive, hasNotifier bool) {
@@ -424,7 +481,7 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	if err != nil {
 		return 0, nil, err
 	}
-	if err := validateStoredCodeRulebook(name, version, wantLive, rulebookRec, stored); err != nil {
+	if err := validateStoredRulebook(name, version, wantLive, rulebookRec, stored); err != nil {
 		return 0, nil, err
 	}
 
@@ -442,6 +499,7 @@ func (s *CodeRulebookService) resolveSingle(ctx context.Context, name string, ve
 	if err != nil {
 		return 0, nil, fmt.Errorf("rulebook %q v%d: %w", name, version, err)
 	}
+	hydratePinnedProfileReads(compiled, stored.Graph)
 	if canCache {
 		actual, _ := s.cache.LoadOrStore(key, compiled)
 		compiled = actual.(*rulebook.Rulebook)
@@ -934,23 +992,78 @@ func (s *CodeRulebookService) EvaluateStep(ctx context.Context, rb *rulebook.Bun
 	return result, nil
 }
 
-// EvaluateBefore runs `before` rules for a step that asks to run (`can`).
-// stepContext is the data the step will be reported with.
-func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, stepName, ownerID string, stepContext map[string]any) (*rulebook.Result, error) {
-	history, err := s.steps.List(ctx, thread.ID)
+func (s *CodeRulebookService) resolveBeforeProfileSnapshotForMode(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	stepName string,
+	stepCount int,
+) (*ProfileDecisionSnapshot, error) {
+	snap, err := s.resolveBeforeProfileSnapshot(ctx, rb, thread, stepName)
 	if err != nil {
-		return nil, err
+		if s.enforceProfileDecisions || !errors.Is(err, ErrProfileDecisionUnavailable) {
+			return nil, err
+		}
+		return &ProfileDecisionSnapshot{
+			AsOf:         s.decisionNow().UTC().Truncate(time.Microsecond),
+			StepCount:    stepCount,
+			ObserveError: profileDecisionErrorMessage(err),
+		}, nil
+	}
+	if snap != nil {
+		snap.StepCount = stepCount
+	}
+	return snap, nil
+}
+
+// EvaluateBeforeWithSnapshot runs `before` rules for a step (`can`) and returns
+// both the rulebook result and any resolved profile decision snapshot.
+func (s *CodeRulebookService) EvaluateBeforeWithSnapshot(
+	ctx context.Context,
+	rb *rulebook.Bundle,
+	thread *domain.Thread,
+	stepName, ownerID string,
+	stepContext map[string]any,
+) (*rulebook.Result, *ProfileDecisionSnapshot, error) {
+	var history []rulebook.Step
+	if s.steps != nil {
+		var err error
+		if history, err = s.steps.List(ctx, thread.ID); err != nil {
+			return nil, nil, err
+		}
 	}
 	if stepContext == nil {
 		stepContext = map[string]any{}
 	}
 	step := rulebook.Step{Name: stepName, Status: "pending", Context: stepContext, Actor: ownerID}
-	return rb.Evaluate(ctx, rulebook.Input{
+	rt := s.buildRuleThread(ctx, thread, history)
+	in := rulebook.Input{
 		Trigger:   rulebook.TriggerBefore,
 		Step:      &step,
-		Thread:    s.buildRuleThread(ctx, thread, history),
+		Thread:    rt,
 		Relations: s.relationResolverFor(thread),
-	})
+	}
+	if rb != nil && (rb.CheckStepScope(stepName).Action == rulebook.StepScopeDeny ||
+		rulebook.CheckStrictNextStep(rt.NextSteps, stepName).Action == rulebook.StepScopeDeny) {
+		res, err := rb.Evaluate(ctx, in)
+		return res, nil, err
+	}
+	snap, err := s.resolveBeforeProfileSnapshotForMode(ctx, rb, thread, stepName, len(history))
+	if err != nil {
+		return nil, nil, err
+	}
+	if snap != nil {
+		in.MemberProfiles = snap.MemberProfiles
+	}
+	res, err := rb.Evaluate(ctx, in)
+	return res, snap, err
+}
+
+// EvaluateBefore runs `before` rules for a step that asks to run (`can`).
+// stepContext is the data the step will be reported with.
+func (s *CodeRulebookService) EvaluateBefore(ctx context.Context, rb *rulebook.Bundle, thread *domain.Thread, stepName, ownerID string, stepContext map[string]any) (*rulebook.Result, error) {
+	res, _, err := s.EvaluateBeforeWithSnapshot(ctx, rb, thread, stepName, ownerID, stepContext)
+	return res, err
 }
 
 // EvaluateThreadStart runs rules `on` "$thread.started" when a thread is created.
@@ -1015,8 +1128,7 @@ func (s *CodeRulebookService) EvaluateAfter(
 	})
 }
 
-// ruleViolations turns verdicts that didn't pass into validation
-// notifications, the same shape the legacy checks produce.
+// ruleViolations converts failed verdicts to validation notifications.
 func ruleViolations(rulebookName string, verdicts []rulebook.Verdict) []domain.ValidationNotification {
 	var out []domain.ValidationNotification
 	for _, v := range verdicts {

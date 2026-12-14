@@ -134,7 +134,7 @@ func TestResourceDraftWriteAndRecoveryPostgres(t *testing.T) {
 		Pool:      pool,
 		Rulebooks: service.NewRulebookAPIService(postgres.NewRulebookRepository(pool), nil, nil, nil, nil),
 		Jobs:      service.NewJobService(jobs, nil, nil, nil, nil, config.JobsConfig{}, nil),
-		Profiles:  service.NewProfileCodeService(pool, nil, nil, nil),
+		Profiles:  service.NewProfileCodeService(pool, nil, nil),
 		Webhooks:  service.NewWebhookService(postgres.NewWebhookHandlerRepository(pool), nil),
 	}
 	sources := map[string]string{

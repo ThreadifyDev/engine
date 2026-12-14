@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/pkg/rulebook"
@@ -88,6 +89,18 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 	waitResult domain.WaitResult,
 	clearBarrier bool,
 ) (*domain.StepStateResult, error) {
+	for attempt := 0; ; attempt++ {
+		result, err := r.commitCodeRulebookStep(ctx, params, ruleStep, waitResult, clearBarrier)
+		if err == nil || !retryStepWrite(ctx, err, attempt) {
+			return result, err
+		}
+	}
+}
+
+func (r *LiveStepStateRepository) commitCodeRulebookStep(
+	ctx context.Context, params domain.ValidateStepParams, ruleStep rulebook.Step,
+	waitResult domain.WaitResult, clearBarrier bool,
+) (*domain.StepStateResult, error) {
 	ts := parseStepTimestamp(params.Timestamp)
 	hasCritical := hasCriticalViolation(params.ExistingViolations)
 	finalStatus := params.Status
@@ -128,13 +141,6 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			WHERE id = $1
 			FOR NO KEY UPDATE
 		),
-		step_log AS (
-			INSERT INTO thread_live_steps (thread_id, step_json)
-			SELECT t.id, $10::jsonb
-			FROM t
-			WHERE t.status = `+domain.SQLThreadStatusActive+`
-			RETURNING seq
-		),
 		ins AS (
 			INSERT INTO thread_live_step_states (
 				thread_id, step_name, idempotency_key, latest_step_id, status,
@@ -146,11 +152,22 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 				latest_step_id = EXCLUDED.latest_step_id,
 				status = EXCLUDED.status,
-				retry_count = thread_live_step_states.retry_count + 1,
+				validation_pending = false,
+				retry_count = thread_live_step_states.retry_count +
+					CASE WHEN thread_live_step_states.latest_step_id = EXCLUDED.latest_step_id THEN 0 ELSE 1 END,
 				last_updated_at = EXCLUDED.last_updated_at,
 				previous_step = EXCLUDED.previous_step,
 				actor = EXCLUDED.actor
+			WHERE thread_live_step_states.validation_pending
+			   OR thread_live_step_states.latest_step_id <> EXCLUDED.latest_step_id
 			RETURNING retry_count, first_seen_at, previous_step
+		),
+		step_log AS (
+			INSERT INTO thread_live_steps (thread_id, step_json)
+			SELECT t.id, $10::jsonb
+			FROM t
+			WHERE EXISTS (SELECT 1 FROM ins)
+			RETURNING seq
 		),
 		upd AS (
 			UPDATE threads
@@ -161,7 +178,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			    updated_at = NOW()
 			FROM t
 			WHERE threads.id = t.id
-			  AND t.status = `+domain.SQLThreadStatusActive+`
+			  AND EXISTS (SELECT 1 FROM ins)
 			RETURNING threads.success_order, threads.state_version
 		),
 		val AS (
@@ -170,7 +187,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			)
 			SELECT t.id, $4::varchar, $2::varchar, NULLIF($11::varchar, ''), $12::varchar, $13::jsonb, $14::varchar, NOW(), NOW()
 			FROM t
-			WHERE t.status = `+domain.SQLThreadStatusActive+`
+			WHERE EXISTS (SELECT 1 FROM ins)
 			ON CONFLICT (thread_id, step_id) DO UPDATE SET
 				decision = EXCLUDED.decision,
 				payload = EXCLUDED.payload,
@@ -181,7 +198,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 			UPDATE thread_step_grants
 			SET decision = 'consumed', updated_at = NOW()
 			FROM t
-			WHERE t.status = `+domain.SQLThreadStatusActive+`
+			WHERE EXISTS (SELECT 1 FROM ins)
 			  AND $15::boolean
 			  AND $11::varchar <> ''
 			  AND thread_step_grants.thread_id = $1
@@ -191,7 +208,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		wf AS (
 			INSERT INTO job_runs (`+JobRunInsertColumns+`)
 			SELECT rs.* FROM (`+JobRunRecordsetSQL("$18::jsonb")+`) rs
-			WHERE EXISTS (SELECT 1 FROM t WHERE t.status = `+domain.SQLThreadStatusActive+`)
+			WHERE EXISTS (SELECT 1 FROM ins)
 			ON CONFLICT (company_id, job_name, trigger_event_id) DO NOTHING
 		)
 		SELECT t.status,
@@ -201,7 +218,7 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		       COALESCE((SELECT success_order FROM upd), 0),
 		       COALESCE((SELECT state_version FROM upd), t.state_version),
 		       COALESCE((SELECT seq FROM step_log), 0),
-		       CASE WHEN t.status = `+domain.SQLThreadStatusActive+` THEN pg_notify($16, $17) END
+		       CASE WHEN EXISTS (SELECT 1 FROM ins) THEN pg_notify($16, $17) END
 		FROM t`,
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
@@ -218,6 +235,9 @@ func (r *LiveStepStateRepository) CommitCodeRulebookStep(
 		return terminalThreadStepResult(threadStatus, params.StepName), nil
 	}
 
+	if stepSeq == 0 {
+		return &domain.StepStateResult{AlreadyCommitted: true}, nil
+	}
 	r.notifyStepCommitted(params, stepSeq, ruleStep, newStateVer)
 
 	return &domain.StepStateResult{
@@ -237,6 +257,26 @@ func (r *LiveStepStateRepository) notifyStepCommitted(params domain.ValidateStep
 	}
 	if r.notifier != nil {
 		r.notifier.NotifyLocal(params.ThreadID)
+	}
+}
+
+// Retry only failures for which PostgreSQL aborted the statement or pgx
+// knows nothing was sent. An ambiguous commit must never replay side effects.
+func retryStepWrite(ctx context.Context, err error, attempt int) bool {
+	if attempt >= 2 || ctx.Err() != nil {
+		return false
+	}
+	var dbErr *pgconn.PgError
+	if !pgconn.SafeToRetry(err) && !(errors.As(err, &dbErr) && (dbErr.Code == "40001" || dbErr.Code == "40P01")) {
+		return false
+	}
+	timer := time.NewTimer((5 << attempt) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

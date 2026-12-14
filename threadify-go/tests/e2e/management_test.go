@@ -78,7 +78,6 @@ func testEngineManagement(t *testing.T, base string, client *http.Client) {
 		"apiKeys":                      `{ apiKeys }`,
 		"serviceAccounts":              `{ serviceAccounts }`,
 		"entityProfileTypeDefinitions": `{ entityProfileTypeDefinitions }`,
-		"metricsTemplates":             `{ metricsTemplates }`,
 		"billingPlan":                  `{ billingPlan }`,
 		"codeSamples":                  `{ codeSamples }`,
 	} {

@@ -301,16 +301,19 @@ func TestInitDefaultMetricsTeamScopeAndCustomMigration(t *testing.T) {
 	require.NoError(t, db.InitDefaultMetrics(ctx))
 	require.NoError(t, db.InitDefaultMetrics(ctx))
 
-	// All 12 default/system templates must include @team_ids.
-	var missingCount int
+	// All 8 system delivery-health templates must be seeded and include @team_ids.
+	var systemCount, missingCount int
 	require.NoError(t, pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM metrics_template
+		SELECT
+			COUNT(*) FILTER (WHERE is_system = true),
+			COUNT(*) FILTER (WHERE sql_content NOT LIKE '%@team_ids%')
+		FROM metrics_template
 		WHERE id IN (
-			'metric_outcome_rate', 'metric_avg_delivery_time', 'metric_frequent_failure_point', 'metric_thread_volume',
 			'system_total_thread_count', 'system_overall_failure_rate', 'system_success_rate', 'system_avg_thread_duration',
 			'system_error_rate', 'system_recovery_rate', 'system_most_common_errors', 'system_step_failure_breadth'
-		) AND sql_content NOT LIKE '%@team_ids%'
-	`).Scan(&missingCount))
+		)
+	`).Scan(&systemCount, &missingCount))
+	require.Equal(t, 8, systemCount)
 	require.Zero(t, missingCount)
 
 	const inlineMain = "EXISTS (SELECT 1 FROM thread_teams _tt WHERE _tt.thread_id = t.id AND _tt.team_id = ANY(@team_ids))"

@@ -431,16 +431,16 @@ func TestTeamScopingHelpersAndChildResolvers(t *testing.T) {
 	require.Empty(t, threadAdminScope.RequiredTeamIDs)
 }
 
-func TestVersionRulesReadsStoredAtThreadEndAsThreadEvent(t *testing.T) {
+func TestVersionRulesPreservesThreadEvents(t *testing.T) {
 	rules := versionRules(json.RawMessage(`{"rules":[
-		{"name":"legacy","on":[],"before":[],"atThreadEnd":true,"severity":"minor"},
+		{"name":"any end","on":["$thread.*"],"before":[],"severity":"minor"},
 		{"name":"current","on":["pay","$thread.cancelled"],"before":[],"severity":"major"}
 	]}`))
 	if len(rules) != 2 {
 		t.Fatalf("got %d rules", len(rules))
 	}
 	if got := strings.Join(rules[0].On, ","); got != "$thread.*" {
-		t.Fatalf("legacy rule on = %q", got)
+		t.Fatalf("wildcard rule on = %q", got)
 	}
 	if got := strings.Join(rules[1].On, ","); got != "pay,$thread.cancelled" {
 		t.Fatalf("current rule on = %q", got)

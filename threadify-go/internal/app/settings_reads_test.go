@@ -182,7 +182,6 @@ func TestSettingsReadsOAuthDeniedAndPermissions(t *testing.T) {
 			"billingPlan":        func() (any, error) { return reads.BillingPlan(ctx) },
 			"entityProfileView":  func() (any, error) { return reads.EntityProfileView(ctx, "id") },
 			"entityProfileTypes": func() (any, error) { return reads.EntityProfileTypes(ctx) },
-			"metricsTemplates":   func() (any, error) { return reads.MetricsTemplates(ctx) },
 			"agentStatus":        func() (any, error) { return reads.AgentStatus(ctx) },
 		} {
 			t.Run(name, func(t *testing.T) {

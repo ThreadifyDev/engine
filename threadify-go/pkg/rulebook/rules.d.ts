@@ -287,8 +287,40 @@ declare module "@threadify/rules" {
     ? ThreadifyJobs[W]
     : Record<string, Json>;
 
+  /** Rolling duration literal supported by profile decision reads (hours or days, e.g. `"24h"`, `"45d"`). */
+  export type ProfileWindow = `${number}h` | `${number}d`;
+
+  /** Scalar metric reader available on `ctx.profiles.<slug>.<metric>` in `before` rules. */
+  export interface ProfileMetricReader {
+    /** Evaluate this metric over a rolling window ending at decision time (e.g. `"24h"`, `"45d"`). */
+    within(window: ProfileWindow): number;
+    /** Evaluate this metric over all retained history up to decision time. */
+    allTime(): number;
+  }
+
+  /**
+   * Augmented automatically by `.threadify/types/rulebook-profiles.d.ts` when
+   * `threadify rule setup`, `threadify profile setup`, `threadify profile sync`,
+   * or `threadify profile publish` runs.
+   */
+  export interface ThreadifyProfiles {}
+
+  export type KnownProfiles = keyof ThreadifyProfiles extends never
+    ? Readonly<Record<string, Readonly<Record<string, ProfileMetricReader>>>>
+    : {
+        readonly [P in keyof ThreadifyProfiles]: {
+          readonly [M in keyof ThreadifyProfiles[P]]: ProfileMetricReader;
+        };
+      };
+
   export interface CheckContext {
     readonly thread: Thread;
+    /**
+     * Read-only snapshot of published `@threadify/profiles` scalar metrics for
+     * entities referenced by this thread (`before` rules only).
+     * Example: `profiles.customers.refund_count.within("45d")`.
+     */
+    readonly profiles: KnownProfiles;
     /**
      * For `on` rules, the step that just landed. For `before` rules, the step
      * asking to run via `can` (status "pending", context = the data sent with `can`). For step-based `after` rules, the step that started the

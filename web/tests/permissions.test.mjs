@@ -18,7 +18,7 @@ const { hasPermission, hasAnyPermission, hasAllPermissions, executeFrontendTool 
 );
 
 test('hasPermission matches exact permissions and trailing .* wildcards', () => {
-  const viewerPerms = ['rulebook.read.*', 'member.view', 'entity_profile_type.read', 'metrics_template.read', 'query.execution.read', 'agent.use', 'thread.read'];
+  const viewerPerms = ['rulebook.read.*', 'member.view', 'entity_profile_type.read', 'query.execution.read', 'agent.use', 'thread.read'];
   assert.equal(hasPermission(viewerPerms, 'agent.use'), true);
   assert.equal(hasPermission(viewerPerms, 'rulebook.read'), true);
   assert.equal(hasPermission(viewerPerms, 'rulebook.read.abc-123'), true);

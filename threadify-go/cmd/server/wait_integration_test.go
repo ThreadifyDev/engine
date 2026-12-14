@@ -2,35 +2,22 @@ package main
 
 import (
 	"fmt"
-	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
+	"github.com/threadify/engine/internal/ruletest"
 )
 
 func runWaitSDKSmoke(t *testing.T, baseURL, apiKey string, request func(string, string, string, int) map[string]any) func() {
 	t.Helper()
 	rulebook := fmt.Sprintf("wait_smoke_%d", time.Now().UnixNano())
-	source := `Feature: ` + rulebook + `
-Rule: Approval
- When step "approval" is submitted
- Then owner must be "processor"
- And this step is an entry point
-Rule: Charge
- When step "charge" is submitted
- Then owner must be "processor"
- And step "approval" must succeed before each invocation
- And content "amount" must be a number greater than 0
-Rule: Finish
- When step "finish" is submitted
- Then owner must be "processor"
- And step "charge" must have succeeded
- And this step is terminal
-`
+	source := ruletest.Charge(rulebook)
 	request("POST", "/v1/rulebooks", source, 200)
 	script, err := sdkSmokeScript("live-wait.mjs")
 	if err != nil {
@@ -53,7 +40,7 @@ Rule: Finish
 	ws := connect()
 	thread := referenceSmokeSend(t, ws, "startThread", map[string]any{"rulebookName": rulebook + ":1", "role": "processor"}, "success")["threadId"].(string)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{"threadId": thread, "stepName": "approval", "status": "success", "startedAt": now, "finishedAt": now, "idempotencyKey": uuid.NewString(), "context": map[string]string{}}, "success")
+	referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{"threadId": thread, "stepName": "approval", "status": "success", "startedAt": now, "finishedAt": now, "idempotencyKey": uuid.NewString(), "context": map[string]string{}, "waitFor": true}, "success")
 	// In the shared test the proxy puts consecutive connections on different
 	// Engines. The second Engine must see the first Engine's live prerequisite.
 	peer := connect()

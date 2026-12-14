@@ -20,13 +20,10 @@ import (
 )
 
 type memProfileCodeStore struct {
-	profiles       map[string]*profileRecord            // by id
-	versions       map[string][]*profileVersionRecord   // by profile_type_id
-	appliedMetrics map[string][]compiledProfileMetric   // by profile_type_id
+	profiles       map[string]*profileRecord          // by id
+	versions       map[string][]*profileVersionRecord // by profile_type_id
+	appliedMetrics map[string][]compiledProfileMetric // by profile_type_id
 	appliedView    map[string]*shareddomain.ProfileViewDefinition
-	legacyMetrics  map[string][]legacyMetricRecord
-	legacyView     map[string]*shareddomain.ProfileViewDefinition
-	templates      map[string]string
 	teamRecords    map[string]*teams.Team // by id or slug
 	defaultTeam    *teams.Team
 	explainErr     error
@@ -44,9 +41,6 @@ func newMemProfileCodeStore() *memProfileCodeStore {
 		versions:       map[string][]*profileVersionRecord{},
 		appliedMetrics: map[string][]compiledProfileMetric{},
 		appliedView:    map[string]*shareddomain.ProfileViewDefinition{},
-		legacyMetrics:  map[string][]legacyMetricRecord{},
-		legacyView:     map[string]*shareddomain.ProfileViewDefinition{},
-		templates:      map[string]string{},
 		teamRecords: map[string]*teams.Team{
 			"team-1":   t1,
 			"core":     t1,
@@ -177,10 +171,6 @@ func (m *memProfileCodeStore) ListProfiles(_ context.Context, companyID, search 
 	return all[offset:end], total, nil
 }
 
-func (m *memProfileCodeStore) GetLegacyProfileState(_ context.Context, profileTypeID string) ([]legacyMetricRecord, *shareddomain.ProfileViewDefinition, error) {
-	return m.legacyMetrics[profileTypeID], m.legacyView[profileTypeID], nil
-}
-
 func (m *memProfileCodeStore) CreateProfileVersion(_ context.Context, p createProfileParams) (*profileRecord, *profileVersionRecord, error) {
 	status := ProfileVersionStatusDraft
 	var liveVer *int
@@ -305,16 +295,6 @@ func (m *memProfileCodeStore) ResolveDefaultTeam(_ context.Context, _ string) (*
 
 func (m *memProfileCodeStore) ListActiveTeamIDs(_ context.Context, _ string) ([]string, error) {
 	return []string{"team-1", "team-2"}, nil
-}
-
-func (m *memProfileCodeStore) GetTemplatesSQL(_ context.Context, templateIDs []string) (map[string]string, error) {
-	out := make(map[string]string, len(templateIDs))
-	for _, id := range templateIDs {
-		if sql, ok := m.templates[id]; ok {
-			out[id] = sql
-		}
-	}
-	return out, nil
 }
 
 func (m *memProfileCodeStore) ExplainSQL(_ context.Context, _ string, _ map[string]any) error {
@@ -542,18 +522,6 @@ func TestProfileCodeService_ValidationAndTeamScoping(t *testing.T) {
 	code, _ = svc.SyncProfile(memberCtx("team-1"), "user-1", "co-1", SyncProfileRequest{Compiled: "profile("})
 	require.Equal(t, 400, code)
 
-	// Missing template ID.
-	missingTpl := `
-const { profile } = require("@threadify/profiles");
-module.exports = profile("orders", {
-  name: "Orders",
-  refs: ["order_id"],
-  metrics: { m1: { label: "M1", templateId: "tpl_missing" } },
-});`
-	code, body := svc.SyncProfile(memberCtx("team-1"), "user-1", "co-1", SyncProfileRequest{Compiled: missingTpl})
-	require.Equal(t, 400, code)
-	require.Contains(t, body.(map[string]any)["errors"].([]string)[0], "not found")
-
 	// EXPLAIN failure rejects sync.
 	store.explainErr = errors.New("syntax error near FROM")
 	code, _ = svc.SyncProfile(memberCtx("team-1"), "user-1", "co-1", SyncProfileRequest{Compiled: sampleCompiledProfileV1})
@@ -568,7 +536,7 @@ module.exports = profile("orders", {
 	require.Equal(t, 403, code)
 
 	// Admin creates profile in team-2.
-	code, body = svc.SyncProfile(adminCtx(), "admin-1", "co-1", SyncProfileRequest{
+	code, body := svc.SyncProfile(adminCtx(), "admin-1", "co-1", SyncProfileRequest{
 		Compiled: sampleCompiledProfileV1,
 		Team:     "payments",
 		Publish:  true,
@@ -620,73 +588,23 @@ func TestProfileCodeService_TransitionStatus(t *testing.T) {
 	require.Equal(t, ProfileVersionStatusArchived, body.(ProfileDetailDTO).Version.Status)
 }
 
-func TestProfileCodeService_LegacyUISynthesis(t *testing.T) {
+func TestProfileCodeService_UnversionedProfileReturns404(t *testing.T) {
 	store := newMemProfileCodeStore()
-	metricUUID := uuid.NewString()
-	store.profiles["legacy-1"] = &profileRecord{
-		ID:            "legacy-1",
-		CompanyID:     "co-1",
-		TeamID:        "team-1",
-		TeamName:      "Core",
-		TeamSlug:      "core",
-		Slug:          "merchants",
-		Name:          "Merchants",
-		Description:   "Legacy UI profile",
-		Refs:          []string{"merchant_id", "store_id"},
-		Status:        ProfileVersionStatusLive,
-		LatestVersion: 0,
-		CreatedAt:     time.Now().UTC(),
-		UpdatedAt:     time.Now().UTC(),
+	store.profiles["unversioned-1"] = &profileRecord{
+		ID:        "unversioned-1",
+		CompanyID: "co-1",
+		TeamID:    "team-1",
+		Slug:      "merchants",
+		Name:      "Merchants",
+		Refs:      []string{"merchant_id"},
+		Status:    ProfileVersionStatusLive,
 	}
-	store.legacyMetrics["legacy-1"] = []legacyMetricRecord{
-		{
-			ID:   metricUUID,
-			Name: "Daily Successful Payouts",
-			CustomDefinition: &shareddomain.MetricDefinition{
-				Name:        "Daily Successful Payouts",
-				Target:      "step",
-				StepName:    "payout",
-				Operation:   "COUNT",
-				Field:       "steps",
-				Filters:     []shareddomain.MetricFilter{{Key: "step outcome", Value: "success"}},
-				GroupBy:     "period",
-				Granularity: "day",
-			},
-		},
-		{
-			ID:         uuid.NewString(),
-			TemplateID: "tpl_sla",
-			Name:       "SLA Metric",
-			Parameters: map[string]any{"threshold": 5000},
-		},
-	}
-	store.legacyView["legacy-1"] = &shareddomain.ProfileViewDefinition{
-		SchemaVersion: 1,
-		Title:         "Merchant Overview",
-		Range:         "30d",
-		Columns:       2,
-		Blocks: []shareddomain.ProfileViewBlock{
-			{ID: "totalDeliveries", Source: "totalDeliveries", Title: "Total deliveries"},
-			{ID: "m_payouts", Source: "configuredMetric", Title: "Payouts", MetricID: metricUUID, Display: "line"},
-		},
-	}
-
 	svc := newProfileCodeServiceWithStore(store, zap.NewNop())
-	code, body := svc.GetProfileDefinition(memberCtx("team-1"), "co-1", "merchants", nil, "")
-	require.Equal(t, 200, code)
-	detail := body.(ProfileDetailDTO)
-	require.Equal(t, 0, detail.Version.Version)
-	require.Equal(t, ProfileOriginUI, detail.Version.Origin)
-	require.Contains(t, detail.Version.Source, `from "@threadify/profiles"`)
-	require.Contains(t, detail.Version.Source, `export default profile("merchants"`)
-	require.Contains(t, detail.Version.Source, `query.steps("payout")`)
-	require.Contains(t, detail.Version.Source, `daily_successful_payouts`)
-	require.Contains(t, detail.Version.Source, `templateId: "tpl_sla"`)
-	require.Contains(t, detail.Version.Source, `metric: "daily_successful_payouts", display: "line"`)
-	require.Len(t, detail.Version.Metrics, 2)
-	require.NotEmpty(t, detail.Version.Overview)
 
-	// Requesting an explicit version > 0 on a legacy profile returns 404.
+	code, _ := svc.GetProfileDefinition(memberCtx("team-1"), "co-1", "merchants", nil, "")
+	require.Equal(t, 404, code)
+	code, _ = svc.GetProfileDefinition(memberCtx("team-1"), "co-1", "merchants", nil, "live")
+	require.Equal(t, 404, code)
 	v1 := 1
 	code, _ = svc.GetProfileDefinition(memberCtx("team-1"), "co-1", "merchants", &v1, "")
 	require.Equal(t, 404, code)

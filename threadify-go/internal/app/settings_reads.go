@@ -349,13 +349,6 @@ func (s *settingsReads) EntityProfileTypes(ctx context.Context) (any, error) {
 	return s.mgmt.profile.ProfileTypes(ctx, who.companyID)
 }
 
-func (s *settingsReads) MetricsTemplates(ctx context.Context) (any, error) {
-	if _, err := s.permitted(ctx, "metrics_template.read"); err != nil {
-		return nil, err
-	}
-	return s.mgmt.profile.MetricsTemplates(ctx)
-}
-
 // AgentStatus is for the dashboard, so integration API keys don't get it.
 func (s *settingsReads) AgentStatus(ctx context.Context) (any, error) {
 	if err := oauthDenied(ctx); err != nil {

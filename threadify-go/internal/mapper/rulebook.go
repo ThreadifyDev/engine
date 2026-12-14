@@ -34,28 +34,24 @@ func ToRulebookVersionDTO(d *domain.StoredRulebookVersion, rulebookName string) 
 		return nil, nil
 	}
 
-	sourceFormat := "code"
-	var marker struct {
-		Format  string               `json:"format"`
-		Imports []dto.RulebookImport `json:"imports"`
-	}
-	if len(d.Graph) > 0 && json.Unmarshal(d.Graph, &marker) == nil && marker.Format != "" {
-		sourceFormat = marker.Format
-	}
 	var imports []dto.RulebookImport
 	if len(d.Imports) > 0 {
 		imports = make([]dto.RulebookImport, len(d.Imports))
 		for i, imp := range d.Imports {
 			imports[i] = dto.RulebookImport{Name: imp.TargetName, Version: imp.PinnedVersion}
 		}
-	} else if len(marker.Imports) > 0 {
-		imports = marker.Imports
+	} else if len(d.Graph) > 0 {
+		var metadata struct {
+			Imports []dto.RulebookImport `json:"imports"`
+		}
+		if json.Unmarshal(d.Graph, &metadata) == nil {
+			imports = metadata.Imports
+		}
 	}
-	var normalizedGraph json.RawMessage = d.Graph
 
 	return &dto.RulebookVersion{
 		Source:             d.Source,
-		SourceFormat:       sourceFormat,
+		SourceFormat:       "code",
 		ID:                 d.ID,
 		Version:            d.Version,
 		Content:            d.Content,
@@ -63,7 +59,7 @@ func ToRulebookVersionDTO(d *domain.StoredRulebookVersion, rulebookName string) 
 		RulebookID:         d.RulebookID,
 		RulebookName:       rulebookName,
 		CreatedBy:          d.CreatedBy,
-		Graph:              normalizedGraph,
+		Graph:              d.Graph,
 		ExpectedDurationMs: d.ExpectedDurationMs,
 		Status:             d.Status,
 		Origin:             d.Origin,

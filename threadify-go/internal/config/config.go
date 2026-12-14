@@ -70,14 +70,15 @@ type JobHTTPConfig struct {
 	AllowPrivateNetworks bool `yaml:"allow_private_networks" mapstructure:"allow_private_networks"`
 }
 
-// Rule engine used by the deployment (code rulebooks only).
+// Profile-backed decision rollout modes.
 const (
-	RulesEngineCode = "code" // TypeScript rulebooks run in the QuickJS sandbox
+	ProfileDecisionsModeEnforce = "enforce" // Enforce profile-backed before-rule decisions
+	ProfileDecisionsModeObserve = "observe" // Record observed profile denials/unavailability without blocking `can` (default)
 )
 
-// RulesConfig configures the rulebook engine. All deployments run code rulebooks.
+// RulesConfig configures rulebook evaluation.
 type RulesConfig struct {
-	Engine string `yaml:"engine" mapstructure:"engine"`
+	ProfileDecisions string `yaml:"profile_decisions" mapstructure:"profile_decisions"`
 }
 
 // AIConfig is shared with the separately running agent through the same YAML.

@@ -17,20 +17,18 @@ import (
 func prepareCrossStepSmoke(t *testing.T, baseURL, apiKey string, pool *pgxpool.Pool, request func(string, string, string, int) map[string]any) func() {
 	t.Helper()
 	rulebookName := fmt.Sprintf("reference_smoke_%d", time.Now().UnixNano())
-	source := `Feature: ` + rulebookName + `
-Version: 1
-Description: Verify delivery against the latest successful shipment.
-Rule: Record a shipment
- When step "order_shipped" is submitted
- Then owner must be "carrier"
- And content "tracking_number" is optional
- And this step is an entry point
-Rule: Confirm delivery
- When step "delivery_confirmed" is submitted
- Then owner must be "carrier"
- And content "tracking_number" must equal order_shipped.tracking_number
- And this step is terminal
-`
+	source := fmt.Sprintf(`const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook(%q, [
+  buildRule("Confirm delivery", {
+    on: "delivery_confirmed", severity: "critical",
+    check({ thread, step, violate, closeThread }) {
+      const shipment = thread.stepsNamed("order_shipped").filter(s => s.status === "success").at(-1);
+      const tracking = shipment?.context.tracking_number;
+      if (!tracking || tracking !== step.context.tracking_number) return violate("Tracking number mismatch");
+      closeThread("Delivered", { status: "completed" });
+    },
+  }),
+]);`, rulebookName)
 	request("POST", "/v1/rulebooks", source, 200)
 	connect := func() *websocket.Conn {
 		t.Helper()
@@ -90,11 +88,19 @@ Rule: Confirm delivery
 		for _, thread := range []string{a, b, c} {
 			referenceSmokeSend(t, ws, "joinThread", map[string]any{"threadId": thread, "role": "carrier"}, "success")
 		}
-		for i, tc := range []struct{ thread, value, want string }{{a, "OLD", "error"}, {a, "FAILED", "error"}, {a, "OTHER", "error"}, {c, "OLDER", "error"}, {a, "NEW", "success"}, {b, "OTHER", "success"}} {
+		for i, tc := range []struct{ thread, value, want string }{
+			{a, "OLD", "violated"}, {a, "FAILED", "violated"}, {a, "OTHER", "violated"},
+			{c, "OLDER", "violated"}, {a, "NEW", "passed"}, {b, "OTHER", "passed"},
+		} {
 			now := time.Now().UTC().Format(time.RFC3339Nano)
-			result := referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{"threadId": tc.thread, "stepName": "delivery_confirmed", "status": "success", "startedAt": now, "finishedAt": now, "idempotencyKey": fmt.Sprintf("delivery-%d", i), "context": map[string]string{"tracking_number": tc.value}}, tc.want)
-			if tc.want == "error" && !strings.Contains(fmt.Sprint(result["message"]), "Step validation failed") {
-				t.Fatalf("wrong rejection: %v", result)
+			result := referenceSmokeSend(t, ws, "recordThreadEvent", map[string]any{
+				"threadId": tc.thread, "stepName": "delivery_confirmed", "status": "success",
+				"startedAt": now, "finishedAt": now, "idempotencyKey": fmt.Sprintf("delivery-%d", i),
+				"context": map[string]string{"tracking_number": tc.value}, "waitFor": true,
+			}, "success")
+			validation, _ := result["validation"].(map[string]any)
+			if validation["decision"] != tc.want {
+				t.Fatalf("delivery %d: wanted %s, got %v", i, tc.want, result)
 			}
 		}
 	}

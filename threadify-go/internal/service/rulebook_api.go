@@ -66,6 +66,7 @@ type RulebookAPIService struct {
 	planSvc       domain.PlanService
 	codeRulebooks *CodeRulebookService
 	backtest      BacktestReader
+	profiles      RulebookProfileResolver
 	logger        *zap.Logger
 }
 
@@ -104,16 +105,17 @@ func (s *RulebookAPIService) InvalidateLiveCache() {
 
 // SyncRulebookRequest is the JSON payload for POST /v1/rulebooks/sync.
 type SyncRulebookRequest struct {
-	CreateOnly  bool    `json:"-"`
-	CreationID  string  `json:"-"`
-	Source      string  `json:"source"`
-	Compiled    string  `json:"compiled"`
-	BaseVersion *int    `json:"baseVersion,omitempty"`
-	Force       bool    `json:"force,omitempty"`
-	Publish     bool    `json:"publish,omitempty"`
-	Origin      string  `json:"origin,omitempty"`
-	GitCommit   *string `json:"gitCommit,omitempty"`
-	Team        string  `json:"team,omitempty"`
+	CreateOnly  bool     `json:"-"`
+	CreationID  string   `json:"-"`
+	Source      string   `json:"source"`
+	Compiled    string   `json:"compiled"`
+	BaseVersion *int     `json:"baseVersion,omitempty"`
+	Force       bool     `json:"force,omitempty"`
+	Publish     bool     `json:"publish,omitempty"`
+	Origin      string   `json:"origin,omitempty"`
+	GitCommit   *string  `json:"gitCommit,omitempty"`
+	Team        string   `json:"team,omitempty"`
+	PrivateKeys []string `json:"privateKeys,omitempty"`
 }
 
 // SyncRulebookResponse is returned by POST /v1/rulebooks/sync.
@@ -560,8 +562,8 @@ func (s *RulebookAPIService) syncHandleUnchanged(
 	plan *rulebookAPISyncPlan,
 ) (int, any) {
 	if req.Publish && latest.Status != domain.RulebookVersionStatusLive {
-		updatedRulebook, updatedVersion, err := s.store.SetVersionStatus(
-			ctx, existing.ID, latest.Version, domain.RulebookVersionStatusLive, &actorID, &plan.now, true,
+		updatedRulebook, updatedVersion, err := s.setVersionStatusPersistGraph(
+			ctx, existing.ID, latest.Version, domain.RulebookVersionStatusLive, &actorID, &plan.now, true, plan.graphJSON,
 		)
 		if err != nil {
 			return 500, map[string]string{"message": "Failed to publish existing draft version"}
@@ -681,6 +683,9 @@ func (s *RulebookAPIService) SyncRulebook(ctx context.Context, ownerID, companyI
 	if statusCode, errResp := s.syncValidateImports(ctx, companyID, importerTeamID, compiled, req.Publish); statusCode != 0 {
 		return statusCode, errResp
 	}
+	if statusCode, errResp := s.syncValidateProfileReads(ctx, companyID, importerTeamID, compiled, req.Publish, req.PrivateKeys); statusCode != 0 {
+		return statusCode, errResp
+	}
 	graphJSON, err := codeRulebookGraphJSON(compiled)
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to describe rulebook"}
@@ -723,20 +728,34 @@ func (s *RulebookAPIService) preparePublishTransition(
 	companyID, actorID string,
 	rec *domain.StoredRulebook,
 	ver *domain.StoredRulebookVersion,
-) (*time.Time, *string, int, any) {
+) (*time.Time, *string, json.RawMessage, int, any) {
 	compiled, err := rulebook.Compile(ver.Content, rulebook.DefaultLimits)
 	if err != nil {
-		return nil, nil, 400, map[string]string{"message": fmt.Sprintf("Cannot publish invalid rulebook: %v", err)}
+		return nil, nil, nil, 400, map[string]string{"message": fmt.Sprintf("Cannot publish invalid rulebook: %v", err)}
 	}
 	if err := s.validateImports(ctx, companyID, rec.TeamID, compiled, true); err != nil {
 		status := 400
 		if errors.Is(err, shderrors.ErrAccessDenied) {
 			status = 403
 		}
-		return nil, nil, status, map[string]string{"message": fmt.Sprintf("Cannot publish rulebook: %v", err)}
+		return nil, nil, nil, status, map[string]string{"message": fmt.Sprintf("Cannot publish rulebook: %v", err)}
+	}
+	if err := s.validateAndPinProfileReads(ctx, companyID, rec.TeamID, compiled, true, nil); err != nil {
+		status := 400
+		if errors.Is(err, shderrors.ErrAccessDenied) {
+			status = 403
+		}
+		return nil, nil, nil, status, map[string]string{"message": fmt.Sprintf("Cannot publish rulebook: %v", err)}
+	}
+	var pinnedGraph json.RawMessage
+	if rulebookHasProfileReads(compiled) {
+		pinnedGraph, err = codeRulebookGraphJSON(compiled)
+		if err != nil {
+			return nil, nil, nil, 500, map[string]string{"message": "Failed to pin rulebook profile dependencies"}
+		}
 	}
 	now := time.Now()
-	return &now, &actorID, 0, nil
+	return &now, &actorID, pinnedGraph, 0, nil
 }
 
 // TransitionStatus moves a rulebook version through Draft -> Testing -> Live -> Archived.
@@ -761,18 +780,19 @@ func (s *RulebookAPIService) TransitionStatus(ctx context.Context, companyID, ac
 
 	var pubAt *time.Time
 	var pubBy *string
+	var pinnedGraph json.RawMessage
 	setLive := false
 	if target == domain.RulebookVersionStatusLive {
 		var status int
 		var errResp any
-		pubAt, pubBy, status, errResp = s.preparePublishTransition(ctx, companyID, actorID, rulebookRec, ver)
+		pubAt, pubBy, pinnedGraph, status, errResp = s.preparePublishTransition(ctx, companyID, actorID, rulebookRec, ver)
 		if status != 0 {
 			return status, errResp
 		}
 		setLive = true
 	}
 
-	updatedRulebook, updatedVersion, err := s.store.SetVersionStatus(ctx, rulebookRec.ID, version, target, pubBy, pubAt, setLive)
+	updatedRulebook, updatedVersion, err := s.setVersionStatusPersistGraph(ctx, rulebookRec.ID, version, target, pubBy, pubAt, setLive, pinnedGraph)
 	if err != nil {
 		return 500, map[string]string{"message": "Failed to update rulebook status"}
 	}
@@ -887,6 +907,16 @@ func (s *RulebookAPIService) loadBacktestThreads(
 	return threads, 0, nil
 }
 
+func appendBacktestExample(resp *BacktestRulebookResponse, item postgres.BacktestThreadData, added, resolved, unchanged []BacktestViolation, wouldPass bool, maxExamples int) {
+	if len(resp.Examples) >= maxExamples || (len(added) == 0 && len(resolved) == 0 && len(unchanged) == 0) {
+		return
+	}
+	resp.Examples = append(resp.Examples, BacktestThreadExample{
+		ThreadID: item.Thread.ID, Status: string(item.Thread.Status), Refs: item.Thread.Refs,
+		Tags: item.Thread.Tags, Added: added, Resolved: resolved, Unchanged: unchanged, WouldPass: wouldPass,
+	})
+}
+
 func (s *RulebookAPIService) evaluateBacktestThread(
 	ctx context.Context,
 	companyID string,
@@ -896,21 +926,21 @@ func (s *RulebookAPIService) evaluateBacktestThread(
 	relProvider backtestRelationProvider,
 	resp *BacktestRulebookResponse,
 	maxExamples int,
-) {
+) bool {
 	resp.ThreadsEvaluated++
-	candViolations, err := replayThreadWithRelations(ctx, candidateBundle, item, privateKeys, companyID, relProvider)
+	candViolations, candMissing, err := replayThreadWithRelationsReport(ctx, candidateBundle, item, privateKeys, companyID, relProvider)
 	if err != nil {
 		s.logger.Warn("candidate backtest replay error", zap.String("thread_id", item.Thread.ID), zap.Error(err))
-		return
+		return candMissing
 	}
 	var baseViolations []BacktestViolation
+	var baseMissing bool
 	if baselineBundle != nil {
-		baseViolations, err = replayThreadWithRelations(ctx, baselineBundle, item, privateKeys, companyID, relProvider)
+		baseViolations, baseMissing, err = replayThreadWithRelationsReport(ctx, baselineBundle, item, privateKeys, companyID, relProvider)
 		if err != nil {
 			s.logger.Warn("baseline backtest replay error", zap.String("thread_id", item.Thread.ID), zap.Error(err))
 		}
 	}
-
 	if len(candViolations) == 0 {
 		resp.WouldPass++
 	} else {
@@ -918,25 +948,28 @@ func (s *RulebookAPIService) evaluateBacktestThread(
 	}
 	resp.CandidateViolations += len(candViolations)
 	resp.BaselineViolations += len(baseViolations)
-
 	added, resolved, unchanged := diffViolations(baseViolations, candViolations)
 	resp.NewViolations += len(added)
 	resp.ResolvedViolations += len(resolved)
 	resp.UnchangedViolations += len(unchanged)
+	appendBacktestExample(resp, item, added, resolved, unchanged, len(candViolations) == 0, maxExamples)
+	return candMissing || baseMissing
+}
 
-	hasAny := len(added) > 0 || len(resolved) > 0 || len(unchanged) > 0
-	if len(resp.Examples) < maxExamples && hasAny {
-		resp.Examples = append(resp.Examples, BacktestThreadExample{
-			ThreadID:  item.Thread.ID,
-			Status:    string(item.Thread.Status),
-			Refs:      item.Thread.Refs,
-			Tags:      item.Thread.Tags,
-			Added:     added,
-			Resolved:  resolved,
-			Unchanged: unchanged,
-			WouldPass: len(candViolations) == 0,
-		})
+func (s *RulebookAPIService) validateBacktestProfileReads(ctx context.Context, companyID, importerTeamID string, candidate *rulebook.Rulebook, overrides map[string]*rulebook.Rulebook, privateKeys []string) (int, any) {
+	if rulebookHasProfileReads(candidate) {
+		if status, errResp := s.syncValidateProfileReads(ctx, companyID, importerTeamID, candidate, false, privateKeys); status != 0 {
+			return status, errResp
+		}
 	}
+	for _, ov := range overrides {
+		if rulebookHasProfileReads(ov) {
+			if status, errResp := s.syncValidateProfileReads(ctx, companyID, importerTeamID, ov, false, privateKeys); status != 0 {
+				return status, errResp
+			}
+		}
+	}
+	return 0, nil
 }
 
 func (s *RulebookAPIService) prepareBacktestCandidate(
@@ -962,6 +995,9 @@ func (s *RulebookAPIService) prepareBacktestCandidate(
 			"message": "Failed to resolve candidate rulebook imports",
 			"errors":  []string{err.Error()},
 		}
+	}
+	if statusCode, errResp := s.validateBacktestProfileReads(ctx, companyID, importerTeamID, candidate, overrides, req.PrivateKeys); statusCode != 0 {
+		return nil, nil, nil, nil, false, statusCode, errResp
 	}
 	candidateBundle, err := s.codeRulebooks.BuildBundleForCandidate(ctx, companyID, candidate, overrides)
 	if err != nil {
@@ -1009,11 +1045,17 @@ func (s *RulebookAPIService) backtestRulebookWithThreads(
 	}
 
 	relProvider, _ := s.backtest.(backtestRelationProvider)
+	missingProfileEvidence := false
 	for _, item := range threads {
 		if err := ctx.Err(); err != nil {
 			return 499, map[string]string{"message": "Backtest cancelled"}
 		}
-		s.evaluateBacktestThread(ctx, companyID, candidateBundle, baselineBundle, item, req.PrivateKeys, relProvider, &resp, maxExamples)
+		if s.evaluateBacktestThread(ctx, companyID, candidateBundle, baselineBundle, item, req.PrivateKeys, relProvider, &resp, maxExamples) {
+			missingProfileEvidence = true
+		}
+	}
+	if missingProfileEvidence {
+		resp.Warnings = append(resp.Warnings, "Some historical steps lacked recorded profile decision evidence and were marked unavailable; current profile values were not substituted.")
 	}
 	return 200, resp
 }
@@ -1101,11 +1143,7 @@ func (v *rulebookAPIDraftImportValidator) validateStoredDependency(
 	item domain.RulebookWithSelectedVersion,
 	depth int,
 ) error {
-	vCopy := item.Version
-	if !isCodeRulebookVersion(&vCopy) {
-		return fmt.Errorf("imported rulebook %q v%d is not a code rulebook", impName, verNum)
-	}
-	depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits)
+	depRB, err := rulebook.Compile(item.Version.Content, rulebook.DefaultLimits)
 	if err != nil {
 		return fmt.Errorf("imported rulebook %q v%d is invalid: %w", impName, verNum, err)
 	}
@@ -1362,6 +1400,77 @@ func rulebookAPIReplayThreadEnd(
 	return nil
 }
 
+func unavailableProfileViolation(stepName string, m rulebook.MatchedProfileRead, msg string) BacktestViolation {
+	return BacktestViolation{
+		Step: stepName, Rule: m.Rule, SourceRulebook: m.Rulebook, SourceVersion: m.RulebookVersion,
+		Severity: "error", Outcome: "unavailable", Message: msg,
+	}
+}
+
+func replayOneProfileDecision(ctx context.Context, bundle *rulebook.Bundle, item postgres.BacktestThreadData, rec domain.ProfileDecisionRecord, privateKeys []string, companyID string, relProvider backtestRelationProvider, covered map[string]int, state *rulebookAPIReplayState) (bool, error) {
+	matched := bundle.MatchingBeforeProfileReads(rec.StepName)
+	if len(matched) == 0 {
+		return false, nil
+	}
+	switch rec.Decision {
+	case "allowed", "observed_denied", "observed_unavailable":
+		covered[rec.StepName]++
+	}
+	res, err := ReplayBeforeDecision(ctx, bundle, item.Thread, replayHistoryBefore(item.Steps, rec), rec, ReplayBeforeOptions{
+		Relations:   rulebookAPIRelationResolverAt(relProvider, companyID, rec.AsOf),
+		PrivateKeys: privateKeys,
+	})
+	if err != nil {
+		if errors.Is(err, ErrProfileDecisionUnavailable) {
+			msg := missingProfileReplayMessage
+			var profErr *ProfileDecisionError
+			if errors.As(err, &profErr) && profErr.Message != "" {
+				msg = profErr.Message
+			}
+			state.violations = append(state.violations, unavailableProfileViolation(rec.StepName, matched[0], msg))
+			return true, nil
+		}
+		return false, err
+	}
+	state.violations = rulebookAPIAppendVerdictViolations(state.violations, rec.StepName, res.Verdicts)
+	return false, nil
+}
+
+func replayUncoveredProfileSteps(bundle *rulebook.Bundle, steps []rulebook.Step, covered map[string]int, state *rulebookAPIReplayState) bool {
+	missing := false
+	for _, step := range steps {
+		if bundle.CheckStepScope(step.Name).Action != rulebook.StepScopeAllow {
+			continue
+		}
+		matched := bundle.MatchingBeforeProfileReads(step.Name)
+		if len(matched) == 0 {
+			continue
+		}
+		if covered[step.Name] > 0 {
+			covered[step.Name]--
+			continue
+		}
+		missing = true
+		state.violations = append(state.violations, unavailableProfileViolation(step.Name, matched[0], missingProfileReplayMessage))
+	}
+	return missing
+}
+
+func rulebookAPIReplayProfileDecisions(ctx context.Context, bundle *rulebook.Bundle, item postgres.BacktestThreadData, privateKeys []string, companyID string, relProvider backtestRelationProvider, state *rulebookAPIReplayState) (bool, error) {
+	if !bundleHasBeforeProfileReads(bundle) {
+		return false, nil
+	}
+	covered, missing := map[string]int{}, false
+	for _, rec := range item.ProfileDecisions {
+		m, err := replayOneProfileDecision(ctx, bundle, item, rec, privateKeys, companyID, relProvider, covered, state)
+		if err != nil {
+			return false, err
+		}
+		missing = missing || m
+	}
+	return replayUncoveredProfileSteps(bundle, item.Steps, covered, state) || missing, nil
+}
+
 func replayThreadWithRelations(
 	ctx context.Context,
 	bundle *rulebook.Bundle,
@@ -1370,6 +1479,18 @@ func replayThreadWithRelations(
 	companyID string,
 	relProvider backtestRelationProvider,
 ) ([]BacktestViolation, error) {
+	violations, _, err := replayThreadWithRelationsReport(ctx, bundle, item, privateKeys, companyID, relProvider)
+	return violations, err
+}
+
+func replayThreadWithRelationsReport(
+	ctx context.Context,
+	bundle *rulebook.Bundle,
+	item postgres.BacktestThreadData,
+	privateKeys []string,
+	companyID string,
+	relProvider backtestRelationProvider,
+) ([]BacktestViolation, bool, error) {
 	state := &rulebookAPIReplayState{
 		seen:    make([]rulebook.Step, 0, len(item.Steps)),
 		omitted: map[string]int64{},
@@ -1383,28 +1504,32 @@ func replayThreadWithRelations(
 			PrivateKeys: privateKeys,
 		})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		state.nextSteps = rulebook.ApplyNextStepTransition(state.nextSteps, nil, startRes.NextSteps, startAt.Format(time.RFC3339Nano))
 	}
 	for i := range item.Steps {
 		if err := rulebookAPIReplayStep(ctx, bundle, item, item.Steps[i], privateKeys, companyID, relProvider, state); err != nil {
-			return nil, err
+			return nil, false, err
 		}
+	}
+	missingProfileEvidence, err := rulebookAPIReplayProfileDecisions(ctx, bundle, item, privateKeys, companyID, relProvider, state)
+	if err != nil {
+		return nil, false, err
 	}
 
 	afterViolations, err := replayAfterRulesWithRelations(ctx, bundle, item, privateKeys, time.Now().UTC(), companyID, relProvider)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	state.violations = append(state.violations, afterViolations...)
 
 	if item.Thread.Status.IsTerminal() {
 		if err := rulebookAPIReplayThreadEnd(ctx, bundle, item, privateKeys, companyID, relProvider, state); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return state.violations, nil
+	return state.violations, missingProfileEvidence, nil
 }
 
 func parseStepTimestamp(raw string) (time.Time, bool) {
@@ -2007,11 +2132,7 @@ func (w *rulebookAPIDeprecatedWalker) visitStoredImport(
 	if !ok {
 		return
 	}
-	vCopy := item.Version
-	if !isCodeRulebookVersion(&vCopy) {
-		return
-	}
-	if depRB, err := rulebook.Compile(vCopy.Content, rulebook.DefaultLimits); err == nil && len(depRB.Imports) > 0 {
+	if depRB, err := rulebook.Compile(item.Version.Content, rulebook.DefaultLimits); err == nil && len(depRB.Imports) > 0 {
 		w.walk(depRB.Imports, depth+1)
 	}
 }

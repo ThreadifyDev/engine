@@ -10,6 +10,7 @@ import (
 	"math"
 	"strconv"
 	"sync/atomic"
+	domain1 "threadify-go/shared/domain"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/introspection"
@@ -30,11 +31,8 @@ type Config = graphql.Config[ResolverRoot, DirectiveRoot, ComplexityRoot]
 
 type ResolverRoot interface {
 	EntityProfile() EntityProfileResolver
-	Graph() GraphResolver
-	GraphNode() GraphNodeResolver
 	HashChainStatus() HashChainStatusResolver
 	Mutation() MutationResolver
-	NotificationConfig() NotificationConfigResolver
 	Query() QueryResolver
 	RulebookDeprecation() RulebookDeprecationResolver
 	RulebookImporter() RulebookImporterResolver
@@ -98,18 +96,6 @@ type ComplexityRoot struct {
 		Wait        func(childComplexity int) int
 	}
 
-	CustomMetricDefinition struct {
-		Field         func(childComplexity int) int
-		Filters       func(childComplexity int) int
-		Granularity   func(childComplexity int) int
-		GroupBy       func(childComplexity int) int
-		Name          func(childComplexity int) int
-		Operation     func(childComplexity int) int
-		StepName      func(childComplexity int) int
-		Target        func(childComplexity int) int
-		Visualisation func(childComplexity int) int
-	}
-
 	EntityProfile struct {
 		CompanyID       func(childComplexity int) int
 		ComputedMetrics func(childComplexity int, rangeArg *string) int
@@ -155,11 +141,11 @@ type ComplexityRoot struct {
 	}
 
 	EntityTypeMetricConfig struct {
-		CustomDefinition func(childComplexity int) int
-		ID               func(childComplexity int) int
-		Name             func(childComplexity int) int
-		Parameters       func(childComplexity int) int
-		TemplateID       func(childComplexity int) int
+		GroupBy func(childComplexity int) int
+		ID      func(childComplexity int) int
+		Key     func(childComplexity int) int
+		Name    func(childComplexity int) int
+		Unit    func(childComplexity int) int
 	}
 
 	FlowGraphEdge struct {
@@ -193,27 +179,6 @@ type ComplexityRoot struct {
 		Message  func(childComplexity int) int
 		Nodes    func(childComplexity int) int
 		Severity func(childComplexity int) int
-	}
-
-	Graph struct {
-		EntryPoints   func(childComplexity int) int
-		Nodes         func(childComplexity int) int
-		TerminalSteps func(childComplexity int) int
-	}
-
-	GraphNode struct {
-		BusinessContext func(childComplexity int) int
-		DependsOn       func(childComplexity int) int
-		ID              func(childComplexity int) int
-		MaxDuration     func(childComplexity int) int
-		Mode            func(childComplexity int) int
-		Next            func(childComplexity int) int
-		Owner           func(childComplexity int) int
-		ParentGroup     func(childComplexity int) int
-		Required        func(childComplexity int) int
-		Steps           func(childComplexity int) int
-		Timeout         func(childComplexity int) int
-		Type            func(childComplexity int) int
 	}
 
 	HashChainStatus struct {
@@ -343,11 +308,6 @@ type ComplexityRoot struct {
 		Steps    func(childComplexity int) int
 	}
 
-	NotificationConfig struct {
-		DefaultScope func(childComplexity int) int
-		RoleDefaults func(childComplexity int) int
-	}
-
 	NotificationSummary struct {
 		CriticalCount      func(childComplexity int) int
 		ExecutionCount     func(childComplexity int) int
@@ -400,6 +360,34 @@ type ComplexityRoot struct {
 		Label        func(childComplexity int) int
 		SQL          func(childComplexity int) int
 		Unit         func(childComplexity int) int
+	}
+
+	ProfileDecision struct {
+		Actor           func(childComplexity int) int
+		AsOf            func(childComplexity int) int
+		Decision        func(childComplexity int) int
+		Inputs          func(childComplexity int) int
+		InvocationID    func(childComplexity int) int
+		Message         func(childComplexity int) int
+		RulebookName    func(childComplexity int) int
+		RulebookVersion func(childComplexity int) int
+		Seq             func(childComplexity int) int
+		StepCount       func(childComplexity int) int
+		StepName        func(childComplexity int) int
+	}
+
+	ProfileDecisionInput struct {
+		AllTime        func(childComplexity int) int
+		Metric         func(childComplexity int) int
+		Profile        func(childComplexity int) int
+		ProfileID      func(childComplexity int) int
+		ProfileTeamID  func(childComplexity int) int
+		ProfileVersion func(childComplexity int) int
+		RefKey         func(childComplexity int) int
+		RefValue       func(childComplexity int) int
+		StartTime      func(childComplexity int) int
+		Value          func(childComplexity int) int
+		Window         func(childComplexity int) int
 	}
 
 	ProfileDefinition struct {
@@ -457,6 +445,25 @@ type ComplexityRoot struct {
 		Unit     func(childComplexity int) int
 	}
 
+	ProfileMetricValue struct {
+		AllTime   func(childComplexity int) int
+		Metric    func(childComplexity int) int
+		StartTime func(childComplexity int) int
+		Value     func(childComplexity int) int
+		Window    func(childComplexity int) int
+	}
+
+	ProfileValuesSnapshot struct {
+		AsOf      func(childComplexity int) int
+		ProfileID func(childComplexity int) int
+		RefKeys   func(childComplexity int) int
+		RefValue  func(childComplexity int) int
+		Slug      func(childComplexity int) int
+		TeamID    func(childComplexity int) int
+		Values    func(childComplexity int) int
+		Version   func(childComplexity int) int
+	}
+
 	ProfilesSdk struct {
 		Etag  func(childComplexity int) int
 		Types func(childComplexity int) int
@@ -485,18 +492,17 @@ type ComplexityRoot struct {
 		JobRuns                      func(childComplexity int, job *string, threadID *string, status *string, limit *int) int
 		Jobs                         func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		JobsSdk                      func(childComplexity int) int
-		MetricsTemplates             func(childComplexity int) int
 		NangoConnector               func(childComplexity int, team *string) int
 		ProfileDefinition            func(childComplexity int, slug string, version *int, status *string) int
 		ProfileDefinitions           func(childComplexity int, search *string, team *string, limit *int, offset *int) int
 		ProfileTest                  func(childComplexity int, input ProfileTestInput) int
+		ProfileValues                func(childComplexity int, input ProfileValuesInput) int
 		ProfileVersions              func(childComplexity int, slug string) int
 		ProfilesSdk                  func(childComplexity int) int
 		ResolveActors                func(childComplexity int, ids []string) int
 		Roles                        func(childComplexity int, level string) int
 		Rulebook                     func(childComplexity int, id *string, name *string, version *int, status *string) int
 		RulebookDraft                func(childComplexity int, input RulebookDraftInput) int
-		RulebookGraph                func(childComplexity int, name string, version *int) int
 		RulebookPaths                func(childComplexity int, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) int
 		RulebookReach                func(childComplexity int, name string) int
 		RulebookResults              func(childComplexity int, name string, version *int, days *int) int
@@ -621,14 +627,6 @@ type ComplexityRoot struct {
 	RulebookDraftSuggestion struct {
 		Soon func(childComplexity int) int
 		Text func(childComplexity int) int
-	}
-
-	RulebookGraph struct {
-		Graph              func(childComplexity int) int
-		NotificationConfig func(childComplexity int) int
-		Parties            func(childComplexity int) int
-		Transitions        func(childComplexity int) int
-		Validation         func(childComplexity int) int
 	}
 
 	RulebookImportRef struct {
@@ -906,6 +904,7 @@ type ComplexityRoot struct {
 		Notifications       func(childComplexity int, options *domain.ThreadNotificationQueryOptions) int
 		OmittedSteps        func(childComplexity int) int
 		OwnerID             func(childComplexity int) int
+		ProfileDecisions    func(childComplexity int) int
 		Refs                func(childComplexity int) int
 		RulebookID          func(childComplexity int) int
 		RulebookName        func(childComplexity int) int
@@ -958,19 +957,6 @@ type ComplexityRoot struct {
 		ViolationType    func(childComplexity int) int
 	}
 
-	Transition struct {
-		From       func(childComplexity int) int
-		MaxRetries func(childComplexity int) int
-		Timeout    func(childComplexity int) int
-		To         func(childComplexity int) int
-	}
-
-	Validation struct {
-		AllowMultipleTerminals    func(childComplexity int) int
-		MaxDuration               func(childComplexity int) int
-		MultipleTerminalsSeverity func(childComplexity int) int
-	}
-
 	ValidationIssue struct {
 		Actual   func(childComplexity int) int
 		Expected func(childComplexity int) int
@@ -1006,12 +992,6 @@ type EntityProfileResolver interface {
 	ComputedMetrics(ctx context.Context, obj *EntityProfile, rangeArg *string) (scalars.JSON, error)
 	DeliveryHealth(ctx context.Context, obj *EntityProfile, rangeArg *string) (scalars.JSON, error)
 }
-type GraphResolver interface {
-	Nodes(ctx context.Context, obj *domain.Graph) ([]*domain.GraphNode, error)
-}
-type GraphNodeResolver interface {
-	BusinessContext(ctx context.Context, obj *domain.GraphNode) (scalars.JSON, error)
-}
 type HashChainStatusResolver interface {
 	LastVerifiedAt(ctx context.Context, obj *domain.HashChainStatus) (string, error)
 
@@ -1023,9 +1003,6 @@ type HashChainStatusResolver interface {
 type MutationResolver interface {
 	RecordLLMUsage(ctx context.Context, tokens int) (bool, error)
 }
-type NotificationConfigResolver interface {
-	RoleDefaults(ctx context.Context, obj *domain.NotificationConfig) (scalars.JSON, error)
-}
 type QueryResolver interface {
 	Thread(ctx context.Context, id string) (*domain.Thread, error)
 	Threads(ctx context.Context, actor *string, rulebookName *string, rulebookVersion *int, status *string, tags []string, refs map[string]any, refKey *string, refValue *string, startedAfter *string, startedBefore *string, completedAfter *string, completedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
@@ -1033,7 +1010,6 @@ type QueryResolver interface {
 	ThreadsByRef(ctx context.Context, refKey *string, refValue string, status *string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	EntityProfileHistory(ctx context.Context, profileID string, status *string, startedAfter *string, startedBefore *string, limit *int, offset *int) (*domain.ThreadConnection, error)
 	ThreadChain(ctx context.Context, rootID string, maxDepth *int) ([]*domain.Thread, error)
-	RulebookGraph(ctx context.Context, name string, version *int) (*domain.RulebookGraph, error)
 	StepHistory(ctx context.Context, threadID string, stepName string, idempotencyKey *string, limit *int, offset *int, startAt *string, endAt *string, activityType *string, actor *string) ([]*domain.StepHistory, error)
 	ValidationResults(ctx context.Context, threadID string, stepName string, idempotencyKey string) ([]*domain.ValidationResultInfo, error)
 	ResolveActors(ctx context.Context, ids []string) ([]*domain.ActorInfo, error)
@@ -1054,7 +1030,6 @@ type QueryResolver interface {
 	BillingPlan(ctx context.Context) (scalars.JSON, error)
 	EntityProfileView(ctx context.Context, typeID string) (scalars.JSON, error)
 	EntityProfileTypeDefinitions(ctx context.Context) (scalars.JSON, error)
-	MetricsTemplates(ctx context.Context) (scalars.JSON, error)
 	AgentStatus(ctx context.Context) (scalars.JSON, error)
 	FusedConnector(ctx context.Context, team *string) (scalars.JSON, error)
 	NangoConnector(ctx context.Context, team *string) (scalars.JSON, error)
@@ -1074,6 +1049,7 @@ type QueryResolver interface {
 	ProfileDefinition(ctx context.Context, slug string, version *int, status *string) (*ProfileDefinitionWithVersion, error)
 	ProfileVersions(ctx context.Context, slug string) (*ProfileDefinitionWithVersions, error)
 	ProfileTest(ctx context.Context, input ProfileTestInput) (*ProfileBacktest, error)
+	ProfileValues(ctx context.Context, input ProfileValuesInput) (*ProfileValuesSnapshot, error)
 	JobsSdk(ctx context.Context) (*JobsSdk, error)
 	Jobs(ctx context.Context, search *string, team *string, limit *int, offset *int) (*JobList, error)
 	Job(ctx context.Context, name string, version *int, status *string) (*JobWithVersion, error)
@@ -1136,6 +1112,7 @@ type ThreadResolver interface {
 	OmittedSteps(ctx context.Context, obj *domain.Thread) (scalars.JSON, error)
 	Denials(ctx context.Context, obj *domain.Thread) ([]*StepDenial, error)
 	NextSteps(ctx context.Context, obj *domain.Thread) ([]*NextStepExpectation, error)
+	ProfileDecisions(ctx context.Context, obj *domain.Thread) ([]*ProfileDecision, error)
 }
 type ThreadNotificationResolver interface {
 	Details(ctx context.Context, obj *domain.ThreadNotification) (scalars.JSON, error)
@@ -1360,61 +1337,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ComparisonTimer.Wait(childComplexity), true
 
-	case "CustomMetricDefinition.field":
-		if e.ComplexityRoot.CustomMetricDefinition.Field == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Field(childComplexity), true
-	case "CustomMetricDefinition.filters":
-		if e.ComplexityRoot.CustomMetricDefinition.Filters == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Filters(childComplexity), true
-	case "CustomMetricDefinition.granularity":
-		if e.ComplexityRoot.CustomMetricDefinition.Granularity == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Granularity(childComplexity), true
-	case "CustomMetricDefinition.groupBy":
-		if e.ComplexityRoot.CustomMetricDefinition.GroupBy == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.GroupBy(childComplexity), true
-	case "CustomMetricDefinition.name":
-		if e.ComplexityRoot.CustomMetricDefinition.Name == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Name(childComplexity), true
-	case "CustomMetricDefinition.operation":
-		if e.ComplexityRoot.CustomMetricDefinition.Operation == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Operation(childComplexity), true
-	case "CustomMetricDefinition.stepName":
-		if e.ComplexityRoot.CustomMetricDefinition.StepName == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.StepName(childComplexity), true
-	case "CustomMetricDefinition.target":
-		if e.ComplexityRoot.CustomMetricDefinition.Target == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Target(childComplexity), true
-	case "CustomMetricDefinition.visualisation":
-		if e.ComplexityRoot.CustomMetricDefinition.Visualisation == nil {
-			break
-		}
-
-		return e.ComplexityRoot.CustomMetricDefinition.Visualisation(childComplexity), true
-
 	case "EntityProfile.companyId":
 		if e.ComplexityRoot.EntityProfile.CompanyID == nil {
 			break
@@ -1621,36 +1543,36 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.EntityProfileType.UpdatedAt(childComplexity), true
 
-	case "EntityTypeMetricConfig.customDefinition":
-		if e.ComplexityRoot.EntityTypeMetricConfig.CustomDefinition == nil {
+	case "EntityTypeMetricConfig.groupBy":
+		if e.ComplexityRoot.EntityTypeMetricConfig.GroupBy == nil {
 			break
 		}
 
-		return e.ComplexityRoot.EntityTypeMetricConfig.CustomDefinition(childComplexity), true
+		return e.ComplexityRoot.EntityTypeMetricConfig.GroupBy(childComplexity), true
 	case "EntityTypeMetricConfig.id":
 		if e.ComplexityRoot.EntityTypeMetricConfig.ID == nil {
 			break
 		}
 
 		return e.ComplexityRoot.EntityTypeMetricConfig.ID(childComplexity), true
+	case "EntityTypeMetricConfig.key":
+		if e.ComplexityRoot.EntityTypeMetricConfig.Key == nil {
+			break
+		}
+
+		return e.ComplexityRoot.EntityTypeMetricConfig.Key(childComplexity), true
 	case "EntityTypeMetricConfig.name":
 		if e.ComplexityRoot.EntityTypeMetricConfig.Name == nil {
 			break
 		}
 
 		return e.ComplexityRoot.EntityTypeMetricConfig.Name(childComplexity), true
-	case "EntityTypeMetricConfig.parameters":
-		if e.ComplexityRoot.EntityTypeMetricConfig.Parameters == nil {
+	case "EntityTypeMetricConfig.unit":
+		if e.ComplexityRoot.EntityTypeMetricConfig.Unit == nil {
 			break
 		}
 
-		return e.ComplexityRoot.EntityTypeMetricConfig.Parameters(childComplexity), true
-	case "EntityTypeMetricConfig.templateId":
-		if e.ComplexityRoot.EntityTypeMetricConfig.TemplateID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.EntityTypeMetricConfig.TemplateID(childComplexity), true
+		return e.ComplexityRoot.EntityTypeMetricConfig.Unit(childComplexity), true
 
 	case "FlowGraphEdge.from":
 		if e.ComplexityRoot.FlowGraphEdge.From == nil {
@@ -1781,98 +1703,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.FlowGraphWarning.Severity(childComplexity), true
-
-	case "Graph.entryPoints":
-		if e.ComplexityRoot.Graph.EntryPoints == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Graph.EntryPoints(childComplexity), true
-	case "Graph.nodes":
-		if e.ComplexityRoot.Graph.Nodes == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Graph.Nodes(childComplexity), true
-	case "Graph.terminalSteps":
-		if e.ComplexityRoot.Graph.TerminalSteps == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Graph.TerminalSteps(childComplexity), true
-
-	case "GraphNode.businessContext":
-		if e.ComplexityRoot.GraphNode.BusinessContext == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.BusinessContext(childComplexity), true
-	case "GraphNode.dependsOn":
-		if e.ComplexityRoot.GraphNode.DependsOn == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.DependsOn(childComplexity), true
-	case "GraphNode.id":
-		if e.ComplexityRoot.GraphNode.ID == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.ID(childComplexity), true
-	case "GraphNode.maxDuration":
-		if e.ComplexityRoot.GraphNode.MaxDuration == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.MaxDuration(childComplexity), true
-	case "GraphNode.mode":
-		if e.ComplexityRoot.GraphNode.Mode == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Mode(childComplexity), true
-	case "GraphNode.next":
-		if e.ComplexityRoot.GraphNode.Next == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Next(childComplexity), true
-	case "GraphNode.owner":
-		if e.ComplexityRoot.GraphNode.Owner == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Owner(childComplexity), true
-	case "GraphNode.parentGroup":
-		if e.ComplexityRoot.GraphNode.ParentGroup == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.ParentGroup(childComplexity), true
-	case "GraphNode.required":
-		if e.ComplexityRoot.GraphNode.Required == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Required(childComplexity), true
-	case "GraphNode.steps":
-		if e.ComplexityRoot.GraphNode.Steps == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Steps(childComplexity), true
-	case "GraphNode.timeout":
-		if e.ComplexityRoot.GraphNode.Timeout == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Timeout(childComplexity), true
-	case "GraphNode.type":
-		if e.ComplexityRoot.GraphNode.Type == nil {
-			break
-		}
-
-		return e.ComplexityRoot.GraphNode.Type(childComplexity), true
 
 	case "HashChainStatus.algorithm":
 		if e.ComplexityRoot.HashChainStatus.Algorithm == nil {
@@ -2454,19 +2284,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.NextStepExpectation.Steps(childComplexity), true
 
-	case "NotificationConfig.defaultScope":
-		if e.ComplexityRoot.NotificationConfig.DefaultScope == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NotificationConfig.DefaultScope(childComplexity), true
-	case "NotificationConfig.roleDefaults":
-		if e.ComplexityRoot.NotificationConfig.RoleDefaults == nil {
-			break
-		}
-
-		return e.ComplexityRoot.NotificationConfig.RoleDefaults(childComplexity), true
-
 	case "NotificationSummary.criticalCount":
 		if e.ComplexityRoot.NotificationSummary.CriticalCount == nil {
 			break
@@ -2706,6 +2523,140 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ProfileBacktestMetric.Unit(childComplexity), true
 
+	case "ProfileDecision.actor":
+		if e.ComplexityRoot.ProfileDecision.Actor == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.Actor(childComplexity), true
+	case "ProfileDecision.asOf":
+		if e.ComplexityRoot.ProfileDecision.AsOf == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.AsOf(childComplexity), true
+	case "ProfileDecision.decision":
+		if e.ComplexityRoot.ProfileDecision.Decision == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.Decision(childComplexity), true
+	case "ProfileDecision.inputs":
+		if e.ComplexityRoot.ProfileDecision.Inputs == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.Inputs(childComplexity), true
+	case "ProfileDecision.invocationId":
+		if e.ComplexityRoot.ProfileDecision.InvocationID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.InvocationID(childComplexity), true
+	case "ProfileDecision.message":
+		if e.ComplexityRoot.ProfileDecision.Message == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.Message(childComplexity), true
+	case "ProfileDecision.rulebookName":
+		if e.ComplexityRoot.ProfileDecision.RulebookName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.RulebookName(childComplexity), true
+	case "ProfileDecision.rulebookVersion":
+		if e.ComplexityRoot.ProfileDecision.RulebookVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.RulebookVersion(childComplexity), true
+	case "ProfileDecision.seq":
+		if e.ComplexityRoot.ProfileDecision.Seq == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.Seq(childComplexity), true
+	case "ProfileDecision.stepCount":
+		if e.ComplexityRoot.ProfileDecision.StepCount == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.StepCount(childComplexity), true
+	case "ProfileDecision.stepName":
+		if e.ComplexityRoot.ProfileDecision.StepName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecision.StepName(childComplexity), true
+
+	case "ProfileDecisionInput.allTime":
+		if e.ComplexityRoot.ProfileDecisionInput.AllTime == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.AllTime(childComplexity), true
+	case "ProfileDecisionInput.metric":
+		if e.ComplexityRoot.ProfileDecisionInput.Metric == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.Metric(childComplexity), true
+	case "ProfileDecisionInput.profile":
+		if e.ComplexityRoot.ProfileDecisionInput.Profile == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.Profile(childComplexity), true
+	case "ProfileDecisionInput.profileId":
+		if e.ComplexityRoot.ProfileDecisionInput.ProfileID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.ProfileID(childComplexity), true
+	case "ProfileDecisionInput.profileTeamId":
+		if e.ComplexityRoot.ProfileDecisionInput.ProfileTeamID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.ProfileTeamID(childComplexity), true
+	case "ProfileDecisionInput.profileVersion":
+		if e.ComplexityRoot.ProfileDecisionInput.ProfileVersion == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.ProfileVersion(childComplexity), true
+	case "ProfileDecisionInput.refKey":
+		if e.ComplexityRoot.ProfileDecisionInput.RefKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.RefKey(childComplexity), true
+	case "ProfileDecisionInput.refValue":
+		if e.ComplexityRoot.ProfileDecisionInput.RefValue == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.RefValue(childComplexity), true
+	case "ProfileDecisionInput.startTime":
+		if e.ComplexityRoot.ProfileDecisionInput.StartTime == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.StartTime(childComplexity), true
+	case "ProfileDecisionInput.value":
+		if e.ComplexityRoot.ProfileDecisionInput.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.Value(childComplexity), true
+	case "ProfileDecisionInput.window":
+		if e.ComplexityRoot.ProfileDecisionInput.Window == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileDecisionInput.Window(childComplexity), true
+
 	case "ProfileDefinition.createdAt":
 		if e.ComplexityRoot.ProfileDefinition.CreatedAt == nil {
 			break
@@ -2934,6 +2885,86 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ProfileMetricDef.Unit(childComplexity), true
 
+	case "ProfileMetricValue.allTime":
+		if e.ComplexityRoot.ProfileMetricValue.AllTime == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricValue.AllTime(childComplexity), true
+	case "ProfileMetricValue.metric":
+		if e.ComplexityRoot.ProfileMetricValue.Metric == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricValue.Metric(childComplexity), true
+	case "ProfileMetricValue.startTime":
+		if e.ComplexityRoot.ProfileMetricValue.StartTime == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricValue.StartTime(childComplexity), true
+	case "ProfileMetricValue.value":
+		if e.ComplexityRoot.ProfileMetricValue.Value == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricValue.Value(childComplexity), true
+	case "ProfileMetricValue.window":
+		if e.ComplexityRoot.ProfileMetricValue.Window == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileMetricValue.Window(childComplexity), true
+
+	case "ProfileValuesSnapshot.asOf":
+		if e.ComplexityRoot.ProfileValuesSnapshot.AsOf == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.AsOf(childComplexity), true
+	case "ProfileValuesSnapshot.profileId":
+		if e.ComplexityRoot.ProfileValuesSnapshot.ProfileID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.ProfileID(childComplexity), true
+	case "ProfileValuesSnapshot.refKeys":
+		if e.ComplexityRoot.ProfileValuesSnapshot.RefKeys == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.RefKeys(childComplexity), true
+	case "ProfileValuesSnapshot.refValue":
+		if e.ComplexityRoot.ProfileValuesSnapshot.RefValue == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.RefValue(childComplexity), true
+	case "ProfileValuesSnapshot.slug":
+		if e.ComplexityRoot.ProfileValuesSnapshot.Slug == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.Slug(childComplexity), true
+	case "ProfileValuesSnapshot.teamId":
+		if e.ComplexityRoot.ProfileValuesSnapshot.TeamID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.TeamID(childComplexity), true
+	case "ProfileValuesSnapshot.values":
+		if e.ComplexityRoot.ProfileValuesSnapshot.Values == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.Values(childComplexity), true
+	case "ProfileValuesSnapshot.version":
+		if e.ComplexityRoot.ProfileValuesSnapshot.Version == nil {
+			break
+		}
+
+		return e.ComplexityRoot.ProfileValuesSnapshot.Version(childComplexity), true
+
 	case "ProfilesSdk.etag":
 		if e.ComplexityRoot.ProfilesSdk.Etag == nil {
 			break
@@ -3145,12 +3176,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.JobsSdk(childComplexity), true
-	case "Query.metricsTemplates":
-		if e.ComplexityRoot.Query.MetricsTemplates == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Query.MetricsTemplates(childComplexity), true
 	case "Query.nangoConnector":
 		if e.ComplexityRoot.Query.NangoConnector == nil {
 			break
@@ -3195,6 +3220,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.ProfileTest(childComplexity, args["input"].(ProfileTestInput)), true
+	case "Query.profileValues":
+		if e.ComplexityRoot.Query.ProfileValues == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profileValues_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfileValues(childComplexity, args["input"].(ProfileValuesInput)), true
 	case "Query.profileVersions":
 		if e.ComplexityRoot.Query.ProfileVersions == nil {
 			break
@@ -3256,17 +3292,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.RulebookDraft(childComplexity, args["input"].(RulebookDraftInput)), true
-	case "Query.rulebookGraph":
-		if e.ComplexityRoot.Query.RulebookGraph == nil {
-			break
-		}
-
-		args, err := ec.field_Query_rulebookGraph_args(ctx, rawArgs)
-		if err != nil {
-			return 0, false
-		}
-
-		return e.ComplexityRoot.Query.RulebookGraph(childComplexity, args["name"].(string), args["version"].(*int)), true
 	case "Query.rulebookPaths":
 		if e.ComplexityRoot.Query.RulebookPaths == nil {
 			break
@@ -3946,37 +3971,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.RulebookDraftSuggestion.Text(childComplexity), true
-
-	case "RulebookGraph.graph":
-		if e.ComplexityRoot.RulebookGraph.Graph == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookGraph.Graph(childComplexity), true
-	case "RulebookGraph.notificationConfig":
-		if e.ComplexityRoot.RulebookGraph.NotificationConfig == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookGraph.NotificationConfig(childComplexity), true
-	case "RulebookGraph.parties":
-		if e.ComplexityRoot.RulebookGraph.Parties == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookGraph.Parties(childComplexity), true
-	case "RulebookGraph.transitions":
-		if e.ComplexityRoot.RulebookGraph.Transitions == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookGraph.Transitions(childComplexity), true
-	case "RulebookGraph.validation":
-		if e.ComplexityRoot.RulebookGraph.Validation == nil {
-			break
-		}
-
-		return e.ComplexityRoot.RulebookGraph.Validation(childComplexity), true
 
 	case "RulebookImportRef.deprecation":
 		if e.ComplexityRoot.RulebookImportRef.Deprecation == nil {
@@ -5190,6 +5184,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Thread.OwnerID(childComplexity), true
+	case "Thread.profileDecisions":
+		if e.ComplexityRoot.Thread.ProfileDecisions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Thread.ProfileDecisions(childComplexity), true
 	case "Thread.refs":
 		if e.ComplexityRoot.Thread.Refs == nil {
 			break
@@ -5455,50 +5455,6 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.ThreadNotification.ViolationType(childComplexity), true
 
-	case "Transition.from":
-		if e.ComplexityRoot.Transition.From == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Transition.From(childComplexity), true
-	case "Transition.maxRetries":
-		if e.ComplexityRoot.Transition.MaxRetries == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Transition.MaxRetries(childComplexity), true
-	case "Transition.timeout":
-		if e.ComplexityRoot.Transition.Timeout == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Transition.Timeout(childComplexity), true
-	case "Transition.to":
-		if e.ComplexityRoot.Transition.To == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Transition.To(childComplexity), true
-
-	case "Validation.allowMultipleTerminals":
-		if e.ComplexityRoot.Validation.AllowMultipleTerminals == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Validation.AllowMultipleTerminals(childComplexity), true
-	case "Validation.maxDuration":
-		if e.ComplexityRoot.Validation.MaxDuration == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Validation.MaxDuration(childComplexity), true
-	case "Validation.multipleTerminalsSeverity":
-		if e.ComplexityRoot.Validation.MultipleTerminalsSeverity == nil {
-			break
-		}
-
-		return e.ComplexityRoot.Validation.MultipleTerminalsSeverity(childComplexity), true
-
 	case "ValidationIssue.actual":
 		if e.ComplexityRoot.ValidationIssue.Actual == nil {
 			break
@@ -5630,7 +5586,9 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalers := func() *graphql.InputUnmarshalerIndex {
 		return graphql.NewInputUnmarshalerIndex(
+			graphql.NewInputUnmarshaler("ProfileMetricValueRequest", ec.unmarshalInputProfileMetricValueRequest),
 			graphql.NewInputUnmarshaler("ProfileTestInput", ec.unmarshalInputProfileTestInput),
+			graphql.NewInputUnmarshaler("ProfileValuesInput", ec.unmarshalInputProfileValuesInput),
 			graphql.NewInputUnmarshaler("RulebookDraftInput", ec.unmarshalInputRulebookDraftInput),
 			graphql.NewInputUnmarshaler("RulebookPathDecision", ec.unmarshalInputRulebookPathDecision),
 			graphql.NewInputUnmarshaler("RulebookPathThresholds", ec.unmarshalInputRulebookPathThresholds),
@@ -5828,6 +5786,36 @@ type Thread {
   denials: [StepDenial!]!
   # Expected next step(s) currently pending on this thread (set via ` + "`" + `ctx.next(...)` + "`" + `)
   nextSteps: [NextStepExpectation!]!
+  # Immutable audit records of profile-backed ` + "`" + `before` + "`" + ` decisions on this thread, oldest first
+  profileDecisions: [ProfileDecision!]!
+}
+
+type ProfileDecisionInput {
+  profileId: ID!
+  profile: String!
+  profileVersion: Int!
+  profileTeamId: ID!
+  metric: String!
+  window: String
+  allTime: Boolean!
+  startTime: String
+  refKey: String!
+  refValue: String!
+  value: Int!
+}
+
+type ProfileDecision {
+  seq: Int!
+  invocationId: String
+  stepName: String!
+  actor: String
+  decision: String!
+  rulebookName: String!
+  rulebookVersion: Int!
+  asOf: String!
+  stepCount: Int!
+  inputs: [ProfileDecisionInput!]!
+  message: String
 }
 
 type NextStepExpectation {
@@ -5866,53 +5854,6 @@ type HashChainStatus {
   signatureVerified: Boolean!
   sealedAt: String
   seal: JSON
-}
-
-type RulebookGraph {
-  graph: Graph!
-  transitions: [Transition!]
-  validation: Validation
-  parties: [String!]
-  notificationConfig: NotificationConfig
-}
-
-type Graph {
-  nodes: [GraphNode!]!
-  entryPoints: [String!]!
-  terminalSteps: [String!]!
-}
-
-type GraphNode {
-  id: String!
-  owner: String
-  type: String!
-  mode: String
-  required: Boolean!
-  dependsOn: [String!]!
-  next: [String!]
-  steps: [String!]
-  timeout: String
-  maxDuration: String
-  businessContext: JSON
-  parentGroup: String
-}
-
-type Transition {
-  from: String!
-  to: [String!]!
-  timeout: String
-  maxRetries: Int!
-}
-
-type Validation {
-  maxDuration: String
-  allowMultipleTerminals: Boolean!
-  multipleTerminalsSeverity: String
-}
-
-type NotificationConfig {
-  defaultScope: String
-  roleDefaults: JSON
 }
 
 type Query {
@@ -5979,9 +5920,6 @@ type Query {
   # Get thread chain starting from root, following linkedThread relationships
   threadChain(rootId: ID!, maxDepth: Int = 3): [Thread!]!
   
-  # Get the legacy rulebook graph by name and version (version defaults to latest if not provided)
-  rulebookGraph(name: String!, version: Int): RulebookGraph!
-
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
     threadId: String!
@@ -6049,7 +5987,6 @@ type Query {
   entityProfileView(typeId: ID!): JSON!
   # Entity profile types with their slugs, metrics and archive state.
   entityProfileTypeDefinitions: JSON!
-  metricsTemplates: JSON!
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
@@ -6105,6 +6042,9 @@ type Query {
 
   # Backtest unsynced profile code read-only against historical entities.
   profileTest(input: ProfileTestInput!): ProfileBacktest!
+
+  # Evaluate scalar decision metrics for an entity at a consistent snapshot keyed by (slug, version, asOf).
+  profileValues(input: ProfileValuesInput!): ProfileValuesSnapshot!
 
   # ---------- Hosted jobs ----------
 
@@ -6284,24 +6224,12 @@ type EntityProfile {
   deliveryHealth(range: String): JSON
 }
 
-type CustomMetricDefinition {
-  name: String!
-  target: String
-  stepName: String
-  operation: String
-  field: String
-  filters: JSON
-  groupBy: String
-  granularity: String
-  visualisation: String
-}
-
 type EntityTypeMetricConfig {
-  id: String
-  templateId: String!
-  name: String
-  parameters: JSON
-  customDefinition: CustomMetricDefinition
+  id: String!
+  key: String!
+  name: String!
+  unit: String!
+  groupBy: [String!]!
 }
 
 type EntityProfileType {
@@ -6812,6 +6740,39 @@ type ProfileBacktest {
   warnings: [String!]!
 }
 
+input ProfileMetricValueRequest {
+  metric: String!
+  window: String
+  allTime: Boolean
+}
+
+input ProfileValuesInput {
+  slug: String!
+  refValue: String!
+  version: Int
+  asOf: String
+  metrics: [ProfileMetricValueRequest!]!
+}
+
+type ProfileMetricValue {
+  metric: String!
+  window: String
+  allTime: Boolean!
+  startTime: String
+  value: Int!
+}
+
+type ProfileValuesSnapshot {
+  profileId: ID!
+  slug: String!
+  version: Int!
+  teamId: ID!
+  refKeys: [String!]!
+  refValue: String!
+  asOf: String!
+  values: [ProfileMetricValue!]!
+}
+
 # ---------- Hosted jobs ----------
 
 type JobsSdk {
@@ -7107,30 +7068,6 @@ func (ec *executionContext) childFields_ComparisonTimer(ctx context.Context, fie
 	return nil, fmt.Errorf("no field named %q was found under type ComparisonTimer", field.Name)
 }
 
-func (ec *executionContext) childFields_CustomMetricDefinition(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "name":
-		return ec.fieldContext_CustomMetricDefinition_name(ctx, field)
-	case "target":
-		return ec.fieldContext_CustomMetricDefinition_target(ctx, field)
-	case "stepName":
-		return ec.fieldContext_CustomMetricDefinition_stepName(ctx, field)
-	case "operation":
-		return ec.fieldContext_CustomMetricDefinition_operation(ctx, field)
-	case "field":
-		return ec.fieldContext_CustomMetricDefinition_field(ctx, field)
-	case "filters":
-		return ec.fieldContext_CustomMetricDefinition_filters(ctx, field)
-	case "groupBy":
-		return ec.fieldContext_CustomMetricDefinition_groupBy(ctx, field)
-	case "granularity":
-		return ec.fieldContext_CustomMetricDefinition_granularity(ctx, field)
-	case "visualisation":
-		return ec.fieldContext_CustomMetricDefinition_visualisation(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type CustomMetricDefinition", field.Name)
-}
-
 func (ec *executionContext) childFields_EntityProfile(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "id":
@@ -7223,14 +7160,14 @@ func (ec *executionContext) childFields_EntityTypeMetricConfig(ctx context.Conte
 	switch field.Name {
 	case "id":
 		return ec.fieldContext_EntityTypeMetricConfig_id(ctx, field)
-	case "templateId":
-		return ec.fieldContext_EntityTypeMetricConfig_templateId(ctx, field)
+	case "key":
+		return ec.fieldContext_EntityTypeMetricConfig_key(ctx, field)
 	case "name":
 		return ec.fieldContext_EntityTypeMetricConfig_name(ctx, field)
-	case "parameters":
-		return ec.fieldContext_EntityTypeMetricConfig_parameters(ctx, field)
-	case "customDefinition":
-		return ec.fieldContext_EntityTypeMetricConfig_customDefinition(ctx, field)
+	case "unit":
+		return ec.fieldContext_EntityTypeMetricConfig_unit(ctx, field)
+	case "groupBy":
+		return ec.fieldContext_EntityTypeMetricConfig_groupBy(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type EntityTypeMetricConfig", field.Name)
 }
@@ -7299,48 +7236,6 @@ func (ec *executionContext) childFields_FlowGraphWarning(ctx context.Context, fi
 		return ec.fieldContext_FlowGraphWarning_nodes(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type FlowGraphWarning", field.Name)
-}
-
-func (ec *executionContext) childFields_Graph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "nodes":
-		return ec.fieldContext_Graph_nodes(ctx, field)
-	case "entryPoints":
-		return ec.fieldContext_Graph_entryPoints(ctx, field)
-	case "terminalSteps":
-		return ec.fieldContext_Graph_terminalSteps(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type Graph", field.Name)
-}
-
-func (ec *executionContext) childFields_GraphNode(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "id":
-		return ec.fieldContext_GraphNode_id(ctx, field)
-	case "owner":
-		return ec.fieldContext_GraphNode_owner(ctx, field)
-	case "type":
-		return ec.fieldContext_GraphNode_type(ctx, field)
-	case "mode":
-		return ec.fieldContext_GraphNode_mode(ctx, field)
-	case "required":
-		return ec.fieldContext_GraphNode_required(ctx, field)
-	case "dependsOn":
-		return ec.fieldContext_GraphNode_dependsOn(ctx, field)
-	case "next":
-		return ec.fieldContext_GraphNode_next(ctx, field)
-	case "steps":
-		return ec.fieldContext_GraphNode_steps(ctx, field)
-	case "timeout":
-		return ec.fieldContext_GraphNode_timeout(ctx, field)
-	case "maxDuration":
-		return ec.fieldContext_GraphNode_maxDuration(ctx, field)
-	case "businessContext":
-		return ec.fieldContext_GraphNode_businessContext(ctx, field)
-	case "parentGroup":
-		return ec.fieldContext_GraphNode_parentGroup(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type GraphNode", field.Name)
 }
 
 func (ec *executionContext) childFields_HashChainStatus(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -7589,16 +7484,6 @@ func (ec *executionContext) childFields_NextStepExpectation(ctx context.Context,
 	return nil, fmt.Errorf("no field named %q was found under type NextStepExpectation", field.Name)
 }
 
-func (ec *executionContext) childFields_NotificationConfig(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "defaultScope":
-		return ec.fieldContext_NotificationConfig_defaultScope(ctx, field)
-	case "roleDefaults":
-		return ec.fieldContext_NotificationConfig_roleDefaults(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type NotificationConfig", field.Name)
-}
-
 func (ec *executionContext) childFields_NotificationSummary(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "totalNotifications":
@@ -7705,6 +7590,62 @@ func (ec *executionContext) childFields_ProfileBacktestMetric(ctx context.Contex
 		return ec.fieldContext_ProfileBacktestMetric_explainError(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ProfileBacktestMetric", field.Name)
+}
+
+func (ec *executionContext) childFields_ProfileDecision(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "seq":
+		return ec.fieldContext_ProfileDecision_seq(ctx, field)
+	case "invocationId":
+		return ec.fieldContext_ProfileDecision_invocationId(ctx, field)
+	case "stepName":
+		return ec.fieldContext_ProfileDecision_stepName(ctx, field)
+	case "actor":
+		return ec.fieldContext_ProfileDecision_actor(ctx, field)
+	case "decision":
+		return ec.fieldContext_ProfileDecision_decision(ctx, field)
+	case "rulebookName":
+		return ec.fieldContext_ProfileDecision_rulebookName(ctx, field)
+	case "rulebookVersion":
+		return ec.fieldContext_ProfileDecision_rulebookVersion(ctx, field)
+	case "asOf":
+		return ec.fieldContext_ProfileDecision_asOf(ctx, field)
+	case "stepCount":
+		return ec.fieldContext_ProfileDecision_stepCount(ctx, field)
+	case "inputs":
+		return ec.fieldContext_ProfileDecision_inputs(ctx, field)
+	case "message":
+		return ec.fieldContext_ProfileDecision_message(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ProfileDecision", field.Name)
+}
+
+func (ec *executionContext) childFields_ProfileDecisionInput(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "profileId":
+		return ec.fieldContext_ProfileDecisionInput_profileId(ctx, field)
+	case "profile":
+		return ec.fieldContext_ProfileDecisionInput_profile(ctx, field)
+	case "profileVersion":
+		return ec.fieldContext_ProfileDecisionInput_profileVersion(ctx, field)
+	case "profileTeamId":
+		return ec.fieldContext_ProfileDecisionInput_profileTeamId(ctx, field)
+	case "metric":
+		return ec.fieldContext_ProfileDecisionInput_metric(ctx, field)
+	case "window":
+		return ec.fieldContext_ProfileDecisionInput_window(ctx, field)
+	case "allTime":
+		return ec.fieldContext_ProfileDecisionInput_allTime(ctx, field)
+	case "startTime":
+		return ec.fieldContext_ProfileDecisionInput_startTime(ctx, field)
+	case "refKey":
+		return ec.fieldContext_ProfileDecisionInput_refKey(ctx, field)
+	case "refValue":
+		return ec.fieldContext_ProfileDecisionInput_refValue(ctx, field)
+	case "value":
+		return ec.fieldContext_ProfileDecisionInput_value(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ProfileDecisionInput", field.Name)
 }
 
 func (ec *executionContext) childFields_ProfileDefinition(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -7815,6 +7756,44 @@ func (ec *executionContext) childFields_ProfileMetricDef(ctx context.Context, fi
 		return ec.fieldContext_ProfileMetricDef_queryAst(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ProfileMetricDef", field.Name)
+}
+
+func (ec *executionContext) childFields_ProfileMetricValue(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "metric":
+		return ec.fieldContext_ProfileMetricValue_metric(ctx, field)
+	case "window":
+		return ec.fieldContext_ProfileMetricValue_window(ctx, field)
+	case "allTime":
+		return ec.fieldContext_ProfileMetricValue_allTime(ctx, field)
+	case "startTime":
+		return ec.fieldContext_ProfileMetricValue_startTime(ctx, field)
+	case "value":
+		return ec.fieldContext_ProfileMetricValue_value(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ProfileMetricValue", field.Name)
+}
+
+func (ec *executionContext) childFields_ProfileValuesSnapshot(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "profileId":
+		return ec.fieldContext_ProfileValuesSnapshot_profileId(ctx, field)
+	case "slug":
+		return ec.fieldContext_ProfileValuesSnapshot_slug(ctx, field)
+	case "version":
+		return ec.fieldContext_ProfileValuesSnapshot_version(ctx, field)
+	case "teamId":
+		return ec.fieldContext_ProfileValuesSnapshot_teamId(ctx, field)
+	case "refKeys":
+		return ec.fieldContext_ProfileValuesSnapshot_refKeys(ctx, field)
+	case "refValue":
+		return ec.fieldContext_ProfileValuesSnapshot_refValue(ctx, field)
+	case "asOf":
+		return ec.fieldContext_ProfileValuesSnapshot_asOf(ctx, field)
+	case "values":
+		return ec.fieldContext_ProfileValuesSnapshot_values(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type ProfileValuesSnapshot", field.Name)
 }
 
 func (ec *executionContext) childFields_ProfilesSdk(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8027,22 +8006,6 @@ func (ec *executionContext) childFields_RulebookDraftSuggestion(ctx context.Cont
 		return ec.fieldContext_RulebookDraftSuggestion_soon(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type RulebookDraftSuggestion", field.Name)
-}
-
-func (ec *executionContext) childFields_RulebookGraph(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "graph":
-		return ec.fieldContext_RulebookGraph_graph(ctx, field)
-	case "transitions":
-		return ec.fieldContext_RulebookGraph_transitions(ctx, field)
-	case "validation":
-		return ec.fieldContext_RulebookGraph_validation(ctx, field)
-	case "parties":
-		return ec.fieldContext_RulebookGraph_parties(ctx, field)
-	case "notificationConfig":
-		return ec.fieldContext_RulebookGraph_notificationConfig(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type RulebookGraph", field.Name)
 }
 
 func (ec *executionContext) childFields_RulebookImportRef(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -8619,6 +8582,8 @@ func (ec *executionContext) childFields_Thread(ctx context.Context, field graphq
 		return ec.fieldContext_Thread_denials(ctx, field)
 	case "nextSteps":
 		return ec.fieldContext_Thread_nextSteps(ctx, field)
+	case "profileDecisions":
+		return ec.fieldContext_Thread_profileDecisions(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type Thread", field.Name)
 }
@@ -8697,32 +8662,6 @@ func (ec *executionContext) childFields_ThreadNotification(ctx context.Context, 
 		return ec.fieldContext_ThreadNotification_timestamp(ctx, field)
 	}
 	return nil, fmt.Errorf("no field named %q was found under type ThreadNotification", field.Name)
-}
-
-func (ec *executionContext) childFields_Transition(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "from":
-		return ec.fieldContext_Transition_from(ctx, field)
-	case "to":
-		return ec.fieldContext_Transition_to(ctx, field)
-	case "timeout":
-		return ec.fieldContext_Transition_timeout(ctx, field)
-	case "maxRetries":
-		return ec.fieldContext_Transition_maxRetries(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type Transition", field.Name)
-}
-
-func (ec *executionContext) childFields_Validation(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-	switch field.Name {
-	case "maxDuration":
-		return ec.fieldContext_Validation_maxDuration(ctx, field)
-	case "allowMultipleTerminals":
-		return ec.fieldContext_Validation_allowMultipleTerminals(ctx, field)
-	case "multipleTerminalsSeverity":
-		return ec.fieldContext_Validation_multipleTerminalsSeverity(ctx, field)
-	}
-	return nil, fmt.Errorf("no field named %q was found under type Validation", field.Name)
 }
 
 func (ec *executionContext) childFields_ValidationIssue(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
@@ -9387,6 +9326,20 @@ func (ec *executionContext) field_Query_profileTest_args(ctx context.Context, ra
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_profileValues_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "input",
+		func(ctx context.Context, v any) (ProfileValuesInput, error) {
+			return ec.unmarshalNProfileValuesInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileValuesInput(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["input"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_profileVersions_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -9440,28 +9393,6 @@ func (ec *executionContext) field_Query_rulebookDraft_args(ctx context.Context, 
 		return nil, err
 	}
 	args["input"] = arg0
-	return args, nil
-}
-
-func (ec *executionContext) field_Query_rulebookGraph_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
-	var err error
-	args := map[string]any{}
-	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "name",
-		func(ctx context.Context, v any) (string, error) {
-			return ec.unmarshalNString2string(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["name"] = arg0
-	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "version",
-		func(ctx context.Context, v any) (*int, error) {
-			return ec.unmarshalOInt2ᚖint(ctx, v)
-		})
-	if err != nil {
-		return nil, err
-	}
-	args["version"] = arg1
 	return args, nil
 }
 
@@ -11221,213 +11152,6 @@ func (ec *executionContext) fieldContext_ComparisonTimer_message(_ context.Conte
 	return graphql.NewScalarFieldContext("ComparisonTimer", field, false, false, "String")
 }
 
-func (ec *executionContext) _CustomMetricDefinition_name(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_name(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Name, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalNString2string(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_target(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_target(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Target, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_target(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_stepName(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_stepName(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.StepName, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_operation(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_operation(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Operation, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_operation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_field(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_field(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Field, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_field(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_filters(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_filters(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Filters, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_filters(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "JSON")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_groupBy(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_groupBy(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.GroupBy, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_groupBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_granularity(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_granularity(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Granularity, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_granularity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
-func (ec *executionContext) _CustomMetricDefinition_visualisation(ctx context.Context, field graphql.CollectedField, obj *CustomMetricDefinition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_CustomMetricDefinition_visualisation(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Visualisation, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_CustomMetricDefinition_visualisation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("CustomMetricDefinition", field, false, false, "String")
-}
-
 func (ec *executionContext) _EntityProfile_id(ctx context.Context, field graphql.CollectedField, obj *EntityProfile) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -12240,8 +11964,8 @@ func (ec *executionContext) _EntityProfileType_metricsConfig(ctx context.Context
 			return obj.MetricsConfig, nil
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []*EntityTypeMetricConfig) graphql.Marshaler {
-			return ec.marshalOEntityTypeMetricConfig2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityTypeMetricConfigᚄ(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v []*domain1.EntityTypeMetric) graphql.Marshaler {
+			return ec.marshalOEntityTypeMetricConfig2ᚕᚖthreadifyᚑgoᚋsharedᚋdomainᚐEntityTypeMetricᚄ(ctx, selections, v)
 		},
 		true,
 		false,
@@ -12260,7 +11984,7 @@ func (ec *executionContext) fieldContext_EntityProfileType_metricsConfig(_ conte
 	return fc, nil
 }
 
-func (ec *executionContext) _EntityTypeMetricConfig_id(ctx context.Context, field graphql.CollectedField, obj *EntityTypeMetricConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _EntityTypeMetricConfig_id(ctx context.Context, field graphql.CollectedField, obj *domain1.EntityTypeMetric) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -12272,27 +11996,27 @@ func (ec *executionContext) _EntityTypeMetricConfig_id(ctx context.Context, fiel
 			return obj.ID, nil
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
 		},
 		true,
-		false,
+		true,
 	)
 }
 func (ec *executionContext) fieldContext_EntityTypeMetricConfig_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "String")
 }
 
-func (ec *executionContext) _EntityTypeMetricConfig_templateId(ctx context.Context, field graphql.CollectedField, obj *EntityTypeMetricConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _EntityTypeMetricConfig_key(ctx context.Context, field graphql.CollectedField, obj *domain1.EntityTypeMetric) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_EntityTypeMetricConfig_templateId(ctx, field)
+			return ec.fieldContext_EntityTypeMetricConfig_key(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.TemplateID, nil
+			return obj.Key, nil
 		},
 		nil,
 		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
@@ -12302,11 +12026,11 @@ func (ec *executionContext) _EntityTypeMetricConfig_templateId(ctx context.Conte
 		true,
 	)
 }
-func (ec *executionContext) fieldContext_EntityTypeMetricConfig_templateId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+func (ec *executionContext) fieldContext_EntityTypeMetricConfig_key(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "String")
 }
 
-func (ec *executionContext) _EntityTypeMetricConfig_name(ctx context.Context, field graphql.CollectedField, obj *EntityTypeMetricConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _EntityTypeMetricConfig_name(ctx context.Context, field graphql.CollectedField, obj *domain1.EntityTypeMetric) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
@@ -12318,70 +12042,61 @@ func (ec *executionContext) _EntityTypeMetricConfig_name(ctx context.Context, fi
 			return obj.Name, nil
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
-			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
 		},
 		true,
-		false,
+		true,
 	)
 }
 func (ec *executionContext) fieldContext_EntityTypeMetricConfig_name(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "String")
 }
 
-func (ec *executionContext) _EntityTypeMetricConfig_parameters(ctx context.Context, field graphql.CollectedField, obj *EntityTypeMetricConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _EntityTypeMetricConfig_unit(ctx context.Context, field graphql.CollectedField, obj *domain1.EntityTypeMetric) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_EntityTypeMetricConfig_parameters(ctx, field)
+			return ec.fieldContext_EntityTypeMetricConfig_unit(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.Parameters, nil
+			return obj.Unit, nil
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
 		},
 		true,
-		false,
+		true,
 	)
 }
-func (ec *executionContext) fieldContext_EntityTypeMetricConfig_parameters(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "JSON")
+func (ec *executionContext) fieldContext_EntityTypeMetricConfig_unit(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "String")
 }
 
-func (ec *executionContext) _EntityTypeMetricConfig_customDefinition(ctx context.Context, field graphql.CollectedField, obj *EntityTypeMetricConfig) (ret graphql.Marshaler) {
+func (ec *executionContext) _EntityTypeMetricConfig_groupBy(ctx context.Context, field graphql.CollectedField, obj *domain1.EntityTypeMetric) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
 		ec.OperationContext,
 		field,
 		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_EntityTypeMetricConfig_customDefinition(ctx, field)
+			return ec.fieldContext_EntityTypeMetricConfig_groupBy(ctx, field)
 		},
 		func(ctx context.Context) (any, error) {
-			return obj.CustomDefinition, nil
+			return obj.GroupBy, nil
 		},
 		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *CustomMetricDefinition) graphql.Marshaler {
-			return ec.marshalOCustomMetricDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐCustomMetricDefinition(ctx, selections, v)
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
 		},
 		true,
-		false,
+		true,
 	)
 }
-func (ec *executionContext) fieldContext_EntityTypeMetricConfig_customDefinition(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "EntityTypeMetricConfig",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_CustomMetricDefinition(ctx, field)
-		},
-	}
-	return fc, nil
+func (ec *executionContext) fieldContext_EntityTypeMetricConfig_groupBy(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("EntityTypeMetricConfig", field, false, false, "String")
 }
 
 func (ec *executionContext) _FlowGraphEdge_from(ctx context.Context, field graphql.CollectedField, obj *FlowGraphEdge) (ret graphql.Marshaler) {
@@ -12865,360 +12580,6 @@ func (ec *executionContext) _FlowGraphWarning_nodes(ctx context.Context, field g
 }
 func (ec *executionContext) fieldContext_FlowGraphWarning_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("FlowGraphWarning", field, false, false, "String")
-}
-
-func (ec *executionContext) _Graph_nodes(ctx context.Context, field graphql.CollectedField, obj *domain.Graph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Graph_nodes(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Graph().Nodes(ctx, obj)
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []*domain.GraphNode) graphql.Marshaler {
-			return ec.marshalNGraphNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraphNodeᚄ(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Graph_nodes(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Graph",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_GraphNode(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Graph_entryPoints(ctx context.Context, field graphql.CollectedField, obj *domain.Graph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Graph_entryPoints(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.EntryPoints, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Graph_entryPoints(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Graph", field, false, false, "String")
-}
-
-func (ec *executionContext) _Graph_terminalSteps(ctx context.Context, field graphql.CollectedField, obj *domain.Graph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Graph_terminalSteps(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.TerminalSteps, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Graph_terminalSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Graph", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_id(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_id(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.ID, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalNString2string(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_owner(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_owner(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Owner, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_owner(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_type(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_type(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Type, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalNString2string(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_type(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_mode(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_mode(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Mode, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_mode(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_required(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_required(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Required, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
-			return ec.marshalNBoolean2bool(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_required(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "Boolean")
-}
-
-func (ec *executionContext) _GraphNode_dependsOn(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_dependsOn(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.DependsOn, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_dependsOn(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_next(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_next(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Next, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalOString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_next(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_steps(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_steps(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Steps, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalOString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_steps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_timeout(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_timeout(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Timeout, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_timeout(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_maxDuration(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_maxDuration(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.MaxDuration, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_maxDuration(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
-}
-
-func (ec *executionContext) _GraphNode_businessContext(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_businessContext(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.GraphNode().BusinessContext(ctx, obj)
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_businessContext(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, true, true, "JSON")
-}
-
-func (ec *executionContext) _GraphNode_parentGroup(ctx context.Context, field graphql.CollectedField, obj *domain.GraphNode) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_GraphNode_parentGroup(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.ParentGroup, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_GraphNode_parentGroup(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("GraphNode", field, false, false, "String")
 }
 
 func (ec *executionContext) _HashChainStatus_verified(ctx context.Context, field graphql.CollectedField, obj *domain.HashChainStatus) (ret graphql.Marshaler) {
@@ -15485,52 +14846,6 @@ func (ec *executionContext) fieldContext_NextStepExpectation_setAt(_ context.Con
 	return graphql.NewScalarFieldContext("NextStepExpectation", field, false, false, "String")
 }
 
-func (ec *executionContext) _NotificationConfig_defaultScope(ctx context.Context, field graphql.CollectedField, obj *domain.NotificationConfig) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_NotificationConfig_defaultScope(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.DefaultScope, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_NotificationConfig_defaultScope(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("NotificationConfig", field, false, false, "String")
-}
-
-func (ec *executionContext) _NotificationConfig_roleDefaults(ctx context.Context, field graphql.CollectedField, obj *domain.NotificationConfig) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_NotificationConfig_roleDefaults(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.NotificationConfig().RoleDefaults(ctx, obj)
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_NotificationConfig_roleDefaults(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("NotificationConfig", field, true, true, "JSON")
-}
-
 func (ec *executionContext) _NotificationSummary_totalNotifications(ctx context.Context, field graphql.CollectedField, obj *domain.NotificationSummary) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -16455,6 +15770,521 @@ func (ec *executionContext) fieldContext_ProfileBacktestMetric_explainError(_ co
 	return graphql.NewScalarFieldContext("ProfileBacktestMetric", field, false, false, "String")
 }
 
+func (ec *executionContext) _ProfileDecision_seq(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_seq(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Seq, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_seq(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileDecision_invocationId(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_invocationId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.InvocationID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_invocationId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_stepName(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_stepName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_actor(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_actor(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Actor, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_actor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_decision(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_decision(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Decision, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_decision(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_rulebookName(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_rulebookName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulebookName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_rulebookName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_rulebookVersion(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_rulebookVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RulebookVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_rulebookVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileDecision_asOf(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_asOf(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AsOf, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_asOf(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecision_stepCount(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_stepCount(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepCount, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_stepCount(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileDecision_inputs(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_inputs(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Inputs, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ProfileDecisionInput) graphql.Marshaler {
+			return ec.marshalNProfileDecisionInput2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionInputᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_inputs(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileDecision",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ProfileDecisionInput(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _ProfileDecision_message(ctx context.Context, field graphql.CollectedField, obj *ProfileDecision) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecision_message(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Message, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecision_message(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecision", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_profileId(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_profileId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ProfileID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_profileId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_profile(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_profile(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Profile, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_profile(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_profileVersion(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_profileVersion(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ProfileVersion, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_profileVersion(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_profileTeamId(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_profileTeamId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ProfileTeamID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_profileTeamId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_metric(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_metric(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Metric, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_metric(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_window(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_window(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Window, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_window(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_allTime(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_allTime(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AllTime, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_allTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_startTime(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_startTime(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StartTime, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_startTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_refKey(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_refKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RefKey, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_refKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_refValue(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_refValue(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RefValue, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_refValue(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileDecisionInput_value(ctx context.Context, field graphql.CollectedField, obj *ProfileDecisionInput) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileDecisionInput_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileDecisionInput_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileDecisionInput", field, false, false, "Int")
+}
+
 func (ec *executionContext) _ProfileDefinition_id(ctx context.Context, field graphql.CollectedField, obj *ProfileDefinition) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -17369,6 +17199,314 @@ func (ec *executionContext) fieldContext_ProfileMetricDef_queryAst(_ context.Con
 	return graphql.NewScalarFieldContext("ProfileMetricDef", field, false, false, "JSON")
 }
 
+func (ec *executionContext) _ProfileMetricValue_metric(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricValue) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileMetricValue_metric(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Metric, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileMetricValue_metric(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileMetricValue", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileMetricValue_window(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricValue) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileMetricValue_window(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Window, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileMetricValue_window(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileMetricValue", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileMetricValue_allTime(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricValue) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileMetricValue_allTime(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AllTime, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileMetricValue_allTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileMetricValue", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _ProfileMetricValue_startTime(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricValue) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileMetricValue_startTime(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StartTime, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileMetricValue_startTime(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileMetricValue", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileMetricValue_value(ctx context.Context, field graphql.CollectedField, obj *ProfileMetricValue) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileMetricValue_value(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Value, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileMetricValue_value(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileMetricValue", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_profileId(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_profileId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ProfileID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_profileId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_slug(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_slug(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Slug, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_slug(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_version(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_version(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Version, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_version(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "Int")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_teamId(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_teamId(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.TeamID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_teamId(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "ID")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_refKeys(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_refKeys(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RefKeys, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
+			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_refKeys(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_refValue(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_refValue(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RefValue, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_refValue(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_asOf(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_asOf(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.AsOf, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_asOf(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("ProfileValuesSnapshot", field, false, false, "String")
+}
+
+func (ec *executionContext) _ProfileValuesSnapshot_values(ctx context.Context, field graphql.CollectedField, obj *ProfileValuesSnapshot) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_ProfileValuesSnapshot_values(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Values, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ProfileMetricValue) graphql.Marshaler {
+			return ec.marshalNProfileMetricValue2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_ProfileValuesSnapshot_values(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "ProfileValuesSnapshot",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ProfileMetricValue(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ProfilesSdk_etag(ctx context.Context, field graphql.CollectedField, obj *ProfilesSdk) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -17673,50 +17811,6 @@ func (ec *executionContext) fieldContext_Query_threadChain(ctx context.Context, 
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_threadChain_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
-		ec.Error(ctx, err)
-		return fc, err
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _Query_rulebookGraph(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_rulebookGraph(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			fc := graphql.GetFieldContext(ctx)
-			return ec.Resolvers.Query().RulebookGraph(ctx, fc.Args["name"].(string), fc.Args["version"].(*int))
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.RulebookGraph) graphql.Marshaler {
-			return ec.marshalNRulebookGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐRulebookGraph(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Query_rulebookGraph(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "Query",
-		Field:      field,
-		IsMethod:   true,
-		IsResolver: true,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_RulebookGraph(ctx, field)
-		},
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			err = ec.Recover(ctx, r)
-			ec.Error(ctx, err)
-		}
-	}()
-	ctx = graphql.WithFieldContext(ctx, fc)
-	if fc.Args, err = ec.field_Query_rulebookGraph_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -18441,29 +18535,6 @@ func (ec *executionContext) _Query_entityProfileTypeDefinitions(ctx context.Cont
 	)
 }
 func (ec *executionContext) fieldContext_Query_entityProfileTypeDefinitions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Query", field, true, true, "JSON")
-}
-
-func (ec *executionContext) _Query_metricsTemplates(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Query_metricsTemplates(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return ec.Resolvers.Query().MetricsTemplates(ctx)
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
-			return ec.marshalNJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Query_metricsTemplates(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Query", field, true, true, "JSON")
 }
 
@@ -19252,6 +19323,50 @@ func (ec *executionContext) fieldContext_Query_profileTest(ctx context.Context, 
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Query_profileTest_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profileValues(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_profileValues(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfileValues(ctx, fc.Args["input"].(ProfileValuesInput))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *ProfileValuesSnapshot) graphql.Marshaler {
+			return ec.marshalNProfileValuesSnapshot2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileValuesSnapshot(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_profileValues(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ProfileValuesSnapshot(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profileValues_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -21519,157 +21634,6 @@ func (ec *executionContext) _RulebookDraftSuggestion_soon(ctx context.Context, f
 }
 func (ec *executionContext) fieldContext_RulebookDraftSuggestion_soon(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("RulebookDraftSuggestion", field, false, false, "Boolean")
-}
-
-func (ec *executionContext) _RulebookGraph_graph(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_RulebookGraph_graph(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Graph, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v domain.Graph) graphql.Marshaler {
-			return ec.marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_RulebookGraph_graph(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RulebookGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Graph(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _RulebookGraph_transitions(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_RulebookGraph_transitions(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Transitions, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []domain.Transition) graphql.Marshaler {
-			return ec.marshalOTransition2ᚕgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransitionᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_RulebookGraph_transitions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RulebookGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Transition(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _RulebookGraph_validation(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_RulebookGraph_validation(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Validation, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.Validation) graphql.Marshaler {
-			return ec.marshalOValidation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidation(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_RulebookGraph_validation(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RulebookGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_Validation(ctx, field)
-		},
-	}
-	return fc, nil
-}
-
-func (ec *executionContext) _RulebookGraph_parties(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_RulebookGraph_parties(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Parties, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalOString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_RulebookGraph_parties(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("RulebookGraph", field, false, false, "String")
-}
-
-func (ec *executionContext) _RulebookGraph_notificationConfig(ctx context.Context, field graphql.CollectedField, obj *domain.RulebookGraph) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_RulebookGraph_notificationConfig(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.NotificationConfig, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v *domain.NotificationConfig) graphql.Marshaler {
-			return ec.marshalONotificationConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNotificationConfig(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_RulebookGraph_notificationConfig(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	fc = &graphql.FieldContext{
-		Object:     "RulebookGraph",
-		Field:      field,
-		IsMethod:   false,
-		IsResolver: false,
-		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.childFields_NotificationConfig(ctx, field)
-		},
-	}
-	return fc, nil
 }
 
 func (ec *executionContext) _RulebookImportRef_name(ctx context.Context, field graphql.CollectedField, obj *RulebookImportRef) (ret graphql.Marshaler) {
@@ -26831,6 +26795,38 @@ func (ec *executionContext) fieldContext_Thread_nextSteps(_ context.Context, fie
 	return fc, nil
 }
 
+func (ec *executionContext) _Thread_profileDecisions(ctx context.Context, field graphql.CollectedField, obj *domain.Thread) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Thread_profileDecisions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.Thread().ProfileDecisions(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []*ProfileDecision) graphql.Marshaler {
+			return ec.marshalNProfileDecision2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Thread_profileDecisions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Thread",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_ProfileDecision(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _ThreadComparisonFlow_threadId(ctx context.Context, field graphql.CollectedField, obj *ThreadComparisonFlow) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -27568,167 +27564,6 @@ func (ec *executionContext) _ThreadNotification_timestamp(ctx context.Context, f
 }
 func (ec *executionContext) fieldContext_ThreadNotification_timestamp(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("ThreadNotification", field, true, true, "String")
-}
-
-func (ec *executionContext) _Transition_from(ctx context.Context, field graphql.CollectedField, obj *domain.Transition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Transition_from(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.From, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalNString2string(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Transition_from(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Transition", field, false, false, "String")
-}
-
-func (ec *executionContext) _Transition_to(ctx context.Context, field graphql.CollectedField, obj *domain.Transition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Transition_to(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.To, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v []string) graphql.Marshaler {
-			return ec.marshalNString2ᚕstringᚄ(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Transition_to(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Transition", field, false, false, "String")
-}
-
-func (ec *executionContext) _Transition_timeout(ctx context.Context, field graphql.CollectedField, obj *domain.Transition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Transition_timeout(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.Timeout, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_Transition_timeout(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Transition", field, false, false, "String")
-}
-
-func (ec *executionContext) _Transition_maxRetries(ctx context.Context, field graphql.CollectedField, obj *domain.Transition) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Transition_maxRetries(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.MaxRetries, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
-			return ec.marshalNInt2int(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Transition_maxRetries(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Transition", field, false, false, "Int")
-}
-
-func (ec *executionContext) _Validation_maxDuration(ctx context.Context, field graphql.CollectedField, obj *domain.Validation) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Validation_maxDuration(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.MaxDuration, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_Validation_maxDuration(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Validation", field, false, false, "String")
-}
-
-func (ec *executionContext) _Validation_allowMultipleTerminals(ctx context.Context, field graphql.CollectedField, obj *domain.Validation) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Validation_allowMultipleTerminals(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.AllowMultipleTerminals, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
-			return ec.marshalNBoolean2bool(ctx, selections, v)
-		},
-		true,
-		true,
-	)
-}
-func (ec *executionContext) fieldContext_Validation_allowMultipleTerminals(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Validation", field, false, false, "Boolean")
-}
-
-func (ec *executionContext) _Validation_multipleTerminalsSeverity(ctx context.Context, field graphql.CollectedField, obj *domain.Validation) (ret graphql.Marshaler) {
-	return graphql.ResolveField(
-		ctx,
-		ec.OperationContext,
-		field,
-		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
-			return ec.fieldContext_Validation_multipleTerminalsSeverity(ctx, field)
-		},
-		func(ctx context.Context) (any, error) {
-			return obj.MultipleTerminalsSeverity, nil
-		},
-		nil,
-		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
-			return ec.marshalOString2string(ctx, selections, v)
-		},
-		true,
-		false,
-	)
-}
-func (ec *executionContext) fieldContext_Validation_multipleTerminalsSeverity(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
-	return graphql.NewScalarFieldContext("Validation", field, false, false, "String")
 }
 
 func (ec *executionContext) _ValidationIssue_type(ctx context.Context, field graphql.CollectedField, obj *domain.ValidationIssue) (ret graphql.Marshaler) {
@@ -29273,6 +29108,62 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** input.gotpl *****************************
 
+func (ec *executionContext) unmarshalInputProfileMetricValueRequest(ctx context.Context, obj any) (ProfileMetricValueRequest, error) {
+	var it ProfileMetricValueRequest
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"metric", "window", "allTime"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "metric":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("metric"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Metric = data
+		case "window":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("window"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Window = data
+		case "allTime":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("allTime"))
+			data, err := ec.unmarshalOBoolean2ᚖbool(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.AllTime = data
+		}
+	}
+	return it, nil
+}
+
+// UnmarshalProfileMetricValueRequest unmarshals raw into the ProfileMetricValueRequest input type, using the
+// unmarshaler bound to ctx's request. Call it from a resolver to decode an input
+// object that was not passed as a field argument.
+//
+// ctx must come from a gqlgen request; outside one there is no unmarshaler to use
+// and the returned error says so.
+func UnmarshalProfileMetricValueRequest(ctx context.Context, raw any) (ProfileMetricValueRequest, error) {
+	var out ProfileMetricValueRequest
+	err := graphql.UnmarshalNamedInputFromContext(ctx, "ProfileMetricValueRequest", raw, &out)
+	return out, err
+}
+
 func (ec *executionContext) unmarshalInputProfileTestInput(ctx context.Context, obj any) (ProfileTestInput, error) {
 	var it ProfileTestInput
 	if obj == nil {
@@ -29347,6 +29238,76 @@ func (ec *executionContext) unmarshalInputProfileTestInput(ctx context.Context, 
 func UnmarshalProfileTestInput(ctx context.Context, raw any) (ProfileTestInput, error) {
 	var out ProfileTestInput
 	err := graphql.UnmarshalNamedInputFromContext(ctx, "ProfileTestInput", raw, &out)
+	return out, err
+}
+
+func (ec *executionContext) unmarshalInputProfileValuesInput(ctx context.Context, obj any) (ProfileValuesInput, error) {
+	var it ProfileValuesInput
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"slug", "refValue", "version", "asOf", "metrics"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "slug":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("slug"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Slug = data
+		case "refValue":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("refValue"))
+			data, err := ec.unmarshalNString2string(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.RefValue = data
+		case "version":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("version"))
+			data, err := ec.unmarshalOInt2ᚖint(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Version = data
+		case "asOf":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("asOf"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.AsOf = data
+		case "metrics":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("metrics"))
+			data, err := ec.unmarshalNProfileMetricValueRequest2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueRequestᚄ(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Metrics = data
+		}
+	}
+	return it, nil
+}
+
+// UnmarshalProfileValuesInput unmarshals raw into the ProfileValuesInput input type, using the
+// unmarshaler bound to ctx's request. Call it from a resolver to decode an input
+// object that was not passed as a field argument.
+//
+// ctx must come from a gqlgen request; outside one there is no unmarshaler to use
+// and the returned error says so.
+func UnmarshalProfileValuesInput(ctx context.Context, raw any) (ProfileValuesInput, error) {
+	var out ProfileValuesInput
+	err := graphql.UnmarshalNamedInputFromContext(ctx, "ProfileValuesInput", raw, &out)
 	return out, err
 }
 
@@ -30302,79 +30263,6 @@ func (ec *executionContext) _ComparisonTimer(ctx context.Context, sel ast.Select
 	return out
 }
 
-var customMetricDefinitionImplementors = []string{"CustomMetricDefinition"}
-
-func (ec *executionContext) _CustomMetricDefinition(ctx context.Context, sel ast.SelectionSet, obj *CustomMetricDefinition) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, customMetricDefinitionImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("CustomMetricDefinition")
-		case "name":
-			out.Values[i] = ec._CustomMetricDefinition_name(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "target":
-			out.Values[i] = ec._CustomMetricDefinition_target(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "stepName":
-			out.Values[i] = ec._CustomMetricDefinition_stepName(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "operation":
-			out.Values[i] = ec._CustomMetricDefinition_operation(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "field":
-			out.Values[i] = ec._CustomMetricDefinition_field(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "filters":
-			out.Values[i] = ec._CustomMetricDefinition_filters(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "groupBy":
-			out.Values[i] = ec._CustomMetricDefinition_groupBy(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "granularity":
-			out.Values[i] = ec._CustomMetricDefinition_granularity(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "visualisation":
-			out.Values[i] = ec._CustomMetricDefinition_visualisation(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
 var entityProfileImplementors = []string{"EntityProfile"}
 
 func (ec *executionContext) _EntityProfile(ctx context.Context, sel ast.SelectionSet, obj *EntityProfile) graphql.Marshaler {
@@ -30651,7 +30539,7 @@ func (ec *executionContext) _EntityProfileType(ctx context.Context, sel ast.Sele
 
 var entityTypeMetricConfigImplementors = []string{"EntityTypeMetricConfig"}
 
-func (ec *executionContext) _EntityTypeMetricConfig(ctx context.Context, sel ast.SelectionSet, obj *EntityTypeMetricConfig) graphql.Marshaler {
+func (ec *executionContext) _EntityTypeMetricConfig(ctx context.Context, sel ast.SelectionSet, obj *domain1.EntityTypeMetric) graphql.Marshaler {
 	fields := graphql.CollectFields(ec.OperationContext, sel, entityTypeMetricConfigImplementors)
 
 	out := graphql.NewFieldSet(fields)
@@ -30662,27 +30550,27 @@ func (ec *executionContext) _EntityTypeMetricConfig(ctx context.Context, sel ast
 			out.Values[i] = graphql.MarshalString("EntityTypeMetricConfig")
 		case "id":
 			out.Values[i] = ec._EntityTypeMetricConfig_id(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "templateId":
-			out.Values[i] = ec._EntityTypeMetricConfig_templateId(ctx, field, obj)
+		case "key":
+			out.Values[i] = ec._EntityTypeMetricConfig_key(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
 		case "name":
 			out.Values[i] = ec._EntityTypeMetricConfig_name(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "parameters":
-			out.Values[i] = ec._EntityTypeMetricConfig_parameters(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
+		case "unit":
+			out.Values[i] = ec._EntityTypeMetricConfig_unit(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
-		case "customDefinition":
-			out.Values[i] = ec._EntityTypeMetricConfig_customDefinition(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
+		case "groupBy":
+			out.Values[i] = ec._EntityTypeMetricConfig_groupBy(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
 		default:
@@ -30901,139 +30789,6 @@ func (ec *executionContext) _FlowGraphWarning(ctx context.Context, sel ast.Selec
 			out.Values[i] = ec._FlowGraphWarning_nodes(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
-var graphImplementors = []string{"Graph"}
-
-func (ec *executionContext) _Graph(ctx context.Context, sel ast.SelectionSet, obj *domain.Graph) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, graphImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("Graph")
-		case "nodes":
-			out.ResolveConcurrently(ec.OperationContext, &deferred, i,
-				true, true,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._Graph_nodes(ctx, field, obj)
-				})
-		case "entryPoints":
-			out.Values[i] = ec._Graph_entryPoints(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "terminalSteps":
-			out.Values[i] = ec._Graph_terminalSteps(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
-var graphNodeImplementors = []string{"GraphNode"}
-
-func (ec *executionContext) _GraphNode(ctx context.Context, sel ast.SelectionSet, obj *domain.GraphNode) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, graphNodeImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("GraphNode")
-		case "id":
-			out.Values[i] = ec._GraphNode_id(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "owner":
-			out.Values[i] = ec._GraphNode_owner(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "type":
-			out.Values[i] = ec._GraphNode_type(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "mode":
-			out.Values[i] = ec._GraphNode_mode(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "required":
-			out.Values[i] = ec._GraphNode_required(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "dependsOn":
-			out.Values[i] = ec._GraphNode_dependsOn(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "next":
-			out.Values[i] = ec._GraphNode_next(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "steps":
-			out.Values[i] = ec._GraphNode_steps(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "timeout":
-			out.Values[i] = ec._GraphNode_timeout(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "maxDuration":
-			out.Values[i] = ec._GraphNode_maxDuration(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "businessContext":
-			out.ResolveConcurrently(ec.OperationContext, &deferred, i,
-				true, false,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._GraphNode_businessContext(ctx, field, obj)
-				})
-		case "parentGroup":
-			out.Values[i] = ec._GraphNode_parentGroup(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
 			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
@@ -31844,45 +31599,6 @@ func (ec *executionContext) _NextStepExpectation(ctx context.Context, sel ast.Se
 	return out
 }
 
-var notificationConfigImplementors = []string{"NotificationConfig"}
-
-func (ec *executionContext) _NotificationConfig(ctx context.Context, sel ast.SelectionSet, obj *domain.NotificationConfig) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, notificationConfigImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("NotificationConfig")
-		case "defaultScope":
-			out.Values[i] = ec._NotificationConfig_defaultScope(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				atomic.AddUint32(&out.Invalids, 1)
-			}
-		case "roleDefaults":
-			out.ResolveConcurrently(ec.OperationContext, &deferred, i,
-				true, false,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._NotificationConfig_roleDefaults(ctx, field, obj)
-				})
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
 var notificationSummaryImplementors = []string{"NotificationSummary"}
 
 func (ec *executionContext) _NotificationSummary(ctx context.Context, sel ast.SelectionSet, obj *domain.NotificationSummary) graphql.Marshaler {
@@ -32199,6 +31915,172 @@ func (ec *executionContext) _ProfileBacktestMetric(ctx context.Context, sel ast.
 		case "explainError":
 			out.Values[i] = ec._ProfileBacktestMetric_explainError(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var profileDecisionImplementors = []string{"ProfileDecision"}
+
+func (ec *executionContext) _ProfileDecision(ctx context.Context, sel ast.SelectionSet, obj *ProfileDecision) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDecisionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDecision")
+		case "seq":
+			out.Values[i] = ec._ProfileDecision_seq(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "invocationId":
+			out.Values[i] = ec._ProfileDecision_invocationId(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "stepName":
+			out.Values[i] = ec._ProfileDecision_stepName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "actor":
+			out.Values[i] = ec._ProfileDecision_actor(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "decision":
+			out.Values[i] = ec._ProfileDecision_decision(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebookName":
+			out.Values[i] = ec._ProfileDecision_rulebookName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "rulebookVersion":
+			out.Values[i] = ec._ProfileDecision_rulebookVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "asOf":
+			out.Values[i] = ec._ProfileDecision_asOf(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "stepCount":
+			out.Values[i] = ec._ProfileDecision_stepCount(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "inputs":
+			out.Values[i] = ec._ProfileDecision_inputs(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "message":
+			out.Values[i] = ec._ProfileDecision_message(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var profileDecisionInputImplementors = []string{"ProfileDecisionInput"}
+
+func (ec *executionContext) _ProfileDecisionInput(ctx context.Context, sel ast.SelectionSet, obj *ProfileDecisionInput) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileDecisionInputImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileDecisionInput")
+		case "profileId":
+			out.Values[i] = ec._ProfileDecisionInput_profileId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "profile":
+			out.Values[i] = ec._ProfileDecisionInput_profile(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "profileVersion":
+			out.Values[i] = ec._ProfileDecisionInput_profileVersion(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "profileTeamId":
+			out.Values[i] = ec._ProfileDecisionInput_profileTeamId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "metric":
+			out.Values[i] = ec._ProfileDecisionInput_metric(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "window":
+			out.Values[i] = ec._ProfileDecisionInput_window(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "allTime":
+			out.Values[i] = ec._ProfileDecisionInput_allTime(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "startTime":
+			out.Values[i] = ec._ProfileDecisionInput_startTime(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "refKey":
+			out.Values[i] = ec._ProfileDecisionInput_refKey(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "refValue":
+			out.Values[i] = ec._ProfileDecisionInput_refValue(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._ProfileDecisionInput_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
 		default:
@@ -32571,6 +32453,127 @@ func (ec *executionContext) _ProfileMetricDef(ctx context.Context, sel ast.Selec
 	return out
 }
 
+var profileMetricValueImplementors = []string{"ProfileMetricValue"}
+
+func (ec *executionContext) _ProfileMetricValue(ctx context.Context, sel ast.SelectionSet, obj *ProfileMetricValue) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileMetricValueImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileMetricValue")
+		case "metric":
+			out.Values[i] = ec._ProfileMetricValue_metric(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "window":
+			out.Values[i] = ec._ProfileMetricValue_window(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "allTime":
+			out.Values[i] = ec._ProfileMetricValue_allTime(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "startTime":
+			out.Values[i] = ec._ProfileMetricValue_startTime(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "value":
+			out.Values[i] = ec._ProfileMetricValue_value(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var profileValuesSnapshotImplementors = []string{"ProfileValuesSnapshot"}
+
+func (ec *executionContext) _ProfileValuesSnapshot(ctx context.Context, sel ast.SelectionSet, obj *ProfileValuesSnapshot) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, profileValuesSnapshotImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("ProfileValuesSnapshot")
+		case "profileId":
+			out.Values[i] = ec._ProfileValuesSnapshot_profileId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "slug":
+			out.Values[i] = ec._ProfileValuesSnapshot_slug(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "version":
+			out.Values[i] = ec._ProfileValuesSnapshot_version(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "teamId":
+			out.Values[i] = ec._ProfileValuesSnapshot_teamId(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "refKeys":
+			out.Values[i] = ec._ProfileValuesSnapshot_refKeys(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "refValue":
+			out.Values[i] = ec._ProfileValuesSnapshot_refValue(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "asOf":
+			out.Values[i] = ec._ProfileValuesSnapshot_asOf(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "values":
+			out.Values[i] = ec._ProfileValuesSnapshot_values(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var profilesSdkImplementors = []string{"ProfilesSdk"}
 
 func (ec *executionContext) _ProfilesSdk(ctx context.Context, sel ast.SelectionSet, obj *ProfilesSdk) graphql.Marshaler {
@@ -32663,12 +32666,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_threadChain(ctx, field)
-				})
-		case "rulebookGraph":
-			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
-				true, true,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_rulebookGraph(ctx, field)
 				})
 		case "stepHistory":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -32790,12 +32787,6 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_entityProfileTypeDefinitions(ctx, field)
 				})
-		case "metricsTemplates":
-			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
-				true, true,
-				func(ctx context.Context) graphql.Marshaler {
-					return ec._Query_metricsTemplates(ctx, field)
-				})
 		case "agentStatus":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
@@ -32909,6 +32900,12 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 				true, true,
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Query_profileTest(ctx, field)
+				})
+		case "profileValues":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_profileValues(ctx, field)
 				})
 		case "jobsSdk":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
@@ -33618,59 +33615,6 @@ func (ec *executionContext) _RulebookDraftSuggestion(ctx context.Context, sel as
 		case "soon":
 			out.Values[i] = ec._RulebookDraftSuggestion_soon(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
-var rulebookGraphImplementors = []string{"RulebookGraph"}
-
-func (ec *executionContext) _RulebookGraph(ctx context.Context, sel ast.SelectionSet, obj *domain.RulebookGraph) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, rulebookGraphImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("RulebookGraph")
-		case "graph":
-			out.Values[i] = ec._RulebookGraph_graph(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "transitions":
-			out.Values[i] = ec._RulebookGraph_transitions(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "validation":
-			out.Values[i] = ec._RulebookGraph_validation(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "parties":
-			out.Values[i] = ec._RulebookGraph_parties(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "notificationConfig":
-			out.Values[i] = ec._RulebookGraph_notificationConfig(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
 		default:
@@ -35502,6 +35446,12 @@ func (ec *executionContext) _Thread(ctx context.Context, sel ast.SelectionSet, o
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._Thread_nextSteps(ctx, field, obj)
 				})
+		case "profileDecisions":
+			out.ResolveConcurrently(ec.OperationContext, &deferred, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Thread_profileDecisions(ctx, field, obj)
+				})
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -35733,97 +35683,6 @@ func (ec *executionContext) _ThreadNotification(ctx context.Context, sel ast.Sel
 				func(ctx context.Context) graphql.Marshaler {
 					return ec._ThreadNotification_timestamp(ctx, field, obj)
 				})
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
-var transitionImplementors = []string{"Transition"}
-
-func (ec *executionContext) _Transition(ctx context.Context, sel ast.SelectionSet, obj *domain.Transition) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, transitionImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("Transition")
-		case "from":
-			out.Values[i] = ec._Transition_from(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "to":
-			out.Values[i] = ec._Transition_to(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "timeout":
-			out.Values[i] = ec._Transition_timeout(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "maxRetries":
-			out.Values[i] = ec._Transition_maxRetries(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		default:
-			panic("unknown field " + strconv.Quote(field.Name))
-		}
-	}
-	out.Dispatch(ctx)
-	if out.Invalids > 0 {
-		return graphql.Null
-	}
-
-	if n := len(deferred.Defers); n > 0 {
-		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
-		ec.ProcessDeferredGroup(deferred)
-	}
-
-	return out
-}
-
-var validationImplementors = []string{"Validation"}
-
-func (ec *executionContext) _Validation(ctx context.Context, sel ast.SelectionSet, obj *domain.Validation) graphql.Marshaler {
-	fields := graphql.CollectFields(ec.OperationContext, sel, validationImplementors)
-
-	out := graphql.NewFieldSet(fields)
-	deferred := graphql.NewDeferredGroup(ctx)
-	for i, field := range fields {
-		switch field.Name {
-		case "__typename":
-			out.Values[i] = graphql.MarshalString("Validation")
-		case "maxDuration":
-			out.Values[i] = ec._Validation_maxDuration(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
-		case "allowMultipleTerminals":
-			out.Values[i] = ec._Validation_allowMultipleTerminals(ctx, field, obj)
-			if out.Values[i] == graphql.Null {
-				out.Invalids++
-			}
-		case "multipleTerminalsSeverity":
-			out.Values[i] = ec._Validation_multipleTerminalsSeverity(ctx, field, obj)
-			if out.Values[i] == graphql.RequiredNull {
-				out.Invalids++
-			}
 		default:
 			panic("unknown field " + strconv.Quote(field.Name))
 		}
@@ -36550,7 +36409,7 @@ func (ec *executionContext) marshalNEntityProfileType2ᚖgithubᚗcomᚋthreadif
 	return ec._EntityProfileType(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNEntityTypeMetricConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityTypeMetricConfig(ctx context.Context, sel ast.SelectionSet, v *EntityTypeMetricConfig) graphql.Marshaler {
+func (ec *executionContext) marshalNEntityTypeMetricConfig2ᚖthreadifyᚑgoᚋsharedᚋdomainᚐEntityTypeMetric(ctx context.Context, sel ast.SelectionSet, v *domain1.EntityTypeMetric) graphql.Marshaler {
 	if v == nil {
 		graphql.AddInvalidNullError(ctx, "EntityTypeMetricConfig!")
 		return graphql.Null
@@ -36650,34 +36509,6 @@ func (ec *executionContext) marshalNFlowGraphWarning2ᚖgithubᚗcomᚋthreadify
 		return graphql.Null
 	}
 	return ec._FlowGraphWarning(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNGraph2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraph(ctx context.Context, sel ast.SelectionSet, v domain.Graph) graphql.Marshaler {
-	return ec._Graph(ctx, sel, &v)
-}
-
-func (ec *executionContext) marshalNGraphNode2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraphNodeᚄ(ctx context.Context, sel ast.SelectionSet, v []*domain.GraphNode) graphql.Marshaler {
-	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
-		fc := graphql.GetFieldContext(ctx)
-		fc.Result = &v[i]
-		return ec.marshalNGraphNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraphNode(ctx, sel, v[i])
-	})
-
-	for _, e := range ret {
-		if e == graphql.Null {
-			return graphql.Null
-		}
-	}
-
-	return ret
-}
-
-func (ec *executionContext) marshalNGraphNode2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐGraphNode(ctx context.Context, sel ast.SelectionSet, v *domain.GraphNode) graphql.Marshaler {
-	if v == nil {
-		graphql.AddInvalidNullError(ctx, "GraphNode!")
-		return graphql.Null
-	}
-	return ec._GraphNode(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNHashChainStatus2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐHashChainStatus(ctx context.Context, sel ast.SelectionSet, v *domain.HashChainStatus) graphql.Marshaler {
@@ -36958,6 +36789,54 @@ func (ec *executionContext) marshalNProfileBacktestMetric2ᚖgithubᚗcomᚋthre
 	return ec._ProfileBacktestMetric(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNProfileDecision2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileDecision) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecision(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileDecision2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecision(ctx context.Context, sel ast.SelectionSet, v *ProfileDecision) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ProfileDecision!")
+		return graphql.Null
+	}
+	return ec._ProfileDecision(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNProfileDecisionInput2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionInputᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileDecisionInput) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileDecisionInput2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionInput(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileDecisionInput2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDecisionInput(ctx context.Context, sel ast.SelectionSet, v *ProfileDecisionInput) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ProfileDecisionInput!")
+		return graphql.Null
+	}
+	return ec._ProfileDecisionInput(ctx, sel, v)
+}
+
 func (ec *executionContext) marshalNProfileDefinition2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileDefinitionᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileDefinition) graphql.Marshaler {
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
@@ -37054,9 +36933,65 @@ func (ec *executionContext) marshalNProfileMetricDef2ᚖgithubᚗcomᚋthreadify
 	return ec._ProfileMetricDef(ctx, sel, v)
 }
 
+func (ec *executionContext) marshalNProfileMetricValue2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueᚄ(ctx context.Context, sel ast.SelectionSet, v []*ProfileMetricValue) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNProfileMetricValue2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValue(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNProfileMetricValue2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValue(ctx context.Context, sel ast.SelectionSet, v *ProfileMetricValue) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ProfileMetricValue!")
+		return graphql.Null
+	}
+	return ec._ProfileMetricValue(ctx, sel, v)
+}
+
+func (ec *executionContext) unmarshalNProfileMetricValueRequest2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueRequestᚄ(ctx context.Context, v any) ([]*ProfileMetricValueRequest, error) {
+	vSlice := graphql.CoerceList(v)
+	var err error
+	res := make([]*ProfileMetricValueRequest, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNProfileMetricValueRequest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueRequest(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) unmarshalNProfileMetricValueRequest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileMetricValueRequest(ctx context.Context, v any) (*ProfileMetricValueRequest, error) {
+	res, err := ec.unmarshalInputProfileMetricValueRequest(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
 func (ec *executionContext) unmarshalNProfileTestInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileTestInput(ctx context.Context, v any) (ProfileTestInput, error) {
 	res, err := ec.unmarshalInputProfileTestInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNProfileValuesInput2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileValuesInput(ctx context.Context, v any) (ProfileValuesInput, error) {
+	res, err := ec.unmarshalInputProfileValuesInput(ctx, v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProfileValuesSnapshot2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfileValuesSnapshot(ctx context.Context, sel ast.SelectionSet, v *ProfileValuesSnapshot) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "ProfileValuesSnapshot!")
+		return graphql.Null
+	}
+	return ec._ProfileValuesSnapshot(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNProfilesSdk2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐProfilesSdk(ctx context.Context, sel ast.SelectionSet, v *ProfilesSdk) graphql.Marshaler {
@@ -37238,14 +37173,6 @@ func (ec *executionContext) marshalNRulebookDraftSuggestion2ᚖgithubᚗcomᚋth
 		return graphql.Null
 	}
 	return ec._RulebookDraftSuggestion(ctx, sel, v)
-}
-
-func (ec *executionContext) marshalNRulebookGraph2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐRulebookGraph(ctx context.Context, sel ast.SelectionSet, v *domain.RulebookGraph) graphql.Marshaler {
-	if v == nil {
-		graphql.AddInvalidNullError(ctx, "RulebookGraph!")
-		return graphql.Null
-	}
-	return ec._RulebookGraph(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalNRulebookImportRef2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookImportRefᚄ(ctx context.Context, sel ast.SelectionSet, v []*RulebookImportRef) graphql.Marshaler {
@@ -37874,10 +37801,6 @@ func (ec *executionContext) marshalNThreadNotification2ᚖgithubᚗcomᚋthreadi
 	return ec._ThreadNotification(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalNTransition2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransition(ctx context.Context, sel ast.SelectionSet, v domain.Transition) graphql.Marshaler {
-	return ec._Transition(ctx, sel, &v)
-}
-
 func (ec *executionContext) marshalNValidationIssue2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidationIssue(ctx context.Context, sel ast.SelectionSet, v domain.ValidationIssue) graphql.Marshaler {
 	return ec._ValidationIssue(ctx, sel, &v)
 }
@@ -38094,13 +38017,6 @@ func (ec *executionContext) marshalOBoolean2ᚖbool(ctx context.Context, sel ast
 	return res
 }
 
-func (ec *executionContext) marshalOCustomMetricDefinition2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐCustomMetricDefinition(ctx context.Context, sel ast.SelectionSet, v *CustomMetricDefinition) graphql.Marshaler {
-	if v == nil {
-		return graphql.Null
-	}
-	return ec._CustomMetricDefinition(ctx, sel, v)
-}
-
 func (ec *executionContext) marshalOEntityProfile2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityProfile(ctx context.Context, sel ast.SelectionSet, v *EntityProfile) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
@@ -38122,14 +38038,14 @@ func (ec *executionContext) marshalOEntityProfileType2ᚖgithubᚗcomᚋthreadif
 	return ec._EntityProfileType(ctx, sel, v)
 }
 
-func (ec *executionContext) marshalOEntityTypeMetricConfig2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityTypeMetricConfigᚄ(ctx context.Context, sel ast.SelectionSet, v []*EntityTypeMetricConfig) graphql.Marshaler {
+func (ec *executionContext) marshalOEntityTypeMetricConfig2ᚕᚖthreadifyᚑgoᚋsharedᚋdomainᚐEntityTypeMetricᚄ(ctx context.Context, sel ast.SelectionSet, v []*domain1.EntityTypeMetric) graphql.Marshaler {
 	if v == nil {
 		return graphql.Null
 	}
 	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
 		fc := graphql.GetFieldContext(ctx)
 		fc.Result = &v[i]
-		return ec.marshalNEntityTypeMetricConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐEntityTypeMetricConfig(ctx, sel, v[i])
+		return ec.marshalNEntityTypeMetricConfig2ᚖthreadifyᚑgoᚋsharedᚋdomainᚐEntityTypeMetric(ctx, sel, v[i])
 	})
 
 	for _, e := range ret {
@@ -38247,13 +38163,6 @@ func (ec *executionContext) marshalOMap2map(ctx context.Context, sel ast.Selecti
 	_ = ctx
 	res := graphql.MarshalMap(v)
 	return res
-}
-
-func (ec *executionContext) marshalONotificationConfig2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐNotificationConfig(ctx context.Context, sel ast.SelectionSet, v *domain.NotificationConfig) graphql.Marshaler {
-	if v == nil {
-		return graphql.Null
-	}
-	return ec._NotificationConfig(ctx, sel, v)
 }
 
 func (ec *executionContext) marshalORulebookBacktest2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookBacktest(ctx context.Context, sel ast.SelectionSet, v *RulebookBacktest) graphql.Marshaler {
@@ -38436,32 +38345,6 @@ func (ec *executionContext) unmarshalOThreadNotificationQueryOptions2ᚖgithub�
 	}
 	res, err := ec.unmarshalInputThreadNotificationQueryOptions(ctx, v)
 	return &res, graphql.ErrorOnPath(ctx, err)
-}
-
-func (ec *executionContext) marshalOTransition2ᚕgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransitionᚄ(ctx context.Context, sel ast.SelectionSet, v []domain.Transition) graphql.Marshaler {
-	if v == nil {
-		return graphql.Null
-	}
-	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
-		fc := graphql.GetFieldContext(ctx)
-		fc.Result = &v[i]
-		return ec.marshalNTransition2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐTransition(ctx, sel, v[i])
-	})
-
-	for _, e := range ret {
-		if e == graphql.Null {
-			return graphql.Null
-		}
-	}
-
-	return ret
-}
-
-func (ec *executionContext) marshalOValidation2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidation(ctx context.Context, sel ast.SelectionSet, v *domain.Validation) graphql.Marshaler {
-	if v == nil {
-		return graphql.Null
-	}
-	return ec._Validation(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalOValidationQueryOptions2ᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋdomainᚐValidationQueryOptions(ctx context.Context, v any) (*domain.ValidationQueryOptions, error) {

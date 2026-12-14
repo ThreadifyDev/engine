@@ -65,24 +65,10 @@ export default function OverviewTab({ profile, metrics, hideHeading = false }: {
               <dt className="text-sm font-medium text-gray-500 mb-2">Configured Metrics</dt>
               <dd className="text-sm text-gray-900">
                 <ul className="list-disc pl-5 space-y-2">
-                  {profile.profileType.metricsConfig.map((mc: any, i: number) => (
-                    <li key={i}>
-                      <div className="flex items-center flex-wrap gap-2">
-                        {mc.name ? (
-                          <span className="font-medium">{mc.name} <span className="text-gray-500 text-xs font-normal">({mc.templateId})</span></span>
-                        ) : (
-                          <span className="font-medium">{mc.templateId}</span>
-                        )}
-                        {mc.parameters && Object.keys(mc.parameters).length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {Object.entries(mc.parameters).map(([key, val]) => (
-                              <span key={key} className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border-2 border-ink font-mono">
-                                @{key}: {String(val)}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                  {profile.profileType.metricsConfig.map((metric) => (
+                    <li key={metric.id}>
+                      <span className="font-medium">{metric.name}</span>{' '}
+                      <span className="text-gray-500 text-xs">({metric.key})</span>
                     </li>
                   ))}
                 </ul>

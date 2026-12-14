@@ -69,13 +69,17 @@ func (s *NotificationService) submitThreadValidation(threadID string, job func(c
 		return true
 	}
 
-	submitted := s.validationPool.Submit(func(ctx context.Context) {
+	// The receipt is already committed. Wait for queue capacity instead of
+	// abandoning a pending validation (and any followers for this thread).
+	// SubmitWait also wakes on pool shutdown. The request can disconnect
+	// without cancelling work for an accepted step.
+	err := s.validationPool.SubmitWait(context.Background(), func(ctx context.Context) {
 		s.runThreadValidationQueue(ctx, threadID, q)
 	})
-	if !submitted {
+	if err != nil {
 		s.abortThreadValidationQueue(threadID, q)
 	}
-	return submitted
+	return err == nil
 }
 
 func (s *NotificationService) enqueueThreadValidationJob(threadID string, job func(context.Context)) (*threadValidationQueue, bool) {
@@ -411,8 +415,9 @@ func (s *NotificationService) handleNoRulebookStep(
 		s.submitNotificationJob(executionNotif)
 	}
 
+	// The live step was committed with the ledger before this job was queued.
 	if err := s.activityRepo.ArchiveStepState(ctx, buildStepStateSnapshot(
-		stepID, threadID, stepName, idempKey, req.Status, ownerID, req, 0, "", "",
+		stepID, threadID, stepName, idempKey, req.Status, ownerID, req, 0, "", "", eventTimestamp,
 	)); err != nil {
 		s.logger.Error("failed to archive step state (no rulebook)", zap.Error(err))
 	}
@@ -818,7 +823,7 @@ func (s *NotificationService) archiveStepValidationOutputs(
 	convertedCtx := convertContext(req.Context)
 	contextJSON := marshalContext(convertedCtx)
 
-	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, previousStepName)
+	snapshot := buildStepStateSnapshot(stepID, threadID, stepName, idempotencyKey, result.Status, ownerID, req, result.RetryCount, firstSeenAt, previousStepName, eventTimestamp)
 	if result.Status == StepStatusSuccess && !result.HasCriticalViolation {
 		snapshot.SuccessOrder = result.SuccessOrder
 		snapshot.SuccessContext = params.RawContext
@@ -1247,14 +1252,17 @@ func buildStepStateSnapshot(
 	req *domain.RecordEventCmd,
 	retryCount int,
 	firstSeenAt, previousStep string,
+	eventTimestamp time.Time,
 ) *domain.StepStateSnapshot {
-	eventTimestamp := recordEventTimestamp(req)
-	now := eventTimestamp.Format(time.RFC3339Nano)
+	if eventTimestamp.IsZero() {
+		eventTimestamp = recordEventTimestamp(req)
+	}
+	now := eventTimestamp.UTC().Format(time.RFC3339Nano)
 	if firstSeenAt == "" {
 		firstSeenAt = now
 	}
 	parsedFirstSeen, _ := time.Parse(time.RFC3339Nano, firstSeenAt)
-	parsedLastUpdated := eventTimestamp
+	parsedLastUpdated := eventTimestamp.UTC()
 	var startedAt, finishedAt *time.Time
 	if req.StartedAt != "" {
 		if t, err := time.Parse(time.RFC3339, req.StartedAt); err == nil {

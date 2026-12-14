@@ -15,19 +15,23 @@ type StepEventResponse struct {
 
 // StepEvent represents a complete step event from the SDK
 type StepEvent struct {
-	StepID         string
-	Type           string // step_started, step_completed, step_failed
-	Context        map[string]interface{}
-	Status         string // success, failure
-	Timestamp      time.Time
-	ServiceName    string
-	ThreadID       string
-	StepName       string
-	StartedAt      string
-	FinishedAt     string
-	IdempotencyKey string                 // User-provided or context hash
-	ContentHash    string                 // Always auto-generated SHA-256 hash of context
-	Metadata       map[string]interface{} // SDK metadata from threadify_metadata (message, etc.)
+	Refs              map[string]string
+	InvocationID      string
+	ValidationPending bool
+	NeedsWaitBarrier  bool
+	StepID            string
+	Type              string // step_started, step_completed, step_failed
+	Context           map[string]interface{}
+	Status            string // success, failure
+	Timestamp         time.Time
+	ServiceName       string
+	ThreadID          string
+	StepName          string
+	StartedAt         string
+	FinishedAt        string
+	IdempotencyKey    string                 // User-provided or context hash
+	ContentHash       string                 // Always auto-generated SHA-256 hash of context
+	Metadata          map[string]interface{} // SDK metadata from threadify_metadata (message, etc.)
 }
 
 // HashedStepEvent represents a step event with its calculated hash

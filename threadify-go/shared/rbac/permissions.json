@@ -150,11 +150,6 @@
       "is_wildcard": false
     },
     {
-      "name": "metrics_template.read",
-      "description": "Read metrics templates",
-      "is_wildcard": false
-    },
-    {
       "name": "engine_settings.read",
       "description": "View Engine settings and endpoints",
       "is_wildcard": false

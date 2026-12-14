@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/internal/ruletest"
 )
 
 func testSDKParity(t *testing.T, base, key, company string, pool *pgxpool.Pool) {
@@ -46,22 +47,7 @@ func testSDKParity(t *testing.T, base, key, company string, pool *pgxpool.Pool) 
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	name := "sdk_parity_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	source := `Feature: ` + name + `
-Rule: Approval
- When step "approval" is submitted
- Then owner must be "python"
- And this step is an entry point
-Rule: Charge
- When step "charge" is submitted
- Then owner must be "go"
- And step "approval" must succeed before each invocation
- And content "amount" must be a number greater than 0
-Rule: Finish
- When step "finish" is submitted
- Then owner must be "python"
- And step "charge" must have succeeded
- And this step is terminal
-`
+	source := ruletest.Charge(name)
 	req, err := http.NewRequest("POST", base+"/v1/rulebooks", strings.NewReader(source))
 	require.NoError(t, err)
 	req.Header.Set("X-API-Key", key)

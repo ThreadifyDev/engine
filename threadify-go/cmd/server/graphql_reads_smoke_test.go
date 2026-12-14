@@ -55,7 +55,6 @@ func verifyReadsAreGraphQL(t *testing.T, apiURL, apiKey string) {
 		{`{ codeSamples(codeType: "basic_instrumentation") }`, "codeSamples", "/v1/code-samples", "samples", "", 0},
 		{`{ billingPlan }`, "billingPlan", "/v1/billing/plan", "entitlements", "", 0},
 		{`{ entityProfileTypeDefinitions }`, "entityProfileTypeDefinitions", "/v1/entity-profile-types", "data", "", 0},
-		{`{ metricsTemplates }`, "metricsTemplates", "/v1/metrics-templates", "data", "", 0},
 		{`{ entityProfileView(typeId: "missing-type") }`, "entityProfileView", "/v1/entity-profile-views/missing-type", "", "*", 0},
 		// An integration key isn't a person, and the agent is for dashboard sessions.
 		{`{ userProfile }`, "userProfile", "/v1/user/profile", "", "human_profile_required", 0},

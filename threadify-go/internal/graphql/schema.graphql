@@ -110,6 +110,36 @@ type Thread {
   denials: [StepDenial!]!
   # Expected next step(s) currently pending on this thread (set via `ctx.next(...)`)
   nextSteps: [NextStepExpectation!]!
+  # Immutable audit records of profile-backed `before` decisions on this thread, oldest first
+  profileDecisions: [ProfileDecision!]!
+}
+
+type ProfileDecisionInput {
+  profileId: ID!
+  profile: String!
+  profileVersion: Int!
+  profileTeamId: ID!
+  metric: String!
+  window: String
+  allTime: Boolean!
+  startTime: String
+  refKey: String!
+  refValue: String!
+  value: Int!
+}
+
+type ProfileDecision {
+  seq: Int!
+  invocationId: String
+  stepName: String!
+  actor: String
+  decision: String!
+  rulebookName: String!
+  rulebookVersion: Int!
+  asOf: String!
+  stepCount: Int!
+  inputs: [ProfileDecisionInput!]!
+  message: String
 }
 
 type NextStepExpectation {
@@ -148,53 +178,6 @@ type HashChainStatus {
   signatureVerified: Boolean!
   sealedAt: String
   seal: JSON
-}
-
-type RulebookGraph {
-  graph: Graph!
-  transitions: [Transition!]
-  validation: Validation
-  parties: [String!]
-  notificationConfig: NotificationConfig
-}
-
-type Graph {
-  nodes: [GraphNode!]!
-  entryPoints: [String!]!
-  terminalSteps: [String!]!
-}
-
-type GraphNode {
-  id: String!
-  owner: String
-  type: String!
-  mode: String
-  required: Boolean!
-  dependsOn: [String!]!
-  next: [String!]
-  steps: [String!]
-  timeout: String
-  maxDuration: String
-  businessContext: JSON
-  parentGroup: String
-}
-
-type Transition {
-  from: String!
-  to: [String!]!
-  timeout: String
-  maxRetries: Int!
-}
-
-type Validation {
-  maxDuration: String
-  allowMultipleTerminals: Boolean!
-  multipleTerminalsSeverity: String
-}
-
-type NotificationConfig {
-  defaultScope: String
-  roleDefaults: JSON
 }
 
 type Query {
@@ -261,9 +244,6 @@ type Query {
   # Get thread chain starting from root, following linkedThread relationships
   threadChain(rootId: ID!, maxDepth: Int = 3): [Thread!]!
   
-  # Get the legacy rulebook graph by name and version (version defaults to latest if not provided)
-  rulebookGraph(name: String!, version: Int): RulebookGraph!
-
   # Get step history by stepName:idempKey or stepName (max limit: 1000)
   stepHistory(
     threadId: String!
@@ -331,7 +311,6 @@ type Query {
   entityProfileView(typeId: ID!): JSON!
   # Entity profile types with their slugs, metrics and archive state.
   entityProfileTypeDefinitions: JSON!
-  metricsTemplates: JSON!
   # Whether the Threadify agent is enabled and ready.
   agentStatus: JSON!
   # Fused connector status, discovered operations, and webhook endpoint for a team (secrets are never returned).
@@ -387,6 +366,9 @@ type Query {
 
   # Backtest unsynced profile code read-only against historical entities.
   profileTest(input: ProfileTestInput!): ProfileBacktest!
+
+  # Evaluate scalar decision metrics for an entity at a consistent snapshot keyed by (slug, version, asOf).
+  profileValues(input: ProfileValuesInput!): ProfileValuesSnapshot!
 
   # ---------- Hosted jobs ----------
 
@@ -566,24 +548,12 @@ type EntityProfile {
   deliveryHealth(range: String): JSON
 }
 
-type CustomMetricDefinition {
-  name: String!
-  target: String
-  stepName: String
-  operation: String
-  field: String
-  filters: JSON
-  groupBy: String
-  granularity: String
-  visualisation: String
-}
-
 type EntityTypeMetricConfig {
-  id: String
-  templateId: String!
-  name: String
-  parameters: JSON
-  customDefinition: CustomMetricDefinition
+  id: String!
+  key: String!
+  name: String!
+  unit: String!
+  groupBy: [String!]!
 }
 
 type EntityProfileType {
@@ -1092,6 +1062,39 @@ type ProfileBacktest {
   entities: [ProfileBacktestEntity!]!
   overviewValid: Boolean!
   warnings: [String!]!
+}
+
+input ProfileMetricValueRequest {
+  metric: String!
+  window: String
+  allTime: Boolean
+}
+
+input ProfileValuesInput {
+  slug: String!
+  refValue: String!
+  version: Int
+  asOf: String
+  metrics: [ProfileMetricValueRequest!]!
+}
+
+type ProfileMetricValue {
+  metric: String!
+  window: String
+  allTime: Boolean!
+  startTime: String
+  value: Int!
+}
+
+type ProfileValuesSnapshot {
+  profileId: ID!
+  slug: String!
+  version: Int!
+  teamId: ID!
+  refKeys: [String!]!
+  refValue: String!
+  asOf: String!
+  values: [ProfileMetricValue!]!
 }
 
 # ---------- Hosted jobs ----------

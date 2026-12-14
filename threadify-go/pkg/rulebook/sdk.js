@@ -324,9 +324,6 @@
       throw new TypeError('Rule "' + name + '" needs a check function');
     }
     var on = list(options.on, "on", name);
-    // Versions synced before thread events existed still say atThreadEnd: true,
-    // which ran on any end. Read it as on: "$thread.*" so they keep working.
-    if (options.atThreadEnd === true && on.indexOf("$thread.*") < 0) on.push("$thread.*");
     on.forEach(function (event) {
       if (event.charAt(0) === "$" && ON_EVENTS.indexOf(event) < 0) {
         throw new TypeError('Rule "' + name + '": unknown event "' + event + '" (use ' + ON_EVENTS.join(", ") + ')');
@@ -614,6 +611,7 @@
         if (rule.triggers && rule.triggers.length) r.triggers = rule.triggers;
         if (rule.nextTargets && rule.nextTargets.length) r.nextTargets = rule.nextTargets;
         if (rule.stepReferences && rule.stepReferences.length) r.stepReferences = rule.stepReferences;
+        try { r.checkSource = String(rule.check || ""); } catch (_) { r.checkSource = ""; }
         return r;
       })
     };
@@ -625,6 +623,62 @@
       out.steps = book.steps;
     }
     return stringify(out);
+  }
+
+  function profilesView(snapshot) {
+    var raw = snapshot && typeof snapshot === "object" ? snapshot : {};
+    var out = {};
+    Object.keys(raw).forEach(function (slug) {
+      var metricsRaw = raw[slug];
+      if (!metricsRaw || typeof metricsRaw !== "object") return;
+      var metricsOut = {};
+      Object.keys(metricsRaw).forEach(function (metricKey) {
+        var windowsRaw = metricsRaw[metricKey];
+        if (!windowsRaw || typeof windowsRaw !== "object") return;
+        var windowsCopy = {};
+        Object.keys(windowsRaw).forEach(function (k) { windowsCopy[k] = windowsRaw[k]; });
+        metricsOut[metricKey] = Object.freeze({
+          within: function (win) {
+            var key = typeof win === "string" ? win.trim() : "";
+            if (!key || !Object.prototype.hasOwnProperty.call(windowsCopy, key)) {
+              throw new Error('Profile metric "' + slug + "." + metricKey + '.within(' + stringify(win) + ')" was not resolved in this decision snapshot');
+            }
+            return windowsCopy[key];
+          },
+          allTime: function () {
+            if (!Object.prototype.hasOwnProperty.call(windowsCopy, "allTime")) {
+              throw new Error('Profile metric "' + slug + "." + metricKey + '.allTime()" was not resolved in this decision snapshot');
+            }
+            return windowsCopy["allTime"];
+          }
+        });
+      });
+      var frozenMetrics = Object.freeze(metricsOut);
+      if (typeof Proxy === "function") {
+        out[slug] = new Proxy(frozenMetrics, {
+          get: function (target, prop) {
+            if (typeof prop === "symbol" || Object.prototype.hasOwnProperty.call(target, prop)) {
+              return target[prop];
+            }
+            throw new Error('Profile metric "' + slug + "." + String(prop) + '" was not declared or resolved in this decision snapshot');
+          }
+        });
+      } else {
+        out[slug] = frozenMetrics;
+      }
+    });
+    var frozenProfiles = Object.freeze(out);
+    if (typeof Proxy === "function") {
+      return new Proxy(frozenProfiles, {
+        get: function (target, prop) {
+          if (typeof prop === "symbol" || Object.prototype.hasOwnProperty.call(target, prop)) {
+            return target[prop];
+          }
+          throw new Error('Profile "' + String(prop) + '" was not declared or resolved in this decision snapshot');
+        }
+      });
+    }
+    return frozenProfiles;
   }
 
   function prepare(json) {
@@ -643,7 +697,8 @@
       step: input.step ? deepFreeze(input.step) : null,
       deadlineAt: input.deadlineAt || null,
       job: input.job ? deepFreeze(input.job) : null,
-      thread: threadView(input.thread || {})
+      thread: threadView(input.thread || {}),
+      profiles: profilesView(input.profiles)
     };
     var indexes = [];
     book.rules.forEach(function (rule, i) { if (matches(rule, trigger)) indexes.push(i); });
@@ -661,6 +716,7 @@
       trigger: current.kind,
       deadlineAt: current.deadlineAt,
       job: current.job,
+      profiles: current.profiles,
       violate: function (text, options) {
         if (verdict.outcome !== "passed") return;
         verdict.outcome = "violated";

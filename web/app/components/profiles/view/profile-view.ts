@@ -32,17 +32,17 @@ export const defaultView = (): ProfileView => ({
 export function withMetricPresentations(view: ProfileView, metrics: EntityTypeMetric[]): ProfileView {
   const savedMetrics = metrics.filter(metric => metric.id);
   const ids = new Set(savedMetrics.map(metric => metric.id));
-  const blocks = view.blocks.filter(block => block.source !== 'configuredMetric' || ids.has(block.metricId));
+  const blocks = view.blocks.filter(block => block.source !== 'configuredMetric' || (block.metricId && ids.has(block.metricId)));
   // A legacy "all metrics" section already presents the full metric catalog.
   if (!blocks.some(block => block.source === 'computedMetrics')) {
     for (const metric of savedMetrics) {
       if (blocks.some(block => block.metricId === metric.id)) continue;
-      const group = metric.custom_definition?.group_by;
+      const group = metric.groupBy?.[0];
       let id = `metric_${metric.id}`;
       while (blocks.some(block => block.id === id)) id = `_${id}`;
       blocks.push({ id, source: 'configuredMetric', metricId: metric.id,
-        title: (metric.name || metric.custom_definition?.name || 'Metric').slice(0, 100),
-        display: group === 'period' ? 'line' : group && group !== 'none' ? 'table' : 'card' });
+        title: (metric.name || metric.key || 'Metric').slice(0, 100),
+        display: group === 'period' ? 'line' : group ? 'table' : 'card' });
     }
   }
   return { ...view, blocks };

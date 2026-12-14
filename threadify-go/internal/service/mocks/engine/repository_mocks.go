@@ -846,20 +846,20 @@ func (m *MockThreadHashStore) EXPECT() *MockThreadHashStoreMockRecorder {
 	return m.recorder
 }
 
-// AdvanceHash mocks base method.
-func (m *MockThreadHashStore) AdvanceHash(ctx context.Context, threadID, version string, compute func(string) (string, error)) (string, string, error) {
+// CommitStepEvent mocks base method.
+func (m *MockThreadHashStore) CommitStepEvent(ctx context.Context, event domain.StepEvent, ownerID, version string, compute func(string) (string, error)) (string, string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AdvanceHash", ctx, threadID, version, compute)
+	ret := m.ctrl.Call(m, "CommitStepEvent", ctx, event, ownerID, version, compute)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
 	return ret0, ret1, ret2
 }
 
-// AdvanceHash indicates an expected call of AdvanceHash.
-func (mr *MockThreadHashStoreMockRecorder) AdvanceHash(ctx, threadID, version, compute interface{}) *gomock.Call {
+// CommitStepEvent indicates an expected call of CommitStepEvent.
+func (mr *MockThreadHashStoreMockRecorder) CommitStepEvent(ctx, event, ownerID, version, compute interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AdvanceHash", reflect.TypeOf((*MockThreadHashStore)(nil).AdvanceHash), ctx, threadID, version, compute)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CommitStepEvent", reflect.TypeOf((*MockThreadHashStore)(nil).CommitStepEvent), ctx, event, ownerID, version, compute)
 }
 
 // MockActivityEventRepository is a mock of ActivityEventRepository interface.

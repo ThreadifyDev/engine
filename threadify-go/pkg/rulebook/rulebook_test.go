@@ -228,21 +228,6 @@ module.exports = rulebook("events", [
 	}
 }
 
-func TestStoredAtThreadEndRulesRunOnAnyEnd(t *testing.T) {
-	rb := compile(t, `const { rulebook, buildRule } = require("@threadify/rules");
-module.exports = rulebook("old", [buildRule("legacy", { atThreadEnd: true, check({ violate }) { violate("ran"); } })]);`)
-	if on := rb.Rules[0].On; len(on) != 1 || on[0] != "$thread.*" {
-		t.Fatalf("legacy rule described as %+v", rb.Rules[0])
-	}
-	for _, status := range []string{"completed", "cancelled"} {
-		th := thread()
-		th.Status = status
-		if v := one(t, eval(t, rb, Input{Trigger: TriggerThreadEnd, Thread: th})); v.Outcome != OutcomeViolated {
-			t.Fatalf("%s: %+v", status, v)
-		}
-	}
-}
-
 func TestStepNamesWithoutDollarAreOrdinarySteps(t *testing.T) {
 	rb := compile(t, `const { rulebook, buildRule } = require("@threadify/rules");
 module.exports = rulebook("plain", [buildRule("step", { on: "thread.completed", check({ violate }) { violate("ran"); } })]);`)

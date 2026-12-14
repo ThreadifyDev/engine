@@ -4,29 +4,12 @@ import (
 	"time"
 )
 
-type CustomMetricFilter struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-type CustomMetricDefinition struct {
-	Name          string               `json:"name"`
-	Target        string               `json:"target"`
-	StepName      string               `json:"step_name,omitempty"`
-	Operation     string               `json:"operation"`
-	Field         string               `json:"field"`
-	Filters       []CustomMetricFilter `json:"filters"`
-	GroupBy       string               `json:"group_by"`
-	Granularity   string               `json:"granularity"`
-	Visualisation string               `json:"visualisation"`
-}
-
 type EntityTypeMetric struct {
-	ID               string                  `json:"id,omitempty"`
-	TemplateID       string                  `json:"template_id,omitempty"`
-	Name             string                  `json:"name,omitempty"`
-	Parameters       map[string]any          `json:"parameters,omitempty"`
-	CustomDefinition *CustomMetricDefinition `json:"custom_definition,omitempty"`
+	ID      string   `json:"id"`
+	Key     string   `json:"key"`
+	Name    string   `json:"name"`
+	Unit    string   `json:"unit"`
+	GroupBy []string `json:"groupBy"`
 }
 
 type EntityProfileType struct {
@@ -41,17 +24,4 @@ type EntityProfileType struct {
 	CreatedAt   time.Time          `json:"created_at"`
 	UpdatedAt   time.Time          `json:"updated_at"`
 	Metrics     []EntityTypeMetric `json:"metrics,omitempty"`
-}
-
-type ParameterDefinition struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	Values      []string `json:"values,omitempty"`
-	Description string   `json:"description,omitempty"`
-}
-
-type MetricsTemplateResponse struct {
-	ID                   string                `json:"id"`
-	MetricsName          string                `json:"metrics_name"`
-	ParameterDefinitions []ParameterDefinition `json:"parameter_definitions"`
 }

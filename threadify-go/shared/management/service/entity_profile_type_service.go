@@ -38,18 +38,6 @@ func (s *EntityProfileTypeService) ListEntityProfileTypes(
 	return types, nil
 }
 
-func (s *EntityProfileTypeService) ListMetricsTemplates(
-	ctx context.Context,
-) ([]*domain.MetricsTemplate, error) {
-	templates, err := s.repo.ListMetricsTemplates(ctx)
-	if err != nil {
-		s.logger.Error("failed to list metrics templates", zap.Error(err))
-		return nil, err
-	}
-
-	return templates, nil
-}
-
 func (s *EntityProfileTypeService) ArchiveEntityProfileType(
 	ctx context.Context,
 	companyID string,

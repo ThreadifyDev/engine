@@ -29,7 +29,7 @@ func setupProfileCodeTestRouter(t *testing.T, roles []string) *gin.Engine {
 	loader, err := rbac.NewEmbeddedLoader()
 	require.NoError(t, err)
 
-	svc := service.NewProfileCodeService(nil, nil, nil, zap.NewNop())
+	svc := service.NewProfileCodeService(nil, nil, zap.NewNop())
 	h := NewProfileCodeHandler(svc, zap.NewNop())
 
 	resolver := &gqlresolver.Resolver{}
@@ -220,7 +220,7 @@ module.exports = profile("customers", {
 
 	// Unauthenticated request on REST sync -> 401.
 	unauthRouter := gin.New()
-	svc := service.NewProfileCodeService(nil, nil, nil, zap.NewNop())
+	svc := service.NewProfileCodeService(nil, nil, zap.NewNop())
 	h := NewProfileCodeHandler(svc, zap.NewNop())
 	unauthRouter.POST("/v1/profiles/sync", h.SyncProfile)
 	w := doJSONRequest(t, unauthRouter, http.MethodPost, "/v1/profiles/sync", map[string]any{"compiled": "x"})

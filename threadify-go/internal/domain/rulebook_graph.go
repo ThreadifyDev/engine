@@ -1,7 +1,6 @@
 package domain
 
-// RulebookGraph represents the minimal workflow graph structure retained for
-// waitFor claims and GraphQL schema compatibility.
+// RulebookGraph describes step-state constraints for validation and wait claims.
 type RulebookGraph struct {
 	SemanticsVersion   int
 	Graph              Graph

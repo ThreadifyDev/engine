@@ -74,23 +74,7 @@ export default function EntityProfilesByType() {
       if (res.profileType) {
         setProfileType({
           ...res.profileType,
-          metrics: res.profileType.metricsConfig?.map((m: any) => ({
-            id: m.id,
-            template_id: m.templateId,
-            name: m.name,
-            parameters: m.parameters || {},
-            custom_definition: m.customDefinition ? {
-              name: m.customDefinition.name,
-              target: m.customDefinition.target,
-              step_name: m.customDefinition.stepName,
-              operation: m.customDefinition.operation,
-              field: m.customDefinition.field,
-              filters: m.customDefinition.filters || [],
-              group_by: m.customDefinition.groupBy,
-              granularity: m.customDefinition.granularity,
-              visualisation: m.customDefinition.visualisation,
-            } : undefined,
-          })) || []
+          metrics: res.profileType.metricsConfig ?? [],
         } as EntityProfileType);
       }
     } catch (err: any) {
@@ -172,7 +156,7 @@ export default function EntityProfilesByType() {
               {profileType.metrics.map((metric, index) => (
                 <span key={metric.id || index} className={`inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${metricBadgeStyles[index % metricBadgeStyles.length]}`}>
                   <Settings className="h-3 w-3 shrink-0 opacity-70" />
-                  <span className="min-w-0 break-words">{metric.name || metric.custom_definition?.name || metric.template_id}</span>
+                  <span className="min-w-0 break-words">{metric.name || metric.key}</span>
                 </span>
               ))}
             </div>

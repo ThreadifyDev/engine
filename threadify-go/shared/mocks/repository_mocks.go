@@ -50,21 +50,6 @@ func (mr *MockEntityProfileTypeRepositoryMockRecorder) ArchiveProfileTypeBySlug(
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ArchiveProfileTypeBySlug", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ArchiveProfileTypeBySlug), ctx, companyID, slug)
 }
 
-// GetMetricsTemplate mocks base method.
-func (m *MockEntityProfileTypeRepository) GetMetricsTemplate(ctx context.Context, templateID string) (*domain.MetricsTemplate, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetMetricsTemplate", ctx, templateID)
-	ret0, _ := ret[0].(*domain.MetricsTemplate)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetMetricsTemplate indicates an expected call of GetMetricsTemplate.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) GetMetricsTemplate(ctx, templateID interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMetricsTemplate", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).GetMetricsTemplate), ctx, templateID)
-}
-
 // GetProfileTypeByID mocks base method.
 func (m *MockEntityProfileTypeRepository) GetProfileTypeByID(ctx context.Context, profileTypeID string) (*domain.EntityProfileType, error) {
 	m.ctrl.T.Helper()
@@ -108,21 +93,6 @@ func (m *MockEntityProfileTypeRepository) GetProfileTypesByCompanyID(ctx context
 func (mr *MockEntityProfileTypeRepositoryMockRecorder) GetProfileTypesByCompanyID(ctx, companyID interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfileTypesByCompanyID", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).GetProfileTypesByCompanyID), ctx, companyID)
-}
-
-// ListMetricsTemplates mocks base method.
-func (m *MockEntityProfileTypeRepository) ListMetricsTemplates(ctx context.Context) ([]*domain.MetricsTemplate, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListMetricsTemplates", ctx)
-	ret0, _ := ret[0].([]*domain.MetricsTemplate)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListMetricsTemplates indicates an expected call of ListMetricsTemplates.
-func (mr *MockEntityProfileTypeRepositoryMockRecorder) ListMetricsTemplates(ctx interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMetricsTemplates", reflect.TypeOf((*MockEntityProfileTypeRepository)(nil).ListMetricsTemplates), ctx)
 }
 
 // MockEntityProfileRepository is a mock of EntityProfileRepository interface.

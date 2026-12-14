@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/threadify/engine/internal/retention"
@@ -80,19 +82,19 @@ func TestPostgresMultiEngineParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		for k, val := range map[string]any{
-			"license_key":                                   registryfixture.License,
-			"registry.company_id":                           company,
-			"server.host":                                   "127.0.0.1",
-			"server.port":                                   port,
-			"postgres.url":                                  pgURL,
-			"nats.mode":                                     "external",
-			"nats.url":                                      broker.ClientURL(),
-			"jwks.url":                                      "http://127.0.0.1:1/unused-jwks",
-			"supabase.url":                                  "",
-			"jwt.secret":                                    "parity-jwt-secret-key-32-bytes-min",
-			"jwt.issuer":                                    "threadify-parity",
-			"rate_limit.ip_rate_limit_enabled":              false,
-			"logging.level":                                 "warn",
+			"license_key":                      registryfixture.License,
+			"registry.company_id":              company,
+			"server.host":                      "127.0.0.1",
+			"server.port":                      port,
+			"postgres.url":                     pgURL,
+			"nats.mode":                        "external",
+			"nats.url":                         broker.ClientURL(),
+			"jwks.url":                         "http://127.0.0.1:1/unused-jwks",
+			"supabase.url":                     "",
+			"jwt.secret":                       "parity-jwt-secret-key-32-bytes-min",
+			"jwt.issuer":                       "threadify-parity",
+			"rate_limit.ip_rate_limit_enabled": false,
+			"logging.level":                    "warn",
 			"archiver.streams.step_state_flush_interval_ms": 100,
 		} {
 			v.Set(k, val)
@@ -178,8 +180,8 @@ func TestPostgresMultiEngineParity(t *testing.T) {
 			{"INSERT INTO teams(id,company_id,name,slug,is_default) VALUES(gen_random_uuid()::text,$1,'Default','default',true) ON CONFLICT DO NOTHING", []any{company}},
 			{"INSERT INTO service_accounts(id,company_id,team_id,name) VALUES($1,$2::varchar,(SELECT id FROM teams WHERE company_id=$2::varchar AND is_default=true LIMIT 1),$3)", []any{accountID, company, label}},
 			{"INSERT INTO api_keys(id,service_account_id,company_id,key_hash,key_prefix) VALUES($1,$2,$3,$4,'tf_par')", []any{keyID, accountID, company, hex.EncodeToString(sum[:])}},
-			{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','owner',$1)", []any{accountID}},
-			{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','admin',$1)", []any{accountID}},
+			{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','standard_service',$1)", []any{accountID}},
+			{"INSERT INTO user_roles(principal_id,principal_type,role_name,assigned_by) VALUES($1,'service_account','ci_deployer',$1), ($1,'service_account','thread_operator',$1)", []any{accountID}},
 		} {
 			if _, err := pool.Exec(ctx, q.sql, q.args...); err != nil {
 				t.Fatal(err)
@@ -229,6 +231,10 @@ module.exports = rulebook("parity_flow", [
 		t.Fatalf("sync parity_flow failed: err=%v resp=%s", err, body)
 	}
 	syncResp.Body.Close()
+
+	t.Run("ProfileDecisionAcrossEngines", func(t *testing.T) {
+		checkProfileDecisionAcrossEngines(t, engineA, engineB, ownerKey, pool)
+	})
 
 	var retainedThreadID string
 
@@ -558,9 +564,7 @@ module.exports = rulebook("parity_flow", [
 			t.Fatalf("first step: %v %v", err, r1)
 		}
 
-		// Wait briefly for commit so thread_live_step_states has the key for Engine B too.
-		time.Sleep(50 * time.Millisecond)
-
+		// The receipt guarantees the key is durable even while validation is pending.
 		// Duplicate on Engine A.
 		dupA, err := wsA.send("recordThreadEvent", map[string]any{
 			"threadId": tid, "stepName": "take_payment", "status": "success",
@@ -691,4 +695,71 @@ module.exports = rulebook("parity_flow", [
 			}
 		}
 	})
+}
+
+// Record on A and ask B for a decision on another thread immediately, then
+// verify the application read after the archiver has copied the same step.
+func checkProfileDecisionAcrossEngines(t *testing.T, engineA, engineB, key string, pool *pgxpool.Pool) {
+	post := func(url string, body map[string]any, status int) []byte {
+		t.Helper()
+		b, err := json.Marshal(body)
+		require.NoError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(b))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-API-Key", key)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, resp.StatusCode, "%s", data)
+		return data
+	}
+	profile := `const {profile,query,col,agg}=require("@threadify/profiles");
+ module.exports=profile("customers",{name:"Customers",refs:["customer_id"],metrics:{
+   refunds:{label:"Refunds",query:query.steps("refund").where(col.status.eq("success")).select({n:agg.count()})}
+ }});`
+	rule := `const {rulebook,buildRule}=require("@threadify/rules");
+ module.exports=rulebook("refund_review",[buildRule("Review",{
+   before:"refund",check({profiles,deny}){if(profiles.customers.refunds.within("45d")>=1)deny("Review");}
+ })]);`
+	post(engineA+"/v1/profiles/sync", map[string]any{"source": profile, "compiled": profile, "publish": true}, http.StatusCreated)
+	post(engineA+"/v1/rulebooks/sync", map[string]any{"source": rule, "compiled": rule, "publish": true}, http.StatusOK)
+
+	a := dialPerfWS(t, engineA, key, "profile-a")
+	defer a.Close()
+	b := dialPerfWS(t, engineB, key, "profile-b")
+	defer b.Close()
+	refs := map[string]string{"customer_id": "buyer-1"}
+	previous, err := a.send("startThread", map[string]any{"label": "first refund", "refs": refs})
+	require.NoError(t, err)
+	require.Equal(t, "success", previous["status"], "%v", previous)
+	next, err := b.send("startThread", map[string]any{"label": "next refund", "refs": refs, "rulebookName": "refund_review", "role": "merchant"})
+	require.NoError(t, err)
+	require.Equal(t, "success", next["status"], "%v", next)
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	receipt, err := a.send("recordThreadEvent", map[string]any{
+		"threadId": previous["threadId"], "stepName": "refund", "status": "success", "context": map[string]string{},
+		"startedAt": at, "finishedAt": at, "idempotencyKey": "refund-key",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "success", receipt["status"], "%v", receipt)
+	invocation := uuid.NewString()
+	result, err := b.send("can", map[string]any{"threadId": next["threadId"], "stepName": "refund", "invocationId": invocation, "timeoutMs": 1000})
+	require.NoError(t, err)
+	require.Equal(t, "allowed", result["decision"], "%v", result)
+	var decision string
+	var count int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT decision,(inputs->0->>'value')::int FROM thread_profile_decisions
+ WHERE thread_id=$1 AND invocation_id=$2`, next["threadId"], invocation).Scan(&decision, &count))
+	require.Equal(t, "observed_denied", decision)
+	require.Equal(t, 1, count)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var archived int
+		require.NoError(c, pool.QueryRow(t.Context(), "SELECT count(*) FROM thread_step_states WHERE thread_id=$1", previous["threadId"]).Scan(&archived))
+		require.Equal(c, 1, archived)
+	}, 5*time.Second, 20*time.Millisecond)
+	data := post(engineB+"/graphql", map[string]any{"query": `{profileValues(input:{slug:"customers",refValue:"buyer-1",metrics:[{metric:"refunds",window:"45d"}]}){version values{value}}}`}, http.StatusOK)
+	require.JSONEq(t, `{"data":{"profileValues":{"version":1,"values":[{"value":1}]}}}`, string(data))
 }

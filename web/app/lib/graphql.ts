@@ -1,6 +1,7 @@
 import { browserHeaders, purgeLegacyToken } from './browser-session';
 // GraphQL client connecting directly to the configured Threadify engine.
 import { getConfig } from '../config.client';
+import type { EntityTypeMetric } from './api';
 import type { RulebookResults } from '../components/rulebooks/results';
 import type { RulebookDeprecation, RulebookImport, RulebookImporter, RulebookReach, RulebookSharing, RulebookVersion, RulebookVersionsInfo } from '../components/rulebooks/rulebook';
 import type { Decision, DraftResult, PathsResult, ThreadSelectors } from '../components/rulebooks/generate';
@@ -1152,23 +1153,7 @@ class GraphQLClient {
             type
             description
             team { ${TEAM_REF_FIELDS} }
-            metricsConfig {
-              id
-              templateId
-              name
-              parameters
-              customDefinition {
-                name
-                target
-                stepName
-                operation
-                field
-                filters
-                groupBy
-                granularity
-                visualisation
-              }
-            }
+            metricsConfig { id key name unit groupBy }
           }
           items {
             id
@@ -1187,7 +1172,7 @@ class GraphQLClient {
       entityProfilesByType: {
         items: EntityProfileListItem[];
         totalCount: number;
-        profileType?: { id?: string; name: string; type: string[]; description?: string; team?: TeamRef; metricsConfig?: any[] };
+        profileType?: { id?: string; name: string; type: string[]; description?: string; team?: TeamRef; metricsConfig?: EntityTypeMetric[] };
       };
     }>(query, {
       type: options.type,
@@ -1211,23 +1196,7 @@ class GraphQLClient {
             name
             type
             team { ${TEAM_REF_FIELDS} }
-            metricsConfig {
-              id
-              templateId
-              name
-              parameters
-              customDefinition {
-                name
-                target
-                stepName
-                operation
-                field
-                filters
-                groupBy
-                granularity
-                visualisation
-              }
-            }
+            metricsConfig { id key name unit groupBy }
           }
           name
           createdAt

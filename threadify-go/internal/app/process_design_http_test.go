@@ -118,7 +118,7 @@ func TestProcessDesignBrowserHTTPPostgres(t *testing.T) {
 		Pool:      pool,
 		Rulebooks: service.NewRulebookAPIService(postgres.NewRulebookRepository(pool), installation, nil, nil, nil),
 		Jobs:      service.NewJobService(postgres.NewJobRepository(pool), nil, nil, installation, nil, config.JobsConfig{}, nil),
-		Profiles:  service.NewProfileCodeService(pool, nil, nil, nil),
+		Profiles:  service.NewProfileCodeService(pool, nil, nil),
 		Webhooks:  service.NewWebhookService(postgres.NewWebhookHandlerRepository(pool), nil),
 	}
 	gin.SetMode(gin.TestMode)

@@ -954,16 +954,38 @@ func (r *RulebookRepository) SetVersionStatus(
 	publishedAt *time.Time,
 	setLive bool,
 ) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
+	return r.SetVersionStatusWithGraph(ctx, rulebookID, version, status, publishedBy, publishedAt, setLive, nil)
+}
+
+// SetVersionStatusWithGraph transitions a version's lifecycle status and optionally
+// replaces rulebook_versions.graph atomically in the same CTE (used when publishing
+// pins profile dependency versions onto the version's graph metadata).
+func (r *RulebookRepository) SetVersionStatusWithGraph(
+	ctx context.Context,
+	rulebookID string,
+	version int,
+	status string,
+	publishedBy *string,
+	publishedAt *time.Time,
+	setLive bool,
+	graph json.RawMessage,
+) (*domain.StoredRulebook, *domain.StoredRulebookVersion, error) {
 	now := time.Now()
 	var c domain.StoredRulebook
 	var v domain.StoredRulebookVersion
+	var graphParam *string
+	if len(graph) > 0 {
+		s := string(graph)
+		graphParam = &s
+	}
 
 	var query string
 	if setLive {
 		query = `
 			WITH upd_ver AS (
 				UPDATE rulebook_versions
-				SET status=$1, published_by=COALESCE($2, published_by), published_at=COALESCE($3, published_at), updated_at=$4
+				SET status=$1, published_by=COALESCE($2, published_by), published_at=COALESCE($3, published_at),
+				    graph=COALESCE($7::jsonb, graph), updated_at=$4
 				WHERE rulebook_id=$5 AND version=$6 AND is_deleted=false
 				RETURNING ` + versionCols + `
 			),
@@ -996,7 +1018,8 @@ func (r *RulebookRepository) SetVersionStatus(
 		query = `
 			WITH upd_ver AS (
 				UPDATE rulebook_versions
-				SET status=$1, published_by=COALESCE($2, published_by), published_at=COALESCE($3, published_at), updated_at=$4
+				SET status=$1, published_by=COALESCE($2, published_by), published_at=COALESCE($3, published_at),
+				    graph=COALESCE($7::jsonb, graph), updated_at=$4
 				WHERE rulebook_id=$5 AND version=$6 AND is_deleted=false
 				RETURNING ` + versionCols + `
 			)
@@ -1013,7 +1036,7 @@ func (r *RulebookRepository) SetVersionStatus(
 			WHERE c.id=$5 AND c.is_deleted=false`
 	}
 
-	err := r.pool.QueryRow(ctx, query, status, publishedBy, publishedAt, now, rulebookID, version).Scan(
+	err := r.pool.QueryRow(ctx, query, status, publishedBy, publishedAt, now, rulebookID, version, graphParam).Scan(
 		&c.ID, &c.Name, &c.CompanyID, &c.TeamID, &c.Description, &c.ContentHash,
 		&c.LatestVersion, &c.LiveVersion, &c.OwnerID, &c.IsPublic, &c.Sharing, &c.SharedTeamIDs,
 		&c.DeprecatedAt, &c.DeprecatedBy, &c.DeprecationMessage, &c.DeprecationDate,

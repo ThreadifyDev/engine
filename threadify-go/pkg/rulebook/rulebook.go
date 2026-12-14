@@ -147,6 +147,17 @@ type Rule struct {
 	Triggers       []string         `json:"triggers,omitempty"`
 	NextTargets    []NextTargetSpec `json:"nextTargets,omitempty"`
 	StepReferences []string         `json:"stepReferences,omitempty"` // Inferred lookups; these do not imply required steps or ordering.
+	ProfileReads   []ProfileRead    `json:"profileReads,omitempty"`   // Statically extracted (and on publish, pinned) profile metric reads.
+}
+
+// MatchesBefore reports whether any `before` pattern on the rule matches stepName.
+func (r Rule) MatchesBefore(stepName string) bool {
+	for _, pattern := range r.Before {
+		if MatchStepPattern(pattern, stepName) {
+			return true
+		}
+	}
+	return false
 }
 
 // Step is a recorded step as rules see it.
@@ -194,6 +205,10 @@ type Input struct {
 	PrivateKeys []string `json:"-"`
 	// Job describes the finished run for TriggerJob evaluations (ctx.job).
 	Job *JobOutcome `json:"job,omitempty"`
+	// Profiles holds pre-resolved profile metric values for this evaluation (ctx.profiles).
+	Profiles ProfileSnapshot `json:"profiles,omitempty"`
+	// MemberProfiles overrides Profiles per Bundle member (keyed by VersionedRulebook.Key()).
+	MemberProfiles map[string]ProfileSnapshot `json:"-"`
 }
 
 // JobOutcome is a finished job run, exposed to rules as ctx.job.
@@ -286,6 +301,15 @@ type VersionedRulebook struct {
 	Rulebook *Rulebook
 }
 
+// Key returns the member's unique "name@version" identifier within a Bundle.
+func (v VersionedRulebook) Key() string {
+	name := ""
+	if v.Rulebook != nil {
+		name = v.Rulebook.Name
+	}
+	return fmt.Sprintf("%s@%d", name, v.Version)
+}
+
 // Bundle is a root rulebook plus its flattened, deduplicated transitive imports.
 // Members holds the root first, followed by each resolved import in deterministic order.
 type Bundle struct {
@@ -315,7 +339,11 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 		if !shouldEvaluateMember(m, in) {
 			continue
 		}
-		res, err := m.Rulebook.evaluateRules(ctx, in)
+		memberIn := in
+		if in.MemberProfiles != nil {
+			memberIn.Profiles = in.MemberProfiles[m.Key()]
+		}
+		res, err := m.Rulebook.evaluateRules(ctx, memberIn)
 		if err != nil {
 			return nil, err
 		}
@@ -455,8 +483,11 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 	}
 	var described struct {
-		Name          string      `json:"name"`
-		Rules         []Rule      `json:"rules"`
+		Name  string `json:"name"`
+		Rules []struct {
+			Rule
+			CheckSource string `json:"checkSource"`
+		} `json:"rules"`
 		Imports       []ImportRef `json:"imports"`
 		MaxDuration   string      `json:"maxDuration"`
 		MaxDurationMs int64       `json:"maxDurationMs"`
@@ -465,9 +496,19 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 	}
+	rules := make([]Rule, len(described.Rules))
+	for i, dr := range described.Rules {
+		r := dr.Rule
+		reads, err := ExtractRuleProfileReads(r, dr.CheckSource, code)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
+		}
+		r.ProfileReads = reads
+		rules[i] = r
+	}
 	return &Rulebook{
 		Name:          described.Name,
-		Rules:         described.Rules,
+		Rules:         rules,
 		Imports:       described.Imports,
 		MaxDuration:   described.MaxDuration,
 		MaxDurationMs: described.MaxDurationMs,

@@ -263,20 +263,10 @@ func (db *Helpers) CreateEntityProfileWithTimestamp(t *testing.T, id, companyID,
 	require.NoError(t, err)
 }
 
-func (db *Helpers) CreateMetricsTemplate(t *testing.T, id, name, sqlContent string) {
+func (db *Helpers) AddProfileMetric(t *testing.T, profileTypeID, name, sqlContent string, params map[string]any) {
 	t.Helper()
 	_, err := db.pool.Exec(context.Background(), `
-		INSERT INTO metrics_template (id, metrics_name, sql_content, created_at, updated_at)
-		VALUES ($1, $2, $3, NOW(), NOW())
-	`, id, name, sqlContent)
-	require.NoError(t, err)
-}
-
-func (db *Helpers) BindMetricsTemplate(t *testing.T, profileTypeID, templateID string, params map[string]interface{}) {
-	t.Helper()
-	_, err := db.pool.Exec(context.Background(), `
-		INSERT INTO entity_profile_type_metrics (entity_profile_type_id, metrics_template_id, parameters)
-		VALUES ($1, $2, $3)
-	`, profileTypeID, templateID, params)
+		INSERT INTO entity_profile_type_metrics(entity_profile_type_id,metric_key,name,compiled_sql,bound_params,query_ast)
+		VALUES ($1,lower(replace($2,' ','_')),$2,$3,$4,'{}')`, profileTypeID, name, sqlContent, params)
 	require.NoError(t, err)
 }

@@ -138,6 +138,7 @@ type Violation struct {
 
 // StepStateResult contains the results of step validation and update
 type StepStateResult struct {
+	AlreadyCommitted     bool  `json:"-"`
 	SuccessOrder         int64 `json:"successOrder,string"`
 	Status               string
 	Violations           []Violation

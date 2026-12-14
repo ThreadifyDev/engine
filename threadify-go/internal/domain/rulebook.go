@@ -231,7 +231,7 @@ type StoredRulebookVersion struct {
 	ContentHash        string
 	RulebookID         string
 	CreatedBy          string
-	Graph              json.RawMessage // Rulebook graph or code rulebook metadata JSON.
+	Graph              json.RawMessage // Rulebook metadata JSON, including rules and imports.
 	ExpectedDurationMs *int64
 	Status             string
 	Origin             string

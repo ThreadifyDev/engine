@@ -10,6 +10,8 @@ import (
 
 const liveMirrorMaxEntries = 8192
 
+type seenStepKey struct{ name, idempotencyKey string }
+
 type threadMirrorEntry struct {
 	thread           domain.Thread
 	stateVer         int64
@@ -29,7 +31,7 @@ type threadMirrorEntry struct {
 	nextSteps        []rulebook.NextStepExpectation
 	hasNextSteps     bool
 	nextStepsDirty   bool
-	seenKeys         map[string]struct{}
+	seenKeys         map[seenStepKey]struct{}
 	seenKeysComplete bool
 	access           map[string]domain.UserAccess
 	hasAccess        bool
@@ -125,7 +127,7 @@ func (s *ThreadMirrorStore) ensureEntryLocked(threadID string) *threadMirrorEntr
 		}
 	}
 	e := &threadMirrorEntry{
-		seenKeys: make(map[string]struct{}),
+		seenKeys: make(map[seenStepKey]struct{}),
 	}
 	s.entries[threadID] = e
 	return e
@@ -423,7 +425,7 @@ func (s *ThreadMirrorStore) CheckSeenKey(threadID, stepName, idempKey string) (i
 	if s == nil {
 		return false, false
 	}
-	k := stepName + ":" + idempKey
+	k := seenStepKey{stepName, idempKey}
 	s.mu.RLock()
 	e, ok := s.entries[threadID]
 	if !ok {
@@ -444,11 +446,11 @@ func (s *ThreadMirrorStore) RecordSeenKey(threadID, stepName, idempKey string) {
 	if s == nil || idempKey == "" {
 		return
 	}
-	k := stepName + ":" + idempKey
+	k := seenStepKey{stepName, idempKey}
 	s.mu.Lock()
 	if e, ok := s.entries[threadID]; ok {
 		if e.seenKeys == nil {
-			e.seenKeys = make(map[string]struct{})
+			e.seenKeys = make(map[seenStepKey]struct{})
 		}
 		e.seenKeys[k] = struct{}{}
 	}

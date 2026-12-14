@@ -166,12 +166,13 @@ func setRuntimeDefaults(v *viper.Viper) {
 		{"postgres.max_connections", "POSTGRES_MAX_CONNECTIONS"},
 		{"postgres.max_idle_connections", "POSTGRES_MAX_IDLE_CONNECTIONS"},
 		{"security.signing_master_key", "THREADIFY_SIGNING_MASTER_KEY"},
+		{"rules.profile_decisions", "RULES_PROFILE_DECISIONS"},
 	} {
 		v.MustBindEnv(binding[0], binding[1])
 	}
 	v.SetDefault("server.public_url", "$THREADIFY_PUBLIC_URL:")
 	v.SetDefault("runtime_mode", "combined")
-	v.SetDefault("rules.engine", RulesEngineCode)
+	v.SetDefault("rules.profile_decisions", ProfileDecisionsModeObserve)
 	v.SetDefault("nats.mode", "embedded")
 	v.SetDefault("nats.store_dir", "data/jetstream")
 	v.SetDefault("nats.max_memory_bytes", int64(64<<20))
@@ -215,10 +216,13 @@ func ValidateRuntime(cfg *Config) error {
 }
 
 func validateCoreRuntime(cfg *Config) error {
-	switch cfg.Rules.Engine {
-	case "", RulesEngineCode:
+	switch mode := strings.ToLower(strings.TrimSpace(cfg.Rules.ProfileDecisions)); mode {
+	case "":
+		cfg.Rules.ProfileDecisions = ProfileDecisionsModeObserve
+	case ProfileDecisionsModeEnforce, ProfileDecisionsModeObserve:
+		cfg.Rules.ProfileDecisions = mode
 	default:
-		return fmt.Errorf("rules.engine must be %q (Gherkin has been removed)", RulesEngineCode)
+		return fmt.Errorf("rules.profile_decisions must be %q or %q", ProfileDecisionsModeEnforce, ProfileDecisionsModeObserve)
 	}
 	if cfg.AI != nil && cfg.AI.Gateway.Auth == "threadify_license" && cfg.AI.Gateway.APIKeyEnv != "" {
 		return fmt.Errorf("ai.gateway.auth=threadify_license cannot be combined with ai.gateway.api_key_env")

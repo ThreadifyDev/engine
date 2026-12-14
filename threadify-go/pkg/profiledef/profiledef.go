@@ -65,8 +65,6 @@ type MetricSpec struct {
 	Description string          `json:"description,omitempty"`
 	Unit        string          `json:"unit,omitempty"`
 	Query       json.RawMessage `json:"query,omitempty"`
-	TemplateID  string          `json:"templateId,omitempty"`
-	Parameters  map[string]any  `json:"parameters,omitempty"`
 }
 
 // OverviewSpec describes the Overview layout declared via `view(...)`.

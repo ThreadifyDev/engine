@@ -6,7 +6,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/tests/internal/dbhelpers"
 	"github.com/threadify/engine/tests/internal/enginetest"
+	"threadify-go/shared/teams"
 )
 
 func startThreadViaWS(t *testing.T, apiKey, rulebookName, role string) string {
@@ -35,28 +37,31 @@ func TestGraphQL_Thread_RequiresAuth(t *testing.T) {
 	require.Equal(t, 401, resp.StatusCode)
 }
 
-func TestGraphQL_Thread_CrossCompanyDenied(t *testing.T) {
+func TestGraphQL_Thread_CrossTeamDenied(t *testing.T) {
 	userA := setupTestUser(t)
 	userB := setupTestUser(t)
+	team, err := teams.Create(t.Context(), env.Postgres.Pool, userB.CompanyID, userB.ID, "Other "+uuid.NewString(), "", "")
+	require.NoError(t, err)
+	_, err = env.Postgres.Pool.Exec(t.Context(), "UPDATE service_accounts SET team_id=$1 WHERE id=$2", team.ID, userB.ServiceAccountID)
+	require.NoError(t, err)
 
-	rulebookName := wsSetupRulebook(t, userA.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
-		[]map[string]interface{}{},
-		[]string{"stepA"},
-		[]string{"stepA"},
-	)
+	name := wsRecordRulebook(t, userA, false)
+	id := startThreadViaWS(t, userA.ApiKey, name, "actor1")
+	// This test Engine runs without the archiver.
+	dbhelpers.New(env.Postgres.Pool).CreateTestThread(t, id, userA.CompanyID, userA.ServiceAccountID, name, 1)
 
-	threadID := startThreadViaWS(t, userA.ApiKey, rulebookName, "actor1")
+	req := graphQLRequest{
+		Query:     "query($id: ID!) { thread(id: $id) { id companyId rulebookName } }",
+		Variables: map[string]any{"id": id},
+	}
+	_, allowed := doGraphQL(t, "", userA.ApiKey, req)
+	require.Empty(t, allowed.Errors)
+	require.NotNil(t, allowed.Data["thread"])
 
-	_, gqlResp := doGraphQL(t, userB.Token, "", graphQLRequest{
-		Query: "query($id: ID!) { thread(id: $id) { id companyId rulebookName } }",
-		Variables: map[string]interface{}{
-			"id": threadID,
-		},
-	})
-
-	require.NotEmpty(t, gqlResp.Errors)
+	_, denied := doGraphQL(t, "", userB.ApiKey, req)
+	require.NotEmpty(t, denied.Errors)
+	require.Contains(t, denied.Errors[0]["message"], "access denied")
+	require.Nil(t, denied.Data["thread"])
 }
 
 func TestGraphQL_ThreadsByRulebook_CompanyIsolation(t *testing.T) {

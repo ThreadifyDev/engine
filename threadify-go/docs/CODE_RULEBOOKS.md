@@ -1,13 +1,9 @@
-# Code rulebooks
+# TypeScript rulebooks
 
-Rulebooks are moving from Gherkin rulebooks to TypeScript code. Teams write a
-rulebook with the rules SDK (`@threadify/rules`), keep it in their repo, and
-ship it with `threadify rule sync`. The Engine runs it in a sandbox and turns
-its results into the same verdicts as today (`rule.passed`, `rule.violated`
-and `can` decisions).
-
-Code rulebooks are now the default path. The Gherkin checks are disconnected
-but their code is kept, and `rules.engine: gherkin` switches back to them.
+Write a `.rulebook.ts` file with `@threadify/rules`, keep it in your repo,
+and upload it with `threadify rule sync`. The CLI compiles the TypeScript
+to JavaScript. The Engine runs the compiled rules in a sandbox to evaluate
+steps, decide whether work can proceed, and respond to thread events.
 
 ## What a rulebook looks like
 
@@ -20,7 +16,7 @@ export default rulebook("refunds", [
     severity: "critical",
     check({ thread, step, violate }) {
       const paid = Number(thread.step("take_payment")?.context.amount ?? 0);
-      if (Number(step.context.amount) > paid) violate(`Refund is more than the ${paid} paid`);
+      if (Number(step?.context.amount) > paid) violate(`Refund is more than the ${paid} paid`);
     },
   }),
   buildRule("Ship only after payment", {
@@ -40,9 +36,8 @@ still say `atThreadEnd: true`; the SDK reads that as `on: "$thread.*"`.
 A check can `violate(message, { severity, evidence })`; a `before` rule can
 also `deny(message)`. A check that does neither passes.
 
-The CLI compiles the TypeScript to CommonJS JavaScript (for example with
-esbuild, `--bundle --format=cjs --external:@threadify/rules`). The Engine only ever
-receives and runs JavaScript.
+The CLI bundles the JavaScript as CommonJS with esbuild and leaves
+`@threadify/rules` external. The Engine supplies that module in the sandbox.
 
 ## The runtime: `pkg/rulebook`
 
@@ -100,43 +95,29 @@ Windows amd64).
 
 A full evaluation in a fresh VM takes about 0.57 ms (`BenchmarkEvaluate`).
 
-## Choosing the engine
-
-```yaml
-rules:
-  engine: code     # default for loaded configs; "gherkin" reconnects the old checks
-```
-
-A `Config` built in code (as in tests) has an empty value and keeps the
-Gherkin checks, so existing tests still cover the old path.
-
-## How code rulebooks are connected
+## How the Engine evaluates rules
 
 | Moment | What happens | Where |
 | --- | --- | --- |
-| Upload | `POST /rulebooks` with the compiled JavaScript as `source` creates a rulebook; `PUT /rulebooks/:id` adds the next version. Code is compiled in the sandbox first, so a broken rulebook is rejected. The rulebook's name must match the stored rulebook's | `RulebookService.createCodeRulebook`, `updateCodeRulebook` |
-| Storage | A rulebook version holds the JavaScript in `content` and `source`, and `graph` holds `{"format":"code", ...}` with the rule list. Version DTOs report `sourceFormat: "code"` | `rulebook_code_rulebooks.go`, `mapper/rulebook.go` |
-| Thread start | The rulebook name resolves to a code rulebook and the version is pinned. A Gherkin-only version is rejected with a clear message | `ThreadService.startThread` |
-| Step lands | The Gherkin checks (entry points, owner role, step context) are skipped. `on` rules run, and their failures become the step's violations. The existing step-state script still records the step, with an open rulebook (no transitions, prerequisites, terminal steps or retry limits), so history, snapshots, `waitFor` results and notifications work as before | `NotificationService.PerformCodeRulebookValidation` |
-| `can` | `before` rules run with the request's `context` as the step's context. `deny` makes the decision `denied` with the rule's message; a rule that can't run makes it `unavailable`; otherwise the step is reserved for the invocation | `ThreadService.handleCodeCan` |
-| Thread ends | Rules `on` `"$thread." + status` or `"$thread.*"` run and publish `rule.violated` per failing rule, or one `rule.passed`. Threads linked to a rulebook can be completed manually, since rulebooks have no terminal steps | `ThreadService.publishThreadEndVerdicts`, `EndThread` |
-| Editor types | `GET /rules/sdk` (under the API group, rulebook read permission) returns `rules.d.ts`; the ETag changes when the SDK does | `handlers.RulesSDKTypes` |
+| Sync | The CLI sends the TypeScript source and compiled JavaScript to `POST /v1/rulebooks/sync`. The Engine validates the bundle in the sandbox before saving a version. | `RulebookAPIService.SyncRulebook` |
+| Storage | Each version stores the authored `source`, compiled `content`, and rule metadata in `graph`. | `codeRulebookGraphJSON` |
+| Thread start | The Engine resolves the rulebook and its imports and pins the version for the thread. | `ThreadService.startThread` |
+| Step recorded | Matching `on` rules run. The Engine records the step and its verdicts for history, notifications and `waitFor`. | `NotificationService.PerformCodeRulebookValidation` |
+| Permission check | `can` runs matching `before` rules with the request context. A denial includes the rule's message. If the checks pass, the Engine reserves the step for the invocation. | `ThreadService.handleCodeCan` |
+| Thread end | Rules matching the final status or `"$thread.*"` run. | `ThreadService.publishThreadEndVerdicts` |
+| Editor types | `threadify rule setup` downloads the TypeScript definitions from the Engine. | GraphQL `rulesSdk { etag types }` |
 
-Verdicts use the same notification shapes as before: violation type
-`rule_violated` (or `rule_error` when a check couldn't run), the rule's
-severity and message, and `details` with `rule`, `rulebook`, `outcome` and
-any `evidence`. As with Gherkin, a `critical` violation stops the step
-counting as a success in the engine's step history.
+A finding has type `rule_violated` when a check reports a violation or
+`rule_error` when a check cannot run. It includes the rule's severity,
+message and details with `rule`, `rulebook`, `outcome` and any `evidence`.
+A `critical` violation prevents the step from counting as a success.
 
 ### What rules see
 
-Rules get every step of the thread from a step log kept for rulebooks:
-`thread:<id>:rule_steps` in Valkey, oldest first, capped at 2,000 steps, and
-expiring with the thread's own keys (`RuleStepRepository`). Each step has its
-name, status, context (typed the same way as elsewhere in the engine), actor,
-service, finish time and retry count. The legacy step state only keeps
-successful steps and the latest context per step name, which isn't enough for
-rules.
+Rules see the thread's most recent 2,000 steps in chronological order.
+Each step includes its name, status, typed context, actor, service, finish
+time and retry count. `LiveRuleStepRepository` reads this history from
+PostgreSQL (`thread_live_steps`) and caches it in the Engine.
 
 ## Declarative imports
 
@@ -234,12 +215,6 @@ The CLI (`threadify`, with `threadify-cli` symlinked) embeds `esbuild` in-proces
 - **Private properties.** The runtime can hide private values in verdicts
   (`Input.PrivateKeys`), but the Engine has no private-property marker to pass
   in yet.
-- **Gherkin-only features with no code equivalent yet:** step timeouts and
-  maximum thread duration, rulebook parties and role checks, and trace input
-  classification. These are off while code rulebooks are on.
-- **Dashboard:** rulebook views show code rulebooks without a graph; the
-  read-only code view, version dropdown, Imports tab, and plain-English
-  explanation come with the rulebook page.
 
 ## Tests
 

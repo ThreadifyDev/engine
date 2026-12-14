@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
+	shareddomain "threadify-go/shared/domain"
 	"time"
 
 	"github.com/threadify/engine/internal/domain"
@@ -18,14 +18,12 @@ import (
 const deliveryTrendBatchKey = "__daily_outcomes__"
 
 type resolvedMetricSlot struct {
-	key      string
-	config   *generated.EntityTypeMetricConfig
-	template postgres.MetricsTemplate
-	params   map[string]any
+	key    string
+	config *shareddomain.EntityTypeMetric
 }
 
 type resolvedProfileType struct {
-	metricsConfig []*generated.EntityTypeMetricConfig
+	metricsConfig []*shareddomain.EntityTypeMetric
 	refKeys       []string
 	teamID        string
 }
@@ -101,7 +99,7 @@ func (r *entityProfileResolver) lazyLoadProfileTypeForMetrics(ctx context.Contex
 	return res, true
 }
 
-func computedMetricsCacheVersion(metricsConfig []*generated.EntityTypeMetricConfig) (string, error) {
+func computedMetricsCacheVersion(metricsConfig []*shareddomain.EntityTypeMetric) (string, error) {
 	configBytes, err := json.Marshal(metricsConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal metrics config: %w", err)
@@ -113,116 +111,16 @@ func computedMetricsCacheVersion(metricsConfig []*generated.EntityTypeMetricConf
 	return fmt.Sprintf("metric_bindings_v1:%s:%d", configHash, timeWindow), nil
 }
 
-func extractMetricTemplateIDs(metricsConfig []*generated.EntityTypeMetricConfig) []string {
-	templateIDs := make([]string, 0, len(metricsConfig))
-	for _, config := range metricsConfig {
-		templateIDs = append(templateIDs, config.TemplateID)
-	}
-	return templateIDs
-}
-
-func buildComputedMetricBatchQueries(
-	logger *zap.Logger,
-	metricsConfig []*generated.EntityTypeMetricConfig,
-	templateMap map[string]postgres.MetricsTemplate,
-	start, end time.Time,
-) ([]postgres.MetricBatchQuery, []resolvedMetricSlot) {
-	batchQueries := make([]postgres.MetricBatchQuery, 0, len(metricsConfig))
-	slots := make([]resolvedMetricSlot, 0, len(metricsConfig))
-	for i, metricConfig := range metricsConfig {
-		template, exists := templateMap[metricConfig.TemplateID]
-		if !exists {
-			logger.Warn("metric template not found", zap.String("template_id", metricConfig.TemplateID))
-			continue
-		}
-		params, ok := metricConfig.Parameters.(map[string]interface{})
-		if !ok {
-			params = make(map[string]any)
-		}
-		qKey := fmt.Sprintf("m_%d", i)
-		batchQueries = append(batchQueries, postgres.MetricBatchQuery{
-			Key:       qKey,
-			SQL:       template.SQLContent,
-			StartTime: start,
-			EndTime:   end,
-			Params:    params,
+func buildComputedMetricBatchQueries(configs []*shareddomain.EntityTypeMetric, start, end time.Time) ([]postgres.MetricBatchQuery, []resolvedMetricSlot) {
+	queries := make([]postgres.MetricBatchQuery, 0, len(configs))
+	slots := make([]resolvedMetricSlot, 0, len(configs))
+	for _, cfg := range configs {
+		queries = append(queries, postgres.MetricBatchQuery{
+			Key: cfg.Key, SQL: cfg.SQL, Params: cfg.Params, StartTime: start, EndTime: end,
 		})
-		slots = append(slots, resolvedMetricSlot{
-			key:      qKey,
-			config:   metricConfig,
-			template: template,
-			params:   params,
-		})
+		slots = append(slots, resolvedMetricSlot{key: cfg.Key, config: cfg})
 	}
-	return batchQueries, slots
-}
-
-func extractCustomMetricFilterParams(cfg *generated.EntityTypeMetricConfig) (filterStrs []string, filterKey string, filterCount int) {
-	if cfg.CustomDefinition == nil || cfg.CustomDefinition.Filters == nil {
-		return nil, "", 0
-	}
-	filtersSlice, ok := cfg.CustomDefinition.Filters.([]interface{})
-	if !ok {
-		return nil, "", 0
-	}
-	for _, item := range filtersSlice {
-		f, ok := item.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		key, _ := f["key"].(string)
-		value, _ := f["value"].(string)
-		if key != "" && value != "" {
-			filterStrs = append(filterStrs, key+":"+value)
-			filterKey = key
-			filterCount++
-		}
-	}
-	return filterStrs, filterKey, filterCount
-}
-
-func formatMetricParamSuffix(cfg *generated.EntityTypeMetricConfig, params map[string]any) (suffix string, filterKey string, filterCount int) {
-	var paramStrs []string
-	// Code-defined QueryAST metrics (template IDs prefixed with "code_") bind
-	// compiler-generated @p1/@p2/... literals; omit those internal params so
-	// metric display names stay clean.
-	if !strings.HasPrefix(cfg.TemplateID, "code_") {
-		for k, v := range params {
-			paramStrs = append(paramStrs, k+":"+fmt.Sprint(v))
-		}
-	}
-	var filterStrs []string
-	filterStrs, filterKey, filterCount = extractCustomMetricFilterParams(cfg)
-	paramStrs = append(paramStrs, filterStrs...)
-	sort.Strings(paramStrs)
-	if len(paramStrs) > 0 {
-		suffix = " (" + strings.Join(paramStrs, ", ") + ")"
-	}
-	return suffix, filterKey, filterCount
-}
-
-func resolveComputedMetricDisplayName(cfg *generated.EntityTypeMetricConfig, tpl postgres.MetricsTemplate, filterKey string, filterCount int) string {
-	// For custom metrics with exactly one filter, derive display name from the filter key.
-	if filterCount == 1 && filterKey != "" {
-		return filterKey
-	}
-	if cfg.Name != nil && *cfg.Name != "" {
-		return *cfg.Name
-	}
-	if tpl.MetricsName != "" {
-		return tpl.MetricsName
-	}
-	return cfg.TemplateID
-}
-
-func emptyComputedMetricValue(cfg *generated.EntityTypeMetricConfig) interface{} {
-	if cfg.CustomDefinition != nil && cfg.CustomDefinition.GroupBy != nil {
-		groupBy := *cfg.CustomDefinition.GroupBy
-		if groupBy != "" && groupBy != "none" {
-			return []interface{}{}
-		}
-	}
-	return 0
+	return queries, slots
 }
 
 func recordComputedMetricSlot(
@@ -230,28 +128,28 @@ func recordComputedMetricSlot(
 	slot resolvedMetricSlot,
 	results []map[string]interface{},
 ) {
-	paramSuffix, filterKey, filterCount := formatMetricParamSuffix(slot.config, slot.params)
-	displayName := resolveComputedMetricDisplayName(slot.config, slot.template, filterKey, filterCount)
-	metricKey := toSnakeCase(displayName)
+	metricKey := toSnakeCase(slot.config.Name)
 	if results == nil {
 		results = []map[string]interface{}{}
 	}
-	if slot.config.ID != nil {
-		metricResults[*slot.config.ID] = results
-	}
+	metricResults[slot.config.ID] = results
 	switch len(results) {
 	case 0:
-		combinedResults[metricKey+paramSuffix] = emptyComputedMetricValue(slot.config)
+		if len(slot.config.GroupBy) > 0 {
+			combinedResults[metricKey] = results
+		} else {
+			combinedResults[metricKey] = 0
+		}
 	case 1:
 		if len(results[0]) == 1 {
 			for k, v := range results[0] {
-				combinedResults[metricKey+":"+k+paramSuffix] = v
+				combinedResults[metricKey+":"+k] = v
 			}
 			return
 		}
-		combinedResults[metricKey+paramSuffix] = results[0]
+		combinedResults[metricKey] = results[0]
 	default:
-		combinedResults[metricKey+paramSuffix] = results
+		combinedResults[metricKey] = results
 	}
 }
 
@@ -266,7 +164,7 @@ func collectComputedMetricResults(
 	for _, slot := range slots {
 		if evalErr, hasErr := batchErrs[slot.key]; hasErr && evalErr != nil {
 			logger.Warn("failed to evaluate metric query",
-				zap.String("template_id", slot.config.TemplateID),
+				zap.String("metric", slot.config.Key),
 				zap.Error(evalErr),
 			)
 			continue

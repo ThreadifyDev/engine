@@ -86,7 +86,6 @@ func (m memoryStepLog) List(_ context.Context, threadID string) ([]rulebook.Step
 func newCodeRulebooks(t *testing.T) (*CodeRulebookService, *fakeRulebooks, memoryStepLog) {
 	t.Helper()
 	rulebooks := &fakeRulebooks{latest: 2, versions: map[int]*domain.StoredRulebookVersion{
-		1: {Content: "gherkin", Graph: json.RawMessage(`{"Graph":{}}`)},
 		2: codeVersion(t, refundsRulebook),
 	}}
 	steps := memoryStepLog{}
@@ -113,10 +112,12 @@ func TestResolvePinsLatestVersionAndCaches(t *testing.T) {
 	require.Equal(t, lookups, rulebooks.lookups, "a cached pinned version needs no database lookup")
 }
 
-func TestResolveRejectsGherkinRulebooks(t *testing.T) {
-	svc, _, _ := newCodeRulebooks(t)
+func TestResolveValidatesStoredRulebookSource(t *testing.T) {
+	svc, store, _ := newCodeRulebooks(t)
+	store.versions[1] = &domain.StoredRulebookVersion{Content: "module.exports = {"}
 	_, _, err := svc.Resolve(context.Background(), "refunds", 1, "co")
-	require.ErrorIs(t, err, ErrNotCodeRulebook)
+	require.ErrorIs(t, err, rulebook.ErrInvalidRulebook)
+	require.ErrorContains(t, err, `"refunds" v1`)
 	_, _, err = svc.Resolve(context.Background(), "missing", 0, "co")
 	require.Error(t, err)
 }
@@ -231,10 +232,7 @@ func TestRuleViolationsKeepOnlyFailures(t *testing.T) {
 	require.Equal(t, `Rule "broken" couldn't run: boom`, out[1].Message)
 }
 
-// The legacy step-state script still records the step, but with an open
-// rulebook: no Gherkin transitions, prerequisites or terminal steps. Rulebook
-// verdicts go in as the existing violations.
-func TestCodeRulebookStepUsesOpenStateScript(t *testing.T) {
+func TestRulebookStepPassesVerdictsToStepState(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	states := enginemocks.NewMockStepStateRepository(ctrl)
 	var got domain.ValidateStepParams
@@ -267,7 +265,7 @@ func TestCodeRulebookUploads(t *testing.T) {
 	plan.EXPECT().CheckCompany(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	svc := NewRulebookService(repo, plan, zap.NewNop())
 
-	status, resp := svc.CreateRulebook(context.Background(), "owner", "co", "me", "Feature: not code")
+	status, resp := svc.CreateRulebook(context.Background(), "owner", "co", "me", "module.exports = {")
 	require.Equal(t, 400, status, "%v", resp)
 
 	var stored *domain.StoredRulebookVersion
@@ -279,7 +277,10 @@ func TestCodeRulebookUploads(t *testing.T) {
 		})
 	status, resp = svc.CreateRulebook(context.Background(), "owner", "co", "me", refundsRulebook)
 	require.Equal(t, 200, status, "%v", resp)
-	require.True(t, isCodeRulebookVersion(stored))
+	var metadata codeRulebookGraph
+	require.NoError(t, json.Unmarshal(stored.Graph, &metadata))
+	require.Equal(t, "refunds", metadata.Rulebook)
+	require.Len(t, metadata.Rules, 3)
 	require.Equal(t, refundsRulebook, stored.Content)
 	require.Equal(t, "code", resp.(RulebookResponse).RulebookVersion.SourceFormat)
 }

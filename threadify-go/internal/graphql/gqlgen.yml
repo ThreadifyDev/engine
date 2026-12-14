@@ -25,6 +25,8 @@ autobind:
 
 # Explicit model mappings
 models:
+  EntityTypeMetricConfig:
+    model: threadify-go/shared/domain.EntityTypeMetric
   Team:
     fields:
       members:

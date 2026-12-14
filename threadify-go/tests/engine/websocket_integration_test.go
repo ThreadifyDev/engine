@@ -1,16 +1,21 @@
 package engine
 
 import (
+	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
+
+	sharedauth "threadify-go/shared/auth"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/threadify/engine/internal/repository/postgres"
+	"github.com/threadify/engine/internal/service"
 	"github.com/threadify/engine/tests/internal/enginetest"
+	"go.uber.org/zap"
 )
 
 // wsConnectAndAuth is a helper that dials, connects and authenticates in one step.
@@ -26,52 +31,6 @@ func wsConnectAndAuth(t *testing.T, apiKey string) *websocket.Conn {
 	resp := enginetest.ReadWSWithTimeout(t, conn, 10*time.Second)
 	require.Equal(t, "success", resp["status"], "auth failed: %v", resp)
 	return conn
-}
-
-// wsSetupRulebook creates a rulebook and returns its name.
-func wsSetupRulebook(t *testing.T, token string, parties []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string) string {
-	return wsSetupRulebookWithValidation(t, token, parties, steps, transitions, entryPoints, terminalSteps, "")
-}
-
-func wsSetupRulebookWithValidation(t *testing.T, token string, _ []string, steps []map[string]interface{}, transitions []map[string]interface{}, entryPoints, terminalSteps []string, maxDuration string) string {
-	t.Helper()
-	rulebookName := "ws_rulebook_" + uuid.NewString()[:8]
-	var source strings.Builder
-	fmt.Fprintf(&source, "Feature: %s\nVersion: 1\nDescription: test rulebook\n", rulebookName)
-	if maxDuration != "" {
-		fmt.Fprintf(&source, "\nBackground:\n  Given the thread must finish within %q\n", maxDuration)
-	}
-	for _, step := range steps {
-		id := fmt.Sprint(step["id"])
-		fmt.Fprintf(&source, "\nRule: Execute %s\n  When step %q is submitted\n  Then owner must be %q\n", id, id, fmt.Sprint(step["owner"]))
-		if typ := fmt.Sprint(step["type"]); typ != "<nil>" && typ != "" {
-			fmt.Fprintf(&source, "  And step type is %q\n", typ)
-		}
-		for _, entry := range entryPoints {
-			if entry == id {
-				source.WriteString("  And this step is an entry point\n")
-			}
-		}
-		for _, terminal := range terminalSteps {
-			if terminal == id {
-				source.WriteString("  And this step is terminal\n")
-			}
-		}
-		for _, tr := range transitions {
-			if tr["from"] != id {
-				continue
-			}
-			targets := tr["to"].([]string)
-			quoted := make([]string, len(targets))
-			for i, target := range targets {
-				quoted[i] = fmt.Sprintf("%q", target)
-			}
-			fmt.Fprintf(&source, "  And next step must be one of %s\n", strings.Join(quoted, ", "))
-		}
-	}
-	resp := httpc.DoWithAuth(t, "POST", "/v1/rulebooks", []byte(source.String()), "text/plain", token)
-	require.Equal(t, 200, resp.StatusCode, "failed to create rulebook: %s", resp.Body)
-	return rulebookName
 }
 
 func TestWebSocket_Auth_InvalidAPIKey(t *testing.T) {
@@ -161,20 +120,14 @@ func TestWebSocket_StartThread_NonexistentRulebook(t *testing.T) {
 		"nonexistent rulebook must return descriptive error")
 }
 
-func TestWebSocket_StartThread_InvalidRole(t *testing.T) {
+func TestWebSocket_StartThread_MissingRole(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
-		[]map[string]interface{}{},
-		[]string{"stepA"}, []string{"stepA"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
 		"action":       "startThread",
 		"rulebookName": rulebookName,
-		"role":         "nonexistent_role",
 	})
 
 	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
@@ -182,17 +135,66 @@ func TestWebSocket_StartThread_InvalidRole(t *testing.T) {
 	assert.NotEmpty(t, resp["message"])
 }
 
+// Record receipts are synchronous. The code rulebook finalizes the verdict
+// asynchronously, so assert both the receipt and its durable live state.
+func wsRecordRulebook(t *testing.T, user *enginetest.TestUser, requireSecondActor bool) string {
+	t.Helper()
+	name := "ws_rulebook_" + uuid.NewString()[:8]
+	source := fmt.Sprintf(`const {rulebook,buildRule}=require("@threadify/rules");
+ module.exports=rulebook("%s",[buildRule("Finish",{
+  on:"stepB",severity:"critical",
+  check({thread,step,violate,closeThread}){
+   if (!thread.succeeded("stepA")) { violate("Out of order"); return; }
+   if (%t && step.actor !== "actor2") { violate("Wrong actor"); return; }
+   closeThread("Done",{status:"completed"});
+  }
+ })]);`, name, requireSecondActor)
+	return wsPublishRulebook(t, user, name, source)
+}
+
+func wsTimeoutRulebook(t *testing.T, user *enginetest.TestUser, duration string) string {
+	t.Helper()
+	name := "ws_timeout_" + uuid.NewString()[:8]
+	source := fmt.Sprintf(`const { rulebook } = require("@threadify/rules");
+module.exports = rulebook(%q, [], { maxDuration: %q });`, name, duration)
+	return wsPublishRulebook(t, user, name, source)
+}
+
+func wsPublishRulebook(t *testing.T, user *enginetest.TestUser, name, source string) string {
+	t.Helper()
+	pool := env.Postgres.Pool
+	var teamID string
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT team_id FROM service_accounts WHERE id=$1", user.ServiceAccountID).Scan(&teamID))
+	ctx := context.WithValue(t.Context(), sharedauth.CtxTeamID, teamID)
+	repo := postgres.NewRulebookRepository(pool)
+	logger := zap.NewNop()
+	api := service.NewRulebookAPIService(repo, nil, service.NewCodeRulebookService(repo, nil, logger), nil, logger)
+	status, body := api.SyncRulebook(ctx, user.ID, user.CompanyID, user.ID, service.SyncRulebookRequest{Source: source, Compiled: source, Publish: true})
+	require.Equal(t, 200, status, "%#v", body)
+	return name
+}
+
+func requireWSValidation(t *testing.T, threadID string, receipt map[string]interface{}, decision, state, message string) {
+	t.Helper()
+	require.Equal(t, "success", receipt["status"], "%#v", receipt)
+	require.NotEmpty(t, receipt["stepId"])
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var gotDecision, gotState, payload string
+		err := env.Postgres.Pool.QueryRow(t.Context(), `SELECT v.decision, s.status, v.payload::text FROM thread_live_step_states s
+ JOIN thread_step_validations v ON v.thread_id=s.thread_id AND v.step_id=s.latest_step_id
+ WHERE s.thread_id=$1 AND s.latest_step_id=$2 AND NOT s.validation_pending`, threadID, receipt["stepId"]).Scan(&gotDecision, &gotState, &payload)
+		require.NoError(c, err)
+		require.Equal(c, decision, gotDecision)
+		require.Equal(c, state, gotState)
+		if message != "" {
+			require.Contains(c, payload, message)
+		}
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
 func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -223,15 +225,7 @@ func TestWebSocket_RecordEvent_MissingContext(t *testing.T) {
 
 func TestWebSocket_RecordEvent_OutOfOrder(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -257,9 +251,7 @@ func TestWebSocket_RecordEvent_OutOfOrder(t *testing.T) {
 	})
 
 	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	assert.Equal(t, "error", resp["status"],
-		"recording a step before its entry point should fail")
-	assert.NotEmpty(t, resp["message"])
+	requireWSValidation(t, threadID, resp, "violated", "violated", "Out of order")
 }
 
 func TestWebSocket_RecordEvent_FakeThreadID(t *testing.T) {
@@ -285,15 +277,7 @@ func TestWebSocket_RecordEvent_FakeThreadID(t *testing.T) {
 
 func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1", "actor2"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor2", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, true)
 
 	// actor1 starts thread
 	conn1 := wsConnectAndAuth(t, user.ApiKey)
@@ -318,7 +302,7 @@ func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 		"finishedAt": time.Now().Format(time.RFC3339),
 		"context":    map[string]string{},
 	})
-	enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second)
+	requireWSValidation(t, threadID, enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second), "passed", "success", "")
 
 	// actor1 tries to record stepB which belongs to actor2
 	enginetest.SendWSJSON(t, conn1, map[string]interface{}{
@@ -334,22 +318,12 @@ func TestWebSocket_RecordEvent_WrongRole(t *testing.T) {
 	})
 
 	resp := enginetest.ReadWSWithTimeout(t, conn1, 5*time.Second)
-	assert.Equal(t, "error", resp["status"],
-		"actor1 must not be able to record a step owned by actor2")
-	assert.NotEmpty(t, resp["message"])
+	requireWSValidation(t, threadID, resp, "violated", "violated", "Wrong actor")
 }
 
 func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -385,14 +359,9 @@ func TestWebSocket_RecordEvent_DuplicateStep(t *testing.T) {
 	assert.NotEmpty(t, dupResp["message"])
 }
 
-func TestWebSocket_InviteParty_NonexistentRole(t *testing.T) {
+func TestWebSocket_InviteParty_OwnerAccess(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{{"id": "stepA", "owner": "actor1", "type": "managed"}},
-		[]map[string]interface{}{},
-		[]string{"stepA"}, []string{"stepA"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -405,14 +374,15 @@ func TestWebSocket_InviteParty_NonexistentRole(t *testing.T) {
 	threadID := startResp["threadId"].(string)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
-		"action":   "inviteParty",
-		"threadId": threadID,
-		"role":     "nonexistent_role",
+		"action":      "inviteParty",
+		"threadId":    threadID,
+		"role":        "reviewer",
+		"accessLevel": "owner",
 	})
 
 	resp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
 	assert.Equal(t, "error", resp["status"],
-		"inviting a role not in the rulebook must fail")
+		"an invitation cannot grant owner access")
 	assert.NotEmpty(t, resp["message"])
 }
 
@@ -434,15 +404,7 @@ func TestWebSocket_JoinThread_NonexistentThread(t *testing.T) {
 
 func TestWebSocket_JoinThread_InvalidToken(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1", "actor2"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor2", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -482,15 +444,7 @@ func TestWebSocket_ThreadEnd_MissingThreadID(t *testing.T) {
 
 func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -515,15 +469,7 @@ func TestWebSocket_ThreadEnd_InvalidStatus(t *testing.T) {
 
 func TestWebSocket_ThreadEnd_AlreadyEnded(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -606,17 +552,7 @@ func TestWebSocket_CloseConnection(t *testing.T) {
 func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 	user := setupTestUser(t)
 
-	rulebookName := wsSetupRulebookWithValidation(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{
-			{"from": "stepA", "to": []string{"stepA"}},
-		},
-		[]string{"stepA"}, []string{"stepA"},
-		"2s", // max_duration: 2 seconds
-	)
+	rulebookName := wsTimeoutRulebook(t, user, "2s")
 
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
@@ -689,15 +625,7 @@ func TestWebSocket_ThreadTimeout_NotificationReceived(t *testing.T) {
 
 func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
 	user := setupTestUser(t)
-	rulebookName := wsSetupRulebook(t, user.Token,
-		[]string{"actor1"},
-		[]map[string]interface{}{
-			{"id": "stepA", "owner": "actor1", "type": "managed"},
-			{"id": "stepB", "owner": "actor1", "type": "managed"},
-		},
-		[]map[string]interface{}{{"from": "stepA", "to": []string{"stepB"}}},
-		[]string{"stepA"}, []string{"stepB"},
-	)
+	rulebookName := wsRecordRulebook(t, user, false)
 	conn := wsConnectAndAuth(t, user.ApiKey)
 	defer conn.Close()
 
@@ -723,11 +651,7 @@ func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
 		"context":    map[string]string{},
 	})
 	stepAResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	require.Equal(t, "success", stepAResp["status"], "stepA record should succeed")
-
-	// Wait for stepA validation and state propagation to complete before
-	// sending stepB. Without this the server may reject stepB as out-of-order.
-	time.Sleep(500 * time.Millisecond)
+	requireWSValidation(t, threadID, stepAResp, "passed", "success", "")
 
 	// Record stepB — the terminal step, should succeed and auto-complete the thread.
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{
@@ -742,10 +666,12 @@ func TestWebSocket_RecordEvent_AfterThreadEnded(t *testing.T) {
 		"context":    map[string]string{},
 	})
 	stepBResp := enginetest.ReadWSWithTimeout(t, conn, 5*time.Second)
-	require.Equal(t, "success", stepBResp["status"], "stepB (terminal) record should succeed")
-
-	// Wait for the thread's completed status to be persisted before probing it.
-	time.Sleep(500 * time.Millisecond)
+	requireWSValidation(t, threadID, stepBResp, "passed", "success", "")
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var status string
+		require.NoError(c, env.Postgres.Pool.QueryRow(t.Context(), "SELECT status FROM threads WHERE id=$1", threadID).Scan(&status))
+		require.Equal(c, "completed", status)
+	}, 5*time.Second, 20*time.Millisecond)
 
 	// Attempt to record stepB again on a now-completed thread — must be rejected.
 	enginetest.SendWSJSON(t, conn, map[string]interface{}{

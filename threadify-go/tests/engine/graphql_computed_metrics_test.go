@@ -18,11 +18,9 @@ func TestGraphQL_ComputedMetrics_FullFlow(t *testing.T) {
 	sqlContent := `
 		SELECT COUNT(*) as total_threads
 		FROM thread_refs
-		WHERE ref_key = 'cust_id' AND ref_value = @ref_value
+		WHERE thread_id IN (SELECT thread_id FROM thread_teams WHERE team_id = ANY(@team_ids)) AND ref_key = 'cust_id' AND ref_value = @ref_value
 	`
-	templateID := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Thread Count", sqlContent)
-
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID, map[string]interface{}{})
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "Thread Count", sqlContent, map[string]interface{}{})
 
 	refValue := "cust_ABC"
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Customer ABC", refValue)
@@ -39,6 +37,7 @@ func TestGraphQL_ComputedMetrics_FullFlow(t *testing.T) {
 			query($id: String!) {
 				entityProfile(id: $id) {
 					id
+					profileType { metricsConfig { id key name unit groupBy } }
 					computedMetrics(range: "30d")
 				}
 			}
@@ -51,8 +50,15 @@ func TestGraphQL_ComputedMetrics_FullFlow(t *testing.T) {
 	require.Empty(t, gqlResp.Errors, "computedMetrics query should not return errors")
 	profile := gqlResp.Data["entityProfile"].(map[string]interface{})
 
+	config := profile["profileType"].(map[string]interface{})["metricsConfig"].([]interface{})
+	require.Len(t, config, 1)
+	metric := config[0].(map[string]interface{})
+	require.NotEmpty(t, metric["id"])
+	require.Equal(t, "thread_count", metric["key"])
+	require.Equal(t, "Thread Count", metric["name"])
+
 	rawMetrics := profile["computedMetrics"]
-	require.NotNil(t, rawMetrics, "computedMetrics should not be nil when metrics templates are bound")
+	require.NotNil(t, rawMetrics, "computedMetrics should not be nil when queries are configured")
 
 	metricsJSON, _ := json.MarshalIndent(rawMetrics, "", "  ")
 	t.Logf("computedMetrics response: %s", string(metricsJSON))
@@ -119,8 +125,7 @@ func TestGraphQL_ComputedMetrics_InvalidRange(t *testing.T) {
 	user := setupTestUser(t)
 	profileTypeID := enginetest.CreateEntityProfileType(t, env.Postgres.Pool, user.CompanyID, "Range Test", []string{"rid"})
 
-	templateID := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Dummy", "SELECT 1 as val")
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID, map[string]interface{}{})
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "Dummy", "SELECT 1 as val", map[string]interface{}{})
 
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Range User", "rid_123")
 
@@ -142,19 +147,15 @@ func TestGraphQL_ComputedMetrics_InvalidRange(t *testing.T) {
 	require.Contains(t, gqlResp.Errors[0]["message"], "unsupported range format")
 }
 
-func TestGraphQL_ComputedMetrics_MultipleTemplates(t *testing.T) {
+func TestGraphQL_ComputedMetrics_MultipleQueries(t *testing.T) {
 	user := setupTestUser(t)
 	profileTypeID := enginetest.CreateEntityProfileType(t, env.Postgres.Pool, user.CompanyID, "Multi Metrics Type", []string{"multi_id"})
 
-	// Template 1
-	sqlContent1 := `SELECT COUNT(*) as count_one FROM thread_refs WHERE ref_key = 'multi_id' AND ref_value = @ref_value`
-	templateID1 := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Metric One", sqlContent1)
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID1, map[string]interface{}{"p1": "v1"})
+	sqlContent1 := `SELECT COUNT(*) as count_one FROM thread_refs WHERE thread_id IN (SELECT thread_id FROM thread_teams WHERE team_id = ANY(@team_ids)) AND ref_key = 'multi_id' AND ref_value = @ref_value`
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "Metric One", sqlContent1, map[string]interface{}{"p1": "v1"})
 
-	// Template 2
-	sqlContent2 := `SELECT COUNT(*) as count_two FROM thread_refs WHERE ref_key = 'multi_id' AND ref_value = @ref_value`
-	templateID2 := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Metric Two", sqlContent2)
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID2, map[string]interface{}{})
+	sqlContent2 := `SELECT COUNT(*) as count_two FROM thread_refs WHERE thread_id IN (SELECT thread_id FROM thread_teams WHERE team_id = ANY(@team_ids)) AND ref_key = 'multi_id' AND ref_value = @ref_value`
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "Metric Two", sqlContent2, map[string]interface{}{})
 
 	refValue := "multi_123"
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Multi User", refValue)
@@ -179,40 +180,29 @@ func TestGraphQL_ComputedMetrics_MultipleTemplates(t *testing.T) {
 	computedMetrics, ok := gqlResp.Data["entityProfile"].(map[string]interface{})["computedMetrics"].(map[string]interface{})
 	require.True(t, ok)
 
-	// Check keys are properly formatted with names and params suffix
-	require.Contains(t, computedMetrics, "metric_one:count_one (p1:v1)")
+	// Compiler parameters are not part of the display name.
+	require.Contains(t, computedMetrics, "metric_one:count_one")
 	require.Contains(t, computedMetrics, "metric_two:count_two")
-	require.Equal(t, float64(1), computedMetrics["metric_one:count_one (p1:v1)"])
+	require.Equal(t, float64(1), computedMetrics["metric_one:count_one"])
 	require.Equal(t, float64(1), computedMetrics["metric_two:count_two"])
 }
 
-func TestGraphQL_ComputedMetrics_CompanyIsolation(t *testing.T) {
-	userA := setupTestUser(t) // Company A
-	userB := setupTestUser(t) // Company B
-
-	// Profile Type belonging to Company A
-	profileTypeID := enginetest.CreateEntityProfileType(t, env.Postgres.Pool, userA.CompanyID, "Company A Type", []string{"iso_id"})
-	templateID := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Dummy", "SELECT 1 as val")
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID, map[string]interface{}{})
-
-	// Try querying the metrics for a profile type that belongs to company A using user B's profile
-	// Simulate user B having a profile but trying to use company A's type
-	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, userB.CompanyID, profileTypeID, "Company B Profile", "iso_B")
-
-	_, gqlResp := doGraphQL(t, "", userB.ApiKey, graphQLRequest{
-		Query: `
-			query($id: String!) {
-				entityProfile(id: $id) {
-					computedMetrics(range: "30d")
-				}
-			}
-		`,
-		Variables: map[string]interface{}{"id": profileID},
+func TestGraphQL_ComputedMetrics_TeamIsolation(t *testing.T) {
+	user := setupTestUser(t)
+	pool := env.Postgres.Pool
+	typeID := enginetest.CreateEntityProfileType(t, pool, user.CompanyID, "Other team", []string{"iso_id"})
+	enginetest.AddProfileMetric(t, pool, typeID, "Protected", "SELECT 1 as val", map[string]any{})
+	profileID := enginetest.CreateEntityProfile(t, pool, user.CompanyID, typeID, "Private", "iso_B")
+	_, err := pool.Exec(t.Context(), `WITH other AS (
+		INSERT INTO teams(id, company_id, name, slug) VALUES ('other-team',$1,'Other team','other-team') RETURNING id
+	) UPDATE entity_profile_type SET team_id=other.id FROM other WHERE entity_profile_type.id=$2`, user.CompanyID, typeID)
+	require.NoError(t, err)
+	_, response := doGraphQL(t, "", user.ApiKey, graphQLRequest{
+		Query:     `query($id:String!) { entityProfile(id:$id) { computedMetrics(range:"30d") } }`,
+		Variables: map[string]any{"id": profileID},
 	})
-
-	require.Empty(t, gqlResp.Errors)
-	// Because of company isolation, the profile type shouldn't be matched or metrics shouldn't be evaluated
-	require.Nil(t, gqlResp.Data["entityProfile"].(map[string]interface{})["computedMetrics"])
+	require.Empty(t, response.Errors)
+	require.Nil(t, response.Data["entityProfile"])
 }
 
 func TestGraphQL_ComputedMetrics_ZeroActivity(t *testing.T) {
@@ -223,11 +213,10 @@ func TestGraphQL_ComputedMetrics_ZeroActivity(t *testing.T) {
 	sqlContent := `
 		SELECT COUNT(*) as activity_count
 		FROM thread_refs
-		WHERE ref_key = 'zid' AND ref_value = @ref_value
+		WHERE thread_id IN (SELECT thread_id FROM thread_teams WHERE team_id = ANY(@team_ids)) AND ref_key = 'zid' AND ref_value = @ref_value
 		HAVING COUNT(*) > 0
 	`
-	templateID := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "Activity", sqlContent)
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID, map[string]interface{}{})
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "Activity", sqlContent, map[string]interface{}{})
 
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "Zero User", "zid_000")
 
@@ -261,8 +250,7 @@ func TestGraphQL_ComputedMetrics_MultiRowResults(t *testing.T) {
 		UNION ALL
 		SELECT 'bar' as type, 2 as val
 	`
-	templateID := enginetest.CreateMetricsTemplate(t, env.Postgres.Pool, "MultiRow Metric", sqlContent)
-	enginetest.BindMetricsTemplate(t, env.Postgres.Pool, profileTypeID, templateID, map[string]interface{}{})
+	enginetest.AddProfileMetric(t, env.Postgres.Pool, profileTypeID, "MultiRow Metric", sqlContent, map[string]interface{}{})
 
 	profileID := enginetest.CreateEntityProfile(t, env.Postgres.Pool, user.CompanyID, profileTypeID, "MultiRow User", "mrid_123")
 

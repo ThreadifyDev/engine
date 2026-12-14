@@ -133,22 +133,12 @@ export default function ProfileTypesTab({ profileTypes, isLoading, error, onRefr
 
                 {pt.metrics && pt.metrics.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1">
-                    {pt.metrics.map((m, i) => {
-                      if (m.custom_definition) {
-                        return (
-                          <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-purple-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
-                            <Settings className="w-2.5 h-2.5" />
-                            {m.name || m.custom_definition.name || 'Custom Metric'}
-                          </span>
-                        );
-                      }
-                      return (
-                        <span key={i} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
-                          <Settings className="w-2.5 h-2.5" />
-                          {m.name || m.template_id}
-                        </span>
-                      );
-                    })}
+                    {pt.metrics.map((metric) => (
+                      <span key={metric.id} className="inline-flex items-center gap-1 text-[10px] font-medium bg-blue-200 text-ink border-2 border-ink px-1.5 py-0.5 rounded">
+                        <Settings className="w-2.5 h-2.5" />
+                        {metric.name || metric.key}
+                      </span>
+                    ))}
                   </div>
                 )}
 

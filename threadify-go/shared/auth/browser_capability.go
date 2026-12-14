@@ -53,6 +53,10 @@ func (c *BrowserCapability) Allows(action, threadID, threadKey string, created [
 	if !slices.Contains(c.Actions, action) {
 		return false
 	}
+	return c.allowsThread(action, threadID, threadKey, created)
+}
+
+func (c *BrowserCapability) allowsThread(action, threadID, threadKey string, created []string) bool {
 	if action == "startThread" {
 		return threadKey != "" && slices.Contains(c.ThreadKeys, threadKey)
 	}

@@ -214,7 +214,7 @@ export default function MetricsTab({ refKey, type, hasMetricsConfig, initialRang
           <BarChart2 className="w-12 h-12 text-gray-300 mb-3" />
           <h3 className="text-base font-medium text-gray-900">No metrics configured</h3>
           <p className="text-sm text-gray-500 mt-1 max-w-sm">
-            Add metric templates to this entity profile type to start seeing computed results here.
+            Define queries in your profile and publish it to see computed results here.
           </p>
         </div>
       )}
