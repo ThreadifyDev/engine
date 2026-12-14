@@ -119,6 +119,8 @@ type FusedStore interface {
 	ListConnectionsByCompany(ctx context.Context, companyID string) ([]*FusedConnection, error)
 	ListActiveGRPCWebhookConnections(ctx context.Context) ([]*FusedConnection, error)
 	UpsertConnection(ctx context.Context, conn *FusedConnection) (*FusedConnection, error)
+	// UpsertOAuthConnection preserves an existing webhook secret even on concurrent sign-ins.
+	UpsertOAuthConnection(ctx context.Context, conn *FusedConnection) (*FusedConnection, error)
 	UpdateHealthStatus(ctx context.Context, companyID, teamID, status, errMsg string, checkedAt time.Time) error
 	DeleteConnection(ctx context.Context, companyID, teamID string) error
 

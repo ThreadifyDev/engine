@@ -174,6 +174,14 @@ func (r *FusedRepository) ListActiveGRPCWebhookConnections(ctx context.Context) 
 }
 
 func (r *FusedRepository) UpsertConnection(ctx context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, error) {
+	return r.upsertConnection(ctx, conn, false)
+}
+
+func (r *FusedRepository) UpsertOAuthConnection(ctx context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, error) {
+	return r.upsertConnection(ctx, conn, true)
+}
+
+func (r *FusedRepository) upsertConnection(ctx context.Context, conn *domain.FusedConnection, preserveSecret bool) (*domain.FusedConnection, error) {
 	if conn.ID == "" {
 		conn.ID = uuid.NewString()
 	}
@@ -219,7 +227,11 @@ func (r *FusedRepository) UpsertConnection(ctx context.Context, conn *domain.Fus
 			oauth_access_token_ciphertext = EXCLUDED.oauth_access_token_ciphertext,
 			oauth_refresh_token_ciphertext = EXCLUDED.oauth_refresh_token_ciphertext,
 			oauth_token_expires_at = EXCLUDED.oauth_token_expires_at,
-			webhook_secret_ciphertext = EXCLUDED.webhook_secret_ciphertext,
+			webhook_secret_ciphertext = CASE
+				WHEN $27 AND fused_connections.webhook_secret_ciphertext <> ''
+				THEN fused_connections.webhook_secret_ciphertext
+				ELSE EXCLUDED.webhook_secret_ciphertext
+			END,
 			webhooks_enabled = EXCLUDED.webhooks_enabled,
 			cached_openapi_json = EXCLUDED.cached_openapi_json,
 			cached_webhooks_json = EXCLUDED.cached_webhooks_json,
@@ -235,7 +247,7 @@ func (r *FusedRepository) UpsertConnection(ctx context.Context, conn *domain.Fus
 		conn.OAuthAccessTokenCipher, conn.OAuthRefreshTokenCipher, conn.OAuthTokenExpiresAt,
 		conn.WebhookSecretCiphertext, conn.WebhooksEnabled, openapiParam, webhooksParam,
 		conn.LastHealthStatus, conn.LastHealthError, conn.LastHealthCheckedAt,
-		conn.CreatedBy, conn.UpdatedBy, now,
+		conn.CreatedBy, conn.UpdatedBy, now, preserveSecret,
 	)
 	if err != nil {
 		return nil, err

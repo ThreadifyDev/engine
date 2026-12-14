@@ -120,6 +120,19 @@ test('FusedConnectorView renders OAuth and Direct Token modes when disconnected'
   assert.match(directHtml, /Save Fused Connection/);
 });
 
+test('the one-time webhook secret can only be copied by the matching team manager', () => {
+  const team = baseProps.teams[0];
+  const status = { team, can_manage: true, oauthLinked: true, hasWebhookSecret: true };
+  const webhookSecret = { teamId: team.id, value: 'one-time-secret-value' };
+  const html = renderFusedView({ ...baseProps, status, webhookSecret });
+  assert.match(html, /Copy signing secret/);
+  assert.doesNotMatch(html, /one-time-secret-value/);
+  assert.doesNotMatch(renderFusedView({ ...baseProps, status }), /Copy signing secret/);
+  for (const changed of [{ can_manage: false }, { team: baseProps.teams[1] }]) {
+    assert.doesNotMatch(renderFusedView({ ...baseProps, status: { ...status, ...changed }, webhookSecret }), /Copy signing secret/);
+  }
+});
+
 test('FusedConnectorView renders decluttered connected bar with Actions dropdown, operations, and read-only @threadify/webhooks handlers', () => {
   const connectedStatus = {
     connected: true,

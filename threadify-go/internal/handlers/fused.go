@@ -122,6 +122,7 @@ func (h *FusedHandler) ExchangeOAuth(c *gin.Context) {
 		return
 	}
 	actorID := c.GetString(sharedauth.CtxUserID)
+	c.Header("Cache-Control", "no-store")
 	code, resp := h.svc.ExchangeOAuth(sharedauth.ContextFromGin(c), companyID, actorID, req, h.requestOrigin(c))
 	c.JSON(code, resp)
 }

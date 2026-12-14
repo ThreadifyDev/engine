@@ -457,7 +457,7 @@ func (s *FusedService) ExchangeOAuth(ctx context.Context, companyID, userID stri
 		s.refreshAppMetadataWithOAuth(ctx, &conn, tok.AccessToken, conn.ActiveVersionID)
 	}
 
-	saved, err := s.store.UpsertConnection(ctx, &conn)
+	saved, secret, err := s.saveOAuthConnection(ctx, &conn)
 	if err != nil {
 		return http.StatusInternalServerError, map[string]any{"error": "save_failed", "message": "Failed to save Fused OAuth connection"}
 	}
@@ -469,9 +469,29 @@ func (s *FusedService) ExchangeOAuth(ctx context.Context, companyID, userID stri
 	}
 	s.notifyChanged()
 	return http.StatusOK, FusedExchangeOAuthResponse{
-		Status: s.toStatusDTO(ctx, saved, team, true, requestOrigin, ""),
+		Status: s.toStatusDTO(ctx, saved, team, true, requestOrigin, secret),
 		Apps:   apps,
 	}
+}
+
+func (s *FusedService) saveOAuthConnection(ctx context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, string, error) {
+	var secret string
+	if conn.WebhookSecretCiphertext == "" {
+		var err error
+		secret, err = s.generateWebhookSecret(conn)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	saved, err := s.store.UpsertOAuthConnection(ctx, conn)
+	if err != nil {
+		return nil, "", err
+	}
+	// Another exchange may have installed its own secret first.
+	if saved.WebhookSecretCiphertext != conn.WebhookSecretCiphertext {
+		secret = ""
+	}
+	return saved, secret, nil
 }
 
 func (s *FusedService) consumeAndVerifyOAuthSession(ctx context.Context, companyID string, req FusedExchangeOAuthRequest) (*domain.FusedOAuthSession, *domain.FusedTeamInfo, int, any) {
@@ -893,6 +913,19 @@ func fusedSvcApplyDirectFields(conn *domain.FusedConnection, engineURL, grpcURL,
 	}
 }
 
+func (s *FusedService) generateWebhookSecret(conn *domain.FusedConnection) (string, error) {
+	secret, err := randomURLSafeToken(24)
+	if err != nil {
+		return "", err
+	}
+	ciphertext, err := s.cipher.Encrypt(secret)
+	if err != nil {
+		return "", err
+	}
+	conn.WebhookSecretCiphertext = ciphertext
+	return secret, nil
+}
+
 func (s *FusedService) applyDirectWebhookSecret(conn *domain.FusedConnection, req FusedDirectConnectRequest) (string, int, map[string]any) {
 	switch {
 	case strings.TrimSpace(req.WebhookSecret) != "":
@@ -903,12 +936,11 @@ func (s *FusedService) applyDirectWebhookSecret(conn *domain.FusedConnection, re
 		conn.WebhookSecretCiphertext = encSec
 		return "", 0, nil
 	case req.RegenerateWebhookSecret:
-		if gen, gErr := randomURLSafeToken(24); gErr == nil {
-			if encSec, eErr := s.cipher.Encrypt(gen); eErr == nil {
-				conn.WebhookSecretCiphertext = encSec
-				return gen, 0, nil
-			}
+		secret, err := s.generateWebhookSecret(conn)
+		if err != nil {
+			return "", http.StatusInternalServerError, map[string]any{"error": "secret_failed", "message": "Failed to generate webhook secret"}
 		}
+		return secret, 0, nil
 	}
 	return "", 0, nil
 }

@@ -41,6 +41,13 @@ Rulebooks, threads, events, and entity **profiles** are produced through the eng
 The management E2E test also publishes a profile through `POST /v1/profiles/sync`
 and reads its Overview through the `entityProfileView` GraphQL query.
 
+The Fused integration test uses the CLI and a local mock Fused server. CI builds
+the CLI from the revision pinned in `.github/workflows/engine-ci.yml` and checks
+for an explicit pass. To run it locally, set `THREADIFY_E2E_BINARY` and
+`THREADIFY_E2E_CLI_BINARY` to the two executable paths and run
+`go test -v ./e2e/... -run '^TestFusedIntegrationEndToEnd$' -count=1` from
+`threadify-go/tests`.
+
 WebSocket event receipts precede asynchronous rulebook validation. The E2E waits
 for validated step persistence before advancing a dependent rulebook step.
 

@@ -237,6 +237,28 @@ jobs:
             --entrypoint "/data/agent/$runtime_sha/python/bin/python3.12" \
             ghcr.io/threadifydev/engine:v0.0.0-amd64 \
             -I /runtime-smoke.py "/data/agent/$runtime_sha/packages"
+      - name: Check out the CLI for Fused integration testing
+        uses: actions/checkout@v7
+        with:
+          repository: ThreadifyDev/cli
+          ref: d37f46274d50cf66745da38e4d0fa5613861c62a
+          path: threadify-cli
+          persist-credentials: false
+      - name: Build the Fused test CLI
+        working-directory: threadify-cli
+        run: go build -o "$RUNNER_TEMP/threadify-cli" ./cmd/threadify-cli
+      - name: Test Fused OAuth and signed webhook delivery
+        working-directory: threadify-go/tests
+        env:
+          THREADIFY_LIVE_DIR: ''
+          THREADIFY_E2E_BINARY: ${{ github.workspace }}/threadify-go/dist/threadify-engine_linux_amd64_v1/threadify-engine
+          THREADIFY_E2E_CLI_BINARY: ${{ runner.temp }}/threadify-cli
+        shell: bash
+        run: |
+          test -x "$THREADIFY_E2E_BINARY"
+          test -x "$THREADIFY_E2E_CLI_BINARY"
+          go test -v ./e2e/... -run '^TestFusedIntegrationEndToEnd$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/fused-e2e.log"
+          grep -q '^--- PASS: TestFusedIntegrationEndToEnd ' "$RUNNER_TEMP/fused-e2e.log"
       - name: Checkout Node SDK for live parity tests
         uses: actions/checkout@v7
         with:

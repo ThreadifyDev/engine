@@ -97,6 +97,8 @@ export interface FusedConnectorViewProps {
   busy?: boolean;
   error?: string;
   message?: string;
+  webhookSecret?: { teamId: string; value: string };
+  onDismissWebhookSecret?: () => void;
   // OAuth fields
   oauthEngineUrl: string;
   onOauthEngineUrlChange: (val: string) => void;
@@ -146,7 +148,7 @@ export interface FusedConnectorViewProps {
 
 /** Pure presentational view for the Fused Connector tab (also rendered directly in unit tests). */
 export function FusedConnectorView(props: FusedConnectorViewProps) {
-  const { status, teams = [] } = props;
+  const { status, teams = [], webhookSecret } = props;
   const canManage = status.can_manage;
   const needsAppSelection = status.oauthLinked && !status.activeVersionId;
   const appServices = useMemo(() => deriveAppServices(status), [status]);
@@ -200,7 +202,7 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
         window.setTimeout(() => setCopiedKey(prev => (prev === key ? '' : prev)), 1800);
       }
     } catch {
-      // Ignore clipboard failures in headless environments.
+      if (key === 'webhook-secret') setCopiedKey('webhook-copy-failed');
     }
   };
 
@@ -242,6 +244,26 @@ export function FusedConnectorView(props: FusedConnectorViewProps) {
         <div role="status" className="flex items-center gap-2 rounded-lg border-2 border-ink bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-900">
           <Check size={15} aria-hidden="true" className="text-emerald-700" />
           <span>{props.message}</span>
+        </div>
+      )}
+
+      {canManage && webhookSecret && webhookSecret.teamId === status.team.id && (
+        <div className="rounded-lg border-2 border-ink bg-amber-50 p-4 text-sm">
+          <h4 className="font-bold">Webhook signing secret for {status.team.name}</h4>
+          <p className="mt-1">Save this secret now if you use signed HTTP webhooks. You can’t retrieve it after leaving this page.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={secondaryButton} onClick={() => copyText('webhook-secret', webhookSecret.value)}>
+              <Copy size={14} aria-hidden="true" />
+              {copiedKey === 'webhook-secret' ? 'Copied' : 'Copy signing secret'}
+            </button>
+            <button type="button" className={secondaryButton} onClick={props.onDismissWebhookSecret}>Dismiss</button>
+          </div>
+          {copiedKey === 'webhook-copy-failed' && (
+            <label className="mt-2 block">
+              Clipboard unavailable. Copy the signing secret manually.
+              <input className={textInput} readOnly value={webhookSecret.value} onFocus={event => event.currentTarget.select()} />
+            </label>
+          )}
         </div>
       )}
 
@@ -1011,6 +1033,7 @@ export function FusedConnectorTab() {
 
   const [selectedTeam, setSelectedTeam] = useState<string>(() => searchParams.get('team') || '');
   const [status, setStatus] = useState<FusedConnectionStatus | null>(null);
+  const [webhookSecret, setWebhookSecret] = useState<FusedConnectorViewProps['webhookSecret']>();
   const [connectMode, setConnectMode] = useState<ConnectMode>('oauth');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1084,8 +1107,10 @@ export function FusedConnectorTab() {
       .exchangeFusedOAuth({ code, state })
       .then(res => {
         if (!mounted) return;
-        setStatus(res.status);
-        setSelectedTeam(res.status.team.slug);
+        const { generatedWebhookSecret, ...connection } = res.status;
+        setWebhookSecret(generatedWebhookSecret ? { teamId: connection.team.id, value: generatedWebhookSecret } : undefined);
+        setStatus(connection);
+        setSelectedTeam(connection.team.slug);
         setAvailableApps(res.apps ?? []);
         if (res.status.activeVersionId && res.status.appFamilyId) {
           setMessage('Synced Fused App services, operations, and versions.');
@@ -1182,7 +1207,10 @@ export function FusedConnectorTab() {
       status={effectiveStatus}
       teams={activeTeams}
       selectedTeam={selectedTeam || effectiveStatus.team.slug}
+      webhookSecret={webhookSecret}
+      onDismissWebhookSecret={() => setWebhookSecret(undefined)}
       onSelectTeam={slug => {
+        setWebhookSecret(undefined);
         setSelectedTeam(slug);
         setError('');
         setMessage('');
@@ -1394,6 +1422,7 @@ export function FusedConnectorTab() {
         setMessage('');
         try {
           await api.disconnectFused(effectiveStatus.team.slug);
+          setWebhookSecret(undefined);
           await loadAll(effectiveStatus.team.slug);
           setMessage('Disconnected Fused App.');
         } catch (e: any) {

@@ -451,26 +451,40 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	apiKey := keyOut["key"].(string)
 
 	// 3. Connect Fused Engine via OAuth PKCE (`1.1.0`) -> Switch to `1.2.0` WITHOUT rotating execution token!
-	_, startOut := doAdminReq("POST", "/v1/connectors/fused/oauth/start", map[string]any{
-		"team":      "default",
-		"engineUrl": mockFused.URL,
-		"clientId":  "threadify-dashboard-client",
-	}, http.StatusOK)
-	authURL, err := url.Parse(startOut["authorizeUrl"].(string))
-	require.NoError(t, err)
-	require.Equal(t, "S256", authURL.Query().Get("code_challenge_method"))
-	state := authURL.Query().Get("state")
-	require.NotEmpty(t, state)
+	exchange := func() map[string]any {
+		t.Helper()
+		_, startOut := doAdminReq("POST", "/v1/connectors/fused/oauth/start", map[string]any{
+			"team":      "default",
+			"engineUrl": mockFused.URL,
+			"clientId":  "threadify-dashboard-client",
+		}, http.StatusOK)
+		authURL, err := url.Parse(startOut["authorizeUrl"].(string))
+		require.NoError(t, err)
+		require.Equal(t, "S256", authURL.Query().Get("code_challenge_method"))
+		state := authURL.Query().Get("state")
+		require.NotEmpty(t, state)
 
-	_, exchangeOut := doAdminReq("POST", "/v1/connectors/fused/oauth/exchange", map[string]any{
-		"code":  "auth_code_e2e",
-		"state": state,
-	}, http.StatusOK)
-	apps := exchangeOut["apps"].([]any)
-	require.Len(t, apps, 1)
-	exchangeStatus := exchangeOut["status"].(map[string]any)
+		_, exchangeOut := doAdminReq("POST", "/v1/connectors/fused/oauth/exchange", map[string]any{
+			"code":  "auth_code_e2e",
+			"state": state,
+		}, http.StatusOK)
+		apps := exchangeOut["apps"].([]any)
+		require.Len(t, apps, 1)
+		return exchangeOut["status"].(map[string]any)
+	}
+	exchangeStatus := exchange()
 	webhookSecret, _ := exchangeStatus["generatedWebhookSecret"].(string)
 	require.NotEmpty(t, webhookSecret, "one-time webhook secret should be returned on initial OAuth connection creation")
+
+	require.Equal(t, true, exchangeStatus["hasWebhookSecret"])
+	var encrypted string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT webhook_secret_ciphertext FROM fused_connections WHERE company_id=$1`, companyID).Scan(&encrypted))
+	require.True(t, strings.HasPrefix(encrypted, "enc:v1:"))
+	require.NotContains(t, encrypted, webhookSecret)
+	// Reconnect before signing a delivery below with the original secret.
+	reconnected := exchange()
+	require.Equal(t, true, reconnected["hasWebhookSecret"])
+	require.NotContains(t, reconnected, "generatedWebhookSecret")
 
 	selectRaw, _ := doAdminReq("POST", "/v1/connectors/fused/select-app", map[string]any{
 		"team":               "default",
@@ -485,7 +499,7 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	require.NotContains(t, string(selectRaw), mgmtToken, "management OAuth token must never leak in API responses")
 	require.NotContains(t, string(selectRaw), webhookSecret, "webhook secret must not be re-exposed after initial generation")
 
-	// Verify GET status + GraphQL `fusedConnector` never leak plaintext tokens or webhookSecret.
+	// Status reads must never return the one-time secret or tokens.
 	statusRaw, statusOut := doAdminReq("GET", "/v1/connectors/fused?team=default", nil, http.StatusOK)
 	require.Equal(t, true, statusOut["connected"])
 	require.Equal(t, v1ID, statusOut["activeVersionId"])
@@ -510,7 +524,7 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	_, testOut := doAdminReq("POST", "/v1/connectors/fused/test", map[string]any{"team": "default"}, http.StatusOK)
 	require.Equal(t, true, testOut["ok"])
 
-	// 4. Use `threadify-cli` to generate `.threadify/types/fused-operations.d.ts`, sync declarative mappings,
+	// 4. Generate Fused operation types with the CLI, configure the mapping,
 	//    dry-run test with `--mock-fused`, and publish the rulebook & job!
 	workDir := filepath.Join(dir, "fused-workspace")
 	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "threadify", "rulebooks"), 0755))
@@ -519,13 +533,14 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 	runCLI := func(args ...string) string {
 		cctx, ccancel := context.WithTimeout(ctx, 30*time.Second)
 		defer ccancel()
-		c := exec.CommandContext(cctx, cliBin, append([]string{"--api-url", base}, args...)...)
+		c := exec.CommandContext(cctx, cliBin, args...)
 		c.Dir = workDir
 		c.Env = []string{
 			"PATH=" + os.Getenv("PATH"),
 			"HOME=" + workDir,
 			"THREADIFY_CLI_CONFIG=" + filepath.Join(workDir, "cli.yaml"),
 			"THREADIFY_API_KEY=" + apiKey,
+			"THREADIFY_API_URL=" + base,
 		}
 		var stdout, stderr bytes.Buffer
 		c.Stdout = &stdout
@@ -535,39 +550,26 @@ func TestFusedIntegrationEndToEnd(t *testing.T) {
 		return stdout.String()
 	}
 
-	runCLI("job", "setup")
+	runCLI("job", "init", "example", "--provider", "fused", "--dir", "starters")
 	generatedDTSBytes, err := os.ReadFile(filepath.Join(workDir, ".threadify", "types", "fused-operations.d.ts"))
 	require.NoError(t, err)
 	generatedDTS := string(generatedDTSBytes)
 	require.Contains(t, generatedDTS, `"stripe_create_refund"`)
 	require.Contains(t, generatedDTS, `"slack_post_alert"`)
 
-	fusedStatusJSON := runCLI("fused", "status", "--json")
-	require.Contains(t, fusedStatusJSON, `"activeVersionLabel": "1.2.0"`)
-	require.NotContains(t, fusedStatusJSON, familyToken)
-
-	// Write declarative `.fused-map.yaml` and sync via CLI.
-	mapFile := filepath.Join(workDir, "threadify", "fused.fused-map.yaml")
-	require.NoError(t, os.WriteFile(mapFile, []byte(`version: 1
-team: default
-mappings:
-  - name: stripe-charge-disputed
-    service: stripe
-    event: charge.disputed
-    rulebook: dispute_resolution
-    step: dispute_received
-    threadKeyPath: data.object.id
-    refs:
-      charge_id: data.object.charge
-      customer_id: data.object.customer
-    context:
-      amount: data.object.amount
-      reason: data.object.reason
-    status: success
-`), 0644))
-	runCLI("fused", "sync", mapFile)
-	listMappingsJSON := runCLI("fused", "list", "--json")
-	require.Contains(t, listMappingsJSON, `"stripe-charge-disputed"`)
+	doAdminReq("POST", "/v1/connectors/fused/mappings", map[string]any{
+		"team": "default",
+		"mappings": []map[string]any{{
+			"name": "stripe-charge-disputed", "service": "stripe", "event": "charge.disputed",
+			"rulebook": "dispute_resolution", "step": "dispute_received", "threadKeyPath": "data.object.id",
+			"refs":    map[string]string{"charge_id": "data.object.charge", "customer_id": "data.object.customer"},
+			"context": map[string]string{"amount": "data.object.amount", "reason": "data.object.reason"},
+			"status":  "success",
+		}},
+	}, http.StatusOK)
+	_, mappings := doAdminReq("GET", "/v1/connectors/fused/mappings?team=default", nil, http.StatusOK)
+	require.Len(t, mappings["items"], 1)
+	require.Equal(t, "stripe-charge-disputed", mappings["items"].([]any)[0].(map[string]any)["name"])
 
 	// Write Rulebook (`dispute_resolution`) & Job (`resolve_dispute`).
 	rulebookPath := filepath.Join(workDir, "threadify", "rulebooks", "dispute_resolution.rulebook.ts")
@@ -677,11 +679,19 @@ export default job("resolve_dispute", {
 	dryRunOut := runCLI(
 		"job", "test", jobPath,
 		"--input", `{"chargeId":"ch_dry","customerId":"cus_dry","amount":1500}`,
-		"--mock-fused", mockFile,
+		"--mock-fused", mockFile, "--json",
 	)
-	require.Contains(t, dryRunOut, "Outbound Fused calls (2)")
-	require.Contains(t, dryRunOut, "stripe_create_refund")
-	require.Contains(t, dryRunOut, "slack_post_alert")
+	var dry struct {
+		Calls []struct {
+			Operation string `json:"operation"`
+			Mocked    bool   `json:"mocked"`
+		} `json:"fusedCalls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(dryRunOut), &dry))
+	require.Len(t, dry.Calls, 2)
+	require.Equal(t, "stripe_create_refund", dry.Calls[0].Operation)
+	require.Equal(t, "slack_post_alert", dry.Calls[1].Operation)
+	require.True(t, dry.Calls[0].Mocked && dry.Calls[1].Mocked)
 	execMu.Lock()
 	require.Empty(t, liveExecs, "dry-run job test must not hit live Fused Engine")
 	execMu.Unlock()
@@ -707,6 +717,13 @@ export default job("resolve_dispute", {
 		return doc["data"].(map[string]any)
 	}
 
+	connector := queryGraphQL(`{ fusedConnector(team:"default") }`, nil)
+	connectorJSON, err := json.Marshal(connector)
+	require.NoError(t, err)
+	require.Contains(t, string(connectorJSON), `"activeVersionLabel":"1.2.0"`)
+	for _, secret := range []string{familyToken, mgmtToken, webhookSecret} {
+		require.NotContains(t, string(connectorJSON), secret)
+	}
 	fgData := queryGraphQL(`query($c:String){jobFlowGraph(rulebook:$c){nodes{id kind label} edges{from to kind}}}`, map[string]any{
 		"c": "dispute_resolution",
 	})

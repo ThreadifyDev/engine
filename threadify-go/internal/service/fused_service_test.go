@@ -143,10 +143,21 @@ func (s *memFusedStore) ListActiveGRPCWebhookConnections(_ context.Context) ([]*
 	return out, nil
 }
 
-func (s *memFusedStore) UpsertConnection(_ context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, error) {
+func (s *memFusedStore) UpsertConnection(ctx context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, error) {
+	return s.upsertConnection(ctx, conn, false)
+}
+
+func (s *memFusedStore) UpsertOAuthConnection(ctx context.Context, conn *domain.FusedConnection) (*domain.FusedConnection, error) {
+	return s.upsertConnection(ctx, conn, true)
+}
+
+func (s *memFusedStore) upsertConnection(_ context.Context, conn *domain.FusedConnection, preserveSecret bool) (*domain.FusedConnection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := *conn
+	if existing := s.conns[cp.CompanyID+":"+cp.TeamID]; preserveSecret && existing.WebhookSecretCiphertext != "" {
+		cp.WebhookSecretCiphertext = existing.WebhookSecretCiphertext
+	}
 	if t, ok := s.teamsByID[cp.TeamID]; ok {
 		cp.TeamName = t.Name
 		cp.TeamSlug = t.Slug
@@ -398,6 +409,38 @@ func (w *memThreadWriter) RecordEventForIngestion(_ context.Context, req *domain
 	return &domain.RecordEventResponse{Status: StepStatusSuccess, StepID: "step-" + req.StepName}
 }
 
+func TestFusedOAuthSecretProvisioning(t *testing.T) {
+	ctx := t.Context()
+	store := newMemFusedStore()
+	cipher := NewFusedCipher([]byte("test master key"))
+	svc := NewFusedService(store, cipher, nil, "", nil)
+	conn := domain.FusedConnection{CompanyID: "comp-1", TeamID: "team-default"}
+	_, err := store.UpsertConnection(ctx, &conn)
+	require.NoError(t, err)
+
+	// Both exchanges read the same connection before either could save a secret.
+	stale := conn
+	first, secret, err := svc.saveOAuthConnection(ctx, &conn)
+	require.NoError(t, err)
+	require.NotEmpty(t, secret)
+	second, duplicate, err := svc.saveOAuthConnection(ctx, &stale)
+	require.NoError(t, err)
+	require.Empty(t, duplicate)
+	require.Equal(t, first.WebhookSecretCiphertext, second.WebhookSecretCiphertext)
+	plain, err := cipher.Decrypt(second.WebhookSecretCiphertext)
+	require.NoError(t, err)
+	require.Equal(t, secret, plain)
+
+	// A failed encryption must not save a connection or expose the candidate.
+	svc.cipher = &FusedCipher{}
+	broken := domain.FusedConnection{CompanyID: "comp-1", TeamID: "other"}
+	_, candidate, err := svc.saveOAuthConnection(ctx, &broken)
+	require.Error(t, err)
+	require.Empty(t, candidate)
+	_, err = store.GetConnection(ctx, "comp-1", "other")
+	require.ErrorIs(t, err, domain.ErrFusedConnectionNotFound)
+}
+
 func TestFusedOAuthConnectSelectSwitchAndNoPlaintextLeak(t *testing.T) {
 	var mintedCount atomic.Int32
 	v1ID := "11111111-1111-1111-1111-111111111111"
@@ -601,6 +644,8 @@ func TestFusedOAuthConnectSelectSwitchAndNoPlaintextLeak(t *testing.T) {
 	exResp := exAny.(FusedExchangeOAuthResponse)
 	require.Len(t, exResp.Apps, 1)
 	require.Equal(t, "billing-sdk", exResp.Apps[0].Name)
+	require.True(t, exResp.Status.HasWebhookSecret)
+	require.NotEmpty(t, exResp.Status.GeneratedWebhookSecret)
 
 	// 3. Select v1.1.0 -> auto-mints token ONCE
 	code, selAny := svc.SelectOAuthApp(ctx, "comp-1", "user-1", FusedSelectAppRequest{
@@ -628,6 +673,11 @@ func TestFusedOAuthConnectSelectSwitchAndNoPlaintextLeak(t *testing.T) {
 	// Verify DB row stores encrypted ciphertext, not plaintext!
 	storedRow, err := store.GetConnection(ctx, "comp-1", "team-default")
 	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(storedRow.WebhookSecretCiphertext, "enc:v1:"))
+	decrypted, err := cipher.Decrypt(storedRow.WebhookSecretCiphertext)
+	require.NoError(t, err)
+	require.Equal(t, exResp.Status.GeneratedWebhookSecret, decrypted)
+	require.NotContains(t, string(rawStatusJSON), decrypted)
 	require.True(t, strings.HasPrefix(storedRow.ExecutionTokenCiphertext, "enc:v1:"))
 	require.NotContains(t, storedRow.ExecutionTokenCiphertext, "fsk_super_secret_runtime_token_9999")
 
