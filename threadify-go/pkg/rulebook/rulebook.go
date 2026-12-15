@@ -507,17 +507,10 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 	module := sync.OnceValue(func() ruleModule { return inspectRuleModule(code) })
 	rules := make([]Rule, len(described.Rules))
 	for i, dr := range described.Rules {
-		r := dr.Rule
-		fn, err := jsanalysis.ParseFunction(dr.CheckSource)
-		if err != nil {
-			return nil, fmt.Errorf("%w: rule %q: parse check function: %v", ErrInvalidRulebook, r.Name, err)
-		}
-		reads, err := profileReads(r, fn, module)
+		r, err := analyzeRule(dr.Rule, dr.CheckSource, module)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 		}
-		r.ProfileReads = reads
-		extractMetadata(&r, fn, module)
 		rules[i] = r
 	}
 	return &Rulebook{
@@ -530,6 +523,19 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 		bytecode:      bytecode,
 		limits:        limits,
 	}, nil
+}
+
+func analyzeRule(r Rule, source string, module func() ruleModule) (Rule, error) {
+	fn, err := jsanalysis.ParseFunction(source)
+	if err != nil {
+		return Rule{}, fmt.Errorf("rule %q: parse check function: %v", r.Name, err)
+	}
+	r.ProfileReads, err = profileReads(r, fn, module)
+	if err != nil {
+		return Rule{}, err
+	}
+	extractMetadata(&r, fn, module)
+	return r, nil
 }
 
 // Evaluate judges a thread. It runs every rule that matches the trigger in a

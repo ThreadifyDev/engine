@@ -55,24 +55,26 @@ func Callback(expr js.IExpr) (*Function, error) {
 	if len(f.Params.List) > 0 {
 		f.bind(f.Params.List[0].Binding, "ctx")
 	}
-	Walk(f.Body, func(node js.INode) {
-		if local, ok := node.(*js.FuncDecl); ok && local.Name != nil {
-			f.constants[Symbol(local.Name)] = local
-		}
-		decl, ok := node.(*js.VarDecl)
-		if !ok {
-			return
-		}
-		for _, item := range decl.List {
-			if id, ok := item.Binding.(*js.Var); ok && decl.TokenType == js.ConstToken {
-				f.constants[Symbol(id)] = item.Default
-			}
-			if path := f.Path(item.Default); path != "" {
-				f.bind(item.Binding, path)
-			}
-		}
-	})
+	Walk(f.Body, f.indexLocal)
 	return f, nil
+}
+
+func (f *Function) indexLocal(node js.INode) {
+	if local, ok := node.(*js.FuncDecl); ok && local.Name != nil {
+		f.constants[Symbol(local.Name)] = local
+	}
+	decl, ok := node.(*js.VarDecl)
+	if !ok {
+		return
+	}
+	for _, item := range decl.List {
+		if id, ok := item.Binding.(*js.Var); ok && decl.TokenType == js.ConstToken {
+			f.constants[Symbol(id)] = item.Default
+		}
+		if path := f.Path(item.Default); path != "" {
+			f.bind(item.Binding, path)
+		}
+	}
 }
 
 func parseExpression(s string) (js.IExpr, error) {
@@ -203,6 +205,10 @@ func String(expr js.IExpr) (string, bool) {
 	default:
 		return "", false
 	}
+	return decodeString(data)
+}
+
+func decodeString(data []byte) (string, bool) {
 	if len(data) < 2 {
 		return "", false
 	}

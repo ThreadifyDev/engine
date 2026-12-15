@@ -13,43 +13,21 @@ func extractMetadata(rule *Rule, fn *jsanalysis.Function, module func() ruleModu
 	var lookups int
 	fn.WalkCalls(func(id *js.Var) js.IExpr { return module().helper(id) }, func(fn *jsanalysis.Function, call *js.CallExpr) {
 		path := fn.Path(call.X)
-		if path == "ctx.triggerStep" {
-			// The graph may resolve constants, but a reviewed process must
-			// use a literal at each call site, including repeated calls.
-			var literal string
-			if len(call.Args.List) > 0 && !call.Args.List[0].Rest {
-				literal, _ = jsanalysis.String(call.Args.List[0].Value)
-			}
-			if strings.TrimSpace(literal) == "" {
+		args := call.Args.List
+		if len(args) == 0 || args[0].Rest {
+			if path == "ctx.triggerStep" {
 				rule.HasNonliteralTrigger = true
 			}
-		}
-		if len(call.Args.List) == 0 || call.Args.List[0].Rest {
 			return
 		}
-		first := fn.Resolve(call.Args.List[0].Value)
-		name, _ := jsanalysis.String(first)
-		name = strings.TrimSpace(name)
+		first := fn.Resolve(args[0].Value)
 		switch path {
 		case "ctx.triggerStep":
-			if name != "" && !slices.Contains(rule.Triggers, name) {
-				rule.Triggers = append(rule.Triggers, name)
-			}
+			rule.recordTrigger(args[0].Value, first)
 		case "ctx.thread.has", "ctx.thread.succeeded", "ctx.thread.step", "ctx.thread.stepsNamed", "ctx.thread.stepsMatching":
-			if name != "" && name != "*" && !strings.HasPrefix(name, "$") && !slices.Contains(rule.StepReferences, name) {
-				rule.StepReferences = append(rule.StepReferences, name)
-			}
+			rule.recordStepReference(first)
 		case "ctx.next":
-			target := nextTarget(fn, first, call.Args.List[1:])
-			if len(target.Steps) == 0 {
-				return
-			}
-			for _, prior := range rule.NextTargets {
-				if prior.Mode == target.Mode && slices.Equal(prior.Steps, target.Steps) {
-					return
-				}
-			}
-			rule.NextTargets = append(rule.NextTargets, target)
+			rule.recordNextTarget(nextTarget(fn, first, args[1:]))
 		case "ctx.require.has", "ctx.require.succeeded":
 			lookups++
 		}
@@ -59,8 +37,42 @@ func extractMetadata(rule *Rule, fn *jsanalysis.Function, module func() ruleModu
 	}
 }
 
+func (rule *Rule) recordTrigger(argument, resolved js.IExpr) {
+	// The graph may resolve constants, but a reviewed process must use a
+	// literal at every call site, including repeated calls.
+	literal, _ := jsanalysis.String(argument)
+	if strings.TrimSpace(literal) == "" {
+		rule.HasNonliteralTrigger = true
+	}
+	name, _ := jsanalysis.String(resolved)
+	name = strings.TrimSpace(name)
+	if name != "" && !slices.Contains(rule.Triggers, name) {
+		rule.Triggers = append(rule.Triggers, name)
+	}
+}
+
+func (rule *Rule) recordStepReference(first js.IExpr) {
+	name, _ := jsanalysis.String(first)
+	name = strings.TrimSpace(name)
+	if name != "" && name != "*" && !strings.HasPrefix(name, "$") && !slices.Contains(rule.StepReferences, name) {
+		rule.StepReferences = append(rule.StepReferences, name)
+	}
+}
+
+func (rule *Rule) recordNextTarget(target NextTargetSpec) {
+	if len(target.Steps) == 0 {
+		return
+	}
+	for _, prior := range rule.NextTargets {
+		if prior.Mode == target.Mode && slices.Equal(prior.Steps, target.Steps) {
+			return
+		}
+	}
+	rule.NextTargets = append(rule.NextTargets, target)
+}
+
 func nextTarget(fn *jsanalysis.Function, first js.IExpr, options []js.Arg) NextTargetSpec {
-	target := NextTargetSpec{Mode: NextStepModeGuided}
+	target := NextTargetSpec{Mode: nextMode(fn, options)}
 	add := func(value js.IExpr) {
 		name, _ := jsanalysis.String(fn.Resolve(value))
 		name = strings.TrimSpace(name)
@@ -77,23 +89,29 @@ func nextTarget(fn *jsanalysis.Function, first js.IExpr, options []js.Arg) NextT
 	} else {
 		add(first)
 	}
+	return target
+}
+
+func nextMode(fn *jsanalysis.Function, options []js.Arg) NextStepMode {
 	if len(options) == 0 {
-		return target
+		return NextStepModeGuided
 	}
-	if obj, ok := fn.Resolve(options[0].Value).(*js.ObjectExpr); ok {
-		for _, prop := range obj.List {
-			if jsanalysis.PropertyName(prop.Name) != "mode" {
-				continue
-			}
-			value := fn.Resolve(prop.Value)
-			literal, _ := jsanalysis.String(value)
-			member, dot := value.(*js.DotExpr)
-			if literal == string(NextStepModeStrict) || (dot && member.Y.String() == "STRICT") {
-				target.Mode = NextStepModeStrict
-			}
+	obj, ok := fn.Resolve(options[0].Value).(*js.ObjectExpr)
+	if !ok {
+		return NextStepModeGuided
+	}
+	for _, prop := range obj.List {
+		if jsanalysis.PropertyName(prop.Name) != "mode" {
+			continue
+		}
+		value := fn.Resolve(prop.Value)
+		literal, _ := jsanalysis.String(value)
+		member, dot := value.(*js.DotExpr)
+		if literal == string(NextStepModeStrict) || (dot && member.Y.String() == "STRICT") {
+			return NextStepModeStrict
 		}
 	}
-	return target
+	return NextStepModeGuided
 }
 
 // Recognise a positive requirement only when its negation guards an explicit
@@ -155,41 +173,49 @@ func (p *expressionParser) parse(expr js.IExpr, depth int) *DependencyExpression
 	}
 	switch x := p.fn.Resolve(expr).(type) {
 	case *js.BinaryExpr:
-		if x.Op != js.AndToken && x.Op != js.OrToken {
-			return nil
-		}
-		op := "and"
-		if x.Op == js.OrToken {
-			op = "or"
-		}
-		node := &DependencyExpression{Op: op}
-		for _, operand := range []js.IExpr{x.X, x.Y} {
-			child := p.parse(operand, depth+1)
-			if child == nil {
-				return nil
-			}
-			if child.Op == op {
-				node.Children = append(node.Children, child.Children...)
-			} else {
-				node.Children = append(node.Children, child)
-			}
-		}
-		return node
+		return p.parseGroup(x, depth)
 	case *js.CallExpr:
-		path := p.fn.Path(x.X)
-		if (path != "ctx.require.has" && path != "ctx.require.succeeded") || len(x.Args.List) != 1 || x.Args.List[0].Rest {
-			return nil
-		}
-		name, ok := jsanalysis.String(p.fn.Resolve(x.Args.List[0].Value))
-		condition := strings.TrimPrefix(path, "ctx.require.")
-		key := dependencyKey{name, condition}
-		if !ok || name == "" || p.seen[key] {
-			return nil
-		}
-		p.seen[key] = true
-		return &DependencyExpression{Op: condition, StepName: name}
+		return p.parseRequirement(x)
 	}
 	return nil
+}
+
+func (p *expressionParser) parseGroup(x *js.BinaryExpr, depth int) *DependencyExpression {
+	if x.Op != js.AndToken && x.Op != js.OrToken {
+		return nil
+	}
+	op := "and"
+	if x.Op == js.OrToken {
+		op = "or"
+	}
+	node := &DependencyExpression{Op: op}
+	for _, operand := range []js.IExpr{x.X, x.Y} {
+		child := p.parse(operand, depth+1)
+		if child == nil {
+			return nil
+		}
+		if child.Op == op {
+			node.Children = append(node.Children, child.Children...)
+		} else {
+			node.Children = append(node.Children, child)
+		}
+	}
+	return node
+}
+
+func (p *expressionParser) parseRequirement(x *js.CallExpr) *DependencyExpression {
+	path := p.fn.Path(x.X)
+	if (path != "ctx.require.has" && path != "ctx.require.succeeded") || len(x.Args.List) != 1 || x.Args.List[0].Rest {
+		return nil
+	}
+	name, ok := jsanalysis.String(p.fn.Resolve(x.Args.List[0].Value))
+	condition := strings.TrimPrefix(path, "ctx.require.")
+	key := dependencyKey{name, condition}
+	if !ok || name == "" || p.seen[key] {
+		return nil
+	}
+	p.seen[key] = true
+	return &DependencyExpression{Op: condition, StepName: name}
 }
 
 // Inspect the enclosing module lazily and once per compilation. Callbacks
@@ -215,6 +241,28 @@ func inspectRuleModule(code string) ruleModule {
 		return ruleModule{profiles: true}
 	}
 	m := ruleModule{names: map[string]*js.Var{}, helpers: map[*js.Var]js.IExpr{}}
+	m.indexHelpers(ast)
+	jsanalysis.Inspect(ast, func(n js.INode) bool {
+		if m.profiles {
+			return false
+		}
+		switch x := n.(type) {
+		case *js.DotExpr:
+			m.profiles = x.Y.String() == "profiles"
+		case *js.BindingObjectItem:
+			m.profiles = jsanalysis.BindingKey(*x) == "profiles"
+		case *js.Property:
+			m.profiles = jsanalysis.PropertyName(x.Name) == "profiles"
+		case *js.LiteralExpr, *js.TemplateExpr:
+			name, _ := jsanalysis.String(n.(js.IExpr))
+			m.profiles = name == "profiles"
+		}
+		return !m.profiles
+	})
+	return m
+}
+
+func (m ruleModule) indexHelpers(ast *js.AST) {
 	add := func(id *js.Var, value js.IExpr) {
 		id = jsanalysis.Symbol(id)
 		m.names[string(id.Name())] = id
@@ -234,22 +282,4 @@ func inspectRuleModule(code string) ruleModule {
 			}
 		}
 	}
-	jsanalysis.Inspect(ast, func(n js.INode) bool {
-		if m.profiles {
-			return false
-		}
-		switch x := n.(type) {
-		case *js.DotExpr:
-			m.profiles = x.Y.String() == "profiles"
-		case *js.BindingObjectItem:
-			m.profiles = jsanalysis.BindingKey(*x) == "profiles"
-		case *js.Property:
-			m.profiles = jsanalysis.PropertyName(x.Name) == "profiles"
-		case *js.LiteralExpr, *js.TemplateExpr:
-			name, _ := jsanalysis.String(n.(js.IExpr))
-			m.profiles = name == "profiles"
-		}
-		return !m.profiles
-	})
-	return m
 }

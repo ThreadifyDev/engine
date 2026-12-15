@@ -256,35 +256,44 @@ func (e *profileExtractor) bind(target js.IBinding, source profBind) {
 		}
 		e.bindings[key] = source
 	case *js.BindingObject:
-		for _, item := range b.List {
-			if item.Key != nil && item.Key.Computed != nil {
-				e.err = fmt.Errorf("dynamic computed destructuring on profiles is not supported")
-				return
-			}
-			child, err := derivePropBind(source, jsanalysis.BindingKey(item))
-			if err != nil {
-				e.err = err
-				return
-			}
-			if child.isProfileObj() && item.Value.Default != nil {
-				e.err = fmt.Errorf("default values on destructured profile bindings are not supported")
-				return
-			}
-			e.bind(item.Value.Binding, child)
-			if e.err != nil {
-				return
-			}
-		}
-		if b.Rest != nil {
-			if source.isProfileObj() {
-				e.err = fmt.Errorf("rest destructuring on profiles is not supported")
-				return
-			}
-			e.bind(b.Rest, source)
-		}
+		e.bindObject(b, source)
 	default:
 		e.err = fmt.Errorf("array destructuring on profiles is not supported")
 	}
+}
+
+func (e *profileExtractor) bindObject(b *js.BindingObject, source profBind) {
+	for _, item := range b.List {
+		e.bindProperty(item, source)
+		if e.err != nil {
+			return
+		}
+	}
+	if b.Rest == nil {
+		return
+	}
+	if source.isProfileObj() {
+		e.err = fmt.Errorf("rest destructuring on profiles is not supported")
+		return
+	}
+	e.bind(b.Rest, source)
+}
+
+func (e *profileExtractor) bindProperty(item js.BindingObjectItem, source profBind) {
+	if item.Key != nil && item.Key.Computed != nil {
+		e.err = fmt.Errorf("dynamic computed destructuring on profiles is not supported")
+		return
+	}
+	child, err := derivePropBind(source, jsanalysis.BindingKey(item))
+	if err != nil {
+		e.err = err
+		return
+	}
+	if child.isProfileObj() && item.Value.Default != nil {
+		e.err = fmt.Errorf("default values on destructured profile bindings are not supported")
+		return
+	}
+	e.bind(item.Value.Binding, child)
 }
 
 func derivePropBind(parent profBind, prop string) (profBind, error) {
@@ -323,36 +332,41 @@ func (e *profileExtractor) chain(expr js.IExpr, depth int) profBind {
 	if depth > 4 {
 		return profBind{}
 	}
-	var parent profBind
-	var key string
-	var optional bool
 	switch x := jsanalysis.Ungroup(expr).(type) {
 	case *js.Var:
 		return e.bindings[jsanalysis.Symbol(x)]
 	case *js.DotExpr:
-		parent, key, optional = e.chain(x.X, depth+1), x.Y.String(), x.Optional
+		return e.property(e.chain(x.X, depth+1), x.Y.String(), x.Optional)
 	case *js.IndexExpr:
-		parent, optional = e.chain(x.X, depth+1), x.Optional
+		parent := e.chain(x.X, depth+1)
 		if !parent.tracked() {
 			return profBind{}
 		}
-		var ok bool
-		if key, ok = jsanalysis.String(x.Y); !ok {
-			switch parent.kind {
-			case bindCtx:
-				e.err = fmt.Errorf("dynamic bracket access on rule context is not supported")
-			case bindRoot:
-				e.err = fmt.Errorf("dynamic profile access is not supported; use a literal profile slug")
-			case bindProfile:
-				e.err = fmt.Errorf("dynamic metric access on profile %q is not supported; use a literal metric key", parent.slug)
-			case bindMetric:
-				e.err = fmt.Errorf("dynamic method access on %s.%s is not supported", parent.slug, parent.metric)
-			}
+		key, ok := jsanalysis.String(x.Y)
+		if !ok {
+			e.err = dynamicAccessError(parent)
 			return profBind{}
 		}
-	default:
-		return profBind{}
+		return e.property(parent, key, x.Optional)
 	}
+	return profBind{}
+}
+
+func dynamicAccessError(parent profBind) error {
+	switch parent.kind {
+	case bindCtx:
+		return fmt.Errorf("dynamic bracket access on rule context is not supported")
+	case bindRoot:
+		return fmt.Errorf("dynamic profile access is not supported; use a literal profile slug")
+	case bindProfile:
+		return fmt.Errorf("dynamic metric access on profile %q is not supported; use a literal metric key", parent.slug)
+	case bindMetric:
+		return fmt.Errorf("dynamic method access on %s.%s is not supported", parent.slug, parent.metric)
+	}
+	return nil
+}
+
+func (e *profileExtractor) property(parent profBind, key string, optional bool) profBind {
 	if !parent.tracked() || e.err != nil {
 		return profBind{}
 	}
@@ -375,12 +389,7 @@ func (e *profileExtractor) visit(n js.INode) bool {
 	}
 	switch x := n.(type) {
 	case *js.BindingElement:
-		if _, ok := x.Binding.(*js.Var); !ok {
-			jsanalysis.Inspect(x.Binding, e.visit)
-		}
-		if !e.aliases[x] {
-			jsanalysis.Inspect(x.Default, e.visit)
-		}
+		e.visitBinding(x)
 		return false
 	case *js.BindingObject:
 		for i := range x.List {
@@ -388,41 +397,67 @@ func (e *profileExtractor) visit(n js.INode) bool {
 		}
 		return false
 	case *js.CallExpr:
-		if e.metricCall(x) {
-			return false
-		}
-		if e.safeHelper != nil && e.safeHelper(x) {
-			// The first argument is known to be used only for other SDK
-			// operations. Still validate the callee and all other arguments.
-			jsanalysis.Inspect(x.X, e.visit)
-			for _, arg := range x.Args.List[1:] {
-				jsanalysis.Inspect(arg.Value, e.visit)
-			}
-			return false
-		}
+		return e.visitCall(x)
 	case *js.BinaryExpr:
-		if assignment(x.Op) && e.ref(x.X).tracked() {
-			e.err = fmt.Errorf("profile alias %q cannot be reassigned", x.X.String())
-		}
+		e.checkAssignment(x)
 	case *js.Property:
-		if x.Spread && e.ref(x.Value).isProfileObj() {
-			e.err = fmt.Errorf("spreading profiles is not supported")
-		}
+		e.checkSpread(x)
 	case *js.Var, *js.DotExpr, *js.IndexExpr:
-		if id, ok := x.(*js.Var); ok && string(id.Name()) == "arguments" {
-			e.ctxEscaped = true
-		}
-		b := e.ref(n.(js.IExpr))
-		if b.kind == bindCtx {
-			e.ctxEscaped = true
-		}
-		if b.isProfileObj() {
-			e.err = bareBindErr(b)
-		}
-		// An unrelated context property is the end of the tracked path.
-		return b.kind == bindNone && e.err == nil
+		return e.visitReference(n.(js.IExpr))
 	}
 	return e.err == nil
+}
+
+func (e *profileExtractor) visitBinding(x *js.BindingElement) {
+	if _, ok := x.Binding.(*js.Var); !ok {
+		jsanalysis.Inspect(x.Binding, e.visit)
+	}
+	if !e.aliases[x] {
+		jsanalysis.Inspect(x.Default, e.visit)
+	}
+}
+
+func (e *profileExtractor) visitCall(x *js.CallExpr) bool {
+	if e.metricCall(x) {
+		return false
+	}
+	if e.safeHelper == nil || !e.safeHelper(x) {
+		return e.err == nil
+	}
+	// The first argument is known to be used only for other SDK
+	// operations. Still validate the callee and all other arguments.
+	jsanalysis.Inspect(x.X, e.visit)
+	for _, arg := range x.Args.List[1:] {
+		jsanalysis.Inspect(arg.Value, e.visit)
+	}
+	return false
+}
+
+func (e *profileExtractor) checkAssignment(x *js.BinaryExpr) {
+	if assignment(x.Op) && e.ref(x.X).tracked() {
+		e.err = fmt.Errorf("profile alias %q cannot be reassigned", x.X.String())
+	}
+}
+
+func (e *profileExtractor) checkSpread(x *js.Property) {
+	if x.Spread && e.ref(x.Value).isProfileObj() {
+		e.err = fmt.Errorf("spreading profiles is not supported")
+	}
+}
+
+func (e *profileExtractor) visitReference(expr js.IExpr) bool {
+	if id, ok := expr.(*js.Var); ok && string(id.Name()) == "arguments" {
+		e.ctxEscaped = true
+	}
+	b := e.ref(expr)
+	if b.kind == bindCtx {
+		e.ctxEscaped = true
+	}
+	if b.isProfileObj() {
+		e.err = bareBindErr(b)
+	}
+	// An unrelated context property is the end of the tracked path.
+	return b.kind == bindNone && e.err == nil
 }
 
 // An unrelated profile rule in the same module must not prevent a

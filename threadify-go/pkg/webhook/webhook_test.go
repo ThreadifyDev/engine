@@ -178,6 +178,11 @@ module.exports.default = webhook("reserved-ref-bad", {
 
 func TestWebhookDeclaredStepsFromOutputs(t *testing.T) {
 	require.Equal(t, []string{"yes", "no"}, ExtractDeclaredSteps(`return {step:event.ok?"yes":"no"}`))
+	require.Equal(t, []string{"last"}, ExtractDeclaredSteps(`return {step:"first",step:"last"}`))
+	require.Equal(t, []string{"late"}, ExtractDeclaredSteps(`
+		module.exports = require("@threadify/webhooks").webhook("payments", {handle});
+		function handle(event) { return {step:"late"} }
+	`))
 	src := `const {webhook}=require("@threadify/webhooks");
     const note='step: "quoted"';
     module.exports=webhook("payments",{on:["demo.paid"],handle(event){

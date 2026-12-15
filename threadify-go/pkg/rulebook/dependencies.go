@@ -98,7 +98,7 @@ func (expr *DependencyExpression) match(steps []RequiredStep) *DependencyExpress
 				}
 				snapshot.Children[i] = observed
 				value = *observed.Result
-				if (node.Op == "or" && value) || (node.Op == "and" && !value) {
+				if node.shortCircuits(value) {
 					break
 				}
 			}
@@ -111,4 +111,8 @@ func (expr *DependencyExpression) match(steps []RequiredStep) *DependencyExpress
 		return nil
 	}
 	return group
+}
+
+func (expr *DependencyExpression) shortCircuits(value bool) bool {
+	return (expr.Op == "or" && value) || (expr.Op == "and" && !value)
 }

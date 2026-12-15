@@ -297,13 +297,9 @@ func (h *Handler) formatRunErr(err error) error {
 // Nested callbacks and properties inside context or refs are not outputs.
 func ExtractDeclaredSteps(code string) []string {
 	out := []string{}
-	fn := jsanalysis.DefinitionCallback(code, "@threadify/webhooks", "webhook", "handle")
+	fn := webhookCallback(code)
 	if fn == nil {
-		// Source previews may supply only the body of handle(event).
-		fn, _ = jsanalysis.ParseFunction("function(event){" + code + "\n}")
-		if fn == nil {
-			return out
-		}
+		return out
 	}
 	seen := map[js.IExpr]bool{}
 	names := map[string]bool{}
@@ -324,26 +320,44 @@ func ExtractDeclaredSteps(code string) []string {
 				out = append(out, name)
 			}
 		} else if obj, ok := value.(*js.ObjectExpr); ok {
-			for i := len(obj.List) - 1; i >= 0; i-- {
-				prop := obj.List[i]
-				if jsanalysis.PropertyName(prop.Name) == "step" {
-					collect(prop.Value, true)
-					break
-				}
-			}
+			collect(stepProperty(obj), true)
 		}
 	}
+	walkHandlerReturns(fn, func(value js.IExpr) { collect(value, false) })
+	return out
+}
+
+func walkHandlerReturns(fn *jsanalysis.Function, visit func(js.IExpr)) {
 	jsanalysis.Inspect(fn.Body, func(node js.INode) bool {
 		switch n := node.(type) {
 		case *js.FuncDecl, *js.MethodDecl, *js.ArrowFunc:
 			return false
 		case *js.ReturnStmt:
-			collect(n.Value, false)
+			visit(n.Value)
 			return false
 		}
 		return true
 	})
-	return out
+}
+
+func webhookCallback(code string) *jsanalysis.Function {
+	if fn := jsanalysis.DefinitionCallback(code, "@threadify/webhooks", "webhook", "handle"); fn != nil {
+		return fn
+	}
+	// Source previews may supply only the body of handle(event).
+	fn, _ := jsanalysis.ParseFunction("function(event){" + code + "\n}")
+	return fn
+}
+
+func stepProperty(obj *js.ObjectExpr) js.IExpr {
+	// A later step property overrides an earlier one.
+	for i := len(obj.List) - 1; i >= 0; i-- {
+		prop := obj.List[i]
+		if jsanalysis.PropertyName(prop.Name) == "step" {
+			return prop.Value
+		}
+	}
+	return nil
 }
 
 // GenerateWebhookEventsDTS produces `.threadify/types/webhook-events.d.ts` augmenting

@@ -141,3 +141,13 @@ func TestTriggerHelpersFollowOnlyThePassedContext(t *testing.T) {
 		t.Fatalf("helper triggers: %+v", rule)
 	}
 }
+
+func TestTriggerReviewChecksEveryCallSite(t *testing.T) {
+	for _, arg := range []string{"", "...ctx.args", "job", `" "`} {
+		body := `on:"paid",check(ctx){const job="mail";ctx.triggerStep("mail");ctx.triggerStep(` + arg + `)}`
+		rule := compile(t, fmt.Sprintf(dependencyRule, body)).Rules[0]
+		if !rule.HasNonliteralTrigger || !slices.Equal(rule.Triggers, []string{"mail"}) {
+			t.Errorf("second trigger argument %q: %+v", arg, rule)
+		}
+	}
+}
