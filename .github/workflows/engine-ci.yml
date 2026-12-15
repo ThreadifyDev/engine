@@ -9,6 +9,9 @@ on:
       - '.github/actions/setup-engine-go/**'
       - '.github/actions/setup-private-core/**'
       - '.github/scripts/*engine*'
+      - 'scripts/lint-engine.sh'
+      - '.githooks/pre-push'
+      - '.gitattributes'
       - 'install.sh'
       - 'web/**'
       - 'threadify-agent/**'
@@ -60,21 +63,54 @@ jobs:
           path: threadify-go/internal/dashboard/dist
           if-no-files-found: error
   runtime-plan:
-    # Decide on Linux, before GitHub queues a scarce Apple Silicon runner.
+    # Run the cheap checks before reserving any native runners.
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
+    env:
+      # Forked PRs cannot receive the private Go module deploy key.
+      CAN_LINT: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: read
       actions: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      build_required: ${{ steps.plan.outputs.build_required }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          sparse-checkout: .github
           persist-credentials: false
-      - name: Find a matching successful Engine release on main
+      - name: Test release scripts and installer
+        run: |
+          sh -n install.sh
+          python3 .github/scripts/test_engine_version.py
+          python3 .github/scripts/test_stage_engine_agent.py
+          python3 .github/scripts/test_engine_installer.py
+      - uses: actions/setup-go@v6
+        if: env.CAN_LINT == 'true'
+        with:
+          go-version-file: threadify-go/go.mod
+          cache-dependency-path: |
+            threadify-go/go.sum
+            threadify-go/shared/go.sum
+            threadify-go/tests/go.sum
+      - uses: ./.github/actions/setup-private-core
+        if: env.CAN_LINT == 'true'
+        with:
+          deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
+      - uses: golangci/golangci-lint-action@v9
+        if: env.CAN_LINT == 'true'
+        with:
+          version: latest
+          install-only: true
+          skip-cache: true
+      - name: Run pre-push complexity and dependency checks
+        if: env.CAN_LINT == 'true'
+        run: |
+          golangci-lint config verify --config threadify-go/shared/.golangci.yml
+          golangci-lint config verify --config threadify-go/.golangci.yml
+          scripts/lint-engine.sh threadify-go
+      - name: Find a matching successful Engine workflow on main
         id: previous
         continue-on-error: true
         timeout-minutes: 1
@@ -85,7 +121,7 @@ jobs:
           gh api 'repos/{owner}/{repo}/actions/workflows/engine-release.yml/runs?branch=main&event=push&status=success&per_page=1' \
             --jq '.workflow_runs[0] // {}' > "$RUNNER_TEMP/previous-engine.json"
           python3 .github/scripts/stage-engine-agent.py --previous-run "$RUNNER_TEMP/previous-engine.json" >> "$GITHUB_OUTPUT"
-      - name: Download the previous Mac runtime and verify its artifact digest
+      - name: Download previous runtimes and verify artifact digests
         if: steps.previous.outcome == 'success' && steps.previous.outputs.run_id != ''
         id: download
         continue-on-error: true
@@ -94,24 +130,43 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.previous.outputs.run_id }}
-          name: agent-runtime-darwin-arm64
+          pattern: agent-runtime-*
           digest-mismatch: error
-          path: previous-mac
-      - name: Verify the Mac manifest and select native builds
+          path: previous-runtimes
+      - name: Verify each runtime and select native builds
         id: plan
-        run: python3 .github/scripts/stage-engine-agent.py --plan ${{ steps.download.outcome == 'success' && '--mac-dir previous-mac' || '' }} >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/stage-engine-agent.py --plan ${{ steps.download.outcome == 'success' && '--previous-dir previous-runtimes' || '' }} >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
-        if: steps.plan.outputs.reuse_mac == 'true'
+        if: contains(fromJSON(steps.plan.outputs.reuse), 'linux-amd64')
+        with:
+          name: agent-runtime-linux-amd64
+          path: previous-runtimes/agent-runtime-linux-amd64
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: contains(fromJSON(steps.plan.outputs.reuse), 'linux-arm64')
+        with:
+          name: agent-runtime-linux-arm64
+          path: previous-runtimes/agent-runtime-linux-arm64
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: contains(fromJSON(steps.plan.outputs.reuse), 'darwin-arm64')
         with:
           name: agent-runtime-darwin-arm64
-          path: |
-            previous-mac/manifest-darwin-arm64.json
-            previous-mac/runtime-darwin-arm64.tar.gz
-            previous-mac/agent-darwin-arm64.tar.gz
+          path: previous-runtimes/agent-runtime-darwin-arm64
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: contains(fromJSON(steps.plan.outputs.reuse), 'windows-amd64')
+        with:
+          name: agent-runtime-windows-amd64
+          path: previous-runtimes/agent-runtime-windows-amd64
           if-no-files-found: error
           compression-level: 0
   agent-runtime:
     needs: runtime-plan
+    if: needs.runtime-plan.outputs.build_required == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.runtime-plan.outputs.matrix) }}
@@ -178,8 +233,13 @@ jobs:
           compression-level: 0
   validate:
     # Forked PRs cannot receive the private module's deploy key.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: [dashboard, agent-runtime]
+    # A fully verified set skips the native matrix, but must still pass validation.
+    needs: [dashboard, runtime-plan, agent-runtime]
+    if: >-
+      !cancelled() && needs.dashboard.result == 'success' && needs.runtime-plan.result == 'success' &&
+      (needs.agent-runtime.result == 'success' ||
+       (needs.agent-runtime.result == 'skipped' && needs.runtime-plan.outputs.build_required == 'false')) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 35
     services:
@@ -215,26 +275,6 @@ jobs:
       - uses: ./.github/actions/setup-private-core
         with:
           deploy-key: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}
-      - name: Check shared module complexity
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: latest
-          working-directory: threadify-go/shared
-          skip-cache: true
-      - name: Check engine module complexity
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: latest
-          working-directory: threadify-go
-          skip-cache: true
-      - name: Test engine release versioning
-        run: |
-          python3 ../.github/scripts/test_engine_version.py
-          python3 ../.github/scripts/test_stage_engine_agent.py
-      - name: Test binary installer
-        run: |
-          sh -n ../install.sh
-          python3 ../.github/scripts/test_engine_installer.py
       - name: Test shared module
         env:
           THREADIFY_AUTH_TEST_DATABASE_URL: postgres://threadify_auth_test:threadify_auth_test@127.0.0.1:5432/threadify_auth_test?sslmode=disable

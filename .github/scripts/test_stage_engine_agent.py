@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -103,24 +104,42 @@ class StageTests(unittest.TestCase):
     def stage(self):
         module.stage(self.inputs, self.assets, self.releases)
 
-    def test_only_verified_mac_runtime_removes_native_job(self):
-        mac_dir = self.inputs / "agent-runtime-darwin-arm64"
-        jobs = module.build_matrix(mac_dir)["include"]
-        self.assertEqual({job["target"] for job in jobs}, {"linux-amd64", "linux-arm64", "windows-amd64"})
-        self.assertEqual(len(jobs), 3)
+    def test_workflow_skips_matrix_only_on_full_reuse(self):
+        for args, required in (([], True), (["--previous-dir", self.inputs], False)):
+            result = subprocess.check_output([sys.executable, module.__file__, "--plan", *args], text=True)
+            outputs = dict(line.split("=", 1) for line in result.splitlines())
+            self.assertEqual(outputs["build_required"], str(required).lower())
+            self.assertEqual(bool(json.loads(outputs["matrix"])["include"]), required)
+            self.assertEqual(len(json.loads(outputs["reuse"])), 0 if required else len(module.PLATFORMS))
+
+    def test_verified_runtimes_skip_all_native_builds(self):
+        matrix, reuse = module.runtime_plan(self.inputs)
+        self.assertEqual(matrix["include"], [])
+        self.assertCountEqual(reuse, ["linux-amd64", "linux-arm64", "windows-amd64", "darwin-arm64"])
         self.stage()
 
-    def test_missing_corrupt_or_wrong_platform_rebuilds_on_mac(self):
-        full = module.build_matrix()
-        self.assertEqual(len(full["include"]), 4)
-        self.assertIn({"os": "macos-15", "target": "darwin-arm64"}, full["include"])
-        mac_dir = self.inputs / "agent-runtime-darwin-arm64"
-        self.assertEqual(module.build_matrix(self.root / "missing"), full)
-        (mac_dir / "runtime-darwin-arm64.tar.gz").write_bytes(b"corrupt")
-        self.assertEqual(module.build_matrix(mac_dir), full)
-        for manifest in ("{", "[]", '{"darwin/arm64":null}', '{"linux/amd64":{}}'):
-            (mac_dir / "manifest-darwin-arm64.json").write_text(manifest)
-            self.assertEqual(module.build_matrix(mac_dir), full)
+    def test_no_previous_artifacts_builds_every_platform(self):
+        matrix, reuse = module.runtime_plan()
+        self.assertEqual(reuse, [])
+        self.assertEqual(len(matrix["include"]), 4)
+        self.assertEqual(module.runtime_plan(self.root / "missing"), (matrix, reuse))
+
+    def test_partial_reuse_rebuilds_only_missing_or_corrupt_targets(self):
+        (self.inputs / "agent-runtime-linux-arm64/manifest-linux-arm64.json").unlink()
+        (self.inputs / "agent-runtime-windows-amd64/runtime-windows-amd64.tar.gz").write_bytes(b"corrupt")
+        matrix, reuse = module.runtime_plan(self.inputs)
+        self.assertCountEqual(reuse, ["linux-amd64", "darwin-arm64"])
+        self.assertCountEqual(matrix["include"], [
+            {"os": "ubuntu-24.04-arm", "target": "linux-arm64"},
+            {"os": "windows-latest", "target": "windows-amd64"},
+        ])
+
+    def test_bad_manifest_rebuilds_only_affected_target(self):
+        for manifest in ("{", "[]", '{"linux/amd64":null}', '{"linux/arm64":{}}'):
+            (self.inputs / "agent-runtime-linux-amd64/manifest-linux-amd64.json").write_text(manifest)
+            matrix, reuse = module.runtime_plan(self.inputs)
+            self.assertEqual(matrix["include"], [{"os": "ubuntu-latest", "target": "linux-amd64"}])
+            self.assertNotIn("linux-amd64", reuse)
 
     def test_stages_the_matching_agent_for_each_platform(self):
         self.stage()
@@ -135,7 +154,9 @@ class StageTests(unittest.TestCase):
         mac = self.inputs / "agent-runtime-darwin-arm64"
         linux = self.inputs / "agent-runtime-linux-amd64/agent-linux-amd64.tar.gz"
         (mac / "agent-darwin-arm64.tar.gz").write_bytes(linux.read_bytes())
-        self.assertEqual(module.build_matrix(mac), module.build_matrix())
+        matrix, reuse = module.runtime_plan(self.inputs)
+        self.assertEqual(matrix["include"], [{"os": "macos-15", "target": "darwin-arm64"}])
+        self.assertNotIn("darwin-arm64", reuse)
         with self.assertRaisesRegex(ValueError, "agent checksum"):
             self.stage()
         self.assertFalse(self.assets.exists())

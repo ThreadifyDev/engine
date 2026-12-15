@@ -11,6 +11,9 @@ on:
       - '.github/actions/setup-engine-go/**'
       - '.github/actions/setup-private-core/**'
       - '.github/scripts/*engine*'
+      - 'scripts/lint-engine.sh'
+      - '.githooks/pre-push'
+      - '.gitattributes'
       - 'install.sh'
       - 'web/**'
       - 'threadify-agent/**'
@@ -119,18 +122,7 @@ jobs:
         env:
           PREVIOUS_TAG: ${{ needs.tag.outputs.previous_tag }}
           RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          revision="$RELEASE_TAG"
-          if [[ -n "$PREVIOUS_TAG" ]]; then revision="$PREVIOUS_TAG..$RELEASE_TAG"; fi
-          git log --format='* %s (%h)' "$revision" -- \
-            threadify-go \
-            ':(glob,exclude)threadify-go/**/README.md' \
-            web threadify-agent .nvmrc .github/actions/setup-engine-go .github/actions/setup-private-core \
-            .github/workflows/engine-ci.yml .github/workflows/engine-release.yml \
-            install.sh .github/scripts/test_engine_installer.py \
-            .github/scripts/stage-engine-agent.py .github/scripts/test_stage_engine_agent.py \
-            .github/scripts/engine-version.py .github/scripts/test_engine_version.py > "$RUNNER_TEMP/engine-notes.md"
+        run: python3 .github/scripts/engine-version.py --notes > "$RUNNER_TEMP/engine-notes.md"
       # GITHUB_TOKEN-created tags do not start another workflow. Publish directly
       # from the validated tag on main pushes, and use the same path for tag pushes.
       - uses: goreleaser/goreleaser-action@v7

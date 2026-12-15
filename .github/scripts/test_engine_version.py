@@ -91,14 +91,37 @@ class EngineVersionTests(unittest.TestCase):
         self.git("tag", "v1.0.0")
         self.commit("feat: binary installer", "install.sh")
         self.assertEqual(version.next_release(), ("v1.1.0", "v1.0.0"))
-        self.git("tag", "v1.1.0")
-        self.commit("test: installer validation", ".github/scripts/test_engine_installer.py")
-        self.assertEqual(version.next_release(), ("v1.1.1", "v1.1.0"))
 
-    def test_shared_build_action_and_packaged_docs_create_releases(self):
+    def test_ci_and_tests_alone_do_not_create_or_inflate_releases(self):
         self.commit("feat: initial")
         self.git("tag", "v1.0.0")
-        self.commit("fix: build cache", ".github/actions/setup-engine-go/action.yml")
+        for path in (
+            ".github/workflows/engine-ci.yml", ".github/workflows/engine-release.yml",
+            ".github/actions/setup-engine-go/action.yml", ".github/scripts/test_engine_installer.py",
+            ".github/scripts/stage-engine-agent.py", ".githooks/pre-push", "scripts/lint-engine.sh",
+            "threadify-go/tests/go.sum", "threadify-go/internal/service/tests/common/helpers.go",
+            "threadify-go/shared/testutil/example.go", "threadify-go/pkg/rulebook/example_test.go",
+            "threadify-go/.golangci.yml", "threadify-go/shared/.golangci.yml",
+            "threadify-agent/native/example_test.go", "threadify-agent/runtime/test_prune.py",
+            "threadify-agent/tests/smoke/test_agent.py", "web/tests/agent.test.mjs",
+        ):
+            self.commit("feat!: validation only", path)
+        self.assertEqual(version.next_release(), ("", "v1.0.0"))
+        self.commit("fix: engine")
+        self.commit("feat!: repair test dependencies", "threadify-go/tests/go.mod")
+        self.assertEqual(version.next_release(), ("v1.0.1", "v1.0.0"))
+        self.assertEqual(version.release_log("v1.0.0", "HEAD", "%s"), "fix: engine")
+
+    def test_validation_only_first_push_waits_for_product_changes(self):
+        self.commit("feat!: new workflow", ".github/workflows/engine-ci.yml")
+        self.assertEqual(version.next_release(), ("", ""))
+        self.commit("fix: production dependency", "threadify-go/go.mod")
+        self.assertEqual(version.next_release(), ("v0.0.1", ""))
+
+    def test_packaging_and_packaged_docs_create_releases(self):
+        self.commit("feat: initial")
+        self.git("tag", "v1.0.0")
+        self.commit("fix: archive packaging", "threadify-go/.goreleaser.yaml")
         self.assertEqual(version.next_release(), ("v1.0.1", "v1.0.0"))
         self.git("tag", "v1.0.1")
         self.commit("docs: deployment", "threadify-go/SELF_HOSTING.md")

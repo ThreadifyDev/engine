@@ -17,7 +17,6 @@ PLATFORMS = {
     "darwin/arm64": "macos-15",
     "windows/amd64": "windows-latest",
 }
-MAC = "darwin/arm64"
 
 SERVER_TOOLS = {
     "get_developer_reference", "search_threads", "get_oldest_thread", "get_thread",
@@ -97,17 +96,21 @@ def verify_runtime(directory: Path, platform: str):
     return entry
 
 
-def build_matrix(mac_dir=None):
-    runners = PLATFORMS.copy()
-    if mac_dir is not None:
-        try:
-            verify_runtime(mac_dir, MAC)
-        except (OSError, ValueError, tarfile.TarError, EOFError) as exc:
-            print(f"Mac runtime failed verification, rebuilding: {exc}", file=sys.stderr)
-        else:
-            del runners[MAC]
-    return {"include": [{"os": os_name, "target": platform.replace("/", "-")}
-                        for platform, os_name in runners.items()]}
+def runtime_plan(previous=None):
+    """Schedule native builds only for targets without a verified artifact."""
+    builds, reuse = [], []
+    for platform, runner in PLATFORMS.items():
+        target = platform.replace("/", "-")
+        if previous is not None:
+            try:
+                verify_runtime(previous / f"agent-runtime-{target}", platform)
+            except (OSError, ValueError, tarfile.TarError, EOFError) as exc:
+                print(f"Rebuilding {target} after verification failed: {exc}", file=sys.stderr)
+            else:
+                reuse.append(target)
+                continue
+        builds.append({"os": runner, "target": target})
+    return {"include": builds}, reuse
 
 
 def stage(source: Path, assets: Path, releases: Path):
@@ -132,7 +135,7 @@ if __name__ == "__main__":
     mode.add_argument("--input", type=Path)
     mode.add_argument("--previous-run", type=Path)
     mode.add_argument("--plan", action="store_true")
-    parser.add_argument("--mac-dir", type=Path)
+    parser.add_argument("--previous-dir", type=Path)
     parser.add_argument("--assets", type=Path, default=Path("threadify-go/internal/agentbundle/assets"))
     parser.add_argument("--release-dir", type=Path, default=Path("threadify-go/agent-release"))
     args = parser.parse_args()
@@ -141,9 +144,9 @@ if __name__ == "__main__":
         if matching_release(previous, os.environ["GITHUB_REPOSITORY"]):
             print(f"run_id={previous['id']}")
     elif args.plan:
-        matrix = build_matrix(args.mac_dir)
+        matrix, reuse = runtime_plan(args.previous_dir)
         print(f"matrix={json.dumps(matrix)}")
-        reuse = all(job["target"] != MAC.replace("/", "-") for job in matrix["include"])
-        print(f"reuse_mac={str(reuse).lower()}")
+        print(f"build_required={str(bool(matrix['include'])).lower()}")
+        print(f"reuse={json.dumps(reuse)}")
     else:
         stage(args.input, args.assets, args.release_dir)
