@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 interface RightSidebarProps {
   isOpen: boolean;
@@ -7,6 +7,7 @@ interface RightSidebarProps {
   title: string | ReactNode;
   children: ReactNode;
   width?: 'sm' | 'md' | 'lg';
+  scrollKey?: string;
 }
 
 export default function RightSidebar({ 
@@ -14,6 +15,7 @@ export default function RightSidebar({
   onClose, 
   title, 
   children,
+  scrollKey,
   width = 'md'
 }: RightSidebarProps) {
   const widthClasses = {
@@ -22,6 +24,10 @@ export default function RightSidebar({
     lg: 'w-full sm:w-[32rem]'
   };
 
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (panel.current && scrollKey) panel.current.scrollTop = 0;
+  }, [scrollKey]);
   if (!isOpen) return null;
 
   return (
@@ -34,6 +40,7 @@ export default function RightSidebar({
       
       {/* Sidebar */}
       <div 
+        ref={panel}
         className={`fixed right-0 top-0 h-full ${widthClasses[width]} bg-white border-l-[3px] border-ink shadow-xl overflow-y-auto z-[85] lg:z-50 animate-slide-in-right`}
       >
         {/* Header */}

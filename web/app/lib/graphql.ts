@@ -178,6 +178,12 @@ export interface SubStep {
   createdAt: string;
 }
 
+// A missing result means JavaScript skipped this branch.
+export type DependencyExpression = (
+  | { op: 'and' | 'or'; children: DependencyExpression[] }
+  | { op: 'has' | 'succeeded'; stepName: string }
+) & { result?: boolean };
+
 export interface StepStateInfo {
   threadId: string;
   stepName: string;
@@ -190,6 +196,8 @@ export interface StepStateInfo {
   finishedAt?: string;
   latestStepID: string;
   previousStep?: string;
+  previousStepKey?: string | null;
+  requiredSteps?: { stepName: string; idempotencyKey: string; status: string; condition: 'has' | 'succeeded'; group?: DependencyExpression | null }[];
   actor?: string;
   actorService?: string;
   latestContext?: string;
@@ -424,6 +432,7 @@ export interface ComparisonFlowEdge {
   to: string;
   kind:
     | 'actual_sequence'
+    | 'requires_step'
     | 'references_step'
     | 'expected_start'
     | 'expects_next'
@@ -583,6 +592,8 @@ class GraphQLClient {
             finishedAt
             latestStepID
             previousStep
+            previousStepKey
+            requiredSteps { stepName idempotencyKey status condition group }
             actor
             actorService
             latestContext
@@ -674,6 +685,8 @@ class GraphQLClient {
             finishedAt
             latestStepID
             previousStep
+            previousStepKey
+            requiredSteps { stepName idempotencyKey status condition group }
             actor
             actorService
             latestContext

@@ -278,14 +278,15 @@ func Compile(code string, limits Limits) (*Job, error) {
 		return nil, fmt.Errorf("%w: job name is required", ErrInvalidJob)
 	}
 
+	steps, ops := declarations(jobCallback(code))
 	return &Job{
 		Name:             strings.TrimSpace(described.Name),
 		Description:      described.Description,
 		Timeout:          time.Duration(described.TimeoutMs) * time.Millisecond,
 		RetryAttempts:    described.RetryAttempts,
 		RetryBackoff:     time.Duration(described.RetryBackoffMs) * time.Millisecond,
-		DeclaredSteps:    ExtractDeclaredSteps(code),
-		DeclaredFusedOps: ExtractDeclaredFusedOps(code),
+		DeclaredSteps:    steps,
+		DeclaredFusedOps: ops,
 		bytecode:         bytecode,
 		limits:           limits,
 	}, nil

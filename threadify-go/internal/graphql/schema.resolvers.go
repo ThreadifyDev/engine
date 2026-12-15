@@ -24,6 +24,7 @@ import (
 	"github.com/threadify/engine/internal/repository/postgres"
 	"github.com/threadify/engine/internal/retention"
 	apperrors "github.com/threadify/engine/internal/utils/errors"
+	"github.com/threadify/engine/pkg/rulebook"
 	"go.uber.org/zap"
 )
 
@@ -983,6 +984,14 @@ func (r *queryResolver) RulebookViolations(ctx context.Context, rulebookName *st
 	return notifications, nil
 }
 
+// Group is the resolver for the group field.
+func (r *requiredStepResolver) Group(ctx context.Context, obj *rulebook.RequiredStep) (scalars.JSON, error) {
+	if obj == nil || obj.Group == nil {
+		return nil, nil
+	}
+	return obj.Group, nil
+}
+
 // DeprecatedAt is the resolver for the deprecatedAt field.
 func (r *rulebookDeprecationResolver) DeprecatedAt(ctx context.Context, obj *domain.RulebookDeprecation) (string, error) {
 	if obj == nil {
@@ -1554,6 +1563,9 @@ func (r *Resolver) Mutation() generated.MutationResolver { return &mutationResol
 // Query returns generated.QueryResolver implementation.
 func (r *Resolver) Query() generated.QueryResolver { return &queryResolver{r} }
 
+// RequiredStep returns generated.RequiredStepResolver implementation.
+func (r *Resolver) RequiredStep() generated.RequiredStepResolver { return &requiredStepResolver{r} }
+
 // RulebookDeprecation returns generated.RulebookDeprecationResolver implementation.
 func (r *Resolver) RulebookDeprecation() generated.RulebookDeprecationResolver {
 	return &rulebookDeprecationResolver{r}
@@ -1594,6 +1606,7 @@ type (
 	hashChainStatusResolver      struct{ *Resolver }
 	mutationResolver             struct{ *Resolver }
 	queryResolver                struct{ *Resolver }
+	requiredStepResolver         struct{ *Resolver }
 	rulebookDeprecationResolver  struct{ *Resolver }
 	rulebookImporterResolver     struct{ *Resolver }
 	stepHistoryResolver          struct{ *Resolver }

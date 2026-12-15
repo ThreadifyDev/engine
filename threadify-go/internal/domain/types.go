@@ -2,6 +2,8 @@ package domain
 
 import (
 	"time"
+
+	"github.com/threadify/engine/pkg/rulebook"
 )
 
 type RulebookListOptions struct {
@@ -47,6 +49,7 @@ type AccessReadOptions struct {
 }
 
 type StepStateSnapshot struct {
+	RequiredSteps  []rulebook.RequiredStep
 	SuccessOrder   int64
 	SuccessContext string
 	ID             string
@@ -138,8 +141,9 @@ type Violation struct {
 
 // StepStateResult contains the results of step validation and update
 type StepStateResult struct {
-	AlreadyCommitted     bool  `json:"-"`
-	SuccessOrder         int64 `json:"successOrder,string"`
+	GrantRequirements    []rulebook.RequiredStep `json:"-"`
+	AlreadyCommitted     bool                    `json:"-"`
+	SuccessOrder         int64                   `json:"successOrder,string"`
 	Status               string
 	Violations           []Violation
 	RetryCount           int

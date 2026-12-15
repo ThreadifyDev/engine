@@ -44,6 +44,56 @@ also `deny(message)`. A check that does neither passes.
 The CLI bundles the JavaScript as CommonJS with esbuild and leaves
 `@threadify/rules` external. The Engine supplies that module in the sandbox.
 
+## Tracking dependencies in a check
+
+Use `require` when you want a lookup to appear in **Previous Steps**.
+Its methods return booleans. Write the decision in JavaScript.
+
+```ts
+buildRule("Checkout approval", {
+  before: "Approve order",
+  on: "Approve order",
+  check({ require, trigger, deny, violate }) {
+    const ready = require.succeeded("Reserve stock") &&
+      (require.succeeded("Card payment") || require.succeeded("Cash payment"));
+
+    if (!ready) {
+      if (trigger === "before") deny("Stock and payment needed");
+      else violate("Order approved without stock or payment");
+    }
+  },
+});
+```
+
+- `require.has(name)` returns true for any recorded status, including a failure.
+- `require.succeeded(name)` returns true when the latest report has status `success`.
+- `thread.has(name)` and `thread.succeeded(name)` return the same booleans without
+  adding dependencies.
+
+Only evaluated calls are recorded. If the card succeeds, JavaScript skips the
+cash lookup. If it fails and cash succeeds, both payments appear and the rule
+passes. A missing report returns false and has no link. Repeating a lookup
+keeps its first recorded occurrence for that predicate, including the one
+evaluated when [thread.can](WAIT_FOR.md) granted permission.
+
+For checks like the one above, **Previous Steps** shows **All of** for `&&`
+and **Any of** for `||`. A skipped alternative appears as **Skipped** with
+no link. A failed card still links to its report when cash satisfies the group.
+
+The engine parses the compiled check with `tdewolff/parse` to identify
+triggers, next targets, thread lookups and dependency groups. It groups
+literal `require` calls when a negated condition guards a denial or violation
+and the observed calls match JavaScript's evaluation order. Dynamic names,
+ambiguous expressions and older records keep the flat list. JavaScript
+continues to decide the outcome.
+
+**Migration** — A standalone `require.succeeded("Payment")` records a lookup
+without enforcing a decision. To block work, call `deny` in a `before` check
+and ask for permission before starting. To flag a reported step, call
+`violate` in an `on` check. Return early to skip any later actions.
+
+Try the [card and cash checkout demo](../../examples/checkout-sequence/README.md).
+
 ## The runtime: `pkg/rulebook`
 
 | File | What it does |

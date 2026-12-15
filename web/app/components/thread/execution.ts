@@ -139,7 +139,7 @@ export function filterSequence(groups: StartGroup[], query: string, status: stri
   });
 }
 
-function hasIssue(v: ValidationResultInfo) {
+export function hasIssue(v: ValidationResultInfo) {
   return v.overallStatus === 'violated' || v.hasCriticalViolation || v.criticalCount > 0 ||
     v.warningCount > 0 || (v.validations?.length ?? 0) > 0;
 }

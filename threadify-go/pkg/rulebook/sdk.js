@@ -172,86 +172,6 @@
     return proto === Object.prototype || proto === null;
   }
 
-  function extractRuleTriggers(fn) {
-    var src = "";
-    try { src = String(fn || ""); } catch (_) { return []; }
-    // Strip // and /* */ comments while preserving string literals.
-    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
-      return lit || " ";
-    });
-    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?triggerStep\s*\(\s*["']([^"']+)["']/g;
-    var out = [];
-    var seen = {};
-    var m;
-    while ((m = re.exec(stripped)) !== null) {
-      var name = m[1].trim();
-      if (name && !seen[name]) {
-        seen[name] = true;
-        out.push(name);
-      }
-    }
-    return out;
-  }
-
-  function extractRuleNextTargets(fn) {
-    var src = "";
-    try { src = String(fn || ""); } catch (_) { return []; }
-    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
-      return lit || " ";
-    });
-    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?next\s*\(\s*(?:(["'])([^"']+)\1|\[([^\]]+)\])(?:\s*,\s*(\{[^}]*\}))?/g;
-    var out = [];
-    var seen = {};
-    var m;
-    while ((m = re.exec(stripped)) !== null) {
-      var steps = [];
-      if (m[2] !== undefined) {
-        var single = m[2].trim();
-        if (single && single.charAt(0) !== "$") steps.push(single);
-      } else if (m[3] !== undefined) {
-        var itemRe = /(["'])([^"']+)\1/g;
-        var im;
-        while ((im = itemRe.exec(m[3])) !== null) {
-          var s = im[2].trim();
-          if (s && s.charAt(0) !== "$" && steps.indexOf(s) < 0) steps.push(s);
-        }
-      }
-      if (!steps.length) continue;
-      var mode = NEXT_STEP_GUIDED;
-      if (m[4] && /mode\s*:\s*(?:[\w$]+\.STRICT|["']\$threadify\.strict["'])/.test(m[4])) {
-        mode = NEXT_STEP_STRICT;
-      }
-      var key = mode + "\x00" + steps.join("\x00");
-      if (!seen[key]) {
-        seen[key] = true;
-        out.push(Object.freeze({ steps: Object.freeze(steps), mode: mode }));
-      }
-    }
-    return out;
-  }
-
-  function extractRuleStepReferences(fn) {
-    // These are possible reads, including optional and conditional lookups.
-    // They describe references only, never mandatory prerequisites.
-    var src = "";
-    try { src = String(fn || ""); } catch (_) { return []; }
-    var stripped = src.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, function (m, lit) {
-      return lit || " ";
-    });
-    var re = /(?:^|[^\w$.])(?:[\w$]+\.)?(?:has|succeeded|step|stepsNamed|stepsMatching)\s*\(\s*(["'])([^"']+)\1/g;
-    var out = [];
-    var seen = {};
-    var m;
-    while ((m = re.exec(stripped)) !== null) {
-      var name = m[2].trim();
-      if (name && name !== "*" && name.charAt(0) !== "$" && !seen[name]) {
-        seen[name] = true;
-        out.push(name);
-      }
-    }
-    return out;
-  }
-
   function parseDuration(raw, label) {
     if (typeof raw !== "string" || !raw.trim()) {
       throw new TypeError(label + ' duration must be a string like "30s", "5m", "2h" or "1d"');
@@ -347,9 +267,6 @@
       before: Object.freeze(before),
       after: after,
       severity: checkSeverity(options.severity || "major", name),
-      triggers: Object.freeze(extractRuleTriggers(options.check)),
-      nextTargets: Object.freeze(extractRuleNextTargets(options.check)),
-      stepReferences: Object.freeze(extractRuleStepReferences(options.check)),
       check: options.check
     });
   }
@@ -608,9 +525,6 @@
           severity: rule.severity
         };
         if (rule.after) r.after = rule.after;
-        if (rule.triggers && rule.triggers.length) r.triggers = rule.triggers;
-        if (rule.nextTargets && rule.nextTargets.length) r.nextTargets = rule.nextTargets;
-        if (rule.stepReferences && rule.stepReferences.length) r.stepReferences = rule.stepReferences;
         try { r.checkSource = String(rule.check || ""); } catch (_) { r.checkSource = ""; }
         return r;
       })
@@ -710,8 +624,26 @@
     var isBefore = current.kind === "before";
     var verdict = { rule: rule.name, outcome: "passed", severity: rule.severity };
     var verdictTriggers = [];
+    var requirements = new Map();
+    function requireStep(name, condition) {
+      if (!isBefore && current.kind !== "step") throw new Error("Step requirements need a before or on step check.");
+      if (typeof name !== "string" || !name.trim()) throw new TypeError("A required step needs a name.");
+      if (name === current.step.name) throw new Error("A step cannot require itself.");
+      // A lookup records evidence. Only the check decides what to do with it.
+      var report = current.thread.step(name);
+      requirements.set(condition + ":" + name, {
+        stepName: name, condition: condition,
+        status: report ? report.status : "missing",
+        idempotencyKey: report && report.idempotencyKey || ""
+      });
+      return report !== null && (condition === "has" || report.status === "success");
+    }
     var ctx = Object.freeze({
       thread: current.thread,
+      require: Object.freeze({
+        has: function (name) { return requireStep(name, "has"); },
+        succeeded: function (name) { return requireStep(name, "succeeded"); }
+      }),
       step: current.step,
       trigger: current.kind,
       deadlineAt: current.deadlineAt,
@@ -828,6 +760,7 @@
         message: String(err && err.message ? err.message : err)
       };
     }
+    if (requirements.size) verdict.requiredSteps = Array.from(requirements.values());
     return stringify(verdict);
   }
 

@@ -565,8 +565,8 @@ func (r *RulebookRepository) GetByID(ctx context.Context, rulebookID string) (*d
 // RulebookWithSelectedVersion aliases domain.RulebookWithSelectedVersion.
 type RulebookWithSelectedVersion = domain.RulebookWithSelectedVersion
 
-// ListForFlowGraph loads rulebooks and their active (live or latest) version in 1 SQL JOIN
-// instead of 1 + N GetVersion queries.
+// ListForFlowGraph loads rulebooks and their selected version's graph in one
+// query. The graph already contains the rule metadata, so omit both code blobs.
 func (r *RulebookRepository) ListForFlowGraph(ctx context.Context, companyID, rulebookFilter string, includeDrafts bool, limit int) ([]RulebookWithSelectedVersion, error) {
 	if limit <= 0 {
 		limit = 200
@@ -591,7 +591,7 @@ func (r *RulebookRepository) ListForFlowGraph(ctx context.Context, companyID, ru
 			c.id, c.name, c.company_id, c.team_id, c.description, c.content_hash,
 			c.latest_version, c.live_version, c.owner_id, c.is_public, c.sharing, `+rulebookSharedTeamIDsExpr+`, c.is_deleted,
 			c.created_at, c.updated_at,
-			cv.id, cv.version, cv.content, cv.source, cv.content_hash,
+			cv.id, cv.version, cv.content_hash,
 			cv.rulebook_id, cv.created_by, cv.graph, cv.expected_duration_ms,
 			cv.status, cv.origin, cv.git_commit, cv.published_at, cv.published_by,
 			cv.is_deleted, cv.created_at, cv.updated_at
@@ -622,7 +622,7 @@ func (r *RulebookRepository) ListForFlowGraph(ctx context.Context, companyID, ru
 			&item.Rulebook.LiveVersion, &item.Rulebook.OwnerID, &item.Rulebook.IsPublic,
 			&item.Rulebook.Sharing, &item.Rulebook.SharedTeamIDs,
 			&item.Rulebook.IsDeleted, &item.Rulebook.CreatedAt, &item.Rulebook.UpdatedAt,
-			&item.Version.ID, &item.Version.Version, &item.Version.Content, &item.Version.Source,
+			&item.Version.ID, &item.Version.Version,
 			&item.Version.ContentHash, &item.Version.RulebookID, &item.Version.CreatedBy,
 			&item.Version.Graph, &item.Version.ExpectedDurationMs, &item.Version.Status,
 			&item.Version.Origin, &item.Version.GitCommit, &item.Version.PublishedAt,

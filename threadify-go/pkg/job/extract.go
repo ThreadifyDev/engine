@@ -1,107 +1,80 @@
 package job
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/evanw/esbuild/pkg/api"
+	"github.com/tdewolff/parse/v2/js"
+	"github.com/threadify/engine/pkg/jsanalysis"
 )
 
-var (
-	reStepCall  = regexp.MustCompile(`\.step\s*(?:<[^>{}()]*>)?\s*\(\s*["']([^"']+)["']`)
-	reFusedCall = regexp.MustCompile(`\.fused\s*(?:<[^>{}()]*>)?\s*\(\s*["']([^"']+)["']`)
-)
-
-// ExtractDeclaredSteps statically scans compiled JS (or TS source) for literal
-// `ctx.step("...", ...)` calls and returns unique step names in order of appearance.
+// ExtractDeclaredSteps returns literal job step names in source order.
 func ExtractDeclaredSteps(code string) []string {
-	return extractUniqueLiteralArg(code, reStepCall)
+	steps, _ := declarations(jobSource(code))
+	return steps
 }
 
-// ExtractDeclaredFusedOps statically scans compiled JS (or TS source) for literal
-// `ctx.fused("...", ...)` calls and returns unique operation names in order of appearance.
+// ExtractDeclaredFusedOps also accepts TypeScript for source-only graph previews.
 func ExtractDeclaredFusedOps(code string) []string {
-	return extractUniqueLiteralArg(code, reFusedCall)
+	_, ops := declarations(jobSource(code))
+	return ops
 }
 
-func extractUniqueLiteralArg(code string, re *regexp.Regexp) []string {
-	stripped := stripJSComments(code)
-	matches := re.FindAllStringSubmatch(stripped, -1)
-	seen := make(map[string]bool, len(matches))
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		if len(m) < 2 {
-			continue
-		}
-		name := strings.TrimSpace(m[1])
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		out = append(out, name)
+// GraphFusedOps uses existing compiled code whenever available. Do not
+// transpile every job on every graph or thread comparison request.
+func GraphFusedOps(compiled, source string) []string {
+	fn := jobCallback(compiled)
+	if fn == nil && source != "" {
+		fn = jobSource(source)
 	}
-	return out
+	_, ops := declarations(fn)
+	return ops
 }
 
-// stripJSComments removes // line and /* ... */ block comments while preserving string literals.
-func stripJSComments(src string) string {
-	var b strings.Builder
-	b.Grow(len(src))
-	n := len(src)
-	for i := 0; i < n; {
-		c := src[i]
-		if c == '"' || c == '\'' || c == '`' {
-			i = copyJSStringLiteral(src, i, &b)
-			continue
-		}
-		if c == '/' && i+1 < n {
-			if src[i+1] == '/' {
-				i = skipJSLineComment(src, i+2)
-				continue
-			}
-			if src[i+1] == '*' {
-				i = skipJSBlockComment(src, i+2)
-				b.WriteByte(' ')
-				continue
-			}
-		}
-		b.WriteByte(c)
-		i++
-	}
-	return b.String()
+func jobCallback(code string) *jsanalysis.Function {
+	return jsanalysis.DefinitionCallback(code, "@threadify/jobs", "job", "run")
 }
 
-func copyJSStringLiteral(src string, start int, b *strings.Builder) int {
-	quote := src[start]
-	b.WriteByte(quote)
-	i := start + 1
-	for i < len(src) {
-		ch := src[i]
-		b.WriteByte(ch)
-		i++
-		if ch == '\\' && i < len(src) {
-			b.WriteByte(src[i])
-			i++
-			continue
-		}
-		if ch == quote {
-			break
-		}
+func jobSource(code string) *jsanalysis.Function {
+	res := api.Transform(code, api.TransformOptions{Loader: api.LoaderTS, Format: api.FormatCommonJS, Target: api.ES2020, LogLevel: api.LogLevelSilent})
+	if len(res.Errors) > 0 {
+		return nil
 	}
-	return i
+	code = string(res.Code)
+	if fn := jobCallback(code); fn != nil {
+		return fn
+	}
+	// The standalone extractors also accept a snippet of a run body.
+	fn, _ := jsanalysis.ParseFunction("async function(ctx){" + code + "\n}")
+	return fn
 }
 
-func skipJSLineComment(src string, i int) int {
-	for i < len(src) && src[i] != '\n' {
-		i++
+func declarations(fn *jsanalysis.Function) ([]string, []string) {
+	steps, ops := []string{}, []string{}
+	if fn == nil {
+		return steps, ops
 	}
-	return i
-}
-
-func skipJSBlockComment(src string, i int) int {
-	for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-		i++
-	}
-	if i+1 < len(src) {
-		i += 2
-	}
-	return i
+	seen := map[[2]string]bool{}
+	fn.WalkCalls(nil, func(fn *jsanalysis.Function, call *js.CallExpr) {
+		if len(call.Args.List) == 0 || call.Args.List[0].Rest {
+			return
+		}
+		path := fn.Path(call.X)
+		if path != "ctx.step" && path != "ctx.fused" {
+			return
+		}
+		value, _ := jsanalysis.String(fn.Resolve(call.Args.List[0].Value))
+		name := strings.TrimSpace(value)
+		key := [2]string{path, name}
+		if name == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		if path == "ctx.step" {
+			steps = append(steps, name)
+		} else {
+			ops = append(ops, name)
+		}
+	})
+	return steps, ops
 }

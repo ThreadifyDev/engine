@@ -105,7 +105,7 @@ func TestRuntimeEmbeddedBrokerReplaysFailedWritesAfterRestart(t *testing.T) {
 	start()
 	select {
 	case args := <-db.written:
-		require.Len(t, args, 14, "duplicate updates should use one database upsert")
+		require.Len(t, args, 15, "duplicate updates should use one database upsert")
 		require.Equal(t, "finished", args[4])
 	case <-ctx.Done():
 		t.Fatal("failed writes were not recovered after broker restart")

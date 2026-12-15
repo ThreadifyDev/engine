@@ -33,22 +33,23 @@ type StepStateConsumer struct {
 }
 
 type stepStateEvent struct {
-	SuccessOrder   string `json:"successOrder"`
-	SuccessContext string `json:"successContext"`
-	StepID         string `json:"stepId"`
-	ThreadID       string `json:"threadId"`
-	StepName       string `json:"stepName"`
-	IdempotencyKey string `json:"idempotencyKey"`
-	Status         string `json:"status"`
-	RetryCount     int    `json:"retryCount"`
-	FirstSeenAt    string `json:"firstSeenAt"`
-	LastUpdatedAt  string `json:"lastUpdatedAt"`
-	StartedAt      string `json:"startedAt"`
-	FinishedAt     string `json:"finishedAt"`
-	PreviousStep   string `json:"previousStep"`
-	Actor          string `json:"actor"`
-	ActorService   string `json:"actorService"`
-	LatestContext  string `json:"latestContext"`
+	RequiredSteps  json.RawMessage `json:"requiredSteps"`
+	SuccessOrder   string          `json:"successOrder"`
+	SuccessContext string          `json:"successContext"`
+	StepID         string          `json:"stepId"`
+	ThreadID       string          `json:"threadId"`
+	StepName       string          `json:"stepName"`
+	IdempotencyKey string          `json:"idempotencyKey"`
+	Status         string          `json:"status"`
+	RetryCount     int             `json:"retryCount"`
+	FirstSeenAt    string          `json:"firstSeenAt"`
+	LastUpdatedAt  string          `json:"lastUpdatedAt"`
+	StartedAt      string          `json:"startedAt"`
+	FinishedAt     string          `json:"finishedAt"`
+	PreviousStep   string          `json:"previousStep"`
+	Actor          string          `json:"actor"`
+	ActorService   string          `json:"actorService"`
+	LatestContext  string          `json:"latestContext"`
 }
 
 type pendingStepState struct {
@@ -297,7 +298,7 @@ func dedupeAndSortStepStates(events []stepStateEvent) []stepStateEvent {
 }
 
 func buildStepStateRowsAndArgs(events []stepStateEvent, fastPath bool, extraArgsCap int) ([]string, []interface{}) {
-	const numCols = 14
+	const numCols = 15
 	placeholderRows := make([]string, 0, len(events))
 	args := make([]interface{}, 0, len(events)*numCols+extraArgsCap)
 
@@ -329,6 +330,7 @@ func buildStepStateRowsAndArgs(events []stepStateEvent, fastPath bool, extraArgs
 			e.Actor,
 			e.ActorService,
 			nullIfEmpty(e.LatestContext),
+			nullIfEmpty(string(e.RequiredSteps)),
 		)
 	}
 	return placeholderRows, args
@@ -338,7 +340,7 @@ func (c *StepStateConsumer) execFastStepStates(ctx context.Context, placeholderR
 	query := `INSERT INTO thread_step_states (
 			id, thread_id, step_name, idempotency_key, status,
 			retry_count, first_seen_at, last_updated_at, started_at, finished_at,
-			previous_step, actor, actor_service, latest_context, created_at
+			previous_step, actor, actor_service, latest_context, required_steps, created_at
 		) VALUES ` + strings.Join(placeholderRows, ", ") + `
 		ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 			status          = EXCLUDED.status,
@@ -349,6 +351,7 @@ func (c *StepStateConsumer) execFastStepStates(ctx context.Context, placeholderR
 			previous_step   = EXCLUDED.previous_step,
 			actor           = EXCLUDED.actor,
 			actor_service   = EXCLUDED.actor_service,
+			required_steps  = EXCLUDED.required_steps,
 			latest_context  = EXCLUDED.latest_context`
 
 	if _, err := c.db.Exec(ctx, query, args...); err != nil {
@@ -378,17 +381,17 @@ func (c *StepStateConsumer) execCombinedStepStates(
 	query := withPrefix + `INSERT INTO thread_step_states (
 		id, thread_id, step_name, idempotency_key, status,
 		retry_count, first_seen_at, last_updated_at, started_at, finished_at,
-		previous_step, actor, actor_service, latest_context, created_at
+		previous_step, actor, actor_service, latest_context, required_steps, created_at
 	)
 	SELECT
 		v.id, v.thread_id, v.step_name, v.idempotency_key, v.status,
 		v.retry_count::integer, v.first_seen_at::timestamptz, v.last_updated_at::timestamptz,
 		v.started_at::timestamptz, v.finished_at::timestamptz,
-		v.previous_step, v.actor, v.actor_service, v.latest_context::jsonb, NOW()
+		v.previous_step, v.actor, v.actor_service, v.latest_context::jsonb, v.required_steps::jsonb, NOW()
 	FROM (VALUES ` + strings.Join(placeholderRows, ", ") + `) AS v(
 		id, thread_id, step_name, idempotency_key, status,
 		retry_count, first_seen_at, last_updated_at, started_at, finished_at,
-		previous_step, actor, actor_service, latest_context
+		previous_step, actor, actor_service, latest_context, required_steps
 	)` + tombstoneWhere + `
 	ON CONFLICT (thread_id, step_name, idempotency_key) DO UPDATE SET
 		status          = EXCLUDED.status,
@@ -399,6 +402,7 @@ func (c *StepStateConsumer) execCombinedStepStates(
 		previous_step   = EXCLUDED.previous_step,
 		actor           = EXCLUDED.actor,
 		actor_service   = EXCLUDED.actor_service,
+		required_steps  = EXCLUDED.required_steps,
 		latest_context  = EXCLUDED.latest_context`
 
 	if _, err := c.db.Exec(ctx, query, args...); err != nil {

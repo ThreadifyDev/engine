@@ -206,12 +206,7 @@ func (r *pgRelationResolver) relationSelectCols(args *[]any) (string, bool) {
 	}
 
 	actSubquery := fmt.Sprintf(`COALESCE((
-		SELECT jsonb_agg(jsonb_build_object(
-			'actor', COALESCE(ta.actor, ''),
-			'service', COALESCE(ta.actor_service, ''),
-			'payload', ta.payload,
-			'recorded_at', (ta.recorded_at AT TIME ZONE 'UTC')
-		) ORDER BY ta.recorded_at ASC)
+		SELECT `+archivedStepAggregate+`
 		FROM thread_activities ta
 		WHERE ta.thread_id = t.id AND ta.activity_type = 'step_recorded'%s
 	), '[]'::jsonb)`, asOfClause)
@@ -260,13 +255,6 @@ func (r *pgRelationResolver) queryRelationThreads(
 	defer rows.Close()
 
 	return r.scanRelationRows(ctx, rows, useInlineLive)
-}
-
-type encodedRelationActivity struct {
-	Actor      string          `json:"actor"`
-	Service    string          `json:"service"`
-	Payload    json.RawMessage `json:"payload"`
-	RecordedAt *time.Time      `json:"recorded_at"`
 }
 
 type rawRelationRow struct {
@@ -385,7 +373,7 @@ func (r *pgRelationResolver) resolveRelationSteps(
 	}
 
 	if len(steps) == 0 {
-		steps = decodeRelationActivitySteps(row.actStepsRaw)
+		steps = decodeBacktestSteps(row.actStepsRaw)
 	}
 	if steps == nil {
 		return []rulebook.Step{}, nil
@@ -405,52 +393,4 @@ func resolveInlineLiveRelationSteps(row rawRelationRow, liveRepo *LiveRuleStepRe
 		return steps
 	}
 	return nil
-}
-
-func decodeRelationActivitySteps(actStepsRaw []byte) []rulebook.Step {
-	if len(actStepsRaw) == 0 {
-		return nil
-	}
-	var rawActs []encodedRelationActivity
-	_ = json.Unmarshal(actStepsRaw, &rawActs)
-	retryCounts := make(map[string]int)
-	var steps []rulebook.Step
-	for _, act := range rawActs {
-		if step, ok := decodeRelationActivityStep(act, retryCounts); ok {
-			steps = append(steps, step)
-		}
-	}
-	return steps
-}
-
-func decodeRelationActivityStep(act encodedRelationActivity, retryCounts map[string]int) (rulebook.Step, bool) {
-	var data map[string]any
-	if len(act.Payload) > 0 {
-		_ = json.Unmarshal(act.Payload, &data)
-	}
-	if data == nil {
-		data = map[string]any{}
-	}
-	stepName := stringField(data, "step_name")
-	if stepName == "" {
-		return rulebook.Step{}, false
-	}
-	st := firstNonEmpty(stringField(data, "status"), "success")
-	at := stringField(data, "timestamp")
-	if at == "" && act.RecordedAt != nil {
-		at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
-	}
-	retries := retryCounts[stepName]
-	if st != "success" {
-		retryCounts[stepName] = retries + 1
-	}
-	return rulebook.Step{
-		Name:    stepName,
-		Status:  st,
-		Context: parseActivityContext(data["context"]),
-		Actor:   firstNonEmpty(act.Actor, stringField(data, "actor")),
-		Service: firstNonEmpty(act.Service, stringField(data, "actorService")),
-		At:      at,
-		Retries: retries,
-	}, true
 }

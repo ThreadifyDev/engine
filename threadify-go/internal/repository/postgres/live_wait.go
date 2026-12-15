@@ -392,9 +392,9 @@ const claimGrantCTE = `
 		),
 		ins AS (
 			INSERT INTO thread_step_grants (
-				thread_id, invocation_id, step_name, owner_id, decision, grant_order, created_at, updated_at
+				thread_id, invocation_id, step_name, owner_id, decision, grant_order, required_steps, created_at, updated_at
 			)
-			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), NOW(), NOW()
+			SELECT t.id, $2::varchar, $3::varchar, $4::varchar, 'allowed', GREATEST(t.success_order + 1, $5::bigint), $%d::jsonb, NOW(), NOW()
 			FROM t, pv
 			WHERE COALESCE(t.status, ` + domain.SQLThreadStatusActive + `) = ` + domain.SQLThreadStatusActive + `
 				AND NOT EXISTS (SELECT 1 FROM eg)
@@ -430,6 +430,9 @@ func (r *LiveWaitRepository) claimGrant(ctx context.Context, req domain.WaitRequ
 		query = claimGrantCTE + claimEvidenceCTE + claimGrantResult
 	}
 	args := append([]any{req.ThreadID, req.InvocationID, req.StepName, owner, time.Now().UnixMicro()}, evidence...)
+	// Profile evidence already occupies $6 through $15 when present.
+	args = append(args, req.GrantRequirements)
+	query = fmt.Sprintf(query, len(args))
 	var s claimGrantScan
 	err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&s.threadExists, &s.threadDeleted, &s.threadStatus, &s.existingGrant,

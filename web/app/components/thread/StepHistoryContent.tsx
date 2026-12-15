@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, ChevronRight } from 'lucide-react';
 import { graphqlClient, type StepStateInfo } from '~/lib/graphql';
+import { RecordedActor } from './RecordedActor';
 
 // Helper function to calculate execution time from startedAt and finishedAt
 function calculateExecutionTime(startedAt?: string, finishedAt?: string): string | null {
@@ -34,7 +35,7 @@ export function StepHistoryContent({
 
   // Extract unique actor IDs from history and resolve them
   const actorIds = Array.from(new Set(history?.map(h => h.actor).filter(Boolean) || []));
-  const { data: resolvedActors } = useQuery({
+  const { data: resolvedActors, isError: actorLookupFailed, isLoading: loadingActors } = useQuery({
     queryKey: ['resolveActorsHistory', actorIds],
     queryFn: () => graphqlClient.resolveActors(actorIds as string[]),
     enabled: actorIds.length > 0,
@@ -43,7 +44,7 @@ export function StepHistoryContent({
   // Create actor ID to name map
   const actorMap = new Map<string, string>();
   resolvedActors?.forEach(actor => {
-    actorMap.set(actor.id, actor.name);
+    actorMap.set(actor.id, actor.name.trim());
   });
 
   return (
@@ -56,6 +57,7 @@ export function StepHistoryContent({
             <div className="space-y-2">
               {history.map((item, idx) => {
                 const isExpanded = expandedIndex === idx;
+                const actorName = actorMap.get(item.actor);
 
                 return (
                   <div
@@ -105,10 +107,14 @@ export function StepHistoryContent({
                           {item.actor && (
                             <div>
                               <div className="text-xs font-medium text-gray-500 mb-1">Actor</div>
-                              <div className="text-sm text-gray-900">{actorMap.get(item.actor) || item.actor}</div>
+                              <div className="text-sm text-gray-900">
+                                {actorName || (loadingActors ? 'Loading…' : (
+                                  <RecordedActor id={item.actor} services={[item.actorService]} failed={actorLookupFailed} />
+                                ))}
+                              </div>
                             </div>
                           )}
-                          {item.actorService && (
+                          {item.actorService && (!item.actor || actorName) && (
                             <div>
                               <div className="text-xs font-medium text-gray-500 mb-1">Service</div>
                               <div className="text-sm text-gray-900 font-mono">{item.actorService}</div>

@@ -2,7 +2,6 @@ package processdesign
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -23,10 +22,11 @@ type Validation struct {
 	Artifacts []ArtifactValidation `json:"artifacts"`
 }
 type CompiledArtifact struct {
-	Artifact   Artifact
-	JavaScript string
-	Imports    []string
-	CreationID string
+	Artifact      Artifact
+	JavaScript    string
+	Imports       []string
+	triggeredJobs []string
+	CreationID    string
 }
 
 func References() map[string]string {
@@ -38,8 +38,7 @@ func compile(a Artifact) (CompiledArtifact, error) {
 		return CompiledArtifact{}, fmt.Errorf("TypeScript: %s", r.Errors[0].Text)
 	}
 	c := CompiledArtifact{Artifact: a, JavaScript: string(r.Code)}
-	name, imports, err := compileKindDefinition(a.Kind, c.JavaScript)
-	c.Imports = imports
+	name, err := c.compileKindDefinition()
 	if err != nil {
 		return c, err
 	}
@@ -49,56 +48,53 @@ func compile(a Artifact) (CompiledArtifact, error) {
 	return c, nil
 }
 
-func compileKindDefinition(kind, js string) (string, []string, error) {
-	switch kind {
+func (c *CompiledArtifact) compileKindDefinition() (string, error) {
+	js := c.JavaScript
+	switch c.Artifact.Kind {
 	case "rulebook":
-		return compileRulebookDefinition(js)
+		return c.compileRulebookDefinition()
 	case "job":
 		def, err := job.Compile(js, job.DefaultLimits)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		return def.Name, nil, nil
+		return def.Name, nil
 	case "profile":
 		def, err := profiledef.Compile(js, profiledef.DefaultLimits)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		return def.Slug, nil, nil
+		return def.Slug, nil
 	case "webhook":
 		def, err := webhook.Compile(js, webhook.DefaultLimits)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		return def.Name, nil, nil
+		return def.Name, nil
 	default:
-		return "", nil, invalid("Unsupported resource type")
+		return "", invalid("Unsupported resource type")
 	}
 }
 
-func compileRulebookDefinition(js string) (string, []string, error) {
-	def, err := rulebook.Compile(js, rulebook.DefaultLimits)
+func (c *CompiledArtifact) compileRulebookDefinition() (string, error) {
+	def, err := rulebook.Compile(c.JavaScript, rulebook.DefaultLimits)
 	if def == nil {
-		return "", nil, err
+		return "", err
 	}
-	var imports []string
 	for _, imp := range def.Imports {
 		if imp.Version != nil && *imp.Version != 1 {
-			return def.Name, imports, fmt.Errorf("New process rulebooks can only pin imported draft version 1")
+			return def.Name, fmt.Errorf("New process rulebooks can only pin imported draft version 1")
 		}
-		imports = append(imports, imp.Name)
+		c.Imports = append(c.Imports, imp.Name)
 	}
-	return def.Name, imports, err
+	for _, rule := range def.Rules {
+		if rule.HasNonliteralTrigger {
+			return def.Name, fmt.Errorf("Use literal job names so all job dependencies can be validated")
+		}
+		c.triggeredJobs = append(c.triggeredJobs, rule.Triggers...)
+	}
+	return def.Name, err
 }
-
-// Cover both documented SDK forms (ctx.triggerStep and destructured triggerStep),
-// and quoted property access. Require a complete literal first argument rather
-// than accepting the prefix of an expression such as "job_" + suffix. This is
-// a definition check, not a general JavaScript alias/dataflow analysis.
-const triggerStepCallee = `(?:\btriggerStep|\[\s*["']triggerStep["']\s*\])\s*\(`
-
-var triggerStepLiteral = regexp.MustCompile(triggerStepCallee + `\s*["']([^"']+)["']\s*[,)]`)
-var triggerStepCall = regexp.MustCompile(triggerStepCallee)
 
 // Validate compiles definitions only. Job functions and webhook handlers are
 // never invoked, so validation cannot make external requests or create threads.
@@ -165,16 +161,11 @@ func validateArtifact(a Artifact, byName map[string]Artifact) (ArtifactValidatio
 			result.Errors = append(result.Errors, "Declare imported rulebook "+imp+" as a dependency")
 		}
 	}
-	if a.Kind == "rulebook" {
-		if len(triggerStepCall.FindAllString(c.JavaScript, -1)) != len(triggerStepLiteral.FindAllString(c.JavaScript, -1)) {
-			result.Errors = append(result.Errors, "Use literal job names so all job dependencies can be validated")
-		}
-		for _, match := range triggerStepLiteral.FindAllStringSubmatch(c.JavaScript, -1) {
-			if dep, ok := byName["job:"+match[1]]; !ok {
-				result.Errors = append(result.Errors, "Triggered job "+match[1]+" is not in the reviewed resource plan")
-			} else if !contains(a.DependsOn, dep.ID) {
-				result.Errors = append(result.Errors, "Declare triggered job "+match[1]+" as a dependency")
-			}
+	for _, name := range c.triggeredJobs {
+		if dep, ok := byName["job:"+name]; !ok {
+			result.Errors = append(result.Errors, "Triggered job "+name+" is not in the reviewed resource plan")
+		} else if !contains(a.DependsOn, dep.ID) {
+			result.Errors = append(result.Errors, "Declare triggered job "+name+" as a dependency")
 		}
 	}
 	result.Valid = len(result.Errors) == 0

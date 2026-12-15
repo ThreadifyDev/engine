@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tdewolff/parse/v2/js"
+	"github.com/threadify/engine/pkg/jsanalysis"
 	"modernc.org/quickjs"
 )
 
@@ -292,25 +293,56 @@ func (h *Handler) formatRunErr(err error) error {
 	}
 }
 
-var reStepLiteral = regexp.MustCompile(`\bstep\s*:\s*(?:[^\n;]*?\?\s*)?["']([a-zA-Z0-9_.:-]+)["'](?:\s*:\s*["']([a-zA-Z0-9_.:-]+)["'])?`)
-
-// ExtractDeclaredSteps extracts static `step: "..."` string literals from compiled code for flow graph hints.
+// ExtractDeclaredSteps collects only the step on objects returned by handle.
+// Nested callbacks and properties inside context or refs are not outputs.
 func ExtractDeclaredSteps(code string) []string {
-	matches := reStepLiteral.FindAllStringSubmatch(code, -1)
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range matches {
-		for _, candidate := range m[1:] {
-			s := strings.TrimSpace(candidate)
-			if s != "" && !seen[s] {
-				seen[s] = true
-				out = append(out, s)
+	out := []string{}
+	fn := jsanalysis.DefinitionCallback(code, "@threadify/webhooks", "webhook", "handle")
+	if fn == nil {
+		// Source previews may supply only the body of handle(event).
+		fn, _ = jsanalysis.ParseFunction("function(event){" + code + "\n}")
+		if fn == nil {
+			return out
+		}
+	}
+	seen := map[js.IExpr]bool{}
+	names := map[string]bool{}
+	var collect func(js.IExpr, bool)
+	collect = func(value js.IExpr, step bool) {
+		value = fn.Resolve(value)
+		if value == nil || seen[value] {
+			return
+		}
+		seen[value] = true
+		if cond, ok := value.(*js.CondExpr); ok {
+			collect(cond.X, step)
+			collect(cond.Y, step)
+		} else if step {
+			raw, _ := jsanalysis.String(value)
+			if name := strings.TrimSpace(raw); name != "" && !names[name] {
+				names[name] = true
+				out = append(out, name)
+			}
+		} else if obj, ok := value.(*js.ObjectExpr); ok {
+			for i := len(obj.List) - 1; i >= 0; i-- {
+				prop := obj.List[i]
+				if jsanalysis.PropertyName(prop.Name) == "step" {
+					collect(prop.Value, true)
+					break
+				}
 			}
 		}
 	}
-	if out == nil {
-		return []string{}
-	}
+	jsanalysis.Inspect(fn.Body, func(node js.INode) bool {
+		switch n := node.(type) {
+		case *js.FuncDecl, *js.MethodDecl, *js.ArrowFunc:
+			return false
+		case *js.ReturnStmt:
+			collect(n.Value, false)
+			return false
+		}
+		return true
+	})
 	return out
 }
 

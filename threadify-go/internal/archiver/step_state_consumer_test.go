@@ -29,7 +29,7 @@ func TestStepStateConsumer_Flush_DeduplicatesLastWriterWinsAndAcksAll(t *testing
 
 	db := NewMockDBExecer(ctrl)
 
-	anyArgs := make([]interface{}, 14)
+	anyArgs := make([]interface{}, 15)
 	for i := range anyArgs {
 		anyArgs[i] = gomock.Any()
 	}
@@ -61,7 +61,7 @@ func TestStepStateConsumer_Flush_DBErrorNaksWithDelay(t *testing.T) {
 	defer ctrl.Finish()
 
 	db := NewMockDBExecer(ctrl)
-	anyArgs := make([]interface{}, 14)
+	anyArgs := make([]interface{}, 15)
 	for i := range anyArgs {
 		anyArgs[i] = gomock.Any()
 	}
@@ -106,7 +106,7 @@ func TestStepStateConsumer_Stop_FlushesBufferOnShutdown(t *testing.T) {
 	defer ctrl.Finish()
 
 	db := NewMockDBExecer(ctrl)
-	anyArgs := make([]interface{}, 14)
+	anyArgs := make([]interface{}, 15)
 	for i := range anyArgs {
 		anyArgs[i] = gomock.Any()
 	}

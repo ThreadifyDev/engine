@@ -73,8 +73,9 @@ CREATE TABLE thread_activities (
   activity_type text NOT NULL,
   actor text,
   actor_service text,
+  status text,
   payload jsonb,
-  recorded_at timestamptz NOT NULL
+  recorded_at timestamp NOT NULL
 );
 
 INSERT INTO threads (id, label, rulebook_name, rulebook_version, company_id, status, created_at, updated_at, completed_at) VALUES
@@ -96,8 +97,9 @@ INSERT INTO thread_refs (thread_id, ref_key, ref_value, created_at) VALUES
 INSERT INTO thread_activities (thread_id, activity_type, actor, actor_service, payload, recorded_at) VALUES
   ('parent-1', 'step_recorded', 'svc-pay', 'payments', '{"step_name":"payment_captured","status":"success","context":{"amount":100},"timestamp":"2026-11-28T10:01:00Z"}', '2026-11-28T10:01:00Z'),
   ('parent-1', 'step_recorded', 'svc-ord', 'orders', '{"step_name":"order_closed","status":"success","context":{},"timestamp":"2026-11-28T10:19:00Z"}', '2026-11-28T10:19:00Z'),
-  ('child-ship', 'step_recorded', 'svc-ship', 'shipping', '{"step_name":"label_created","status":"success","context":{},"timestamp":"2026-11-28T10:06:00Z"}', '2026-11-28T10:06:00Z'),
   ('child-refund', 'step_recorded', 'svc-pay', 'payments', '{"step_name":"refund_issued","status":"success","context":{},"timestamp":"2026-11-28T10:16:00Z"}', '2026-11-28T10:16:00Z');
+INSERT INTO thread_activities (thread_id, activity_type, actor, actor_service, status, payload, recorded_at) VALUES
+  ('child-ship', 'step_recorded', 'svc-ship', 'shipping', 'failed', '{"step_name":"label_created","idempotency_key":"label-1","context":{}}', '2026-11-28T10:06:00Z');
 `)
 	require.NoError(t, err)
 
@@ -155,7 +157,8 @@ INSERT INTO thread_activities (thread_id, activity_type, actor, actor_service, p
 	// - parent-1 completed at 10:20 -> clamped to ACTIVE, only payment_captured (10:01) visible
 	// - child-refund started at 10:15 -> excluded from children
 	asOf := time.Date(2026, 11, 28, 10, 10, 0, 0, time.UTC)
-	bt := NewBacktestRepository(pool).RelationResolver("co-a", asOf)
+	repo := NewBacktestRepository(pool)
+	bt := repo.RelationResolver("co-a", asOf)
 	btParent, err := bt.Parent(ctx, "child-ship", map[string]string{"linkedThread:parent": "parent-1"})
 	require.NoError(t, err)
 	require.NotNil(t, btParent)
@@ -169,4 +172,10 @@ INSERT INTO thread_activities (thread_id, activity_type, actor, actor_service, p
 	require.Equal(t, "child-ship", btChildren[0].ID)
 	require.Len(t, btChildren[0].Steps, 1)
 	require.Equal(t, "label_created", btChildren[0].Steps[0].Name)
+	require.Equal(t, "failed", btChildren[0].Steps[0].Status)
+	require.Equal(t, "label-1", btChildren[0].Steps[0].IdempotencyKey)
+
+	batch, err := repo.loadStepsBatchBefore(ctx, []string{"child-ship"}, asOf)
+	require.NoError(t, err)
+	require.Equal(t, btChildren[0].Steps, batch["child-ship"])
 }

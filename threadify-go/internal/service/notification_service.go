@@ -1287,6 +1287,7 @@ func buildStepStateSnapshot(
 		StartedAt:      startedAt,
 		FinishedAt:     finishedAt,
 		PreviousStep:   previousStep,
+		RequiredSteps:  req.RequiredSteps,
 		Actor:          ownerID,
 		ActorService:   req.ServiceName,
 		LatestContext:  marshalContext(convertContext(req.Context)),

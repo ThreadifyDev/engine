@@ -569,3 +569,30 @@ func TestBuildThreadComparisonFlowWithoutRulebook(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonExplicitDependencies(t *testing.T) {
+	rb := &rulebook.Rulebook{Name: "checkout", Rules: []rulebook.Rule{{Name: "gate", Before: []string{"approve"}}}}
+	flow := BuildThreadComparisonFlow(ThreadComparisonInput{
+		Thread: &domain.Thread{ID: "t", Status: domain.ThreadStatusActive},
+		Bundle: &rulebook.Bundle{Members: []rulebook.VersionedRulebook{{Version: 1, Rulebook: rb}}},
+		Steps: []*domain.StepStateInfo{
+			{StepName: "card", Status: "success"},
+			{StepName: "approve", Status: "success", RequiredSteps: []rulebook.RequiredStep{{StepName: "stock", Status: "missing"}, {StepName: "card", Status: "success"}}},
+		},
+	})
+	incoming := map[string]string{}
+	for _, edge := range flow.Edges {
+		if edge.To != "step:approve" {
+			continue
+		}
+		if edge.Kind == "expected_start" {
+			t.Fatal("approval cannot be a starting step")
+		}
+		if edge.Kind == "requires_step" {
+			incoming[edge.From] = edge.Status
+		}
+	}
+	if incoming["step:card"] != "matched" || incoming["step:stock"] != "reference" {
+		t.Fatalf("dependencies: %+v", flow.Edges)
+	}
+}

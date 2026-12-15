@@ -10,6 +10,7 @@ declare module "@threadify/rules" {
   export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
   export interface Step {
+    readonly idempotencyKey?: string;
     readonly name: string;
     /** e.g. "success", "failed", "in_progress". */
     readonly status: string;
@@ -314,6 +315,14 @@ declare module "@threadify/rules" {
       };
 
   export interface CheckContext {
+    /** Track the dependencies actually evaluated in a step check. Use the
+     * returned boolean with deny() or violate() to enforce a decision. */
+    readonly require: {
+      /** True for any recorded status, like thread.has(name). */
+      has(name: string): boolean;
+      /** True when the latest report succeeded, like thread.succeeded(name). */
+      succeeded(name: string): boolean;
+    };
     readonly thread: Thread;
     /**
      * Read-only snapshot of published `@threadify/profiles` scalar metrics for

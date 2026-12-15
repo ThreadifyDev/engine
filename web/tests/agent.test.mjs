@@ -105,6 +105,14 @@ test('connected Engine page context reads saved settings and rejects a route cha
 
 const codeRulebook = 'import { rulebook, buildRule } from "@threadify/rules";\nexport default rulebook("refund", [buildRule("x", { on: "a", check() {} })]);';
 
+test('draft detection requires actual SDK imports and factory calls', () => {
+  assert.equal(isCodeRulebookSource('// import { rulebook } from "@threadify/rules"; rulebook("x", [])'), false);
+  assert.equal(isCodeRulebookSource('import { rulebook } from "@threadify/rules"; const hint = "rulebook(...)";'), false);
+  assert.equal(isCodeRulebookSource('import { rulebook as create } from "@threadify/rules"; export default create("x", []);'), true);
+  assert.equal(isCodeRulebookSource('import * as rules from "@threadify/rules"; export default rules.rulebook("x", []);'), true);
+  assert.equal(isCodeRulebookSource('const {rulebook} = require("@threadify/rules"); module.exports = rulebook("x", []);'), true);
+});
+
 test('draft writes fail closed on stale revision and do not publish', async () => {
   let draft = { source: 'User changes', revision: 2, open: true };
   const paths = [];

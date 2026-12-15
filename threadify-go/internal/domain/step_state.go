@@ -2,24 +2,28 @@ package domain
 
 import (
 	"time"
+
+	"github.com/threadify/engine/pkg/rulebook"
 )
 
 // StepStateInfo represents the current state of a step in a thread.
 type StepStateInfo struct {
-	ThreadID       string
-	StepName       string
-	IdempotencyKey string
-	Status         string // "completed" | "violated" | "failed" | "pending"
-	RetryCount     int
-	FirstSeenAt    time.Time
-	LastUpdatedAt  time.Time
-	StartedAt      *string // When step execution started (pointer for optional field)
-	FinishedAt     *string // When step execution finished (pointer for optional field)
-	LatestStepID   string
-	PreviousStep   string // "stepName:idempKey" or empty
-	Actor          string // User who recorded this step (for .own permission filtering)
-	ActorService   string // Service that recorded this step
-	LatestContext  string // Latest context from most recent history (JSON string)
+	RequiredSteps   []rulebook.RequiredStep
+	ThreadID        string
+	StepName        string
+	IdempotencyKey  string
+	Status          string // "completed" | "violated" | "failed" | "pending"
+	RetryCount      int
+	FirstSeenAt     time.Time
+	LastUpdatedAt   time.Time
+	StartedAt       *string // When step execution started (pointer for optional field)
+	FinishedAt      *string // When step execution finished (pointer for optional field)
+	LatestStepID    string
+	PreviousStep    string  // Archived display name
+	PreviousStepKey *string // Exact "stepName:idempotencyKey" when available
+	Actor           string  // User who recorded this step (for .own permission filtering)
+	ActorService    string  // Service that recorded this step
+	LatestContext   string  // Latest context from most recent history (JSON string)
 
 	// Cached fields populated on demand or in batch by GraphQL step resolvers.
 	StepHashLoaded     bool       `json:"-"`

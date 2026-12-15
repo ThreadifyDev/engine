@@ -1,11 +1,10 @@
 import { TabBar } from '~/components/TabBar';
 import OverflowMenu from '~/components/OverflowMenu';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ThreadInviteResponse } from '~/lib/api';
 import {
   graphqlClient,
-  type ComparisonFlowNode,
   type Thread,
   type StepStateInfo,
   type ThreadNotification,
@@ -30,7 +29,7 @@ import {
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import AppLayout from '~/components/AppLayout';
 import SequenceView from '~/components/thread/SequenceView';
-import { executionRules, instant, threadView, type ThreadView, type StepRules } from '~/components/thread/execution';
+import { executionRules, instant, stepKey, threadView, type ThreadView, type StepRules } from '~/components/thread/execution';
 import { RuleDetails, RulesToggle, SequenceRuleStatus } from '~/components/thread/ExecutionRules';
 import RightSidebar from '~/components/RightSidebar';
 import { ThreadHeader } from '~/components/thread/ThreadHeader';
@@ -49,22 +48,13 @@ import {
   OmittedStepsDetail,
 } from '~/components/thread/ComparisonNodeDetail';
 import { useDialogDismiss } from '~/hooks/useDialogDismiss';
-
-type SidebarView =
-  | 'step'
-  | 'participants'
-  | 'validations'
-  | 'step-validations'
-  | 'step-violations'
-  | 'comparison-node'
-  | 'comparison-omitted'
-  | 'comparison-denials'
-  | null;
+import { panelParams, readPanel, type ThreadPanel } from '~/components/thread/thread-panel';
 
 export default function ThreadDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { can } = usePermissions();
   const queryClient = useQueryClient();
   const [liveConnected, setLiveConnected] = useState(false);
@@ -86,27 +76,17 @@ export default function ThreadDetailPage() {
   const [inviteCopyError, setInviteCopyError] = useState(false);
   useDialogDismiss(showEndModal, () => setShowEndModal(false), ending);
   useDialogDismiss(showInviteModal, () => setShowInviteModal(false), inviting);
-  const [sidebarView, setSidebarView] = useState<SidebarView>(null);
-  const [selectedStep, setSelectedStep] = useState<StepStateInfo | null>(null);
-  const [selectedComparisonNode, setSelectedComparisonNode] = useState<ComparisonFlowNode | null>(null);
   const [showContext, setShowContext] = useState(false);
-  const [previousView, setPreviousView] = useState<SidebarView>(null);
   const [severityFilter, setSeverityFilter] = useState<Set<string>>(new Set(['critical', 'major', 'warning', 'minor', 'info', 'unclassified']));
-  const [selectedNotification, setSelectedNotification] = useState<ThreadNotification | null>(null);
-  const [selectedStepForHistory, setSelectedStepForHistory] = useState<StepStateInfo | null>(null);
-  const [selectedStepForViolations, setSelectedStepForViolations] = useState<StepStateInfo | null>(null);
   const [selectedSubSteps, setSelectedSubSteps] = useState<{subSteps: any[], stepName: string, stepStartedAt?: string} | null>(null);
   const [selectedService, setSelectedService] = useState<string | null>(null);
 
   useEffect(() => {
     setThreadDeleted(false);
     setSelectedService(null);
-    setSelectedStep(null);
-    setSidebarView(null);
     setShowEndModal(false);
     setShowDeleteModal(false);
     setShowInviteModal(false);
-    setSelectedComparisonNode(null);
   }, [id]);
 
   const { data: thread, isLoading, error, isRefetching } = useQuery({
@@ -297,16 +277,14 @@ export default function ThreadDetailPage() {
       disconnect();
     };
   }, [id, subscribe, hasRulebook, queryClient]);
-  const currentStep = thread?.steps?.find(step =>
-    step.stepName === selectedStep?.stepName && step.idempotencyKey === selectedStep?.idempotencyKey
-  ) ?? selectedStep;
-  const currentStepForHistory = thread?.steps?.find(step =>
-    step.stepName === selectedStepForHistory?.stepName && step.idempotencyKey === selectedStepForHistory?.idempotencyKey
-  ) ?? selectedStepForHistory;
-  const currentStepForViolations = thread?.steps?.find(step =>
-    step.stepName === selectedStepForViolations?.stepName && step.idempotencyKey === selectedStepForViolations?.idempotencyKey
-  ) ?? selectedStepForViolations;
-
+  const panel = readPanel(searchParams, thread?.steps ?? []);
+  const sidebarView = panel?.sidebar;
+  const currentStep = panel && 'step' in panel ? panel.step : undefined;
+  const occurrence = currentStep && stepKey(currentStep);
+  useEffect(() => {
+    setShowContext(false);
+    setSelectedSubSteps(null);
+  }, [id, occurrence, sidebarView]);
 
   // Share the comparison query between the full graph and the inline checks.
   const {
@@ -322,8 +300,9 @@ export default function ThreadDetailPage() {
   });
 
   const rules = useMemo(() => thread ? executionRules(thread, comparisonFlow) : new Map<StepStateInfo, StepRules>(), [thread, comparisonFlow]);
-  const currentComparisonNode =
-    comparisonFlow?.nodes.find(n => n.id === selectedComparisonNode?.id) ?? selectedComparisonNode;
+  const currentComparisonNode = panel?.sidebar === 'comparison-node'
+    ? comparisonFlow?.nodes.find(node => node.id === panel.node)
+    : undefined;
 
   // Fetch step history only when participants view is opened
   const { data: allStepHistory } = useQuery({
@@ -351,18 +330,24 @@ export default function ThreadDetailPage() {
 
   // Fetch step-specific violations when violation history view is opened
   const { data: stepViolations, isLoading: stepViolationsLoading } = useQuery({
-    queryKey: ['stepViolations', id, selectedStepForViolations?.stepName, selectedStepForViolations?.idempotencyKey],
+    queryKey: ['stepViolations', id, currentStep?.stepName, currentStep?.idempotencyKey],
     queryFn: async () => {
       const result = await graphqlClient.getThreadNotifications(id!, {
-        stepName: selectedStepForViolations!.stepName,
+        stepName: currentStep!.stepName,
         // Don't filter by source - get all notifications for this step
         limit: 100,
       });
-      return result;
+      return result.filter(notification => !notification.idempotencyKey ||
+        notification.idempotencyKey === currentStep!.idempotencyKey);
     },
-    enabled: !!id && !!selectedStepForViolations && sidebarView === 'step-violations',
+    enabled: !!id && !!currentStep && sidebarView === 'step-violations',
     refetchOnWindowFocus: true,
   });
+
+  const notificationId = searchParams.get('notification');
+  const selectedNotification = notificationId && (sidebarView === 'validations' || sidebarView === 'step-violations')
+    ? (sidebarView === 'validations' ? notifications : stepViolations)?.find(n => n.notificationId === notificationId)
+    : undefined;
 
   if (threadDeleted) {
     return (
@@ -490,28 +475,29 @@ export default function ThreadDetailPage() {
     }
   };
 
-  const toggleValidations = () => {
-    setSidebarView(sidebarView === 'validations' ? null : 'validations');
-    setSelectedStep(null);
-    setPreviousView(null);
+  // The URL owns selection. Browser navigation and direct links resolve
+  // against the latest thread data, including updates received over SSE.
+  const openParams = (params: URLSearchParams) => {
+    setSearchParams(params, { preventScrollReset: true, state: { threadPanelParent: searchParams.toString() } });
   };
-
-  const showParticipants = () => {
-    setSidebarView('participants');
-    setSelectedStep(null);
-    setPreviousView(null);
+  const openPanel = (next: ThreadPanel) => openParams(panelParams(searchParams, next));
+  const backTo = (parent: ThreadPanel | null) => {
+    const params = panelParams(searchParams, parent);
+    if (location.state?.threadPanelParent === params.toString()) navigate(-1);
+    else setSearchParams(params, { replace: true, preventScrollReset: true });
   };
-
+  const closePanel = () => backTo(null);
+  const toggleValidations = () => sidebarView === 'validations' ? closePanel() : openPanel({ sidebar: 'validations' });
+  const showParticipants = () => openPanel({ sidebar: 'participants' });
+  const openDenials = () => openPanel({ sidebar: 'comparison-denials' });
+  const openStep = (step: StepStateInfo) => openPanel({ sidebar: 'step', step });
+  const openNotification = (notification: ThreadNotification) => {
+    const params = new URLSearchParams(searchParams);
+    params.set('notification', notification.notificationId);
+    openParams(params);
+  };
+  const closeNotification = () => backTo(panel);
   const summary = thread.notificationSummary;
-  const openDenials = () => {
-    setSelectedComparisonNode(null);
-    setSelectedStep(null);
-    setSidebarView('comparison-denials');
-  };
-  const openStep = (step: StepStateInfo) => {
-    setSelectedStep(step);
-    setSidebarView('step');
-  };
   const validationCount = summary
     ? (summary.criticalCount ?? 0) + (summary.majorCount ?? 0) +
       (summary.warningCount ?? 0) + (summary.minorCount ?? 0) || summary.validationCount || 0
@@ -526,6 +512,7 @@ export default function ThreadDetailPage() {
             rules={rules}
             liveConnected={subscribe ? liveConnected : undefined}
             isRefetching={isRefetching}
+            onOpenValidations={toggleValidations}
             onInvite={handleOpenInviteModal}
             onEndThread={handleOpenEndModal}
             onDeleteThread={() => setShowDeleteModal(true)}
@@ -669,22 +656,13 @@ export default function ThreadDetailPage() {
                         (!meta.idempotencyKey || s.idempotencyKey === meta.idempotencyKey),
                     );
                     if (matched) {
-                      setSelectedStep(matched);
-                      setSelectedComparisonNode(null);
-                      setSidebarView('step');
+                      openStep(matched);
                       return;
                     }
                   }
-                  setSelectedComparisonNode(node);
-                  setSelectedStep(null);
-                  setPreviousView(null);
-                  setSidebarView('comparison-node');
+                  openPanel({ sidebar: 'comparison-node', node: node.id });
                 }}
-                onOpenOmitted={() => {
-                  setSelectedComparisonNode(null);
-                  setSelectedStep(null);
-                  setSidebarView('comparison-omitted');
-                }}
+                onOpenOmitted={() => openPanel({ sidebar: 'comparison-omitted' })}
                 onOpenDenials={openDenials}
               />
             )}
@@ -695,41 +673,34 @@ export default function ThreadDetailPage() {
         {sidebarView === 'step' && currentStep && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setSelectedStep(null);
-              setPreviousView(null);
-            }}
+            onClose={closePanel}
+            scrollKey={occurrence}
             title="Step Details"
             width="lg"
           >
             {showRules && <RuleDetails rules={rules.get(currentStep)} thread={thread} />}
             <StepDetailContent
+              key={occurrence}
+              steps={thread.steps}
+              onOpenStep={openStep}
               step={currentStep}
               threadId={id!}
               showContext={showContext}
               onToggleContext={() => setShowContext(!showContext)}
               validations={rules.get(currentStep)?.validations ?? []}
-              onShowHistory={(step) => setSelectedStepForHistory(step)}
+              onShowHistory={step => openPanel({ sidebar: 'step-history', step })}
               onShowSubState={(subSteps, stepName, stepStartedAt) => {
                 setSelectedSubSteps({subSteps, stepName, stepStartedAt});
               }}
-              onShowViolations={(step) => {
-                setSelectedStepForViolations(step);
-                setPreviousView('step');
-                setSidebarView('step-violations');
-              }}
+              onShowViolations={step => openPanel({ sidebar: 'step-violations', step })}
             />
           </RightSidebar>
         )}
 
-        {sidebarView === 'validations' && (
+        {sidebarView === 'validations' && !selectedNotification && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setPreviousView(null);
-            }}
+            onClose={closePanel}
             title="Validation Results"
             width="lg"
           >
@@ -739,7 +710,7 @@ export default function ThreadDetailPage() {
               notificationSummary={thread.notificationSummary}
               severityFilter={severityFilter}
               onSeverityFilterChange={setSeverityFilter}
-              onNotificationClick={(notif) => setSelectedNotification(notif)}
+              onNotificationClick={openNotification}
             />
           </RightSidebar>
         )}
@@ -748,25 +719,11 @@ export default function ThreadDetailPage() {
         {selectedNotification && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSelectedNotification(null);
-              // Restore violation history if we came from there
-              if (previousView === 'step-violations' && selectedStepForViolations) {
-                setSidebarView('step-violations');
-                setPreviousView(null);
-              }
-            }}
+            onClose={closeNotification}
             title={
               <div className="flex items-center gap-3">
                 <button
-                  onClick={() => {
-                    setSelectedNotification(null);
-                    // Restore violation history if we came from there
-                    if (previousView === 'step-violations' && selectedStepForViolations) {
-                      setSidebarView('step-violations');
-                      setPreviousView(null);
-                    }
-                  }}
+                  onClick={closeNotification}
                   className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors"
                 >
                   <ChevronRight className="w-4 h-4 rotate-180" />
@@ -782,15 +739,14 @@ export default function ThreadDetailPage() {
           </RightSidebar>
         )}
 
-        {/* Step History Layered Sidebar */}
-        {currentStepForHistory && (
+        {sidebarView === 'step-history' && currentStep && (
           <RightSidebar
             isOpen={true}
-            onClose={() => setSelectedStepForHistory(null)}
+            onClose={() => backTo({ sidebar: 'step', step: currentStep })}
             title={
               <div className="flex items-center gap-3">
                 <button
-                  onClick={() => setSelectedStepForHistory(null)}
+                  onClick={() => backTo({ sidebar: 'step', step: currentStep })}
                   className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors"
                 >
                   <ChevronRight className="w-4 h-4 rotate-180" />
@@ -803,28 +759,20 @@ export default function ThreadDetailPage() {
             width="lg"
           >
             <StepHistoryContent 
-              step={currentStepForHistory}
+              step={currentStep}
               threadId={id!}
             />
           </RightSidebar>
         )}
 
-        {sidebarView === 'step-validations' && currentStep && (
+        {sidebarView === 'step-validations' && currentStep && !selectedNotification && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setPreviousView(null);
-              setSelectedStep(null);
-            }}
+            onClose={closePanel}
             title={
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <button
-                  onClick={() => {
-                    setSelectedStep(currentStep);
-                    setSidebarView(previousView);
-                    setPreviousView(null);
-                  }}
+                  onClick={() => backTo({ sidebar: 'step', step: currentStep })}
                   className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors"
                 >
                   <ChevronRight className="w-4 h-4 rotate-180" />
@@ -843,30 +791,22 @@ export default function ThreadDetailPage() {
           </RightSidebar>
         )}
 
-        {sidebarView === 'step-violations' && currentStepForViolations && (
+        {sidebarView === 'step-violations' && currentStep && !selectedNotification && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setPreviousView(null);
-              setSelectedStepForViolations(null);
-            }}
+            onClose={closePanel}
             title={
               <div className="flex items-center gap-2 min-w-0">
                 <button
-                  onClick={() => {
-                    setSidebarView('step');
-                    setPreviousView(null);
-                    setSelectedStepForViolations(null);
-                  }}
+                  onClick={() => backTo({ sidebar: 'step', step: currentStep })}
                   className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-900 transition-colors flex-shrink-0"
                 >
                   <ChevronRight className="w-4 h-4 rotate-180" />
                   Back
                 </button>
                 <span className="text-gray-300 flex-shrink-0">|</span>
-                <span className="truncate" title={`Violation History: ${currentStepForViolations.stepName}`}>
-                  Violation History: {currentStepForViolations.stepName}
+                <span className="truncate" title={`Violation History: ${currentStep.stepName}`}>
+                  Violation History: {currentStep.stepName}
                 </span>
               </div>
             }
@@ -876,14 +816,9 @@ export default function ThreadDetailPage() {
               notifications={stepViolations || []}
               notificationsLoading={stepViolationsLoading}
               notificationSummary={undefined}
-              severityFilter={new Set(['critical', 'major', 'warning', 'minor', 'info', 'unclassified'])}
-              onSeverityFilterChange={() => {}}
-              onNotificationClick={(notif) => {
-                setSelectedNotification(notif);
-                // Close violation history sidebar to prevent z-index stacking
-                setPreviousView('step-violations');
-                setSidebarView(null);
-              }}
+              severityFilter={severityFilter}
+              onSeverityFilterChange={setSeverityFilter}
+              onNotificationClick={openNotification}
             />
           </RightSidebar>
         )}
@@ -891,10 +826,7 @@ export default function ThreadDetailPage() {
         {sidebarView === 'participants' && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setPreviousView(null);
-            }}
+            onClose={closePanel}
             title="Thread Participants"
             width="md"
           >
@@ -905,7 +837,7 @@ export default function ThreadDetailPage() {
               selectedService={selectedService}
               onServiceSelect={(service) => {
                 setSelectedService(service);
-                setSidebarView(null);
+                closePanel();
               }}
             />
           </RightSidebar>
@@ -914,11 +846,7 @@ export default function ThreadDetailPage() {
         {sidebarView === 'comparison-node' && currentComparisonNode && comparisonFlow && (
           <RightSidebar
             isOpen={true}
-            onClose={() => {
-              setSidebarView(null);
-              setSelectedComparisonNode(null);
-              setPreviousView(null);
-            }}
+            onClose={closePanel}
             title={
               currentComparisonNode.kind === 'rule'
                 ? 'Rule Comparison'
@@ -939,10 +867,7 @@ export default function ThreadDetailPage() {
                 const matched = (thread.steps ?? []).find(
                   s => s.stepName === stepName && (!idempotencyKey || s.idempotencyKey === idempotencyKey),
                 );
-                if (matched) {
-                  setSelectedStep(matched);
-                  setSidebarView('step');
-                }
+                if (matched) openStep(matched);
               }}
             />
           </RightSidebar>
@@ -951,7 +876,7 @@ export default function ThreadDetailPage() {
         {sidebarView === 'comparison-omitted' && comparisonFlow && (
           <RightSidebar
             isOpen={true}
-            onClose={() => setSidebarView(null)}
+            onClose={closePanel}
             title="Omitted Steps"
             width="md"
           >
@@ -965,7 +890,7 @@ export default function ThreadDetailPage() {
         {sidebarView === 'comparison-denials' && (
           <RightSidebar
             isOpen={true}
-            onClose={() => setSidebarView(null)}
+            onClose={closePanel}
             title="Denied Step Attempts"
             width="md"
           >

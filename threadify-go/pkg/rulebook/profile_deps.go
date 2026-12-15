@@ -5,6 +5,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/tdewolff/parse/v2/js"
+	"github.com/threadify/engine/pkg/jsanalysis"
 )
 
 // ProfileAllTimeKey is the snapshot window key used for `.allTime()` reads.
@@ -106,15 +110,37 @@ func ExtractRuleProfileReads(rule Rule, checkSource string, moduleSource ...stri
 	if strings.TrimSpace(checkSource) == "" {
 		return nil, nil
 	}
-	toks, err := lexJS(checkSource)
+	fn, err := jsanalysis.ParseFunction(checkSource)
 	if err != nil {
 		return nil, fmt.Errorf("rule %q: parse check function: %w", rule.Name, err)
 	}
-	ex := &profileExtractor{toks: toks}
-	if err := ex.run(); err != nil {
+	return profileReads(rule, fn, sync.OnceValue(func() ruleModule {
+		if len(moduleSource) == 0 {
+			return ruleModule{}
+		}
+		return inspectRuleModule(moduleSource[0])
+	}))
+}
+
+func profileReads(rule Rule, fn *jsanalysis.Function, module func() ruleModule) ([]ProfileRead, error) {
+	ex := newProfileExtractor()
+	checked := make(map[js.IExpr]bool)
+	ex.safeHelper = func(call *js.CallExpr) bool {
+		helper := fn.ContextHelper(call, func(id *js.Var) js.IExpr { return module().helper(id) })
+		if helper == nil {
+			return false
+		}
+		if safe, ok := checked[helper]; ok {
+			return safe
+		}
+		safe := profileFreeHelper(helper)
+		checked[helper] = safe
+		return safe
+	}
+	if err := ex.run(fn); err != nil {
 		return nil, fmt.Errorf("rule %q: %w", rule.Name, err)
 	}
-	if ex.ctxEscaped && len(moduleSource) > 0 && moduleReferencesProfiles(moduleSource[0]) {
+	if ex.ctxEscaped && module().profiles {
 		return nil, fmt.Errorf("rule %q: passing rule context to a helper function while using profiles is not supported; read profiles directly inside check()", rule.Name)
 	}
 	if len(ex.reads) == 0 {
@@ -129,22 +155,6 @@ func ExtractRuleProfileReads(rule Rule, checkSource string, moduleSource ...stri
 // SupportsProfileReads reports whether a rule runs exclusively before a step.
 func (r Rule) SupportsProfileReads() bool {
 	return len(r.Before) > 0 && len(r.On) == 0 && r.After == nil
-}
-
-func moduleReferencesProfiles(src string) bool {
-	if !strings.Contains(src, "profiles") {
-		return false
-	}
-	toks, err := lexJS(src)
-	if err != nil {
-		return true
-	}
-	for _, t := range toks {
-		if (t.kind == tokIdent || t.kind == tokString) && t.val == "profiles" {
-			return true
-		}
-	}
-	return false
 }
 
 func dedupeAndSortProfileReads(in []ProfileRead) []ProfileRead {
@@ -176,8 +186,6 @@ func dedupeAndSortProfileReads(in []ProfileRead) []ProfileRead {
 	return out
 }
 
-// --- Scope-aware Linear Profile Extractor ---
-
 type bindKind uint8
 
 const (
@@ -200,181 +208,83 @@ func (b profBind) isProfileObj() bool {
 
 func (b profBind) tracked() bool { return b.kind == bindCtx || b.isProfileObj() }
 
+func newProfileExtractor() *profileExtractor {
+	return &profileExtractor{bindings: make(map[*js.Var]profBind), aliases: make(map[*js.BindingElement]bool)}
+}
+
 type profileExtractor struct {
-	toks       []jsTok
-	pos        int
-	scopes     []map[string]profBind
+	safeHelper func(*js.CallExpr) bool
+	bindings   map[*js.Var]profBind
+	aliases    map[*js.BindingElement]bool
 	reads      []ProfileRead
 	ctxEscaped bool
+	err        error
 }
 
-func (e *profileExtractor) peek(off int) jsTok {
-	if i := e.pos + off; i >= 0 && i < len(e.toks) {
-		return e.toks[i]
+// Index direct aliases before checking uses. A nested function can close over
+// an alias declared later. The parser distinguishes shadowed declarations.
+func (e *profileExtractor) run(fn *jsanalysis.Function) error {
+	if len(fn.Params.List) > 0 {
+		e.bind(fn.Params.List[0].Binding, profBind{kind: bindCtx})
 	}
-	return jsTok{kind: tokEOF}
-}
-
-func (e *profileExtractor) next() jsTok {
-	t := e.peek(0)
-	if e.pos < len(e.toks)-1 {
-		e.pos++
-	}
-	return t
-}
-
-func (e *profileExtractor) eatPunct(p string) bool {
-	if e.peek(0).isPunct(p) {
-		e.pos++
-		return true
-	}
-	return false
-}
-
-func (e *profileExtractor) pushScope() { e.scopes = append(e.scopes, map[string]profBind{}) }
-func (e *profileExtractor) popScope() {
-	if len(e.scopes) > 1 {
-		e.scopes = e.scopes[:len(e.scopes)-1]
-	}
-}
-func (e *profileExtractor) def(name string, b profBind) { e.scopes[len(e.scopes)-1][name] = b }
-
-func (e *profileExtractor) lookup(name string) profBind {
-	for i := len(e.scopes) - 1; i >= 0; i-- {
-		if b, ok := e.scopes[i][name]; ok {
-			return b
-		}
-	}
-	return profBind{kind: bindOther}
-}
-
-func (e *profileExtractor) run() error {
-	e.pushScope()
-	if err := e.parseHeader(); err != nil {
-		return err
-	}
-	return e.scanBody()
-}
-
-func (e *profileExtractor) parseHeader() error {
-	if e.peek(0).isIdent("async") {
-		e.pos++
-	}
-	first, next := e.peek(0), e.peek(1)
-	switch {
-	case first.isIdent("function"):
-		e.pos++
-		if e.peek(0).kind == tokIdent {
-			e.pos++
-		}
-		return e.parseFirstParam()
-	case first.kind == tokIdent && next.isPunct("("):
-		e.pos++
-		return e.parseFirstParam()
-	case first.kind == tokIdent && next.isPunct("=>"):
-		e.def(first.val, profBind{kind: bindCtx})
-		e.pos += 2
-		return nil
-	case first.isPunct("("):
-		if err := e.parseFirstParam(); err != nil {
-			return err
-		}
-		e.eatPunct("=>")
-		return nil
-	default:
-		return fmt.Errorf("could not parse check function signature")
-	}
-}
-
-func (e *profileExtractor) parseFirstParam() error {
-	if !e.eatPunct("(") {
-		return fmt.Errorf("expected '(' in check parameters")
-	}
-	ctx := profBind{kind: bindCtx}
-	if e.peek(0).kind == tokIdent {
-		e.def(e.next().val, ctx)
-	} else if e.peek(0).isPunct("{") {
-		if err := e.bindDestructuring(ctx); err != nil {
-			return err
-		}
-	}
-	e.skipToClose("(", ")")
-	return nil
-}
-
-func (e *profileExtractor) bindDestructuring(src profBind) error {
-	if !e.eatPunct("{") {
-		return fmt.Errorf("expected '{' in destructuring")
-	}
-	for e.peek(0).kind != tokEOF && !e.eatPunct("}") {
-		if err := e.bindProperty(src); err != nil {
-			return err
-		}
-		e.eatPunct(",")
-	}
-	return nil
-}
-
-func (e *profileExtractor) bindProperty(src profBind) error {
-	switch {
-	case e.eatPunct("..."):
-		if src.isProfileObj() {
-			return fmt.Errorf("rest destructuring on profiles is not supported")
-		}
-		if e.peek(0).kind == tokIdent {
-			kind := bindOther
-			if src.kind == bindCtx {
-				kind = bindCtx
+	jsanalysis.Walk(fn.Body, func(n js.INode) {
+		if decl, ok := n.(*js.VarDecl); ok && e.err == nil {
+			for i := range decl.List {
+				item := &decl.List[i]
+				if b := e.ref(item.Default); b.tracked() {
+					e.bind(item.Binding, b)
+					e.aliases[item] = true
+				}
 			}
-			e.def(e.next().val, profBind{kind: kind})
 		}
-	case e.peek(0).isPunct("["):
-		if src.tracked() {
-			return fmt.Errorf("dynamic computed destructuring on profiles is not supported")
+	})
+	jsanalysis.Inspect(fn.Params, e.visit)
+	jsanalysis.Inspect(fn.Body, e.visit)
+	return e.err
+}
+
+func (e *profileExtractor) bind(target js.IBinding, source profBind) {
+	if !source.tracked() || e.err != nil {
+		return
+	}
+	switch b := target.(type) {
+	case *js.Var:
+		key := jsanalysis.Symbol(b)
+		if e.bindings[key].tracked() {
+			e.err = fmt.Errorf("profile alias %q cannot be reassigned", b.Name())
+			return
 		}
-		e.skipBalanced("[", "]")
-		if e.eatPunct(":") && e.peek(0).kind == tokIdent {
-			e.def(e.next().val, profBind{kind: bindOther})
+		e.bindings[key] = source
+	case *js.BindingObject:
+		for _, item := range b.List {
+			if item.Key != nil && item.Key.Computed != nil {
+				e.err = fmt.Errorf("dynamic computed destructuring on profiles is not supported")
+				return
+			}
+			child, err := derivePropBind(source, jsanalysis.BindingKey(item))
+			if err != nil {
+				e.err = err
+				return
+			}
+			if child.isProfileObj() && item.Value.Default != nil {
+				e.err = fmt.Errorf("default values on destructured profile bindings are not supported")
+				return
+			}
+			e.bind(item.Value.Binding, child)
+			if e.err != nil {
+				return
+			}
+		}
+		if b.Rest != nil {
+			if source.isProfileObj() {
+				e.err = fmt.Errorf("rest destructuring on profiles is not supported")
+				return
+			}
+			e.bind(b.Rest, source)
 		}
 	default:
-		return e.bindNamedProperty(src)
+		e.err = fmt.Errorf("array destructuring on profiles is not supported")
 	}
-	return nil
-}
-
-func (e *profileExtractor) bindNamedProperty(src profBind) error {
-	key := e.next()
-	if key.kind != tokIdent && key.kind != tokString {
-		return fmt.Errorf("unexpected token %q in destructuring", key.val)
-	}
-	child, err := derivePropBind(src, key.val)
-	if err != nil {
-		return err
-	}
-	if e.eatPunct(":") {
-		if err := e.bindPropertyTarget(child); err != nil {
-			return err
-		}
-	} else if key.kind == tokIdent {
-		e.def(key.val, child)
-	}
-	if e.eatPunct("=") {
-		if child.isProfileObj() {
-			return fmt.Errorf("default values on destructured profile bindings are not supported")
-		}
-		e.skipUntilStop()
-	}
-	return nil
-}
-
-func (e *profileExtractor) bindPropertyTarget(child profBind) error {
-	if e.peek(0).isPunct("{") {
-		return e.bindDestructuring(child)
-	}
-	if e.peek(0).kind == tokIdent {
-		e.def(e.next().val, child)
-	}
-	return nil
 }
 
 func derivePropBind(parent profBind, prop string) (profBind, error) {
@@ -401,186 +311,189 @@ func derivePropBind(parent profBind, prop string) (profBind, error) {
 	}
 }
 
-func (e *profileExtractor) scanBody() error {
-	for e.peek(0).kind != tokEOF {
-		t := e.peek(0)
-		switch {
-		case t.kind == tokIdent:
-			if err := e.scanIdentifier(t); err != nil {
-				return err
+// ref resolves only literal accesses rooted at the rule context. Keep
+// properties separate so a quoted slug or metric may itself contain dots.
+func (e *profileExtractor) ref(expr js.IExpr) profBind {
+	return e.chain(expr, 0)
+}
+
+func (e *profileExtractor) chain(expr js.IExpr, depth int) profBind {
+	// A valid receiver is at most ctx.profiles.slug.metric. Inspect longer
+	// expressions through their children rather than rescanning the full path.
+	if depth > 4 {
+		return profBind{}
+	}
+	var parent profBind
+	var key string
+	var optional bool
+	switch x := jsanalysis.Ungroup(expr).(type) {
+	case *js.Var:
+		return e.bindings[jsanalysis.Symbol(x)]
+	case *js.DotExpr:
+		parent, key, optional = e.chain(x.X, depth+1), x.Y.String(), x.Optional
+	case *js.IndexExpr:
+		parent, optional = e.chain(x.X, depth+1), x.Optional
+		if !parent.tracked() {
+			return profBind{}
+		}
+		var ok bool
+		if key, ok = jsanalysis.String(x.Y); !ok {
+			switch parent.kind {
+			case bindCtx:
+				e.err = fmt.Errorf("dynamic bracket access on rule context is not supported")
+			case bindRoot:
+				e.err = fmt.Errorf("dynamic profile access is not supported; use a literal profile slug")
+			case bindProfile:
+				e.err = fmt.Errorf("dynamic metric access on profile %q is not supported; use a literal metric key", parent.slug)
+			case bindMetric:
+				e.err = fmt.Errorf("dynamic method access on %s.%s is not supported", parent.slug, parent.metric)
 			}
-			continue
-		case t.isPunct("{"):
-			e.pushScope()
-		case t.isPunct("}"):
-			e.popScope()
+			return profBind{}
 		}
-		e.pos++
-	}
-	return nil
-}
-
-// Property names and object literal keys are not references to local bindings.
-func (e *profileExtractor) isPropertyName() bool {
-	prev := e.peek(-1)
-	return prev.isPunct(".") || prev.isPunct("?.") ||
-		(e.peek(1).isPunct(":") && (prev.isPunct("{") || prev.isPunct(",")))
-}
-
-func (e *profileExtractor) scanIdentifier(t jsTok) error {
-	switch t.val {
-	case "const", "let", "var":
-		return e.parseVarDecl()
-	}
-	b := e.lookup(t.val)
-	if !b.tracked() || e.isPropertyName() {
-		e.pos++
-		return nil
-	}
-	if e.peek(-1).isPunct("...") && b.isProfileObj() {
-		return fmt.Errorf("spreading profiles is not supported")
-	}
-	if next := e.peek(1); next.kind == tokPunct && isAssignOp(next.val) {
-		return fmt.Errorf("profile alias %q cannot be reassigned", t.val)
-	}
-	e.pos++
-	endBind, err := e.consumeChain(b, false)
-	if endBind.kind == bindCtx {
-		e.ctxEscaped = true
-	}
-	return err
-}
-
-func (e *profileExtractor) parseVarDecl() error {
-	e.pos++ // const/let/var
-	if e.peek(0).isPunct("{") {
-		return e.parseDestructuredDecl()
-	}
-	if e.peek(0).kind != tokIdent {
-		return nil
-	}
-	name := e.next().val
-	b, err := e.declarationBinding()
-	if err != nil {
-		return err
-	}
-	e.def(name, b)
-	return nil
-}
-
-func (e *profileExtractor) parseDestructuredDecl() error {
-	// Resolve the source before binding any of the names in the pattern.
-	patStart := e.pos
-	e.skipBalanced("{", "}")
-	rhs, err := e.declarationBinding()
-	if err != nil {
-		return err
-	}
-	afterRHS := e.pos
-	e.pos = patStart
-	if err := e.bindDestructuring(rhs); err != nil {
-		return err
-	}
-	e.pos = afterRHS
-	return nil
-}
-
-// Only track aliases initialized directly from the context or a profile chain.
-func (e *profileExtractor) declarationBinding() (profBind, error) {
-	if !e.eatPunct("=") || e.peek(0).kind != tokIdent {
-		return profBind{kind: bindOther}, nil
-	}
-	b := e.lookup(e.peek(0).val)
-	if !b.tracked() {
-		return profBind{kind: bindOther}, nil
-	}
-	e.pos++
-	res, err := e.consumeChain(b, true)
-	if err != nil {
-		return profBind{}, err
-	}
-	if res.isProfileObj() && !e.atAliasBoundary() {
-		return profBind{}, bareBindErr(res)
-	}
-	return res, nil
-}
-
-func (e *profileExtractor) atAliasBoundary() bool {
-	t := e.peek(0)
-	return t.kind == tokEOF || t.line > e.peek(-1).line || t.isPunct(";") || t.isPunct(",") || t.isPunct("}")
-}
-
-func (e *profileExtractor) consumeChain(cur profBind, allowBare bool) (profBind, error) {
-	for {
-		t := e.peek(0)
-		if t.isPunct("?.") {
-			return e.optionalChain(cur)
-		}
-		if !t.isPunct(".") && !t.isPunct("[") {
-			return cur.finishChain(t, allowBare)
-		}
-		prop, err := e.chainProperty(cur)
-		if err != nil {
-			return profBind{}, err
-		}
-		if cur.kind == bindMetric {
-			return profBind{kind: bindOther}, e.parseMetricCall(cur.slug, cur.metric, prop)
-		}
-		cur, err = derivePropBind(cur, prop)
-		if err != nil || cur.kind == bindOther {
-			return cur, err
-		}
-	}
-}
-
-func (b profBind) finishChain(next jsTok, allowBare bool) (profBind, error) {
-	if b.isProfileObj() && (!allowBare || next.isPunct("(")) {
-		return profBind{}, bareBindErr(b)
-	}
-	return b, nil
-}
-
-func (e *profileExtractor) optionalChain(cur profBind) (profBind, error) {
-	if cur.isProfileObj() || (cur.kind == bindCtx && e.peek(1).isIdent("profiles")) {
-		return profBind{}, fmt.Errorf("optional chaining is not supported on profiles")
-	}
-	return profBind{kind: bindOther}, nil
-}
-
-// Both dot and literal bracket properties advance the same binding chain.
-func (e *profileExtractor) chainProperty(cur profBind) (string, error) {
-	if e.eatPunct(".") {
-		if e.peek(0).kind != tokIdent {
-			return "", fmt.Errorf("expected property name after '.'")
-		}
-		return e.next().val, nil
-	}
-	e.pos++ // [
-	if e.peek(0).kind == tokString && e.peek(1).isPunct("]") {
-		key := e.next().val
-		e.pos++ // ]
-		return key, nil
-	}
-	switch cur.kind {
-	case bindCtx:
-		return "", fmt.Errorf("dynamic bracket access on rule context is not supported")
-	case bindRoot:
-		return "", fmt.Errorf("dynamic profile access is not supported; use a literal profile slug")
-	case bindProfile:
-		return "", fmt.Errorf("dynamic metric access on profile %q is not supported; use a literal metric key", cur.slug)
 	default:
-		return "", fmt.Errorf("dynamic method access on %s.%s is not supported", cur.slug, cur.metric)
+		return profBind{}
 	}
+	if !parent.tracked() || e.err != nil {
+		return profBind{}
+	}
+	if optional && (parent.isProfileObj() || key == "profiles") {
+		e.err = fmt.Errorf("optional chaining is not supported on profiles")
+		return profBind{}
+	}
+	b, err := derivePropBind(parent, key)
+	if err != nil {
+		e.err = err
+	}
+	return b
 }
 
-func (e *profileExtractor) parseMetricCall(slug, metric, method string) error {
+// Consume complete reads and alias declarations. All other uses of a
+// profile object must be rejected, even inside a template or callback.
+func (e *profileExtractor) visit(n js.INode) bool {
+	if e.err != nil {
+		return false
+	}
+	switch x := n.(type) {
+	case *js.BindingElement:
+		if _, ok := x.Binding.(*js.Var); !ok {
+			jsanalysis.Inspect(x.Binding, e.visit)
+		}
+		if !e.aliases[x] {
+			jsanalysis.Inspect(x.Default, e.visit)
+		}
+		return false
+	case *js.BindingObject:
+		for i := range x.List {
+			jsanalysis.Inspect(&x.List[i], e.visit)
+		}
+		return false
+	case *js.CallExpr:
+		if e.metricCall(x) {
+			return false
+		}
+		if e.safeHelper != nil && e.safeHelper(x) {
+			// The first argument is known to be used only for other SDK
+			// operations. Still validate the callee and all other arguments.
+			jsanalysis.Inspect(x.X, e.visit)
+			for _, arg := range x.Args.List[1:] {
+				jsanalysis.Inspect(arg.Value, e.visit)
+			}
+			return false
+		}
+	case *js.BinaryExpr:
+		if assignment(x.Op) && e.ref(x.X).tracked() {
+			e.err = fmt.Errorf("profile alias %q cannot be reassigned", x.X.String())
+		}
+	case *js.Property:
+		if x.Spread && e.ref(x.Value).isProfileObj() {
+			e.err = fmt.Errorf("spreading profiles is not supported")
+		}
+	case *js.Var, *js.DotExpr, *js.IndexExpr:
+		if id, ok := x.(*js.Var); ok && string(id.Name()) == "arguments" {
+			e.ctxEscaped = true
+		}
+		b := e.ref(n.(js.IExpr))
+		if b.kind == bindCtx {
+			e.ctxEscaped = true
+		}
+		if b.isProfileObj() {
+			e.err = bareBindErr(b)
+		}
+		// An unrelated context property is the end of the tracked path.
+		return b.kind == bindNone && e.err == nil
+	}
+	return e.err == nil
+}
+
+// An unrelated profile rule in the same module must not prevent a
+// simple helper from dispatching a job. If the helper forwards the context
+// or cannot be resolved, keep the conservative module-wide check.
+func profileFreeHelper(expr js.IExpr) bool {
+	fn, err := jsanalysis.Callback(expr)
+	if err != nil || len(fn.Params.List) == 0 {
+		return false
+	}
+	probe := newProfileExtractor()
+	if probe.run(fn) != nil || probe.ctxEscaped || len(probe.reads) != 0 {
+		return false
+	}
+	for _, b := range probe.bindings {
+		if b.isProfileObj() {
+			return false
+		}
+	}
+	return true
+}
+
+func assignment(op js.TokenType) bool {
+	switch op {
+	case js.EqToken, js.AddEqToken, js.SubEqToken, js.MulEqToken, js.ExpEqToken, js.DivEqToken, js.ModEqToken,
+		js.BitAndEqToken, js.BitOrEqToken, js.BitXorEqToken, js.LtLtEqToken, js.GtGtEqToken, js.GtGtGtEqToken,
+		js.AndEqToken, js.OrEqToken, js.NullishEqToken:
+		return true
+	}
+	return false
+}
+
+func (e *profileExtractor) metricCall(call *js.CallExpr) bool {
+	var receiver js.IExpr
+	var method string
+	var optional bool
+	switch access := jsanalysis.Ungroup(call.X).(type) {
+	case *js.DotExpr:
+		receiver, method, optional = access.X, access.Y.String(), access.Optional
+	case *js.IndexExpr:
+		receiver, optional = access.X, access.Optional
+		var literal bool
+		if method, literal = jsanalysis.String(access.Y); !literal {
+			return false // ref reports dynamic method access
+		}
+	default:
+		return false
+	}
+	metric := e.ref(receiver)
+	if metric.kind != bindMetric {
+		return false
+	}
+	if optional || call.Optional {
+		e.err = fmt.Errorf("optional chaining is not supported on profiles")
+		return true
+	}
+	e.err = e.read(metric.slug, metric.metric, method, call.Args.List)
+	return true
+}
+
+func (e *profileExtractor) read(slug, metric, method string, args []js.Arg) error {
 	switch method {
 	case "within":
-		if !e.eatPunct("(") || e.peek(0).kind != tokString || !e.peek(1).isPunct(")") {
+		var raw string
+		var literal bool
+		if len(args) == 1 && !args[0].Rest {
+			raw, literal = jsanalysis.String(args[0].Value)
+		}
+		if !literal {
 			return fmt.Errorf("profile metric %s.%s.within(...) requires a single static string literal window (e.g. \"24h\" or \"45d\")", slug, metric)
 		}
-		raw := e.next().val
-		e.pos++ // )
 		norm, ms, err := ParseProfileWindow(raw)
 		if err != nil {
 			return fmt.Errorf("profile metric %s.%s: %w", slug, metric, err)
@@ -588,7 +501,7 @@ func (e *profileExtractor) parseMetricCall(slug, metric, method string) error {
 		e.reads = append(e.reads, ProfileRead{Profile: slug, Metric: metric, Window: norm, WindowMs: ms})
 		return nil
 	case "allTime":
-		if !e.eatPunct("(") || !e.eatPunct(")") {
+		if len(args) != 0 {
 			return fmt.Errorf("profile metric %s.%s.allTime() does not accept arguments", slug, metric)
 		}
 		e.reads = append(e.reads, ProfileRead{Profile: slug, Metric: metric, AllTime: true})
@@ -596,45 +509,6 @@ func (e *profileExtractor) parseMetricCall(slug, metric, method string) error {
 	default:
 		return fmt.Errorf("unsupported method %q on profile metric %s.%s (expected within(\"...\") or allTime())", method, slug, metric)
 	}
-}
-
-func (e *profileExtractor) skipBalanced(open, close string) {
-	if e.eatPunct(open) {
-		e.skipToClose(open, close)
-	}
-}
-
-func (e *profileExtractor) skipToClose(open, close string) {
-	for depth := 1; e.peek(0).kind != tokEOF && depth > 0; {
-		t := e.next()
-		if t.isPunct(open) {
-			depth++
-		} else if t.isPunct(close) {
-			depth--
-		}
-	}
-}
-
-func (e *profileExtractor) skipUntilStop() {
-	for depth := 0; e.peek(0).kind != tokEOF; e.pos++ {
-		t := e.peek(0)
-		if t.kind != tokPunct {
-			continue
-		}
-		if depth == 0 && (t.val == "," || t.val == "}" || t.val == ")") {
-			return
-		}
-		switch t.val {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			depth--
-		}
-	}
-}
-
-func isAssignOp(op string) bool {
-	return op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%="
 }
 
 func bareBindErr(b profBind) error {

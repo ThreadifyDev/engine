@@ -753,6 +753,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 	-- Add actor_service and latest_context columns (migration for step state archival)
 	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS actor_service VARCHAR(255);
 	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS latest_context JSONB;
+	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS required_steps JSONB;
 	
 	-- Add started_at and finished_at columns (migration for timing data)
 	ALTER TABLE thread_step_states ADD COLUMN IF NOT EXISTS started_at TIMESTAMP(6);
@@ -962,6 +963,7 @@ func (db *PostgresDB) InitSchema(ctx context.Context) error {
 		updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
 		PRIMARY KEY (thread_id, invocation_id)
 	);
+	ALTER TABLE thread_step_grants ADD COLUMN IF NOT EXISTS required_steps JSONB;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_thread_step_grants_active_step
 		ON thread_step_grants(thread_id, step_name)
 		WHERE decision = 'allowed';

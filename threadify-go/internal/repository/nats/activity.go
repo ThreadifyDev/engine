@@ -449,6 +449,9 @@ func (r *ActivityRepository) ArchiveStepState(ctx context.Context, stepState *do
 			"actorService":   stepState.ActorService,
 			"latestContext":  stepState.LatestContext,
 		}
+		if len(stepState.RequiredSteps) > 0 {
+			data["requiredSteps"] = stepState.RequiredSteps
+		}
 		if stepState.SuccessOrder > 0 {
 			data["successOrder"] = strconv.FormatInt(stepState.SuccessOrder, 10)
 			data["successContext"] = stepState.SuccessContext

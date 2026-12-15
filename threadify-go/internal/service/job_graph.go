@@ -131,21 +131,6 @@ func jobGraphEventNodeID(rulebookRec, ev string) string {
 	return "event:*:" + ev
 }
 
-func jobGraphExtractRulebookRules(ver *domain.StoredRulebookVersion, rules []rulebook.Rule) []rulebook.Rule {
-	if len(rules) == 0 || !strings.Contains(ver.Content, "triggerStep") {
-		return rules
-	}
-	for _, r := range rules {
-		if len(r.Triggers) > 0 {
-			return rules
-		}
-	}
-	if compiledRB, cErr := rulebook.Compile(ver.Content, rulebook.DefaultLimits); cErr == nil {
-		return compiledRB.Rules
-	}
-	return rules
-}
-
 func (b *jobFlowGraphBuilder) addRuleAfterEdges(cName, rNodeID string, after *rulebook.AfterSpec) {
 	if after == nil {
 		return
@@ -238,14 +223,15 @@ func (b *jobFlowGraphBuilder) loadRulebooks(ctx context.Context) {
 		if len(ver.Graph) == 0 || json.Unmarshal(ver.Graph, &parsed) != nil {
 			continue
 		}
-		rules := jobGraphExtractRulebookRules(ver, parsed.Rules)
+		// Sync records the rule metadata. An omitted triggers list is empty,
+		// so graph reads never need to evaluate a stored rulebook.
 		b.rulebooks = append(b.rulebooks, jobGraphLoadedRulebook{
 			Name:    c.Name,
 			Version: ver.Version,
 			Status:  ver.Status,
-			Rules:   rules,
+			Rules:   parsed.Rules,
 		})
-		for _, r := range rules {
+		for _, r := range parsed.Rules {
 			b.addRule(c.Name, ver.Status, ver.Version, r)
 		}
 	}
@@ -413,10 +399,7 @@ func (b *jobFlowGraphBuilder) addHostedJobNode(rec domain.LiveJobRecord) {
 
 	var declaredSteps []string
 	_ = json.Unmarshal(rec.Version.DeclaredStepsJSON, &declaredSteps)
-	fusedOps := job.ExtractDeclaredFusedOps(rec.Version.CompiledJS)
-	if len(fusedOps) == 0 && rec.Version.SourceTS != "" {
-		fusedOps = job.ExtractDeclaredFusedOps(rec.Version.SourceTS)
-	}
+	fusedOps := job.GraphFusedOps(rec.Version.CompiledJS, rec.Version.SourceTS)
 
 	wfMeta := map[string]any{
 		"description":   rec.Job.Description,

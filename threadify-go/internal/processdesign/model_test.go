@@ -201,6 +201,9 @@ func TestValidateRejectsUnresolvedAndDynamicJobReferences(t *testing.T) {
 		`const {triggerStep} = ctx; triggerStep(ctx.thread.refs.job)`,
 		`ctx["triggerStep"]("missing")`, `ctx["triggerStep"](ctx.thread.refs.job)`,
 		`ctx.triggerStep("prefix_" + ctx.thread.refs.job)`,
+		`const {triggerStep:send}=ctx; send("missing")`,
+		`const send=ctx.triggerStep; send(ctx.thread.refs.job)`,
+		`ctx.triggerStep(...["missing"])`,
 	} {
 		p := approved(t)
 		p.Understanding.Artifacts[0].Kind = "rulebook"
@@ -214,7 +217,10 @@ func TestValidateRejectsUnresolvedAndDynamicJobReferences(t *testing.T) {
 }
 
 func TestValidateAcceptsDeclaredJobDependencies(t *testing.T) {
-	for _, call := range []string{`ctx.triggerStep("verify_supplier")`, `const {triggerStep} = ctx; triggerStep("verify_supplier")`, `ctx["triggerStep"]("verify_supplier")`} {
+	for _, call := range []string{`ctx.triggerStep("verify_supplier")`, `const {triggerStep} = ctx; triggerStep("verify_supplier")`, `ctx["triggerStep"]("verify_supplier")`,
+		`const {triggerStep:send}=ctx;send("verify_supplier")`,
+		`const log='triggerStep("fake")'; const other={triggerStep(){}}; other.triggerStep("unrelated")`,
+	} {
 		p := approved(t)
 		plan := ArtifactPlan{ID: "policy", Kind: "rulebook", Name: "onboard", Area: "Operations", Purpose: "Request supplier verification", RequirementIDs: []string{"verify"}, DependsOn: []string{"verification"}}
 		p.Understanding.Artifacts = append(p.Understanding.Artifacts, plan)

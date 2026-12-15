@@ -112,9 +112,20 @@ func addBacktestRefFilters(b *threadQueryBuilder, refs []BacktestRefFilter) {
 type encodedStepActivity struct {
 	Actor      string          `json:"actor"`
 	Service    string          `json:"service"`
+	Status     string          `json:"status"`
 	Payload    json.RawMessage `json:"payload"`
 	RecordedAt *time.Time      `json:"recorded_at"`
 }
+
+// Archived reports keep their status in a column separate from the payload.
+// Replay the same fields for the selected thread and its linked threads.
+const archivedStepAggregate = `jsonb_agg(jsonb_build_object(
+	'actor', ta.actor,
+	'service', ta.actor_service,
+	'status', ta.status,
+	'payload', ta.payload,
+	'recorded_at', (ta.recorded_at AT TIME ZONE 'UTC')
+) ORDER BY ta.recorded_at ASC)`
 
 // QueryThreads selects historical threads matching sel and loads their tags, refs,
 // and recorded steps (oldest first) in a single bounded SQL query.
@@ -140,12 +151,7 @@ func (r *BacktestRepository) QueryThreads(ctx context.Context, companyID string,
 		           WHERE tr.thread_id = p.id
 		       ), '{}'::jsonb) AS refs_json,
 		       COALESCE((
-		           SELECT jsonb_agg(jsonb_build_object(
-		               'actor', COALESCE(ta.actor, ''),
-		               'service', COALESCE(ta.actor_service, ''),
-		               'payload', ta.payload,
-		               'recorded_at', (ta.recorded_at AT TIME ZONE 'UTC')
-		           ) ORDER BY ta.recorded_at ASC)
+		           SELECT `+archivedStepAggregate+`
 		           FROM thread_activities ta
 		           WHERE ta.thread_id = p.id AND ta.activity_type = 'step_recorded'
 		       ), '[]'::jsonb) AS steps_json,
@@ -271,7 +277,7 @@ func decodeBacktestSteps(stepsRaw []byte) []rulebook.Step {
 	var steps []rulebook.Step
 	retryCounts := make(map[string]int)
 	for _, act := range rawActs {
-		if step, ok := buildBacktestStep(act.Actor, act.Service, act.RecordedAt, parseStepPayload(act.Payload), retryCounts); ok {
+		if step, ok := buildBacktestStep(act, retryCounts); ok {
 			steps = append(steps, step)
 		}
 	}
@@ -303,30 +309,33 @@ func parseStepPayload(raw []byte) map[string]any {
 	return data
 }
 
-func buildBacktestStep(actor, service string, recordedAt *time.Time, data map[string]any, retryCounts map[string]int) (rulebook.Step, bool) {
+func buildBacktestStep(act encodedStepActivity, retryCounts map[string]int) (rulebook.Step, bool) {
+	data := parseStepPayload(act.Payload)
 	stepName := stringField(data, "step_name")
 	if stepName == "" {
 		return rulebook.Step{}, false
 	}
-	st := firstNonEmpty(stringField(data, "status"), "success")
-	actorVal := firstNonEmpty(actor, stringField(data, "actor"))
-	serviceVal := firstNonEmpty(service, stringField(data, "actorService"))
+	st := act.Status
+	if st == "" {
+		st = firstNonEmpty(stringField(data, "status"), "success")
+	}
 	at := stringField(data, "timestamp")
-	if at == "" && recordedAt != nil {
-		at = recordedAt.UTC().Format(time.RFC3339Nano)
+	if at == "" && act.RecordedAt != nil {
+		at = act.RecordedAt.UTC().Format(time.RFC3339Nano)
 	}
 	retries := retryCounts[stepName]
 	if st != "success" {
 		retryCounts[stepName] = retries + 1
 	}
 	return rulebook.Step{
-		Name:    stepName,
-		Status:  st,
-		Context: parseActivityContext(data["context"]),
-		Actor:   actorVal,
-		Service: serviceVal,
-		At:      at,
-		Retries: retries,
+		IdempotencyKey: stringField(data, "idempotency_key"),
+		Name:           stepName,
+		Status:         st,
+		Context:        parseActivityContext(data["context"]),
+		Actor:          firstNonEmpty(act.Actor, stringField(data, "actor")),
+		Service:        firstNonEmpty(act.Service, stringField(data, "actorService")),
+		At:             at,
+		Retries:        retries,
 	}, true
 }
 
@@ -339,7 +348,7 @@ func firstNonEmpty(a, b string) string {
 
 func (r *BacktestRepository) loadStepsBatchBefore(ctx context.Context, threadIDs []string, asOf time.Time) (map[string][]rulebook.Step, error) {
 	query := `
-		SELECT thread_id, actor, actor_service, payload, recorded_at
+		SELECT thread_id, COALESCE(actor, ''), COALESCE(actor_service, ''), COALESCE(status, ''), payload, recorded_at
 		FROM thread_activities
 		WHERE thread_id = ANY($1) AND activity_type = 'step_recorded'`
 	args := []any{threadIDs}
@@ -375,25 +384,15 @@ func (r *BacktestRepository) loadStepsBatchBefore(ctx context.Context, threadIDs
 
 func scanBacktestStepRow(rows pgx.Rows, retryCounts map[string]map[string]int) (string, rulebook.Step, bool, error) {
 	var threadID string
-	var actor, actorService, payload sql.NullString
-	var recordedAt sql.NullTime
-	if err := rows.Scan(&threadID, &actor, &actorService, &payload, &recordedAt); err != nil {
+	var act encodedStepActivity
+	if err := rows.Scan(&threadID, &act.Actor, &act.Service, &act.Status, &act.Payload, &act.RecordedAt); err != nil {
 		return "", rulebook.Step{}, false, fmt.Errorf("scan backtest activity: %w", err)
 	}
 
-	var rawPayload []byte
-	if payload.Valid && strings.TrimSpace(payload.String) != "" {
-		rawPayload = []byte(payload.String)
-	}
-	var recPtr *time.Time
-	if recordedAt.Valid {
-		t := recordedAt.Time
-		recPtr = &t
-	}
 	if retryCounts[threadID] == nil {
 		retryCounts[threadID] = map[string]int{}
 	}
-	step, ok := buildBacktestStep(actor.String, actorService.String, recPtr, parseStepPayload(rawPayload), retryCounts[threadID])
+	step, ok := buildBacktestStep(act, retryCounts[threadID])
 	return threadID, step, ok, nil
 }
 

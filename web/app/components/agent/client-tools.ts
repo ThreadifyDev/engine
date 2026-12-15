@@ -1,3 +1,4 @@
+import { parser } from '@lezer/javascript';
 import type { HarnestClientTool } from '~/lib/harnest';
 import { questionSpec, type DraftKind, type QuestionSpec } from './chat-cards';
 
@@ -20,9 +21,37 @@ export type ClientToolHost = {
   askQuestion?: (question: QuestionSpec, designId?: string) => Promise<string>;
 };
 
-/** A code rulebook imports the rules SDK and exports rulebook(...). */
+const typescript = parser.configure({ dialect: 'ts' });
+
+/** Filter draft previews without running user code. Compilation stays authoritative. */
 export function isCodeRulebookSource(source: string): boolean {
-  return /['"]@threadify\/rules['"]/.test(source) && /\brulebook\s*\(/.test(source);
+  const tree = typescript.parse(source);
+  const factories = new Set<string>();
+  const calls = new Set<string>();
+  const text = (node?: { from: number; to: number } | null) => node ? source.slice(node.from, node.to) : '';
+  const rulesSDK = (literal: string) => literal.slice(1, -1) === '@threadify/rules';
+  tree.iterate({
+    enter({ name, node }) {
+      if (name === 'ImportDeclaration' && rulesSDK(text(node.getChild('String'))) && !node.getChild('type')) {
+        const group = node.getChild('ImportGroup');
+        for (const binding of group?.getChildren('VariableDefinition') ?? []) {
+          const imported = binding.prevSibling?.name === 'as' ? binding.prevSibling.prevSibling : binding;
+          if (text(imported) === 'rulebook' && imported?.prevSibling?.name !== 'type') factories.add(text(binding));
+        }
+        if (node.getChild('Star')) factories.add(text(node.getChild('VariableDefinition')) + '.rulebook');
+      }
+      if (name === 'CallExpression') {
+        const callee = text(node.firstChild);
+        if (callee === 'require' && rulesSDK(text(node.getChild('ArgList')?.getChild('String')))) {
+          factories.add('rulebook');
+          const binding = node.parent?.getChild('VariableDefinition');
+          if (binding) factories.add(text(binding) + '.rulebook');
+        }
+        calls.add(callee);
+      }
+    },
+  });
+  return [...factories].some(factory => calls.has(factory));
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

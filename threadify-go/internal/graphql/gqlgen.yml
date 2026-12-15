@@ -25,6 +25,8 @@ autobind:
 
 # Explicit model mappings
 models:
+  RequiredStep:
+    model: github.com/threadify/engine/pkg/rulebook.RequiredStep
   EntityTypeMetricConfig:
     model: threadify-go/shared/domain.EntityTypeMetric
   Team:

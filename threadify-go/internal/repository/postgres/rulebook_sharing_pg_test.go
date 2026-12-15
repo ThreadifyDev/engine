@@ -216,6 +216,10 @@ func TestRulebookSharingAndDeleteGuardPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fgB, 1)
 	require.Equal(t, "shared_core", fgB[0].Rulebook.Name)
+	require.Equal(t, 2, fgB[0].Version.Version)
+	require.JSONEq(t, `{"format":"code","rulebook":"shared_core","rules":[]}`, string(fgB[0].Version.Graph))
+	require.Empty(t, fgB[0].Version.Content)
+	require.Empty(t, fgB[0].Version.Source)
 
 	resC, err := repo.GetAllByCompany(teamCCtx, "co-1", domain.RulebookListOptions{Limit: 50})
 	require.NoError(t, err)

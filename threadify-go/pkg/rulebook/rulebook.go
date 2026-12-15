@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/threadify/engine/pkg/jsanalysis"
 	"modernc.org/quickjs"
 )
 
@@ -138,16 +139,18 @@ type NextTargetSpec struct {
 
 // Rule describes one rule, as declared in the rulebook.
 type Rule struct {
-	Name           string           `json:"name"`
-	Description    string           `json:"description"`
-	On             []string         `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and job events ("$job.completed", "$job.failed", "$job.*")
-	Before         []string         `json:"before"`
-	After          *AfterSpec       `json:"after,omitempty"`
-	Severity       string           `json:"severity"`
-	Triggers       []string         `json:"triggers,omitempty"`
-	NextTargets    []NextTargetSpec `json:"nextTargets,omitempty"`
-	StepReferences []string         `json:"stepReferences,omitempty"` // Inferred lookups; these do not imply required steps or ordering.
-	ProfileReads   []ProfileRead    `json:"profileReads,omitempty"`   // Statically extracted (and on publish, pinned) profile metric reads.
+	DependencyExpression *DependencyExpression `json:"dependencyExpression,omitempty"`
+	Name                 string                `json:"name"`
+	Description          string                `json:"description"`
+	On                   []string              `json:"on"` // step names, thread events ("$thread.completed", "$thread.cancelled", "$thread.*") and job events ("$job.completed", "$job.failed", "$job.*")
+	Before               []string              `json:"before"`
+	After                *AfterSpec            `json:"after,omitempty"`
+	Severity             string                `json:"severity"`
+	HasNonliteralTrigger bool                  `json:"-"` // Reviewed processes require literal job names.
+	Triggers             []string              `json:"triggers,omitempty"`
+	NextTargets          []NextTargetSpec      `json:"nextTargets,omitempty"`
+	StepReferences       []string              `json:"stepReferences,omitempty"` // Inferred lookups; these do not imply required steps or ordering.
+	ProfileReads         []ProfileRead         `json:"profileReads,omitempty"`   // Statically extracted (and on publish, pinned) profile metric reads.
 }
 
 // MatchesBefore reports whether any `before` pattern on the rule matches stepName.
@@ -162,13 +165,14 @@ func (r Rule) MatchesBefore(stepName string) bool {
 
 // Step is a recorded step as rules see it.
 type Step struct {
-	Name    string         `json:"name"`
-	Status  string         `json:"status"`
-	Context map[string]any `json:"context"`
-	Actor   string         `json:"actor"`
-	Service string         `json:"service"`
-	At      string         `json:"at"`
-	Retries int            `json:"retries"`
+	IdempotencyKey string         `json:"idempotencyKey,omitempty"`
+	Name           string         `json:"name"`
+	Status         string         `json:"status"`
+	Context        map[string]any `json:"context"`
+	Actor          string         `json:"actor"`
+	Service        string         `json:"service"`
+	At             string         `json:"at"`
+	Retries        int            `json:"retries"`
 }
 
 // Thread is the thread as rules see it. Steps are oldest first.
@@ -247,6 +251,7 @@ type TriggerAction struct {
 
 // Verdict is one rule's result.
 type Verdict struct {
+	RequiredSteps  []RequiredStep       `json:"requiredSteps,omitempty"`
 	Rule           string               `json:"rule"`
 	Outcome        string               `json:"outcome"`
 	Severity       string               `json:"severity"`
@@ -261,7 +266,9 @@ type Verdict struct {
 
 // Result is the outcome of one evaluation.
 type Result struct {
-	Verdicts []Verdict
+	RequiredSteps []RequiredStep
+	requiredIndex map[dependencyKey]struct{}
+	Verdicts      []Verdict
 	// Decision is set for TriggerBefore: deny if any rule denied, error if a
 	// rule failed to run and none denied, otherwise allow.
 	Decision string
@@ -348,6 +355,7 @@ func (b *Bundle) Evaluate(ctx context.Context, in Input) (*Result, error) {
 			return nil, err
 		}
 		mergeMemberResult(combined, m, res)
+		combined.AddRequirements(res.RequiredSteps)
 	}
 	if in.Trigger == TriggerBefore {
 		combined.Decision = decide(combined.Verdicts)
@@ -496,14 +504,20 @@ func Compile(code string, limits Limits) (*Rulebook, error) {
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &described); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 	}
+	module := sync.OnceValue(func() ruleModule { return inspectRuleModule(code) })
 	rules := make([]Rule, len(described.Rules))
 	for i, dr := range described.Rules {
 		r := dr.Rule
-		reads, err := ExtractRuleProfileReads(r, dr.CheckSource, code)
+		fn, err := jsanalysis.ParseFunction(dr.CheckSource)
+		if err != nil {
+			return nil, fmt.Errorf("%w: rule %q: parse check function: %v", ErrInvalidRulebook, r.Name, err)
+		}
+		reads, err := profileReads(r, fn, module)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidRulebook, err)
 		}
 		r.ProfileReads = reads
+		extractMetadata(&r, fn, module)
 		rules[i] = r
 	}
 	return &Rulebook{
@@ -602,6 +616,8 @@ func (rb *Rulebook) prepareVM(ctx context.Context, vm *quickjs.VM, in Input, pay
 }
 
 func recordRuleVerdict(result *Result, rulebookName string, v Verdict) {
+	result.AddRequirements(v.RequiredSteps)
+	v.RequiredSteps = nil
 	if v.CloseThread != nil {
 		v.CloseThread.Rule = v.Rule
 		v.CloseThread.SourceRulebook = rulebookName
@@ -772,6 +788,11 @@ func (rb *Rulebook) runRule(vm *quickjs.VM, index int) Verdict {
 	var v Verdict
 	if err := json.Unmarshal([]byte(fmt.Sprint(raw)), &v); err != nil {
 		return failed("Check returned an unreadable verdict")
+	}
+	if rule.DependencyExpression != nil && v.Outcome != OutcomeError && len(v.RequiredSteps) > 0 {
+		// Keep the evaluated tree with the first actual report. Skipped
+		// alternatives never become synthetic steps or comparison edges.
+		v.RequiredSteps[0].Group = rule.DependencyExpression.match(v.RequiredSteps)
 	}
 	return v
 }

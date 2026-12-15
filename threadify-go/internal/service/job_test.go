@@ -759,6 +759,38 @@ func (s *stubFlowRulebooks) ListForFlowGraph(_ context.Context, companyID, ruleb
 	return out, nil
 }
 
+func TestJobFlowGraphUsesOnlyStoredRuleMetadata(t *testing.T) {
+	const code = `
+const { rulebook, buildRule } = require("@threadify/rules");
+module.exports = rulebook("orders", [
+  buildRule("dispatch", {on: "paid", check({triggerStep: send}) { send("notify"); }})
+]);`
+	live := 1
+	version := codeVersion(t, code)
+	version.Status, version.Version = "live", live
+	books := &stubFlowRulebooks{
+		rulebooks: []*domain.StoredRulebook{{ID: "c1", Name: "orders", CompanyID: "co-1", LiveVersion: &live}},
+		versions:  map[string]*domain.StoredRulebookVersion{"c1@1": version},
+	}
+	svc := NewJobService(newMemJobStore(), nil, books, nil, nil, config.JobsConfig{}, zap.NewNop())
+	graph := func() *jobFlowGraphBuilder {
+		b := newJobFlowGraphBuilder(svc, "co-1", "", false)
+		b.loadRulebooks(context.Background())
+		return b
+	}
+	// The sync-time AST resolved the alias. Reads need neither code blob.
+	version.Content, version.Source = "", ""
+	require.Equal(t, []string{"rule:orders:dispatch"}, graph().referencedJobs["notify"])
+
+	// An older snapshot with no triggers is authoritative even if the
+	// repository happens to return executable code alongside it.
+	version.Graph = json.RawMessage(`{"format":"code","rules":[{"name":"stored","on":["paid"]}]}`)
+	version.Content = code
+	b := graph()
+	require.Empty(t, b.referencedJobs)
+	require.Contains(t, b.nodeMap, "rule:orders:stored")
+}
+
 func TestJobFlowGraphAndDiagnostics(t *testing.T) {
 	liveVer := 1
 	rbGraph, _ := json.Marshal(codeRulebookGraph{

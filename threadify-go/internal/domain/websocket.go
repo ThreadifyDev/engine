@@ -1,5 +1,7 @@
 package domain
 
+import "github.com/threadify/engine/pkg/rulebook"
+
 type ConnectCmd struct {
 	Action           string
 	ApiKey           string
@@ -49,6 +51,7 @@ type StartThreadResponse struct {
 }
 
 type RecordEventCmd struct {
+	RequiredSteps     []rulebook.RequiredStep `json:"-"` // Filled by the evaluator, never by the caller.
 	InvocationID      string
 	Action            string
 	ThreadID          string

@@ -7,7 +7,17 @@
 # - Example: threads(limit: 10) { steps { stepName } } = ~1100 points (may be rejected)
 # - Keep queries simple and use pagination to stay within limits
 
+type RequiredStep {
+  # The first evaluated leaf carries the group. Skipped branches have no result.
+  group: JSON
+  condition: String!
+  stepName: String!
+  idempotencyKey: String!
+  status: String!
+}
+
 type StepStateInfo {
+  requiredSteps: [RequiredStep!]!
   threadId: String!
   stepName: String!
   idempotencyKey: String!
@@ -19,6 +29,8 @@ type StepStateInfo {
   finishedAt: String
   latestStepID: String!
   previousStep: String
+  # Exact recorded predecessor, including its idempotency key, when available.
+  previousStepKey: String
   # Latest data from most recent history entry
   actor: String
   actorService: String

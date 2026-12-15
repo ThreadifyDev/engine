@@ -947,13 +947,14 @@ func ruleStepFromEvent(req *domain.RecordEventCmd, ownerID string, history []rul
 		}
 	}
 	return rulebook.Step{
-		Name:    req.StepName,
-		Status:  req.Status,
-		Context: convertContext(req.Context),
-		Actor:   ownerID,
-		Service: req.ServiceName,
-		At:      recordEventTimestamp(req).UTC().Format(time.RFC3339Nano),
-		Retries: retries,
+		Name:           req.StepName,
+		IdempotencyKey: req.IdempotencyKey,
+		Status:         req.Status,
+		Context:        convertContext(req.Context),
+		Actor:          ownerID,
+		Service:        req.ServiceName,
+		At:             recordEventTimestamp(req).UTC().Format(time.RFC3339Nano),
+		Retries:        retries,
 	}
 }
 

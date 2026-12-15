@@ -29,6 +29,22 @@ func NewStepStateRepository(pool *pgxpool.Pool) *StepStateRepository {
 // Step state should always come from thread_step_states table, not thread_activities
 // For activity/event history, use GetStepHistoryWithPermissionCheck()
 
+// The archive keeps the predecessor name. Only use the live composite key
+// for the same attempt, and never disclose another actor's key on own-only reads.
+func stepStateSelect(actorFilter *string) string {
+	columns := `SELECT s.id, s.thread_id, s.step_name, s.idempotency_key, s.status,
+		s.retry_count, s.first_seen_at, s.last_updated_at, s.started_at, s.finished_at,
+		s.previous_step, s.actor, s.actor_service, s.latest_context, `
+	if actorFilter != nil {
+		return columns + `NULL::text, NULL::jsonb FROM thread_step_states s`
+	}
+	return columns + `NULLIF(l.previous_step, ''), s.required_steps
+		FROM thread_step_states s
+		LEFT JOIN thread_live_step_states l
+		  ON l.thread_id = s.thread_id AND l.step_name = s.step_name
+		  AND l.idempotency_key = s.idempotency_key AND l.latest_step_id = s.id`
+}
+
 // GetStepsBatch retrieves steps for multiple threads from thread_step_states table in a single query
 // Returns a map of threadID -> list of step states
 func (r *StepStateRepository) GetStepsBatch(ctx context.Context, threadIDs []string) (map[string][]*domain.StepStateInfo, error) {
@@ -36,25 +52,9 @@ func (r *StepStateRepository) GetStepsBatch(ctx context.Context, threadIDs []str
 		return make(map[string][]*domain.StepStateInfo), nil
 	}
 
-	query := `
-		SELECT 
-			id,
-			thread_id,
-			step_name,
-			idempotency_key,
-			status,
-			retry_count,
-			first_seen_at,
-			last_updated_at,
-			started_at,
-			finished_at,
-			previous_step,
-			actor,
-			actor_service,
-			latest_context
-		FROM thread_step_states
-		WHERE thread_id = ANY($1)
-		ORDER BY thread_id, first_seen_at ASC
+	query := stepStateSelect(nil) + `
+		WHERE s.thread_id = ANY($1)
+		ORDER BY s.thread_id, s.first_seen_at ASC
 	`
 
 	rows, err := r.pool.Query(ctx, query, threadIDs)
@@ -98,6 +98,8 @@ func scanStepStateRow(rows pgx.Rows) (*domain.StepStateInfo, error) {
 		&actor,
 		&actorService,
 		&latestContext,
+		&step.PreviousStepKey,
+		&step.RequiredSteps,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to scan step: %w", err)
@@ -158,23 +160,7 @@ func buildStepsWithPermissionQuery(
 ) (string, []interface{}) {
 	// Build query with company-level permission filtering
 	// Users can view steps if they have access to the thread (company-wide or cross-company sharing)
-	query := `
-		SELECT 
-			s.id,
-			s.thread_id,
-			s.step_name,
-			s.idempotency_key,
-			s.status,
-			s.retry_count,
-			s.first_seen_at,
-			s.last_updated_at,
-			s.started_at,
-			s.finished_at,
-			s.previous_step,
-			s.actor,
-			s.actor_service,
-			s.latest_context
-		FROM thread_step_states s
+	query := stepStateSelect(actorFilter) + `
 		INNER JOIN threads t ON s.thread_id = t.id
 		WHERE s.thread_id = $1
 		  AND t.company_id = $2

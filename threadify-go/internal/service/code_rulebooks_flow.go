@@ -136,6 +136,12 @@ func (s *NotificationService) runCodeRulebookValidation(
 		return
 	}
 	committer, canMergeCommit := s.stepStateRepo.(codeRulebookStepCommitter)
+	// Resolve the same key for the rule log and archive, including unkeyed reports.
+	event := *req
+	if event.IdempotencyKey == "" {
+		event.IdempotencyKey = stepID
+	}
+	req = &event
 	ruleStep, result, err := s.evaluateCodeRulebookStep(ctx, rb, thread, stepName, ownerID, req, canMergeCommit)
 	if err != nil {
 		s.logger.Error("rulebook evaluation failed", zap.String("thread_id", threadID), zap.Error(err))
@@ -143,10 +149,8 @@ func (s *NotificationService) runCodeRulebookValidation(
 		return
 	}
 
+	req.RequiredSteps = result.RequiredSteps
 	idempKey := req.IdempotencyKey
-	if idempKey == "" {
-		idempKey = stepID
-	}
 	at := recordEventTimestamp(req)
 	notifications := buildCodeRulebookStepNotifications(rb.Name(), threadID, stepID, stepName, ownerID, thread, req, result.Verdicts, at)
 	s.logger.Debug("rulebook checked step",
@@ -390,6 +394,12 @@ func (s *NotificationService) processCodeRulebookCommit(
 		return false
 	}
 
+	if len(result.GrantRequirements) > 0 {
+		var combined rulebook.Result
+		combined.AddRequirements(result.GrantRequirements)
+		combined.AddRequirements(req.RequiredSteps)
+		req.RequiredSteps = combined.RequiredSteps
+	}
 	executionNotif, validationNotif := buildCodeRulebookCommitNotifications(
 		threadID, stepID, stepName, ownerID, thread.RulebookName, originalStatus, idempotencyKey, req.Context, summary, eventTimestamp,
 	)
@@ -650,6 +660,7 @@ func (s *ThreadService) evaluateCodeCanBeforeWithSnapshot(ctx context.Context, r
 	if err != nil {
 		return s.handleCodeCanBeforeError(ctx, rb, req, owner, thread, reply, len(matched) > 0, err), nil, true
 	}
+	reply.GrantRequirements = result.RequiredSteps
 	if len(result.NextSteps) > 0 {
 		reply.NextSteps = result.NextSteps
 	}
@@ -731,6 +742,7 @@ func (s *ThreadService) handleCodeCan(ctx context.Context, req domain.WaitReques
 			return earlyReply
 		}
 	}
+	req.GrantRequirements = reply.GrantRequirements
 	claimResult, err := s.claimCodeCan(ctx, rb, req, owner, thread, outcome)
 	if err != nil {
 		reply.Decision, reply.Message = "unavailable", "Live validation state unavailable"

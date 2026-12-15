@@ -20,26 +20,28 @@ const (
 // idempotent reservation and Context is the data the step will be reported with.
 // For `waitFor`, StepID selects one exact event instead of the latest report.
 type WaitRequest struct {
-	Action       string         `json:"action"`
-	Await        bool           `json:"await,omitempty"`
-	TimeoutMs    int            `json:"timeoutMs,omitempty"`
-	ThreadID     string         `json:"threadId"`
-	StepName     string         `json:"stepName"`
-	StepID       string         `json:"stepId,omitempty"`
-	InvocationID string         `json:"invocationId,omitempty"`
-	Context      map[string]any `json:"context,omitempty"`
-	Cancel       bool           `json:"cancel,omitempty"`
+	GrantRequirements []rulebook.RequiredStep `json:"-"`
+	Action            string                  `json:"action"`
+	Await             bool                    `json:"await,omitempty"`
+	TimeoutMs         int                     `json:"timeoutMs,omitempty"`
+	ThreadID          string                  `json:"threadId"`
+	StepName          string                  `json:"stepName"`
+	StepID            string                  `json:"stepId,omitempty"`
+	InvocationID      string                  `json:"invocationId,omitempty"`
+	Context           map[string]any          `json:"context,omitempty"`
+	Cancel            bool                    `json:"cancel,omitempty"`
 }
 
 type WaitResult struct {
-	Action       string `json:"action"`
-	Status       string `json:"status"`
-	ThreadID     string `json:"threadId"`
-	StepName     string `json:"stepName"`
-	StepID       string `json:"stepId,omitempty"`
-	InvocationID string `json:"invocationId,omitempty"`
+	GrantRequirements []rulebook.RequiredStep `json:"-"`
+	Action            string                  `json:"action"`
+	Status            string                  `json:"status"`
+	ThreadID          string                  `json:"threadId"`
+	StepName          string                  `json:"stepName"`
+	StepID            string                  `json:"stepId,omitempty"`
+	InvocationID      string                  `json:"invocationId,omitempty"`
 	// StepStatus is the status the event was reported with (success, failed, error).
-	StepStatus string      `json:"stepStatus,omitempty"`
+	StepStatus string                         `json:"stepStatus,omitempty"`
 	Decision   string                         `json:"decision"` // allowed, denied, pending, passed, violated, failed, unvalidated, cancelled, timed_out, unavailable
 	Message    string                         `json:"message,omitempty"`
 	Violations []Violation                    `json:"violations,omitempty"`

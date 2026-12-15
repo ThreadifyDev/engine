@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { Code, Users } from 'lucide-react';
-import { graphqlClient, type StepStateInfo } from '~/lib/graphql';
+import { graphqlClient, type StepHistory, type StepStateInfo } from '~/lib/graphql';
+import { RecordedActor } from './RecordedActor';
 
 interface ParticipantsViewProps {
   threadId: string;
   steps: StepStateInfo[];
-  stepHistory?: any[];
+  stepHistory?: StepHistory[];
   selectedService?: string | null;
   onServiceSelect?: (service: string | null) => void;
 }
@@ -18,23 +19,24 @@ export function ParticipantsView({
 }: ParticipantsViewProps) {
   // Extract unique services and actor IDs from StepHistory objects
   const services = new Set<string>();
-  const actorIds = new Set<string>();
-
-  steps.forEach(step => {
-    if (step.actorService) services.add(step.actorService);
-    if (step.actor) actorIds.add(step.actor);
-  });
-  
-  stepHistory?.forEach(item => {
-    if (item.actorService) services.add(item.actorService);
-    if (item.actor) actorIds.add(item.actor);
-  });
+  const actorServices = new Map<string, Set<string>>();
+  function collect({ actor, actorService }: Pick<StepStateInfo, 'actor' | 'actorService'>) {
+    const service = actorService?.trim();
+    if (service) services.add(service);
+    if (!actor) return;
+    const recorded = actorServices.get(actor) ?? new Set<string>();
+    if (service) recorded.add(service);
+    actorServices.set(actor, recorded);
+  }
+  steps.forEach(collect);
+  stepHistory?.forEach(collect);
+  const actorIds = Array.from(actorServices.keys());
 
   // Fetch resolved actor names - MUST be called before any conditional returns
   const { data: resolvedActors, isLoading: isLoadingActors, isError: actorLookupFailed } = useQuery({
-    queryKey: ['resolveActors', Array.from(actorIds)],
-    queryFn: () => graphqlClient.resolveActors(Array.from(actorIds)),
-    enabled: actorIds.size > 0,
+    queryKey: ['resolveActors', actorIds],
+    queryFn: () => graphqlClient.resolveActors(actorIds),
+    enabled: actorIds.length > 0,
   });
   const actorsById = new Map(resolvedActors?.map(actor => [actor.id, actor]));
 
@@ -82,23 +84,22 @@ export function ParticipantsView({
       <div>
         <h5 className="font-semibold text-gray-900 mb-3 flex items-center gap-2 text-sm">
           <Users className="w-4 h-4" />
-          Actors ({actorIds.size})
+          Actors ({actorIds.length})
         </h5>
         {isLoadingActors ? (
           <p className="text-sm text-gray-500">Loading actor information...</p>
-        ) : actorIds.size > 0 ? (
+        ) : actorIds.length > 0 ? (
           <div className="space-y-2">
-            {Array.from(actorIds).map(id => {
+            {Array.from(actorServices, ([id, recorded]) => {
               const actor = actorsById.get(id);
               return (
                 <div key={id} className="bg-gray-50 border-2 border-ink rounded-md p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm text-gray-900 break-all">{actor?.name || id}</div>
-                      {!actor && (
-                        <div className="text-xs text-gray-500 mt-1">
-                          {actorLookupFailed ? 'Actor details could not be loaded' : 'Recorded actor ID'}
-                        </div>
+                      {actor?.name?.trim() ? (
+                        <div className="font-medium text-sm text-gray-900 break-all">{actor.name}</div>
+                      ) : (
+                        <RecordedActor id={id} services={Array.from(recorded)} failed={actorLookupFailed} />
                       )}
                       {actor?.companyName && (
                         <div className="text-xs text-gray-500 mt-1">{actor.companyName}</div>

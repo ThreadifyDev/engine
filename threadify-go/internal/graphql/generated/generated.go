@@ -16,6 +16,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/introspection"
 	"github.com/threadify/engine/internal/domain"
 	"github.com/threadify/engine/internal/graphql/scalars"
+	"github.com/threadify/engine/pkg/rulebook"
 	gqlparser "github.com/vektah/gqlparser/v2"
 	"github.com/vektah/gqlparser/v2/ast"
 )
@@ -34,6 +35,7 @@ type ResolverRoot interface {
 	HashChainStatus() HashChainStatusResolver
 	Mutation() MutationResolver
 	Query() QueryResolver
+	RequiredStep() RequiredStepResolver
 	RulebookDeprecation() RulebookDeprecationResolver
 	RulebookImporter() RulebookImporterResolver
 	StepHistory() StepHistoryResolver
@@ -528,6 +530,14 @@ type ComplexityRoot struct {
 		VerifyThreadIntegrity        func(childComplexity int, threadID string) int
 	}
 
+	RequiredStep struct {
+		Condition      func(childComplexity int) int
+		Group          func(childComplexity int) int
+		IdempotencyKey func(childComplexity int) int
+		Status         func(childComplexity int) int
+		StepName       func(childComplexity int) int
+	}
+
 	Rulebook struct {
 		CreatedAt         func(childComplexity int) int
 		DeprecatedImports func(childComplexity int) int
@@ -830,6 +840,8 @@ type ComplexityRoot struct {
 		LatestStepID      func(childComplexity int) int
 		PrevHash          func(childComplexity int) int
 		PreviousStep      func(childComplexity int) int
+		PreviousStepKey   func(childComplexity int) int
+		RequiredSteps     func(childComplexity int) int
 		RetryCount        func(childComplexity int) int
 		StartedAt         func(childComplexity int) int
 		Status            func(childComplexity int) int
@@ -1060,6 +1072,9 @@ type QueryResolver interface {
 	RulebookPaths(ctx context.Context, selectors RulebookThreadSelector, thresholds *RulebookPathThresholds) (*RulebookPaths, error)
 	RulebookDraft(ctx context.Context, input RulebookDraftInput) (*RulebookDraft, error)
 	RulebookViolations(ctx context.Context, rulebookName *string, refKey *string, refValue *string, severity []string, startedAfter *string, startedBefore *string, team *string, limit *int, offset *int) ([]*domain.ThreadNotification, error)
+}
+type RequiredStepResolver interface {
+	Group(ctx context.Context, obj *rulebook.RequiredStep) (scalars.JSON, error)
 }
 type RulebookDeprecationResolver interface {
 	DeprecatedAt(ctx context.Context, obj *domain.RulebookDeprecation) (string, error)
@@ -3536,6 +3551,37 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 
 		return e.ComplexityRoot.Query.VerifyThreadIntegrity(childComplexity, args["threadId"].(string)), true
 
+	case "RequiredStep.condition":
+		if e.ComplexityRoot.RequiredStep.Condition == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RequiredStep.Condition(childComplexity), true
+	case "RequiredStep.group":
+		if e.ComplexityRoot.RequiredStep.Group == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RequiredStep.Group(childComplexity), true
+	case "RequiredStep.idempotencyKey":
+		if e.ComplexityRoot.RequiredStep.IdempotencyKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RequiredStep.IdempotencyKey(childComplexity), true
+	case "RequiredStep.status":
+		if e.ComplexityRoot.RequiredStep.Status == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RequiredStep.Status(childComplexity), true
+	case "RequiredStep.stepName":
+		if e.ComplexityRoot.RequiredStep.StepName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.RequiredStep.StepName(childComplexity), true
+
 	case "Rulebook.createdAt":
 		if e.ComplexityRoot.Rulebook.CreatedAt == nil {
 			break
@@ -4837,6 +4883,18 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.StepStateInfo.PreviousStep(childComplexity), true
+	case "StepStateInfo.previousStepKey":
+		if e.ComplexityRoot.StepStateInfo.PreviousStepKey == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StepStateInfo.PreviousStepKey(childComplexity), true
+	case "StepStateInfo.requiredSteps":
+		if e.ComplexityRoot.StepStateInfo.RequiredSteps == nil {
+			break
+		}
+
+		return e.ComplexityRoot.StepStateInfo.RequiredSteps(childComplexity), true
 	case "StepStateInfo.retryCount":
 		if e.ComplexityRoot.StepStateInfo.RetryCount == nil {
 			break
@@ -5683,7 +5741,17 @@ var sources = []*ast.Source{
 # - Example: threads(limit: 10) { steps { stepName } } = ~1100 points (may be rejected)
 # - Keep queries simple and use pagination to stay within limits
 
+type RequiredStep {
+  # The first evaluated leaf carries the group. Skipped branches have no result.
+  group: JSON
+  condition: String!
+  stepName: String!
+  idempotencyKey: String!
+  status: String!
+}
+
 type StepStateInfo {
+  requiredSteps: [RequiredStep!]!
   threadId: String!
   stepName: String!
   idempotencyKey: String!
@@ -5695,6 +5763,8 @@ type StepStateInfo {
   finishedAt: String
   latestStepID: String!
   previousStep: String
+  # Exact recorded predecessor, including its idempotency key, when available.
+  previousStepKey: String
   # Latest data from most recent history entry
   actor: String
   actorService: String
@@ -7806,6 +7876,22 @@ func (ec *executionContext) childFields_ProfilesSdk(ctx context.Context, field g
 	return nil, fmt.Errorf("no field named %q was found under type ProfilesSdk", field.Name)
 }
 
+func (ec *executionContext) childFields_RequiredStep(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "group":
+		return ec.fieldContext_RequiredStep_group(ctx, field)
+	case "condition":
+		return ec.fieldContext_RequiredStep_condition(ctx, field)
+	case "stepName":
+		return ec.fieldContext_RequiredStep_stepName(ctx, field)
+	case "idempotencyKey":
+		return ec.fieldContext_RequiredStep_idempotencyKey(ctx, field)
+	case "status":
+		return ec.fieldContext_RequiredStep_status(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type RequiredStep", field.Name)
+}
+
 func (ec *executionContext) childFields_Rulebook(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
 	case "id":
@@ -8386,6 +8472,8 @@ func (ec *executionContext) childFields_StepIntegrityStatus(ctx context.Context,
 
 func (ec *executionContext) childFields_StepStateInfo(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
+	case "requiredSteps":
+		return ec.fieldContext_StepStateInfo_requiredSteps(ctx, field)
 	case "threadId":
 		return ec.fieldContext_StepStateInfo_threadId(ctx, field)
 	case "stepName":
@@ -8408,6 +8496,8 @@ func (ec *executionContext) childFields_StepStateInfo(ctx context.Context, field
 		return ec.fieldContext_StepStateInfo_latestStepID(ctx, field)
 	case "previousStep":
 		return ec.fieldContext_StepStateInfo_previousStep(ctx, field)
+	case "previousStepKey":
+		return ec.fieldContext_StepStateInfo_previousStepKey(ctx, field)
 	case "actor":
 		return ec.fieldContext_StepStateInfo_actor(ctx, field)
 	case "actorService":
@@ -19877,6 +19967,121 @@ func (ec *executionContext) fieldContext_Query___schema(_ context.Context, field
 	return fc, nil
 }
 
+func (ec *executionContext) _RequiredStep_group(ctx context.Context, field graphql.CollectedField, obj *rulebook.RequiredStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RequiredStep_group(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return ec.Resolvers.RequiredStep().Group(ctx, obj)
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v scalars.JSON) graphql.Marshaler {
+			return ec.marshalOJSON2githubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋscalarsᚐJSON(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_RequiredStep_group(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RequiredStep", field, true, true, "JSON")
+}
+
+func (ec *executionContext) _RequiredStep_condition(ctx context.Context, field graphql.CollectedField, obj *rulebook.RequiredStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RequiredStep_condition(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Condition, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RequiredStep_condition(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RequiredStep", field, false, false, "String")
+}
+
+func (ec *executionContext) _RequiredStep_stepName(ctx context.Context, field graphql.CollectedField, obj *rulebook.RequiredStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RequiredStep_stepName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.StepName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RequiredStep_stepName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RequiredStep", field, false, false, "String")
+}
+
+func (ec *executionContext) _RequiredStep_idempotencyKey(ctx context.Context, field graphql.CollectedField, obj *rulebook.RequiredStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RequiredStep_idempotencyKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.IdempotencyKey, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RequiredStep_idempotencyKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RequiredStep", field, false, false, "String")
+}
+
+func (ec *executionContext) _RequiredStep_status(ctx context.Context, field graphql.CollectedField, obj *rulebook.RequiredStep) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_RequiredStep_status(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Status, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_RequiredStep_status(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("RequiredStep", field, false, false, "String")
+}
+
 func (ec *executionContext) _Rulebook_id(ctx context.Context, field graphql.CollectedField, obj *Rulebook) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -24760,6 +24965,38 @@ func (ec *executionContext) fieldContext_StepIntegrityStatus_error(_ context.Con
 	return graphql.NewScalarFieldContext("StepIntegrityStatus", field, false, false, "String")
 }
 
+func (ec *executionContext) _StepStateInfo_requiredSteps(ctx context.Context, field graphql.CollectedField, obj *domain.StepStateInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StepStateInfo_requiredSteps(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.RequiredSteps, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []rulebook.RequiredStep) graphql.Marshaler {
+			return ec.marshalNRequiredStep2ᚕgithubᚗcomᚋthreadifyᚋengineᚋpkgᚋrulebookᚐRequiredStepᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_StepStateInfo_requiredSteps(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "StepStateInfo",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_RequiredStep(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
 func (ec *executionContext) _StepStateInfo_threadId(ctx context.Context, field graphql.CollectedField, obj *domain.StepStateInfo) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
 		ctx,
@@ -25010,6 +25247,29 @@ func (ec *executionContext) _StepStateInfo_previousStep(ctx context.Context, fie
 	)
 }
 func (ec *executionContext) fieldContext_StepStateInfo_previousStep(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("StepStateInfo", field, false, false, "String")
+}
+
+func (ec *executionContext) _StepStateInfo_previousStepKey(ctx context.Context, field graphql.CollectedField, obj *domain.StepStateInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_StepStateInfo_previousStepKey(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PreviousStepKey, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_StepStateInfo_previousStepKey(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("StepStateInfo", field, false, false, "String")
 }
 
@@ -32998,6 +33258,60 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 	return out
 }
 
+var requiredStepImplementors = []string{"RequiredStep"}
+
+func (ec *executionContext) _RequiredStep(ctx context.Context, sel ast.SelectionSet, obj *rulebook.RequiredStep) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, requiredStepImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("RequiredStep")
+		case "group":
+			out.ResolveConcurrently(ec.OperationContext, &deferred, i,
+				true, false,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._RequiredStep_group(ctx, field, obj)
+				})
+		case "condition":
+			out.Values[i] = ec._RequiredStep_condition(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "stepName":
+			out.Values[i] = ec._RequiredStep_stepName(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "idempotencyKey":
+			out.Values[i] = ec._RequiredStep_idempotencyKey(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "status":
+			out.Values[i] = ec._RequiredStep_status(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var rulebookImplementors = []string{"Rulebook"}
 
 func (ec *executionContext) _Rulebook(ctx context.Context, sel ast.SelectionSet, obj *Rulebook) graphql.Marshaler {
@@ -34847,6 +35161,11 @@ func (ec *executionContext) _StepStateInfo(ctx context.Context, sel ast.Selectio
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("StepStateInfo")
+		case "requiredSteps":
+			out.Values[i] = ec._StepStateInfo_requiredSteps(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
 		case "threadId":
 			out.Values[i] = ec._StepStateInfo_threadId(ctx, field, obj)
 			if out.Values[i] == graphql.Null {
@@ -34901,6 +35220,11 @@ func (ec *executionContext) _StepStateInfo(ctx context.Context, sel ast.Selectio
 			}
 		case "previousStep":
 			out.Values[i] = ec._StepStateInfo_previousStep(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				atomic.AddUint32(&out.Invalids, 1)
+			}
+		case "previousStepKey":
+			out.Values[i] = ec._StepStateInfo_previousStepKey(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
 				atomic.AddUint32(&out.Invalids, 1)
 			}
@@ -37000,6 +37324,26 @@ func (ec *executionContext) marshalNProfilesSdk2ᚖgithubᚗcomᚋthreadifyᚋen
 		return graphql.Null
 	}
 	return ec._ProfilesSdk(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNRequiredStep2githubᚗcomᚋthreadifyᚋengineᚋpkgᚋrulebookᚐRequiredStep(ctx context.Context, sel ast.SelectionSet, v rulebook.RequiredStep) graphql.Marshaler {
+	return ec._RequiredStep(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNRequiredStep2ᚕgithubᚗcomᚋthreadifyᚋengineᚋpkgᚋrulebookᚐRequiredStepᚄ(ctx context.Context, sel ast.SelectionSet, v []rulebook.RequiredStep) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNRequiredStep2githubᚗcomᚋthreadifyᚋengineᚋpkgᚋrulebookᚐRequiredStep(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalNRulebook2ᚕᚖgithubᚗcomᚋthreadifyᚋengineᚋinternalᚋgraphqlᚋgeneratedᚐRulebookᚄ(ctx context.Context, sel ast.SelectionSet, v []*Rulebook) graphql.Marshaler {

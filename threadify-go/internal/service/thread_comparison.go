@@ -62,7 +62,7 @@ type ComparisonFlowEdge struct {
 	ID       string `json:"id"`
 	From     string `json:"from"`
 	To       string `json:"to"`
-	Kind     string `json:"kind"` // "actual_sequence" | "references_step" | "expects_next" | "expected_start" | "triggers_job" | "records_step"
+	Kind     string `json:"kind"` // "actual_sequence" | "references_step" | "requires_step" | "expects_next" | "expected_start" | "triggers_job" | "records_step"
 	Label    string `json:"label,omitempty"`
 	Status   string `json:"status"`
 	Animated bool   `json:"animated"`
@@ -143,10 +143,7 @@ func threadCompBuildWantedJobSet(names []string) map[string]bool {
 func threadCompBuildJobSpec(rec domain.LiveJobRecord) ComparisonJobSpec {
 	var declared []string
 	_ = json.Unmarshal(rec.Version.DeclaredStepsJSON, &declared)
-	fusedOps := job.ExtractDeclaredFusedOps(rec.Version.CompiledJS)
-	if len(fusedOps) == 0 && rec.Version.SourceTS != "" {
-		fusedOps = job.ExtractDeclaredFusedOps(rec.Version.SourceTS)
-	}
+	fusedOps := job.GraphFusedOps(rec.Version.CompiledJS, rec.Version.SourceTS)
 	return ComparisonJobSpec{
 		Name:            rec.Job.Name,
 		Version:         rec.Version.Version,
@@ -266,6 +263,7 @@ func BuildThreadComparisonFlow(in ThreadComparisonInput) *ThreadComparisonFlow {
 	b.collectExpectedPatterns()
 	b.buildStepNodesAndSpine()
 	b.applyRuleExpectationsAndChecks()
+	b.wireDependencies()
 	b.wireActiveNextSteps()
 	b.buildJobNodesAndEdges()
 	b.wireExpectedEntrySteps()
@@ -433,6 +431,11 @@ func (b *comparisonBuilder) indexMatchedPatterns() {
 }
 
 func (b *comparisonBuilder) collectExpectedPatterns() {
+	for _, call := range b.actualSteps {
+		for _, dep := range call.RequiredSteps {
+			b.addReferencedPattern(dep.StepName)
+		}
+	}
 	if b.hasRulebook {
 		for idx, m := range b.in.Bundle.Members {
 			b.collectRulebookMemberPatterns(idx, m)
@@ -853,6 +856,23 @@ func (b *comparisonBuilder) attachRuleCheckToHosts(rbName string, r rulebook.Rul
 	}
 }
 
+// Conditional checks can require different steps for each call. Only draw
+// relationships actually recorded by the check.
+func (b *comparisonBuilder) wireDependencies() {
+	for _, call := range b.actualSteps {
+		for _, dep := range call.RequiredSteps {
+			// A false predicate can be part of a passing OR or negation.
+			status, label := "matched", "check true"
+			if !dep.Satisfied() {
+				status, label = "reference", "check false"
+			}
+			b.upsertEdge(ComparisonFlowEdge{
+				From: "step:" + dep.StepName, To: "step:" + call.StepName, Kind: "requires_step", Label: label, Status: status,
+			})
+		}
+	}
+}
+
 func (b *comparisonBuilder) wireRuleStepReferences(r rulebook.Rule, hostNodeIDs []string) {
 	// Static lookups identify references, not mandatory prerequisites. A
 	// failed verdict belongs to the check, not to every step it can read.
@@ -1256,7 +1276,7 @@ func (b *comparisonBuilder) buildJobNodesAndEdges() {
 func (b *comparisonBuilder) collectExpectedIncomingTargets() map[string]bool {
 	hasExpectedIncoming := map[string]bool{}
 	for _, e := range b.edges {
-		if e.Kind == "expects_next" || e.Kind == "records_step" {
+		if e.Kind == "requires_step" || e.Kind == "expects_next" || e.Kind == "records_step" {
 			hasExpectedIncoming[e.To] = true
 		}
 	}

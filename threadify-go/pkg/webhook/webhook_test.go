@@ -175,3 +175,20 @@ module.exports.default = webhook("reserved-ref-bad", {
 		})
 	}
 }
+
+func TestWebhookDeclaredStepsFromOutputs(t *testing.T) {
+	require.Equal(t, []string{"yes", "no"}, ExtractDeclaredSteps(`return {step:event.ok?"yes":"no"}`))
+	src := `const {webhook}=require("@threadify/webhooks");
+    const note='step: "quoted"';
+    module.exports=webhook("payments",{on:["demo.paid"],handle(event){
+        const ignored={step:"unused"};
+        const helper=()=>{return {step:"nested"}};
+        // step:"comment"
+        const step=event.body.paid ? "Card payment" :
+            (event.body.cash ? "cash" : "rejected");
+        const result={step,context:{step:"nested-value"}};
+        if (event.body.retry) return {"step":"retry"};
+        return event.body.check ? result : {step:"prefix" + event.event};
+    }});`
+	require.Equal(t, []string{"retry", "Card payment", "cash", "rejected"}, ExtractDeclaredSteps(src))
+}

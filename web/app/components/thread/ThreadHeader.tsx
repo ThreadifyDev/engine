@@ -33,6 +33,7 @@ export interface ThreadHeaderProps {
   onInvite?: () => void;
   onEndThread?: () => void;
   onDeleteThread?: () => void;
+  onOpenValidations?: () => void;
 }
 
 const emailInName = /[^\s@]+@[^\s@]+\.[^\s@]+/;
@@ -73,6 +74,7 @@ export function ThreadHeader({
   onInvite,
   onEndThread,
   onDeleteThread,
+  onOpenValidations,
 }: ThreadHeaderProps) {
   const { can } = usePermissions();
   const [copied, setCopied] = useState(false);
@@ -252,13 +254,16 @@ export function ThreadHeader({
             {streaming && <span className="sr-only">, {connectionLabel}</span>}
           </span>
           {totalViolationCount > 0 && (
-            <span
+            <button
+              type="button"
+              onClick={onOpenValidations}
+              disabled={!onOpenValidations}
               className="inline-flex items-center gap-1.5 rounded-lg bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-900 lg:rounded-full lg:border-2 lg:border-ink lg:bg-peach lg:px-2.5 lg:font-extrabold lg:text-ink lg:shadow-sm"
               title={`${totalViolationCount} rulebook ${totalViolationCount === 1 ? 'violation' : 'violations'} recorded on this thread`}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-orange-800 shrink-0" />
               {totalViolationCount} {totalViolationCount === 1 ? 'Violation' : 'Violations'}
-            </span>
+            </button>
           )}
 
           {/* Post-Quantum Cryptographic Integrity Badge & Popover */}

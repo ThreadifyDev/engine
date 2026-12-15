@@ -133,6 +133,7 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 	var retryCount int
 	var firstSeen time.Time
 	var newSuccessOrder, newStateVer, stepSeq int64
+	var grantRequirements []rulebook.RequiredStep
 
 	err = r.pool.QueryRow(ctx, `
 		WITH t AS (
@@ -204,6 +205,7 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 			  AND thread_step_grants.thread_id = $1
 			  AND thread_step_grants.invocation_id = $11::varchar
 			  AND thread_step_grants.decision = 'allowed'
+ RETURNING thread_step_grants.required_steps
 		),
 		wf AS (
 			INSERT INTO job_runs (`+JobRunInsertColumns+`)
@@ -218,13 +220,14 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 		       COALESCE((SELECT success_order FROM upd), 0),
 		       COALESCE((SELECT state_version FROM upd), t.state_version),
 		       COALESCE((SELECT seq FROM step_log), 0),
+ (SELECT required_steps FROM gr),
 		       CASE WHEN EXISTS (SELECT 1 FROM ins) THEN pg_notify($16, $17) END
 		FROM t`,
 		params.ThreadID, params.StepName, params.IdempotencyKey, params.StepID,
 		finalStatus, ts, params.Actor, nowMicro, stepKey,
 		stepJSON, waitResult.InvocationID, waitResult.Decision, waitJSON, pendingState,
 		clearBarrier, waitChangesChannel, notifyPayload, jobRunsParam(params.JobRunsJSON),
-	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder, &newStateVer, &stepSeq, new(interface{}))
+	).Scan(&threadStatus, &retryCount, &firstSeen, &prevStep, &newSuccessOrder, &newStateVer, &stepSeq, &grantRequirements, new(interface{}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("thread not found: %s", params.ThreadID)
 	}
@@ -241,6 +244,7 @@ func (r *LiveStepStateRepository) commitCodeRulebookStep(
 	r.notifyStepCommitted(params, stepSeq, ruleStep, newStateVer)
 
 	return &domain.StepStateResult{
+		GrantRequirements:    grantRequirements,
 		SuccessOrder:         newSuccessOrder,
 		Status:               finalStatus,
 		RetryCount:           retryCount,

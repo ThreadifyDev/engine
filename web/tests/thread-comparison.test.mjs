@@ -12,11 +12,16 @@ const output = await build({
       import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
       import { ComparisonNodeDetail } from './app/components/thread/ComparisonNodeDetail';
       import { ThreadHeader } from './app/components/thread/ThreadHeader';
+      import { StepDetailContent } from './app/components/thread/StepDetailContent';
       import { RuleDetails } from './app/components/thread/ExecutionRules';
       import { NotificationDetailView } from './app/components/thread/NotificationDetailView';
       import { ComparisonToolbar } from './app/components/thread/ComparisonToolbar';
       import { summarizeComparisonFlow, buildComparisonLayout } from './app/components/thread/comparison-layout';
       export { summarizeComparisonFlow, buildComparisonLayout };
+      export const renderStep = (validations, props = {}) => renderToStaticMarkup(
+        <StepDetailContent step={{stepName: 'Risk', status: 'success', retryCount: 0,
+          firstSeenAt: '2026-10-12T10:00:00Z', lastUpdatedAt: '2026-10-12T10:00:00Z'}}
+          validations={validations} showContext={false} {...props} />);
       export const renderHeader = (thread, liveConnected, isRefetching = false) => renderToStaticMarkup(
         <StaticRouter location="/">
           <QueryClientProvider client={new QueryClient()}>
@@ -45,6 +50,20 @@ new Function('require', 'module', 'exports', output.outputFiles[0].text)(
   createRequire(import.meta.url), compiled, compiled.exports,
 );
 const { renderDetail, renderHeader, renderChecks, renderNotification, renderToolbar, summarizeComparisonFlow, buildComparisonLayout } = compiled.exports;
+
+test('step warnings put severity and time before the message and only offer useful filters', () => {
+  const warning = { stepName: 'Risk', timestamp: '2026-10-12T10:00:00Z', validationId: 'slow',
+    warningCount: 1, validations: [{message: 'Risk check took 180 ms'}] };
+  const passed = { ...warning, validationId: 'passed', warningCount: 0, validations: [] };
+  const single = compiled.exports.renderStep([warning, passed]);
+  assert.match(single, /Validation Issues \(1\).*Warning.*<time .*Risk check took 180 ms/);
+  assert.doesNotMatch(single, /<select|Validation completed/);
+  const mixed = compiled.exports.renderStep([warning, { ...passed, validationId: 'limit', criticalCount: 1,
+    validations: [{ message: 'Limit exceeded', field: 'amount' }] }]);
+  assert.match(mixed, /Filter validation issues by severity.*All \(2\).*Critical \(1\).*Warning \(1\)/);
+  assert.match(mixed, /Limit exceeded.*amount/);
+  assert.doesNotMatch(mixed, /Info \(0\)/);
+});
 
 const checkout = {
   id: 'step:checkout', kind: 'step', label: 'checkout', status: 'passed', expected: true, actual: true,
@@ -208,4 +227,41 @@ test('Compare fits the full route back to a repeated step in both orientations',
       }
     }
   }
+});
+
+test('Previous Steps lists recorded requirements, including failed reports and unavailable steps', () => {
+  const steps = [
+    {stepName:'Stock', idempotencyKey:'stock-1'},
+    {stepName:'Stock', idempotencyKey:'stock-2'},
+    {stepName:'Risk', idempotencyKey:'risk-1'},
+  ];
+  const step = {stepName:'Approve', status:'success', retryCount:0,
+    firstSeenAt:'2026-10-12T10:00:00Z', lastUpdatedAt:'2026-10-12T10:00:00Z', previousStep:'Unrelated',
+    requiredSteps:[
+      {...steps[1],status:'success',condition:'succeeded'},
+      {...steps[2],status:'failed',condition:'has'},
+      {stepName:'Card',status:'missing',condition:'succeeded',idempotencyKey:''},
+    ]};
+  const html = compiled.exports.renderStep([], {step,steps,onOpenStep(){}});
+  assert.match(html,/Previous Steps \(3\).*Stock.*stock-2.*Succeeded.*Risk.*Recorded · failed.*disabled="".*Card.*missing/);
+  assert.equal(html.match(/Check returned true/g)?.length,2);
+  assert.doesNotMatch(html,/stock-1|Unrelated/);
+});
+
+test('approved checkout keeps a declined card clickable when cash succeeds', () => {
+  const steps = [
+    {stepName:'Reserve stock', idempotencyKey:'s', status:'success'},
+    {stepName:'Card payment', idempotencyKey:'c', status:'failed'},
+    {stepName:'Cash payment', idempotencyKey:'p', status:'success'},
+  ];
+  const step = {stepName:'Approve order', status:'success', retryCount:0,
+    firstSeenAt:'2026-10-12T10:00:00Z', lastUpdatedAt:'2026-10-12T10:00:00Z',
+    requiredSteps:steps.map(s => ({...s, condition:'succeeded'}))};
+  const render = () => compiled.exports.renderStep([], {step,steps,onOpenStep(){}});
+  const html = render();
+  assert.match(html,/Previous Steps \(3\).*Reserve stock.*Check returned false.*Card payment.*failed.*Cash payment.*Succeeded/);
+  assert.doesNotMatch(html,/disabled=""|Success required|Requirement unmet/);
+  step.requiredSteps = step.requiredSteps.slice(0,2);
+  step.requiredSteps[1].status = 'success';
+  assert.doesNotMatch(render(),/Cash payment|Check returned false/);
 });

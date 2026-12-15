@@ -19,6 +19,9 @@ import {
   Layers,
 } from 'lucide-react';
 import { graphqlClient, type StepStateInfo, type ValidationResultInfo } from '~/lib/graphql';
+import { RecordedActor } from './RecordedActor';
+import { hasIssue } from './execution';
+import { PreviousSteps } from './PreviousSteps';
 
 // Calculate duration between two timestamps
 function calculateDuration(startTime?: string, endTime?: string): string | null {
@@ -73,14 +76,11 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
       <div className="bg-cream border-2 border-ink p-3 rounded-lg">
         {isLoading ? (
           <div className="text-sm text-gray-500">Loading...</div>
+        ) : !actor?.name?.trim() ? (
+          <RecordedActor id={actorId} services={[actorService]} failed={isError} />
         ) : (
           <>
-            <div className="font-medium text-black break-all">{actor?.name || actorId}</div>
-            {!actor && (
-              <div className="text-xs text-gray-500 mt-1">
-                {isError ? 'Actor details could not be loaded' : 'Recorded actor ID'}
-              </div>
-            )}
+            <div className="font-medium text-black break-all">{actor.name}</div>
             {actor?.companyName && (
               <div className="text-xs text-gray-600 mt-1">{actor.companyName}</div>
             )}
@@ -99,6 +99,8 @@ function ActorSection({ actorId, actorService }: { actorId: string; actorService
 
 export function StepDetailContent({ 
   step, 
+  steps = [],
+  onOpenStep,
   showContext, 
   onToggleContext,
   validations,
@@ -107,6 +109,8 @@ export function StepDetailContent({
   onShowSubState,
 }: { 
   step: StepStateInfo; 
+  steps?: StepStateInfo[];
+  onOpenStep?: (step: StepStateInfo) => void;
   threadId: string; 
   showContext: boolean; 
   onToggleContext: () => void;
@@ -121,15 +125,8 @@ export function StepDetailContent({
   );
 
   // Only show validations if there are actual failures (not just success)
-  const hasActualIssues = stepValidations.some(v =>
-    v.overallStatus === 'violated' ||
-    v.hasCriticalViolation ||
-    v.criticalCount > 0 ||
-    v.warningCount > 0 ||
-    v.validations.length > 0
-  );
-  const [showValidations, setShowValidations] = useState(hasActualIssues);
-  const [validationFilter, setValidationFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
+  const issues = stepValidations.filter(hasIssue);
+  const hasActualIssues = issues.length > 0;
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [showErrorMessage, setShowErrorMessage] = useState(true);
 
@@ -142,21 +139,6 @@ export function StepDetailContent({
       console.error('Failed to copy:', err);
     }
   };
-
-  const hasCritical = stepValidations.some(v => v.hasCriticalViolation);
-
-  // Determine severity for filtering
-  const getSeverity = (validation: ValidationResultInfo): string => {
-    if (validation.hasCriticalViolation || validation.criticalCount > 0) return 'critical';
-    if (validation.warningCount > 0) return 'warning';
-    return 'info';
-  };
-
-  // Filter validations based on selected filter
-  const filteredValidations = stepValidations.filter(v => {
-    if (validationFilter === 'all') return true;
-    return getSeverity(v) === validationFilter;
-  });
 
   return (
     <div className="space-y-6">
@@ -376,18 +358,7 @@ export function StepDetailContent({
         </div>
       </div>
 
-      {/* Previous Step */}
-      {step.previousStep && (
-        <div className="space-y-2">
-          <h5 className="font-bold text-gray-900 flex items-center gap-2">
-            <ChevronRight className="w-4 h-4 rotate-180" />
-            Previous Step
-          </h5>
-          <div className="bg-cream border-2 border-ink p-3 rounded-lg">
-            <div className="font-medium">{step.previousStep}</div>
-          </div>
-        </div>
-      )}
+      <PreviousSteps step={step} steps={steps} onOpenStep={onOpenStep} />
 
       {/* Action Buttons Section */}
       <div className="border-t border-gray-200 pt-6 space-y-0">
@@ -516,112 +487,91 @@ export function StepDetailContent({
             </button>
           </div>
         )}
+        {hasActualIssues && <ValidationIssues results={issues} />}
       </div>
+    </div>
+  );
+}
 
-      {/* View Validations - Only show if there are actual issues */}
-      {hasActualIssues && (
-        <div className="border-t border-gray-200 pt-6">
-          <button
-            onClick={() => setShowValidations(!showValidations)}
-            className="w-full px-3 py-3 text-left transition-colors group hover:bg-gray-50"
+const severityStyles = {
+  critical: { label: 'Critical', badge: 'bg-coral-light', Icon: AlertTriangle },
+  warning: { label: 'Warning', badge: 'bg-sun-light', Icon: AlertTriangle },
+  info: { label: 'Info', badge: 'bg-cloud-light', Icon: Info },
+};
+type Severity = keyof typeof severityStyles;
+
+function getSeverity(result: ValidationResultInfo): Severity {
+  if (result.hasCriticalViolation || result.criticalCount > 0) return 'critical';
+  if (result.warningCount > 0) return 'warning';
+  return 'info';
+}
+
+function ValidationIssues({ results }: { results: ValidationResultInfo[] }) {
+  const [expanded, setExpanded] = useState(true);
+  const [filter, setFilter] = useState('all');
+  const counts = { critical: 0, warning: 0, info: 0 };
+  for (const result of results) counts[getSeverity(result)] += result.validations.length || 1;
+  const total = counts.critical + counts.warning + counts.info;
+  const options = (Object.keys(counts) as Severity[]).filter(level => counts[level] > 0);
+  const activeFilter = options.length > 1 && options.some(level => level === filter) ? filter : 'all';
+  const visible = activeFilter === 'all' ? results : results.filter(result => getSeverity(result) === activeFilter);
+
+  return (
+    <div className="border-t border-gray-200">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="flex flex-auto items-center gap-2 py-3 text-left text-sm font-medium hover:bg-gray-50"
+        >
+          <ShieldAlert className="h-4 w-4 text-gray-600" />
+          Validation Issues ({total})
+          <ChevronRight className={`ml-auto h-4 w-4 text-gray-400 transition-transform ${expanded ? 'rotate-90' : ''}`} />
+        </button>
+        {expanded && options.length > 1 && (
+          <select
+            aria-label="Filter validation issues by severity"
+            value={activeFilter}
+            onChange={event => setFilter(event.target.value)}
+            className="my-1.5 ml-auto rounded-md border-2 border-ink bg-white px-2 py-1 text-sm font-semibold text-ink focus:outline-none focus:ring-[3px] focus:ring-cloud-dark"
           >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                {hasCritical ? (
-                  <AlertTriangle className="w-4 h-4 text-red-600" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 text-yellow-600" />
+            <option value="all">All ({total})</option>
+            {options.map(level => (
+              <option key={level} value={level}>{severityStyles[level].label} ({counts[level]})</option>
+            ))}
+          </select>
+        )}
+      </div>
+      {expanded && (
+        <div className="space-y-2">
+          {visible.map(result => {
+            const { label, badge, Icon } = severityStyles[getSeverity(result)];
+            return (
+              <div key={result.validationId} className="space-y-2 rounded-lg border-2 border-ink bg-white p-3 text-sm text-ink [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ring-1 ring-inset ring-ink ${badge}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </span>
+                  <time dateTime={result.timestamp} className="text-xs text-gray-500">
+                    {formatDistanceToNow(new Date(result.timestamp), { addSuffix: true })}
+                  </time>
+                </div>
+                {result.validations.length === 0 && (
+                  <p>{result.message || `Validation completed (${result.overallStatus})`}</p>
                 )}
-                <span className="text-sm font-medium text-gray-900">
-                  Validation Issues ({stepValidations.filter(v => v.validations.length > 0 || v.criticalCount > 0 || v.warningCount > 0).length})
-                </span>
+                {result.validations.map((issue, index) => (
+                  <div key={index} className="space-y-1 text-xs text-gray-600">
+                    <p className="text-sm text-ink">{issue.message}</p>
+                    {issue.field && <div>Field: <code>{issue.field}</code></div>}
+                    {issue.expected && <div>Expected: <code>{issue.expected}</code></div>}
+                    {issue.actual && <div>Actual: <code>{issue.actual}</code></div>}
+                  </div>
+                ))}
               </div>
-              <ChevronRight className={`w-4 h-4 text-gray-400 transition-transform ${
-                showValidations ? 'rotate-90' : ''
-              }`} />
-            </div>
-          </button>
-
-          {showValidations && (
-            <div className="mt-3 space-y-3">
-              {/* Filter Dropdown - minimal style */}
-              <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-                <label className="text-xs font-medium text-gray-500 uppercase tracking-wide">Filter</label>
-                <select
-                  value={validationFilter}
-                  onChange={(e) => setValidationFilter(e.target.value as any)}
-                  className="text-sm border-2 border-ink rounded-md px-2 py-1 bg-white text-gray-700 focus:outline-none focus:ring-[3px] focus:ring-cloud-dark focus:border-ink"
-                >
-                  <option value="all">All ({stepValidations.length})</option>
-                  <option value="critical">Critical ({stepValidations.filter(v => getSeverity(v) === 'critical').length})</option>
-                  <option value="warning">Warning ({stepValidations.filter(v => getSeverity(v) === 'warning').length})</option>
-                  <option value="info">Info ({stepValidations.filter(v => getSeverity(v) === 'info').length})</option>
-                </select>
-              </div>
-
-              {/* Validation Results - minimal style */}
-              {filteredValidations.length === 0 ? (
-                <div className="text-sm text-gray-500 py-3">
-                  No {validationFilter !== 'all' ? validationFilter : ''} validations found
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {filteredValidations.map((validation) => {
-                    const severity = getSeverity(validation);
-
-                    return (
-                      <div key={validation.validationId} className="space-y-2">
-                        {/* Individual Issues - Clean minimal style */}
-                        {validation.validations.length > 0 ? (
-                          validation.validations.map((issue, idx) => (
-                            <div key={idx} className="border-2 border-ink rounded-lg p-3 transition-colors hover:bg-sun-light">
-                              <div className="flex items-start gap-2">
-                                {severity === 'critical' && <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />}
-                                {severity === 'warning' && <AlertTriangle className="w-4 h-4 text-yellow-600 flex-shrink-0 mt-0.5" />}
-                                {severity === 'info' && <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />}
-                                <div className="flex-1 min-w-0">
-                                  <div className="text-sm text-gray-900 mb-1">{issue.message}</div>
-                                  {issue.field && (
-                                    <div className="text-xs text-gray-500 mb-1">
-                                      <span className="font-medium">Field:</span> <span className="font-mono">{issue.field}</span>
-                                    </div>
-                                  )}
-                                  {issue.expected && issue.actual && (
-                                    <div className="text-xs text-gray-500 space-y-0.5">
-                                      <div><span className="font-medium">Expected:</span> <span className="font-mono">{issue.expected}</span></div>
-                                      <div><span className="font-medium">Actual:</span> <span className="font-mono">{issue.actual}</span></div>
-                                    </div>
-                                  )}
-                                  <div className="text-xs text-gray-400 mt-2">
-                                    {formatDistanceToNow(new Date(validation.timestamp), { addSuffix: true })}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          ))
-                        ) : (
-                          <div className="border-2 border-ink rounded-md p-3">
-                            <div className="flex items-start gap-2">
-                              <Info className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
-                              <div className="flex-1">
-                                <div className="text-sm text-gray-900">Validation completed</div>
-                                <div className="text-xs text-gray-500 mt-1">
-                                  Status: {validation.overallStatus}
-                                </div>
-                                <div className="text-xs text-gray-400 mt-1">
-                                  {formatDistanceToNow(new Date(validation.timestamp), { addSuffix: true })}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+            );
+          })}
         </div>
       )}
     </div>

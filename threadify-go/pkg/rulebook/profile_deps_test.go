@@ -636,3 +636,54 @@ func TestBundleMatchingBeforeProfileReads(t *testing.T) {
 	require.Empty(t, b.MatchingBeforeProfileReads("verify_order"))
 	require.Empty(t, (*Bundle)(nil).MatchingBeforeProfileReads("issue_refund"))
 }
+
+func TestProfileASTBindings(t *testing.T) {
+	rule := Rule{Name: "gate", Before: []string{"refund"}}
+	source := `check(ctx){
+        const {profiles:{"customer.v2": {"refund-count": count}}}=ctx;
+        const msg="example: ctx.profiles.fake.a.allTime()";
+        const regex=/profiles.fake.test/;
+        ctx.thread.steps.map(count=>count.value);
+        function read(){return later.within("48h")}
+        const alias=(ctx.profiles), later=alias.shops.refunds;
+        if (count["allTime"]()+read()>2) ctx.deny(msg)
+    }`
+	reads, err := ExtractRuleProfileReads(rule, source)
+	require.NoError(t, err)
+	require.Equal(t, []ProfileRead{{Profile: "customer.v2", Metric: "refund-count", AllTime: true}, {Profile: "shops", Metric: "refunds", Window: "48h", WindowMs: 48 * hourMs}}, reads)
+	_, err = ExtractRuleProfileReads(rule, `ctx=>helper(ctx)`, `const note="ctx.profiles.x";function helper(c){return c.thread}`)
+	require.NoError(t, err)
+}
+
+func TestProfileASTRejectsEscapes(t *testing.T) {
+	rule := Rule{Name: "gate", Before: []string{"refund"}}
+	for _, bad := range []string{
+		`({profiles:p})=>p["x"].y[method]()`,
+		`ctx=>ctx?.["profiles"].x.y.allTime()`,
+		`ctx=>ctx.profiles.x.y.within?.("1d")`,
+		`({profiles:p})=>p.x.y.within(...["1d"])`,
+		`({profiles:p})=>{let x=p.x;x ||= {};return x.y.allTime()}`,
+		`({profiles:p})=>{const {x={}}=p}`,
+		`({profiles:p})=>{const {...copy}=p}`,
+		`({profiles:p})=>{const { [slug]: customer }=p}`,
+		`({profiles:p})=>{const {x}=p; return () => helper(x)}`,
+		`({profiles:p})=>{const f=(other=p)=>other.x.y.allTime()}`,
+		`ctx=>{const {thread,...rest}=ctx;return rest.profiles[thread.id].x.allTime()}`,
+	} {
+		_, err := ExtractRuleProfileReads(rule, bad)
+		require.Error(t, err, bad)
+	}
+}
+
+func TestProfileReadDoesNotBlockIndependentJobHelper(t *testing.T) {
+	source := `const {rulebook,buildRule}=require("@threadify/rules");
+    function dispatch({triggerStep: send}){send("notify")}
+    module.exports=rulebook("mixed",[
+        buildRule("gate",{before:"refund",check({profiles}){profiles.customers.refunds.within("1d")}}),
+        buildRule("notify",{on:"refund",check(ctx){dispatch(ctx)}})
+    ])`
+	rb := compile(t, source)
+	require.Len(t, rb.Rules[0].ProfileReads, 1)
+	require.Empty(t, rb.Rules[1].ProfileReads)
+	require.Equal(t, []string{"notify"}, rb.Rules[1].Triggers)
+}

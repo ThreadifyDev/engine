@@ -10,8 +10,12 @@ const bundle = await build({
       import { renderToStaticMarkup } from 'react-dom/server';
       import SequenceView from './app/components/thread/SequenceView';
       import { SequenceRuleStatus } from './app/components/thread/ExecutionRules';
+      import { PreviousSteps } from './app/components/thread/PreviousSteps';
+      export const renderPrevious = (step, steps) =>
+        renderToStaticMarkup(<PreviousSteps step={step} steps={steps} onOpenStep={() => {}} />);
       import { executionRules, threadView } from './app/components/thread/execution';
       export * from './app/components/thread/execution';
+      export * from './app/components/thread/thread-panel';
       export { graphqlClient } from './app/lib/graphql';
       export const render = (thread, show = true, flow, search = '') => {
         const {live} = threadView(new URLSearchParams(search), thread.status === 'active');
@@ -46,6 +50,40 @@ const pay = step('Authorize', '080', '400');
 const stock = step('Reserve', '080', '240');
 const risk = step('Risk', '140', '300');
 const strict = { mode: '$threadify.strict', steps: ['Capture', 'Refund'], rule: 'Settle', reason: 'Choose a payment outcome' };
+
+test('previous step uses the recorded occurrence and never guesses between repeated calls', () => {
+  const { previousStepLinks } = compiled.exports;
+  const first = step('Reserve stock', '020', '200', 'item:1');
+  const second = step('Reserve stock', '080', '130', 'item:2');
+  const current = { ...risk, previousStep: 'Reserve stock', previousStepKey: 'Reserve stock:item:2' };
+  const steps = [current, first, second];
+  assert.deepEqual(previousStepLinks(current, steps), { targets: [second], showKey: true });
+  assert.deepEqual(previousStepLinks(current, [first, current]).targets, []);
+  assert.deepEqual(previousStepLinks({ ...current, previousStepKey: null }, steps).targets, [first, second]);
+  assert.deepEqual(previousStepLinks({ ...second, previousStep: 'Reserve stock' }, steps).targets, [first]);
+});
+
+test('panel URLs restore the exact step across retries and preserve thread view options', () => {
+  const { panelParams, readPanel } = compiled.exports;
+  const search = new URLSearchParams('view=comparison&rules=off&live=0');
+  const item = step('Reserve / stock', '010', '070', 'part+2:&=');
+  const updated = { ...item, latestStepID: 'retry-2' };
+  const steps = [{ ...item, idempotencyKey: 'other' }, updated];
+  for (const sidebar of ['step', 'step-history', 'step-violations']) {
+    const url = new URLSearchParams(panelParams(search, { sidebar, step: item }).toString());
+    assert.deepEqual(readPanel(url, steps), { sidebar, step: updated });
+    assert.equal(readPanel(url, []), null);
+    url.set('notification', 'alert');
+    for (const next of ['participants', 'validations']) {
+      const switched = panelParams(url, { sidebar: next });
+      assert.deepEqual(readPanel(switched, []), { sidebar: next });
+      assert.equal(switched.toString(), search.toString() + '&sidebar=' + next);
+      assert.equal(panelParams(switched, null).toString(), search.toString());
+    }
+  }
+  assert.equal(readPanel(new URLSearchParams('sidebar=step&step=Reserve'), [stock]), null);
+  assert.equal(readPanel(new URLSearchParams('sidebar=unknown'), steps), null);
+});
 
 test('groups exact starts, keeps overlapping work separate and expires steps at their end', () => {
   const steps = [risk, pay, checkout, stock, step('Finish', '300', '301')];
@@ -257,6 +295,7 @@ test('the live step query requests next steps once per rulebook batch and return
     const first = await graphqlClient.getThreadStepUpdate('test','Authorize','a',true);
     const second = await graphqlClient.getThreadStepUpdate('test','Authorize','b',false);
     assert.deepEqual(first.nextSteps, []);
+    for (const query of queries) assert.match(query, /requiredSteps \{ stepName idempotencyKey status condition group \}/);
     assert.equal(first.step.stepName,'Authorize');
     assert.equal(second.nextSteps, undefined);
     assert.match(queries[0],/nextSteps \{ steps mode reason rule rulebook setAt \}/);
@@ -264,4 +303,110 @@ test('the live step query requests next steps once per rulebook batch and return
   } finally {
     Object.assign(globalThis,saved);
   }
+});
+
+test('recorded requirements navigate to exact keys and never substitute a later call', () => {
+  const {previousStepRows, panelParams, readPanel} = compiled.exports;
+  const stock = {stepName:'stock',idempotencyKey:'a'};
+  const card = {stepName:'card',idempotencyKey:'b'};
+  const approval = {stepName:'approval', previousStep:'risk', requiredSteps:[
+    {...stock, status:'success',condition:'succeeded'}, {...card,status:'failed',condition:'has'},
+    {stepName:'risk',status:'missing',condition:'has',idempotencyKey:''},
+  ]};
+  const steps = [approval,stock,card,{...stock,idempotencyKey:'later'},{stepName:'risk',idempotencyKey:'later'}];
+  const rows = previousStepRows(approval,steps);
+  assert.deepEqual(rows.map(row => row.target), [stock,card,undefined]);
+  for (const {target} of rows.slice(0,2)) {
+    const params = panelParams(new URLSearchParams('live=0'),{sidebar:'step',step:target});
+    assert.equal(readPanel(params,steps).step,target);
+  }
+});
+
+function approvalFixture(cardPasses) {
+  const report = (stepName, status = 'success') => ({
+    stepName, idempotencyKey: stepName + '-1', condition: 'succeeded', status,
+  });
+  const stock = report('Stock');
+  const card = report('Card', cardPasses ? 'success' : 'failed');
+  const cash = report('Cash');
+  const group = { op: 'and', result: true, children: [
+    { op: 'succeeded', stepName: 'Stock', result: true },
+    { op: 'or', result: true, children: [
+      { op: 'succeeded', stepName: 'Card', result: cardPasses },
+      { op: 'succeeded', stepName: 'Cash', ...(!cardPasses && { result: true }) },
+    ] },
+  ] };
+  return {
+    approval: { requiredSteps: [{ ...stock, group }, card, ...(cardPasses ? [] : [cash])] },
+    steps: [stock, card, cash],
+  };
+}
+
+test('a card approval shows nested AND/OR groups and cannot link skipped cash to a later report', () => {
+  const { previousStepTree, renderPrevious } = compiled.exports;
+  const { approval, steps } = approvalFixture(true);
+  const [root] = previousStepTree(approval, steps);
+  assert.equal(root.op, 'and');
+  assert.equal(root.children[1].op, 'or');
+  const [card, cash] = root.children[1].children;
+  assert.equal(card.target, steps[1]);
+  assert.equal(cash.target, undefined);
+  const html = renderPrevious(approval, steps);
+  assert.match(html, /Previous Steps.*Both requirements met.*Stock.*Only one needs to succeed.*Met by Card.*Card.*Cash.*Not checked/);
+  const toggles = [...html.matchAll(/aria-expanded="true" aria-controls="([^"]+)"/g)];
+  assert.equal(toggles.length, 2);
+  assert.notEqual(toggles[0][1], toggles[1][1]);
+  for (const [, id] of toggles) assert.ok(html.includes(`<div id="${id}"`));
+  assert.equal(html.match(/disabled=""/g)?.length, 1);
+});
+
+test('cash satisfies the payment group and the failed card remains clickable', () => {
+  const { previousStepTree, renderPrevious } = compiled.exports;
+  const { approval, steps } = approvalFixture(false);
+  const [root] = previousStepTree(approval, steps);
+  const payment = root.children[1];
+  assert.equal(payment.result, true);
+  assert.deepEqual(payment.children.map(row => row.target), steps.slice(1));
+  const html = renderPrevious(approval, steps);
+  assert.match(html, /Both requirements met.*Only one needs to succeed.*Met by Cash.*Card.*failed.*Cash.*Succeeded/);
+  assert.doesNotMatch(html, /disabled|Not checked|Not met|Met by Card/);
+});
+
+test('a failed group shows the unmet condition and never credits an alternative', () => {
+  const { approval, steps } = approvalFixture(false);
+  const root = approval.requiredSteps[0].group;
+  root.result = root.children[1].result = root.children[1].children[1].result = false;
+  approval.requiredSteps[2].status = 'failed';
+  const html = compiled.exports.renderPrevious(approval, steps);
+  assert.match(html, /Not all requirements met.*Only one needs to succeed.*Not met/);
+  assert.doesNotMatch(html, /Met by/);
+});
+
+test('a single OR group explains recorded steps without implying the step succeeded', () => {
+  const group = { op: 'or', result: true, children: [
+    { op: 'has', stepName: 'Card', result: true },
+    { op: 'has', stepName: 'Cash' },
+  ] };
+  const report = { stepName: 'Card', idempotencyKey: 'c1', condition: 'has', status: 'failed', group };
+  const html = compiled.exports.renderPrevious({ requiredSteps: [report] }, [report]);
+  assert.equal(html.match(/aria-expanded/g)?.length, 1);
+  assert.match(html, /Only one needs to be recorded.*Met by Card.*Recorded · failed.*Cash.*Not checked/);
+  assert.doesNotMatch(html, /succeed/i);
+});
+
+test('incomplete group evidence falls back to the original rows', () => {
+  const { previousStepTree, previousStepRows } = compiled.exports;
+  const { approval, steps } = approvalFixture(false);
+  approval.requiredSteps.splice(1, 1);
+  assert.deepEqual(previousStepTree(approval, steps), previousStepRows(approval, steps));
+  const html = compiled.exports.renderPrevious(approval, steps);
+  assert.match(html, /aria-expanded="true".*Previous Steps \(2\)/);
+  assert.doesNotMatch(html, /requirements met|Met by/);
+});
+
+test('a recorded skipped step still satisfies require.has and retains its link', () => {
+  const report = { stepName: 'Card', idempotencyKey: 'c1', condition: 'has', status: 'skipped' };
+  const html = compiled.exports.renderPrevious({ requiredSteps: [report] }, [report]);
+  assert.match(html, /Check returned true.*Recorded · skipped/);
+  assert.doesNotMatch(html, /disabled/);
 });
