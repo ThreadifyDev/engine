@@ -92,9 +92,11 @@ git config --local core.hooksPath .githooks
 make -C threadify-go lint
 ```
 
-The hook checks the committed Engine and shared Go sources at each outgoing
-branch or tag tip. A failed check blocks the push. The Make target checks
-your working tree so you can verify fixes before committing.
+The hook lints the committed Engine and shared Go sources at each outgoing
+branch or tag tip. It also runs `go mod tidy -diff` in the separate test module
+to catch missing dependencies and checksums. A failed check blocks the push.
+To refresh the test module, run `go -C threadify-go/tests mod tidy` from the
+repository root. The Make target checks your working tree before you commit.
 
 Use the Go version in `go.mod`. Release builds use the checked-in GraphQL
 generated code. Regenerate it only when changing the schema.
