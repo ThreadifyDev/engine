@@ -17,19 +17,6 @@
 ### Guides
 - **[Personal AI Gateway](./PERSONAL_AI_GATEWAY.md)** - Configure Ollama or a custom model gateway, bearer authentication, TLS and client certificates
 
-### Implementation
-Technical documentation for developers working on Threadify internals.
-
-- **[Agentic Onboarding](./implementation/AGENTIC_ONBOARDING.md)** - Explain or upload a process, review its understanding, and create generated resource drafts
-- **[Agent Sidebar Plan](./implementation/AGENT_SIDEBAR_PLAN.md)** - Embedded agent sidebar architecture and tool surface
-- **[Business Process Design Agent](./implementation/PROCESS_DESIGN_AGENT.md)** - Product direction and architecture for process analysis and resource generation
-- **[Process Design API](./implementation/PROCESS_DESIGN_API.md)** - REST endpoints for process designs, uploads, and runs
-- **[Code Profiles](./implementation/CODE_PROFILES.md)** - Code-defined entity profiles (`@threadify/profiles`) and compiled SQL metrics
-- **[Profile Decisions](./implementation/PROFILE_DECISIONS.md)** - Profile-backed `before` rule decisions, pinning, and audit replay
-- **[Profile Concurrency Plan](./implementation/PROFILE_CONCURRENCY_PLAN.md)** - Concurrency design for profile-backed decisions
-- **[Profile View Frontend](./implementation/PROFILE_VIEW_FRONTEND.md)** - Saved entity profile overview layouts and frontend rendering
-- **[NATS Messaging](./implementation/NATS_MESSAGING.md)** - NATS JetStream integration and WebSocket delivery
-
 ## Key Concepts
 
 ### Threads

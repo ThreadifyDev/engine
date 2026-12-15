@@ -1,41 +1,23 @@
 import asyncio
-from types import SimpleNamespace
 
-import harnest.lib.threadify_tooling as tooling
-
-
-class _Credential:
-    def reveal(self):
-        return "Bearer same-request-token"
-
-
-class _Credentials:
-    async def resolve(self, audience, scopes):
-        assert audience == "threadify-graphql"
-        assert scopes == ("graphql:query",)
-        return _Credential()
-
-
-class _Client:
-    def __init__(self):
-        self.authorization = None
-
-    async def execute(self, query, variables, *, authorization):
-        self.authorization = authorization
-        return {"data": {"ok": True}}
-
-
-def test_query_helper_forwards_resolved_request_credential(monkeypatch):
-    client = _Client()
-    fake_context = SimpleNamespace(
-        credentials=_Credentials(),
-        resource=lambda name, resource_type: client,
-    )
-    monkeypatch.setattr(tooling, "context", fake_context)
-
-    result = asyncio.run(
-        tooling.execute_threadify_query("query { ok }", {"limit": 1})
-    )
-
-    assert result == {"data": {"ok": True}}
-    assert client.authorization == "Bearer same-request-token"
+def test_all_queries_are_read_only_and_forward_the_request_credential(tools, caller):
+    actions = {
+        "list_entity_profile_types": {},
+        "list_entity_profiles": {"type": "user"},
+        "get_entity_profile": {"type": "user", "refKey": "alice"},
+        "search_threads": {"rulebookVersion": 0, "tags": []},
+        "get_oldest_thread": {},
+        "get_rulebook_violations": {},
+        "get_thread": {"id": "specific"},
+        "list_rulebooks": {},
+        "get_rulebook": {"id": "11111111-1111-4111-8111-111111111111"},
+    }
+    for name, arguments in actions.items():
+        assert asyncio.run(tools[name](**arguments)) == {"data": {}}, name
+    assert len(caller.calls) == len(actions)
+    for request in caller.calls:
+        assert request.headers["Authorization"] == "Bearer same-request-token"
+        assert request.path == "/graphql"
+        query = request.body["query"]
+        assert len(query) < 20_000
+    assert caller.calls[3].body["variables"] == {"rulebookVersion": 0, "limit": 50, "offset": 0}

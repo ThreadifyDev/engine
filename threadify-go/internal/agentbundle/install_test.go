@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,7 @@ func TestCacheLockCancellation(t *testing.T) {
 		t.Fatal("lock ignored cancellation")
 	}
 }
+
 func TestEmbeddedAgentIsProductionArtifact(t *testing.T) {
 	dir := t.TempDir()
 	if err := extractAgent(context.Background(), dir); err != nil {
@@ -92,7 +94,38 @@ func TestEmbeddedAgentIsProductionArtifact(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "source/extensions")); !os.IsNotExist(err) {
-		t.Fatal("demo SDK extensions included")
+	for _, path := range []string{"source/extensions", "source/native", "source/tests"} {
+		if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected development input %s", path)
+		}
+	}
+	program, err := os.ReadFile(filepath.Join(dir, "source/.harnest/units/go/threadify-tools.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(program)
+	units, err := filepath.Glob(filepath.Join(dir, "source/tools/*.unit"))
+	if err != nil || len(units) != 16 {
+		t.Fatalf("expected 16 server tools, found %d: %v", len(units), err)
+	}
+	for _, file := range units {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var declaration struct {
+			Language, SHA256 string
+			Unit             struct{ Name, Kind string }
+		}
+		if err := json.Unmarshal(raw, &declaration); err != nil {
+			t.Fatal(err)
+		}
+		if declaration.Language != "go" || declaration.SHA256 != hex.EncodeToString(sum[:]) ||
+			declaration.Unit.Kind != "tool" || declaration.Unit.Name+".unit" != filepath.Base(file) {
+			t.Errorf("tool declaration does not match the embedded Go executable: %s", file)
+		}
+		if _, err := os.Stat(strings.TrimSuffix(file, ".unit") + ".py"); !os.IsNotExist(err) {
+			t.Errorf("unexpected Python server implementation alongside %s", file)
+		}
 	}
 }

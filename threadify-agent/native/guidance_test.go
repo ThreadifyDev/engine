@@ -1,0 +1,76 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestEmbeddedGuidance(t *testing.T) {
+	root := filepath.Join("..", "guidance")
+	read := func(path ...string) string {
+		t.Helper()
+		body, err := os.ReadFile(filepath.Join(root, filepath.Join(path...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(body), "\r\n", "\n")
+	}
+	instructions, err := hook(object{"op": "instructions"})
+	if err != nil || instructions != strings.TrimSpace(read("instructions.md")) {
+		t.Fatal("root instructions differ from authored text", err)
+	}
+	catalog, err := hook(object{"op": "skill_catalog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := catalog.([]skillDescriptor)
+	if len(items) != 6 {
+		t.Fatalf("expected six skills, got %d", len(items))
+	}
+	for _, item := range items {
+		t.Run(item.ID, func(t *testing.T) {
+			if item.ID != item.Name || !strings.HasPrefix(item.Version, "sha256:") {
+				t.Fatal("invalid skill metadata")
+			}
+			body, err := hook(object{"op": "skill_document", "id": item.ID, "version": item.Version})
+			if err != nil || body != read("skills", item.ID, "SKILL.md") {
+				t.Fatal("skill differs from authored text", err)
+			}
+			if bytes.Contains(guidanceData, []byte(body.(string))) {
+				t.Fatal("uncompressed skill in bundle")
+			}
+			stale, err := hook(object{"op": "skill_document", "id": item.ID, "version": "stale"})
+			if err != nil || stale != nil {
+				t.Fatal("served stale version")
+			}
+		})
+	}
+}
+
+func TestEmbeddedReferenceIsolation(t *testing.T) {
+	catalog, err := hook(object{"op": "skill_catalog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range catalog.([]skillDescriptor) {
+		if item.ID != "sdk-guidance" {
+			continue
+		}
+		args := object{"op": "skill_resource", "id": item.ID, "version": item.Version, "path": "references/go.md"}
+		ref, err := hook(args)
+		if err != nil || trim(ref) == "" {
+			t.Fatal("missing SDK reference", err)
+		}
+		for _, path := range []string{"", "../instructions.md", "references/../../rulebook-design/SKILL.md", "references/wait-for.md", "/etc/passwd", "references\\go.md"} {
+			args["path"] = path
+			if body, err := hook(args); err != nil || body != nil {
+				t.Fatal("exposed resource", path)
+			}
+		}
+		return
+	}
+	t.Fatal("missing SDK skill")
+}

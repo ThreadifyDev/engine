@@ -72,7 +72,13 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "page-call", "type": "function", "function": map[string]any{"name": "get_page_context", "arguments": "{}"}}}}
 		case 2:
 			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "rulebook-call", "type": "function", "function": map[string]any{"name": "get_rulebook", "arguments": `{"id":"` + rulebookID + `"}`}}}}
+		case 3:
+			// An unknown reference exercises the native program without Internet access.
+			message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"index": 0, "id": "reference-call", "type": "function", "function": map[string]any{"name": "get_developer_reference", "arguments": `{"kind":"unknown","topic":"api"}`}}}}
 		default:
+			if !strings.Contains(fmt.Sprint(input["messages"]), "invalid_reference") {
+				t.Error("native developer reference result missing from the model conversation")
+			}
 			finish = "stop"
 			message = map[string]any{"role": "assistant", "content": "The current page shows the Integration rulebook."}
 		}
@@ -176,7 +182,7 @@ func TestPortableRuntimeClientToolContinuation(t *testing.T) {
 	if result["status"] != "completed" || !strings.Contains(fmt.Sprint(result["outputText"]), "Integration rulebook") {
 		t.Fatalf("continuation failed: %#v", result)
 	}
-	if identities.Load() < 3 || rulebookReads.Load() != 1 || modelCalls.Load() != 3 {
+	if identities.Load() < 3 || rulebookReads.Load() != 1 || modelCalls.Load() != 4 {
 		t.Fatalf("missing authenticated resumption: identity=%d rulebook=%d model=%d", identities.Load(), rulebookReads.Load(), modelCalls.Load())
 	}
 }

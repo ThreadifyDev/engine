@@ -59,15 +59,62 @@ jobs:
           name: engine-dashboard
           path: threadify-go/internal/dashboard/dist
           if-no-files-found: error
+  runtime-plan:
+    # Decide on Linux, before GitHub queues a scarce Apple Silicon runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Find a matching successful Engine release on main
+        id: previous
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api 'repos/{owner}/{repo}/actions/workflows/engine-release.yml/runs?branch=main&event=push&status=success&per_page=1' \
+            --jq '.workflow_runs[0] // {}' > "$RUNNER_TEMP/previous-engine.json"
+          python3 .github/scripts/stage-engine-agent.py --previous-run "$RUNNER_TEMP/previous-engine.json" >> "$GITHUB_OUTPUT"
+      - name: Download the previous Mac runtime and verify its artifact digest
+        if: steps.previous.outcome == 'success' && steps.previous.outputs.run_id != ''
+        id: download
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.run_id }}
+          name: agent-runtime-darwin-arm64
+          digest-mismatch: error
+          path: previous-mac
+      - name: Verify the Mac manifest and select native builds
+        id: plan
+        run: python3 .github/scripts/stage-engine-agent.py --plan ${{ steps.download.outcome == 'success' && '--mac-dir previous-mac' || '' }} >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.reuse_mac == 'true'
+        with:
+          name: agent-runtime-darwin-arm64
+          path: |
+            previous-mac/manifest-darwin-arm64.json
+            previous-mac/runtime-darwin-arm64.tar.gz
+            previous-mac/agent-darwin-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
   agent-runtime:
+    needs: runtime-plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-latest, target: linux-amd64}
-          - {os: ubuntu-24.04-arm, target: linux-arm64}
-          - {os: macos-15, target: darwin-arm64}
-          - {os: windows-latest, target: windows-amd64}
+      matrix: ${{ fromJSON(needs.runtime-plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -78,7 +125,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Usefused/harnest
-          ref: be164b2b6bf2bd1070491ed878bd2aeae94daf81 # v2.5.0
+          ref: 3c8320e813553329c65686d78af49f84d43581de # v2.9.0
           path: .agent-compiler
           persist-credentials: false
       - uses: actions/setup-go@v6
@@ -114,7 +161,11 @@ jobs:
       - name: Test agent with the pinned runtime
         run: |
           harnest env sync threadify-agent --profile development --frozen
-          harnest test threadify-agent --smoke
+          python_bin=threadify-agent/.harnest/environments/eval/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then python_bin=threadify-agent/.harnest/environments/eval/Scripts/python.exe; fi
+          "$python_bin" threadify-agent/runtime/build.py --tools-only
+          go test -C threadify-agent/native ./... -count=1
+          harnest test threadify-agent --smoke --python "$python_bin"
       - name: Build portable runtime and compiled agent
         run: |
           python threadify-agent/runtime/test_prune.py

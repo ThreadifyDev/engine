@@ -3,7 +3,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -15,6 +17,59 @@ check_spec = importlib.util.spec_from_file_location("check_agent", Path(__file__
 checker = importlib.util.module_from_spec(check_spec)
 check_spec.loader.exec_module(checker)
 
+
+class ReleaseSourceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(temp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Release test")
+        self.git("config", "user.email", "release@example.test")
+        self.commit("threadify-agent/agent.py")
+        self.repo = "ThreadifyDev/engine"
+        self.run = dict(id=123, event="push", head_branch="main", conclusion="success",
+                        path=module.RELEASE_WORKFLOW, head_sha=self.git("rev-parse", "HEAD"),
+                        repository={"full_name": self.repo}, head_repository={"full_name": self.repo})
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    def commit(self, path):
+        file = Path(path)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("change\n")
+        self.git("add", path)
+        self.git("commit", "-qm", path)
+
+    def test_engine_changes_reuse_but_agent_or_build_changes_rebuild(self):
+        self.commit("threadify-go/server.go")
+        self.assertTrue(module.matching_release(self.run, self.repo))
+        for path in ("threadify-agent/runtime/sdk/client.whl", "threadify-agent/harnest-runtime.lock",
+                     "threadify-agent/runtime/smoke.py", ".github/workflows/engine-ci.yml",
+                     module.RELEASE_WORKFLOW, ".github/scripts/stage-engine-agent.py"):
+            with self.subTest(path=path):
+                self.run["head_sha"] = self.git("rev-parse", "HEAD")
+                self.commit(path)
+                self.assertFalse(module.matching_release(self.run, self.repo))
+
+    def test_accepts_only_successful_main_releases_from_this_repo(self):
+        self.assertFalse(module.matching_release(None, self.repo))
+        for key, value in (("event", "pull_request"), ("conclusion", "failure"),
+                           ("id", None), ("head_sha", "HEAD"), ("head_repository", None),
+                           ("head_branch", "other"), ("path", ".github/workflows/other.yml"),
+                           ("head_repository", {"full_name": "fork/engine"}),
+                           ("repository", {"full_name": "other/engine"})):
+            with self.subTest(key=key):
+                self.assertFalse(module.matching_release({**self.run, key: value}, self.repo))
+
+    def test_newer_source_is_not_reused_for_an_older_tag(self):
+        base = self.run["head_sha"]
+        self.commit("threadify-go/server.go")
+        self.run["head_sha"] = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "--detach", base)
+        self.assertFalse(module.matching_release(self.run, self.repo))
 
 
 class StageTests(unittest.TestCase):
@@ -30,15 +85,17 @@ class StageTests(unittest.TestCase):
             directory.mkdir(parents=True)
             archive = directory / f"runtime-{target}.tar.gz"
             archive.write_bytes(platform.encode())
+            agent = directory / f"agent-{target}.tar.gz"
+            with tarfile.open(agent, "w:gz") as bundle:
+                for name in module.REQUIRED_AGENT_FILES | module.PYTHON_BINDINGS:
+                    content = module.INSTRUCTION_PLACEHOLDER if name == module.INSTRUCTION_FILE else platform.encode()
+                    info = tarfile.TarInfo(name)
+                    info.size = len(content)
+                    bundle.addfile(info, io.BytesIO(content))
             manifest = {platform: {"archive": archive.name, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                                   "agent_sha256": hashlib.sha256(agent.read_bytes()).hexdigest(),
                                    "python": "python/python.exe" if platform.startswith("windows/") else "python/bin/python3.12"}}
             (directory / f"manifest-{target}.json").write_text(json.dumps(manifest))
-        with tarfile.open(self.inputs / "agent-runtime-linux-amd64/agent.tar.gz", "w:gz") as archive:
-            for name in ("harnest-manifest.json", "launch.py"):
-                content = b"fixture"
-                info = tarfile.TarInfo(name)
-                info.size = len(content)
-                archive.addfile(info, io.BytesIO(content))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -46,11 +103,48 @@ class StageTests(unittest.TestCase):
     def stage(self):
         module.stage(self.inputs, self.assets, self.releases)
 
-    def test_stages_all_platforms_and_only_linux_agent(self):
+    def test_only_verified_mac_runtime_removes_native_job(self):
+        mac_dir = self.inputs / "agent-runtime-darwin-arm64"
+        jobs = module.build_matrix(mac_dir)["include"]
+        self.assertEqual({job["target"] for job in jobs}, {"linux-amd64", "linux-arm64", "windows-amd64"})
+        self.assertEqual(len(jobs), 3)
+        self.stage()
+
+    def test_missing_corrupt_or_wrong_platform_rebuilds_on_mac(self):
+        full = module.build_matrix()
+        self.assertEqual(len(full["include"]), 4)
+        self.assertIn({"os": "macos-15", "target": "darwin-arm64"}, full["include"])
+        mac_dir = self.inputs / "agent-runtime-darwin-arm64"
+        self.assertEqual(module.build_matrix(self.root / "missing"), full)
+        (mac_dir / "runtime-darwin-arm64.tar.gz").write_bytes(b"corrupt")
+        self.assertEqual(module.build_matrix(mac_dir), full)
+        for manifest in ("{", "[]", '{"darwin/arm64":null}', '{"linux/amd64":{}}'):
+            (mac_dir / "manifest-darwin-arm64.json").write_text(manifest)
+            self.assertEqual(module.build_matrix(mac_dir), full)
+
+    def test_stages_the_matching_agent_for_each_platform(self):
         self.stage()
         self.assertEqual(set(json.loads((self.assets / "runtimes.json").read_text())), set(module.PLATFORMS))
         self.assertEqual(len(list(self.releases.glob("*.tar.gz"))), len(module.PLATFORMS))
-        self.assertEqual((self.assets / "agent.tar.gz").read_bytes(), (self.inputs / "agent-runtime-linux-amd64/agent.tar.gz").read_bytes())
+        for platform in module.PLATFORMS:
+            target = platform.replace("/", "-")
+            name = f"agent-{target}.tar.gz"
+            self.assertEqual((self.assets / name).read_bytes(), (self.inputs / f"agent-runtime-{target}" / name).read_bytes())
+
+    def test_substituted_mac_agent_forces_rebuild_and_blocks_staging(self):
+        mac = self.inputs / "agent-runtime-darwin-arm64"
+        linux = self.inputs / "agent-runtime-linux-amd64/agent-linux-amd64.tar.gz"
+        (mac / "agent-darwin-arm64.tar.gz").write_bytes(linux.read_bytes())
+        self.assertEqual(module.build_matrix(mac), module.build_matrix())
+        with self.assertRaisesRegex(ValueError, "agent checksum"):
+            self.stage()
+        self.assertFalse(self.assets.exists())
+
+    def test_release_gate_rejects_substitution_after_staging(self):
+        self.stage()
+        (self.assets / "agent-windows-amd64.tar.gz").write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "agent archive"):
+            checker.check(self.root)
 
     def test_release_gate_accepts_complete_stage_and_rejects_missing_archive(self):
         self.stage()
@@ -88,10 +182,49 @@ class StageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "runtime layout"):
             self.stage()
 
+    def replace_linux_agent(self, names, instructions=module.INSTRUCTION_PLACEHOLDER):
+        directory = self.inputs / "agent-runtime-linux-amd64"
+        agent = directory / "agent-linux-amd64.tar.gz"
+        with tarfile.open(agent, "w:gz") as bundle:
+            for name in names:
+                data = instructions if name == module.INSTRUCTION_FILE else b""
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+        path = directory / "manifest-linux-amd64.json"
+        manifest = json.loads(path.read_text())
+        manifest["linux/amd64"]["agent_sha256"] = hashlib.sha256(agent.read_bytes()).hexdigest()
+        path.write_text(json.dumps(manifest))
+
+    def test_plaintext_guidance_is_rejected(self):
+        valid = module.REQUIRED_AGENT_FILES | module.PYTHON_BINDINGS
+        self.replace_linux_agent(valid, instructions=b"private instructions")
+        with self.assertRaisesRegex(ValueError, "placeholder"):
+            self.stage()
+        for name in ("source/skills/process-design/SKILL.md", "source/guidance.json.gz"):
+            self.replace_linux_agent(valid | {name})
+            with self.assertRaisesRegex(ValueError, "loose agent guidance"):
+                self.stage()
+
     def test_incomplete_agent_is_rejected(self):
-        with tarfile.open(self.inputs / "agent-runtime-linux-amd64/agent.tar.gz", "w:gz"):
-            pass
+        self.replace_linux_agent(["harnest-manifest.json", "launch.py"])
         with self.assertRaisesRegex(ValueError, "entry points"):
+            self.stage()
+
+    def test_partial_native_migration_is_rejected(self):
+        self.replace_linux_agent((module.REQUIRED_AGENT_FILES | module.PYTHON_BINDINGS) -
+                                 {"source/tools/get_rulebook.unit"})
+        with self.assertRaisesRegex(ValueError, "entry points"):
+            self.stage()
+
+    def test_server_python_is_rejected(self):
+        self.replace_linux_agent(module.REQUIRED_AGENT_FILES | module.PYTHON_BINDINGS | {"source/lib/process_design.py"})
+        with self.assertRaisesRegex(ValueError, "Python bindings"):
+            self.stage()
+
+    def test_agent_containing_go_source_is_rejected_even_with_matching_checksum(self):
+        self.replace_linux_agent(module.REQUIRED_AGENT_FILES | module.PYTHON_BINDINGS | {"source/native/main.go"})
+        with self.assertRaisesRegex(ValueError, "Go source"):
             self.stage()
 
 

@@ -27,23 +27,19 @@ def test_responses_require_a_bearer_token(client):
     }
 
 
-def test_engine_session_scopes_harnest_history_and_honors_revocation(client, monkeypatch):
-    import httpx
-    import harnest.lib.identity as identity
-
-    original = httpx.AsyncClient
+def test_engine_session_scopes_harnest_history_and_honors_revocation(client, monkeypatch, engine):
     revoked = False
     headers = []
 
     def verify(request):
         headers.append(request.headers.get("authorization"))
         if revoked:
-            return httpx.Response(401)
+            return 401, {}
         company = "company-b" if request.headers["authorization"].endswith("other") else "company-a"
-        return httpx.Response(200, json={"user_id": "same-user", "company_id": company})
+        return 200, {"user_id": "same-user", "company_id": company}
 
     monkeypatch.setenv("THREADIFY_AUTH_MODE", "engine")
-    monkeypatch.setattr(identity.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(verify), **kwargs))
+    engine.respond = verify
     auth = {"Authorization": "Bearer synthetic-session"}
     response = client.post("/sessions", headers=auth, json={"state": {"title": "Authentication smoke"}})
     assert response.status_code in (200, 201), response.text

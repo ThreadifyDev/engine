@@ -1,6 +1,6 @@
 # Threadify Agent
 
-The workspace assistant uses the pinned Harnest 2.5.0 release in
+The workspace assistant uses the pinned Harnest 2.9.0 release in
 [`runtime/vendor`](runtime/vendor/README.md), managed ADK, and the Engine YAML
 model gateway configuration. The docked sidebar streams responses and executes typed
 `client_tool` requests while users continue working in the page.
@@ -45,16 +45,14 @@ writes and preview results. Saving uses the existing user-operated rulebook butt
 
 ### Rulebook design
 
-The [process-design skill](skills/process-design/SKILL.md) guides company
+The [process-design skill](guidance/skills/process-design/SKILL.md) guides company
 onboarding. Ask the agent to map a business process or resume a saved draft.
 Use **Attach documents** in any chat to include PDF, DOCX, Markdown or plain
 text files. The agent chooses skills based on the request.
 The universal agent distributes large explanations/documents across analysis
 specialists, preserves source-linked requirements, and generates multiple files
 after the user confirms the understanding. Process review saves drafts in the
-Engine after a separate code review and approval. See the
-[implemented onboarding flow](../docs/implementation/AGENTIC_ONBOARDING.md) for
-supported documents, permissions, concurrency, recovery, and current limits.
+Engine after a separate code review and approval.
 
 Standalone rulebook authoring remains available:
 
@@ -214,14 +212,16 @@ The runtime and development environments use the Threadify SDK 0.7.0 wheel
 in [`runtime/sdk`](runtime/sdk). Both Harnest locks pin its SHA-256. ADK 2.14.0
 allows the OpenTelemetry versions that work with the SDK's protobuf 7 dependency.
 
-Run these commands from the repository root with Harnest 2.5.0 built with
-the [pinned Harnest wheel](runtime/vendor/README.md). Frozen sync checks the
-compiler's embedded wheel against the lock fingerprint.
+Use Go 1.25 or later and Harnest 2.9.0 built with the
+[pinned wheel](runtime/vendor/README.md). Run from the repository root.
+On Windows, use `Scripts/python.exe` in place of `bin/python`.
 
 ```bash
 harnest env sync threadify-agent --profile development --frozen
-harnest test threadify-agent
-harnest test threadify-agent --smoke
+python_bin=threadify-agent/.harnest/environments/eval/bin/python
+"$python_bin" threadify-agent/runtime/build.py --tools-only
+go test -C threadify-agent/native ./...
+harnest test threadify-agent --smoke --python "$python_bin"
 harnest compile threadify-agent --output /tmp/threadify-agent-compiled
 harnest serve threadify-agent --port 8090 --reload
 ```
@@ -243,10 +243,23 @@ python threadify-agent/runtime/lock.py
 The final command preserves existing versions and Harnest input fingerprints,
 adding hashes for platform-specific dependencies such as Windows' `colorama`.
 
-The Harnest test runner compiles the agent before running pytest, which registers `harnest.lib` for
-this project's `lib/` helpers and supplies the `agent`, `tools`, and `client`
-fixtures. `harnest.lib` is not a separate dependency. Running plain pytest skips
-that setup. Keep the CLI at 2.5.0 to match the bundled runtime and CI compiler.
+The [Go program](native/) implements all 16 server tools, process specialists,
+authentication and gateway configuration. Python binds Harnest to the model,
+caller credentials, private sessions, skills and seven browser actions. Rerun
+`--tools-only` after editing Go code or [agent guidance](guidance/). Harnest loads the program from
+`bin/threadify-tools.exe` on each platform. The suffix lets the same config
+work on Windows. Each build uses the target's native executable format.
+
+The build validates [skills](guidance/skills/) with Harnest and embeds them,
+their references and the [root instructions](guidance/instructions.md) in the
+Go executable. Harnest requires a nonempty project `instructions.md` even with
+an explicit instruction. Keep that file as a placeholder. The runtime reads
+each selected skill in memory. Anyone with the binary can recover the text.
+
+`harnest test --smoke` runs the unit and authentication smoke suites against
+the compiled application. Harnest 2.9.0 exposes the Python browser tools and
+compiled Go tools together through the `tools` fixture. Passing `--python`
+uses the frozen development environment.
 
 The server listens on port 8090. Sign into Threadify and open **Ask Agent**. Try
 “List my rulebooks” or “Help me create a TypeScript rulebook for a refund workflow.”
@@ -254,15 +267,17 @@ The frontend requires no provider key or separate agent login.
 
 ## Build the bundled artifact and native runtime
 
-From the repository root, with `uv` and a compatible compiler on `PATH`:
+Build on the target OS and architecture with Go, `uv` and the pinned Harnest CLI on `PATH`.
 
 ```bash
 python3 threadify-agent/runtime/build.py --output /tmp/threadify-agent-build
 ```
 
-This builds `agent.tar.gz`, `runtime-<os>-<arch>.tar.gz`, and the matching
+This builds `agent-<os>-<arch>.tar.gz`, `runtime-<os>-<arch>.tar.gz`, and the matching
 `manifest-<os>-<arch>.json`. The runtime contains portable Python and hash-pinned
-dependencies; only the agent artifact and manifest are embedded in Go.
+dependencies. Each Engine binary embeds its matching agent and the runtime
+manifest. The release agent includes the Go executable, its tool declarations,
+Harnest bindings and the required placeholder. Go source and authored Markdown stay in the build tree.
 
 The runtime uses the production dependency lock. Before packaging, the builder
 removes bootstrap installers, tests, caches, headers, static libraries and duplicate
@@ -274,7 +289,8 @@ when local agent execution is enabled.
 For a local macOS ARM64 development build, for example:
 
 ```bash
-cp /tmp/threadify-agent-build/agent.tar.gz threadify-go/internal/agentbundle/assets/
+mkdir -p threadify-go/internal/agentbundle/assets
+cp /tmp/threadify-agent-build/agent-darwin-arm64.tar.gz threadify-go/internal/agentbundle/assets/
 cp /tmp/threadify-agent-build/manifest-darwin-arm64.json \
   threadify-go/internal/agentbundle/assets/runtimes.json
 (cd threadify-go && go build -o bin/threadify ./cmd/server)
@@ -283,18 +299,21 @@ threadify-go/bin/threadify serve --config ./engine-config.yaml --with-agent \
 ```
 
 That manifest enables only the local platform. Release CI builds Linux AMD64,
-macOS ARM64 and Windows AMD64, then `.github/scripts/stage-engine-agent.py` verifies
-and merges all three manifests before compilation. GoReleaser refuses incomplete
-release inputs. Compiler source and build tools are pinned in Engine CI; vendor
+Linux ARM64 and Windows AMD64. It reuses the verified macOS ARM64 agent and
+runtime from the last successful Engine release on `main` when the agent and
+build inputs match. Otherwise it builds on a Mac. `.github/scripts/stage-engine-agent.py`
+verifies and merges all four manifests before compilation. GoReleaser refuses
+incomplete release inputs. Engine CI pins the compiler and build tools. Vendor
 provenance is documented beside the runtime wheel. Never publish a local-only
 manifest as a release.
 
 ## Sessions and cancellation
 
-Sessions/checkpoints use MemoryStore by default; configure `HARNEST_DATABASE_URL`
-for durable storage. Run one Harnest process for this initial integration, or ensure
-session affinity: pending client-tool continuations belong to the serving process.
-Durable history alone does not remove that requirement.
+Sessions and execution state share a MemoryStore by default. Set
+`HARNEST_DATABASE_URL` for durable storage. Finish pending runs before
+upgrading from 2.5. Harnest changed its durability store in 2.7 and does
+not migrate in-flight executions. Use one Harnest process or session affinity
+so pending client-tool requests return to the process that started them.
 
 Closing the sidebar preserves the conversation and lets the turn continue.
 **Stop** aborts the browser request and prevents subsequent frontend actions; the
@@ -324,5 +343,5 @@ to preserve the data without changing the managed runtime.
 
 The client-tool-to-server-query regression was also verified live: navigate to a
 thread, read page context, then fetch and summarize its authenticated thread data.
-Current builds pin Harnest 2.5.0 and Threadify SDK 0.7.0. Use the development
+Current builds pin Harnest 2.9.0 and Threadify SDK 0.7.0. Use the development
 environment and test commands above to exercise these versions together.

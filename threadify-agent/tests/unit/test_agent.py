@@ -1,6 +1,5 @@
 import asyncio
 from inspect import signature
-from pathlib import Path
 
 import pytest
 
@@ -79,55 +78,28 @@ def test_ambiguous_threadify_parameters_are_described(tools):
     assert "Zero-based offset" in search_docs
 
 
-def test_agent_instructions_do_not_conflate_skills_with_permissions():
-    instructions = (
-        Path(__file__).resolve().parents[2] / "instructions.md"
-    ).read_text(encoding="utf-8")
-
+def test_agent_instructions_do_not_conflate_skills_with_permissions(agent):
+    instructions = agent.instruction
     assert "Skills are agent instruction modules" in instructions
     assert "Never use `list_skills`" in instructions
     assert "HTTP 401/403" in instructions
 
 
-def test_agent_instructions_require_grounded_page_and_engine_answers():
-    instructions = (Path(__file__).resolve().parents[2] / "instructions.md").read_text(encoding="utf-8")
+def test_agent_instructions_require_grounded_page_and_engine_answers(agent):
+    instructions = agent.instruction
     assert "rendered page, screenshots" in instructions
     assert "get_engine_settings" in instructions
     assert "Do not present an unsaved input as a saved URL" in instructions
 
 
-def test_oldest_thread_uses_bounded_count_then_exact_offset(tools, monkeypatch):
-    calls = []
+def test_oldest_thread_uses_bounded_count_then_exact_offset(tools, caller):
+    def page(request):
+        thread = "oldest" if request.body["variables"]["offset"] == 2 else "newest"
+        return 200, {"data": {"threads": {"threads": [{"id": thread}], "totalCount": 3}}}
 
-    async def execute(_query, variables):
-        calls.append(dict(variables))
-        if len(calls) == 1:
-            return {
-                "data": {
-                    "threads": {
-                        "threads": [{"id": "newest"}],
-                        "totalCount": 3,
-                    }
-                }
-            }
-        return {
-            "data": {
-                "threads": {
-                    "threads": [{"id": "oldest"}],
-                    "totalCount": 3,
-                }
-            }
-        }
-
-    implementation = tools["get_oldest_thread"]
-    while hasattr(implementation, "__wrapped__"):
-        implementation = implementation.__wrapped__
-    monkeypatch.setitem(
-        implementation.__globals__, "execute_threadify_query", execute
-    )
-
+    caller.respond = page
     result = asyncio.run(tools["get_oldest_thread"](status="COMPLETED"))
-
+    calls = [r.body["variables"] for r in caller.calls]
     assert [call["offset"] for call in calls] == [0, 2]
     assert all(call["limit"] == 1 for call in calls)
     assert result["data"]["threads"]["threads"][0]["id"] == "oldest"

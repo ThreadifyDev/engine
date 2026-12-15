@@ -1,1 +1,1 @@
-Add one Agent Skill directory per progressive instruction pack.
+Edit the [embedded skills](../guidance/skills/) and rebuild the Go tools.

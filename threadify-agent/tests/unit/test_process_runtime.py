@@ -4,6 +4,7 @@ Only the model response boundary is controlled: SubAgent construction, context
 inheritance, private sessions, tool dispatch, and repair all execute normally.
 """
 import asyncio
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -20,12 +21,10 @@ from harnest.credentials import Credential, _activate_credential_provider
 from harnest.runtime_auth import AuthPrincipal, _activate_authenticated_principal
 from harnest._subagent import SubAgentHost
 from harnest._subagent_owner import SubAgentOwner
-from harnest.lib import process_design as design
+from harnest.lib import native, ai_gateway
 
 
-def test_process_skill_selected_only_for_requested_turn(request, agent):
-    application = next(plugin.compiled_application for plugin in request.config.pluginmanager.get_plugins()
-                       if hasattr(plugin, "compiled_application"))
+def test_process_skill_selected_only_for_requested_turn(application, agent):
 
     async def instructions(task):
         parts = []
@@ -57,9 +56,7 @@ def test_process_skill_selected_only_for_requested_turn(request, agent):
 
 
 @pytest.mark.parametrize("unresolved", [False, True])
-def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(request, monkeypatch, unresolved):
-    application = next(plugin.compiled_application for plugin in request.config.pluginmanager.get_plugins()
-                       if hasattr(plugin, "compiled_application"))
+def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(application, monkeypatch, unresolved, tools, process):
     provider_path = Path(__file__).resolve().parents[2] / "lifecycle" / "credentials.py"
     spec = importlib.util.spec_from_file_location("process_runtime_credentials", provider_path)
     provider_module = importlib.util.module_from_spec(spec)
@@ -72,29 +69,24 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
         active = create_agent_context(
             framework=application.framework, agent_name="threadify_agent", invocation_id="process-runtime-test",
             user_id=principal.user_id, session_id="root-private-context", metadata={"test": "process-runtime"},
-            resources={}, subagent_host=SubAgentHost(application), subagent_owner=owner)
+            resources={}, custom_stores={"threadify": process.host}, subagent_host=SubAgentHost(application), subagent_owner=owner)
         both_entered = asyncio.Event()
-        calls, tool_calls, private_sessions = {}, [], set()
+        calls, private_sessions = {}, set()
         in_flight, maximum_in_flight = 0, 0
 
-        async def inspect_integration_operations() -> dict:
-            """Return verified operation metadata without running an external action."""
-            current = context.current()
-            credential = await context.credentials.resolve("threadify-process", scopes=("process:design",))
-            assert credential.reveal() == "Bearer synthetic-runtime-caller"
-            assert current.user_id == principal.user_id
-            assert current.agent_name == "process_tools"
-            assert current.session_id != active.session_id
-            assert current.parent_agent_name == "threadify_agent"
-            tool_calls.append(current.agent_name)
-            return {"available": True, "operations": ["verify_registration"]}
+        def author_name(artifact):
+            return "process_artifact_" + hashlib.sha256(artifact.encode()).hexdigest()[:24]
+
+        repair, inspect = author_name("policy"), author_name("verify")
+        process.understanding["artifacts"].pop()
+        process.approve()
 
         class ControlledModel(BaseLlm):
             async def generate_content_async(self, llm_request, stream=False):
                 nonlocal in_flight, maximum_in_flight
                 current = context.current()
                 assert current.user_id == principal.user_id
-                assert current.agent_name in ("process_repair", "process_tools")
+                assert current.agent_name in (repair, inspect)
                 assert current.session_id != active.session_id
                 assert current.parent_agent_name == "threadify_agent"
                 assert current.metadata["test"] == "process-runtime"
@@ -102,7 +94,7 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                 texts = [part.text for content in llm_request.contents for part in content.parts or [] if part.text]
                 assert "Bearer synthetic-runtime-caller" not in json.dumps(texts)
                 assert active.session_id not in json.dumps(texts)
-                other_assignment = "Inspect the connected registration operation" if current.agent_name == "process_repair" else "Produce a reviewable resource"
+                other_assignment = "actual SDK job" if current.agent_name == repair else "Gate activation"
                 assert other_assignment not in json.dumps(texts)
                 history = calls.setdefault(current.agent_name, [])
                 history.append(texts)
@@ -114,7 +106,7 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                         if len(calls) == 2:
                             both_entered.set()
                         await asyncio.wait_for(both_entered.wait(), 5)
-                    if current.agent_name == "process_repair":
+                    if current.agent_name == repair:
                         if attempt == 1:
                             part = types.Part(text="This is not a JSON object.")
                         elif attempt == 2:
@@ -136,24 +128,24 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
                     in_flight -= 1
                 yield response
 
-        monkeypatch.setattr(design, "configured_model", lambda: ControlledModel(model="controlled-process-test"))
-
-        def validate(value):
-            return design.artifact_output(value)
-
+        monkeypatch.setattr(ai_gateway, "configured_model", lambda: ControlledModel(model="controlled-process-test"))
         checks = []
-        async def check(value):
-            checks.append(value["source"])
+
+        def check(revision, artifact):
+            assert revision == 1
+            if artifact["id"] == "verify":
+                return {"valid": True}
+            checks.append(artifact["source"])
             valid = not unresolved and len(checks) > 1
             return {"valid": valid, "artifacts": [{"id": "resource", "valid": valid,
                     "errors": [] if valid else ['Source declares "wrong" but the reviewed resource is named "approved"']}]}
 
+        process.validate_candidate = check
         try:
             with activate_context(active), _activate_authenticated_principal(principal), _activate_credential_provider(provider_module.ThreadifyCredentialProvider()):
-                repaired, inspected = await asyncio.wait_for(asyncio.gather(
-                    design.specialist("repair", design.AUTHOR, {"assignment": "Produce a reviewable resource"}, validate, check=check),
-                    design.specialist("tools", design.AUTHOR, {"assignment": "Inspect the connected registration operation"}, validate,
-                                      tools=(inspect_integration_operations,))), 15)
+                out = await asyncio.wait_for(tools["generate_process_resources"](design_id=process.id), 20)
+                assert out["status"] == "in_progress", out
+                repaired, inspected = [t["result"] for t in process.process["run"]["tasks"][:2]]
                 assert context.current() is active
                 assert context.session_id == "root-private-context"
             assert repaired["notes"] == "Corrected validation"
@@ -162,8 +154,10 @@ def test_actual_specialist_runtime_parallel_repair_tools_and_caller_inheritance(
             assert len(checks) == (3 if unresolved else 2)
             assert inspected["notes"] == "Verified operation schema"
             assert maximum_in_flight == 2
-            assert {name: len(history) for name, history in calls.items()} == {"process_repair": 4 if unresolved else 3, "process_tools": 2}
-            assert tool_calls == ["process_tools"]
+            assert {name: len(history) for name, history in calls.items()} == {repair: 4 if unresolved else 3, inspect: 2}
+            requests = process.engine.calls
+            assert sum(req.path == "/v1/connectors/fused/openapi" for req in requests) == 1
+            assert all(req.headers["authorization"] == "Bearer synthetic-runtime-caller" for req in requests)
             assert len(private_sessions) == 2
             assert not owner._children
         finally:

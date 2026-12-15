@@ -1,12 +1,8 @@
-from harnest.credentials import CredentialProvider
 from harnest import lifecycle
+from harnest.credentials import CredentialProvider
+from harnest.lib.native import hook
 
-
-_AUDIENCES = {
-    "threadify-graphql": frozenset({"graphql:query"}),
-    "threadify-management": frozenset({"rulebooks:read"}),
-    "threadify-process": frozenset({"process:design"}),
-}
+_AUDIENCES = hook("scopes")
 
 
 class ThreadifyCredentialProvider(CredentialProvider):
@@ -16,7 +12,7 @@ class ThreadifyCredentialProvider(CredentialProvider):
         allowed = _AUDIENCES.get(request.audience)
         if allowed is None:
             return None
-        if not set(request.scopes).issubset(allowed):
+        if not set(request.scopes).issubset({allowed}):
             return None
         return request.principal.credentials.get("threadify_bearer")
 

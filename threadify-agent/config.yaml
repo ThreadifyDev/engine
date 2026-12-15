@@ -8,6 +8,9 @@ metadata:
 spec:
   enabled: true
   entrypoint: agent:root_agent
+  units:
+    go:
+      artifact: bin/threadify-tools.exe
   framework:
     name: adk
     mode: managed

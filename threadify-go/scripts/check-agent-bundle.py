@@ -25,11 +25,18 @@ def check(root=ROOT):
                 hasher.update(chunk)
         if hasher.hexdigest() != entry.get("sha256"):
             raise ValueError(f"runtime archive differs from embedded checksum: {platform}")
-    with tarfile.open(assets / "agent.tar.gz", "r:gz") as archive:
-        files = {member.name.removeprefix("./") for member in archive.getmembers() if member.isfile()}
-        if not {"harnest-manifest.json", "launch.py"}.issubset(files):
-            raise ValueError("compiled agent is missing required entry points")
-    print("Agent artifact and all four pinned runtime archives verified")
+        agent = assets / f"agent-{platform.replace('/', '-')}.tar.gz"
+        if hashlib.sha256(agent.read_bytes()).hexdigest() != entry.get("agent_sha256"):
+            raise ValueError(f"agent archive differs from embedded checksum: {platform}")
+        with tarfile.open(agent, "r:gz") as archive:
+            files = {member.name.removeprefix("./") for member in archive.getmembers() if member.isfile()}
+            if not {"harnest-manifest.json", "launch.py", "source/tools/get_developer_reference.unit",
+                    "source/.harnest/units/go/threadify-tools.exe"}.issubset(files):
+                raise ValueError(f"compiled agent is missing required entry points: {platform}")
+            units = {Path(name).stem for name in files if name.startswith("source/tools/") and name.endswith(".unit")}
+            if len(units) != 16 or any(f"source/tools/{name}.py" in files for name in units):
+                raise ValueError(f"expected 16 compiled server tools: {platform}")
+    print("All four native agents and pinned runtime archives verified")
 
 
 if __name__ == "__main__":

@@ -97,3 +97,7 @@ threadify-go/main
 
 # Raw agent-runtime artifacts downloaded by CI before staging; never checked in.
 /agent-artifacts/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]

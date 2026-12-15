@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -17,6 +18,35 @@ from prune import prune_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "3.12.14"
+TOOLS = Path("bin/threadify-tools.exe")
+
+
+def build_tools(python, env):
+    """Build the prebuilt Harnest program with the SDK from the pinned wheel."""
+    # The standalone CLI resolves a host-only lock. Use the frozen interpreter
+    # directly so Windows dependencies stay in the universal lock on Unix.
+    subprocess.run([python, "-m", "harnest.cli", "units", "sync", "--project", str(ROOT)],
+                   env=env, check=True)
+    subprocess.run([python, str(ROOT / "runtime/pack_guidance.py")], env=env, check=True)
+    subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(ROOT / TOOLS), "."],
+                   cwd=ROOT / "native", env=dict(os.environ, CGO_ENABLED="0", GOWORK="off"), check=True)
+
+
+def stage_source(source):
+    """Stage only the production agent's runtime inputs."""
+    (source / TOOLS.parent).mkdir(parents=True)
+    shutil.copy2(ROOT / TOOLS, source / TOOLS)
+    names = (
+        "agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml",
+        "harnest.lock", "harnest-runtime.lock", "runtime/sdk", "lib", "lifecycle", "tools",
+        "models", "subagents", "agent-plugins", "mcp", "sandbox",
+    )
+    for name in names:
+        path = ROOT / name
+        if path.is_dir():
+            shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        elif path.exists():
+            shutil.copy2(path, source / name)
 
 
 def archive(source, output):
@@ -44,10 +74,17 @@ def archive(source, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--compile-only", action="store_true")
+    parser.add_argument("--output", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tools-only", action="store_true", help="Prepare native tools for testing or serving")
+    mode.add_argument("--compile-only", action="store_true")
     parser.add_argument("--python", help="Existing build interpreter for --compile-only")
     args = parser.parse_args()
+    if not args.tools_only and not args.output:
+        parser.error("--output is required for agent builds")
+    if args.tools_only:
+        build_tools(sys.executable, os.environ)
+        return
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     target = {"Darwin": "darwin", "Linux": "linux", "Windows": "windows"}[platform.system()]
@@ -60,7 +97,7 @@ def main():
         packages = runtime / "packages"
         packages.mkdir(parents=True)
         if args.compile_only:
-            python = args.python or shutil.which("python3")
+            python = args.python or sys.executable
             with zipfile.ZipFile(wheel) as z:
                 z.extractall(packages)
         else:
@@ -81,26 +118,23 @@ def main():
                 "uv", "pip", "sync", "--python", python, "--target", str(packages),
                 "--find-links", str(ROOT / "runtime/sdk"), "--require-hashes", str(requirements),
             ], check=True)
-        source = work / "source"
-        source.mkdir()
-        # SDK extensions are examples; production tools authenticate as the caller.
-        for name in ("agent.py", "agent-card.yaml", "config.yaml", "instructions.md", "pyproject.toml", "harnest.lock", "harnest-runtime.lock", "runtime/sdk", "lib", "lifecycle", "tools", "models", "skills", "subagents", "agent-plugins", "mcp", "sandbox"):
-            path = ROOT / name
-            if path.is_dir():
-                shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            elif path.exists():
-                shutil.copy2(path, source / name)
-        compiled = work / "compiled"
         env = dict(os.environ, PYTHONPATH=str(packages), PYTHONDONTWRITEBYTECODE="1", LITELLM_LOCAL_MODEL_COST_MAP="True")
+        build_tools(python, env)
+        source = work / "source"
+        stage_source(source)
+        compiled = work / "compiled"
         subprocess.run(["harnest", "compile", str(source), "--output", str(compiled), "--python", str(python)], env=env, check=True)
         shutil.copy2(ROOT / "runtime/launch.py", compiled / "launch.py")
-        archive(compiled, output / "agent.tar.gz")
+        agent = output / f"agent-{target}-{arch}.tar.gz"
+        archive(compiled, agent)
         if not args.compile_only:
             prune_runtime(runtime, executable)
-            subprocess.run([python, "-I", str(ROOT / "runtime/smoke.py"), str(packages)], check=True)
+            subprocess.run([python, "-I", str(ROOT / "runtime/smoke.py"), str(packages), str(compiled)], check=True)
             runtime_archive = output / f"runtime-{target}-{arch}.tar.gz"
             archive(runtime, runtime_archive)
-            entry = {"sha256": hashlib.sha256(runtime_archive.read_bytes()).hexdigest(), "archive": runtime_archive.name, "python": executable}
+            entry = {"sha256": hashlib.sha256(runtime_archive.read_bytes()).hexdigest(),
+                     "agent_sha256": hashlib.sha256(agent.read_bytes()).hexdigest(),
+                     "archive": runtime_archive.name, "python": executable}
             (output / f"manifest-{target}-{arch}.json").write_text(json.dumps({f"{target}/{arch}": entry}, indent=2) + "\n")
 
 

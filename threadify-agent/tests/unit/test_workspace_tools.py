@@ -3,8 +3,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
-import harnest.lib.identity as identity
+from harnest.lib.native import hook
 
 
 def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(tools):
@@ -14,33 +13,25 @@ def test_workspace_tools_are_discovered_and_client_stubs_are_not_server_actions(
         assert getattr(tools[name], "__harnest_client_tool__", False)
 
 
-def test_engine_identity_is_verified_and_scoped_by_tenant(monkeypatch):
-    seen = []
-    original = httpx.AsyncClient
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"user_id": "user-1", "company_id": "company-1"})
-
+def test_engine_identity_is_verified_and_scoped_by_tenant(monkeypatch, engine):
     monkeypatch.setenv("THREADIFY_AUTH_MODE", "engine")
-    monkeypatch.setenv("THREADIFY_ENGINE_URL", "http://engine.test")
-    monkeypatch.setattr(identity.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
-    result = asyncio.run(identity.verify_threadify_bearer("Bearer synthetic-opaque-session"))
-    assert result.user_id == "company-1:user-1"
-    assert result.claims == {"threadify_user_id": "user-1", "company_id": "company-1"}
+    engine.respond = lambda req: (200, {"user_id": "user-1", "company_id": "company-1"})
+    result = hook("authenticate", authorization="Bearer synthetic-opaque-session")
+    assert result["user_id"] == "company-1:user-1"
+    assert result["claims"] == {"threadify_user_id": "user-1", "company_id": "company-1"}
     assert "synthetic" not in repr(result)
-    assert str(seen[0].url) == "http://engine.test/v1/agent/identity"
-    assert seen[0].headers["Authorization"] == "Bearer synthetic-opaque-session"
-    assert "cookie" not in seen[0].headers
+    assert engine.calls[0].path == "/v1/agent/identity"
+    assert engine.calls[0].headers["Authorization"] == "Bearer synthetic-opaque-session"
+    assert "cookie" not in engine.calls[0].headers
 
 
-def test_revoked_engine_session_does_not_fall_back_to_jwks(monkeypatch):
-    original = httpx.AsyncClient
+def test_revoked_engine_session_does_not_fall_back_to_jwks(monkeypatch, engine):
     monkeypatch.setenv("THREADIFY_AUTH_MODE", "engine")
-    monkeypatch.setattr(identity.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(lambda request: httpx.Response(401)), **kwargs))
-    monkeypatch.setattr(identity, "_decode", lambda token: (_ for _ in ()).throw(AssertionError("must not fall back")))
-    assert asyncio.run(identity.verify_threadify_bearer("Bearer revoked-synthetic-token")) is None
-    assert asyncio.run(identity.verify_threadify_bearer("not-bearer")) is None
+    monkeypatch.setenv("THREADIFY_JWKS_URL", engine.url + "/keys")
+    engine.respond = lambda req: (401, {})
+    assert hook("authenticate", authorization="Bearer revoked-synthetic-token") is None
+    assert hook("authenticate", authorization="not-bearer") is None
+    assert [req.path for req in engine.calls] == ["/v1/agent/identity"]
 
 
 def test_management_credential_scope_cannot_request_writes():
@@ -60,41 +51,31 @@ def test_management_credential_scope_cannot_request_writes():
 
 def test_rulebook_reads_reject_path_injection_and_invalid_versions(tools):
     for value in ("../users", "https://external.test", "not-a-uuid"):
-        assert asyncio.run(tools["get_rulebook"](value))["errors"]
-    assert asyncio.run(tools["get_rulebook"]("11111111-1111-4111-8111-111111111111", version=-1))["errors"]
+        assert asyncio.run(tools["get_rulebook"](id=value))["errors"]
+    assert asyncio.run(tools["get_rulebook"](id="11111111-1111-4111-8111-111111111111", version=-1))["errors"]
 
 
-def test_json_schema_results_survive_harnest_media_inspection():
+def test_json_schema_results_survive_harnest_media_inspection(tools, caller):
     import json
-    from harnest.lib.threadify_tooling import runtime_safe_result
     from harnest.transient_media import transient_media_placeholders
 
     payload = {"data": {"rulebooks": [{"schema": {"type": ["object", "null"]}}]}}
-    result = runtime_safe_result(payload)
+    caller.respond = lambda req: (200, payload)
+    result = asyncio.run(tools["list_rulebooks"]())
     assert json.loads(result["data_json"]) == payload
     assert not transient_media_placeholders(result)
     ordinary = {"data": {"type": "workflow", "items": []}}
-    assert runtime_safe_result(ordinary) is ordinary
+    caller.respond = lambda req: (200, ordinary)
+    assert asyncio.run(tools["list_rulebooks"]()) == ordinary
 
 
-def test_rulebook_reads_use_the_shared_graphql_queries(tools, monkeypatch):
-    calls = []
-
-    async def execute(query, variables):
-        calls.append((query, dict(variables)))
-        return {"data": {}}
-
-    for name in ("get_rulebook", "list_rulebooks"):
-        implementation = tools[name]
-        while hasattr(implementation, "__wrapped__"):
-            implementation = implementation.__wrapped__
-        monkeypatch.setitem(implementation.__globals__, "execute_threadify_query", execute)
-
-    asyncio.run(tools["get_rulebook"]("11111111-1111-4111-8111-111111111111", version=2))
-    asyncio.run(tools["get_rulebook"]("11111111-1111-4111-8111-111111111111"))
+def test_rulebook_reads_use_the_shared_graphql_queries(tools, caller):
+    asyncio.run(tools["get_rulebook"](id="11111111-1111-4111-8111-111111111111", version=2))
+    asyncio.run(tools["get_rulebook"](id="11111111-1111-4111-8111-111111111111"))
     asyncio.run(tools["list_rulebooks"](search="  refunds ", limit=500, offset=-3))
     asyncio.run(tools["list_rulebooks"]())
 
+    calls = [(r.body["query"], r.body["variables"]) for r in caller.calls]
     assert "rulebook(id: $id, version: $version)" in calls[0][0]
     assert calls[0][1] == {"id": "11111111-1111-4111-8111-111111111111", "version": 2}
     assert calls[1][1] == {"id": "11111111-1111-4111-8111-111111111111"}

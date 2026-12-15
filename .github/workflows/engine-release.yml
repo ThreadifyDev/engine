@@ -26,6 +26,9 @@ permissions:
 
 jobs:
   validate:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/engine-ci.yml
     secrets:
       FUSED_OPEN_CORE_DEPLOY_KEY: ${{ secrets.FUSED_OPEN_CORE_DEPLOY_KEY }}

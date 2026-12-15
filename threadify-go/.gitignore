@@ -13,7 +13,7 @@ coverage.html
 
 # Compiled by CI from the harnest toolchain on every run; never byte-identical
 # to a prior commit, so keep them untracked like /agent-release/ above.
-/internal/agentbundle/assets/agent.tar.gz
+/internal/agentbundle/assets/agent*.tar.gz
 /internal/agentbundle/assets/runtimes.json
 
 # Local `go build` outputs. Release binaries come from CI.
