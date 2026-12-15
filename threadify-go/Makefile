@@ -126,8 +126,8 @@ mocks-all: ## Generate all mocks (engine + shared)
 	$(MAKE) mocks-engine
 	$(MAKE) mocks-shared
 
-lint: ## Run linter
-	golangci-lint run
+lint: ## Run the shared and Engine lint checks used in CI
+	@../scripts/lint-engine.sh .
 
 fmt: ## Format all code
 	@echo "Formatting root module..."

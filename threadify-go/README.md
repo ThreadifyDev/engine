@@ -84,8 +84,20 @@ tests/               Integration test module
 
 ## Development
 
-Use the Go version in `go.mod` (currently Go 1.26). Release builds use the checked-in
-GraphQL generated code; regenerate it only when changing the schema:
+Install `golangci-lint` v2 and run these commands from the repository root
+once per clone to enable and test the pre-push hook.
+
+```sh
+git config --local core.hooksPath .githooks
+make -C threadify-go lint
+```
+
+The hook checks the committed Engine and shared Go sources at each outgoing
+branch or tag tip. A failed check blocks the push. The Make target checks
+your working tree so you can verify fixes before committing.
+
+Use the Go version in `go.mod`. Release builds use the checked-in GraphQL
+generated code. Regenerate it only when changing the schema.
 
 ```sh
 make build

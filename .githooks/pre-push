@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/threadify-lint.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+while read -r local_ref oid remote_ref remote_oid; do
+    # Deletions have no outgoing source tree.
+    [[ "$local_ref" == "(delete)" ]] && continue
+
+    # Check what Git will push, even for a tag or a branch other than HEAD.
+    tree=$(git rev-parse --verify "$oid^{commit}:threadify-go")
+    snapshot="$scratch/$tree"
+    [[ -d "$snapshot" ]] && continue
+    echo "Linting $remote_ref (${oid:0:12})" >&2
+    mkdir "$snapshot"
+    git archive "$tree" | tar -x -C "$snapshot"
+    if ! scripts/lint-engine.sh "$snapshot" </dev/null; then
+        echo "Push blocked. Fix the lint errors, run 'make -C threadify-go lint', and commit the fixes." >&2
+        exit 1
+    fi
+done
