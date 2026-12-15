@@ -14,7 +14,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from prune import prune_runtime
+from prune import prune_runtime, trim_native_libraries
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "3.12.14"
@@ -129,9 +129,11 @@ def main():
         archive(compiled, agent)
         if not args.compile_only:
             prune_runtime(runtime, executable)
+            trim_native_libraries(runtime, executable)
             subprocess.run([python, "-I", str(ROOT / "runtime/smoke.py"), str(packages), str(compiled)], check=True)
             runtime_archive = output / f"runtime-{target}-{arch}.tar.gz"
             archive(runtime, runtime_archive)
+            print(f"{runtime_archive.name}: {runtime_archive.stat().st_size / (1 << 20):.1f} MiB")
             entry = {"sha256": hashlib.sha256(runtime_archive.read_bytes()).hexdigest(),
                      "agent_sha256": hashlib.sha256(agent.read_bytes()).hexdigest(),
                      "archive": runtime_archive.name, "python": executable}

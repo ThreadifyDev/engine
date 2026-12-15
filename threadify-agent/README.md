@@ -268,6 +268,7 @@ The frontend requires no provider key or separate agent login.
 ## Build the bundled artifact and native runtime
 
 Build on the target OS and architecture with Go, `uv` and the pinned Harnest CLI on `PATH`.
+Linux builds use `strip` from binutils. macOS builds use `lipo` from the Xcode command line tools.
 
 ```bash
 python3 threadify-agent/runtime/build.py --output /tmp/threadify-agent-build
@@ -279,11 +280,17 @@ dependencies. Each Engine binary embeds its matching agent and the runtime
 manifest. The release agent includes the Go executable, its tool declarations,
 Harnest bindings and the required placeholder. Go source and authored Markdown stay in the build tree.
 
-The runtime uses the production dependency lock. Before packaging, the builder
-removes bootstrap installers, tests, caches, headers, static libraries and duplicate
-interpreter aliases, then runs the shared import smoke check. Package metadata,
-licenses, provider data and native runtime libraries remain intact. Build tools
-stay in build stages; the Engine Docker image downloads this optional runtime only
+The runtime uses the production dependency lock. It runs the headless agent through
+the Engine's OpenAI-compatible gateway. The builder omits desktop tools, ADK and
+LiteLLM dashboards, AWS service definitions, installers, tests and build files.
+The development environment keeps the full dependencies. Direct AWS clients would
+need the service definitions restored in [prune.py](runtime/prune.py).
+
+On Linux the builder strips unused symbols from native extensions. On macOS it
+keeps only the target architecture. Both builds omit standalone CPython shared
+libraries when the interpreter and native modules have no references to them.
+The builder then checks imports, embedded skills and native tool execution before
+writing the archive. The Engine Docker image downloads this optional runtime only
 when local agent execution is enabled.
 
 For a local macOS ARM64 development build, for example:
